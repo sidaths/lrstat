@@ -29,6 +29,9 @@ ShotStats runs 100% client-side in the browser (designed for static hosting or G
 - Use semantic HTML landmarks (`<header>`, `<nav>`, `<main>`, `<search>`), `min-block-size: 100dvh`, `scrollbar-gutter: stable`, CSS Grid `minmax()`, and container queries for responsive chart cards.
 - **Browser Support Policy:** Baseline Widely Available defaults with lightweight progressive enhancement fallbacks (no heavy polyfills; avoid requiring `SharedArrayBuffer` / strict COOP+COEP headers).
 
+## Development Workflow
+- Delegate bounded, non-complex implementation or data-gathering tasks to `flash` subagents (`ui-builder` / `research`) for token efficiency.
+
 ## Git Commit Rules (in `source/`)
 - Commit each logical feature independently; avoid monolithic commits.
 - Prefix every commit title with `feat:`, `fix:`, or `cleanup:` followed by a concise summary.

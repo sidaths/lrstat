@@ -1,0 +1,18 @@
+runtime: nodejs22
+instance_class: F1
+entrypoint: node gcp/server.mjs
+
+env_variables:
+  GCS_BUCKET: "your-shotstats-bucket"
+  SNAPSHOT_OBJECT: "library.parquet"
+  METADATA_OBJECT: "library.meta.json"
+  WORKSPACE_OBJECT: "workspace.json"
+  REQUIRE_IAP: "true"
+
+handlers:
+  - url: /assets
+    static_dir: dist/assets
+    secure: always
+  - url: /.*
+    script: auto
+    secure: always
