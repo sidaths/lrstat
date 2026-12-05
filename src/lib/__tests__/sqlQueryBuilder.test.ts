@@ -114,7 +114,7 @@ describe('sqlQueryBuilder', () => {
       },
       filters
     );
-    expect(breakdownDesc).toContain('TRY_CAST(x_val AS INTEGER) DESC NULLS LAST');
+    expect(breakdownDesc).toContain('TRY_CAST(b.x_val AS INTEGER) DESC NULLS LAST');
     expect(breakdownDesc).not.toMatch(/NULLS LAST\s+(ASC|DESC)/i);
 
     const yearMonthHeatmap = buildHeatmapQuery('year', 'month', 'count', filters);

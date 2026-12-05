@@ -462,11 +462,12 @@ ${limitSql}
   const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], extraConds);
   const topN = Math.max(2, Math.min(25, config.topN));
 
+  const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   const xOrderExpr =
     config.sortOrder === 'dim_asc'
-      ? `${xSpec.orderExpr} ASC NULLS LAST`
+      ? `${bOrderSpec.orderExpr} ASC NULLS LAST`
       : config.sortOrder === 'dim_desc'
-        ? `${xSpec.orderExpr} DESC NULLS LAST`
+        ? `${bOrderSpec.orderExpr} DESC NULLS LAST`
         : config.sortOrder === 'metric_asc'
           ? 'x_total ASC'
           : 'x_total DESC';
