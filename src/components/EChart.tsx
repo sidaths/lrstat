@@ -32,13 +32,18 @@ export function EChartCard({
   const chartRef = useRef<echarts.ECharts | null>(null);
   const clickRef = useRef(onPointClick);
   clickRef.current = onPointClick;
+  const optionRef = useRef(option);
+  optionRef.current = option;
+  const hasHost = !emptyMessage;
 
   useEffect(() => {
+    if (!hasHost) return;
     const el = hostRef.current;
     if (!el) return;
 
     const chart = echarts.init(el);
     chartRef.current = chart;
+    chart.setOption(optionRef.current, { notMerge: true });
 
     chart.on('click', (params: unknown) => {
       const p = params as { name?: string; seriesName?: string; value?: unknown };
@@ -61,12 +66,12 @@ export function EChartCard({
       chart.dispose();
       chartRef.current = null;
     };
-  }, []);
+  }, [hasHost]);
 
   useEffect(() => {
-    if (!chartRef.current || emptyMessage) return;
+    if (!chartRef.current || !hasHost) return;
     chartRef.current.setOption(option, { notMerge: true });
-  }, [option, emptyMessage]);
+  }, [option, hasHost]);
 
   const handleDownloadPng = () => {
     if (!chartRef.current) return;
