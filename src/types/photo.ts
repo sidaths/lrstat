@@ -1,0 +1,221 @@
+export type LocationSource = 'lightroom' | 'offline_gps' | 'none';
+
+export type Orientation = 'Landscape' | 'Portrait' | 'Square' | 'Unknown';
+
+export interface PhotoRecord {
+  id: number;
+  capture_time: string | null;
+  year: number | null;
+  month: number | null;
+  day: number | null;
+  hour: number | null;
+  day_of_week: number | null; // 0 = Sun .. 6 = Sat
+  date_valid: boolean;
+
+  camera_raw: string;
+  camera_sn: string;
+  lens_raw: string;
+
+  focal_length: number | null;
+  focal_length_bucket: string;
+  aperture: number | null;
+  aperture_bucket: string;
+  shutter_seconds: number | null;
+  shutter_label: string;
+  shutter_bucket: string;
+  iso: number | null;
+  iso_bucket: string;
+  flash_fired: boolean;
+
+  has_gps: boolean;
+  lat: number | null;
+  lon: number | null;
+  country_raw: string;
+  iso_country_code: string;
+  state: string;
+  city: string;
+  sub_location: string;
+  location_source: LocationSource;
+
+  rating: number; // 0..5 (0 = unrated)
+  pick: number; // -1 = reject, 0 = none, 1 = pick
+  color_label: string;
+  file_format: string;
+  is_virtual_copy: boolean;
+  is_video: boolean;
+  video_duration: number | null;
+
+  width: number | null;
+  height: number | null;
+  megapixels: number | null;
+  aspect_ratio: number | null;
+  orientation: Orientation;
+  crop_ratio: number | null;
+
+  is_edited: boolean;
+  is_bw: boolean;
+  is_hdr: boolean;
+  has_masks: boolean;
+  has_ai_masks: boolean;
+  face_count: number;
+
+  root_folder: string;
+  folder_path: string;
+  shoot_name: string;
+
+  keywords: string[];
+  collections: string[];
+}
+
+export interface RegexRule {
+  id: string;
+  pattern: string;
+  replacement: string;
+  enabled: boolean;
+}
+
+export interface AliasRule {
+  id: string;
+  from: string;
+  to: string;
+  enabled: boolean;
+}
+
+export interface FieldCleanupRules {
+  regexes: RegexRule[];
+  aliases: AliasRule[];
+}
+
+export interface CleanupRules {
+  camera: FieldCleanupRules;
+  lens: FieldCleanupRules;
+  country: FieldCleanupRules;
+}
+
+export type MediaFilter = 'photos' | 'all' | 'videos';
+
+export type PickFilter = 'all' | 'picked' | 'unflagged' | 'rejected';
+
+export interface GlobalFilters {
+  yearFrom: number | null;
+  yearTo: number | null;
+  cameras: string[];
+  lenses: string[];
+  countries: string[];
+  fileFormats: string[];
+  media: MediaFilter;
+  minRating: number;
+  pick: PickFilter;
+  colorLabels: string[];
+  onlyEdited: boolean;
+  onlyHdr: boolean;
+  onlyBw: boolean;
+  includeOfflineGps: boolean;
+  excludeInvalidDates: boolean;
+  excludeVirtualCopies: boolean;
+  focalLengthBucket: string | null;
+  apertureBucket: string | null;
+  isoBucket: string | null;
+  shutterBucket: string | null;
+  keyword: string | null;
+  collection: string | null;
+  shootName: string | null;
+}
+
+export type ChartKind =
+  | 'bar'
+  | 'hbar'
+  | 'stacked_bar'
+  | 'stacked_bar_100'
+  | 'line'
+  | 'area'
+  | 'pie'
+  | 'treemap'
+  | 'heatmap'
+  | 'world_map'
+  | 'table';
+
+export type DimensionKey =
+  | 'year'
+  | 'year_month'
+  | 'month'
+  | 'day_of_week'
+  | 'hour'
+  | 'camera'
+  | 'lens'
+  | 'focal_length_bucket'
+  | 'aperture_bucket'
+  | 'shutter_bucket'
+  | 'iso_bucket'
+  | 'country'
+  | 'state'
+  | 'city'
+  | 'shoot_name'
+  | 'root_folder'
+  | 'file_format'
+  | 'rating'
+  | 'pick_label'
+  | 'color_label'
+  | 'orientation'
+  | 'edit_status'
+  | 'keyword'
+  | 'collection';
+
+export type MetricKey =
+  | 'count'
+  | 'pct'
+  | 'cumulative'
+  | 'keeper_rate'
+  | 'avg_iso'
+  | 'median_iso'
+  | 'avg_focal_length'
+  | 'avg_aperture'
+  | 'distinct_days'
+  | 'total_megapixels';
+
+export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc';
+
+export interface ExplorerChartConfig {
+  chartType: ChartKind;
+  xDim: DimensionKey;
+  yDim: DimensionKey; // used when chartType === 'heatmap'
+  breakdownDim: DimensionKey | 'none';
+  metric: MetricKey;
+  topN: number;
+  sortOrder: SortOrder;
+  hideUnknown: boolean;
+}
+
+export interface SavedChart {
+  id: string;
+  title: string;
+  width: 'half' | 'full';
+  config: ExplorerChartConfig;
+  createdAt: string;
+}
+
+export interface WorkspaceConfig {
+  version: number;
+  theme: 'dark' | 'light';
+  cleanupRules: CleanupRules;
+  savedCharts: SavedChart[];
+}
+
+export interface SnapshotMetadata {
+  sourceFileName: string;
+  ingestedAt: string;
+  totalRows: number;
+  photoCount: number;
+  videoCount: number;
+  offlineGpsFilled: number;
+  parquetBytes: number;
+  catalogDbVersion?: string;
+}
+
+export interface IngestProgress {
+  stage: 'opening' | 'reading_lookups' | 'querying_photos' | 'normalizing' | 'building_parquet' | 'done';
+  percent: number;
+  message: string;
+  rowsProcessed?: number;
+  totalRows?: number;
+}
