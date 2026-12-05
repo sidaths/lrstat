@@ -1,0 +1,561 @@
+import type {
+  CleanupRules,
+  DimensionKey,
+  ExplorerChartConfig,
+  FieldCleanupRules,
+  GlobalFilters,
+  MetricKey,
+} from '../types/photo';
+import {
+  APERTURE_BUCKET_ORDER,
+  FOCAL_LENGTH_BUCKET_ORDER,
+  ISO_BUCKET_ORDER,
+  SHUTTER_BUCKET_ORDER,
+} from './exifFormat';
+
+export function sqlQuote(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+export function createDefaultFilters(): GlobalFilters {
+  return {
+    yearFrom: null,
+    yearTo: null,
+    cameras: [],
+    lenses: [],
+    countries: [],
+    fileFormats: [],
+    media: 'photos',
+    minRating: 0,
+    pick: 'all',
+    colorLabels: [],
+    onlyEdited: false,
+    onlyHdr: false,
+    onlyBw: false,
+    includeOfflineGps: true,
+    excludeInvalidDates: true,
+    excludeVirtualCopies: true,
+    focalLengthBucket: null,
+    apertureBucket: null,
+    isoBucket: null,
+    shutterBucket: null,
+    keyword: null,
+    collection: null,
+    shootName: null,
+  };
+}
+
+function buildFieldCleanupSql(
+  rawCol: string,
+  aliasTable: string,
+  rules: FieldCleanupRules
+): string {
+  let expr = `COALESCE(NULLIF(TRIM(${rawCol}), ''), 'Unknown')`;
+  for (const rx of rules.regexes) {
+    if (!rx.enabled || !rx.pattern) continue;
+    expr = `regexp_replace(${expr}, ${sqlQuote(rx.pattern)}, ${sqlQuote(rx.replacement)}, 'g')`;
+  }
+  return `COALESCE((SELECT a.to_val FROM ${aliasTable} a WHERE a.from_val = ${expr} LIMIT 1), NULLIF(TRIM(${expr}), ''), 'Unknown')`;
+}
+
+export function buildCleanupViewSql(rules: CleanupRules): string {
+  const camExpr = buildFieldCleanupSql('p.camera_raw', 'alias_camera', rules.camera);
+  const lensExpr = buildFieldCleanupSql('p.lens_raw', 'alias_lens', rules.lens);
+  const ctryExpr = buildFieldCleanupSql('p.country_raw', 'alias_country', rules.country);
+
+  return `
+CREATE OR REPLACE VIEW photos_clean AS
+SELECT
+  p.*,
+  ${camExpr} AS camera,
+  ${lensExpr} AS lens,
+  ${ctryExpr} AS country,
+  CASE
+    WHEN p.pick = 1 THEN 'Picked'
+    WHEN p.pick = -1 THEN 'Rejected'
+    ELSE 'Unflagged'
+  END AS pick_label,
+  CASE
+    WHEN p.is_hdr AND p.is_bw THEN 'HDR + B&W'
+    WHEN p.is_hdr THEN 'HDR'
+    WHEN p.is_bw THEN 'B&W'
+    WHEN p.has_ai_masks THEN 'AI Masks'
+    WHEN p.has_masks THEN 'Masked'
+    WHEN p.is_edited THEN 'Edited'
+    ELSE 'Unedited'
+  END AS edit_status
+FROM photos_raw p
+`.trim();
+}
+
+export function buildWhereClause(filters: GlobalFilters): string {
+  const clauses: string[] = [];
+
+  if (filters.excludeInvalidDates) {
+    clauses.push('date_valid = TRUE');
+  }
+  if (filters.excludeVirtualCopies) {
+    clauses.push('is_virtual_copy = FALSE');
+  }
+  if (filters.media === 'photos') {
+    clauses.push('is_video = FALSE');
+  } else if (filters.media === 'videos') {
+    clauses.push('is_video = TRUE');
+  }
+  if (filters.yearFrom !== null) {
+    clauses.push(`year >= ${Math.trunc(filters.yearFrom)}`);
+  }
+  if (filters.yearTo !== null) {
+    clauses.push(`year <= ${Math.trunc(filters.yearTo)}`);
+  }
+  if (filters.cameras.length > 0) {
+    clauses.push(`camera IN (${filters.cameras.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.lenses.length > 0) {
+    clauses.push(`lens IN (${filters.lenses.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.countries.length > 0) {
+    clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.fileFormats.length > 0) {
+    clauses.push(`file_format IN (${filters.fileFormats.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.minRating > 0) {
+    clauses.push(`rating >= ${Math.trunc(filters.minRating)}`);
+  }
+  if (filters.pick === 'picked') {
+    clauses.push('pick = 1');
+  } else if (filters.pick === 'unflagged') {
+    clauses.push('pick = 0');
+  } else if (filters.pick === 'rejected') {
+    clauses.push('pick = -1');
+  }
+  if (filters.colorLabels.length > 0) {
+    clauses.push(`color_label IN (${filters.colorLabels.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.onlyEdited) clauses.push('is_edited = TRUE');
+  if (filters.onlyHdr) clauses.push('is_hdr = TRUE');
+  if (filters.onlyBw) clauses.push('is_bw = TRUE');
+  if (!filters.includeOfflineGps) {
+    clauses.push(`location_source != 'offline_gps'`);
+  }
+  if (filters.focalLengthBucket) {
+    clauses.push(`focal_length_bucket = ${sqlQuote(filters.focalLengthBucket)}`);
+  }
+  if (filters.apertureBucket) {
+    clauses.push(`aperture_bucket = ${sqlQuote(filters.apertureBucket)}`);
+  }
+  if (filters.isoBucket) {
+    clauses.push(`iso_bucket = ${sqlQuote(filters.isoBucket)}`);
+  }
+  if (filters.shutterBucket) {
+    clauses.push(`shutter_bucket = ${sqlQuote(filters.shutterBucket)}`);
+  }
+  if (filters.keyword) {
+    clauses.push(`list_contains(keywords, ${sqlQuote(filters.keyword)})`);
+  }
+  if (filters.collection) {
+    clauses.push(`list_contains(collections, ${sqlQuote(filters.collection)})`);
+  }
+  if (filters.shootName) {
+    clauses.push(`shoot_name = ${sqlQuote(filters.shootName)}`);
+  }
+
+  return clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+}
+
+function buildBucketSortCase(colSql: string, order: readonly string[]): string {
+  const whens = order
+    .map((label, idx) => `WHEN ${sqlQuote(label)} THEN ${idx}`)
+    .join(' ');
+  return `CASE ${colSql} ${whens} ELSE 999 END`;
+}
+
+export interface DimensionSpec {
+  selectExpr: string;
+  orderExpr: string;
+  unnestAlias?: string;
+  unnestColumn?: 'keywords' | 'collections';
+  unknownFilterExpr?: string;
+}
+
+export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): DimensionSpec {
+  switch (dim) {
+    case 'year':
+      return {
+        selectExpr: "COALESCE(CAST(year AS VARCHAR), 'Unknown')",
+        orderExpr: `TRY_CAST(${alias} AS INTEGER) NULLS LAST`,
+        unknownFilterExpr: 'year IS NOT NULL',
+      };
+    case 'year_month':
+      return {
+        selectExpr:
+          "CASE WHEN year IS NOT NULL AND month IS NOT NULL THEN printf('%04d-%02d', year, month) ELSE 'Unknown' END",
+        orderExpr: `${alias}`,
+        unknownFilterExpr: 'year IS NOT NULL AND month IS NOT NULL',
+      };
+    case 'month':
+      return {
+        selectExpr:
+          "CASE month WHEN 1 THEN 'Jan' WHEN 2 THEN 'Feb' WHEN 3 THEN 'Mar' WHEN 4 THEN 'Apr' WHEN 5 THEN 'May' WHEN 6 THEN 'Jun' WHEN 7 THEN 'Jul' WHEN 8 THEN 'Aug' WHEN 9 THEN 'Sep' WHEN 10 THEN 'Oct' WHEN 11 THEN 'Nov' WHEN 12 THEN 'Dec' ELSE 'Unknown' END",
+        orderExpr: `CASE ${alias} WHEN 'Jan' THEN 1 WHEN 'Feb' THEN 2 WHEN 'Mar' THEN 3 WHEN 'Apr' THEN 4 WHEN 'May' THEN 5 WHEN 'Jun' THEN 6 WHEN 'Jul' THEN 7 WHEN 'Aug' THEN 8 WHEN 'Sep' THEN 9 WHEN 'Oct' THEN 10 WHEN 'Nov' THEN 11 WHEN 'Dec' THEN 12 ELSE 99 END`,
+        unknownFilterExpr: 'month IS NOT NULL',
+      };
+    case 'day_of_week':
+      return {
+        selectExpr:
+          "CASE day_of_week WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' WHEN 0 THEN 'Sun' ELSE 'Unknown' END",
+        orderExpr: `CASE ${alias} WHEN 'Mon' THEN 1 WHEN 'Tue' THEN 2 WHEN 'Wed' THEN 3 WHEN 'Thu' THEN 4 WHEN 'Fri' THEN 5 WHEN 'Sat' THEN 6 WHEN 'Sun' THEN 7 ELSE 99 END`,
+        unknownFilterExpr: 'day_of_week IS NOT NULL',
+      };
+    case 'hour':
+      return {
+        selectExpr:
+          "CASE WHEN hour IS NOT NULL THEN printf('%02d:00', hour) ELSE 'Unknown' END",
+        orderExpr: `${alias}`,
+        unknownFilterExpr: 'hour IS NOT NULL',
+      };
+    case 'camera':
+      return {
+        selectExpr: 'camera',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "camera != 'Unknown'",
+      };
+    case 'lens':
+      return {
+        selectExpr: 'lens',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "lens != 'Unknown'",
+      };
+    case 'focal_length_bucket':
+      return {
+        selectExpr: 'focal_length_bucket',
+        orderExpr: buildBucketSortCase(alias, FOCAL_LENGTH_BUCKET_ORDER),
+        unknownFilterExpr: "focal_length_bucket != 'Unknown'",
+      };
+    case 'aperture_bucket':
+      return {
+        selectExpr: 'aperture_bucket',
+        orderExpr: buildBucketSortCase(alias, APERTURE_BUCKET_ORDER),
+        unknownFilterExpr: "aperture_bucket != 'Unknown'",
+      };
+    case 'shutter_bucket':
+      return {
+        selectExpr: 'shutter_bucket',
+        orderExpr: buildBucketSortCase(alias, SHUTTER_BUCKET_ORDER),
+        unknownFilterExpr: "shutter_bucket != 'Unknown'",
+      };
+    case 'iso_bucket':
+      return {
+        selectExpr: 'iso_bucket',
+        orderExpr: buildBucketSortCase(alias, ISO_BUCKET_ORDER),
+        unknownFilterExpr: "iso_bucket != 'Unknown'",
+      };
+    case 'country':
+      return {
+        selectExpr:
+          dim === 'country'
+            ? 'CASE WHEN country_raw = country THEN country ELSE country END'
+            : 'country',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "country != 'Unknown'",
+      };
+    case 'state':
+      return {
+        selectExpr: "COALESCE(NULLIF(state, ''), 'Unknown')",
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "state != ''",
+      };
+    case 'city':
+      return {
+        selectExpr: "COALESCE(NULLIF(city, ''), 'Unknown')",
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "city != ''",
+      };
+    case 'shoot_name':
+      return {
+        selectExpr: "COALESCE(NULLIF(shoot_name, ''), 'Unknown')",
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "shoot_name != ''",
+      };
+    case 'root_folder':
+      return {
+        selectExpr: 'root_folder',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "root_folder != 'Unknown'",
+      };
+    case 'file_format':
+      return {
+        selectExpr: 'file_format',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "file_format != 'UNKNOWN'",
+      };
+    case 'rating':
+      return {
+        selectExpr:
+          "CASE WHEN rating = 0 THEN 'Unrated' ELSE CAST(rating AS VARCHAR) || ' ★' END",
+        orderExpr: `CASE ${alias} WHEN 'Unrated' THEN 0 ELSE TRY_CAST(SUBSTR(${alias}, 1, 1) AS INTEGER) END`,
+      };
+    case 'pick_label':
+      return {
+        selectExpr: 'pick_label',
+        orderExpr: `CASE ${alias} WHEN 'Picked' THEN 1 WHEN 'Unflagged' THEN 2 ELSE 3 END`,
+      };
+    case 'color_label':
+      return {
+        selectExpr: 'color_label',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "color_label != 'None'",
+      };
+    case 'orientation':
+      return {
+        selectExpr: 'orientation',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "orientation != 'Unknown'",
+      };
+    case 'edit_status':
+      return {
+        selectExpr: 'edit_status',
+        orderExpr: `${alias}`,
+      };
+    case 'keyword':
+      return {
+        selectExpr: 'kw_unnest',
+        orderExpr: `${alias}`,
+        unnestAlias: 'kw_unnest',
+        unnestColumn: 'keywords',
+        unknownFilterExpr: "kw_unnest IS NOT NULL AND kw_unnest != ''",
+      };
+    case 'collection':
+      return {
+        selectExpr: 'col_unnest',
+        orderExpr: `${alias}`,
+        unnestAlias: 'col_unnest',
+        unnestColumn: 'collections',
+        unknownFilterExpr: "col_unnest IS NOT NULL AND col_unnest != ''",
+      };
+  }
+}
+
+export function getMetricSql(metric: MetricKey): string {
+  switch (metric) {
+    case 'count':
+    case 'pct':
+    case 'cumulative':
+      return 'CAST(COUNT(*) AS DOUBLE)';
+    case 'keeper_rate':
+      return 'ROUND(100.0 * AVG(CASE WHEN pick = 1 OR rating >= 3 THEN 1.0 ELSE 0.0 END), 2)';
+    case 'avg_iso':
+      return 'ROUND(AVG(iso), 1)';
+    case 'median_iso':
+      return 'ROUND(MEDIAN(iso), 1)';
+    case 'avg_focal_length':
+      return 'ROUND(AVG(focal_length), 1)';
+    case 'avg_aperture':
+      return 'ROUND(AVG(aperture), 2)';
+    case 'distinct_days':
+      return 'CAST(COUNT(DISTINCT CASE WHEN date_valid THEN printf(\'%04d-%02d-%02d\', year, month, day) END) AS DOUBLE)';
+    case 'total_megapixels':
+      return 'ROUND(COALESCE(SUM(megapixels), 0), 1)';
+  }
+}
+
+function buildFromWithUnnest(
+  whereSql: string,
+  specs: DimensionSpec[],
+  extraConditions: string[]
+): string {
+  const unnestCols = new Map<string, string>();
+  for (const s of specs) {
+    if (s.unnestColumn && s.unnestAlias) {
+      unnestCols.set(s.unnestColumn, s.unnestAlias);
+    }
+  }
+
+  let from = 'FROM photos_clean';
+  if (unnestCols.size > 0) {
+    const joins: string[] = [];
+    for (const [col, alias] of unnestCols.entries()) {
+      joins.push(`CROSS JOIN UNNEST(${col}) AS _u_${alias}(${alias})`);
+    }
+    from = `FROM (SELECT * FROM photos_clean ${whereSql}) _base ${joins.join(' ')}`;
+    if (extraConditions.length > 0) {
+      from += ` WHERE ${extraConditions.join(' AND ')}`;
+    }
+    return from;
+  }
+
+  const allConds: string[] = [];
+  if (whereSql) {
+    allConds.push(whereSql.replace(/^WHERE\s+/i, ''));
+  }
+  allConds.push(...extraConditions);
+  return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
+}
+
+export function buildExplorerQuery(
+  config: ExplorerChartConfig,
+  filters: GlobalFilters
+): string {
+  const whereSql = buildWhereClause(filters);
+  const xSpec = getDimensionSpec(config.xDim, 'x_val');
+  const metricExpr = getMetricSql(config.metric);
+
+  const extraConds: string[] = [];
+  if (config.hideUnknown && xSpec.unknownFilterExpr) {
+    extraConds.push(xSpec.unknownFilterExpr);
+  }
+
+  if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
+    const fromSql = buildFromWithUnnest(whereSql, [xSpec], extraConds);
+    const limitSql =
+      config.chartType === 'world_map' || config.chartType === 'table'
+        ? 'LIMIT 200'
+        : config.xDim === 'year' ||
+            config.xDim === 'month' ||
+            config.xDim === 'day_of_week' ||
+            config.xDim === 'hour' ||
+            config.xDim.endsWith('_bucket')
+          ? 'LIMIT 100'
+          : `LIMIT ${Math.max(5, Math.min(50, config.topN * 2))}`;
+
+    const orderBy =
+      config.sortOrder === 'metric_asc'
+        ? 'metric_val ASC NULLS LAST'
+        : config.sortOrder === 'dim_asc'
+          ? `${xSpec.orderExpr} ASC`
+          : config.sortOrder === 'dim_desc'
+            ? `${xSpec.orderExpr} DESC`
+            : 'metric_val DESC NULLS LAST';
+
+    return `
+WITH agg AS (
+  SELECT
+    ${xSpec.selectExpr} AS x_val,
+    ${metricExpr} AS metric_val,
+    CAST(COUNT(*) AS DOUBLE) AS row_count
+  ${fromSql}
+  GROUP BY 1
+)
+SELECT
+  x_val,
+  'Total' AS series_val,
+  ${
+    config.metric === 'pct'
+      ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
+      : config.metric === 'cumulative'
+        ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
+        : 'metric_val'
+  } AS metric_val,
+  row_count
+FROM agg
+ORDER BY ${orderBy}
+${limitSql}
+`.trim();
+  }
+
+  // Breakdown query: keep Top N breakdown series globally and collapse rest into 'Other'
+  const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
+  if (config.hideUnknown && bSpec.unknownFilterExpr) {
+    extraConds.push(bSpec.unknownFilterExpr);
+  }
+  const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], extraConds);
+  const topN = Math.max(2, Math.min(25, config.topN));
+
+  const xOrderExpr =
+    config.sortOrder === 'dim_asc'
+      ? `${xSpec.orderExpr} ASC`
+      : config.sortOrder === 'dim_desc'
+        ? `${xSpec.orderExpr} DESC`
+        : config.sortOrder === 'metric_asc'
+          ? 'x_total ASC'
+          : 'x_total DESC';
+
+  return `
+WITH base AS (
+  SELECT
+    ${xSpec.selectExpr} AS x_val,
+    ${bSpec.selectExpr} AS b_raw,
+    iso,
+    focal_length,
+    aperture,
+    megapixels,
+    pick,
+    rating,
+    date_valid,
+    year,
+    month,
+    day
+  ${fromSql}
+),
+top_series AS (
+  SELECT b_raw
+  FROM base
+  GROUP BY b_raw
+  ORDER BY COUNT(*) DESC
+  LIMIT ${topN}
+),
+bucketed AS (
+  SELECT
+    x_val,
+    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val,
+    iso,
+    focal_length,
+    aperture,
+    megapixels,
+    pick,
+    rating,
+    date_valid,
+    year,
+    month,
+    day
+  FROM base
+),
+x_totals AS (
+  SELECT x_val, COUNT(*) AS x_total
+  FROM bucketed
+  GROUP BY x_val
+  ORDER BY x_total DESC
+  LIMIT 40
+)
+SELECT
+  b.x_val,
+  b.series_val,
+  ${
+    config.metric === 'pct'
+      ? 'ROUND(100.0 * COUNT(*) / NULLIF(MAX(t.x_total), 0), 2)'
+      : metricExpr
+  } AS metric_val,
+  CAST(COUNT(*) AS DOUBLE) AS row_count
+FROM bucketed b
+JOIN x_totals t ON t.x_val = b.x_val
+GROUP BY b.x_val, b.series_val, t.x_total
+ORDER BY ${xOrderExpr}, row_count DESC
+`.trim();
+}
+
+export function buildHeatmapQuery(
+  xDim: DimensionKey,
+  yDim: DimensionKey,
+  metric: MetricKey,
+  filters: GlobalFilters
+): string {
+  const whereSql = buildWhereClause(filters);
+  const xSpec = getDimensionSpec(xDim, 'x_val');
+  const ySpec = getDimensionSpec(yDim, 'y_val');
+  const conds: string[] = [];
+  if (xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
+  if (ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
+  const fromSql = buildFromWithUnnest(whereSql, [xSpec, ySpec], conds);
+  const metricExpr = getMetricSql(metric);
+
+  return `
+SELECT
+  ${xSpec.selectExpr} AS x_val,
+  ${ySpec.selectExpr} AS y_val,
+  ${metricExpr} AS metric_val
+${fromSql}
+GROUP BY 1, 2
+ORDER BY ${xSpec.orderExpr} ASC, ${ySpec.orderExpr} ASC
+`.trim();
+}

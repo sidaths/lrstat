@@ -1,0 +1,85 @@
+import { describe, it, expect } from 'vitest';
+import { createDefaultCleanupRules } from '../defaultCleanupRules';
+import {
+  buildCleanupViewSql,
+  buildExplorerQuery,
+  buildHeatmapQuery,
+  buildWhereClause,
+  createDefaultFilters,
+} from '../sqlQueryBuilder';
+
+describe('sqlQueryBuilder', () => {
+  it('generates cleanup view SQL incorporating regexes and alias tables', () => {
+    const sql = buildCleanupViewSql(createDefaultCleanupRules());
+    expect(sql).toContain('CREATE OR REPLACE VIEW photos_clean AS');
+    expect(sql).toContain('alias_camera');
+    expect(sql).toContain('alias_lens');
+    expect(sql).toContain('alias_country');
+    expect(sql).toContain("regexp_replace");
+  });
+
+  it('builds safe WHERE clauses from global filters', () => {
+    const f = createDefaultFilters();
+    f.yearFrom = 2020;
+    f.yearTo = 2026;
+    f.cameras = ["Sony 'Test' Camera"];
+    f.minRating = 3;
+    f.pick = 'picked';
+    f.includeOfflineGps = false;
+    f.keyword = 'Landscape';
+
+    const where = buildWhereClause(f);
+    expect(where).toContain('date_valid = TRUE');
+    expect(where).toContain('is_virtual_copy = FALSE');
+    expect(where).toContain('is_video = FALSE');
+    expect(where).toContain('year >= 2020');
+    expect(where).toContain('year <= 2026');
+    expect(where).toContain("'Sony ''Test'' Camera'");
+    expect(where).toContain('rating >= 3');
+    expect(where).toContain('pick = 1');
+    expect(where).toContain("location_source != 'offline_gps'");
+    expect(where).toContain("list_contains(keywords, 'Landscape')");
+  });
+
+  it('builds UNNEST queries for keyword and collection dimensions', () => {
+    const filters = createDefaultFilters();
+    const sql = buildExplorerQuery(
+      {
+        chartType: 'hbar',
+        xDim: 'keyword',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 15,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(sql).toContain('CROSS JOIN UNNEST(keywords)');
+    expect(sql).toContain('LIMIT 30');
+  });
+
+  it('builds Top-N + Other CTE for stacked breakdown charts and 2D heatmaps', () => {
+    const filters = createDefaultFilters();
+    const stacked = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar_100',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'camera',
+        metric: 'pct',
+        topN: 8,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(stacked).toContain('top_series AS');
+    expect(stacked).toContain("ELSE 'Other' END AS series_val");
+    expect(stacked).toContain('LIMIT 8');
+
+    const heatmap = buildHeatmapQuery('focal_length_bucket', 'aperture_bucket', 'count', filters);
+    expect(heatmap).toContain('GROUP BY 1, 2');
+  });
+});

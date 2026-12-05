@@ -1,0 +1,480 @@
+import * as duckdb from '@duckdb/duckdb-wasm';
+import duckdbMvpWasm from '@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm?url';
+import duckdbMvpWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-mvp.worker.js?url';
+import duckdbEhWasm from '@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url';
+import duckdbEhWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
+import type {
+  CleanupRules,
+  DimensionKey,
+  ExplorerChartConfig,
+  GlobalFilters,
+  MetricKey,
+} from '../types/photo';
+import {
+  buildCleanupViewSql,
+  buildExplorerQuery,
+  buildHeatmapQuery,
+  buildWhereClause,
+  sqlQuote,
+} from './sqlQueryBuilder';
+
+export interface SummaryKpis {
+  totalShots: number;
+  keeperCount: number;
+  keeperRate: number;
+  camerasCount: number;
+  lensesCount: number;
+  countriesCount: number;
+  shootingDays: number;
+  medianIso: number | null;
+  editedPct: number;
+  minYear: number | null;
+  maxYear: number | null;
+}
+
+export interface FilterOptions {
+  years: number[];
+  cameras: { value: string; count: number }[];
+  lenses: { value: string; count: number }[];
+  countries: { value: string; count: number }[];
+  fileFormats: { value: string; count: number }[];
+  colorLabels: { value: string; count: number }[];
+}
+
+export interface ExplorerRow {
+  x_val: string;
+  series_val: string;
+  metric_val: number;
+  row_count: number;
+}
+
+export interface HeatmapCell {
+  x_val: string;
+  y_val: string;
+  metric_val: number;
+}
+
+export interface ParameterAverageRow {
+  year: number;
+  photos: number;
+  avg_aperture: number | null;
+  avg_iso: number | null;
+  avg_focal_length: number | null;
+}
+
+export interface RawAuditRow {
+  raw_value: string;
+  cleaned_value: string;
+  photo_count: number;
+}
+
+export interface GpsPointRow {
+  lat: number;
+  lon: number;
+  cnt: number;
+  country: string;
+}
+
+class DuckDbEngine {
+  private db: duckdb.AsyncDuckDB | null = null;
+  private conn: duckdb.AsyncDuckDBConnection | null = null;
+  private initPromise: Promise<void> | null = null;
+  private hasData = false;
+
+  async init(): Promise<void> {
+    if (this.db && this.conn) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      const bundle = await duckdb.selectBundle({
+        mvp: { mainModule: duckdbMvpWasm, mainWorker: duckdbMvpWorker },
+        eh: { mainModule: duckdbEhWasm, mainWorker: duckdbEhWorker },
+      });
+      const workerUrl = bundle.mainWorker!;
+      const worker = new Worker(workerUrl);
+      const logger = new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING);
+      const db = new duckdb.AsyncDuckDB(logger, worker);
+      await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+      const conn = await db.connect();
+      this.db = db;
+      this.conn = conn;
+    })();
+
+    return this.initPromise;
+  }
+
+  private async ensureConn(): Promise<{
+    db: duckdb.AsyncDuckDB;
+    conn: duckdb.AsyncDuckDBConnection;
+  }> {
+    await this.init();
+    if (!this.db || !this.conn) {
+      throw new Error('DuckDB failed to initialize');
+    }
+    return { db: this.db, conn: this.conn };
+  }
+
+  private async runRows<T = Record<string, unknown>>(sql: string): Promise<T[]> {
+    const { conn } = await this.ensureConn();
+    const res = await conn.query(sql);
+    const rows: T[] = [];
+    for (let i = 0; i < res.numRows; i++) {
+      const row = res.get(i);
+      if (!row) continue;
+      const plain: Record<string, unknown> = {};
+      for (const field of res.schema.fields) {
+        const v = row[field.name];
+        plain[field.name] = typeof v === 'bigint' ? Number(v) : v;
+      }
+      rows.push(plain as T);
+    }
+    return rows;
+  }
+
+  /**
+   * Loads Arrow IPC bytes emitted by the SQLite ingestion worker into `photos_raw`,
+   * exports a ZSTD-compressed `.parquet` snapshot buffer, and applies cleanup rules.
+   */
+  async loadFromArrowIPC(
+    ipcBytes: Uint8Array,
+    rules: CleanupRules
+  ): Promise<Uint8Array> {
+    const { db, conn } = await this.ensureConn();
+    await conn.query('DROP TABLE IF EXISTS photos_raw');
+    await conn.insertArrowFromIPCStream(ipcBytes, {
+      name: 'photos_raw',
+      create: true,
+    });
+    this.hasData = true;
+    await this.applyCleanupRules(rules);
+
+    await conn.query(
+      "COPY photos_raw TO 'shotstats_snapshot.parquet' (FORMAT PARQUET, COMPRESSION ZSTD)"
+    );
+    const parquetBuf = await db.copyFileToBuffer('shotstats_snapshot.parquet');
+    await db.dropFile('shotstats_snapshot.parquet');
+    return parquetBuf;
+  }
+
+  /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
+  async loadFromParquet(
+    parquetBytes: Uint8Array,
+    rules: CleanupRules
+  ): Promise<{ totalRows: number; photoCount: number; videoCount: number }> {
+    const { db, conn } = await this.ensureConn();
+    await db.registerFileBuffer('shotstats_snapshot.parquet', parquetBytes);
+    await conn.query(
+      "CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('shotstats_snapshot.parquet')"
+    );
+    await db.dropFile('shotstats_snapshot.parquet');
+    this.hasData = true;
+    await this.applyCleanupRules(rules);
+
+    const counts = await this.runRows<{
+      total_rows: number;
+      photo_count: number;
+      video_count: number;
+    }>(`
+      SELECT
+        COUNT(*) AS total_rows,
+        SUM(CASE WHEN is_video = FALSE THEN 1 ELSE 0 END) AS photo_count,
+        SUM(CASE WHEN is_video = TRUE THEN 1 ELSE 0 END) AS video_count
+      FROM photos_raw
+    `);
+
+    const c = counts[0] ?? { total_rows: 0, photo_count: 0, video_count: 0 };
+    return {
+      totalRows: Number(c.total_rows ?? 0),
+      photoCount: Number(c.photo_count ?? 0),
+      videoCount: Number(c.video_count ?? 0),
+    };
+  }
+
+  /** Re-applies camera/lens/country cleanup regexes and aliases live via `photos_clean` view. */
+  async applyCleanupRules(rules: CleanupRules): Promise<void> {
+    if (!this.hasData) return;
+    const { conn } = await this.ensureConn();
+
+    const populateAliasTable = async (
+      tableName: string,
+      aliases: CleanupRules['camera']['aliases']
+    ) => {
+      await conn.query(
+        `CREATE OR REPLACE TABLE ${tableName} (from_val VARCHAR, to_val VARCHAR)`
+      );
+      const active = aliases.filter((a) => a.enabled && a.from && a.to);
+      if (active.length === 0) return;
+      const values = active
+        .map((a) => `(${sqlQuote(a.from)}, ${sqlQuote(a.to)})`)
+        .join(', ');
+      await conn.query(`INSERT INTO ${tableName} VALUES ${values}`);
+    };
+
+    await populateAliasTable('alias_camera', rules.camera.aliases);
+    await populateAliasTable('alias_lens', rules.lens.aliases);
+    await populateAliasTable('alias_country', rules.country.aliases);
+
+    await conn.query(buildCleanupViewSql(rules));
+  }
+
+  async exportCurrentParquet(): Promise<Uint8Array> {
+    if (!this.hasData) throw new Error('No catalog snapshot loaded');
+    const { db, conn } = await this.ensureConn();
+    await conn.query(
+      "COPY photos_raw TO 'shotstats_export.parquet' (FORMAT PARQUET, COMPRESSION ZSTD)"
+    );
+    const buf = await db.copyFileToBuffer('shotstats_export.parquet');
+    await db.dropFile('shotstats_export.parquet');
+    return buf;
+  }
+
+  async querySummaryKpis(filters: GlobalFilters): Promise<SummaryKpis> {
+    if (!this.hasData) {
+      return {
+        totalShots: 0,
+        keeperCount: 0,
+        keeperRate: 0,
+        camerasCount: 0,
+        lensesCount: 0,
+        countriesCount: 0,
+        shootingDays: 0,
+        medianIso: null,
+        editedPct: 0,
+        minYear: null,
+        maxYear: null,
+      };
+    }
+    const whereSql = buildWhereClause(filters);
+    const rows = await this.runRows<{
+      total_shots: number;
+      keeper_count: number;
+      cameras_count: number;
+      lenses_count: number;
+      countries_count: number;
+      shooting_days: number;
+      median_iso: number | null;
+      edited_pct: number;
+      min_year: number | null;
+      max_year: number | null;
+    }>(`
+      SELECT
+        COUNT(*) AS total_shots,
+        SUM(CASE WHEN pick = 1 OR rating >= 3 THEN 1 ELSE 0 END) AS keeper_count,
+        COUNT(DISTINCT NULLIF(camera, 'Unknown')) AS cameras_count,
+        COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
+        COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
+        COUNT(DISTINCT CASE WHEN date_valid THEN printf('%04d-%02d-%02d', year, month, day) END) AS shooting_days,
+        MEDIAN(iso) AS median_iso,
+        ROUND(100.0 * COALESCE(AVG(CASE WHEN is_edited THEN 1.0 ELSE 0.0 END), 0), 1) AS edited_pct,
+        MIN(CASE WHEN date_valid THEN year END) AS min_year,
+        MAX(CASE WHEN date_valid THEN year END) AS max_year
+      FROM photos_clean
+      ${whereSql}
+    `);
+
+    const r = rows[0];
+    const total = Number(r?.total_shots ?? 0);
+    const keepers = Number(r?.keeper_count ?? 0);
+    return {
+      totalShots: total,
+      keeperCount: keepers,
+      keeperRate: total > 0 ? Math.round((keepers / total) * 1000) / 10 : 0,
+      camerasCount: Number(r?.cameras_count ?? 0),
+      lensesCount: Number(r?.lenses_count ?? 0),
+      countriesCount: Number(r?.countries_count ?? 0),
+      shootingDays: Number(r?.shooting_days ?? 0),
+      medianIso: r?.median_iso !== null && r?.median_iso !== undefined ? Math.round(Number(r.median_iso)) : null,
+      editedPct: Number(r?.edited_pct ?? 0),
+      minYear: r?.min_year !== null && r?.min_year !== undefined ? Number(r.min_year) : null,
+      maxYear: r?.max_year !== null && r?.max_year !== undefined ? Number(r.max_year) : null,
+    };
+  }
+
+  async queryFilterOptions(): Promise<FilterOptions> {
+    if (!this.hasData) {
+      return { years: [], cameras: [], lenses: [], countries: [], fileFormats: [], colorLabels: [] };
+    }
+
+    const [yearRows, cameraRows, lensRows, countryRows, formatRows, labelRows] =
+      await Promise.all([
+        this.runRows<{ year: number }>(
+          'SELECT DISTINCT year FROM photos_clean WHERE date_valid AND year IS NOT NULL ORDER BY year ASC'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          'SELECT camera AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          'SELECT lens AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          'SELECT country AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          'SELECT file_format AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          "SELECT color_label AS value, COUNT(*) AS count FROM photos_clean WHERE color_label != 'None' GROUP BY 1 ORDER BY count DESC"
+        ),
+      ]);
+
+    return {
+      years: yearRows.map((r) => Number(r.year)),
+      cameras: cameraRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      lenses: lensRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+    };
+  }
+
+  async queryExplorer(
+    config: ExplorerChartConfig,
+    filters: GlobalFilters
+  ): Promise<ExplorerRow[]> {
+    if (!this.hasData) return [];
+    const sql = buildExplorerQuery(config, filters);
+    const rows = await this.runRows<ExplorerRow>(sql);
+    return rows.map((r) => ({
+      x_val: String(r.x_val ?? 'Unknown'),
+      series_val: String(r.series_val ?? 'Total'),
+      metric_val: Number(r.metric_val ?? 0),
+      row_count: Number(r.row_count ?? 0),
+    }));
+  }
+
+  async queryHeatmap(
+    xDim: DimensionKey,
+    yDim: DimensionKey,
+    metric: MetricKey,
+    filters: GlobalFilters
+  ): Promise<HeatmapCell[]> {
+    if (!this.hasData) return [];
+    const sql = buildHeatmapQuery(xDim, yDim, metric, filters);
+    const rows = await this.runRows<HeatmapCell>(sql);
+    return rows.map((r) => ({
+      x_val: String(r.x_val ?? 'Unknown'),
+      y_val: String(r.y_val ?? 'Unknown'),
+      metric_val: Number(r.metric_val ?? 0),
+    }));
+  }
+
+  async queryParameterAverages(filters: GlobalFilters): Promise<ParameterAverageRow[]> {
+    if (!this.hasData) return [];
+    const whereSql = buildWhereClause(filters);
+    const cond = whereSql ? `${whereSql} AND date_valid AND year IS NOT NULL` : 'WHERE date_valid AND year IS NOT NULL';
+    const rows = await this.runRows<ParameterAverageRow>(`
+      SELECT
+        year,
+        COUNT(*) AS photos,
+        ROUND(AVG(aperture), 2) AS avg_aperture,
+        ROUND(AVG(iso), 0) AS avg_iso,
+        ROUND(AVG(focal_length), 1) AS avg_focal_length
+      FROM photos_clean
+      ${cond}
+      GROUP BY year
+      ORDER BY year ASC
+    `);
+    return rows.map((r) => ({
+      year: Number(r.year),
+      photos: Number(r.photos),
+      avg_aperture: r.avg_aperture !== null ? Number(r.avg_aperture) : null,
+      avg_iso: r.avg_iso !== null ? Number(r.avg_iso) : null,
+      avg_focal_length: r.avg_focal_length !== null ? Number(r.avg_focal_length) : null,
+    }));
+  }
+
+  async queryGpsPoints(filters: GlobalFilters, limit = 4000): Promise<GpsPointRow[]> {
+    if (!this.hasData) return [];
+    const whereSql = buildWhereClause(filters);
+    const cond = whereSql
+      ? `${whereSql} AND lat IS NOT NULL AND lon IS NOT NULL`
+      : 'WHERE lat IS NOT NULL AND lon IS NOT NULL';
+    // Cluster by ~0.05 deg (~5 km) so 165k points render smoothly on the world map
+    const rows = await this.runRows<GpsPointRow>(`
+      SELECT
+        ROUND(lat, 2) AS lat,
+        ROUND(lon, 2) AS lon,
+        COUNT(*) AS cnt,
+        ANY_VALUE(country) AS country
+      FROM photos_clean
+      ${cond}
+      GROUP BY ROUND(lat, 2), ROUND(lon, 2)
+      ORDER BY cnt DESC
+      LIMIT ${Math.max(100, Math.min(10000, limit))}
+    `);
+    return rows.map((r) => ({
+      lat: Number(r.lat),
+      lon: Number(r.lon),
+      cnt: Number(r.cnt),
+      country: String(r.country ?? 'Unknown'),
+    }));
+  }
+
+  async queryRawValueAudit(field: 'camera' | 'lens' | 'country'): Promise<RawAuditRow[]> {
+    if (!this.hasData) return [];
+    const rawCol =
+      field === 'camera' ? 'camera_raw' : field === 'lens' ? 'lens_raw' : 'country_raw';
+    const cleanCol = field;
+    const rows = await this.runRows<RawAuditRow>(`
+      SELECT
+        ${rawCol} AS raw_value,
+        ANY_VALUE(${cleanCol}) AS cleaned_value,
+        COUNT(*) AS photo_count
+      FROM photos_clean
+      GROUP BY ${rawCol}
+      ORDER BY photo_count DESC
+    `);
+    return rows.map((r) => ({
+      raw_value: String(r.raw_value ?? 'Unknown'),
+      cleaned_value: String(r.cleaned_value ?? 'Unknown'),
+      photo_count: Number(r.photo_count ?? 0),
+    }));
+  }
+
+  async queryDevelopStats(filters: GlobalFilters): Promise<{
+    total: number;
+    edited: number;
+    bw: number;
+    hdr: number;
+    masks: number;
+    aiMasks: number;
+    withFaces: number;
+  }> {
+    if (!this.hasData) {
+      return { total: 0, edited: 0, bw: 0, hdr: 0, masks: 0, aiMasks: 0, withFaces: 0 };
+    }
+    const whereSql = buildWhereClause(filters);
+    const rows = await this.runRows<{
+      total: number;
+      edited: number;
+      bw: number;
+      hdr: number;
+      masks: number;
+      ai_masks: number;
+      with_faces: number;
+    }>(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN is_edited THEN 1 ELSE 0 END) AS edited,
+        SUM(CASE WHEN is_bw THEN 1 ELSE 0 END) AS bw,
+        SUM(CASE WHEN is_hdr THEN 1 ELSE 0 END) AS hdr,
+        SUM(CASE WHEN has_masks THEN 1 ELSE 0 END) AS masks,
+        SUM(CASE WHEN has_ai_masks THEN 1 ELSE 0 END) AS ai_masks,
+        SUM(CASE WHEN face_count > 0 THEN 1 ELSE 0 END) AS with_faces
+      FROM photos_clean
+      ${whereSql}
+    `);
+    const r = rows[0];
+    return {
+      total: Number(r?.total ?? 0),
+      edited: Number(r?.edited ?? 0),
+      bw: Number(r?.bw ?? 0),
+      hdr: Number(r?.hdr ?? 0),
+      masks: Number(r?.masks ?? 0),
+      aiMasks: Number(r?.ai_masks ?? 0),
+      withFaces: Number(r?.with_faces ?? 0),
+    };
+  }
+}
+
+export const duckdbEngine = new DuckDbEngine();
