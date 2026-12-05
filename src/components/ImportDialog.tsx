@@ -151,7 +151,7 @@ export function ImportDialog({
             <strong>Offline GPS → Country fallback</strong>
             <br />
             <span className="card-subtitle">
-              Fill missing IPTC countries from GPS coordinates using bundled Natural Earth boundaries (\$0, offline).
+              Fill missing IPTC countries from GPS coordinates using bundled Natural Earth boundaries ($0, offline).
             </span>
           </span>
           <input

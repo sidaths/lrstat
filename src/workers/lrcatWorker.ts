@@ -124,29 +124,16 @@ async function loadCatalogLookups(
   sqlite3: SQLite.SQLiteAPI,
   db: number
 ): Promise<CatalogLookups> {
-  const [
-    cameras,
-    cameraSNs,
-    lenses,
-    countries,
-    isoCountryCodes,
-    states,
-    cities,
-    subLocations,
-    rootFolders,
-    folderRows,
-  ] = await Promise.all([
-    queryRows(sqlite3, db, LOOKUP_QUERIES.cameras),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.cameraSNs),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.lenses),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.countries),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.isoCountryCodes),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.states),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.cities),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.subLocations),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.rootFolders),
-    queryRows(sqlite3, db, LOOKUP_QUERIES.folders),
-  ]);
+  const cameras = await queryRows(sqlite3, db, LOOKUP_QUERIES.cameras);
+  const cameraSNs = await queryRows(sqlite3, db, LOOKUP_QUERIES.cameraSNs);
+  const lenses = await queryRows(sqlite3, db, LOOKUP_QUERIES.lenses);
+  const countries = await queryRows(sqlite3, db, LOOKUP_QUERIES.countries);
+  const isoCountryCodes = await queryRows(sqlite3, db, LOOKUP_QUERIES.isoCountryCodes);
+  const states = await queryRows(sqlite3, db, LOOKUP_QUERIES.states);
+  const cities = await queryRows(sqlite3, db, LOOKUP_QUERIES.cities);
+  const subLocations = await queryRows(sqlite3, db, LOOKUP_QUERIES.subLocations);
+  const rootFolders = await queryRows(sqlite3, db, LOOKUP_QUERIES.rootFolders);
+  const folderRows = await queryRows(sqlite3, db, LOOKUP_QUERIES.folders);
 
   const folders = new Map<number, { pathFromRoot: string; rootFolderId: number | null }>();
   for (const r of folderRows) {
@@ -435,6 +422,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
   let db: number | null = null;
   try {
     db = await sqlite3.open_v2(catalogName, SQLite.SQLITE_OPEN_READONLY, vfs.name);
+    await sqlite3.exec(db, 'PRAGMA temp_store = MEMORY;');
 
     let catalogDbVersion: string | undefined;
     if (await tableExists(sqlite3, db, 'Adobe_variablesTable')) {
@@ -530,7 +518,11 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     );
   } finally {
     if (db !== null) {
-      await sqlite3.close(db);
+      try {
+        await sqlite3.close(db);
+      } catch {
+        // Ignore close errors so original ingestion errors are preserved
+      }
     }
   }
 }
