@@ -1,0 +1,343 @@
+import { useEffect, useMemo, useState } from 'react';
+import { EChartCard } from '../EChart';
+import {
+  duckdbEngine,
+  type ExplorerRow,
+  type HeatmapCell,
+} from '../../lib/duckdbEngine';
+import {
+  buildHeatmapEChartOption,
+  buildSeriesOption,
+} from '../../lib/chartOptions';
+import {
+  APERTURE_BUCKET_ORDER,
+  FOCAL_LENGTH_BUCKET_ORDER,
+} from '../../lib/exifFormat';
+import type { ExplorerChartConfig } from '../../types/photo';
+import type { DashboardProps } from './types';
+
+const TOP_CAMERAS_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'camera',
+  yDim: 'lens',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+};
+
+const TOP_LENSES_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'lens',
+  yDim: 'camera',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+};
+
+const FOCAL_LENGTH_CONFIG: ExplorerChartConfig = {
+  chartType: 'bar',
+  xDim: 'focal_length_bucket',
+  yDim: 'aperture_bucket',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 20,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const APERTURE_CONFIG: ExplorerChartConfig = {
+  chartType: 'bar',
+  xDim: 'aperture_bucket',
+  yDim: 'focal_length_bucket',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 20,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const SHUTTER_CONFIG: ExplorerChartConfig = {
+  chartType: 'bar',
+  xDim: 'shutter_bucket',
+  yDim: 'iso_bucket',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 20,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const ISO_CONFIG: ExplorerChartConfig = {
+  chartType: 'bar',
+  xDim: 'iso_bucket',
+  yDim: 'shutter_bucket',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 20,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const HEATMAP_CONFIG: ExplorerChartConfig = {
+  chartType: 'heatmap',
+  xDim: 'focal_length_bucket',
+  yDim: 'aperture_bucket',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const FOCAL_X_ORDER: string[] = FOCAL_LENGTH_BUCKET_ORDER.filter(
+  (b) => b !== 'Unknown'
+);
+const APERTURE_Y_ORDER: string[] = APERTURE_BUCKET_ORDER.filter(
+  (b) => b !== 'Unknown'
+);
+
+interface GearData {
+  cameras: ExplorerRow[];
+  lenses: ExplorerRow[];
+  focalLengths: ExplorerRow[];
+  apertures: ExplorerRow[];
+  shutters: ExplorerRow[];
+  isos: ExplorerRow[];
+  heatmap: HeatmapCell[];
+}
+
+const EMPTY_DATA: GearData = {
+  cameras: [],
+  lenses: [],
+  focalLengths: [],
+  apertures: [],
+  shutters: [],
+  isos: [],
+  heatmap: [],
+};
+
+export function GearDashboard({
+  filters,
+  theme,
+  onCrossFilter,
+  onOpenInExplorer,
+}: DashboardProps) {
+  const [data, setData] = useState<GearData>(EMPTY_DATA);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+
+    Promise.all([
+      duckdbEngine.queryExplorer(TOP_CAMERAS_CONFIG, filters),
+      duckdbEngine.queryExplorer(TOP_LENSES_CONFIG, filters),
+      duckdbEngine.queryExplorer(FOCAL_LENGTH_CONFIG, filters),
+      duckdbEngine.queryExplorer(APERTURE_CONFIG, filters),
+      duckdbEngine.queryExplorer(SHUTTER_CONFIG, filters),
+      duckdbEngine.queryExplorer(ISO_CONFIG, filters),
+      duckdbEngine.queryHeatmap(
+        'focal_length_bucket',
+        'aperture_bucket',
+        'count',
+        filters
+      ),
+    ])
+      .then(
+        ([
+          cameras,
+          lenses,
+          focalLengths,
+          apertures,
+          shutters,
+          isos,
+          heatmap,
+        ]) => {
+          if (cancelled) return;
+          setData({
+            cameras: cameras.slice(0, TOP_CAMERAS_CONFIG.topN),
+            lenses: lenses.slice(0, TOP_LENSES_CONFIG.topN),
+            focalLengths,
+            apertures,
+            shutters,
+            isos,
+            heatmap,
+          });
+          setLoading(false);
+        }
+      )
+      .catch(() => {
+        if (!cancelled) {
+          setData(EMPTY_DATA);
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filters]);
+
+  const camerasOption = useMemo(
+    () => buildSeriesOption(TOP_CAMERAS_CONFIG, data.cameras, theme),
+    [data.cameras, theme]
+  );
+
+  const lensesOption = useMemo(
+    () => buildSeriesOption(TOP_LENSES_CONFIG, data.lenses, theme),
+    [data.lenses, theme]
+  );
+
+  const focalOption = useMemo(
+    () => buildSeriesOption(FOCAL_LENGTH_CONFIG, data.focalLengths, theme),
+    [data.focalLengths, theme]
+  );
+
+  const apertureOption = useMemo(
+    () => buildSeriesOption(APERTURE_CONFIG, data.apertures, theme),
+    [data.apertures, theme]
+  );
+
+  const shutterOption = useMemo(
+    () => buildSeriesOption(SHUTTER_CONFIG, data.shutters, theme),
+    [data.shutters, theme]
+  );
+
+  const isoOption = useMemo(
+    () => buildSeriesOption(ISO_CONFIG, data.isos, theme),
+    [data.isos, theme]
+  );
+
+  const heatmapOption = useMemo(
+    () =>
+      buildHeatmapEChartOption(
+        data.heatmap,
+        theme,
+        FOCAL_X_ORDER,
+        APERTURE_Y_ORDER
+      ),
+    [data.heatmap, theme]
+  );
+
+  return (
+    <div className="dashboard-grid">
+      <EChartCard
+        title="Top Cameras"
+        subtitle="Top 15 camera bodies by photo count (click bar to filter)"
+        className="col-6"
+        height={360}
+        option={camerasOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.cameras.length === 0 ? 'No matching camera data' : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ cameras: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(TOP_CAMERAS_CONFIG)}
+      />
+
+      <EChartCard
+        title="Top Lenses"
+        subtitle="Top 15 lenses by photo count (click bar to filter)"
+        className="col-6"
+        height={360}
+        option={lensesOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.lenses.length === 0 ? 'No matching lens data' : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(TOP_LENSES_CONFIG)}
+      />
+
+      <EChartCard
+        title="Photos by Focal Length Range"
+        subtitle="Click a focal length bucket to filter"
+        className="col-6"
+        height={310}
+        option={focalOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.focalLengths.length === 0
+            ? 'No matching focal length data'
+            : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ focalLengthBucket: p.name })}
+        onOpenInExplorer={() => onOpenInExplorer(FOCAL_LENGTH_CONFIG)}
+      />
+
+      <EChartCard
+        title="Aperture Distribution"
+        subtitle="Click an aperture range to filter"
+        className="col-6"
+        height={310}
+        option={apertureOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.apertures.length === 0
+            ? 'No matching aperture data'
+            : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ apertureBucket: p.name })}
+        onOpenInExplorer={() => onOpenInExplorer(APERTURE_CONFIG)}
+      />
+
+      <EChartCard
+        title="Shutter Speed Distribution"
+        subtitle="Click a shutter speed range to filter"
+        className="col-6"
+        height={310}
+        option={shutterOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.shutters.length === 0
+            ? 'No matching shutter speed data'
+            : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ shutterBucket: p.name })}
+        onOpenInExplorer={() => onOpenInExplorer(SHUTTER_CONFIG)}
+      />
+
+      <EChartCard
+        title="ISO Sensitivity Distribution"
+        subtitle="Click an ISO range to filter"
+        className="col-6"
+        height={310}
+        option={isoOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.isos.length === 0 ? 'No matching ISO data' : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ isoBucket: p.name })}
+        onOpenInExplorer={() => onOpenInExplorer(ISO_CONFIG)}
+      />
+
+      <EChartCard
+        title="Focal Length × Aperture Heatmap"
+        subtitle="Shot density across focal length and aperture combinations"
+        className="col-12"
+        height={380}
+        option={heatmapOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.heatmap.length === 0
+            ? 'No matching focal length / aperture pairs'
+            : undefined
+        }
+        onPointClick={(p) => {
+          if (Array.isArray(p.value) && p.value.length >= 2) {
+            const fl = FOCAL_X_ORDER[Number(p.value[0])];
+            const ap = APERTURE_Y_ORDER[Number(p.value[1])];
+            if (fl && ap) {
+              onCrossFilter({ focalLengthBucket: fl, apertureBucket: ap });
+            }
+          }
+        }}
+        onOpenInExplorer={() => onOpenInExplorer(HEATMAP_CONFIG)}
+      />
+    </div>
+  );
+}

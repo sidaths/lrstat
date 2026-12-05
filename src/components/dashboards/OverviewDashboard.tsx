@@ -1,0 +1,455 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { ExplorerChartConfig } from '../../types/photo';
+import {
+  duckdbEngine,
+  type ExplorerRow,
+  type HeatmapCell,
+  type ParameterAverageRow,
+  type SummaryKpis,
+} from '../../lib/duckdbEngine';
+import { buildHeatmapEChartOption, buildSeriesOption } from '../../lib/chartOptions';
+import { EChartCard } from '../EChart';
+import type { DashboardProps } from './types';
+
+const MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const EMPTY_KPIS: SummaryKpis = {
+  totalShots: 0,
+  keeperCount: 0,
+  keeperRate: 0,
+  camerasCount: 0,
+  lensesCount: 0,
+  countriesCount: 0,
+  shootingDays: 0,
+  medianIso: null,
+  editedPct: 0,
+  minYear: null,
+  maxYear: null,
+};
+
+const YEAR_CAMERA_BASE: Omit<ExplorerChartConfig, 'chartType'> = {
+  xDim: 'year',
+  yDim: 'month',
+  breakdownDim: 'camera',
+  metric: 'count',
+  topN: 10,
+  sortOrder: 'dim_asc',
+  hideUnknown: false,
+};
+
+const HEATMAP_EXPLORER_CONFIG: ExplorerChartConfig = {
+  chartType: 'heatmap',
+  xDim: 'year',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 50,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const HOUR_CONFIG: ExplorerChartConfig = {
+  chartType: 'area',
+  xDim: 'hour',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 24,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const RATING_CONFIG: ExplorerChartConfig = {
+  chartType: 'bar',
+  xDim: 'rating',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 10,
+  sortOrder: 'dim_asc',
+  hideUnknown: false,
+};
+
+const PICK_CONFIG: ExplorerChartConfig = {
+  chartType: 'pie',
+  xDim: 'pick_label',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 10,
+  sortOrder: 'metric_desc',
+  hideUnknown: false,
+};
+
+const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'color_label',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 10,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+};
+
+export function OverviewDashboard({
+  filters,
+  theme,
+  onCrossFilter,
+  onOpenInExplorer,
+}: DashboardProps) {
+  const [kpis, setKpis] = useState<SummaryKpis>(EMPTY_KPIS);
+  const [yearCameraMode, setYearCameraMode] = useState<'stacked_bar' | 'stacked_bar_100'>(
+    'stacked_bar'
+  );
+  const [yearCameraRows, setYearCameraRows] = useState<ExplorerRow[]>([]);
+  const [heatmapCells, setHeatmapCells] = useState<HeatmapCell[]>([]);
+  const [hourRows, setHourRows] = useState<ExplorerRow[]>([]);
+  const [ratingRows, setRatingRows] = useState<ExplorerRow[]>([]);
+  const [pickRows, setPickRows] = useState<ExplorerRow[]>([]);
+  const [colorRows, setColorRows] = useState<ExplorerRow[]>([]);
+  const [paramRows, setParamRows] = useState<ParameterAverageRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    Promise.all([
+      duckdbEngine.querySummaryKpis(filters),
+      duckdbEngine.queryExplorer({ ...YEAR_CAMERA_BASE, chartType: 'stacked_bar' }, filters),
+      duckdbEngine.queryHeatmap('year', 'month', 'count', filters),
+      duckdbEngine.queryExplorer(HOUR_CONFIG, filters),
+      duckdbEngine.queryExplorer(RATING_CONFIG, filters),
+      duckdbEngine.queryExplorer(PICK_CONFIG, filters),
+      duckdbEngine.queryExplorer(COLOR_LABEL_CONFIG, filters),
+      duckdbEngine.queryParameterAverages(filters),
+    ])
+      .then(
+        ([
+          summary,
+          ycRows,
+          hmCells,
+          hrRows,
+          rtRows,
+          pkRows,
+          clRows,
+          paRows,
+        ]) => {
+          if (cancelled) return;
+          setKpis(summary);
+          setYearCameraRows(ycRows);
+          setHeatmapCells(hmCells);
+          setHourRows(hrRows);
+          setRatingRows(rtRows);
+          setPickRows(pkRows);
+          setColorRows(clRows);
+          setParamRows(paRows);
+          setLoading(false);
+        }
+      )
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filters]);
+
+  const yearCameraConfig = useMemo<ExplorerChartConfig>(
+    () => ({ ...YEAR_CAMERA_BASE, chartType: yearCameraMode }),
+    [yearCameraMode]
+  );
+
+  const yearCameraOption = useMemo(
+    () => buildSeriesOption(yearCameraConfig, yearCameraRows, theme),
+    [yearCameraConfig, yearCameraRows, theme]
+  );
+
+  const heatmapOption = useMemo(
+    () => buildHeatmapEChartOption(heatmapCells, theme, undefined, MONTH_LABELS),
+    [heatmapCells, theme]
+  );
+
+  const hourOption = useMemo(
+    () => buildSeriesOption(HOUR_CONFIG, hourRows, theme),
+    [hourRows, theme]
+  );
+
+  const ratingOption = useMemo(
+    () => buildSeriesOption(RATING_CONFIG, ratingRows, theme),
+    [ratingRows, theme]
+  );
+
+  const pickOption = useMemo(
+    () => buildSeriesOption(PICK_CONFIG, pickRows, theme),
+    [pickRows, theme]
+  );
+
+  const colorOption = useMemo(
+    () => buildSeriesOption(COLOR_LABEL_CONFIG, colorRows, theme),
+    [colorRows, theme]
+  );
+
+  const yearSpanLabel =
+    kpis.minYear !== null && kpis.maxYear !== null
+      ? kpis.minYear === kpis.maxYear
+        ? String(kpis.minYear)
+        : `${kpis.minYear}–${kpis.maxYear}`
+      : '—';
+
+  const handleYearCameraClick = ({ name }: { name: string; seriesName?: string }) => {
+    const yr = Number(name);
+    if (!Number.isFinite(yr) || yr <= 0) return;
+    const isSameYear = filters.yearFrom === yr && filters.yearTo === yr;
+    onCrossFilter(isSameYear ? { yearFrom: null, yearTo: null } : { yearFrom: yr, yearTo: yr });
+  };
+
+  const handleHeatmapClick = ({ value }: { name: string; value?: unknown }) => {
+    if (!Array.isArray(value) || value.length < 1) return;
+    const xs = Array.from(new Set(heatmapCells.map((c) => c.x_val)));
+    const yr = Number(xs[Number(value[0])]);
+    if (!Number.isFinite(yr) || yr <= 0) return;
+    const isSameYear = filters.yearFrom === yr && filters.yearTo === yr;
+    onCrossFilter(isSameYear ? { yearFrom: null, yearTo: null } : { yearFrom: yr, yearTo: yr });
+  };
+
+  const handleRatingClick = ({ name }: { name: string }) => {
+    if (name === 'Unrated') {
+      onCrossFilter({ minRating: 0 });
+      return;
+    }
+    const match = /^([1-5])\b/.exec(name);
+    if (!match) return;
+    const rating = Number(match[1]);
+    onCrossFilter({ minRating: filters.minRating === rating ? 0 : rating });
+  };
+
+  const handlePickClick = ({ name }: { name: string }) => {
+    const mapped =
+      name === 'Picked'
+        ? 'picked'
+        : name === 'Rejected'
+          ? 'rejected'
+          : name === 'Unflagged'
+            ? 'unflagged'
+            : null;
+    if (!mapped) return;
+    onCrossFilter({ pick: filters.pick === mapped ? 'all' : mapped });
+  };
+
+  const handleColorClick = ({ name }: { name: string }) => {
+    if (!name || name === 'None') return;
+    const alreadyOnly = filters.colorLabels.length === 1 && filters.colorLabels[0] === name;
+    onCrossFilter({ colorLabels: alreadyOnly ? [] : [name] });
+  };
+
+  return (
+    <>
+      {error && <div className="error-banner">{error}</div>}
+
+      <section className="kpi-grid" aria-label="Catalog Summary KPIs">
+        <article className="kpi-card">
+          <span className="kpi-label">Total Shots</span>
+          <span className="kpi-value">{kpis.totalShots.toLocaleString()}</span>
+          <span className="kpi-sub">{yearSpanLabel}</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Keepers</span>
+          <span className="kpi-value">{kpis.keeperCount.toLocaleString()}</span>
+          <span className="kpi-sub">{kpis.keeperRate.toFixed(1)}% keeper rate</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Cameras</span>
+          <span className="kpi-value">{kpis.camerasCount.toLocaleString()}</span>
+          <span className="kpi-sub">distinct bodies</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Lenses</span>
+          <span className="kpi-value">{kpis.lensesCount.toLocaleString()}</span>
+          <span className="kpi-sub">distinct lenses</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Countries</span>
+          <span className="kpi-value">{kpis.countriesCount.toLocaleString()}</span>
+          <span className="kpi-sub">locations visited</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Shooting Days</span>
+          <span className="kpi-value">{kpis.shootingDays.toLocaleString()}</span>
+          <span className="kpi-sub">active days</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Median ISO</span>
+          <span className="kpi-value">
+            {kpis.medianIso !== null ? kpis.medianIso.toLocaleString() : '—'}
+          </span>
+          <span className="kpi-sub">catalog median</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Edited %</span>
+          <span className="kpi-value">{kpis.editedPct.toFixed(1)}%</span>
+          <span className="kpi-sub">developed in LR</span>
+        </article>
+      </section>
+
+      <div className="dashboard-grid">
+        <EChartCard
+          className="col-12"
+          title="Shots per Year by Camera"
+          subtitle="Top 10 camera bodies by volume; click a bar to filter by year"
+          option={yearCameraOption}
+          height={350}
+          loading={loading}
+          emptyMessage={!loading && yearCameraRows.length === 0 ? 'No matching shots' : undefined}
+          headerRight={
+            <div className="segmented" role="group" aria-label="Chart scale">
+              <button
+                type="button"
+                aria-pressed={yearCameraMode === 'stacked_bar'}
+                onClick={() => setYearCameraMode('stacked_bar')}
+              >
+                Count
+              </button>
+              <button
+                type="button"
+                aria-pressed={yearCameraMode === 'stacked_bar_100'}
+                onClick={() => setYearCameraMode('stacked_bar_100')}
+              >
+                100%
+              </button>
+            </div>
+          }
+          onPointClick={handleYearCameraClick}
+          onOpenInExplorer={() => onOpenInExplorer(yearCameraConfig)}
+        />
+
+        <EChartCard
+          className="col-6"
+          title="Shooting Activity: Year × Month"
+          subtitle="Monthly cadence across years; click a cell to filter year"
+          option={heatmapOption}
+          height={340}
+          loading={loading}
+          emptyMessage={!loading && heatmapCells.length === 0 ? 'No dated shots' : undefined}
+          onPointClick={handleHeatmapClick}
+          onOpenInExplorer={() => onOpenInExplorer(HEATMAP_EXPLORER_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-6"
+          title="Shooting Cadence by Hour of Day"
+          subtitle="Capture distribution across local hours"
+          option={hourOption}
+          height={340}
+          loading={loading}
+          emptyMessage={!loading && hourRows.length === 0 ? 'No hourly timestamps' : undefined}
+          onOpenInExplorer={() => onOpenInExplorer(HOUR_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-4"
+          title="Ratings Distribution"
+          subtitle="Click a bar to set minimum star rating"
+          option={ratingOption}
+          height={300}
+          loading={loading}
+          emptyMessage={!loading && ratingRows.length === 0 ? 'No rating data' : undefined}
+          onPointClick={handleRatingClick}
+          onOpenInExplorer={() => onOpenInExplorer(RATING_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-4"
+          title="Pick / Reject Flags"
+          subtitle="Click a slice to filter pick status"
+          option={pickOption}
+          height={300}
+          loading={loading}
+          emptyMessage={!loading && pickRows.length === 0 ? 'No flag data' : undefined}
+          onPointClick={handlePickClick}
+          onOpenInExplorer={() => onOpenInExplorer(PICK_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-4"
+          title="Color Labels"
+          subtitle="Click a bar to filter by color label"
+          option={colorOption}
+          height={300}
+          loading={loading}
+          emptyMessage={!loading && colorRows.length === 0 ? 'No color labels' : undefined}
+          onPointClick={handleColorClick}
+          onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
+        />
+
+        <section className="card col-12">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Parameter Averages by Year</h3>
+              <p className="card-subtitle">
+                Annual photo count with average aperture, ISO, and focal length
+              </p>
+            </div>
+          </div>
+          {paramRows.length === 0 && !loading ? (
+            <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
+              No yearly parameter data for the current filters.
+            </div>
+          ) : (
+            <div className="table-wrap" style={{ opacity: loading ? 0.6 : 1 }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Year</th>
+                    <th className="num">Photos</th>
+                    <th className="num">Avg Aperture</th>
+                    <th className="num">Avg ISO</th>
+                    <th className="num">Avg Focal Length</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paramRows.map((row) => (
+                    <tr key={row.year}>
+                      <td>{row.year}</td>
+                      <td className="num">{row.photos.toLocaleString()}</td>
+                      <td className="num">
+                        {row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}
+                      </td>
+                      <td className="num">
+                        {row.avg_iso !== null ? Math.round(row.avg_iso).toLocaleString() : '—'}
+                      </td>
+                      <td className="num">
+                        {row.avg_focal_length !== null
+                          ? `${row.avg_focal_length.toFixed(1)} mm`
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
