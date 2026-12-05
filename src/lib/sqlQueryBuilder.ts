@@ -184,7 +184,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
     case 'year':
       return {
         selectExpr: "COALESCE(CAST(year AS VARCHAR), 'Unknown')",
-        orderExpr: `TRY_CAST(${alias} AS INTEGER) NULLS LAST`,
+        orderExpr: `TRY_CAST(${alias} AS INTEGER)`,
         unknownFilterExpr: 'year IS NOT NULL',
       };
     case 'year_month':
@@ -423,9 +423,9 @@ export function buildExplorerQuery(
       config.sortOrder === 'metric_asc'
         ? 'metric_val ASC NULLS LAST'
         : config.sortOrder === 'dim_asc'
-          ? `${xSpec.orderExpr} ASC`
+          ? `${xSpec.orderExpr} ASC NULLS LAST`
           : config.sortOrder === 'dim_desc'
-            ? `${xSpec.orderExpr} DESC`
+            ? `${xSpec.orderExpr} DESC NULLS LAST`
             : 'metric_val DESC NULLS LAST';
 
     return `
@@ -444,7 +444,7 @@ SELECT
     config.metric === 'pct'
       ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
       : config.metric === 'cumulative'
-        ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
+        ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ASC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
         : 'metric_val'
   } AS metric_val,
   row_count
@@ -464,9 +464,9 @@ ${limitSql}
 
   const xOrderExpr =
     config.sortOrder === 'dim_asc'
-      ? `${xSpec.orderExpr} ASC`
+      ? `${xSpec.orderExpr} ASC NULLS LAST`
       : config.sortOrder === 'dim_desc'
-        ? `${xSpec.orderExpr} DESC`
+        ? `${xSpec.orderExpr} DESC NULLS LAST`
         : config.sortOrder === 'metric_asc'
           ? 'x_total ASC'
           : 'x_total DESC';
@@ -556,6 +556,6 @@ SELECT
   ${metricExpr} AS metric_val
 ${fromSql}
 GROUP BY 1, 2
-ORDER BY ${xSpec.orderExpr} ASC, ${ySpec.orderExpr} ASC
+ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, ${ySpec.orderExpr} ASC NULLS LAST
 `.trim();
 }

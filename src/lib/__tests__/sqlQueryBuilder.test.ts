@@ -82,4 +82,43 @@ describe('sqlQueryBuilder', () => {
     const heatmap = buildHeatmapQuery('focal_length_bucket', 'aperture_bucket', 'count', filters);
     expect(heatmap).toContain('GROUP BY 1, 2');
   });
+
+  it('places NULLS LAST after ASC/DESC for year ordering in explorer and heatmaps', () => {
+    const filters = createDefaultFilters();
+    const singleAsc = buildExplorerQuery(
+      {
+        chartType: 'line',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'cumulative',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(singleAsc).toContain('TRY_CAST(x_val AS INTEGER) ASC NULLS LAST');
+    expect(singleAsc).not.toMatch(/NULLS LAST\s+(ASC|DESC)/i);
+
+    const breakdownDesc = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'camera',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'dim_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(breakdownDesc).toContain('TRY_CAST(x_val AS INTEGER) DESC NULLS LAST');
+    expect(breakdownDesc).not.toMatch(/NULLS LAST\s+(ASC|DESC)/i);
+
+    const yearMonthHeatmap = buildHeatmapQuery('year', 'month', 'count', filters);
+    expect(yearMonthHeatmap).toContain('TRY_CAST(x_val AS INTEGER) ASC NULLS LAST');
+    expect(yearMonthHeatmap).not.toMatch(/NULLS LAST\s+(ASC|DESC)/i);
+  });
 });
