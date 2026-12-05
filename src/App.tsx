@@ -7,6 +7,8 @@ import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { GearDashboard } from './components/dashboards/GearDashboard';
 import { TravelDashboard } from './components/dashboards/TravelDashboard';
 import { CullingDashboard } from './components/dashboards/CullingDashboard';
+import { ExplorerView } from './components/ExplorerView';
+import { CustomDashboardView } from './components/CustomDashboardView';
 import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
@@ -41,7 +43,7 @@ export function App() {
   const [ingestBusy, setIngestBusy] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
-  const [, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
+  const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = workspace.theme;
@@ -308,10 +310,31 @@ export function App() {
                 onOpenInExplorer={handleOpenInExplorer}
               />
             )}
-            {(activeTab === 'explorer' || activeTab === 'custom' || activeTab === 'cleanup') && (
+            {activeTab === 'explorer' && (
+              <ExplorerView
+                filters={filters}
+                theme={workspace.theme}
+                seedConfig={explorerSeed}
+                onSaveChart={(chart) =>
+                  setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
+                }
+              />
+            )}
+            {activeTab === 'custom' && (
+              <CustomDashboardView
+                charts={workspace.savedCharts}
+                filters={filters}
+                theme={workspace.theme}
+                onUpdateCharts={(savedCharts) =>
+                  setWorkspace((w) => ({ ...w, savedCharts }))
+                }
+                onEditInExplorer={handleOpenInExplorer}
+              />
+            )}
+            {activeTab === 'cleanup' && (
               <section className="card col-12">
-                <h2 className="card-title">{activeTab}</h2>
-                <p className="card-subtitle">View wiring in progress.</p>
+                <h2 className="card-title">Cleanup Rules</h2>
+                <p className="card-subtitle">Cleanup manager wiring in progress.</p>
               </section>
             )}
           </>
