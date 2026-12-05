@@ -9,6 +9,7 @@ import { TravelDashboard } from './components/dashboards/TravelDashboard';
 import { CullingDashboard } from './components/dashboards/CullingDashboard';
 import { ExplorerView } from './components/ExplorerView';
 import { CustomDashboardView } from './components/CustomDashboardView';
+import { CleanupManagerView } from './components/CleanupManagerView';
 import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
@@ -332,10 +333,14 @@ export function App() {
               />
             )}
             {activeTab === 'cleanup' && (
-              <section className="card col-12">
-                <h2 className="card-title">Cleanup Rules</h2>
-                <p className="card-subtitle">Cleanup manager wiring in progress.</p>
-              </section>
+              <CleanupManagerView
+                rules={workspace.cleanupRules}
+                onChangeRules={async (cleanupRules) => {
+                  setWorkspace((w) => ({ ...w, cleanupRules }));
+                  await duckdbEngine.applyCleanupRules(cleanupRules);
+                  await refreshOptions();
+                }}
+              />
             )}
           </>
         )}
