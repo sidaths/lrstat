@@ -36,4 +36,6 @@ ShotStats runs 100% client-side in the browser (designed for static hosting or G
 - Commit each logical feature independently; avoid monolithic commits.
 - Prefix every commit title with `feat:`, `fix:`, or `cleanup:` followed by a concise summary.
 - Include a descriptive multi-line commit body explaining what changed and why.
-- Keep **every line** (title and body) **at most 120 characters wide**.
+- Keep **every line** (title and body) **at most 80 characters wide**.
+- While commits are local-only (not yet pushed upstream), drop an unwanted tip commit (e.g., via `git reset`) rather than creating a separate revert commit.
+- While commits are not yet pushed upstream, fold tweaks or bug fixes into the commit that introduced the feature/bug (e.g., via `git commit --amend` or `git rebase -i` / fixup) rather than adding a separate follow-up commit where possible.
