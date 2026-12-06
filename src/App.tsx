@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FolderUp, Sparkles } from 'lucide-react';
+import { FolderUp } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogo';
 import { Header, type ActiveTab } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
@@ -366,7 +367,7 @@ export function App() {
           </div>
         ) : !metadata ? (
           <section className="empty-hero" aria-label="Welcome">
-            <Sparkles size={34} color="var(--accent)" aria-hidden="true" />
+            <BrandLogo size={64} className="hero-logo" />
             <h2>Explore Your Lightroom Classic Library</h2>
             <p>
               Select your local <code>.lrcat</code> catalog to ingest EXIF, gear, locations,

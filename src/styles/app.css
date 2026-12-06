@@ -40,14 +40,7 @@
 .brand-mark {
   inline-size: 32px;
   block-size: 32px;
-  border-radius: 8px;
-  background: var(--brand-gradient);
-  color: var(--brand-text);
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
+  display: block;
   flex-shrink: 0;
 }
 

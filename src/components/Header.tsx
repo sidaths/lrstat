@@ -20,6 +20,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { nextThemePreference } from '../lib/theme';
+import { BrandLogo } from './BrandLogo';
 import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/photo';
 
 export type ActiveTab =
@@ -97,9 +98,7 @@ export function Header({
   return (
     <header className="app-header">
       <div className="brand">
-        <div className="brand-mark" aria-hidden="true">
-          SS
-        </div>
+        <BrandLogo size={32} className="brand-mark" />
         <div className="brand-text">
           <div className="brand-title" title={metadata?.sourceFileName}>
             {metadata ? metadata.sourceFileName : 'No catalog loaded'}
