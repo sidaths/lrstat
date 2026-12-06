@@ -20,17 +20,17 @@ export const CHART_PALETTE_DARK = [
 ];
 
 export const CHART_PALETTE_LIGHT = [
-  '#d97706',
-  '#0891b2',
-  '#4f46e5',
-  '#059669',
-  '#e11d48',
-  '#9333ea',
-  '#0d9488',
-  '#ea580c',
-  '#2563eb',
-  '#db2777',
-  '#65a30d',
+  '#c2410c',
+  '#0e7490',
+  '#4338ca',
+  '#047857',
+  '#be123c',
+  '#7e22ce',
+  '#0f766e',
+  '#b45309',
+  '#1d4ed8',
+  '#be185d',
+  '#4d7c0f',
   '#475569',
 ];
 
@@ -61,6 +61,8 @@ export interface ChartThemeColors {
   gpsPoint: string;
   gpsPointBorder: string;
   gpsPointEmphasis: string;
+  treemapLabel: string;
+  treemapLabelShadow: string;
   areaOpacity: number;
 }
 
@@ -100,13 +102,15 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         gpsPoint: '#f59e0b',
         gpsPointBorder: 'rgba(13, 15, 20, 0.45)',
         gpsPointEmphasis: '#fbbf24',
+        treemapLabel: '#ffffff',
+        treemapLabelShadow: 'rgba(0, 0, 0, 0.45)',
         areaOpacity: 0.22,
       }
     : {
         palette: CHART_PALETTE_LIGHT,
         surface: '#ffffff',
         text: '#334155',
-        muted: '#64748b',
+        muted: '#5b6b82',
         axisLine: 'rgba(15, 23, 42, 0.16)',
         splitLine: 'rgba(15, 23, 42, 0.08)',
         axisPointerLine: 'rgba(15, 23, 42, 0.25)',
@@ -114,19 +118,21 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#ffffff',
         tooltipBorder: '#cbd5e1',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);',
-        heatmapRange: ['#fef3c7', '#fbbf24', '#ea580c', '#9a3412'],
+        heatmapRange: ['#ffedd5', '#fdba74', '#ea580c', '#9a3412'],
         heatmapSplitArea: ['rgba(15, 23, 42, 0.015)', 'rgba(15, 23, 42, 0.04)'],
         heatmapBorder: '#ffffff',
         heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
-        mapArea: '#e8edf4',
+        mapArea: '#e5ebf3',
         mapBorder: '#94a3b8',
-        mapVisualRange: ['#fde68a', '#f59e0b', '#ea580c', '#9a3412'],
-        mapEmphasisArea: '#0284c7',
+        mapVisualRange: ['#fed7aa', '#fb923c', '#c2410c', '#7c2d12'],
+        mapEmphasisArea: '#0369a1',
         mapEmphasisLabel: '#ffffff',
         mapEmphasisLabelBorder: 'rgba(15, 23, 42, 0.45)',
-        gpsPoint: '#d97706',
-        gpsPointBorder: 'rgba(255, 255, 255, 0.78)',
-        gpsPointEmphasis: '#9a3412',
+        gpsPoint: '#c2410c',
+        gpsPointBorder: 'rgba(255, 255, 255, 0.85)',
+        gpsPointEmphasis: '#7c2d12',
+        treemapLabel: '#ffffff',
+        treemapLabelShadow: 'rgba(15, 23, 42, 0.35)',
         areaOpacity: 0.16,
       };
 }
@@ -210,8 +216,8 @@ export function buildSeriesOption(
           label: {
             show: true,
             formatter: '{b}\n{c}',
-            color: '#ffffff',
-            textShadowColor: 'rgba(0, 0, 0, 0.45)',
+            color: tc.treemapLabel,
+            textShadowColor: tc.treemapLabelShadow,
             textShadowBlur: 3,
           },
           data: totals,

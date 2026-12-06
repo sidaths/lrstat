@@ -8,6 +8,27 @@ import {
 } from '../chartOptions';
 import type { ExplorerRow, HeatmapCell } from '../duckdbEngine';
 
+function srgbToLinear(channel: number): number {
+  const c = channel / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  const r = srgbToLinear(parseInt(clean.slice(0, 2), 16));
+  const g = srgbToLinear(parseInt(clean.slice(2, 4), 16));
+  const b = srgbToLinear(parseInt(clean.slice(4, 6), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const lumA = relativeLuminance(hexA);
+  const lumB = relativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 describe('chartOptions theming', () => {
   it('returns distinct theme color tokens for dark and light modes', () => {
     const dark = getThemeColors('dark');
@@ -16,6 +37,21 @@ describe('chartOptions theming', () => {
     expect(dark.palette).toEqual(CHART_PALETTE_DARK);
     expect(light.palette).toEqual(CHART_PALETTE_LIGHT);
     expect(light.palette).not.toEqual(dark.palette);
+
+    const darkSet = new Set(CHART_PALETTE_DARK.map((c) => c.toLowerCase()));
+    for (const color of CHART_PALETTE_LIGHT) {
+      expect(darkSet.has(color.toLowerCase())).toBe(false);
+      expect(contrastRatio(color, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const darkRampSet = new Set(
+      [...dark.heatmapRange, ...dark.mapVisualRange, '#f59e0b', '#fbbf24', '#1e293b'].map((c) =>
+        c.toLowerCase()
+      )
+    );
+    for (const color of [...light.heatmapRange, ...light.mapVisualRange]) {
+      expect(darkRampSet.has(color.toLowerCase())).toBe(false);
+    }
 
     expect(light.surface).not.toBe(dark.surface);
     expect(light.tooltipBg).not.toBe(dark.tooltipBg);
@@ -98,9 +134,14 @@ describe('chartOptions theming', () => {
 
     const treeLight = buildSeriesOption({ chartType: 'treemap', metric: 'count' }, rows, 'light') as {
       color: string[];
-      series: Array<{ itemStyle: { borderColor: string } }>;
+      series: Array<{
+        itemStyle: { borderColor: string };
+        label: { color: string; textShadowColor: string };
+      }>;
     };
     expect(treeLight.color).toEqual(CHART_PALETTE_LIGHT);
     expect(treeLight.series[0].itemStyle.borderColor).toBe(light.surface);
+    expect(treeLight.series[0].label.color).toBe(light.treemapLabel);
+    expect(treeLight.series[0].label.textShadowColor).toBe(light.treemapLabelShadow);
   });
 });
