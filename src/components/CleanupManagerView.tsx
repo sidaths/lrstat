@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { PanelCard } from './PanelCard';
 import { createDefaultCleanupRules } from '../lib/defaultCleanupRules';
 import { duckdbEngine, type RawAuditRow } from '../lib/duckdbEngine';
 import type { CleanupRules } from '../types/photo';
@@ -143,13 +144,11 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
       </section>
 
       <div className="dashboard-grid">
-        <section className="card col-6">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Regex Rules ({fieldRules.regexes.length})</h3>
-              <p className="card-subtitle">Applied first in order to raw values.</p>
-            </div>
-          </div>
+        <PanelCard
+          className="col-6"
+          title={`Regex Rules (${fieldRules.regexes.length})`}
+          subtitle="Applied first in order to raw values."
+        >
 
           <form
             onSubmit={(e) => void handleAddRegex(e)}
@@ -325,16 +324,17 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
               </tbody>
             </table>
           </div>
-        </section>
+        </PanelCard>
 
-        <section className="card col-6">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Live Catalog Audit ({auditRows.length})</h3>
-              <p className="card-subtitle">
-                Every raw {field} value in your loaded catalog. Click “Alias” to prefill a mapping.
-              </p>
-            </div>
+        <PanelCard
+          className="col-6"
+          title={`Live Catalog Audit (${auditRows.length})`}
+          subtitle={
+            <>
+              Every raw {field} value in your loaded catalog. Click “Alias” to prefill a mapping.
+            </>
+          }
+          headerRight={
             <label className="filter-field">
               <Search size={14} aria-hidden="true" />
               <input
@@ -344,7 +344,8 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
-          </div>
+          }
+        >
 
           <div className="table-wrap" style={{ maxBlockSize: 660 }}>
             <table className="data-table">
@@ -387,7 +388,7 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
               </tbody>
             </table>
           </div>
-        </section>
+        </PanelCard>
       </div>
     </div>
   );

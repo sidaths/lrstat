@@ -612,6 +612,36 @@
   min-block-size: 300px;
 }
 
+.card.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  border-radius: 0;
+  border: none;
+  padding: 20px 24px;
+  inline-size: 100dvw;
+  block-size: 100dvh;
+  max-inline-size: none;
+  max-block-size: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: normal;
+}
+
+.card.is-fullscreen .chart-host {
+  flex: 1;
+  min-block-size: 0;
+  block-size: auto !important;
+}
+
+.card.is-fullscreen .table-wrap {
+  flex: 1;
+  min-block-size: 0;
+  max-block-size: none !important;
+  block-size: auto !important;
+  overflow: auto;
+}
+
 /* Data Tables */
 .table-wrap {
   overflow-x: auto;

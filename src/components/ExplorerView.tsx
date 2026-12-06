@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookmarkPlus, Download, Table2 } from 'lucide-react';
 import { EChartCard } from './EChart';
+import { PanelCard } from './PanelCard';
 import { buildHeatmapEChartOption, buildSeriesOption } from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
@@ -503,17 +504,16 @@ export function ExplorerView({
         )}
 
         {(showTable || config.chartType === 'table') && (
-          <section className="card">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">{autoTitle} — Underlying Data</h3>
-                <p className="card-subtitle">{rows.length.toLocaleString()} rows</p>
-              </div>
+          <PanelCard
+            title={`${autoTitle} — Underlying Data`}
+            subtitle={`${rows.length.toLocaleString()} rows`}
+            headerRight={
               <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
                 <Download size={13} aria-hidden="true" />
                 <span>Export CSV</span>
               </button>
-            </div>
+            }
+          >
             <div className="table-wrap" style={{ maxBlockSize: 420 }}>
               <table className="data-table">
                 <thead>
@@ -536,7 +536,7 @@ export function ExplorerView({
                 </tbody>
               </table>
             </div>
-          </section>
+          </PanelCard>
         )}
       </div>
     </div>

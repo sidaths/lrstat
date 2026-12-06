@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChartCard } from '../EChart';
+import { PanelCard } from '../PanelCard';
 import {
   buildSeriesOption,
   getThemeColors,
@@ -470,15 +471,11 @@ export function DevelopDashboard({
           onOpenInExplorer={() => onOpenInExplorer(WHITE_BALANCE_CONFIG)}
         />
 
-        <section className="card col-12">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Crop Aggressiveness by Lens</h3>
-              <p className="card-subtitle">
-                Top 15 lenses with at least 10 photos; click a lens to filter
-              </p>
-            </div>
-          </div>
+        <PanelCard
+          className="col-12"
+          title="Crop Aggressiveness by Lens"
+          subtitle="Top 15 lenses with at least 10 photos; click a lens to filter"
+        >
 
           {cropLensRows.length === 0 && !loading ? (
             <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -535,7 +532,7 @@ export function DevelopDashboard({
               </table>
             </div>
           )}
-        </section>
+        </PanelCard>
       </div>
     </>
   );

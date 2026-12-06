@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { EChartCard } from './EChart';
+import { PanelCard } from './PanelCard';
 import { buildHeatmapEChartOption, buildSeriesOption } from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
@@ -226,13 +227,12 @@ function SavedChartCard({
 
   if (config.chartType === 'table') {
     return (
-      <section className={`card ${colClass}`}>
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">{chart.title}</h3>
-            <p className="card-subtitle">{subtitle}</p>
-          </div>
-          <div className="card-actions">
+      <PanelCard
+        className={colClass}
+        title={chart.title}
+        subtitle={subtitle}
+        headerRight={
+          <>
             {headerButtons}
             <button
               type="button"
@@ -243,8 +243,9 @@ function SavedChartCard({
             >
               <Compass size={14} aria-hidden="true" />
             </button>
-          </div>
-        </div>
+          </>
+        }
+      >
 
         {error ? (
           <div className="error-banner">{error}</div>
@@ -286,7 +287,7 @@ function SavedChartCard({
             </table>
           </div>
         )}
-      </section>
+      </PanelCard>
     );
   }
 

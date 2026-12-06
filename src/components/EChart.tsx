@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 import { Download, Compass } from 'lucide-react';
+import { FullscreenButton, usePanelFullscreen } from './PanelCard';
 
 export interface GeoRoamInfo {
   zoom: number;
@@ -51,6 +52,7 @@ export function EChartCard({
   const optionRef = useRef(option);
   optionRef.current = option;
   const hasHost = !emptyMessage;
+  const { isFullscreen, toggleFullscreen } = usePanelFullscreen();
 
   useEffect(() => {
     if (!hasHost) {
@@ -131,6 +133,13 @@ export function EChartCard({
     chartRef.current.setOption(option, { notMerge: !mergeOption });
   }, [option, hasHost, mergeOption]);
 
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      chartRef.current?.resize();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [isFullscreen]);
+
   const handleDownloadPng = () => {
     if (!chartRef.current) return;
     const computedSurface = getComputedStyle(hostRef.current ?? document.documentElement)
@@ -148,7 +157,7 @@ export function EChartCard({
   };
 
   return (
-    <section className={`card ${className}`}>
+    <section className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
       <div className="card-header">
         <div>
           <h3 className="card-title">{title}</h3>
@@ -176,13 +185,19 @@ export function EChartCard({
           >
             <Download size={14} aria-hidden="true" />
           </button>
+          <FullscreenButton
+            isFullscreen={isFullscreen}
+            onToggle={toggleFullscreen}
+            title={title}
+          />
         </div>
       </div>
 
       {emptyMessage ? (
         <div
           style={{
-            blockSize: height,
+            blockSize: isFullscreen ? undefined : height,
+            flex: isFullscreen ? 1 : undefined,
             display: 'grid',
             placeItems: 'center',
             color: 'var(--text-muted)',
@@ -194,7 +209,7 @@ export function EChartCard({
         <div
           ref={hostRef}
           className="chart-host"
-          style={{ blockSize: height, opacity: loading ? 0.5 : 1 }}
+          style={{ blockSize: isFullscreen ? undefined : height, opacity: loading ? 0.5 : 1 }}
         />
       )}
     </section>
