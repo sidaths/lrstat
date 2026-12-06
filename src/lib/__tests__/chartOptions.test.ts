@@ -5,6 +5,8 @@ import {
   CHART_PALETTE_DARK,
   CHART_PALETTE_LIGHT,
   getThemeColors,
+  scaleHeatmapValue,
+  unscaleHeatmapValue,
 } from '../chartOptions';
 import type { ExplorerRow, HeatmapCell } from '../duckdbEngine';
 
@@ -58,6 +60,10 @@ describe('chartOptions theming', () => {
 
     expect(light.surface).not.toBe(dark.surface);
     expect(light.tooltipBg).not.toBe(dark.tooltipBg);
+    expect(light.heatmapRange).toHaveLength(6);
+    expect(dark.heatmapRange).toHaveLength(6);
+    expect(light.mapVisualRange).toHaveLength(6);
+    expect(dark.mapVisualRange).toHaveLength(6);
     expect(light.heatmapRange).not.toEqual(dark.heatmapRange);
     expect(light.mapVisualRange).not.toEqual(dark.mapVisualRange);
     expect(light.mapEmphasisArea).not.toBe(dark.mapEmphasisArea);
@@ -146,5 +152,59 @@ describe('chartOptions theming', () => {
     expect(treeLight.series[0].itemStyle.borderColor).toBe(light.surface);
     expect(treeLight.series[0].label.color).toBe(light.treemapLabel);
     expect(treeLight.series[0].label.textShadowColor).toBe(light.treemapLabelShadow);
+  });
+
+  it('uses gentle log scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
+    expect(scaleHeatmapValue(0)).toBe(0);
+    expect(scaleHeatmapValue(-10)).toBe(0);
+    expect(unscaleHeatmapValue(0)).toBe(0);
+
+    const low = scaleHeatmapValue(10);
+    const mid = scaleHeatmapValue(1000);
+    const high = scaleHeatmapValue(100000);
+    expect(low).toBeGreaterThan(0);
+    expect(mid).toBeGreaterThan(low);
+    expect(high).toBeGreaterThan(mid);
+    // Mid-skewed 1,000 vs 100,000 occupies ~53% of the color ramp instead of 1%
+    expect(mid / high).toBeGreaterThan(0.45);
+    expect(mid / high).toBeLessThan(0.65);
+    expect(Math.round(unscaleHeatmapValue(mid))).toBe(1000);
+    expect(Math.round(unscaleHeatmapValue(high))).toBe(100000);
+
+    const skewedRows: ExplorerRow[] = [
+      { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
+      { x_val: 'Japan', series_val: 'Total', metric_val: 1000, row_count: 1000 },
+    ];
+    const mapOpt = buildSeriesOption(
+      { chartType: 'world_map', metric: 'count' },
+      skewedRows,
+      'dark'
+    ) as {
+      tooltip: { formatter: (params: unknown) => string };
+      visualMap: { max: number };
+      series: Array<{ data: Array<{ name: string; value: number; rawValue: number }> }>;
+    };
+    expect(mapOpt.visualMap.max).toBeCloseTo(high, 6);
+    expect(mapOpt.series[0].data[1].rawValue).toBe(1000);
+    expect(mapOpt.series[0].data[1].value).toBeCloseTo(mid, 6);
+    expect(mapOpt.tooltip.formatter({ name: 'United Kingdom', data: { rawValue: 100000 } })).toContain(
+      '100,000'
+    );
+    expect(mapOpt.tooltip.formatter({ name: 'Antarctica', value: Number.NaN })).toBe(
+      'Antarctica: No data'
+    );
+
+    const cells: HeatmapCell[] = [
+      { x_val: '2024', y_val: 'Jan', metric_val: 10 },
+      { x_val: '2024', y_val: 'Feb', metric_val: 5000 },
+    ];
+    const hmOpt = buildHeatmapEChartOption(cells, 'dark') as {
+      visualMap: { dimension: number; max: number };
+      series: Array<{ data: Array<[number, number, number, number]> }>;
+    };
+    expect(hmOpt.visualMap.dimension).toBe(3);
+    expect(hmOpt.visualMap.max).toBeCloseTo(scaleHeatmapValue(5000), 6);
+    expect(hmOpt.series[0].data[0][2]).toBe(10);
+    expect(hmOpt.series[0].data[0][3]).toBeCloseTo(scaleHeatmapValue(10), 6);
   });
 });

@@ -36,6 +36,23 @@ export const CHART_PALETTE_LIGHT = [
 
 export const CHART_PALETTE = CHART_PALETTE_DARK;
 
+const HEATMAP_LOG_EXPONENT = 1.25;
+
+/**
+ * Applies a gentle logarithmic curve (ln(1 + v)^1.25) so heavily skewed
+ * counts (e.g., a photographer's home country) do not compress all other
+ * destinations or cells into the bottom of the color ramp.
+ */
+export function scaleHeatmapValue(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.log1p(value) ** HEATMAP_LOG_EXPONENT;
+}
+
+export function unscaleHeatmapValue(scaled: number): number {
+  if (!Number.isFinite(scaled) || scaled <= 0) return 0;
+  return Math.expm1(scaled ** (1 / HEATMAP_LOG_EXPONENT));
+}
+
 export interface ChartThemeColors {
   palette: string[];
   surface: string;
@@ -89,13 +106,13 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#1b2130',
         tooltipBorder: '#343f5a',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);',
-        heatmapRange: ['#1e293b', '#0e7490', '#f59e0b'],
+        heatmapRange: ['#1e3a5f', '#0e7490', '#14b8a6', '#eab308', '#f97316', '#ef4444'],
         heatmapSplitArea: ['rgba(148, 163, 184, 0.03)', 'rgba(148, 163, 184, 0.07)'],
         heatmapBorder: '#151922',
         heatmapEmphasisShadow: 'rgba(0, 0, 0, 0.5)',
         mapArea: '#1e2433',
         mapBorder: '#343f5a',
-        mapVisualRange: ['#1e293b', '#0891b2', '#f59e0b'],
+        mapVisualRange: ['#234c7e', '#0891b2', '#10b981', '#eab308', '#f97316', '#ef4444'],
         mapEmphasisArea: '#fbbf24',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.65)',
@@ -118,13 +135,13 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#ffffff',
         tooltipBorder: '#cbd5e1',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);',
-        heatmapRange: ['#fff3e6', '#fbd3ab', '#f29c63', '#d46a36'],
+        heatmapRange: ['#e0f2fe', '#7dd3c8', '#a3d977', '#f6c453', '#e57a3c', '#b8324a'],
         heatmapSplitArea: ['rgba(15, 23, 42, 0.015)', 'rgba(15, 23, 42, 0.04)'],
         heatmapBorder: '#ffffff',
         heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
         mapArea: '#e8edf3',
         mapBorder: '#a3b1c2',
-        mapVisualRange: ['#fde4c8', '#f6b27a', '#e8834a', '#c95c2b'],
+        mapVisualRange: ['#cfe8fc', '#6dc7be', '#9fd474', '#f4bc46', '#df6f33', '#ad2844'],
         mapEmphasisArea: '#5aa7d4',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.75)',
@@ -231,9 +248,10 @@ export function buildSeriesOption(
     const mapData = categories.map((cat) => {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
-      return { name: cat, value: sum };
+      return { name: cat, value: scaleHeatmapValue(sum), rawValue: sum };
     });
-    const maxVal = Math.max(1, ...mapData.map((d) => d.value));
+    const maxVal = Math.max(1, ...mapData.map((d) => d.rawValue));
+    const maxScaled = scaleHeatmapValue(maxVal);
     return {
       tooltip: {
         trigger: 'item',
@@ -241,14 +259,34 @@ export function buildSeriesOption(
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
         extraCssText: tc.tooltipShadow,
+        formatter: (params: unknown) => {
+          const p = params as {
+            name?: string;
+            data?: { rawValue?: number };
+            value?: unknown;
+          };
+          const label = p.name || 'Unknown';
+          const raw =
+            typeof p.data?.rawValue === 'number'
+              ? p.data.rawValue
+              : Number.isFinite(Number(p.value))
+                ? Math.round(unscaleHeatmapValue(Number(p.value)))
+                : null;
+          if (raw === null || Number.isNaN(raw)) {
+            return `${label}: No data`;
+          }
+          return `${label}: <b>${raw.toLocaleString()}${ySuffix}</b>`;
+        },
       },
       visualMap: {
         min: 0,
-        max: maxVal,
+        max: maxScaled,
         left: 12,
         bottom: 12,
         text: ['High', 'Low'],
         calculable: true,
+        formatter: (val: unknown) =>
+          `${Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString()}${ySuffix}`,
         inRange: { color: tc.mapVisualRange },
         outOfRange: { color: [tc.mapArea] },
         textStyle: { color: tc.text },
@@ -388,13 +426,13 @@ export function buildHeatmapEChartOption(
   const xIdx = new Map(xs.map((v, i) => [v, i]));
   const yIdx = new Map(ys.map((v, i) => [v, i]));
 
-  const data: [number, number, number][] = [];
+  const data: [number, number, number, number][] = [];
   let maxVal = 1;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
     if (xi === undefined || yi === undefined) continue;
-    data.push([xi, yi, c.metric_val]);
+    data.push([xi, yi, c.metric_val, scaleHeatmapValue(c.metric_val)]);
     if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
 
@@ -406,7 +444,7 @@ export function buildHeatmapEChartOption(
       textStyle: { color: tc.text },
       extraCssText: tc.tooltipShadow,
       formatter: (params: unknown) => {
-        const p = params as { value: [number, number, number] };
+        const p = params as { value: [number, number, number, number?] };
         return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}</b>`;
       },
     },
@@ -428,12 +466,16 @@ export function buildHeatmapEChartOption(
       splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
     },
     visualMap: {
+      dimension: 3,
       min: 0,
-      max: maxVal,
+      max: scaleHeatmapValue(maxVal),
       calculable: false,
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
+      text: [maxVal.toLocaleString(), '0'],
+      formatter: (val: unknown) =>
+        Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString(),
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },
