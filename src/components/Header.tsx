@@ -15,6 +15,7 @@ import {
   Sparkles,
   Sun,
   Tags,
+  Trash2,
   Upload,
   Wand2,
   Wrench,
@@ -43,6 +44,7 @@ interface HeaderProps {
   onOpenImport: () => void;
   onOpenCatalogInfo: () => void;
   onDownloadParquet: () => void;
+  onClearSnapshot: () => void;
   onExportWorkspace: () => void;
   onImportWorkspace: (file: File) => void;
 }
@@ -68,6 +70,7 @@ export function Header({
   onOpenImport,
   onOpenCatalogInfo,
   onDownloadParquet,
+  onClearSnapshot,
   onExportWorkspace,
   onImportWorkspace,
 }: HeaderProps) {
@@ -114,7 +117,9 @@ export function Header({
               <Info size={12} aria-hidden="true" />
             </button>
           ) : (
-            <div className="brand-sub">Import .lrcat or .lrstat</div>
+            <div className="brand-sub">
+              Import <code>.lrcat</code> or <code>.lrstat</code>
+            </div>
           )}
         </div>
       </div>
@@ -145,6 +150,18 @@ export function Header({
         >
           <FolderUp size={16} aria-hidden="true" />
         </button>
+
+        {metadata && (
+          <button
+            type="button"
+            className="btn btn-icon"
+            aria-label="Download .lrstat snapshot"
+            title="Download .lrstat snapshot"
+            onClick={onDownloadParquet}
+          >
+            <Download size={16} aria-hidden="true" />
+          </button>
+        )}
 
         {(() => {
           const next = nextThemePreference(themePreference);
@@ -214,11 +231,25 @@ export function Header({
               >
                 <Download size={15} aria-hidden="true" />
                 <span>
-                  Download .lrstat
+                  Download <code>.lrstat</code>
                   {metadata?.parquetBytes
                     ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
                     : ''}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item header-menu-item-danger"
+                disabled={!metadata}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onClearSnapshot();
+                }}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                <span>Clear Cached Catalog</span>
               </button>
 
               <div className="header-menu-divider" role="separator" />

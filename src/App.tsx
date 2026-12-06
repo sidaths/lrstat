@@ -300,6 +300,21 @@ export function App() {
     downloadBytesAsFile(bytes, buildLrstatDownloadFilename(metadata?.sourceFileName));
   };
 
+  const handleClearCachedCatalog = async () => {
+    const ok = window.confirm(
+      'Remove the cached catalog from this browser? Your original .lrcat file is untouched and you can re-import anytime.'
+    );
+    if (!ok) return;
+    await localSnapshotStore.clearSnapshot();
+    await duckdbEngine.clear();
+    setMetadata(null);
+    setParquetBytes(null);
+    setFilters(createDefaultFilters());
+    setFilterOptions(EMPTY_OPTIONS);
+    setCatalogInfoOpen(false);
+    setActiveTab('overview');
+  };
+
   const handleImportWorkspace = async (file: File) => {
     try {
       const parsed = JSON.parse(await file.text()) as Partial<WorkspaceConfig>;
@@ -348,6 +363,7 @@ export function App() {
         }}
         onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
         onDownloadParquet={() => void handleDownloadParquet()}
+        onClearSnapshot={() => void handleClearCachedCatalog()}
         onExportWorkspace={() => exportWorkspaceJson(workspace)}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
       />
@@ -381,9 +397,16 @@ export function App() {
                 onClick={() => setImportOpen(true)}
               >
                 <FolderUp size={16} aria-hidden="true" />
-                <span>Import .lrcat or Open .lrstat</span>
+                <span>
+                  Import <code>.lrcat</code> or Open <code>.lrstat</code>
+                </span>
               </button>
             </div>
+            <p className="hero-footnote">
+              100% client-side — your catalog never leaves your device. Processed snapshots are
+              cached in this browser for instant revisits, or download a <code>.lrstat</code> file
+              anytime to back up or open elsewhere.
+            </p>
           </section>
         ) : (
           <>
@@ -478,6 +501,7 @@ export function App() {
         onClose={() => setCatalogInfoOpen(false)}
         metadata={metadata}
         onDownloadParquet={() => void handleDownloadParquet()}
+        onClearSnapshot={() => void handleClearCachedCatalog()}
       />
     </div>
   );

@@ -355,6 +355,16 @@ class DuckDbEngine {
     };
   }
 
+  /** Clears in-memory DuckDB tables/views without initializing if unused. */
+  async clear(): Promise<void> {
+    if (this.conn) {
+      await this.conn.query('DROP VIEW IF EXISTS photos_clean');
+      await this.conn.query('DROP TABLE IF EXISTS photos_raw');
+    }
+    this.hasData = false;
+    this.lastEmbeddedMetadata = null;
+  }
+
   /** Re-applies camera/lens/country cleanup regexes and aliases live via `photos_clean` view. */
   async applyCleanupRules(rules: CleanupRules): Promise<void> {
     if (!this.hasData) return;

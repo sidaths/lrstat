@@ -101,6 +101,12 @@ export class LocalOpfsStore implements SnapshotStore {
     }
   }
 
+  private requestPersistentStorage(): void {
+    if (typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function') {
+      void navigator.storage.persist().catch(() => {});
+    }
+  }
+
   async saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata): Promise<void> {
     try {
       if (await this.hasOpfs()) {
@@ -114,6 +120,7 @@ export class LocalOpfsStore implements SnapshotStore {
         const metaWritable = await metaHandle.createWritable();
         await metaWritable.write(JSON.stringify(metadata));
         await metaWritable.close();
+        this.requestPersistentStorage();
         return;
       }
     } catch {
@@ -124,6 +131,7 @@ export class LocalOpfsStore implements SnapshotStore {
       bytes: bytes.slice().buffer,
       metadata,
     });
+    this.requestPersistentStorage();
   }
 
   async clearSnapshot(): Promise<void> {
