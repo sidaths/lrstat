@@ -83,7 +83,28 @@ SELECT
     WHEN p.has_masks THEN 'Masked'
     WHEN p.is_edited THEN 'Edited'
     ELSE 'Unedited'
-  END AS edit_status
+  END AS edit_status,
+  CASE
+    WHEN p.is_hdr_merge AND p.is_pano THEN 'HDR Panorama'
+    WHEN p.is_hdr_merge THEN 'HDR Merge'
+    WHEN p.is_pano THEN 'Panorama'
+    ELSE 'Single Frame'
+  END AS merge_type,
+  CASE
+    WHEN p.has_generative_remove THEN 'Generative Remove'
+    WHEN p.has_content_aware_remove THEN 'Content-Aware Remove'
+    WHEN p.has_heal AND p.has_clone THEN 'Heal & Clone'
+    WHEN p.has_heal THEN 'Heal'
+    WHEN p.has_clone THEN 'Clone'
+    ELSE 'None'
+  END AS retouch_type,
+  CASE
+    WHEN p.is_ai_denoise THEN 'AI Denoise'
+    WHEN p.is_super_res THEN 'Super Resolution'
+    WHEN p.is_raw_details THEN 'Raw Details'
+    ELSE 'None'
+  END AS enhance_type,
+  CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status
 FROM photos_raw p
 `.trim();
 }
@@ -316,6 +337,46 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
     case 'edit_status':
       return {
         selectExpr: 'edit_status',
+        orderExpr: `${alias}`,
+      };
+    case 'edit_state':
+      return {
+        selectExpr: 'edit_state',
+        orderExpr: `CASE ${alias} WHEN 'Adjusted' THEN 1 WHEN 'Reset' THEN 2 ELSE 3 END`,
+      };
+    case 'merge_type':
+      return {
+        selectExpr: 'merge_type',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "merge_type != 'Single Frame'",
+      };
+    case 'retouch_type':
+      return {
+        selectExpr: 'retouch_type',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "retouch_type != 'None'",
+      };
+    case 'enhance_type':
+      return {
+        selectExpr: 'enhance_type',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "enhance_type != 'None'",
+      };
+    case 'white_balance':
+      return {
+        selectExpr: 'white_balance',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "white_balance != 'Unknown'",
+      };
+    case 'process_version':
+      return {
+        selectExpr: 'process_version',
+        orderExpr: `COALESCE(TRY_CAST(${alias} AS DOUBLE), 0)`,
+        unknownFilterExpr: "process_version != 'Unknown'",
+      };
+    case 'crop_status':
+      return {
+        selectExpr: 'crop_status',
         orderExpr: `${alias}`,
       };
     case 'keyword':

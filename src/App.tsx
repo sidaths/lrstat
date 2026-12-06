@@ -62,6 +62,10 @@ export function App() {
       try {
         const cached = await localSnapshotStore.loadSnapshot();
         if (!cached || cancelled) return;
+        if (cached.metadata.schemaVersion !== 2) {
+          await localSnapshotStore.clearSnapshot();
+          return;
+        }
         await duckdbEngine.loadFromParquet(cached.bytes, workspace.cleanupRules);
         if (cancelled) return;
         setParquetBytes(cached.bytes);
@@ -124,6 +128,7 @@ export function App() {
       );
 
       const meta: SnapshotMetadata = {
+        schemaVersion: 2,
         sourceFileName: file.name,
         ingestedAt: new Date().toISOString(),
         totalRows: result.totalRows,
@@ -166,6 +171,7 @@ export function App() {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const counts = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules);
       const meta: SnapshotMetadata = {
+        schemaVersion: 2,
         sourceFileName: file.name,
         ingestedAt: new Date().toISOString(),
         totalRows: counts.totalRows,

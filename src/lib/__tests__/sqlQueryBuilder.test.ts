@@ -121,4 +121,43 @@ describe('sqlQueryBuilder', () => {
     expect(yearMonthHeatmap).toContain('TRY_CAST(x_val AS INTEGER) ASC NULLS LAST');
     expect(yearMonthHeatmap).not.toMatch(/NULLS LAST\s+(ASC|DESC)/i);
   });
+
+  it('supports new develop, merge, retouch, enhance, and white-balance dimensions', () => {
+    const filters = createDefaultFilters();
+    const viewSql = buildCleanupViewSql(createDefaultCleanupRules());
+    expect(viewSql).toContain('AS merge_type');
+    expect(viewSql).toContain('AS retouch_type');
+    expect(viewSql).toContain('AS enhance_type');
+    expect(viewSql).toContain('AS crop_status');
+
+    const retouchQuery = buildExplorerQuery(
+      {
+        chartType: 'hbar',
+        xDim: 'retouch_type',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(retouchQuery).toContain("retouch_type != 'None'");
+
+    const pvQuery = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'process_version',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(pvQuery).toContain('process_version');
+  });
 });

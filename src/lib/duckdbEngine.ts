@@ -68,6 +68,56 @@ export interface RawAuditRow {
   photo_count: number;
 }
 
+export interface DevelopStats {
+  total: number;
+  adjusted: number;
+  reset: number;
+  untouched: number;
+  cropped: number;
+  avgCropPct: number | null;
+  masks: number;
+  aiMasks: number;
+  bw: number;
+  hdrEdit: number;
+  hdrMerge: number;
+  pano: number;
+  hdrPano: number;
+  pointColor: number;
+  lensBlur: number;
+  retouchAny: number;
+  heal: number;
+  clone: number;
+  contentAwareRemove: number;
+  generativeRemove: number;
+  aiDenoise: number;
+  superRes: number;
+  rawDetails: number;
+  externalEdit: number;
+  virtualCopies: number;
+  profileCorrections: number;
+  caRemoval: number;
+  withFaces: number;
+}
+
+export interface DevelopTimelineRow {
+  year: number;
+  aiMasks: number;
+  generativeRemove: number;
+  hdrEdit: number;
+  hdrMerge: number;
+  pano: number;
+  aiDenoise: number;
+  cropped: number;
+}
+
+export interface CropByLensRow {
+  lens: string;
+  total_photos: number;
+  cropped_photos: number;
+  crop_rate_pct: number;
+  avg_retained_pct: number;
+}
+
 export interface GpsPointRow {
   lat: number;
   lon: number;
@@ -431,49 +481,165 @@ class DuckDbEngine {
     }));
   }
 
-  async queryDevelopStats(filters: GlobalFilters): Promise<{
-    total: number;
-    edited: number;
-    bw: number;
-    hdr: number;
-    masks: number;
-    aiMasks: number;
-    withFaces: number;
-  }> {
+  async queryDevelopStats(filters: GlobalFilters): Promise<DevelopStats> {
     if (!this.hasData) {
-      return { total: 0, edited: 0, bw: 0, hdr: 0, masks: 0, aiMasks: 0, withFaces: 0 };
+      return {
+        total: 0,
+        adjusted: 0,
+        reset: 0,
+        untouched: 0,
+        cropped: 0,
+        avgCropPct: null,
+        masks: 0,
+        aiMasks: 0,
+        bw: 0,
+        hdrEdit: 0,
+        hdrMerge: 0,
+        pano: 0,
+        hdrPano: 0,
+        pointColor: 0,
+        lensBlur: 0,
+        retouchAny: 0,
+        heal: 0,
+        clone: 0,
+        contentAwareRemove: 0,
+        generativeRemove: 0,
+        aiDenoise: 0,
+        superRes: 0,
+        rawDetails: 0,
+        externalEdit: 0,
+        virtualCopies: 0,
+        profileCorrections: 0,
+        caRemoval: 0,
+        withFaces: 0,
+      };
     }
     const whereSql = buildWhereClause(filters);
-    const rows = await this.runRows<{
-      total: number;
-      edited: number;
-      bw: number;
-      hdr: number;
-      masks: number;
-      ai_masks: number;
-      with_faces: number;
-    }>(`
+    const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
-        SUM(CASE WHEN is_edited THEN 1 ELSE 0 END) AS edited,
-        SUM(CASE WHEN is_bw THEN 1 ELSE 0 END) AS bw,
-        SUM(CASE WHEN is_hdr THEN 1 ELSE 0 END) AS hdr,
+        SUM(CASE WHEN edit_state = 'Adjusted' THEN 1 ELSE 0 END) AS adjusted,
+        SUM(CASE WHEN edit_state = 'Reset' THEN 1 ELSE 0 END) AS reset_cnt,
+        SUM(CASE WHEN edit_state = 'Untouched' THEN 1 ELSE 0 END) AS untouched,
+        SUM(CASE WHEN is_cropped THEN 1 ELSE 0 END) AS cropped,
+        ROUND(AVG(CASE WHEN is_cropped AND crop_ratio IS NOT NULL THEN (1.0 - crop_ratio) * 100.0 END), 1) AS avg_crop_pct,
         SUM(CASE WHEN has_masks THEN 1 ELSE 0 END) AS masks,
         SUM(CASE WHEN has_ai_masks THEN 1 ELSE 0 END) AS ai_masks,
+        SUM(CASE WHEN is_bw THEN 1 ELSE 0 END) AS bw,
+        SUM(CASE WHEN is_hdr THEN 1 ELSE 0 END) AS hdr_edit,
+        SUM(CASE WHEN is_hdr_merge THEN 1 ELSE 0 END) AS hdr_merge,
+        SUM(CASE WHEN is_pano THEN 1 ELSE 0 END) AS pano,
+        SUM(CASE WHEN is_hdr_merge AND is_pano THEN 1 ELSE 0 END) AS hdr_pano,
+        SUM(CASE WHEN has_point_color THEN 1 ELSE 0 END) AS point_color,
+        SUM(CASE WHEN has_lens_blur THEN 1 ELSE 0 END) AS lens_blur,
+        SUM(CASE WHEN has_retouch THEN 1 ELSE 0 END) AS retouch_any,
+        SUM(CASE WHEN has_heal THEN 1 ELSE 0 END) AS heal,
+        SUM(CASE WHEN has_clone THEN 1 ELSE 0 END) AS clone,
+        SUM(CASE WHEN has_content_aware_remove THEN 1 ELSE 0 END) AS content_aware_remove,
+        SUM(CASE WHEN has_generative_remove THEN 1 ELSE 0 END) AS generative_remove,
+        SUM(CASE WHEN is_ai_denoise THEN 1 ELSE 0 END) AS ai_denoise,
+        SUM(CASE WHEN is_super_res THEN 1 ELSE 0 END) AS super_res,
+        SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
+        SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
+        SUM(CASE WHEN is_virtual_copy THEN 1 ELSE 0 END) AS virtual_copies,
+        SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
+        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal,
         SUM(CASE WHEN face_count > 0 THEN 1 ELSE 0 END) AS with_faces
       FROM photos_clean
       ${whereSql}
     `);
-    const r = rows[0];
+    const r = rows[0] ?? {};
+    const num = (k: string) => Number(r[k] ?? 0);
     return {
-      total: Number(r?.total ?? 0),
-      edited: Number(r?.edited ?? 0),
-      bw: Number(r?.bw ?? 0),
-      hdr: Number(r?.hdr ?? 0),
-      masks: Number(r?.masks ?? 0),
-      aiMasks: Number(r?.ai_masks ?? 0),
-      withFaces: Number(r?.with_faces ?? 0),
+      total: num('total'),
+      adjusted: num('adjusted'),
+      reset: num('reset_cnt'),
+      untouched: num('untouched'),
+      cropped: num('cropped'),
+      avgCropPct: r.avg_crop_pct !== null && r.avg_crop_pct !== undefined ? Number(r.avg_crop_pct) : null,
+      masks: num('masks'),
+      aiMasks: num('ai_masks'),
+      bw: num('bw'),
+      hdrEdit: num('hdr_edit'),
+      hdrMerge: num('hdr_merge'),
+      pano: num('pano'),
+      hdrPano: num('hdr_pano'),
+      pointColor: num('point_color'),
+      lensBlur: num('lens_blur'),
+      retouchAny: num('retouch_any'),
+      heal: num('heal'),
+      clone: num('clone'),
+      contentAwareRemove: num('content_aware_remove'),
+      generativeRemove: num('generative_remove'),
+      aiDenoise: num('ai_denoise'),
+      superRes: num('super_res'),
+      rawDetails: num('raw_details'),
+      externalEdit: num('external_edit'),
+      virtualCopies: num('virtual_copies'),
+      profileCorrections: num('profile_corrections'),
+      caRemoval: num('ca_removal'),
+      withFaces: num('with_faces'),
     };
+  }
+
+  async queryDevelopTimeline(filters: GlobalFilters): Promise<DevelopTimelineRow[]> {
+    if (!this.hasData) return [];
+    const whereSql = buildWhereClause(filters);
+    const cond = whereSql
+      ? `${whereSql} AND date_valid AND year IS NOT NULL`
+      : 'WHERE date_valid AND year IS NOT NULL';
+    const rows = await this.runRows<Record<string, number>>(`
+      SELECT
+        year,
+        SUM(CASE WHEN has_ai_masks THEN 1 ELSE 0 END) AS ai_masks,
+        SUM(CASE WHEN has_generative_remove THEN 1 ELSE 0 END) AS generative_remove,
+        SUM(CASE WHEN is_hdr THEN 1 ELSE 0 END) AS hdr_edit,
+        SUM(CASE WHEN is_hdr_merge THEN 1 ELSE 0 END) AS hdr_merge,
+        SUM(CASE WHEN is_pano THEN 1 ELSE 0 END) AS pano,
+        SUM(CASE WHEN is_ai_denoise THEN 1 ELSE 0 END) AS ai_denoise,
+        SUM(CASE WHEN is_cropped THEN 1 ELSE 0 END) AS cropped
+      FROM photos_clean
+      ${cond}
+      GROUP BY year
+      ORDER BY year ASC
+    `);
+    return rows.map((r) => ({
+      year: Number(r.year),
+      aiMasks: Number(r.ai_masks ?? 0),
+      generativeRemove: Number(r.generative_remove ?? 0),
+      hdrEdit: Number(r.hdr_edit ?? 0),
+      hdrMerge: Number(r.hdr_merge ?? 0),
+      pano: Number(r.pano ?? 0),
+      aiDenoise: Number(r.ai_denoise ?? 0),
+      cropped: Number(r.cropped ?? 0),
+    }));
+  }
+
+  async queryCropByLens(filters: GlobalFilters, limit = 15): Promise<CropByLensRow[]> {
+    if (!this.hasData) return [];
+    const whereSql = buildWhereClause(filters);
+    const cond = whereSql ? `${whereSql} AND lens != 'Unknown'` : "WHERE lens != 'Unknown'";
+    const rows = await this.runRows<CropByLensRow>(`
+      SELECT
+        lens,
+        CAST(COUNT(*) AS INTEGER) AS total_photos,
+        CAST(SUM(CASE WHEN is_cropped THEN 1 ELSE 0 END) AS INTEGER) AS cropped_photos,
+        ROUND(100.0 * AVG(CASE WHEN is_cropped THEN 1.0 ELSE 0.0 END), 1) AS crop_rate_pct,
+        ROUND(100.0 * COALESCE(AVG(CASE WHEN is_cropped AND crop_ratio IS NOT NULL THEN crop_ratio END), 1.0), 1) AS avg_retained_pct
+      FROM photos_clean
+      ${cond}
+      GROUP BY lens
+      HAVING COUNT(*) >= 10
+      ORDER BY cropped_photos DESC, crop_rate_pct DESC
+      LIMIT ${Math.max(5, Math.min(50, limit))}
+    `);
+    return rows.map((r) => ({
+      lens: String(r.lens),
+      total_photos: Number(r.total_photos ?? 0),
+      cropped_photos: Number(r.cropped_photos ?? 0),
+      crop_rate_pct: Number(r.crop_rate_pct ?? 0),
+      avg_retained_pct: Number(r.avg_retained_pct ?? 100),
+    }));
   }
 }
 

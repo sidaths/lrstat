@@ -50,6 +50,13 @@ const DIMENSION_LABELS: Record<DimensionKey, string> = {
   color_label: 'Color Label',
   orientation: 'Orientation',
   edit_status: 'Edit Status',
+  edit_state: 'Develop State',
+  merge_type: 'Photo Merge',
+  retouch_type: 'Retouch Tool',
+  enhance_type: 'AI Enhance',
+  white_balance: 'White Balance',
+  process_version: 'Process Version',
+  crop_status: 'Crop Status',
   keyword: 'Keyword',
   collection: 'Collection',
 };
