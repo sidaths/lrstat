@@ -2,7 +2,7 @@ import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
 import { getWorldGeoJson } from './geoLookup';
-import type { ExplorerChartConfig } from '../types/photo';
+import type { DimensionKey, ExplorerChartConfig } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
   '#f59e0b',
@@ -459,6 +459,226 @@ export function applyResponsiveLegend(
   return resolveResponsiveLegend(option, containerWidth, page, selected).option;
 }
 
+const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
+  year: ['year', 'years'],
+  year_month: ['month', 'months'],
+  month: ['month', 'months'],
+  day_of_week: ['day of week', 'days of week'],
+  hour: ['hour', 'hours'],
+  camera: ['camera', 'cameras'],
+  camera_brand: ['camera brand', 'camera brands'],
+  lens: ['lens', 'lenses'],
+  lens_brand: ['lens brand', 'lens brands'],
+  focal_length_bucket: ['focal length bucket', 'focal length buckets'],
+  aperture_bucket: ['aperture bucket', 'aperture buckets'],
+  shutter_bucket: ['shutter speed bucket', 'shutter speed buckets'],
+  iso_bucket: ['ISO bucket', 'ISO buckets'],
+  country: ['country', 'countries'],
+  state: ['state / region', 'states / regions'],
+  city: ['city', 'cities'],
+  gps_status: ['GPS status', 'GPS statuses'],
+  location_source: ['location source', 'location sources'],
+  shoot_name: ['shoot / trip folder', 'shoot / trip folders'],
+  root_folder: ['root folder', 'root folders'],
+  file_format: ['file format', 'file formats'],
+  rating: ['star rating', 'star ratings'],
+  pick_label: ['pick flag', 'pick flags'],
+  color_label: ['color label', 'color labels'],
+  orientation: ['orientation', 'orientations'],
+  edit_status: ['edit status', 'edit statuses'],
+  edit_state: ['develop state', 'develop states'],
+  merge_type: ['photo merge', 'photo merges'],
+  retouch_type: ['retouch tool', 'retouch tools'],
+  enhance_type: ['AI enhance mode', 'AI enhance modes'],
+  white_balance: ['white balance mode', 'white balance modes'],
+  process_version: ['process version', 'process versions'],
+  crop_status: ['crop status', 'crop statuses'],
+  keyword: ['keyword', 'keywords'],
+  collection: ['collection', 'collections'],
+};
+
+function formatDimensionCount(dim: DimensionKey, count: number): string {
+  const [singular, plural] = DIMENSION_COUNT_NOUNS[dim];
+  return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
+}
+
+/**
+ * Formats a human-readable chart data summary such as
+ * "2 years, stacked with 30 lenses" instead of raw Cartesian row counts.
+ */
+export function formatChartDataSummary(
+  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'yDim' | 'breakdownDim'>,
+  rows: ExplorerRow[],
+  heatCells?: HeatmapCell[]
+): string {
+  if (config.chartType === 'heatmap') {
+    const source = heatCells && heatCells.length > 0 ? heatCells : rows;
+    const xCount = new Set(source.map((c) => c.x_val)).size;
+    const yCount = new Set(
+      source.map((c) => ('y_val' in c ? c.y_val : c.series_val))
+    ).size;
+    const cellCount = source.length;
+    return `${formatDimensionCount(config.xDim, xCount)} × ${formatDimensionCount(config.yDim, yCount)} (${cellCount.toLocaleString()} ${cellCount === 1 ? 'cell' : 'cells'})`;
+  }
+
+  const xCount = new Set(rows.map((r) => r.x_val)).size;
+  const seriesCount = new Set(rows.map((r) => r.series_val)).size;
+  const isStacked =
+    config.chartType === 'stacked_bar' ||
+    config.chartType === 'stacked_bar_100' ||
+    config.chartType === 'stacked_hbar' ||
+    config.chartType === 'stacked_hbar_100';
+
+  if (config.breakdownDim !== 'none') {
+    if (isStacked) {
+      return `${formatDimensionCount(config.xDim, xCount)}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+    }
+    if (
+      config.chartType === 'bar' ||
+      config.chartType === 'hbar' ||
+      config.chartType === 'line' ||
+      config.chartType === 'area'
+    ) {
+      return `${formatDimensionCount(config.xDim, xCount)}, broken down by ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+    }
+  }
+
+  return formatDimensionCount(config.xDim, xCount);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatTooltipNumber(val: number): string {
+  return Number.isInteger(val)
+    ? val.toLocaleString()
+    : val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+export interface StackedTooltipOptions {
+  tc: ChartThemeColors;
+  ySuffix?: string;
+  isStacked100?: boolean;
+  rawLookup?: Map<string, number>;
+  colSums?: Map<string, number>;
+  rawSuffix?: string;
+}
+
+/**
+ * Creates a stacked bar tooltip formatter that omits zero-valued series,
+ * sorts non-zero items descending, and displays a bar Total footer row.
+ */
+export function createStackedTooltipFormatter(
+  opts: StackedTooltipOptions
+): (params: unknown) => string {
+  const ySuffix = opts.ySuffix ?? '';
+  const rawSuffix = opts.rawSuffix ?? '';
+
+  return (params: unknown) => {
+    const list = (Array.isArray(params) ? params : params ? [params] : []) as Array<{
+      axisValueLabel?: unknown;
+      axisValue?: unknown;
+      name?: unknown;
+      seriesName?: unknown;
+      marker?: unknown;
+      value?: unknown;
+    }>;
+    if (list.length === 0) return '';
+
+    const first = list[0];
+    const axisLabel = String(first.axisValueLabel ?? first.axisValue ?? first.name ?? '');
+    const rawCategory = String(first.axisValue ?? first.name ?? '');
+
+    const entries: Array<{
+      marker: string;
+      seriesName: string;
+      val: number;
+      rawVal: number;
+    }> = [];
+
+    for (const p of list) {
+      const seriesName = String(p.seriesName ?? '');
+      const rawPVal = p.value;
+      const numVal = Array.isArray(rawPVal)
+        ? Number(rawPVal[1])
+        : typeof rawPVal === 'object' && rawPVal !== null && 'value' in rawPVal
+          ? Number((rawPVal as { value: unknown }).value)
+          : Number(rawPVal);
+
+      if (opts.isStacked100 && opts.rawLookup) {
+        const rawVal = opts.rawLookup.get(`${rawCategory}:::${seriesName}`) ?? 0;
+        if (!Number.isFinite(rawVal) || rawVal === 0) continue;
+        entries.push({
+          marker: typeof p.marker === 'string' ? p.marker : '',
+          seriesName,
+          val: Number.isFinite(numVal) ? numVal : 0,
+          rawVal,
+        });
+      } else {
+        if (!Number.isFinite(numVal) || numVal === 0) continue;
+        entries.push({
+          marker: typeof p.marker === 'string' ? p.marker : '',
+          seriesName,
+          val: numVal,
+          rawVal: numVal,
+        });
+      }
+    }
+
+    entries.sort((a, b) =>
+      opts.isStacked100 && opts.rawLookup ? b.rawVal - a.rawVal : b.val - a.val
+    );
+
+    let valSum = 0;
+    let rawSum = 0;
+    const rowsHtml = entries
+      .map((entry) => {
+        valSum += entry.val;
+        rawSum += entry.rawVal;
+        const formattedVal =
+          opts.isStacked100 && opts.rawLookup
+            ? `${formatTooltipNumber(entry.val)}% (${formatTooltipNumber(entry.rawVal)}${rawSuffix})`
+            : `${formatTooltipNumber(entry.val)}${ySuffix}`;
+        return (
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5">' +
+          `<span>${entry.marker}${escapeHtml(entry.seriesName)}</span>` +
+          `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
+          '</div>'
+        );
+      })
+      .join('');
+
+    let totalStr: string;
+    if (opts.isStacked100 && opts.rawLookup) {
+      const fullColSum = opts.colSums?.get(rawCategory) ?? 0;
+      if (rawSum === 0) {
+        totalStr = `0% (0${rawSuffix})`;
+      } else if (fullColSum > 0 && Math.abs(rawSum - fullColSum) < 1e-6) {
+        totalStr = `100% (${formatTooltipNumber(rawSum)}${rawSuffix})`;
+      } else {
+        totalStr = `${formatTooltipNumber(Math.round(valSum * 10) / 10)}% (${formatTooltipNumber(rawSum)}${rawSuffix})`;
+      }
+    } else {
+      totalStr = `${formatTooltipNumber(Math.round(valSum * 100) / 100)}${ySuffix}`;
+    }
+
+    return (
+      `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>` +
+      rowsHtml +
+      `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
+      '<span>Total</span>' +
+      `<span style="font-variant-numeric:tabular-nums">${totalStr}</span>` +
+      '</div>'
+    );
+  };
+}
+
 export function buildSeriesOption(
   config: Pick<ExplorerChartConfig, 'chartType' | 'metric'>,
   rows: ExplorerRow[],
@@ -696,6 +916,8 @@ export function buildSeriesOption(
       ? 64
       : 34;
 
+  const rawSuffix = config.metric === 'pct' || config.metric === 'keeper_rate' ? '%' : '';
+
   return {
     color: tc.palette,
     tooltip: {
@@ -708,7 +930,20 @@ export function buildSeriesOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      extraCssText: tc.tooltipShadow,
+      confine: isStacked ? true : undefined,
+      extraCssText: isStacked
+        ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
+        : tc.tooltipShadow,
+      formatter: isStacked
+        ? createStackedTooltipFormatter({
+            tc,
+            ySuffix,
+            isStacked100,
+            rawLookup: isStacked100 ? lookup : undefined,
+            colSums: isStacked100 ? colSums : undefined,
+            rawSuffix,
+          })
+        : undefined,
     },
     legend:
       seriesNames.length > 1 ? buildLegendOption(seriesNames, tc, containerWidth) : undefined,

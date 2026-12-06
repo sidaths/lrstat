@@ -10,7 +10,11 @@ import {
 } from 'lucide-react';
 import { EChartCard } from './EChart';
 import { PanelCard } from './PanelCard';
-import { buildHeatmapEChartOption, buildSeriesOption } from '../lib/chartOptions';
+import {
+  buildHeatmapEChartOption,
+  buildSeriesOption,
+  formatChartDataSummary,
+} from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
   DimensionKey,
@@ -153,17 +157,11 @@ function SavedChartCard({
   }, [config, filters]);
 
   const xLabel = DIMENSION_LABELS[config.xDim];
-  const yLabel = DIMENSION_LABELS[config.yDim];
   const mLabel = METRIC_LABELS[config.metric];
   const bLabel =
     config.breakdownDim === 'none' ? null : DIMENSION_LABELS[config.breakdownDim];
 
-  const subtitle =
-    config.chartType === 'heatmap'
-      ? `${mLabel} · ${xLabel} × ${yLabel} (${heatCells.length.toLocaleString()} cells)`
-      : bLabel
-        ? `${mLabel} by ${xLabel} · ${bLabel} (${rows.length.toLocaleString()} rows)`
-        : `${mLabel} by ${xLabel} (${rows.length.toLocaleString()} rows)`;
+  const subtitle = `${mLabel} · ${formatChartDataSummary(config, rows, heatCells)}`;
 
   const isFullHeight = chart.height === 'full';
   const cardHeight = isFullHeight ? 700 : 340;

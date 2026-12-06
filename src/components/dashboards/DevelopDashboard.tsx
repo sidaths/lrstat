@@ -6,6 +6,7 @@ import {
   buildLegendOption,
   buildSeriesOption,
   computeLegendLayout,
+  createStackedTooltipFormatter,
   getThemeColors,
 } from '../../lib/chartOptions';
 import {
@@ -191,7 +192,11 @@ export function DevelopDashboard({
         backgroundColor: tc.tooltipBg,
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
-        extraCssText: tc.tooltipShadow,
+        confine: !isLine ? true : undefined,
+        extraCssText: !isLine
+          ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
+          : tc.tooltipShadow,
+        formatter: !isLine ? createStackedTooltipFormatter({ tc }) : undefined,
       },
       legend: buildLegendOption(legendNames, tc),
       grid: {

@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { BookmarkPlus, Download, Table2 } from 'lucide-react';
 import { EChartCard } from './EChart';
 import { PanelCard } from './PanelCard';
-import { buildHeatmapEChartOption, buildSeriesOption } from '../lib/chartOptions';
+import {
+  buildHeatmapEChartOption,
+  buildSeriesOption,
+  formatChartDataSummary,
+} from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
   ChartKind,
@@ -563,7 +567,7 @@ export function ExplorerView({
         {config.chartType !== 'table' && (
           <EChartCard
             title={autoTitle}
-            subtitle={`${rows.length.toLocaleString()} plotted rows`}
+            subtitle={formatChartDataSummary(config, rows, heatCells)}
             option={chartOption}
             height={saveHeight === 'full' ? 680 : 440}
             className="col-12"

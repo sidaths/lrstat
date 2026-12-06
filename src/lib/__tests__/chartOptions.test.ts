@@ -6,6 +6,7 @@ import {
   CHART_PALETTE_DARK,
   CHART_PALETTE_LIGHT,
   computeLegendLayout,
+  formatChartDataSummary,
   getThemeColors,
   resolveResponsiveLegend,
   scaleHeatmapValue,
@@ -381,5 +382,174 @@ describe('chartOptions theming', () => {
       page: 0,
       totalPages: 1,
     });
+  });
+
+  it('formats stacked and unstacked chart data summaries with singular/plural nouns', () => {
+    const stackedRows: ExplorerRow[] = [];
+    for (const yr of ['2024', '2025']) {
+      for (let i = 1; i <= 30; i++) {
+        stackedRows.push({
+          x_val: yr,
+          series_val: `Lens ${i}`,
+          metric_val: 5,
+          row_count: 5,
+        });
+      }
+    }
+    expect(
+      formatChartDataSummary(
+        { chartType: 'stacked_bar', xDim: 'year', yDim: 'hour', breakdownDim: 'lens' },
+        stackedRows
+      )
+    ).toBe('2 years, stacked with 30 lenses');
+
+    expect(
+      formatChartDataSummary(
+        { chartType: 'stacked_hbar_100', xDim: 'year', yDim: 'hour', breakdownDim: 'lens' },
+        [{ x_val: '2025', series_val: 'FE 35mm', metric_val: 10, row_count: 10 }]
+      )
+    ).toBe('1 year, stacked with 1 lens');
+
+    expect(
+      formatChartDataSummary(
+        { chartType: 'bar', xDim: 'year', yDim: 'hour', breakdownDim: 'camera' },
+        [
+          { x_val: '2024', series_val: 'Sony A7 IV', metric_val: 10, row_count: 10 },
+          { x_val: '2024', series_val: 'Leica Q3', metric_val: 5, row_count: 5 },
+          { x_val: '2025', series_val: 'Fujifilm X-T5', metric_val: 8, row_count: 8 },
+        ]
+      )
+    ).toBe('2 years, broken down by 3 cameras');
+
+    expect(
+      formatChartDataSummary(
+        { chartType: 'hbar', xDim: 'camera', yDim: 'hour', breakdownDim: 'none' },
+        Array.from({ length: 5 }, (_, i) => ({
+          x_val: `Cam ${i + 1}`,
+          series_val: 'Total',
+          metric_val: 10,
+          row_count: 10,
+        }))
+      )
+    ).toBe('5 cameras');
+
+    const cells: HeatmapCell[] = Array.from({ length: 120 }, (_, i) => ({
+      x_val: `D${(i % 7) + 1}`,
+      y_val: String(i % 24),
+      metric_val: i + 1,
+    }));
+    expect(
+      formatChartDataSummary(
+        { chartType: 'heatmap', xDim: 'day_of_week', yDim: 'hour', breakdownDim: 'none' },
+        [],
+        cells
+      )
+    ).toBe('7 days of week × 24 hours (120 cells)');
+  });
+
+  it('omits zero-valued series, escapes HTML, and appends a Total row in stacked tooltips', () => {
+    const rows: ExplorerRow[] = [
+      { x_val: '2024 & <New>', series_val: 'Lens A & <tag>', metric_val: 60, row_count: 60 },
+      { x_val: '2024 & <New>', series_val: 'Zero Lens', metric_val: 0, row_count: 0 },
+      { x_val: '2024 & <New>', series_val: 'Lens B', metric_val: 50, row_count: 50 },
+    ];
+
+    const stackedOpt = buildSeriesOption(
+      { chartType: 'stacked_bar', metric: 'count' },
+      rows,
+      'dark'
+    ) as {
+      tooltip: { formatter?: (params: unknown) => string };
+    };
+    expect(typeof stackedOpt.tooltip.formatter).toBe('function');
+
+    const html = stackedOpt.tooltip.formatter!([
+      {
+        axisValueLabel: '2024 & <New>',
+        axisValue: '2024 & <New>',
+        seriesName: 'Zero Lens',
+        marker: '<span class="m0"></span>',
+        value: 0,
+      },
+      {
+        axisValueLabel: '2024 & <New>',
+        axisValue: '2024 & <New>',
+        seriesName: 'Lens B',
+        marker: '<span class="m1"></span>',
+        value: 50,
+      },
+      {
+        axisValueLabel: '2024 & <New>',
+        axisValue: '2024 & <New>',
+        seriesName: 'Lens A & <tag>',
+        marker: '<span class="m2"></span>',
+        value: 60,
+      },
+    ]);
+    expect(html).not.toContain('Zero Lens');
+    expect(html).toContain('2024 &amp; &lt;New&gt;');
+    expect(html).toContain('Lens A &amp; &lt;tag&gt;');
+    expect(html).not.toContain('<tag>');
+    expect(html).toContain('<span class="m2"></span>');
+    expect(html.indexOf('Lens A')).toBeLessThan(html.indexOf('Lens B'));
+    expect(html).toContain('<span>Total</span>');
+    expect(html).toContain('>110<');
+
+    const hStackedOpt = buildSeriesOption(
+      { chartType: 'stacked_hbar', metric: 'count' },
+      rows,
+      'light'
+    ) as { tooltip: { formatter?: (params: unknown) => string } };
+    const hHtml = hStackedOpt.tooltip.formatter!([
+      {
+        axisValueLabel: '2024 & <New>',
+        axisValue: '2024 & <New>',
+        seriesName: 'Lens B',
+        marker: '',
+        value: 50,
+      },
+      {
+        axisValueLabel: '2024 & <New>',
+        axisValue: '2024 & <New>',
+        seriesName: 'Lens A & <tag>',
+        marker: '',
+        value: 60,
+      },
+    ]);
+    expect(hHtml).toContain('Total');
+    expect(hHtml).toContain('>110<');
+
+    const stacked100Rows: ExplorerRow[] = [
+      { x_val: '2024', series_val: 'FE 35mm', metric_val: 23, row_count: 23 },
+      { x_val: '2024', series_val: 'Other', metric_val: 87, row_count: 87 },
+      { x_val: '2024', series_val: 'Unused', metric_val: 0, row_count: 0 },
+    ];
+    const stacked100Opt = buildSeriesOption(
+      { chartType: 'stacked_bar_100', metric: 'count' },
+      stacked100Rows,
+      'dark'
+    ) as { tooltip: { formatter?: (params: unknown) => string } };
+
+    const pctAllHtml = stacked100Opt.tooltip.formatter!([
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'FE 35mm', marker: '', value: 20.9 },
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.1 },
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Unused', marker: '', value: 0 },
+    ]);
+    expect(pctAllHtml).not.toContain('Unused');
+    expect(pctAllHtml).toContain('79.1% (87)');
+    expect(pctAllHtml).toContain('20.9% (23)');
+    expect(pctAllHtml).toContain('100% (110)');
+
+    const pctPartialHtml = stacked100Opt.tooltip.formatter!([
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.1 },
+    ]);
+    expect(pctPartialHtml).toContain('79.1% (87)');
+
+    const barOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count' },
+      rows,
+      'dark'
+    ) as { tooltip: { formatter?: unknown } };
+    expect(barOpt.tooltip.formatter).toBeUndefined();
   });
 });
