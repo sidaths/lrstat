@@ -13,6 +13,7 @@ import { ExplorerView } from './components/ExplorerView';
 import { CustomDashboardView } from './components/CustomDashboardView';
 import { CleanupManagerView } from './components/CleanupManagerView';
 import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
+import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
 import { buildShotstatsDownloadFilename } from './lib/snapshotMeta';
@@ -39,7 +40,9 @@ import type { IngestWorkerResponse } from './workers/lrcatWorker';
 const EMPTY_OPTIONS: FilterOptions = {
   years: [],
   cameras: [],
+  cameraBrands: [],
   lenses: [],
+  lensBrands: [],
   countries: [],
   fileFormats: [],
   colorLabels: [],
@@ -302,7 +305,9 @@ export function App() {
       const next: WorkspaceConfig = {
         ...workspace,
         theme: parseThemePreference(parsed.theme, workspace.theme),
-        cleanupRules: parsed.cleanupRules ?? workspace.cleanupRules,
+        cleanupRules: parsed.cleanupRules
+          ? normalizeCleanupRules(parsed.cleanupRules, (parsed.version ?? 1) < 2)
+          : workspace.cleanupRules,
         savedCharts: Array.isArray(parsed.savedCharts)
           ? parsed.savedCharts
           : workspace.savedCharts,

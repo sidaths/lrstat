@@ -109,6 +109,8 @@ export interface CleanupRules {
   camera: FieldCleanupRules;
   lens: FieldCleanupRules;
   country: FieldCleanupRules;
+  cameraBrand: FieldCleanupRules;
+  lensBrand: FieldCleanupRules;
 }
 
 export type MediaFilter = 'photos' | 'all' | 'videos';
@@ -121,7 +123,9 @@ export interface GlobalFilters {
   yearFrom: number | null;
   yearTo: number | null;
   cameras: string[];
+  cameraBrands: string[];
   lenses: string[];
+  lensBrands: string[];
   countries: string[];
   fileFormats: string[];
   media: MediaFilter;
@@ -166,7 +170,9 @@ export type DimensionKey =
   | 'day_of_week'
   | 'hour'
   | 'camera'
+  | 'camera_brand'
   | 'lens'
+  | 'lens_brand'
   | 'focal_length_bucket'
   | 'aperture_bucket'
   | 'shutter_bucket'

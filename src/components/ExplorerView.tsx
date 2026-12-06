@@ -44,7 +44,9 @@ const DIMENSIONS: { id: DimensionKey; label: string }[] = [
   { id: 'day_of_week', label: 'Day of Week' },
   { id: 'hour', label: 'Hour of Day' },
   { id: 'camera', label: 'Camera' },
+  { id: 'camera_brand', label: 'Camera Brand' },
   { id: 'lens', label: 'Lens' },
+  { id: 'lens_brand', label: 'Lens Brand' },
   { id: 'focal_length_bucket', label: 'Focal Length Bucket' },
   { id: 'aperture_bucket', label: 'Aperture Bucket' },
   { id: 'shutter_bucket', label: 'Shutter Speed Bucket' },
@@ -107,6 +109,19 @@ const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
       xDim: 'year',
       yDim: 'month',
       breakdownDim: 'lens',
+      metric: 'count',
+      topN: 10,
+      sortOrder: 'dim_asc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Lens Brands / Year',
+    config: {
+      chartType: 'stacked_bar_100',
+      xDim: 'year',
+      yDim: 'month',
+      breakdownDim: 'lens_brand',
       metric: 'count',
       topN: 10,
       sortOrder: 'dim_asc',
@@ -426,7 +441,15 @@ export function ExplorerView({
         </div>
 
         <div className="form-group">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+            }}
+          >
             <label htmlFor="exp-topn">
               {config.topMode === 'percentile'
                 ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`

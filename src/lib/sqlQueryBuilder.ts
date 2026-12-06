@@ -22,7 +22,9 @@ export function createDefaultFilters(): GlobalFilters {
     yearFrom: null,
     yearTo: null,
     cameras: [],
+    cameraBrands: [],
     lenses: [],
+    lensBrands: [],
     countries: [],
     fileFormats: [],
     media: 'photos',
@@ -59,60 +61,88 @@ function buildFieldCleanupSql(
   return `COALESCE((SELECT a.to_val FROM ${aliasTable} a WHERE a.from_val = ${expr} LIMIT 1), NULLIF(TRIM(${expr}), ''), 'Unknown')`;
 }
 
+function buildBrandCleanupSql(
+  cleanedCol: string,
+  aliasTable: string,
+  rules?: FieldCleanupRules
+): string {
+  const enabledRegexes = (rules?.regexes ?? []).filter((rx) => rx.enabled && rx.pattern);
+  const regexExpr =
+    enabledRegexes.length > 0
+      ? `CASE ${enabledRegexes
+          .map(
+            (rx) =>
+              `WHEN regexp_matches(${cleanedCol}, ${sqlQuote(rx.pattern)}, 'i') THEN ${sqlQuote(rx.replacement.trim() || 'Unknown')}`
+          )
+          .join(' ')} ELSE 'Unknown' END`
+      : `'Unknown'`;
+
+  return `CASE WHEN ${cleanedCol} = 'Unknown' THEN 'Unknown' ELSE COALESCE((SELECT a.to_val FROM ${aliasTable} a WHERE a.from_val = ${cleanedCol} LIMIT 1), ${regexExpr}) END`;
+}
+
 export function buildCleanupViewSql(rules: CleanupRules): string {
   const camExpr = buildFieldCleanupSql('p.camera_raw', 'alias_camera', rules.camera);
   const lensExpr = buildFieldCleanupSql('p.lens_raw', 'alias_lens', rules.lens);
   const ctryExpr = buildFieldCleanupSql('p.country_raw', 'alias_country', rules.country);
+  const camBrandExpr = buildBrandCleanupSql('cleaned.camera', 'alias_camera_brand', rules.cameraBrand);
+  const lensBrandExpr = buildBrandCleanupSql('cleaned.lens', 'alias_lens_brand', rules.lensBrand);
 
   return `
 CREATE OR REPLACE VIEW photos_clean AS
+WITH cleaned AS (
+  SELECT
+    p.*,
+    ${camExpr} AS camera,
+    ${lensExpr} AS lens,
+    ${ctryExpr} AS country
+  FROM photos_raw p
+)
 SELECT
-  p.*,
-  ${camExpr} AS camera,
-  ${lensExpr} AS lens,
-  ${ctryExpr} AS country,
+  cleaned.*,
+  ${camBrandExpr} AS camera_brand,
+  ${lensBrandExpr} AS lens_brand,
   CASE
-    WHEN p.pick = 1 THEN 'Picked'
-    WHEN p.pick = -1 THEN 'Rejected'
+    WHEN cleaned.pick = 1 THEN 'Picked'
+    WHEN cleaned.pick = -1 THEN 'Rejected'
     ELSE 'Unflagged'
   END AS pick_label,
   CASE
-    WHEN p.is_hdr AND p.is_bw THEN 'HDR + B&W'
-    WHEN p.is_hdr THEN 'HDR'
-    WHEN p.is_bw THEN 'B&W'
-    WHEN p.has_ai_masks THEN 'AI Masks'
-    WHEN p.has_masks THEN 'Masked'
-    WHEN p.is_edited THEN 'Edited'
+    WHEN cleaned.is_hdr AND cleaned.is_bw THEN 'HDR + B&W'
+    WHEN cleaned.is_hdr THEN 'HDR'
+    WHEN cleaned.is_bw THEN 'B&W'
+    WHEN cleaned.has_ai_masks THEN 'AI Masks'
+    WHEN cleaned.has_masks THEN 'Masked'
+    WHEN cleaned.is_edited THEN 'Edited'
     ELSE 'Unedited'
   END AS edit_status,
   CASE
-    WHEN p.is_hdr_merge AND p.is_pano THEN 'HDR Panorama'
-    WHEN p.is_hdr_merge THEN 'HDR Merge'
-    WHEN p.is_pano THEN 'Panorama'
+    WHEN cleaned.is_hdr_merge AND cleaned.is_pano THEN 'HDR Panorama'
+    WHEN cleaned.is_hdr_merge THEN 'HDR Merge'
+    WHEN cleaned.is_pano THEN 'Panorama'
     ELSE 'Single Frame'
   END AS merge_type,
   CASE
-    WHEN p.has_generative_remove THEN 'Generative Remove'
-    WHEN p.has_content_aware_remove THEN 'Content-Aware Remove'
-    WHEN p.has_heal AND p.has_clone THEN 'Heal & Clone'
-    WHEN p.has_heal THEN 'Heal'
-    WHEN p.has_clone THEN 'Clone'
+    WHEN cleaned.has_generative_remove THEN 'Generative Remove'
+    WHEN cleaned.has_content_aware_remove THEN 'Content-Aware Remove'
+    WHEN cleaned.has_heal AND cleaned.has_clone THEN 'Heal & Clone'
+    WHEN cleaned.has_heal THEN 'Heal'
+    WHEN cleaned.has_clone THEN 'Clone'
     ELSE 'None'
   END AS retouch_type,
   CASE
-    WHEN p.is_ai_denoise THEN 'AI Denoise'
-    WHEN p.is_super_res THEN 'Super Resolution'
-    WHEN p.is_raw_details THEN 'Raw Details'
+    WHEN cleaned.is_ai_denoise THEN 'AI Denoise'
+    WHEN cleaned.is_super_res THEN 'Super Resolution'
+    WHEN cleaned.is_raw_details THEN 'Raw Details'
     ELSE 'None'
   END AS enhance_type,
-  CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
-  CASE WHEN p.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
-  CASE p.location_source
+  CASE WHEN cleaned.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
+  CASE WHEN cleaned.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
+  CASE cleaned.location_source
     WHEN 'lightroom' THEN 'Included in Lightroom'
     WHEN 'offline_gps' THEN 'Filled by ShotStats'
     ELSE 'No Location Name'
   END AS location_source_label
-FROM photos_raw p
+FROM cleaned
 `.trim();
 }
 
@@ -139,8 +169,14 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.cameras.length > 0) {
     clauses.push(`camera IN (${filters.cameras.map(sqlQuote).join(', ')})`);
   }
+  if (filters.cameraBrands.length > 0) {
+    clauses.push(`camera_brand IN (${filters.cameraBrands.map(sqlQuote).join(', ')})`);
+  }
   if (filters.lenses.length > 0) {
     clauses.push(`lens IN (${filters.lenses.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.lensBrands.length > 0) {
+    clauses.push(`lens_brand IN (${filters.lensBrands.map(sqlQuote).join(', ')})`);
   }
   if (filters.countries.length > 0) {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
@@ -254,11 +290,23 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "camera != 'Unknown'",
       };
+    case 'camera_brand':
+      return {
+        selectExpr: 'camera_brand',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "camera_brand != 'Unknown'",
+      };
     case 'lens':
       return {
         selectExpr: 'lens',
         orderExpr: `${alias}`,
         unknownFilterExpr: "lens != 'Unknown'",
+      };
+    case 'lens_brand':
+      return {
+        selectExpr: 'lens_brand',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "lens_brand != 'Unknown'",
       };
     case 'focal_length_bucket':
       return {

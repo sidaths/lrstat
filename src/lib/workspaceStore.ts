@@ -1,6 +1,8 @@
 import type { SavedChart, WorkspaceConfig } from '../types/photo';
-import { createDefaultCleanupRules } from './defaultCleanupRules';
+import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
+
+export const WORKSPACE_VERSION = 2;
 
 export function createDefaultSavedCharts(): SavedChart[] {
   return [
@@ -43,7 +45,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
 
 export function createDefaultWorkspace(): WorkspaceConfig {
   return {
-    version: 1,
+    version: WORKSPACE_VERSION,
     theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
     savedCharts: createDefaultSavedCharts(),
@@ -56,9 +58,12 @@ export function loadWorkspace(): WorkspaceConfig {
     if (!raw) return createDefaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<WorkspaceConfig>;
     return {
-      version: 1,
+      version: WORKSPACE_VERSION,
       theme: parseThemePreference(parsed.theme, 'system'),
-      cleanupRules: parsed.cleanupRules ?? createDefaultCleanupRules(),
+      cleanupRules: normalizeCleanupRules(
+        parsed.cleanupRules,
+        (parsed.version ?? 1) < WORKSPACE_VERSION
+      ),
       savedCharts: Array.isArray(parsed.savedCharts)
         ? parsed.savedCharts.map((c) => ({
             ...c,

@@ -9,13 +9,19 @@ import {
 } from '../sqlQueryBuilder';
 
 describe('sqlQueryBuilder', () => {
-  it('generates cleanup view SQL incorporating regexes and alias tables', () => {
+  it('generates cleanup view SQL incorporating regexes, alias tables, and brand columns', () => {
     const sql = buildCleanupViewSql(createDefaultCleanupRules());
     expect(sql).toContain('CREATE OR REPLACE VIEW photos_clean AS');
+    expect(sql).toContain('WITH cleaned AS');
     expect(sql).toContain('alias_camera');
     expect(sql).toContain('alias_lens');
     expect(sql).toContain('alias_country');
-    expect(sql).toContain("regexp_replace");
+    expect(sql).toContain('alias_camera_brand');
+    expect(sql).toContain('alias_lens_brand');
+    expect(sql).toContain('AS camera_brand');
+    expect(sql).toContain('AS lens_brand');
+    expect(sql).toContain('regexp_replace');
+    expect(sql).toContain('regexp_matches');
   });
 
   it('builds safe WHERE clauses from global filters', () => {
@@ -197,6 +203,31 @@ describe('sqlQueryBuilder', () => {
       filters
     );
     expect(pvQuery).toContain('process_version');
+
+    const brandFilters = createDefaultFilters();
+    brandFilters.cameraBrands = ['Sony'];
+    brandFilters.lensBrands = ['Tamron'];
+    const brandWhere = buildWhereClause(brandFilters);
+    expect(brandWhere).toContain("camera_brand IN ('Sony')");
+    expect(brandWhere).toContain("lens_brand IN ('Tamron')");
+
+    const brandExplorer = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar_100',
+        xDim: 'camera_brand',
+        yDim: 'month',
+        breakdownDim: 'lens_brand',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(brandExplorer).toContain('camera_brand AS x_val');
+    expect(brandExplorer).toContain('lens_brand AS b_raw');
+    expect(brandExplorer).toContain("camera_brand != 'Unknown'");
+    expect(brandExplorer).toContain("lens_brand != 'Unknown'");
   });
 
   it('supports up to 50 topN series and percentile-based top series selection', () => {

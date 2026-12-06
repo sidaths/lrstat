@@ -25,10 +25,22 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
       clear: () => patch({ cameras: filters.cameras.filter((x) => x !== c) }),
     });
   }
+  for (const cb of filters.cameraBrands) {
+    activeChips.push({
+      label: `Body Brand: ${cb}`,
+      clear: () => patch({ cameraBrands: filters.cameraBrands.filter((x) => x !== cb) }),
+    });
+  }
   for (const l of filters.lenses) {
     activeChips.push({
       label: `Lens: ${l}`,
       clear: () => patch({ lenses: filters.lenses.filter((x) => x !== l) }),
+    });
+  }
+  for (const lb of filters.lensBrands) {
+    activeChips.push({
+      label: `Lens Brand: ${lb}`,
+      clear: () => patch({ lensBrands: filters.lensBrands.filter((x) => x !== lb) }),
     });
   }
   for (const co of filters.countries) {
@@ -147,6 +159,22 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         </label>
 
         <label className="filter-field">
+          <span>Body Brand</span>
+          <select
+            aria-label="Filter by camera brand"
+            value={filters.cameraBrands[0] ?? ''}
+            onChange={(e) => patch({ cameraBrands: e.target.value ? [e.target.value] : [] })}
+          >
+            <option value="">All Body Brands ({options.cameraBrands.length})</option>
+            {options.cameraBrands.map((b) => (
+              <option key={b.value} value={b.value}>
+                {b.value} ({b.count.toLocaleString()})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="filter-field">
           <span>Lens</span>
           <select
             aria-label="Filter by lens"
@@ -157,6 +185,22 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
             {options.lenses.map((l) => (
               <option key={l.value} value={l.value}>
                 {l.value} ({l.count.toLocaleString()})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="filter-field">
+          <span>Lens Brand</span>
+          <select
+            aria-label="Filter by lens brand"
+            value={filters.lensBrands[0] ?? ''}
+            onChange={(e) => patch({ lensBrands: e.target.value ? [e.target.value] : [] })}
+          >
+            <option value="">All Lens Brands ({options.lensBrands.length})</option>
+            {options.lensBrands.map((b) => (
+              <option key={b.value} value={b.value}>
+                {b.value} ({b.count.toLocaleString()})
               </option>
             ))}
           </select>

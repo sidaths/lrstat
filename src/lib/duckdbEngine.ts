@@ -37,7 +37,9 @@ export interface SummaryKpis {
 export interface FilterOptions {
   years: number[];
   cameras: { value: string; count: number }[];
+  cameraBrands: { value: string; count: number }[];
   lenses: { value: string; count: number }[];
+  lensBrands: { value: string; count: number }[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
@@ -366,6 +368,8 @@ class DuckDbEngine {
     await populateAliasTable('alias_camera', rules.camera.aliases);
     await populateAliasTable('alias_lens', rules.lens.aliases);
     await populateAliasTable('alias_country', rules.country.aliases);
+    await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
+    await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
     await conn.query(buildCleanupViewSql(rules));
   }
@@ -444,35 +448,66 @@ class DuckDbEngine {
 
   async queryFilterOptions(): Promise<FilterOptions> {
     if (!this.hasData) {
-      return { years: [], cameras: [], lenses: [], countries: [], fileFormats: [], colorLabels: [] };
+      return {
+        years: [],
+        cameras: [],
+        cameraBrands: [],
+        lenses: [],
+        lensBrands: [],
+        countries: [],
+        fileFormats: [],
+        colorLabels: [],
+      };
     }
 
-    const [yearRows, cameraRows, lensRows, countryRows, formatRows, labelRows] =
-      await Promise.all([
-        this.runRows<{ year: number }>(
-          'SELECT DISTINCT year FROM photos_clean WHERE date_valid AND year IS NOT NULL ORDER BY year ASC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT camera AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT lens AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT country AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT file_format AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          "SELECT color_label AS value, COUNT(*) AS count FROM photos_clean WHERE color_label != 'None' GROUP BY 1 ORDER BY count DESC"
-        ),
-      ]);
+    const [
+      yearRows,
+      cameraRows,
+      cameraBrandRows,
+      lensRows,
+      lensBrandRows,
+      countryRows,
+      formatRows,
+      labelRows,
+    ] = await Promise.all([
+      this.runRows<{ year: number }>(
+        'SELECT DISTINCT year FROM photos_clean WHERE date_valid AND year IS NOT NULL ORDER BY year ASC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT camera AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT camera_brand AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT lens AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT lens_brand AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT country AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT file_format AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        "SELECT color_label AS value, COUNT(*) AS count FROM photos_clean WHERE color_label != 'None' GROUP BY 1 ORDER BY count DESC"
+      ),
+    ]);
 
     return {
       years: yearRows.map((r) => Number(r.year)),
       cameras: cameraRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      cameraBrands: cameraBrandRows.map((r) => ({
+        value: String(r.value),
+        count: Number(r.count),
+      })),
       lenses: lensRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      lensBrands: lensBrandRows.map((r) => ({
+        value: String(r.value),
+        count: Number(r.count),
+      })),
       countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
       fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
       colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
@@ -644,11 +679,26 @@ class DuckDbEngine {
     };
   }
 
-  async queryRawValueAudit(field: 'camera' | 'lens' | 'country'): Promise<RawAuditRow[]> {
+  async queryRawValueAudit(
+    field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand'
+  ): Promise<RawAuditRow[]> {
     if (!this.hasData) return [];
     const rawCol =
-      field === 'camera' ? 'camera_raw' : field === 'lens' ? 'lens_raw' : 'country_raw';
-    const cleanCol = field;
+      field === 'camera'
+        ? 'camera_raw'
+        : field === 'lens'
+          ? 'lens_raw'
+          : field === 'country'
+            ? 'country_raw'
+            : field === 'cameraBrand'
+              ? 'camera'
+              : 'lens';
+    const cleanCol =
+      field === 'cameraBrand'
+        ? 'camera_brand'
+        : field === 'lensBrand'
+          ? 'lens_brand'
+          : field;
     const rows = await this.runRows<RawAuditRow>(`
       SELECT
         ${rawCol} AS raw_value,

@@ -5,7 +5,43 @@ import { createDefaultCleanupRules } from '../lib/defaultCleanupRules';
 import { duckdbEngine, type RawAuditRow } from '../lib/duckdbEngine';
 import type { CleanupRules } from '../types/photo';
 
-type CleanupField = 'camera' | 'lens' | 'country';
+type CleanupField = 'camera' | 'cameraBrand' | 'lens' | 'lensBrand' | 'country';
+
+const FIELD_META: Record<
+  CleanupField,
+  { tabLabel: string; searchLabel: string; auditInputCol: string; auditOutputCol: string }
+> = {
+  camera: {
+    tabLabel: 'Cameras',
+    searchLabel: 'camera',
+    auditInputCol: 'Raw Value',
+    auditOutputCol: 'Cleaned Value',
+  },
+  cameraBrand: {
+    tabLabel: 'Body Brands',
+    searchLabel: 'cleaned camera',
+    auditInputCol: 'Cleaned Camera',
+    auditOutputCol: 'Brand',
+  },
+  lens: {
+    tabLabel: 'Lenses',
+    searchLabel: 'lens',
+    auditInputCol: 'Raw Value',
+    auditOutputCol: 'Cleaned Value',
+  },
+  lensBrand: {
+    tabLabel: 'Lens Brands',
+    searchLabel: 'cleaned lens',
+    auditInputCol: 'Cleaned Lens',
+    auditOutputCol: 'Brand',
+  },
+  country: {
+    tabLabel: 'Countries',
+    searchLabel: 'country',
+    auditInputCol: 'Raw Value',
+    auditOutputCol: 'Cleaned Value',
+  },
+};
 
 interface CleanupManagerViewProps {
   rules: CleanupRules;
@@ -23,6 +59,17 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
   const [applying, setApplying] = useState(false);
 
   const fieldRules = rules[field];
+  const isBrandField = field === 'cameraBrand' || field === 'lensBrand';
+  const meta = FIELD_META[field];
+
+  const handleSelectField = (nextField: CleanupField) => {
+    setField(nextField);
+    setSearch('');
+    setRxPattern('');
+    setRxReplace('');
+    setAliasFrom('');
+    setAliasTo('');
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -106,27 +153,229 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
     }
   };
 
+  const regexSection = (
+    <div key="regex-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {isBrandField && (
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              Fallback Brand Patterns ({fieldRules.regexes.length})
+            </h3>
+            <p className="card-subtitle">
+              Case-insensitive regexes checked in order if no exact mapping matches; unmatched
+              values default to <code>Unknown</code>.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => void handleAddRegex(e)}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
+      >
+        <input
+          className="input"
+          type="text"
+          placeholder={isBrandField ? 'Regex pattern (e.g. ^Sigma\\b)' : 'Regex pattern (e.g. @\\d+$)'}
+          value={rxPattern}
+          onChange={(e) => setRxPattern(e.target.value)}
+          style={{ flex: '1 1 160px' }}
+        />
+        <input
+          className="input"
+          type="text"
+          placeholder={isBrandField ? 'Brand name (e.g. Sigma)' : 'Replacement (empty to strip)'}
+          value={rxReplace}
+          onChange={(e) => setRxReplace(e.target.value)}
+          style={{ flex: '1 1 140px' }}
+        />
+        <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
+          <Plus size={14} aria-hidden="true" />
+          <span>{isBrandField ? 'Add Pattern' : 'Add Regex'}</span>
+        </button>
+      </form>
+
+      <div className="table-wrap" style={{ maxBlockSize: 220 }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>On</th>
+              <th>Pattern</th>
+              <th>{isBrandField ? 'Brand' : 'Replacement'}</th>
+              <th className="num">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fieldRules.regexes.length === 0 ? (
+              <tr>
+                <td colSpan={4} style={{ color: 'var(--text-muted)' }}>
+                  No regex rules for {meta.tabLabel.toLowerCase()}.
+                </td>
+              </tr>
+            ) : (
+              fieldRules.regexes.map((rx) => (
+                <tr key={rx.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      checked={rx.enabled}
+                      aria-label={`Toggle regex ${rx.pattern}`}
+                      onChange={() =>
+                        void updateField({
+                          ...fieldRules,
+                          regexes: fieldRules.regexes.map((x) =>
+                            x.id === rx.id ? { ...x, enabled: !x.enabled } : x
+                          ),
+                        })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <code>{rx.pattern}</code>
+                  </td>
+                  <td>
+                    <code>{rx.replacement || '""'}</code>
+                  </td>
+                  <td className="num">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Delete regex ${rx.pattern}`}
+                      onClick={() =>
+                        void updateField({
+                          ...fieldRules,
+                          regexes: fieldRules.regexes.filter((x) => x.id !== rx.id),
+                        })
+                      }
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const aliasSection = (
+    <div key="alias-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {!isBrandField && (
+        <div className="card-header" style={{ marginBlockStart: 8 }}>
+          <div>
+            <h3 className="card-title">Exact Aliases ({fieldRules.aliases.length})</h3>
+            <p className="card-subtitle">Matched after regex normalization.</p>
+          </div>
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => void handleAddAlias(e)}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
+      >
+        <input
+          className="input"
+          type="text"
+          placeholder={isBrandField ? `${meta.auditInputCol} name` : 'Raw / post-regex value'}
+          value={aliasFrom}
+          onChange={(e) => setAliasFrom(e.target.value)}
+          style={{ flex: '1 1 160px' }}
+        />
+        <input
+          className="input"
+          type="text"
+          placeholder={isBrandField ? 'Brand name (e.g. Tamron)' : 'Clean display name'}
+          value={aliasTo}
+          onChange={(e) => setAliasTo(e.target.value)}
+          style={{ flex: '1 1 160px' }}
+        />
+        <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
+          <Plus size={14} aria-hidden="true" />
+          <span>{isBrandField ? 'Add Mapping' : 'Add Alias'}</span>
+        </button>
+      </form>
+
+      <div className="table-wrap" style={{ maxBlockSize: 360 }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>On</th>
+              <th>{isBrandField ? meta.auditInputCol : 'From'}</th>
+              <th>{isBrandField ? 'Brand' : 'To'}</th>
+              <th className="num">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fieldRules.aliases.map((al) => (
+              <tr key={al.id}>
+                <td>
+                  <input
+                    type="checkbox"
+                    checked={al.enabled}
+                    aria-label={`Toggle alias ${al.from}`}
+                    onChange={() =>
+                      void updateField({
+                        ...fieldRules,
+                        aliases: fieldRules.aliases.map((x) =>
+                          x.id === al.id ? { ...x, enabled: !x.enabled } : x
+                        ),
+                      })
+                    }
+                  />
+                </td>
+                <td>{al.from}</td>
+                <td>
+                  <strong>{al.to}</strong>
+                </td>
+                <td className="num">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Delete alias ${al.from}`}
+                    onClick={() =>
+                      void updateField({
+                        ...fieldRules,
+                        aliases: fieldRules.aliases.filter((x) => x.id !== al.id),
+                      })
+                    }
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <section className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">EXIF &amp; Location Cleanup Rules</h2>
+            <h2 className="card-title">EXIF, Brand &amp; Location Cleanup Rules</h2>
             <p className="card-subtitle">
-              Pre-seeded with all regexes and aliases from <code>proc_lr_db.py</code>.
-              Changes apply live in DuckDB without re-ingesting your <code>.lrcat</code> catalog.
+              Pre-seeded with all regexes, aliases, and brand groupings from{' '}
+              <code>proc_lr_db.py</code> and <code>ss.lrcat</code>. Changes apply live in DuckDB
+              without re-ingesting your <code>.lrcat</code> catalog.
             </p>
           </div>
           <div className="card-actions">
             <div className="segmented" role="group" aria-label="Rule category">
-              {(['camera', 'lens', 'country'] as CleanupField[]).map((f) => (
+              {(
+                ['camera', 'cameraBrand', 'lens', 'lensBrand', 'country'] as CleanupField[]
+              ).map((f) => (
                 <button
                   key={f}
                   type="button"
                   aria-pressed={field === f}
-                  onClick={() => setField(f)}
+                  onClick={() => handleSelectField(f)}
                 >
-                  {f === 'camera' ? 'Cameras' : f === 'lens' ? 'Lenses' : 'Countries'}
+                  {FIELD_META[f].tabLabel}
                 </button>
               ))}
             </div>
@@ -146,213 +395,64 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
       <div className="dashboard-grid">
         <PanelCard
           className="col-6"
-          title={`Regex Rules (${fieldRules.regexes.length})`}
-          subtitle="Applied first in order to raw values."
+          title={
+            isBrandField
+              ? `Exact Brand Mappings (${fieldRules.aliases.length})`
+              : `Regex Rules (${fieldRules.regexes.length})`
+          }
+          subtitle={
+            isBrandField
+              ? 'Checked first against the cleaned model name (overrides fallback patterns).'
+              : 'Applied first in order to raw values.'
+          }
         >
-
-          <form
-            onSubmit={(e) => void handleAddRegex(e)}
-            style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
-          >
-            <input
-              className="input"
-              type="text"
-              placeholder="Regex pattern (e.g. @\d+$)"
-              value={rxPattern}
-              onChange={(e) => setRxPattern(e.target.value)}
-              style={{ flex: '1 1 160px' }}
-            />
-            <input
-              className="input"
-              type="text"
-              placeholder="Replacement (empty to strip)"
-              value={rxReplace}
-              onChange={(e) => setRxReplace(e.target.value)}
-              style={{ flex: '1 1 140px' }}
-            />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
-              <Plus size={14} aria-hidden="true" />
-              <span>Add Regex</span>
-            </button>
-          </form>
-
-          <div className="table-wrap" style={{ maxBlockSize: 220 }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>On</th>
-                  <th>Pattern</th>
-                  <th>Replacement</th>
-                  <th className="num">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fieldRules.regexes.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ color: 'var(--text-muted)' }}>
-                      No regex rules for {field}.
-                    </td>
-                  </tr>
-                ) : (
-                  fieldRules.regexes.map((rx) => (
-                    <tr key={rx.id}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={rx.enabled}
-                          aria-label={`Toggle regex ${rx.pattern}`}
-                          onChange={() =>
-                            void updateField({
-                              ...fieldRules,
-                              regexes: fieldRules.regexes.map((x) =>
-                                x.id === rx.id ? { ...x, enabled: !x.enabled } : x
-                              ),
-                            })
-                          }
-                        />
-                      </td>
-                      <td>
-                        <code>{rx.pattern}</code>
-                      </td>
-                      <td>
-                        <code>{rx.replacement || '""'}</code>
-                      </td>
-                      <td className="num">
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          aria-label={`Delete regex ${rx.pattern}`}
-                          onClick={() =>
-                            void updateField({
-                              ...fieldRules,
-                              regexes: fieldRules.regexes.filter((x) => x.id !== rx.id),
-                            })
-                          }
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="card-header" style={{ marginBlockStart: 8 }}>
-            <div>
-              <h3 className="card-title">Exact Aliases ({fieldRules.aliases.length})</h3>
-              <p className="card-subtitle">Matched after regex normalization.</p>
-            </div>
-          </div>
-
-          <form
-            onSubmit={(e) => void handleAddAlias(e)}
-            style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
-          >
-            <input
-              className="input"
-              type="text"
-              placeholder="Raw / post-regex value"
-              value={aliasFrom}
-              onChange={(e) => setAliasFrom(e.target.value)}
-              style={{ flex: '1 1 160px' }}
-            />
-            <input
-              className="input"
-              type="text"
-              placeholder="Clean display name"
-              value={aliasTo}
-              onChange={(e) => setAliasTo(e.target.value)}
-              style={{ flex: '1 1 160px' }}
-            />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
-              <Plus size={14} aria-hidden="true" />
-              <span>Add Alias</span>
-            </button>
-          </form>
-
-          <div className="table-wrap" style={{ maxBlockSize: 360 }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>On</th>
-                  <th>From</th>
-                  <th>To</th>
-                  <th className="num">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fieldRules.aliases.map((al) => (
-                  <tr key={al.id}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={al.enabled}
-                        aria-label={`Toggle alias ${al.from}`}
-                        onChange={() =>
-                          void updateField({
-                            ...fieldRules,
-                            aliases: fieldRules.aliases.map((x) =>
-                              x.id === al.id ? { ...x, enabled: !x.enabled } : x
-                            ),
-                          })
-                        }
-                      />
-                    </td>
-                    <td>{al.from}</td>
-                    <td>
-                      <strong>{al.to}</strong>
-                    </td>
-                    <td className="num">
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        aria-label={`Delete alias ${al.from}`}
-                        onClick={() =>
-                          void updateField({
-                            ...fieldRules,
-                            aliases: fieldRules.aliases.filter((x) => x.id !== al.id),
-                          })
-                        }
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {isBrandField ? (
+            <>
+              {aliasSection}
+              {regexSection}
+            </>
+          ) : (
+            <>
+              {regexSection}
+              {aliasSection}
+            </>
+          )}
         </PanelCard>
 
         <PanelCard
           className="col-6"
           title={`Live Catalog Audit (${auditRows.length})`}
           subtitle={
-            <>
-              Every raw {field} value in your loaded catalog. Click “Alias” to prefill a mapping.
-            </>
+            isBrandField ? (
+              <>
+                Every cleaned {field === 'cameraBrand' ? 'camera body' : 'lens'} in your loaded
+                catalog. Click “Map” to prefill a brand override.
+              </>
+            ) : (
+              <>
+                Every raw {meta.searchLabel} value in your loaded catalog. Click “Alias” to prefill
+                a mapping.
+              </>
+            )
           }
           headerRight={
             <label className="filter-field">
               <Search size={14} aria-hidden="true" />
               <input
                 type="text"
-                placeholder={`Search raw ${field}...`}
+                placeholder={`Search ${meta.searchLabel}...`}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
           }
         >
-
           <div className="table-wrap" style={{ maxBlockSize: 660 }}>
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Raw Value</th>
-                  <th>Cleaned Value</th>
+                  <th>{meta.auditInputCol}</th>
+                  <th>{meta.auditOutputCol}</th>
                   <th className="num">Photos</th>
                   <th className="num">Quick Map</th>
                 </tr>
@@ -380,7 +480,7 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
                           setAliasTo(row.cleaned_value);
                         }}
                       >
-                        Alias
+                        {isBrandField ? 'Map' : 'Alias'}
                       </button>
                     </td>
                   </tr>
