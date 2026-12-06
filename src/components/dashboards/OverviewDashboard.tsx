@@ -8,6 +8,11 @@ import {
   type SummaryKpis,
 } from '../../lib/duckdbEngine';
 import { buildHeatmapEChartOption, buildSeriesOption } from '../../lib/chartOptions';
+import {
+  formatBytes,
+  formatDurationMs,
+  formatProcessedTimestamp,
+} from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
 import type { DashboardProps } from './types';
 
@@ -108,6 +113,7 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
 export function OverviewDashboard({
   filters,
   theme,
+  metadata,
   onCrossFilter,
   onOpenInExplorer,
 }: DashboardProps) {
@@ -449,6 +455,57 @@ export function OverviewDashboard({
             </div>
           )}
         </section>
+
+        {metadata && (
+          <section className="card col-12" aria-label="Catalog & Snapshot Info">
+            <div className="card-header">
+              <div>
+                <h3 className="card-title">Catalog &amp; Snapshot Info</h3>
+                <p className="card-subtitle">
+                  Source Lightroom catalog provenance and local ingestion metrics
+                </p>
+              </div>
+            </div>
+            <dl className="catalog-summary-grid">
+              <div className="catalog-info-item">
+                <dt className="catalog-info-label">Catalog File</dt>
+                <dd className="catalog-info-value">{metadata.sourceFileName}</dd>
+              </div>
+              <div className="catalog-info-item">
+                <dt className="catalog-info-label">Processed</dt>
+                <dd className="catalog-info-value">
+                  {formatProcessedTimestamp(metadata.ingestedAt)}
+                </dd>
+              </div>
+              <div className="catalog-info-item">
+                <dt className="catalog-info-label">Scan Time</dt>
+                <dd className="catalog-info-value">{formatDurationMs(metadata.scanDurationMs)}</dd>
+              </div>
+              <div className="catalog-info-item">
+                <dt className="catalog-info-label">Catalog Size</dt>
+                <dd className="catalog-info-value">
+                  {formatBytes(metadata.sourceFileSizeBytes)}
+                </dd>
+                {metadata.bytesReadFromDisk !== undefined && (
+                  <dd className="catalog-info-sub">
+                    Read {formatBytes(metadata.bytesReadFromDisk)}
+                    {metadata.sourceFileSizeBytes
+                      ? ` (${((metadata.bytesReadFromDisk / metadata.sourceFileSizeBytes) * 100).toFixed(1)}%)`
+                      : ''}
+                  </dd>
+                )}
+              </div>
+              <div className="catalog-info-item">
+                <dt className="catalog-info-label">Snapshot Size</dt>
+                <dd className="catalog-info-value">{formatBytes(metadata.parquetBytes)}</dd>
+              </div>
+              <div className="catalog-info-item">
+                <dt className="catalog-info-label">Lightroom DB Version</dt>
+                <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
+              </div>
+            </dl>
+          </section>
+        )}
       </div>
     </>
   );

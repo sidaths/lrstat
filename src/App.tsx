@@ -3,6 +3,7 @@ import { FolderUp, Sparkles } from 'lucide-react';
 import { Header, type ActiveTab } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
+import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { GearDashboard } from './components/dashboards/GearDashboard';
 import { TravelDashboard } from './components/dashboards/TravelDashboard';
@@ -14,8 +15,10 @@ import { CleanupManagerView } from './components/CleanupManagerView';
 import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
+import { buildShotstatsDownloadFilename } from './lib/snapshotMeta';
 import { exportWorkspaceJson, loadWorkspace, saveWorkspace } from './lib/workspaceStore';
 import type {
+  EmbeddedSnapshotMetadata,
   ExplorerChartConfig,
   GlobalFilters,
   IngestProgress,
@@ -41,6 +44,7 @@ export function App() {
   const [filters, setFilters] = useState<GlobalFilters>(() => createDefaultFilters());
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
   const [importOpen, setImportOpen] = useState(false);
+  const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
   const [ingestProgress, setIngestProgress] = useState<IngestProgress | null>(null);
   const [ingestBusy, setIngestBusy] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
@@ -67,10 +71,25 @@ export function App() {
           await localSnapshotStore.clearSnapshot();
           return;
         }
-        await duckdbEngine.loadFromParquet(cached.bytes, workspace.cleanupRules);
+        const loaded = await duckdbEngine.loadFromParquet(cached.bytes, workspace.cleanupRules);
         if (cancelled) return;
+        const emb = loaded.embeddedMetadata;
+        const hydratedMeta: SnapshotMetadata = emb
+          ? {
+              ...cached.metadata,
+              sourceFileName: /\.(shotstats|parquet)$/i.test(cached.metadata.sourceFileName)
+                ? emb.sourceFileName
+                : cached.metadata.sourceFileName || emb.sourceFileName,
+              sourceFileSizeBytes: cached.metadata.sourceFileSizeBytes ?? emb.sourceFileSizeBytes,
+              ingestedAt: cached.metadata.ingestedAt || emb.ingestedAt,
+              scanDurationMs: cached.metadata.scanDurationMs ?? emb.scanDurationMs,
+              bytesReadFromDisk: cached.metadata.bytesReadFromDisk ?? emb.bytesReadFromDisk,
+              offlineGpsFilled: cached.metadata.offlineGpsFilled || emb.offlineGpsFilled || 0,
+              catalogDbVersion: cached.metadata.catalogDbVersion ?? emb.catalogDbVersion,
+            }
+          : cached.metadata;
         setParquetBytes(cached.bytes);
-        setMetadata(cached.metadata);
+        setMetadata(hydratedMeta);
         await refreshOptions();
       } catch (err) {
         console.warn('Failed to restore cached snapshot:', err);
@@ -123,15 +142,31 @@ export function App() {
         message: 'Loading DuckDB-WASM and compressing Parquet snapshot...',
       });
 
+      const ingestedAt = new Date().toISOString();
+      const embeddedMeta: EmbeddedSnapshotMetadata = {
+        schemaVersion: 2,
+        sourceFileName: file.name,
+        sourceFileSizeBytes: file.size,
+        ingestedAt,
+        scanDurationMs: result.scanDurationMs,
+        bytesReadFromDisk: result.bytesReadFromDisk,
+        offlineGpsFilled: result.offlineGpsFilled,
+        catalogDbVersion: result.catalogDbVersion,
+      };
+
       const pqBytes = await duckdbEngine.loadFromArrowIPC(
         new Uint8Array(result.ipcBuffer),
-        workspace.cleanupRules
+        workspace.cleanupRules,
+        embeddedMeta
       );
 
       const meta: SnapshotMetadata = {
         schemaVersion: 2,
         sourceFileName: file.name,
-        ingestedAt: new Date().toISOString(),
+        sourceFileSizeBytes: file.size,
+        ingestedAt,
+        scanDurationMs: result.scanDurationMs,
+        bytesReadFromDisk: result.bytesReadFromDisk,
         totalRows: result.totalRows,
         photoCount: result.photoCount,
         videoCount: result.videoCount,
@@ -170,16 +205,21 @@ export function App() {
 
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const counts = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules);
+      const loaded = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules);
+      const emb = loaded.embeddedMetadata;
       const meta: SnapshotMetadata = {
-        schemaVersion: 2,
-        sourceFileName: file.name,
-        ingestedAt: new Date().toISOString(),
-        totalRows: counts.totalRows,
-        photoCount: counts.photoCount,
-        videoCount: counts.videoCount,
-        offlineGpsFilled: 0,
+        schemaVersion: emb?.schemaVersion ?? 2,
+        sourceFileName: emb?.sourceFileName || file.name,
+        sourceFileSizeBytes: emb?.sourceFileSizeBytes,
+        ingestedAt: emb?.ingestedAt || new Date().toISOString(),
+        scanDurationMs: emb?.scanDurationMs,
+        bytesReadFromDisk: emb?.bytesReadFromDisk,
+        totalRows: loaded.totalRows,
+        photoCount: loaded.photoCount,
+        videoCount: loaded.videoCount,
+        offlineGpsFilled: emb?.offlineGpsFilled ?? 0,
         parquetBytes: bytes.byteLength,
+        catalogDbVersion: emb?.catalogDbVersion,
       };
       await localSnapshotStore.saveSnapshot(bytes, meta);
       setParquetBytes(bytes);
@@ -197,9 +237,7 @@ export function App() {
 
   const handleDownloadParquet = async () => {
     const bytes = parquetBytes ?? (await duckdbEngine.exportCurrentParquet());
-    const base =
-      metadata?.sourceFileName.replace(/\.(lrcat|shotstats|parquet)$/i, '') || 'shotstats';
-    downloadBytesAsFile(bytes, `${base}.shotstats`);
+    downloadBytesAsFile(bytes, buildShotstatsDownloadFilename(metadata?.sourceFileName));
   };
 
   const handleImportWorkspace = async (file: File) => {
@@ -247,6 +285,7 @@ export function App() {
           setIngestProgress(null);
           setImportOpen(true);
         }}
+        onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
         onDownloadParquet={() => void handleDownloadParquet()}
         onExportWorkspace={() => exportWorkspaceJson(workspace)}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
@@ -291,6 +330,7 @@ export function App() {
               <OverviewDashboard
                 filters={filters}
                 theme={workspace.theme}
+                metadata={metadata}
                 onCrossFilter={handleCrossFilter}
                 onOpenInExplorer={handleOpenInExplorer}
               />
@@ -370,6 +410,13 @@ export function App() {
         progress={ingestProgress}
         busy={ingestBusy}
         error={ingestError}
+      />
+
+      <CatalogInfoDialog
+        open={catalogInfoOpen}
+        onClose={() => setCatalogInfoOpen(false)}
+        metadata={metadata}
+        onDownloadParquet={() => void handleDownloadParquet()}
       />
     </div>
   );

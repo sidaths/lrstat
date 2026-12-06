@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildShotstatsDownloadFilename,
+  formatBytes,
+  formatDurationMs,
+  formatProcessedTimestamp,
+  parseEmbeddedSnapshotMetadata,
+} from '../snapshotMeta';
+
+describe('snapshotMeta', () => {
+  it('builds dated .shotstats filenames from .lrcat and snapshot names', () => {
+    const fixedDate = new Date(2026, 11, 6, 14, 30, 0); // Dec 6, 2026 local
+    expect(buildShotstatsDownloadFilename('MyCatalog.lrcat', fixedDate)).toBe(
+      'MyCatalog-2026-12-06.shotstats'
+    );
+    expect(buildShotstatsDownloadFilename('sample-2026-01-15.shotstats', fixedDate)).toBe(
+      'sample-2026-12-06.shotstats'
+    );
+    expect(buildShotstatsDownloadFilename('Catalog-2025-11-01.lrcat', fixedDate)).toBe(
+      'Catalog-2025-11-01-2026-12-06.shotstats'
+    );
+    expect(buildShotstatsDownloadFilename(undefined, fixedDate)).toBe(
+      'shotstats-2026-12-06.shotstats'
+    );
+  });
+
+  it('formats byte sizes cleanly', () => {
+    expect(formatBytes(undefined)).toBe('—');
+    expect(formatBytes(-5)).toBe('—');
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(2048)).toBe('2.0 KB');
+    expect(formatBytes(3.5 * 1024 * 1024)).toBe('3.5 MB');
+    expect(formatBytes(11.25 * 1024 * 1024 * 1024)).toBe('11.25 GB');
+  });
+
+  it('formats durations cleanly', () => {
+    expect(formatDurationMs(undefined)).toBe('—');
+    expect(formatDurationMs(-1)).toBe('—');
+    expect(formatDurationMs(42)).toBe('< 0.1s');
+    expect(formatDurationMs(1420)).toBe('1.4s');
+    expect(formatDurationMs(125_000)).toBe('2m 5s');
+  });
+
+  it('formats valid timestamps and rejects invalid ones', () => {
+    expect(formatProcessedTimestamp(undefined)).toBe('—');
+    expect(formatProcessedTimestamp('not-a-date')).toBe('—');
+    const formatted = formatProcessedTimestamp('2026-12-06T01:46:46.000Z');
+    expect(formatted).not.toBe('—');
+    expect(formatted.length).toBeGreaterThan(4);
+  });
+
+  it('parses valid embedded snapshot metadata and rejects malformed JSON', () => {
+    expect(parseEmbeddedSnapshotMetadata('not json')).toBeNull();
+    expect(parseEmbeddedSnapshotMetadata('{"sourceFileName":""}')).toBeNull();
+    expect(
+      parseEmbeddedSnapshotMetadata(
+        JSON.stringify({
+          schemaVersion: 2,
+          sourceFileName: 'MasterCatalog.lrcat',
+          sourceFileSizeBytes: 123456,
+          ingestedAt: '2026-12-06T01:00:00.000Z',
+          scanDurationMs: 4210,
+          bytesReadFromDisk: 65536,
+          offlineGpsFilled: 12,
+          catalogDbVersion: '1300000',
+        })
+      )
+    ).toEqual({
+      schemaVersion: 2,
+      sourceFileName: 'MasterCatalog.lrcat',
+      sourceFileSizeBytes: 123456,
+      ingestedAt: '2026-12-06T01:00:00.000Z',
+      scanDurationMs: 4210,
+      bytesReadFromDisk: 65536,
+      offlineGpsFilled: 12,
+      catalogDbVersion: '1300000',
+    });
+  });
+});

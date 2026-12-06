@@ -39,6 +39,7 @@ export type IngestWorkerResponse =
       videoCount: number;
       offlineGpsFilled: number;
       bytesReadFromDisk: number;
+      scanDurationMs: number;
       catalogDbVersion?: string;
     }
   | { type: 'error'; error: string };
@@ -484,6 +485,7 @@ function buildArrowIpc(rows: NormalizedPhotoRow[]): Uint8Array {
 }
 
 async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
+  const startedAt = performance.now();
   postProgress({
     stage: 'opening',
     percent: 5,
@@ -593,6 +595,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
         videoCount,
         offlineGpsFilled,
         bytesReadFromDisk: stats.bytesReadFromDisk,
+        scanDurationMs: Math.max(1, Math.round(performance.now() - startedAt)),
         catalogDbVersion,
       } satisfies IngestWorkerResponse,
       [copy.buffer]

@@ -6,6 +6,7 @@ import duckdbEhWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js
 import type {
   CleanupRules,
   DimensionKey,
+  EmbeddedSnapshotMetadata,
   ExplorerChartConfig,
   GlobalFilters,
   MetricKey,
@@ -17,6 +18,7 @@ import {
   buildWhereClause,
   sqlQuote,
 } from './sqlQueryBuilder';
+import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 
 export interface SummaryKpis {
   totalShots: number;
@@ -154,6 +156,23 @@ class DuckDbEngine {
   private conn: duckdb.AsyncDuckDBConnection | null = null;
   private initPromise: Promise<void> | null = null;
   private hasData = false;
+  private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
+
+  private decodeKvText(v: unknown): string {
+    if (typeof v === 'string') return v;
+    if (v instanceof Uint8Array) return new TextDecoder().decode(v);
+    if (ArrayBuffer.isView(v)) {
+      return new TextDecoder().decode(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    }
+    return v == null ? '' : String(v);
+  }
+
+  private buildParquetCopyOptions(meta?: EmbeddedSnapshotMetadata | null): string {
+    if (!meta) {
+      return 'FORMAT PARQUET, COMPRESSION ZSTD';
+    }
+    return `FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA { shotstats_meta: ${sqlQuote(JSON.stringify(meta))} }`;
+  }
 
   async init(): Promise<void> {
     if (this.db && this.conn) return;
@@ -211,7 +230,8 @@ class DuckDbEngine {
    */
   async loadFromArrowIPC(
     ipcBytes: Uint8Array,
-    rules: CleanupRules
+    rules: CleanupRules,
+    embeddedMeta?: EmbeddedSnapshotMetadata
   ): Promise<Uint8Array> {
     const { db, conn } = await this.ensureConn();
     await conn.query('DROP TABLE IF EXISTS photos_raw');
@@ -220,11 +240,11 @@ class DuckDbEngine {
       create: true,
     });
     this.hasData = true;
+    this.lastEmbeddedMetadata = embeddedMeta ?? null;
     await this.applyCleanupRules(rules);
 
-    await conn.query(
-      "COPY photos_raw TO 'shotstats_snapshot.parquet' (FORMAT PARQUET, COMPRESSION ZSTD)"
-    );
+    const copyOpts = this.buildParquetCopyOptions(embeddedMeta);
+    await conn.query(`COPY photos_raw TO 'shotstats_snapshot.parquet' (${copyOpts})`);
     const parquetBuf = await db.copyFileToBuffer('shotstats_snapshot.parquet');
     await db.dropFile('shotstats_snapshot.parquet');
     return parquetBuf;
@@ -234,14 +254,37 @@ class DuckDbEngine {
   async loadFromParquet(
     parquetBytes: Uint8Array,
     rules: CleanupRules
-  ): Promise<{ totalRows: number; photoCount: number; videoCount: number }> {
+  ): Promise<{
+    totalRows: number;
+    photoCount: number;
+    videoCount: number;
+    embeddedMetadata: EmbeddedSnapshotMetadata | null;
+  }> {
     const { db, conn } = await this.ensureConn();
     await db.registerFileBuffer('shotstats_snapshot.parquet', parquetBytes);
-    await conn.query(
-      "CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('shotstats_snapshot.parquet')"
-    );
-    await db.dropFile('shotstats_snapshot.parquet');
+
+    let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
+    try {
+      await conn.query(
+        "CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('shotstats_snapshot.parquet')"
+      );
+      try {
+        const kvRows = await this.runRows<{ key: unknown; value: unknown }>(
+          "SELECT key, value FROM parquet_kv_metadata('shotstats_snapshot.parquet')"
+        );
+        const match = kvRows.find((r) => this.decodeKvText(r.key) === 'shotstats_meta');
+        if (match) {
+          embeddedMetadata = parseEmbeddedSnapshotMetadata(this.decodeKvText(match.value));
+        }
+      } catch {
+        // Older snapshots or files without readable KV metadata fall back to null.
+      }
+    } finally {
+      await db.dropFile('shotstats_snapshot.parquet').catch(() => {});
+    }
+
     this.hasData = true;
+    this.lastEmbeddedMetadata = embeddedMetadata;
     await this.applyCleanupRules(rules);
 
     const counts = await this.runRows<{
@@ -261,6 +304,7 @@ class DuckDbEngine {
       totalRows: Number(c.total_rows ?? 0),
       photoCount: Number(c.photo_count ?? 0),
       videoCount: Number(c.video_count ?? 0),
+      embeddedMetadata,
     };
   }
 
@@ -291,12 +335,11 @@ class DuckDbEngine {
     await conn.query(buildCleanupViewSql(rules));
   }
 
-  async exportCurrentParquet(): Promise<Uint8Array> {
+  async exportCurrentParquet(embeddedMeta?: EmbeddedSnapshotMetadata | null): Promise<Uint8Array> {
     if (!this.hasData) throw new Error('No catalog snapshot loaded');
     const { db, conn } = await this.ensureConn();
-    await conn.query(
-      "COPY photos_raw TO 'shotstats_export.parquet' (FORMAT PARQUET, COMPRESSION ZSTD)"
-    );
+    const copyOpts = this.buildParquetCopyOptions(embeddedMeta ?? this.lastEmbeddedMetadata);
+    await conn.query(`COPY photos_raw TO 'shotstats_export.parquet' (${copyOpts})`);
     const buf = await db.copyFileToBuffer('shotstats_export.parquet');
     await db.dropFile('shotstats_export.parquet');
     return buf;

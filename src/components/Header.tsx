@@ -5,6 +5,7 @@ import {
   Download,
   FolderUp,
   Globe,
+  Info,
   LayoutDashboard,
   Moon,
   MoreVertical,
@@ -35,6 +36,7 @@ interface HeaderProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onOpenImport: () => void;
+  onOpenCatalogInfo: () => void;
   onDownloadParquet: () => void;
   onExportWorkspace: () => void;
   onImportWorkspace: (file: File) => void;
@@ -58,6 +60,7 @@ export function Header({
   theme,
   onToggleTheme,
   onOpenImport,
+  onOpenCatalogInfo,
   onDownloadParquet,
   onExportWorkspace,
   onImportWorkspace,
@@ -94,11 +97,21 @@ export function Header({
         </div>
         <div>
           <div className="brand-title">ShotStats</div>
-          <div className="brand-sub">
-            {metadata
-              ? `${metadata.sourceFileName} · ${metadata.totalRows.toLocaleString()} items`
-              : 'No catalog loaded'}
-          </div>
+          {metadata ? (
+            <button
+              type="button"
+              className="brand-sub brand-sub-btn"
+              onClick={onOpenCatalogInfo}
+              title="View catalog scan stats & metadata"
+            >
+              <span>
+                {metadata.sourceFileName} · {metadata.totalRows.toLocaleString()} items
+              </span>
+              <Info size={12} aria-hidden="true" />
+            </button>
+          ) : (
+            <div className="brand-sub">No catalog loaded</div>
+          )}
         </div>
       </div>
 
@@ -138,6 +151,20 @@ export function Header({
 
           {menuOpen && (
             <div className="header-menu" role="menu" aria-label="Catalog and workspace actions">
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                disabled={!metadata}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenCatalogInfo();
+                }}
+              >
+                <Info size={15} aria-hidden="true" />
+                <span>Catalog Info</span>
+              </button>
+
               <button
                 type="button"
                 role="menuitem"

@@ -227,10 +227,24 @@ export interface WorkspaceConfig {
   savedCharts: SavedChart[];
 }
 
+export interface EmbeddedSnapshotMetadata {
+  schemaVersion: number;
+  sourceFileName: string;
+  sourceFileSizeBytes?: number;
+  ingestedAt: string;
+  scanDurationMs?: number;
+  bytesReadFromDisk?: number;
+  offlineGpsFilled?: number;
+  catalogDbVersion?: string;
+}
+
 export interface SnapshotMetadata {
   schemaVersion?: number;
   sourceFileName: string;
+  sourceFileSizeBytes?: number;
   ingestedAt: string;
+  scanDurationMs?: number;
+  bytesReadFromDisk?: number;
   totalRows: number;
   photoCount: number;
   videoCount: number;
