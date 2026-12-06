@@ -42,6 +42,8 @@ const DIMENSION_LABELS: Record<DimensionKey, string> = {
   country: 'Country',
   state: 'State / Region',
   city: 'City',
+  gps_status: 'GPS Status',
+  location_source: 'Location Source',
   shoot_name: 'Shoot / Trip',
   root_folder: 'Root Folder',
   file_format: 'File Format',

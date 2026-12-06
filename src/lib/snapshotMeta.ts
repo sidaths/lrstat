@@ -86,6 +86,9 @@ export function parseEmbeddedSnapshotMetadata(raw: string): EmbeddedSnapshotMeta
       sourceFileSizeBytes: optionalFiniteNumber(obj.sourceFileSizeBytes),
       scanDurationMs: optionalFiniteNumber(obj.scanDurationMs),
       bytesReadFromDisk: optionalFiniteNumber(obj.bytesReadFromDisk),
+      withGpsCount: optionalFiniteNumber(obj.withGpsCount),
+      withoutGpsCount: optionalFiniteNumber(obj.withoutGpsCount),
+      lightroomLocationCount: optionalFiniteNumber(obj.lightroomLocationCount),
       offlineGpsFilled: optionalFiniteNumber(obj.offlineGpsFilled),
       catalogDbVersion:
         typeof obj.catalogDbVersion === 'string' && obj.catalogDbVersion

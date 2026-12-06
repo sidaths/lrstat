@@ -70,6 +70,18 @@ export function CatalogInfoDialog({
       ? `${((metadata.bytesReadFromDisk / metadata.sourceFileSizeBytes) * 100).toFixed(1)}% of file`
       : null;
 
+  const pct = (n: number) =>
+    metadata && metadata.totalRows > 0
+      ? ((n / metadata.totalRows) * 100).toFixed(1)
+      : '0.0';
+
+  const noLocationCount = metadata
+    ? Math.max(
+        0,
+        metadata.totalRows - metadata.lightroomLocationCount - metadata.offlineGpsFilled
+      )
+    : 0;
+
   return (
     <dialog
       ref={dialogRef}
@@ -142,13 +154,36 @@ export function CatalogInfoDialog({
             </div>
 
             <div className="catalog-info-item">
-              <dt className="catalog-info-label">Offline GPS Filled</dt>
+              <dt className="catalog-info-label">With GPS</dt>
+              <dd className="catalog-info-value">{metadata.withGpsCount.toLocaleString()}</dd>
+              <dd className="catalog-info-sub">{pct(metadata.withGpsCount)}% of items</dd>
+            </div>
+
+            <div className="catalog-info-item">
+              <dt className="catalog-info-label">Without GPS</dt>
+              <dd className="catalog-info-value">{metadata.withoutGpsCount.toLocaleString()}</dd>
+              <dd className="catalog-info-sub">{pct(metadata.withoutGpsCount)}% of items</dd>
+            </div>
+
+            <div className="catalog-info-item">
+              <dt className="catalog-info-label">Included Locations</dt>
               <dd className="catalog-info-value">
-                {metadata.offlineGpsFilled.toLocaleString()} items
+                {metadata.lightroomLocationCount.toLocaleString()}
+              </dd>
+              <dd className="catalog-info-sub">
+                {pct(metadata.lightroomLocationCount)}% from Lightroom
               </dd>
             </div>
 
             <div className="catalog-info-item">
+              <dt className="catalog-info-label">Filled by ShotStats</dt>
+              <dd className="catalog-info-value">{metadata.offlineGpsFilled.toLocaleString()}</dd>
+              <dd className="catalog-info-sub">
+                {pct(metadata.offlineGpsFilled)}% via offline GPS · {noLocationCount.toLocaleString()} unnamed
+              </dd>
+            </div>
+
+            <div className="catalog-info-item catalog-info-item-wide">
               <dt className="catalog-info-label">Lightroom DB Version</dt>
               <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
             </div>

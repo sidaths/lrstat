@@ -25,6 +25,7 @@ describe('sqlQueryBuilder', () => {
     f.cameras = ["Sony 'Test' Camera"];
     f.minRating = 3;
     f.pick = 'picked';
+    f.gps = 'with_gps';
     f.includeOfflineGps = false;
     f.keyword = 'Landscape';
 
@@ -37,8 +38,13 @@ describe('sqlQueryBuilder', () => {
     expect(where).toContain("'Sony ''Test'' Camera'");
     expect(where).toContain('rating >= 3');
     expect(where).toContain('pick = 1');
+    expect(where).toContain('has_gps = TRUE');
     expect(where).toContain("location_source != 'offline_gps'");
     expect(where).toContain("list_contains(keywords, 'Landscape')");
+
+    const withoutGps = createDefaultFilters();
+    withoutGps.gps = 'without_gps';
+    expect(buildWhereClause(withoutGps)).toContain('has_gps = FALSE');
   });
 
   it('builds UNNEST queries for keyword and collection dimensions', () => {
@@ -129,6 +135,38 @@ describe('sqlQueryBuilder', () => {
     expect(viewSql).toContain('AS retouch_type');
     expect(viewSql).toContain('AS enhance_type');
     expect(viewSql).toContain('AS crop_status');
+    expect(viewSql).toContain('AS gps_status');
+    expect(viewSql).toContain('AS location_source_label');
+
+    const gpsQuery = buildExplorerQuery(
+      {
+        chartType: 'pie',
+        xDim: 'gps_status',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 5,
+        sortOrder: 'dim_asc',
+        hideUnknown: false,
+      },
+      filters
+    );
+    expect(gpsQuery).toContain('gps_status');
+
+    const locSrcQuery = buildExplorerQuery(
+      {
+        chartType: 'pie',
+        xDim: 'location_source',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 5,
+        sortOrder: 'dim_asc',
+        hideUnknown: false,
+      },
+      filters
+    );
+    expect(locSrcQuery).toContain('location_source_label');
 
     const retouchQuery = buildExplorerQuery(
       {

@@ -128,6 +128,17 @@ export interface GpsPointRow {
   city: string;
 }
 
+export interface LocationStats {
+  total: number;
+  withGps: number;
+  withoutGps: number;
+  lightroomLocations: number;
+  offlineGpsFilled: number;
+  noLocationName: number;
+  countriesCount: number;
+  citiesCount: number;
+}
+
 export interface GpsViewportBounds {
   minLat: number;
   maxLat: number;
@@ -258,6 +269,10 @@ class DuckDbEngine {
     totalRows: number;
     photoCount: number;
     videoCount: number;
+    withGpsCount: number;
+    withoutGpsCount: number;
+    lightroomLocationCount: number;
+    offlineGpsFilled: number;
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     const { db, conn } = await this.ensureConn();
@@ -291,19 +306,39 @@ class DuckDbEngine {
       total_rows: number;
       photo_count: number;
       video_count: number;
+      with_gps_count: number;
+      without_gps_count: number;
+      lightroom_location_count: number;
+      offline_gps_filled: number;
     }>(`
       SELECT
         COUNT(*) AS total_rows,
         SUM(CASE WHEN is_video = FALSE THEN 1 ELSE 0 END) AS photo_count,
-        SUM(CASE WHEN is_video = TRUE THEN 1 ELSE 0 END) AS video_count
+        SUM(CASE WHEN is_video = TRUE THEN 1 ELSE 0 END) AS video_count,
+        SUM(CASE WHEN has_gps THEN 1 ELSE 0 END) AS with_gps_count,
+        SUM(CASE WHEN NOT has_gps THEN 1 ELSE 0 END) AS without_gps_count,
+        SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
+        SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled
       FROM photos_raw
     `);
 
-    const c = counts[0] ?? { total_rows: 0, photo_count: 0, video_count: 0 };
+    const c = counts[0] ?? {
+      total_rows: 0,
+      photo_count: 0,
+      video_count: 0,
+      with_gps_count: 0,
+      without_gps_count: 0,
+      lightroom_location_count: 0,
+      offline_gps_filled: 0,
+    };
     return {
       totalRows: Number(c.total_rows ?? 0),
       photoCount: Number(c.photo_count ?? 0),
       videoCount: Number(c.video_count ?? 0),
+      withGpsCount: Number(c.with_gps_count ?? 0),
+      withoutGpsCount: Number(c.without_gps_count ?? 0),
+      lightroomLocationCount: Number(c.lightroom_location_count ?? 0),
+      offlineGpsFilled: Number(c.offline_gps_filled ?? 0),
       embeddedMetadata,
     };
   }
@@ -557,6 +592,55 @@ class DuckDbEngine {
       totalPhotosInView: Number(totalRows[0]?.total ?? 0),
       gridStepDeg,
       truncated: rows.length >= limit,
+    };
+  }
+
+  async queryLocationStats(filters: GlobalFilters): Promise<LocationStats> {
+    if (!this.hasData) {
+      return {
+        total: 0,
+        withGps: 0,
+        withoutGps: 0,
+        lightroomLocations: 0,
+        offlineGpsFilled: 0,
+        noLocationName: 0,
+        countriesCount: 0,
+        citiesCount: 0,
+      };
+    }
+    const whereSql = buildWhereClause(filters);
+    const rows = await this.runRows<{
+      total: number;
+      with_gps: number;
+      without_gps: number;
+      lightroom_locations: number;
+      offline_gps_filled: number;
+      no_location_name: number;
+      countries_count: number;
+      cities_count: number;
+    }>(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN has_gps THEN 1 ELSE 0 END) AS with_gps,
+        SUM(CASE WHEN NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
+        SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_locations,
+        SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled,
+        SUM(CASE WHEN location_source = 'none' THEN 1 ELSE 0 END) AS no_location_name,
+        COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
+        COUNT(DISTINCT NULLIF(city, '')) AS cities_count
+      FROM photos_clean
+      ${whereSql}
+    `);
+    const r = rows[0];
+    return {
+      total: Number(r?.total ?? 0),
+      withGps: Number(r?.with_gps ?? 0),
+      withoutGps: Number(r?.without_gps ?? 0),
+      lightroomLocations: Number(r?.lightroom_locations ?? 0),
+      offlineGpsFilled: Number(r?.offline_gps_filled ?? 0),
+      noLocationName: Number(r?.no_location_name ?? 0),
+      countriesCount: Number(r?.countries_count ?? 0),
+      citiesCount: Number(r?.cities_count ?? 0),
     };
   }
 

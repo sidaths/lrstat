@@ -8,6 +8,7 @@ import {
   type ExplorerRow,
   type GpsPointRow,
   type GpsViewportBounds,
+  type LocationStats,
 } from '../../lib/duckdbEngine';
 import {
   buildSeriesOption,
@@ -75,6 +76,49 @@ const TOP_SHOOTS_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
+const GPS_BY_YEAR_BASE: Omit<ExplorerChartConfig, 'chartType'> = {
+  xDim: 'year',
+  yDim: 'month',
+  breakdownDim: 'gps_status',
+  metric: 'count',
+  topN: 5,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const GPS_BREAKDOWN_CONFIG: ExplorerChartConfig = {
+  chartType: 'pie',
+  xDim: 'gps_status',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 5,
+  sortOrder: 'dim_asc',
+  hideUnknown: false,
+};
+
+const LOCATION_SOURCE_CONFIG: ExplorerChartConfig = {
+  chartType: 'pie',
+  xDim: 'location_source',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 5,
+  sortOrder: 'dim_asc',
+  hideUnknown: false,
+};
+
+const EMPTY_LOCATION_STATS: LocationStats = {
+  total: 0,
+  withGps: 0,
+  withoutGps: 0,
+  lightroomLocations: 0,
+  offlineGpsFilled: 0,
+  noLocationName: 0,
+  countriesCount: 0,
+  citiesCount: 0,
+};
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -136,6 +180,14 @@ export function TravelDashboard({
   const [cityRows, setCityRows] = useState<ExplorerRow[]>([]);
   const [yearCountryRows, setYearCountryRows] = useState<ExplorerRow[]>([]);
   const [shootRows, setShootRows] = useState<ExplorerRow[]>([]);
+  const [locStats, setLocStats] = useState<LocationStats>(EMPTY_LOCATION_STATS);
+  const [gpsYearMode, setGpsYearMode] = useState<'stacked_bar' | 'stacked_bar_100'>(
+    'stacked_bar_100'
+  );
+  const [gpsYearRows, setGpsYearRows] = useState<ExplorerRow[]>([]);
+  const [breakdownMode, setBreakdownMode] = useState<'gps' | 'source'>('gps');
+  const [gpsBreakdownRows, setGpsBreakdownRows] = useState<ExplorerRow[]>([]);
+  const [locSourceRows, setLocSourceRows] = useState<ExplorerRow[]>([]);
   const [mapLoading, setMapLoading] = useState(true);
   const [chartsLoading, setChartsLoading] = useState(true);
 
@@ -263,17 +315,26 @@ export function TravelDashboard({
 
     const loadCharts = async () => {
       try {
-        const [countries, cities, byYear, shoots] = await Promise.all([
-          duckdbEngine.queryExplorer(TOP_COUNTRIES_CONFIG, filters),
-          duckdbEngine.queryExplorer(TOP_CITIES_CONFIG, filters),
-          duckdbEngine.queryExplorer(COUNTRIES_BY_YEAR_CONFIG, filters),
-          duckdbEngine.queryExplorer(TOP_SHOOTS_CONFIG, filters),
-        ]);
+        const [countries, cities, byYear, shoots, stats, gpsYear, gpsPie, sourcePie] =
+          await Promise.all([
+            duckdbEngine.queryExplorer(TOP_COUNTRIES_CONFIG, filters),
+            duckdbEngine.queryExplorer(TOP_CITIES_CONFIG, filters),
+            duckdbEngine.queryExplorer(COUNTRIES_BY_YEAR_CONFIG, filters),
+            duckdbEngine.queryExplorer(TOP_SHOOTS_CONFIG, filters),
+            duckdbEngine.queryLocationStats(filters),
+            duckdbEngine.queryExplorer({ ...GPS_BY_YEAR_BASE, chartType: 'stacked_bar' }, filters),
+            duckdbEngine.queryExplorer(GPS_BREAKDOWN_CONFIG, filters),
+            duckdbEngine.queryExplorer(LOCATION_SOURCE_CONFIG, filters),
+          ]);
         if (cancelled) return;
         setCountryRows(countries);
         setCityRows(cities);
         setYearCountryRows(byYear);
         setShootRows(shoots);
+        setLocStats(stats);
+        setGpsYearRows(gpsYear);
+        setGpsBreakdownRows(gpsPie);
+        setLocSourceRows(sourcePie);
       } finally {
         if (!cancelled) setChartsLoading(false);
       }
@@ -484,13 +545,92 @@ export function TravelDashboard({
     [shootRows, theme]
   );
 
+  const gpsYearConfig = useMemo<ExplorerChartConfig>(
+    () => ({ ...GPS_BY_YEAR_BASE, chartType: gpsYearMode }),
+    [gpsYearMode]
+  );
+
+  const gpsYearOption = useMemo(
+    () => buildSeriesOption(gpsYearConfig, gpsYearRows, theme),
+    [gpsYearConfig, gpsYearRows, theme]
+  );
+
+  const activeBreakdownConfig =
+    breakdownMode === 'gps' ? GPS_BREAKDOWN_CONFIG : LOCATION_SOURCE_CONFIG;
+
+  const breakdownOption = useMemo(
+    () =>
+      buildSeriesOption(
+        activeBreakdownConfig,
+        breakdownMode === 'gps' ? gpsBreakdownRows : locSourceRows,
+        theme
+      ),
+    [activeBreakdownConfig, breakdownMode, gpsBreakdownRows, locSourceRows, theme]
+  );
+
+  const pctOfTotal = (n: number) =>
+    locStats.total > 0 ? ((n / locStats.total) * 100).toFixed(1) : '0.0';
+
   const worldSubtitle =
     mapMode === 'choropleth'
       ? `${worldRows.length.toLocaleString()} countries · click a country to filter`
       : `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid)`;
 
   return (
-    <div className="dashboard-grid">
+    <>
+      <section className="kpi-grid" aria-label="GPS & Location Summary">
+        <button
+          type="button"
+          className={`kpi-card kpi-card-btn ${filters.gps === 'with_gps' ? 'is-active' : ''}`}
+          aria-pressed={filters.gps === 'with_gps'}
+          onClick={() =>
+            onCrossFilter({ gps: filters.gps === 'with_gps' ? 'all' : 'with_gps' })
+          }
+        >
+          <span className="kpi-label">With GPS</span>
+          <span className="kpi-value">{locStats.withGps.toLocaleString()}</span>
+          <span className="kpi-sub">{pctOfTotal(locStats.withGps)}% of items · click to filter</span>
+        </button>
+
+        <button
+          type="button"
+          className={`kpi-card kpi-card-btn ${filters.gps === 'without_gps' ? 'is-active' : ''}`}
+          aria-pressed={filters.gps === 'without_gps'}
+          onClick={() =>
+            onCrossFilter({ gps: filters.gps === 'without_gps' ? 'all' : 'without_gps' })
+          }
+        >
+          <span className="kpi-label">Without GPS</span>
+          <span className="kpi-value">{locStats.withoutGps.toLocaleString()}</span>
+          <span className="kpi-sub">
+            {pctOfTotal(locStats.withoutGps)}% of items · click to filter
+          </span>
+        </button>
+
+        <article className="kpi-card">
+          <span className="kpi-label">Lightroom Locations</span>
+          <span className="kpi-value">{locStats.lightroomLocations.toLocaleString()}</span>
+          <span className="kpi-sub">
+            {pctOfTotal(locStats.lightroomLocations)}% included in catalog
+          </span>
+        </article>
+
+        <article className="kpi-card">
+          <span className="kpi-label">ShotStats Filled</span>
+          <span className="kpi-value">{locStats.offlineGpsFilled.toLocaleString()}</span>
+          <span className="kpi-sub">
+            {pctOfTotal(locStats.offlineGpsFilled)}% inferred from GPS
+          </span>
+        </article>
+
+        <article className="kpi-card">
+          <span className="kpi-label">Countries</span>
+          <span className="kpi-value">{locStats.countriesCount.toLocaleString()}</span>
+          <span className="kpi-sub">{locStats.citiesCount.toLocaleString()} cities</span>
+        </article>
+      </section>
+
+      <div className="dashboard-grid">
       <EChartCard
         className="col-12"
         title="World Photo Coverage"
@@ -564,6 +704,78 @@ export function TravelDashboard({
       />
 
       <EChartCard
+        className="col-8"
+        title="GPS Coverage by Year"
+        subtitle="Items with and without GPS coordinates each year; click a bar to filter year"
+        loading={chartsLoading}
+        option={gpsYearOption}
+        headerRight={
+          <div className="segmented" role="group" aria-label="GPS year scale">
+            <button
+              type="button"
+              aria-pressed={gpsYearMode === 'stacked_bar'}
+              onClick={() => setGpsYearMode('stacked_bar')}
+            >
+              Count
+            </button>
+            <button
+              type="button"
+              aria-pressed={gpsYearMode === 'stacked_bar_100'}
+              onClick={() => setGpsYearMode('stacked_bar_100')}
+            >
+              100%
+            </button>
+          </div>
+        }
+        onPointClick={(p) => {
+          const yr = Number(p.name);
+          if (!Number.isFinite(yr) || yr <= 0) return;
+          const isSameYear = filters.yearFrom === yr && filters.yearTo === yr;
+          onCrossFilter(isSameYear ? { yearFrom: null, yearTo: null } : { yearFrom: yr, yearTo: yr });
+        }}
+        onOpenInExplorer={() => onOpenInExplorer(gpsYearConfig)}
+      />
+
+      <EChartCard
+        className="col-4"
+        title="GPS & Location Breakdown"
+        subtitle={
+          breakdownMode === 'gps'
+            ? 'Items with vs. without GPS; click slice to filter'
+            : 'How place names were populated'
+        }
+        loading={chartsLoading}
+        option={breakdownOption}
+        headerRight={
+          <div className="segmented" role="group" aria-label="Breakdown mode">
+            <button
+              type="button"
+              aria-pressed={breakdownMode === 'gps'}
+              onClick={() => setBreakdownMode('gps')}
+            >
+              GPS Data
+            </button>
+            <button
+              type="button"
+              aria-pressed={breakdownMode === 'source'}
+              onClick={() => setBreakdownMode('source')}
+            >
+              Location Names
+            </button>
+          </div>
+        }
+        onPointClick={(p) => {
+          if (breakdownMode !== 'gps') return;
+          if (p.name === 'With GPS') {
+            onCrossFilter({ gps: filters.gps === 'with_gps' ? 'all' : 'with_gps' });
+          } else if (p.name === 'Without GPS') {
+            onCrossFilter({ gps: filters.gps === 'without_gps' ? 'all' : 'without_gps' });
+          }
+        }}
+        onOpenInExplorer={() => onOpenInExplorer(activeBreakdownConfig)}
+      />
+
+      <EChartCard
         className="col-6"
         title="Top Countries"
         subtitle="Click a bar to filter by country"
@@ -602,6 +814,7 @@ export function TravelDashboard({
         }}
         onOpenInExplorer={() => onOpenInExplorer(TOP_SHOOTS_CONFIG)}
       />
-    </div>
+      </div>
+    </>
   );
 }

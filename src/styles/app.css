@@ -346,6 +346,23 @@
   gap: 4px;
 }
 
+.kpi-card-btn {
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.kpi-card-btn:hover,
+.kpi-card-btn:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.kpi-card-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .kpi-label {
   font-size: 11px;
   text-transform: uppercase;
@@ -699,18 +716,18 @@
 
 .catalog-summary-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   margin: 0;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1000px) {
   .catalog-summary-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 600px) {
   .catalog-info-grid,
   .catalog-summary-grid {
     grid-template-columns: minmax(0, 1fr);

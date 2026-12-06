@@ -85,12 +85,19 @@ export function App() {
               ingestedAt: cached.metadata.ingestedAt || emb.ingestedAt,
               scanDurationMs: cached.metadata.scanDurationMs ?? emb.scanDurationMs,
               bytesReadFromDisk: cached.metadata.bytesReadFromDisk ?? emb.bytesReadFromDisk,
-              offlineGpsFilled: cached.metadata.offlineGpsFilled || emb.offlineGpsFilled || 0,
+              withGpsCount: loaded.withGpsCount,
+              withoutGpsCount: loaded.withoutGpsCount,
+              lightroomLocationCount: loaded.lightroomLocationCount,
+              offlineGpsFilled: loaded.offlineGpsFilled,
               parquetBytes: snapshotByteLength,
               catalogDbVersion: cached.metadata.catalogDbVersion ?? emb.catalogDbVersion,
             }
           : {
               ...cached.metadata,
+              withGpsCount: loaded.withGpsCount,
+              withoutGpsCount: loaded.withoutGpsCount,
+              lightroomLocationCount: loaded.lightroomLocationCount,
+              offlineGpsFilled: loaded.offlineGpsFilled,
               parquetBytes: snapshotByteLength,
             };
         setParquetBytes(cached.bytes);
@@ -155,6 +162,9 @@ export function App() {
         ingestedAt,
         scanDurationMs: result.scanDurationMs,
         bytesReadFromDisk: result.bytesReadFromDisk,
+        withGpsCount: result.withGpsCount,
+        withoutGpsCount: result.withoutGpsCount,
+        lightroomLocationCount: result.lightroomLocationCount,
         offlineGpsFilled: result.offlineGpsFilled,
         catalogDbVersion: result.catalogDbVersion,
       };
@@ -175,6 +185,9 @@ export function App() {
         totalRows: result.totalRows,
         photoCount: result.photoCount,
         videoCount: result.videoCount,
+        withGpsCount: result.withGpsCount,
+        withoutGpsCount: result.withoutGpsCount,
+        lightroomLocationCount: result.lightroomLocationCount,
         offlineGpsFilled: result.offlineGpsFilled,
         parquetBytes: pqBytes.byteLength,
         catalogDbVersion: result.catalogDbVersion,
@@ -222,7 +235,10 @@ export function App() {
         totalRows: loaded.totalRows,
         photoCount: loaded.photoCount,
         videoCount: loaded.videoCount,
-        offlineGpsFilled: emb?.offlineGpsFilled ?? 0,
+        withGpsCount: loaded.withGpsCount,
+        withoutGpsCount: loaded.withoutGpsCount,
+        lightroomLocationCount: loaded.lightroomLocationCount,
+        offlineGpsFilled: loaded.offlineGpsFilled,
         parquetBytes: bytes.byteLength,
         catalogDbVersion: emb?.catalogDbVersion,
       };

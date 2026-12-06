@@ -61,6 +61,9 @@ describe('snapshotMeta', () => {
           ingestedAt: '2026-12-06T01:00:00.000Z',
           scanDurationMs: 4210,
           bytesReadFromDisk: 65536,
+          withGpsCount: 80,
+          withoutGpsCount: 20,
+          lightroomLocationCount: 68,
           offlineGpsFilled: 12,
           catalogDbVersion: '1300000',
         })
@@ -72,6 +75,9 @@ describe('snapshotMeta', () => {
       ingestedAt: '2026-12-06T01:00:00.000Z',
       scanDurationMs: 4210,
       bytesReadFromDisk: 65536,
+      withGpsCount: 80,
+      withoutGpsCount: 20,
+      lightroomLocationCount: 68,
       offlineGpsFilled: 12,
       catalogDbVersion: '1300000',
     });

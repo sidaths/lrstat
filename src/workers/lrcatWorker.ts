@@ -37,6 +37,9 @@ export type IngestWorkerResponse =
       totalRows: number;
       photoCount: number;
       videoCount: number;
+      withGpsCount: number;
+      withoutGpsCount: number;
+      lightroomLocationCount: number;
       offlineGpsFilled: number;
       bytesReadFromDisk: number;
       scanDurationMs: number;
@@ -545,6 +548,8 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     let idx = 0;
     let photoCount = 0;
     let videoCount = 0;
+    let withGpsCount = 0;
+    let lightroomLocationCount = 0;
     let offlineGpsFilled = 0;
 
     for await (const stmt of sqlite3.statements(db, mainSql)) {
@@ -558,7 +563,9 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
         normalized[idx++] = rec;
         if (rec.is_video) videoCount++;
         else photoCount++;
-        if (rec.location_source === 'offline_gps') offlineGpsFilled++;
+        if (rec.has_gps) withGpsCount++;
+        if (rec.location_source === 'lightroom') lightroomLocationCount++;
+        else if (rec.location_source === 'offline_gps') offlineGpsFilled++;
 
         if (idx % 10000 === 0) {
           const pct = Math.min(82, 32 + Math.round((idx / Math.max(1, totalRows)) * 50));
@@ -593,6 +600,9 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
         totalRows: idx,
         photoCount,
         videoCount,
+        withGpsCount,
+        withoutGpsCount: idx - withGpsCount,
+        lightroomLocationCount,
         offlineGpsFilled,
         bytesReadFromDisk: stats.bytesReadFromDisk,
         scanDurationMs: Math.max(1, Math.round(performance.now() - startedAt)),

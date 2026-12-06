@@ -115,6 +115,8 @@ export type MediaFilter = 'photos' | 'all' | 'videos';
 
 export type PickFilter = 'all' | 'picked' | 'unflagged' | 'rejected';
 
+export type GpsFilter = 'all' | 'with_gps' | 'without_gps';
+
 export interface GlobalFilters {
   yearFrom: number | null;
   yearTo: number | null;
@@ -125,6 +127,7 @@ export interface GlobalFilters {
   media: MediaFilter;
   minRating: number;
   pick: PickFilter;
+  gps: GpsFilter;
   colorLabels: string[];
   onlyEdited: boolean;
   onlyHdr: boolean;
@@ -169,6 +172,8 @@ export type DimensionKey =
   | 'country'
   | 'state'
   | 'city'
+  | 'gps_status'
+  | 'location_source'
   | 'shoot_name'
   | 'root_folder'
   | 'file_format'
@@ -234,6 +239,9 @@ export interface EmbeddedSnapshotMetadata {
   ingestedAt: string;
   scanDurationMs?: number;
   bytesReadFromDisk?: number;
+  withGpsCount?: number;
+  withoutGpsCount?: number;
+  lightroomLocationCount?: number;
   offlineGpsFilled?: number;
   catalogDbVersion?: string;
 }
@@ -248,6 +256,9 @@ export interface SnapshotMetadata {
   totalRows: number;
   photoCount: number;
   videoCount: number;
+  withGpsCount: number;
+  withoutGpsCount: number;
+  lightroomLocationCount: number;
   offlineGpsFilled: number;
   parquetBytes: number;
   catalogDbVersion?: string;

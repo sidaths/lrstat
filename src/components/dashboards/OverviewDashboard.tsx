@@ -500,6 +500,28 @@ export function OverviewDashboard({
                 <dd className="catalog-info-value">{formatBytes(metadata.parquetBytes)}</dd>
               </div>
               <div className="catalog-info-item">
+                <dt className="catalog-info-label">GPS Data</dt>
+                <dd className="catalog-info-value">
+                  {metadata.withGpsCount.toLocaleString()} with GPS
+                </dd>
+                <dd className="catalog-info-sub">
+                  {metadata.withoutGpsCount.toLocaleString()} without (
+                  {metadata.totalRows > 0
+                    ? ((metadata.withGpsCount / metadata.totalRows) * 100).toFixed(1)
+                    : '0.0'}
+                  %)
+                </dd>
+              </div>
+              <div className="catalog-info-item">
+                <dt className="catalog-info-label">Location Names</dt>
+                <dd className="catalog-info-value">
+                  {metadata.lightroomLocationCount.toLocaleString()} included
+                </dd>
+                <dd className="catalog-info-sub">
+                  {metadata.offlineGpsFilled.toLocaleString()} filled by ShotStats
+                </dd>
+              </div>
+              <div className="catalog-info-item">
                 <dt className="catalog-info-label">Lightroom DB Version</dt>
                 <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
               </div>

@@ -28,6 +28,7 @@ export function createDefaultFilters(): GlobalFilters {
     media: 'photos',
     minRating: 0,
     pick: 'all',
+    gps: 'all',
     colorLabels: [],
     onlyEdited: false,
     onlyHdr: false,
@@ -104,7 +105,13 @@ SELECT
     WHEN p.is_raw_details THEN 'Raw Details'
     ELSE 'None'
   END AS enhance_type,
-  CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status
+  CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
+  CASE WHEN p.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
+  CASE p.location_source
+    WHEN 'lightroom' THEN 'Included in Lightroom'
+    WHEN 'offline_gps' THEN 'Filled by ShotStats'
+    ELSE 'No Location Name'
+  END AS location_source_label
 FROM photos_raw p
 `.trim();
 }
@@ -157,6 +164,11 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.onlyEdited) clauses.push('is_edited = TRUE');
   if (filters.onlyHdr) clauses.push('is_hdr = TRUE');
   if (filters.onlyBw) clauses.push('is_bw = TRUE');
+  if (filters.gps === 'with_gps') {
+    clauses.push('has_gps = TRUE');
+  } else if (filters.gps === 'without_gps') {
+    clauses.push('has_gps = FALSE');
+  }
   if (!filters.includeOfflineGps) {
     clauses.push(`location_source != 'offline_gps'`);
   }
@@ -292,6 +304,16 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: "COALESCE(NULLIF(city, ''), 'Unknown')",
         orderExpr: `${alias}`,
         unknownFilterExpr: "city != ''",
+      };
+    case 'gps_status':
+      return {
+        selectExpr: 'gps_status',
+        orderExpr: `CASE ${alias} WHEN 'With GPS' THEN 1 ELSE 2 END`,
+      };
+    case 'location_source':
+      return {
+        selectExpr: 'location_source_label',
+        orderExpr: `CASE ${alias} WHEN 'Included in Lightroom' THEN 1 WHEN 'Filled by ShotStats' THEN 2 ELSE 3 END`,
       };
     case 'shoot_name':
       return {

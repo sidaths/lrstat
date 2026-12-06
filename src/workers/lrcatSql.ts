@@ -345,6 +345,9 @@ export function normalizeCatalogRow(
       locationSource = 'offline_gps';
     }
   }
+  if (locationSource === 'none' && (state || city || subLocation)) {
+    locationSource = 'lightroom';
+  }
   if (!countryRaw) {
     countryRaw = 'Unknown';
   }

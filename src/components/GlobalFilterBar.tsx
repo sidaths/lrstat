@@ -1,7 +1,7 @@
 import { RotateCcw, X } from 'lucide-react';
 import type { FilterOptions } from '../lib/duckdbEngine';
 import { createDefaultFilters } from '../lib/sqlQueryBuilder';
-import type { GlobalFilters, MediaFilter, PickFilter } from '../types/photo';
+import type { GlobalFilters, GpsFilter, MediaFilter, PickFilter } from '../types/photo';
 
 interface GlobalFilterBarProps {
   filters: GlobalFilters;
@@ -91,6 +91,12 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
       clear: () => patch({ pick: 'all' }),
     });
   }
+  if (filters.gps !== 'all') {
+    activeChips.push({
+      label: `GPS: ${filters.gps === 'with_gps' ? 'With GPS' : 'Without GPS'}`,
+      clear: () => patch({ gps: 'all' }),
+    });
+  }
 
   return (
     <search className="filter-bar" aria-label="Catalog filters">
@@ -169,6 +175,19 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
                 {c.value} ({c.count.toLocaleString()})
               </option>
             ))}
+          </select>
+        </label>
+
+        <label className="filter-field">
+          <span>GPS</span>
+          <select
+            aria-label="GPS data filter"
+            value={filters.gps}
+            onChange={(e) => patch({ gps: e.target.value as GpsFilter })}
+          >
+            <option value="all">Any</option>
+            <option value="with_gps">With GPS</option>
+            <option value="without_gps">Without GPS</option>
           </select>
         </label>
 
