@@ -1,6 +1,6 @@
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
-import countriesAtlas from 'world-atlas/countries-110m.json';
+import countriesAtlas from 'world-atlas/countries-50m.json';
 
 export interface CountryFeature {
   type: 'Feature';
@@ -29,6 +29,7 @@ const ATLAS_NAME_NORMALIZATION: Record<string, string> = {
   'Eq. Guinea': 'Equatorial Guinea',
   Czechia: 'Czech Republic',
   'eSwatini': 'Eswatini',
+  'Faeroe Is.': 'Faroe Islands',
   'Macedonia': 'North Macedonia',
   'Turkey': 'Turkey',
   'Türkiye': 'Turkey',
@@ -89,6 +90,135 @@ function pointInRing(lon: number, lat: number, rb: RingBBox): boolean {
   return inside;
 }
 
+function clipPolygonXRange(
+  pts: number[][],
+  minX: number,
+  maxX: number
+): number[][] {
+  // Clip against left edge x >= minX, then right edge x <= maxX
+  const clipEdge = (
+    input: number[][],
+    inside: (p: number[]) => boolean,
+    intersect: (a: number[], b: number[]) => number[]
+  ): number[][] => {
+    if (input.length === 0) return [];
+    const out: number[][] = [];
+    let prev = input[input.length - 1];
+    let prevIn = inside(prev);
+    for (let i = 0; i < input.length; i++) {
+      const curr = input[i];
+      const currIn = inside(curr);
+      if (currIn) {
+        if (!prevIn) out.push(intersect(prev, curr));
+        out.push(curr);
+      } else if (prevIn) {
+        out.push(intersect(prev, curr));
+      }
+      prev = curr;
+      prevIn = currIn;
+    }
+    return out;
+  };
+
+  const intersectVertical = (xBound: number) => (a: number[], b: number[]) => {
+    const dx = b[0] - a[0];
+    if (Math.abs(dx) < 1e-12) return [xBound, a[1]];
+    const t = (xBound - a[0]) / dx;
+    return [xBound, a[1] + t * (b[1] - a[1])];
+  };
+
+  const afterMin = clipEdge(pts, (p) => p[0] >= minX, intersectVertical(minX));
+  const afterMax = clipEdge(afterMin, (p) => p[0] <= maxX, intersectVertical(maxX));
+  return afterMax;
+}
+
+/**
+ * Splits a closed GeoJSON ring that crosses the +-180 antimeridian into
+ * continuous sub-rings strictly inside [-180, 180] with zero >180 deg jumps.
+ */
+function splitAntimeridianRing(ring: number[][]): number[][][] {
+  if (ring.length < 4) return [ring];
+  let crosses = false;
+  for (let i = 1; i < ring.length; i++) {
+    if (Math.abs(ring[i][0] - ring[i - 1][0]) > 180) {
+      crosses = true;
+      break;
+    }
+  }
+  if (!crosses) return [ring];
+
+  // Unwrap longitudes into a continuous polyline (excluding duplicate closing point)
+  const open = ring.slice(0, -1);
+  const unwrapped: number[][] = [[open[0][0], open[0][1]]];
+  let minLon = open[0][0];
+  let maxLon = open[0][0];
+
+  for (let i = 1; i < open.length; i++) {
+    let lon = open[i][0];
+    const prev = unwrapped[i - 1][0];
+    while (lon - prev > 180) lon -= 360;
+    while (lon - prev < -180) lon += 360;
+    unwrapped.push([lon, open[i][1]]);
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+  }
+
+  const kStart = Math.floor((minLon + 180) / 360);
+  const kEnd = Math.floor((maxLon + 180) / 360);
+  const pieces: number[][][] = [];
+
+  for (let k = kStart; k <= kEnd; k++) {
+    const bandMin = -180 + k * 360;
+    const bandMax = 180 + k * 360;
+    const clipped = clipPolygonXRange(unwrapped, bandMin, bandMax);
+    if (clipped.length < 3) continue;
+
+    const shifted = clipped.map(([lon, lat]) => [
+      Math.max(-180, Math.min(180, lon - k * 360)),
+      lat,
+    ]);
+    // Close ring
+    const first = shifted[0];
+    const last = shifted[shifted.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+      shifted.push([first[0], first[1]]);
+    }
+    if (shifted.length >= 4) {
+      pieces.push(shifted);
+    }
+  }
+
+  return pieces.length > 0 ? pieces : [ring];
+}
+
+function normalizeAntimeridianGeometry(
+  geom: CountryFeature['geometry']
+): CountryFeature['geometry'] {
+  const polys =
+    geom.type === 'Polygon'
+      ? [geom.coordinates as number[][][]]
+      : (geom.coordinates as number[][][][]);
+
+  const outPolys: number[][][][] = [];
+  for (const poly of polys) {
+    if (poly.length === 0) continue;
+    const outerPieces = splitAntimeridianRing(poly[0]);
+    if (outerPieces.length === 1) {
+      outPolys.push([outerPieces[0], ...poly.slice(1)]);
+    } else {
+      // Attach each split outer piece as its own polygon; filter holes to matching lon bounds if any
+      for (const outerPiece of outerPieces) {
+        outPolys.push([outerPiece]);
+      }
+    }
+  }
+
+  if (outPolys.length === 1) {
+    return { type: 'Polygon', coordinates: outPolys[0] };
+  }
+  return { type: 'MultiPolygon', coordinates: outPolys };
+}
+
 export function getWorldGeoJson(): WorldGeoJson {
   if (cachedGeoJson) return cachedGeoJson;
   const topology = countriesAtlas as unknown as Topology<{
@@ -115,7 +245,7 @@ export function getWorldGeoJson(): WorldGeoJson {
       type: 'Feature',
       id: f.id,
       properties: { name },
-      geometry: f.geometry,
+      geometry: normalizeAntimeridianGeometry(f.geometry),
     });
   }
 

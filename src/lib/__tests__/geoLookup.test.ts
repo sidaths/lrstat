@@ -2,23 +2,41 @@ import { describe, it, expect } from 'vitest';
 import { getWorldGeoJson, lookupCountryByCoords } from '../geoLookup';
 
 describe('geoLookup', () => {
-  it('builds normalized world GeoJSON features', () => {
+  it('builds normalized world GeoJSON features with zero antimeridian jumps', () => {
     const geo = getWorldGeoJson();
     expect(geo.type).toBe('FeatureCollection');
-    expect(geo.features.length).toBeGreaterThan(150);
+    expect(geo.features.length).toBeGreaterThan(200);
     const names = new Set(geo.features.map((f) => f.properties.name));
     expect(names.has('United States')).toBe(true);
     expect(names.has('United Kingdom')).toBe(true);
     expect(names.has('Sri Lanka')).toBe(true);
+    expect(names.has('Faroe Islands')).toBe(true);
+
+    for (const f of geo.features) {
+      const polys =
+        f.geometry.type === 'Polygon'
+          ? [f.geometry.coordinates as number[][][]]
+          : (f.geometry.coordinates as number[][][][]);
+      for (const poly of polys) {
+        for (const ring of poly) {
+          for (let i = 1; i < ring.length; i++) {
+            expect(Math.abs(ring[i][0] - ring[i - 1][0])).toBeLessThanOrEqual(180);
+          }
+        }
+      }
+    }
   });
 
-  it('reverse-geocodes GPS coordinates offline', () => {
+  it('reverse-geocodes GPS coordinates offline (including antimeridian countries)', () => {
     // Central Sri Lanka (from ss.lrcat GPS-only sample: 6.84, 80.51)
     expect(lookupCountryByCoords(6.8404, 80.5168)).toBe('Sri Lanka');
     // London, UK
     expect(lookupCountryByCoords(51.5074, -0.1278)).toBe('United Kingdom');
     // Tokyo, Japan
     expect(lookupCountryByCoords(35.6762, 139.6503)).toBe('Japan');
+    // Eastern Chukotka, Russia (across antimeridian) & Fiji
+    expect(lookupCountryByCoords(66.0, -175.0)).toBe('Russia');
+    expect(lookupCountryByCoords(-17.8, 178.0)).toBe('Fiji');
     // Mid-Atlantic Ocean -> null
     expect(lookupCountryByCoords(25.0, -40.0)).toBeNull();
   });
