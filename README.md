@@ -112,3 +112,9 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
 - **Offline Geo:** `world-atlas` (Natural Earth 50m TopoJSON) + `topojson-client`
 - **Testing:** Vitest
+
+---
+
+## License
+
+This project is licensed under the MIT License — see the [LICENSE](./LICENSE) file for details.
