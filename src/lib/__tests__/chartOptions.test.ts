@@ -207,4 +207,49 @@ describe('chartOptions theming', () => {
     expect(hmOpt.series[0].data[0][2]).toBe(10);
     expect(hmOpt.series[0].data[0][3]).toBeCloseTo(scaleHeatmapValue(10), 6);
   });
+
+  it('builds horizontal stacked and horizontal 100% stacked bar charts', () => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Japan', series_val: 'Sony A7 IV', metric_val: 60, row_count: 60 },
+      { x_val: 'Japan', series_val: 'Fujifilm X-T5', metric_val: 40, row_count: 40 },
+      { x_val: 'France', series_val: 'Sony A7 IV', metric_val: 30, row_count: 30 },
+      { x_val: 'France', series_val: 'Fujifilm X-T5', metric_val: 70, row_count: 70 },
+    ];
+
+    const hStacked = buildSeriesOption(
+      { chartType: 'stacked_hbar', metric: 'count' },
+      rows,
+      'dark'
+    ) as {
+      xAxis: { type: string; max?: number; axisLabel: { formatter?: string } };
+      yAxis: { type: string; data: string[] };
+      series: Array<{ type: string; stack?: string; data: number[] }>;
+    };
+    expect(hStacked.xAxis.type).toBe('value');
+    expect(hStacked.xAxis.max).toBeUndefined();
+    expect(hStacked.yAxis.type).toBe('category');
+    expect(hStacked.yAxis.data).toEqual(['France', 'Japan']);
+    expect(hStacked.series).toHaveLength(2);
+    expect(hStacked.series.every((s) => s.type === 'bar' && s.stack === 'total')).toBe(true);
+    expect(hStacked.series[0].data).toEqual([30, 60]);
+    expect(hStacked.series[1].data).toEqual([70, 40]);
+
+    const hStacked100 = buildSeriesOption(
+      { chartType: 'stacked_hbar_100', metric: 'count' },
+      rows,
+      'light'
+    ) as {
+      xAxis: { type: string; max?: number; axisLabel: { formatter?: string } };
+      yAxis: { type: string; data: string[] };
+      series: Array<{ type: string; stack?: string; data: number[] }>;
+    };
+    expect(hStacked100.xAxis.type).toBe('value');
+    expect(hStacked100.xAxis.max).toBe(100);
+    expect(hStacked100.xAxis.axisLabel.formatter).toBe('{value}%');
+    expect(hStacked100.yAxis.type).toBe('category');
+    expect(hStacked100.yAxis.data).toEqual(['France', 'Japan']);
+    expect(hStacked100.series.every((s) => s.type === 'bar' && s.stack === 'total')).toBe(true);
+    expect(hStacked100.series[0].data).toEqual([30, 60]);
+    expect(hStacked100.series[1].data).toEqual([70, 40]);
+  });
 });

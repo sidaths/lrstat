@@ -149,6 +149,8 @@ export type ChartKind =
   | 'hbar'
   | 'stacked_bar'
   | 'stacked_bar_100'
+  | 'stacked_hbar'
+  | 'stacked_hbar_100'
   | 'line'
   | 'area'
   | 'pie'

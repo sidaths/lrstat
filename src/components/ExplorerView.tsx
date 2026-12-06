@@ -24,8 +24,10 @@ interface ExplorerViewProps {
 const CHART_TYPES: { id: ChartKind; label: string }[] = [
   { id: 'bar', label: 'Bar (Vertical)' },
   { id: 'hbar', label: 'Bar (Horizontal)' },
-  { id: 'stacked_bar', label: 'Stacked Bar' },
-  { id: 'stacked_bar_100', label: '100% Stacked Bar' },
+  { id: 'stacked_bar', label: 'Stacked Bar (Vertical)' },
+  { id: 'stacked_bar_100', label: '100% Stacked Bar (Vertical)' },
+  { id: 'stacked_hbar', label: 'Stacked Bar (Horizontal)' },
+  { id: 'stacked_hbar_100', label: '100% Stacked Bar (Horizontal)' },
   { id: 'line', label: 'Line' },
   { id: 'area', label: 'Area' },
   { id: 'pie', label: 'Donut / Pie' },

@@ -168,7 +168,9 @@ export function buildSeriesOption(
     lookup.set(`${r.x_val}:::${r.series_val}`, r.metric_val);
   }
 
-  const isPct = config.metric === 'pct' || config.chartType === 'stacked_bar_100';
+  const isStacked100 =
+    config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
+  const isPct = config.metric === 'pct' || isStacked100;
   const ySuffix = isPct || config.metric === 'keeper_rate' ? '%' : '';
 
   if (config.chartType === 'pie') {
@@ -315,14 +317,20 @@ export function buildSeriesOption(
     };
   }
 
-  const isHorizontal = config.chartType === 'hbar';
+  const isHorizontal =
+    config.chartType === 'hbar' ||
+    config.chartType === 'stacked_hbar' ||
+    config.chartType === 'stacked_hbar_100';
   const isStacked =
-    config.chartType === 'stacked_bar' || config.chartType === 'stacked_bar_100';
+    config.chartType === 'stacked_bar' ||
+    config.chartType === 'stacked_bar_100' ||
+    config.chartType === 'stacked_hbar' ||
+    config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
 
   // For 100% stacked bar, normalize each category column to sum to 100
   const colSums = new Map<string, number>();
-  if (config.chartType === 'stacked_bar_100') {
+  if (isStacked100) {
     for (const cat of categories) {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
@@ -341,7 +349,7 @@ export function buildSeriesOption(
     emphasis: { focus: 'series' },
     data: orderedCategories.map((cat) => {
       const raw = lookup.get(`${cat}:::${name}`) ?? 0;
-      if (config.chartType === 'stacked_bar_100') {
+      if (isStacked100) {
         const tot = colSums.get(cat) ?? 0;
         return tot > 0 ? Math.round((raw / tot) * 1000) / 10 : 0;
       }
@@ -365,7 +373,7 @@ export function buildSeriesOption(
 
   const valueAxis: echarts.XAXisComponentOption | echarts.YAXisComponentOption = {
     type: 'value',
-    max: config.chartType === 'stacked_bar_100' ? 100 : undefined,
+    max: isStacked100 ? 100 : undefined,
     axisLabel: {
       color: tc.text,
       formatter: ySuffix ? `{value}${ySuffix}` : undefined,
