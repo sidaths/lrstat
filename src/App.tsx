@@ -67,13 +67,14 @@ export function App() {
       try {
         const cached = await localSnapshotStore.loadSnapshot();
         if (!cached || cancelled) return;
-        if (cached.metadata.schemaVersion !== 2) {
+        if (cached.metadata.schemaVersion !== 2 || cached.bytes.byteLength === 0) {
           await localSnapshotStore.clearSnapshot();
           return;
         }
         const loaded = await duckdbEngine.loadFromParquet(cached.bytes, workspace.cleanupRules);
         if (cancelled) return;
         const emb = loaded.embeddedMetadata;
+        const snapshotByteLength = cached.metadata.parquetBytes || cached.bytes.byteLength;
         const hydratedMeta: SnapshotMetadata = emb
           ? {
               ...cached.metadata,
@@ -85,9 +86,13 @@ export function App() {
               scanDurationMs: cached.metadata.scanDurationMs ?? emb.scanDurationMs,
               bytesReadFromDisk: cached.metadata.bytesReadFromDisk ?? emb.bytesReadFromDisk,
               offlineGpsFilled: cached.metadata.offlineGpsFilled || emb.offlineGpsFilled || 0,
+              parquetBytes: snapshotByteLength,
               catalogDbVersion: cached.metadata.catalogDbVersion ?? emb.catalogDbVersion,
             }
-          : cached.metadata;
+          : {
+              ...cached.metadata,
+              parquetBytes: snapshotByteLength,
+            };
         setParquetBytes(cached.bytes);
         setMetadata(hydratedMeta);
         await refreshOptions();
@@ -236,7 +241,10 @@ export function App() {
   };
 
   const handleDownloadParquet = async () => {
-    const bytes = parquetBytes ?? (await duckdbEngine.exportCurrentParquet());
+    const bytes =
+      parquetBytes && parquetBytes.byteLength > 0
+        ? parquetBytes
+        : await duckdbEngine.exportCurrentParquet();
     downloadBytesAsFile(bytes, buildShotstatsDownloadFilename(metadata?.sourceFileName));
   };
 

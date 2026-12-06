@@ -261,7 +261,7 @@ class DuckDbEngine {
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     const { db, conn } = await this.ensureConn();
-    await db.registerFileBuffer('shotstats_snapshot.parquet', parquetBytes);
+    await db.registerFileBuffer('shotstats_snapshot.parquet', parquetBytes.slice());
 
     let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
     try {
