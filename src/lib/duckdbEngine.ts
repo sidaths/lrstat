@@ -170,6 +170,12 @@ class DuckDbEngine {
   private initPromise: Promise<void> | null = null;
   private hasData = false;
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
+  private virtualFileSeq = 0;
+
+  private nextVirtualParquetName(prefix: string): string {
+    this.virtualFileSeq += 1;
+    return `${prefix}_${this.virtualFileSeq}.parquet`;
+  }
 
   private decodeKvText(v: unknown): string {
     if (typeof v === 'string') return v;
@@ -257,10 +263,13 @@ class DuckDbEngine {
     await this.applyCleanupRules(rules);
 
     const copyOpts = this.buildParquetCopyOptions(embeddedMeta);
-    await conn.query(`COPY photos_raw TO 'lrstat_snapshot.parquet' (${copyOpts})`);
-    const parquetBuf = await db.copyFileToBuffer('lrstat_snapshot.parquet');
-    await db.dropFile('lrstat_snapshot.parquet');
-    return parquetBuf;
+    const tempFile = this.nextVirtualParquetName('lrstat_write');
+    try {
+      await conn.query(`COPY photos_raw TO '${tempFile}' (${copyOpts})`);
+      return await db.copyFileToBuffer(tempFile);
+    } finally {
+      await db.dropFile(tempFile).catch(() => {});
+    }
   }
 
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
@@ -278,16 +287,17 @@ class DuckDbEngine {
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     const { db, conn } = await this.ensureConn();
-    await db.registerFileBuffer('lrstat_snapshot.parquet', parquetBytes.slice());
+    const tempFile = this.nextVirtualParquetName('lrstat_read');
+    await db.registerFileBuffer(tempFile, parquetBytes.slice());
 
     let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
     try {
       await conn.query(
-        "CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('lrstat_snapshot.parquet')"
+        `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
       );
       try {
         const kvRows = await this.runRows<{ key: unknown; value: unknown }>(
-          "SELECT key, value FROM parquet_kv_metadata('lrstat_snapshot.parquet')"
+          `SELECT key, value FROM parquet_kv_metadata('${tempFile}')`
         );
         const match = kvRows.find((r) => this.decodeKvText(r.key) === 'lrstat_meta');
         if (match) {
@@ -297,7 +307,7 @@ class DuckDbEngine {
         // Older snapshots or files without readable KV metadata fall back to null.
       }
     } finally {
-      await db.dropFile('lrstat_snapshot.parquet').catch(() => {});
+      await db.dropFile(tempFile).catch(() => {});
     }
 
     this.hasData = true;
@@ -378,10 +388,13 @@ class DuckDbEngine {
     if (!this.hasData) throw new Error('No catalog snapshot loaded');
     const { db, conn } = await this.ensureConn();
     const copyOpts = this.buildParquetCopyOptions(embeddedMeta ?? this.lastEmbeddedMetadata);
-    await conn.query(`COPY photos_raw TO 'lrstat_export.parquet' (${copyOpts})`);
-    const buf = await db.copyFileToBuffer('lrstat_export.parquet');
-    await db.dropFile('lrstat_export.parquet');
-    return buf;
+    const tempFile = this.nextVirtualParquetName('lrstat_export');
+    try {
+      await conn.query(`COPY photos_raw TO '${tempFile}' (${copyOpts})`);
+      return await db.copyFileToBuffer(tempFile);
+    } finally {
+      await db.dropFile(tempFile).catch(() => {});
+    }
   }
 
   async querySummaryKpis(filters: GlobalFilters): Promise<SummaryKpis> {
