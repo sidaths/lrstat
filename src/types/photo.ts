@@ -225,9 +225,13 @@ export interface SavedChart {
   createdAt: string;
 }
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+
+export type ResolvedTheme = 'dark' | 'light';
+
 export interface WorkspaceConfig {
   version: number;
-  theme: 'dark' | 'light';
+  theme: ThemePreference;
   cleanupRules: CleanupRules;
   savedCharts: SavedChart[];
 }

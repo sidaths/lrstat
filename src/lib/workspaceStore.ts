@@ -1,7 +1,6 @@
 import type { SavedChart, WorkspaceConfig } from '../types/photo';
 import { createDefaultCleanupRules } from './defaultCleanupRules';
-
-const STORAGE_KEY = 'shotstats.workspace.v1';
+import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 
 export function createDefaultSavedCharts(): SavedChart[] {
   return [
@@ -43,7 +42,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
 export function createDefaultWorkspace(): WorkspaceConfig {
   return {
     version: 1,
-    theme: 'dark',
+    theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
     savedCharts: createDefaultSavedCharts(),
   };
@@ -51,12 +50,12 @@ export function createDefaultWorkspace(): WorkspaceConfig {
 
 export function loadWorkspace(): WorkspaceConfig {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (!raw) return createDefaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<WorkspaceConfig>;
     return {
       version: 1,
-      theme: parsed.theme === 'light' ? 'light' : 'dark',
+      theme: parseThemePreference(parsed.theme, 'system'),
       cleanupRules: parsed.cleanupRules ?? createDefaultCleanupRules(),
       savedCharts: Array.isArray(parsed.savedCharts)
         ? parsed.savedCharts
@@ -69,7 +68,7 @@ export function loadWorkspace(): WorkspaceConfig {
 
 export function saveWorkspace(config: WorkspaceConfig): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(config));
   } catch {
     // Ignore quota errors
   }

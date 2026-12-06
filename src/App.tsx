@@ -16,12 +16,21 @@ import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
 import { buildShotstatsDownloadFilename } from './lib/snapshotMeta';
+import {
+  applyThemeToDocument,
+  getSystemTheme,
+  parseThemePreference,
+  resolveTheme,
+  subscribeSystemTheme,
+  WORKSPACE_STORAGE_KEY,
+} from './lib/theme';
 import { exportWorkspaceJson, loadWorkspace, saveWorkspace } from './lib/workspaceStore';
 import type {
   EmbeddedSnapshotMetadata,
   ExplorerChartConfig,
   GlobalFilters,
   IngestProgress,
+  ResolvedTheme,
   SnapshotMetadata,
   WorkspaceConfig,
 } from './types/photo';
@@ -38,6 +47,7 @@ const EMPTY_OPTIONS: FilterOptions = {
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(() => loadWorkspace());
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [metadata, setMetadata] = useState<SnapshotMetadata | null>(null);
   const [parquetBytes, setParquetBytes] = useState<Uint8Array | null>(null);
@@ -51,8 +61,30 @@ export function App() {
   const [booting, setBooting] = useState(true);
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
 
+  const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
+
+  useEffect(() => subscribeSystemTheme(setSystemTheme), []);
+
   useEffect(() => {
-    document.documentElement.dataset.theme = workspace.theme;
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== WORKSPACE_STORAGE_KEY || !ev.newValue) return;
+      try {
+        const parsed = JSON.parse(ev.newValue) as Partial<WorkspaceConfig>;
+        const nextTheme = parseThemePreference(parsed.theme, 'system');
+        setWorkspace((prev) => (prev.theme === nextTheme ? prev : { ...prev, theme: nextTheme }));
+      } catch {
+        // Ignore malformed storage updates
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    applyThemeToDocument(workspace.theme);
+  }, [workspace.theme]);
+
+  useEffect(() => {
     saveWorkspace(workspace);
   }, [workspace]);
 
@@ -269,7 +301,7 @@ export function App() {
       const parsed = JSON.parse(await file.text()) as Partial<WorkspaceConfig>;
       const next: WorkspaceConfig = {
         ...workspace,
-        theme: parsed.theme === 'light' ? 'light' : workspace.theme,
+        theme: parseThemePreference(parsed.theme, workspace.theme),
         cleanupRules: parsed.cleanupRules ?? workspace.cleanupRules,
         savedCharts: Array.isArray(parsed.savedCharts)
           ? parsed.savedCharts
@@ -300,10 +332,9 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         metadata={metadata}
-        theme={workspace.theme}
-        onToggleTheme={() =>
-          setWorkspace((w) => ({ ...w, theme: w.theme === 'dark' ? 'light' : 'dark' }))
-        }
+        themePreference={workspace.theme}
+        systemTheme={systemTheme}
+        onChangeTheme={(theme) => setWorkspace((w) => ({ ...w, theme }))}
         onOpenImport={() => {
           setIngestError(null);
           setIngestProgress(null);
@@ -353,7 +384,7 @@ export function App() {
             {activeTab === 'overview' && (
               <OverviewDashboard
                 filters={filters}
-                theme={workspace.theme}
+                theme={resolvedTheme}
                 metadata={metadata}
                 onCrossFilter={handleCrossFilter}
                 onOpenInExplorer={handleOpenInExplorer}
@@ -362,7 +393,7 @@ export function App() {
             {activeTab === 'gear' && (
               <GearDashboard
                 filters={filters}
-                theme={workspace.theme}
+                theme={resolvedTheme}
                 onCrossFilter={handleCrossFilter}
                 onOpenInExplorer={handleOpenInExplorer}
               />
@@ -370,7 +401,7 @@ export function App() {
             {activeTab === 'travel' && (
               <TravelDashboard
                 filters={filters}
-                theme={workspace.theme}
+                theme={resolvedTheme}
                 onCrossFilter={handleCrossFilter}
                 onOpenInExplorer={handleOpenInExplorer}
               />
@@ -378,7 +409,7 @@ export function App() {
             {activeTab === 'culling' && (
               <CullingDashboard
                 filters={filters}
-                theme={workspace.theme}
+                theme={resolvedTheme}
                 onCrossFilter={handleCrossFilter}
                 onOpenInExplorer={handleOpenInExplorer}
               />
@@ -386,7 +417,7 @@ export function App() {
             {activeTab === 'develop' && (
               <DevelopDashboard
                 filters={filters}
-                theme={workspace.theme}
+                theme={resolvedTheme}
                 onCrossFilter={handleCrossFilter}
                 onOpenInExplorer={handleOpenInExplorer}
               />
@@ -394,7 +425,7 @@ export function App() {
             {activeTab === 'explorer' && (
               <ExplorerView
                 filters={filters}
-                theme={workspace.theme}
+                theme={resolvedTheme}
                 seedConfig={explorerSeed}
                 onSaveChart={(chart) =>
                   setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
@@ -405,7 +436,7 @@ export function App() {
               <CustomDashboardView
                 charts={workspace.savedCharts}
                 filters={filters}
-                theme={workspace.theme}
+                theme={resolvedTheme}
                 onUpdateCharts={(savedCharts) =>
                   setWorkspace((w) => ({ ...w, savedCharts }))
                 }

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   Compass,
   Download,
   FolderUp,
   Globe,
   Info,
   LayoutDashboard,
+  Monitor,
   Moon,
   MoreVertical,
   SlidersHorizontal,
@@ -17,7 +19,7 @@ import {
   Wand2,
   Wrench,
 } from 'lucide-react';
-import type { SnapshotMetadata } from '../types/photo';
+import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/photo';
 
 export type ActiveTab =
   | 'overview'
@@ -33,8 +35,9 @@ interface HeaderProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   metadata: SnapshotMetadata | null;
-  theme: 'dark' | 'light';
-  onToggleTheme: () => void;
+  themePreference: ThemePreference;
+  systemTheme: ResolvedTheme;
+  onChangeTheme: (theme: ThemePreference) => void;
   onOpenImport: () => void;
   onOpenCatalogInfo: () => void;
   onDownloadParquet: () => void;
@@ -57,8 +60,9 @@ export function Header({
   activeTab,
   onSelectTab,
   metadata,
-  theme,
-  onToggleTheme,
+  themePreference,
+  systemTheme,
+  onChangeTheme,
   onOpenImport,
   onOpenCatalogInfo,
   onDownloadParquet,
@@ -213,22 +217,50 @@ export function Header({
 
               <div className="header-menu-divider" role="separator" />
 
-              <button
-                type="button"
-                role="menuitem"
-                className="header-menu-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onToggleTheme();
-                }}
-              >
-                {theme === 'dark' ? (
-                  <Sun size={15} aria-hidden="true" />
-                ) : (
-                  <Moon size={15} aria-hidden="true" />
-                )}
-                <span>{theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
-              </button>
+              <div role="group" aria-label="Theme">
+                <div className="header-menu-label">Theme</div>
+                {(
+                  [
+                    {
+                      id: 'system',
+                      label: `System (${systemTheme === 'dark' ? 'Dark' : 'Light'})`,
+                      icon: <Monitor size={15} aria-hidden="true" />,
+                    },
+                    {
+                      id: 'light',
+                      label: 'Light',
+                      icon: <Sun size={15} aria-hidden="true" />,
+                    },
+                    {
+                      id: 'dark',
+                      label: 'Dark',
+                      icon: <Moon size={15} aria-hidden="true" />,
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = themePreference === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      className="header-menu-item"
+                      onClick={() => onChangeTheme(opt.id)}
+                    >
+                      {opt.icon}
+                      <span>{opt.label}</span>
+                      {active && (
+                        <Check
+                          size={14}
+                          className="header-menu-check"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
