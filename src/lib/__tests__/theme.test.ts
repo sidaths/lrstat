@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyThemeToDocument,
+  nextThemePreference,
   parseThemePreference,
   resolveTheme,
   subscribeSystemTheme,
@@ -28,6 +29,12 @@ describe('theme utilities', () => {
     expect(resolveTheme('light', 'light')).toBe('light');
     expect(resolveTheme('dark', 'light')).toBe('dark');
     expect(resolveTheme('dark', 'dark')).toBe('dark');
+  });
+
+  it('cycles theme preference from system to dark to light', () => {
+    expect(nextThemePreference('system')).toBe('dark');
+    expect(nextThemePreference('dark')).toBe('light');
+    expect(nextThemePreference('light')).toBe('system');
   });
 
   it('defaults new workspaces to the system theme', () => {

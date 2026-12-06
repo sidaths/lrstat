@@ -302,7 +302,13 @@ export function DevelopDashboard({
           <span className="kpi-label">Adjusted</span>
           <span
             className="kpi-value"
-            style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'center',
+              gap: 6,
+              flexWrap: 'wrap',
+            }}
           >
             <span>{stats.adjusted.toLocaleString()}</span>
             <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)' }}>
@@ -318,7 +324,13 @@ export function DevelopDashboard({
           <span className="kpi-label">Cropped</span>
           <span
             className="kpi-value"
-            style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'center',
+              gap: 6,
+              flexWrap: 'wrap',
+            }}
           >
             <span>{stats.cropped.toLocaleString()}</span>
             <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)' }}>

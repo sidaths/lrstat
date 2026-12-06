@@ -19,6 +19,7 @@ import {
   Wand2,
   Wrench,
 } from 'lucide-react';
+import { nextThemePreference } from '../lib/theme';
 import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/photo';
 
 export type ActiveTab =
@@ -136,15 +137,48 @@ export function Header({
       </nav>
 
       <div className="header-actions">
-        <button type="button" className="btn btn-primary" onClick={onOpenImport}>
-          <FolderUp size={15} aria-hidden="true" />
-          <span>Import</span>
+        <button
+          type="button"
+          className="btn btn-primary btn-icon"
+          aria-label="Import catalog or snapshot"
+          title="Import .lrcat or .shotstats"
+          onClick={onOpenImport}
+        >
+          <FolderUp size={16} aria-hidden="true" />
         </button>
+
+        {(() => {
+          const next = nextThemePreference(themePreference);
+          const currentLabel =
+            themePreference === 'system'
+              ? `System (${systemTheme === 'dark' ? 'Dark' : 'Light'})`
+              : themePreference === 'dark'
+                ? 'Dark'
+                : 'Light';
+          const nextLabel = next === 'system' ? 'System' : next === 'dark' ? 'Dark' : 'Light';
+          return (
+            <button
+              type="button"
+              className="btn btn-icon"
+              aria-label={`Theme: ${currentLabel}. Switch to ${nextLabel}`}
+              title={`Theme: ${currentLabel} (click for ${nextLabel})`}
+              onClick={() => onChangeTheme(next)}
+            >
+              {themePreference === 'system' ? (
+                <Monitor size={16} aria-hidden="true" />
+              ) : themePreference === 'dark' ? (
+                <Moon size={16} aria-hidden="true" />
+              ) : (
+                <Sun size={16} aria-hidden="true" />
+              )}
+            </button>
+          );
+        })()}
 
         <div ref={menuWrapRef} className="header-menu-wrap">
           <button
             type="button"
-            className="btn"
+            className="btn btn-icon"
             aria-label="More actions"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
@@ -227,14 +261,14 @@ export function Header({
                       icon: <Monitor size={15} aria-hidden="true" />,
                     },
                     {
-                      id: 'light',
-                      label: 'Light',
-                      icon: <Sun size={15} aria-hidden="true" />,
-                    },
-                    {
                       id: 'dark',
                       label: 'Dark',
                       icon: <Moon size={15} aria-hidden="true" />,
+                    },
+                    {
+                      id: 'light',
+                      label: 'Light',
+                      icon: <Sun size={15} aria-hidden="true" />,
                     },
                   ] as const
                 ).map((opt) => {

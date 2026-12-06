@@ -27,6 +27,12 @@ export function resolveTheme(
   return preference === 'system' ? systemTheme : preference;
 }
 
+export function nextThemePreference(current: ThemePreference): ThemePreference {
+  if (current === 'system') return 'dark';
+  if (current === 'dark') return 'light';
+  return 'system';
+}
+
 export function applyThemeToDocument(preference: ThemePreference): void {
   if (typeof document === 'undefined') return;
 

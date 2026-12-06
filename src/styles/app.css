@@ -12,8 +12,8 @@
   border-block-end: 1px solid var(--border-subtle);
   padding-inline: 20px;
   padding-block: 10px;
-  display: flex;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
 }
@@ -22,8 +22,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-shrink: 0;
-  margin-inline-end: 4px;
+  min-inline-size: 0;
+  justify-self: start;
+}
+
+.brand > div {
+  min-inline-size: 0;
 }
 
 .brand-mark {
@@ -35,6 +39,7 @@
   display: grid;
   place-items: center;
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 .brand-title {
@@ -47,6 +52,8 @@
   font-size: 11px;
   color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .main-nav {
@@ -55,6 +62,7 @@
   align-items: center;
   gap: 4px;
   min-inline-size: 0;
+  justify-self: center;
 }
 
 .nav-tab {
@@ -106,13 +114,20 @@
 }
 
 .nav-tab[aria-current='page'] {
+  grid-template-columns: auto 1fr;
+  gap: 7px;
+  padding-inline: 11px;
   background: var(--accent-soft);
   color: var(--accent);
   border-color: var(--accent-border);
 }
 
+.nav-tab[aria-current='page'] .nav-tab-label {
+  opacity: 1;
+}
+
 .header-actions {
-  margin-inline-start: auto;
+  justify-self: end;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -190,12 +205,17 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .app-header {
+    display: flex;
     flex-wrap: wrap;
+    justify-content: space-between;
   }
 
   .main-nav {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: center;
     flex-wrap: wrap;
   }
 }
@@ -252,6 +272,10 @@
 .btn-sm {
   padding: 4px 9px;
   font-size: 12px;
+}
+
+.btn-icon {
+  padding: 7px 9px;
 }
 
 /* Global Filter Bar */
@@ -362,6 +386,8 @@
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  text-align: center;
   gap: 4px;
 }
 
@@ -711,6 +737,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-inline-size: 100%;
   padding: 1px 6px;
   margin-inline-start: -6px;
   border: 1px solid transparent;
@@ -718,6 +745,11 @@
   background: transparent;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.brand-sub-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-sub-btn:hover,
