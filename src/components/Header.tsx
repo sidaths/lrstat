@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Compass,
@@ -6,10 +7,12 @@ import {
   Globe,
   LayoutDashboard,
   Moon,
+  MoreVertical,
   SlidersHorizontal,
   Sparkles,
   Sun,
   Tags,
+  Upload,
   Wrench,
 } from 'lucide-react';
 import type { SnapshotMetadata } from '../types/photo';
@@ -36,13 +39,13 @@ interface HeaderProps {
 }
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
-  { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={15} aria-hidden="true" /> },
-  { id: 'gear', label: 'Gear & Optics', icon: <Camera size={15} aria-hidden="true" /> },
-  { id: 'travel', label: 'Travel & Map', icon: <Globe size={15} aria-hidden="true" /> },
-  { id: 'culling', label: 'Culling & Tags', icon: <Tags size={15} aria-hidden="true" /> },
-  { id: 'explorer', label: 'Chart Explorer', icon: <Compass size={15} aria-hidden="true" /> },
-  { id: 'custom', label: 'Custom Board', icon: <Sparkles size={15} aria-hidden="true" /> },
-  { id: 'cleanup', label: 'Cleanup Rules', icon: <Wrench size={15} aria-hidden="true" /> },
+  { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={16} aria-hidden="true" /> },
+  { id: 'gear', label: 'Gear & Optics', icon: <Camera size={16} aria-hidden="true" /> },
+  { id: 'travel', label: 'Travel & Map', icon: <Globe size={16} aria-hidden="true" /> },
+  { id: 'culling', label: 'Culling & Tags', icon: <Tags size={16} aria-hidden="true" /> },
+  { id: 'explorer', label: 'Chart Explorer', icon: <Compass size={16} aria-hidden="true" /> },
+  { id: 'custom', label: 'Custom Board', icon: <Sparkles size={16} aria-hidden="true" /> },
+  { id: 'cleanup', label: 'Cleanup Rules', icon: <Wrench size={16} aria-hidden="true" /> },
 ];
 
 export function Header({
@@ -56,6 +59,30 @@ export function Header({
   onExportWorkspace,
   onImportWorkspace,
 }: HeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const workspaceInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
   return (
     <header className="app-header">
       <div className="brand">
@@ -78,11 +105,12 @@ export function Header({
             key={item.id}
             type="button"
             className="nav-tab"
+            aria-label={item.label}
             aria-current={activeTab === item.id ? 'page' : undefined}
             onClick={() => onSelectTab(item.id)}
           >
-            {item.icon}
-            <span>{item.label}</span>
+            <span className="nav-tab-icon">{item.icon}</span>
+            <span className="nav-tab-label">{item.label}</span>
           </button>
         ))}
       </nav>
@@ -90,38 +118,92 @@ export function Header({
       <div className="header-actions">
         <button type="button" className="btn btn-primary" onClick={onOpenImport}>
           <FolderUp size={15} aria-hidden="true" />
-          <span>Import / Open</span>
+          <span>Import</span>
         </button>
 
-        <button
-          type="button"
-          className="btn"
-          disabled={!metadata}
-          onClick={onDownloadParquet}
-          title="Download post-processed Parquet snapshot"
-        >
-          <Download size={15} aria-hidden="true" />
-          <span>
-            Download .parquet
-            {metadata?.parquetBytes
-              ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
-              : ''}
-          </span>
-        </button>
+        <div ref={menuWrapRef} className="header-menu-wrap">
+          <button
+            type="button"
+            className="btn"
+            aria-label="More actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            <MoreVertical size={16} aria-hidden="true" />
+          </button>
 
-        <button
-          type="button"
-          className="btn"
-          onClick={onExportWorkspace}
-          title="Export cleanup aliases & saved custom charts as JSON"
-        >
-          <SlidersHorizontal size={14} aria-hidden="true" />
-          <span>Export JSON</span>
-        </button>
+          {menuOpen && (
+            <div className="header-menu" role="menu" aria-label="Catalog and workspace actions">
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                disabled={!metadata}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDownloadParquet();
+                }}
+              >
+                <Download size={15} aria-hidden="true" />
+                <span>
+                  Download .shotstats
+                  {metadata?.parquetBytes
+                    ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
+                    : ''}
+                </span>
+              </button>
 
-        <label className="btn" title="Import workspace JSON" style={{ cursor: 'pointer' }}>
-          <span>Load JSON</span>
+              <div className="header-menu-divider" role="separator" />
+
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onExportWorkspace();
+                }}
+              >
+                <SlidersHorizontal size={15} aria-hidden="true" />
+                <span>Export Workspace JSON</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                onClick={() => {
+                  workspaceInputRef.current?.click();
+                }}
+              >
+                <Upload size={15} aria-hidden="true" />
+                <span>Load Workspace JSON</span>
+              </button>
+
+              <div className="header-menu-divider" role="separator" />
+
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onToggleTheme();
+                }}
+              >
+                {theme === 'dark' ? (
+                  <Sun size={15} aria-hidden="true" />
+                ) : (
+                  <Moon size={15} aria-hidden="true" />
+                )}
+                <span>{theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
+              </button>
+            </div>
+          )}
+
           <input
+            ref={workspaceInputRef}
             type="file"
             accept=".json,application/json"
             style={{ display: 'none' }}
@@ -129,19 +211,10 @@ export function Header({
               const f = e.target.files?.[0];
               if (f) onImportWorkspace(f);
               e.target.value = '';
+              setMenuOpen(false);
             }}
           />
-        </label>
-
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={onToggleTheme}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-          title="Toggle Dark / Light theme"
-        >
-          {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-        </button>
+        </div>
       </div>
     </header>
   );
