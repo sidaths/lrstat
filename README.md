@@ -93,6 +93,18 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 
 ---
 
+## Hosting (Firebase Hosting)
+
+LRStat is configured for public, no-login static hosting on **Firebase Hosting** at `https://lrstat.web.app` via `firebase.json` and `.firebaserc`.
+
+```bash
+npm run deploy:hosting
+```
+
+Everything runs 100% client-side in the user's browser; catalogs and snapshots are cached locally in OPFS/IndexedDB and can be exported/re-imported as `.lrstat` files.
+
+---
+
 ## Optional Cloud Hosting (Google Cloud)
 
 If you want to access your `.lrstat` snapshot and workspace remotely from a private personal deployment, see [gcp/README.md](gcp/README.md) for a zero-idle-cost **Google App Engine + private GCS bucket + Identity-Aware Proxy (IAP)** setup where ingestion and DuckDB analytics still run strictly in your browser.
