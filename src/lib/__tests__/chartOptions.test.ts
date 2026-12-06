@@ -41,7 +41,10 @@ describe('chartOptions theming', () => {
     const darkSet = new Set(CHART_PALETTE_DARK.map((c) => c.toLowerCase()));
     for (const color of CHART_PALETTE_LIGHT) {
       expect(darkSet.has(color.toLowerCase())).toBe(false);
-      expect(contrastRatio(color, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+      const whiteContrast = contrastRatio(color, '#ffffff');
+      expect(whiteContrast).toBeGreaterThanOrEqual(2.2);
+      expect(whiteContrast).toBeLessThanOrEqual(4.0);
+      expect(contrastRatio(color, light.treemapLabel)).toBeGreaterThanOrEqual(4.5);
     }
 
     const darkRampSet = new Set(
