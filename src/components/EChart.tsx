@@ -133,10 +133,13 @@ export function EChartCard({
 
   const handleDownloadPng = () => {
     if (!chartRef.current) return;
+    const computedSurface = getComputedStyle(hostRef.current ?? document.documentElement)
+      .getPropertyValue('--bg-surface')
+      .trim();
     const url = chartRef.current.getDataURL({
       type: 'png',
       pixelRatio: 2,
-      backgroundColor: '#151922',
+      backgroundColor: computedSurface || '#151922',
     });
     const a = document.createElement('a');
     a.href = url;

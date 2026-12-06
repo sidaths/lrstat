@@ -464,6 +464,7 @@ export function TravelDashboard({
         backgroundColor: tc.tooltipBg,
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
+        extraCssText: tc.tooltipShadow,
         formatter: (params: unknown) => {
           const p = params as {
             name?: string;
@@ -510,13 +511,17 @@ export function TravelDashboard({
             return Math.max(4, Math.min(20, Math.round(4 + Math.log10(cnt + 1) * 5.2)));
           },
           itemStyle: {
-            color: '#f59e0b',
-            opacity: 0.82,
+            color: tc.gpsPoint,
+            borderColor: tc.gpsPointBorder,
+            borderWidth: 0.75,
+            opacity: 0.85,
           },
           emphasis: {
             scale: 1.35,
             itemStyle: {
-              color: '#fbbf24',
+              color: tc.gpsPointEmphasis,
+              borderColor: tc.gpsPointBorder,
+              borderWidth: 1,
               opacity: 1,
             },
           },

@@ -44,7 +44,7 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgba(6, 8, 12, 0.72);
+  background: var(--backdrop);
   backdrop-filter: blur(4px);
 }
 

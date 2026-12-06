@@ -30,8 +30,8 @@
   inline-size: 30px;
   block-size: 30px;
   border-radius: 8px;
-  background: linear-gradient(135deg, #f59e0b, #ea580c);
-  color: #0d0f14;
+  background: var(--brand-gradient);
+  color: var(--brand-text);
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -108,7 +108,7 @@
 .nav-tab[aria-current='page'] {
   background: var(--accent-soft);
   color: var(--accent);
-  border-color: rgba(245, 158, 11, 0.25);
+  border-color: var(--accent-border);
 }
 
 .header-actions {
@@ -208,7 +208,7 @@
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #0d0f14;
+  color: var(--text-on-accent);
   font-weight: 600;
 }
 
@@ -308,7 +308,7 @@
   font-size: 12px;
   background: var(--accent-soft);
   color: var(--accent);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  border: 1px solid var(--accent-border);
 }
 
 .chip button {
@@ -458,7 +458,7 @@
 }
 
 .segmented button {
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
@@ -469,6 +469,7 @@
 .segmented button[aria-pressed='true'] {
   background: var(--bg-surface);
   color: var(--text-primary);
+  border-color: var(--border-subtle);
   box-shadow: var(--shadow-sm);
 }
 
@@ -668,8 +669,8 @@
 }
 
 .error-banner {
-  background: rgba(244, 63, 94, 0.12);
-  border: 1px solid rgba(244, 63, 94, 0.35);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
   color: var(--danger);
   border-radius: var(--radius-sm);
   padding: 10px 12px;

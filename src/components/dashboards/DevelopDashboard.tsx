@@ -3,7 +3,6 @@ import type { EChartsOption } from 'echarts';
 import { EChartCard } from '../EChart';
 import {
   buildSeriesOption,
-  CHART_PALETTE,
   getThemeColors,
 } from '../../lib/chartOptions';
 import {
@@ -174,18 +173,26 @@ export function DevelopDashboard({
     const isLine = timelineMode === 'line';
 
     return {
-      color: CHART_PALETTE,
+      color: tc.palette,
       tooltip: {
         trigger: 'axis',
-        axisPointer: { type: isLine ? 'line' : 'shadow' },
+        axisPointer: {
+          type: isLine ? 'line' : 'shadow',
+          lineStyle: { color: tc.axisPointerLine },
+          shadowStyle: { color: tc.axisPointerShadow },
+        },
         backgroundColor: tc.tooltipBg,
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
+        extraCssText: tc.tooltipShadow,
       },
       legend: {
         type: 'scroll',
         bottom: 0,
         textStyle: { color: tc.text },
+        pageIconColor: tc.text,
+        pageIconInactiveColor: tc.muted,
+        pageTextStyle: { color: tc.text },
       },
       grid: {
         left: 56,
@@ -200,7 +207,8 @@ export function DevelopDashboard({
           color: tc.text,
           rotate: years.length > 14 ? 32 : 0,
         },
-        axisLine: { lineStyle: { color: tc.splitLine } },
+        axisLine: { lineStyle: { color: tc.axisLine } },
+        axisTick: { lineStyle: { color: tc.axisLine } },
       },
       yAxis: {
         type: 'value',

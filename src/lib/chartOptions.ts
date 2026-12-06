@@ -4,7 +4,7 @@ import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
 import { getWorldGeoJson } from './geoLookup';
 import type { ExplorerChartConfig } from '../types/photo';
 
-export const CHART_PALETTE = [
+export const CHART_PALETTE_DARK = [
   '#f59e0b',
   '#06b6d4',
   '#6366f1',
@@ -16,8 +16,53 @@ export const CHART_PALETTE = [
   '#3b82f6',
   '#ec4899',
   '#84cc16',
-  '#64748b',
+  '#94a3b8',
 ];
+
+export const CHART_PALETTE_LIGHT = [
+  '#d97706',
+  '#0891b2',
+  '#4f46e5',
+  '#059669',
+  '#e11d48',
+  '#9333ea',
+  '#0d9488',
+  '#ea580c',
+  '#2563eb',
+  '#db2777',
+  '#65a30d',
+  '#475569',
+];
+
+export const CHART_PALETTE = CHART_PALETTE_DARK;
+
+export interface ChartThemeColors {
+  palette: string[];
+  surface: string;
+  text: string;
+  muted: string;
+  axisLine: string;
+  splitLine: string;
+  axisPointerLine: string;
+  axisPointerShadow: string;
+  tooltipBg: string;
+  tooltipBorder: string;
+  tooltipShadow: string;
+  heatmapRange: string[];
+  heatmapSplitArea: [string, string];
+  heatmapBorder: string;
+  heatmapEmphasisShadow: string;
+  mapArea: string;
+  mapBorder: string;
+  mapVisualRange: string[];
+  mapEmphasisArea: string;
+  mapEmphasisLabel: string;
+  mapEmphasisLabelBorder: string;
+  gpsPoint: string;
+  gpsPointBorder: string;
+  gpsPointEmphasis: string;
+  areaOpacity: number;
+}
 
 let worldMapRegistered = false;
 
@@ -28,25 +73,61 @@ export function ensureWorldMapRegistered(): void {
   worldMapRegistered = true;
 }
 
-export function getThemeColors(theme: 'dark' | 'light') {
+export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
   return theme === 'dark'
     ? {
+        palette: CHART_PALETTE_DARK,
+        surface: '#151922',
         text: '#cbd5e1',
-        muted: '#64748b',
+        muted: '#7c8da6',
+        axisLine: 'rgba(148, 163, 184, 0.22)',
         splitLine: 'rgba(148, 163, 184, 0.12)',
+        axisPointerLine: 'rgba(148, 163, 184, 0.35)',
+        axisPointerShadow: 'rgba(148, 163, 184, 0.08)',
         tooltipBg: '#1b2130',
         tooltipBorder: '#343f5a',
+        tooltipShadow: 'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);',
+        heatmapRange: ['#1e293b', '#0e7490', '#f59e0b'],
+        heatmapSplitArea: ['rgba(148, 163, 184, 0.03)', 'rgba(148, 163, 184, 0.07)'],
+        heatmapBorder: '#151922',
+        heatmapEmphasisShadow: 'rgba(0, 0, 0, 0.5)',
         mapArea: '#1e2433',
         mapBorder: '#343f5a',
+        mapVisualRange: ['#1e293b', '#0891b2', '#f59e0b'],
+        mapEmphasisArea: '#fbbf24',
+        mapEmphasisLabel: '#0f172a',
+        mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.65)',
+        gpsPoint: '#f59e0b',
+        gpsPointBorder: 'rgba(13, 15, 20, 0.45)',
+        gpsPointEmphasis: '#fbbf24',
+        areaOpacity: 0.22,
       }
     : {
+        palette: CHART_PALETTE_LIGHT,
+        surface: '#ffffff',
         text: '#334155',
         muted: '#64748b',
+        axisLine: 'rgba(15, 23, 42, 0.16)',
         splitLine: 'rgba(15, 23, 42, 0.08)',
+        axisPointerLine: 'rgba(15, 23, 42, 0.25)',
+        axisPointerShadow: 'rgba(15, 23, 42, 0.05)',
         tooltipBg: '#ffffff',
         tooltipBorder: '#cbd5e1',
-        mapArea: '#e2e8f0',
+        tooltipShadow: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);',
+        heatmapRange: ['#fef3c7', '#fbbf24', '#ea580c', '#9a3412'],
+        heatmapSplitArea: ['rgba(15, 23, 42, 0.015)', 'rgba(15, 23, 42, 0.04)'],
+        heatmapBorder: '#ffffff',
+        heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
+        mapArea: '#e8edf4',
         mapBorder: '#94a3b8',
+        mapVisualRange: ['#fde68a', '#f59e0b', '#ea580c', '#9a3412'],
+        mapEmphasisArea: '#0284c7',
+        mapEmphasisLabel: '#ffffff',
+        mapEmphasisLabelBorder: 'rgba(15, 23, 42, 0.45)',
+        gpsPoint: '#d97706',
+        gpsPointBorder: 'rgba(255, 255, 255, 0.78)',
+        gpsPointEmphasis: '#9a3412',
+        areaOpacity: 0.16,
       };
 }
 
@@ -74,26 +155,31 @@ export function buildSeriesOption(
       return { name: cat, value: sum };
     });
     return {
-      color: CHART_PALETTE,
+      color: tc.palette,
       tooltip: {
         trigger: 'item',
         backgroundColor: tc.tooltipBg,
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
+        extraCssText: tc.tooltipShadow,
         formatter: `{b}: {c}${ySuffix} ({d}%)`,
       },
       legend: {
         type: 'scroll',
         bottom: 0,
         textStyle: { color: tc.text },
+        pageIconColor: tc.text,
+        pageIconInactiveColor: tc.muted,
+        pageTextStyle: { color: tc.text },
       },
       series: [
         {
           type: 'pie',
           radius: ['42%', '72%'],
           center: ['50%', '46%'],
-          itemStyle: { borderRadius: 4, borderColor: 'transparent', borderWidth: 2 },
+          itemStyle: { borderRadius: 4, borderColor: tc.surface, borderWidth: 2 },
           label: { color: tc.text, formatter: '{b}: {d}%' },
+          labelLine: { lineStyle: { color: tc.muted } },
           data: totals,
         },
       ],
@@ -107,11 +193,12 @@ export function buildSeriesOption(
       return { name: cat, value: sum };
     });
     return {
-      color: CHART_PALETTE,
+      color: tc.palette,
       tooltip: {
         backgroundColor: tc.tooltipBg,
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
+        extraCssText: tc.tooltipShadow,
       },
       series: [
         {
@@ -119,7 +206,14 @@ export function buildSeriesOption(
           roam: false,
           nodeClick: false,
           breadcrumb: { show: false },
-          label: { show: true, formatter: '{b}\n{c}' },
+          itemStyle: { borderColor: tc.surface, borderWidth: 2, gapWidth: 2 },
+          label: {
+            show: true,
+            formatter: '{b}\n{c}',
+            color: '#ffffff',
+            textShadowColor: 'rgba(0, 0, 0, 0.45)',
+            textShadowBlur: 3,
+          },
           data: totals,
         },
       ],
@@ -140,6 +234,7 @@ export function buildSeriesOption(
         backgroundColor: tc.tooltipBg,
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
+        extraCssText: tc.tooltipShadow,
       },
       visualMap: {
         min: 0,
@@ -148,7 +243,8 @@ export function buildSeriesOption(
         bottom: 12,
         text: ['High', 'Low'],
         calculable: true,
-        inRange: { color: ['#1e293b', '#0891b2', '#f59e0b'] },
+        inRange: { color: tc.mapVisualRange },
+        outOfRange: { color: [tc.mapArea] },
         textStyle: { color: tc.text },
       },
       series: [
@@ -157,8 +253,13 @@ export function buildSeriesOption(
           map: 'world',
           roam: true,
           emphasis: {
-            label: { show: true, color: '#ffffff' },
-            itemStyle: { areaColor: '#fbbf24' },
+            label: {
+              show: true,
+              color: tc.mapEmphasisLabel,
+              textBorderColor: tc.mapEmphasisLabelBorder,
+              textBorderWidth: 2,
+            },
+            itemStyle: { areaColor: tc.mapEmphasisArea },
           },
           itemStyle: {
             areaColor: tc.mapArea,
@@ -192,7 +293,7 @@ export function buildSeriesOption(
     type: isLine ? 'line' : 'bar',
     stack: isStacked ? 'total' : undefined,
     smooth: isLine ? 0.25 : undefined,
-    areaStyle: config.chartType === 'area' ? { opacity: 0.22 } : undefined,
+    areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: { focus: 'series' },
     data: orderedCategories.map((cat) => {
       const raw = lookup.get(`${cat}:::${name}`) ?? 0;
@@ -213,7 +314,8 @@ export function buildSeriesOption(
       width: 130,
       overflow: 'truncate',
     },
-    axisLine: { lineStyle: { color: tc.splitLine } },
+    axisLine: { lineStyle: { color: tc.axisLine } },
+    axisTick: { lineStyle: { color: tc.axisLine } },
   };
 
   const valueAxis: echarts.XAXisComponentOption | echarts.YAXisComponentOption = {
@@ -227,13 +329,18 @@ export function buildSeriesOption(
   };
 
   return {
-    color: CHART_PALETTE,
+    color: tc.palette,
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: isLine ? 'line' : 'shadow' },
+      axisPointer: {
+        type: isLine ? 'line' : 'shadow',
+        lineStyle: { color: tc.axisPointerLine },
+        shadowStyle: { color: tc.axisPointerShadow },
+      },
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
+      extraCssText: tc.tooltipShadow,
     },
     legend:
       seriesNames.length > 1
@@ -241,6 +348,9 @@ export function buildSeriesOption(
             type: 'scroll',
             bottom: 0,
             textStyle: { color: tc.text },
+            pageIconColor: tc.text,
+            pageIconInactiveColor: tc.muted,
+            pageTextStyle: { color: tc.text },
           }
         : undefined,
     grid: {
@@ -287,6 +397,7 @@ export function buildHeatmapEChartOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
+      extraCssText: tc.tooltipShadow,
       formatter: (params: unknown) => {
         const p = params as { value: [number, number, number] };
         return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}</b>`;
@@ -297,13 +408,17 @@ export function buildHeatmapEChartOption(
       type: 'category',
       data: xs,
       axisLabel: { color: tc.text, rotate: xs.length > 12 ? 30 : 0 },
-      splitArea: { show: true },
+      axisLine: { lineStyle: { color: tc.axisLine } },
+      axisTick: { lineStyle: { color: tc.axisLine } },
+      splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
     },
     yAxis: {
       type: 'category',
       data: ys,
       axisLabel: { color: tc.text },
-      splitArea: { show: true },
+      axisLine: { lineStyle: { color: tc.axisLine } },
+      axisTick: { lineStyle: { color: tc.axisLine } },
+      splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
     },
     visualMap: {
       min: 0,
@@ -312,14 +427,24 @@ export function buildHeatmapEChartOption(
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
-      inRange: { color: ['#1e293b', '#0e7490', '#f59e0b'] },
+      inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },
     series: [
       {
         type: 'heatmap',
         data,
-        emphasis: { itemStyle: { shadowBlur: 8, shadowColor: 'rgba(0,0,0,0.5)' } },
+        itemStyle: {
+          borderColor: tc.heatmapBorder,
+          borderWidth: 1,
+          borderRadius: 2,
+        },
+        emphasis: {
+          itemStyle: {
+            shadowBlur: 8,
+            shadowColor: tc.heatmapEmphasisShadow,
+          },
+        },
       },
     ],
   };

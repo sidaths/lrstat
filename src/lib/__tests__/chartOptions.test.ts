@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildHeatmapEChartOption,
+  buildSeriesOption,
+  CHART_PALETTE_DARK,
+  CHART_PALETTE_LIGHT,
+  getThemeColors,
+} from '../chartOptions';
+import type { ExplorerRow, HeatmapCell } from '../duckdbEngine';
+
+describe('chartOptions theming', () => {
+  it('returns distinct theme color tokens for dark and light modes', () => {
+    const dark = getThemeColors('dark');
+    const light = getThemeColors('light');
+
+    expect(dark.palette).toEqual(CHART_PALETTE_DARK);
+    expect(light.palette).toEqual(CHART_PALETTE_LIGHT);
+    expect(light.palette).not.toEqual(dark.palette);
+
+    expect(light.surface).not.toBe(dark.surface);
+    expect(light.tooltipBg).not.toBe(dark.tooltipBg);
+    expect(light.heatmapRange).not.toEqual(dark.heatmapRange);
+    expect(light.mapVisualRange).not.toEqual(dark.mapVisualRange);
+    expect(light.mapEmphasisArea).not.toBe(dark.mapEmphasisArea);
+    expect(light.gpsPoint).not.toBe(dark.gpsPoint);
+  });
+
+  it('builds light-mode heatmap options without dark-mode slate fills', () => {
+    const cells: HeatmapCell[] = [
+      { x_val: '2024', y_val: 'Jan', metric_val: 12 },
+      { x_val: '2024', y_val: 'Feb', metric_val: 45 },
+    ];
+    const lightColors = getThemeColors('light');
+    const opt = buildHeatmapEChartOption(cells, 'light') as Record<string, unknown>;
+
+    const visualMap = opt.visualMap as { inRange: { color: string[] }; textStyle: { color: string } };
+    expect(visualMap.inRange.color).toEqual(lightColors.heatmapRange);
+    expect(visualMap.inRange.color).not.toContain('#1e293b');
+    expect(visualMap.textStyle.color).toBe(lightColors.text);
+
+    const xAxis = opt.xAxis as {
+      axisLine: { lineStyle: { color: string } };
+      splitArea: { areaStyle: { color: [string, string] } };
+    };
+    expect(xAxis.axisLine.lineStyle.color).toBe(lightColors.axisLine);
+    expect(xAxis.splitArea.areaStyle.color).toEqual(lightColors.heatmapSplitArea);
+
+    const series = opt.series as Array<{
+      itemStyle: { borderColor: string };
+      emphasis: { itemStyle: { shadowColor: string } };
+    }>;
+    expect(series[0].itemStyle.borderColor).toBe(lightColors.heatmapBorder);
+    expect(series[0].emphasis.itemStyle.shadowColor).toBe(lightColors.heatmapEmphasisShadow);
+  });
+
+  it('adapts world_map, bar, pie, and treemap options for light and dark themes', () => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Japan', series_val: 'A7R V', metric_val: 120, row_count: 120 },
+      { x_val: 'Italy', series_val: 'Z8', metric_val: 80, row_count: 80 },
+    ];
+
+    const light = getThemeColors('light');
+    const dark = getThemeColors('dark');
+
+    const mapOpt = buildSeriesOption({ chartType: 'world_map', metric: 'count' }, rows, 'light') as {
+      visualMap: { inRange: { color: string[] }; outOfRange: { color: string[] } };
+      series: Array<{
+        itemStyle: { areaColor: string; borderColor: string };
+        emphasis: { label: { color: string }; itemStyle: { areaColor: string } };
+      }>;
+    };
+    expect(mapOpt.visualMap.inRange.color).toEqual(light.mapVisualRange);
+    expect(mapOpt.visualMap.inRange.color).not.toContain('#1e293b');
+    expect(mapOpt.visualMap.outOfRange.color).toEqual([light.mapArea]);
+    expect(mapOpt.series[0].itemStyle.areaColor).toBe(light.mapArea);
+    expect(mapOpt.series[0].emphasis.itemStyle.areaColor).toBe(light.mapEmphasisArea);
+    expect(mapOpt.series[0].emphasis.label.color).toBe(light.mapEmphasisLabel);
+
+    const barLight = buildSeriesOption({ chartType: 'bar', metric: 'count' }, rows, 'light') as {
+      color: string[];
+      legend: { pageIconColor: string; pageIconInactiveColor: string; pageTextStyle: { color: string } };
+    };
+    const barDark = buildSeriesOption({ chartType: 'bar', metric: 'count' }, rows, 'dark') as {
+      color: string[];
+    };
+    expect(barLight.color).toEqual(light.palette);
+    expect(barDark.color).toEqual(dark.palette);
+    expect(barLight.legend.pageIconColor).toBe(light.text);
+    expect(barLight.legend.pageIconInactiveColor).toBe(light.muted);
+    expect(barLight.legend.pageTextStyle.color).toBe(light.text);
+
+    const pieLight = buildSeriesOption({ chartType: 'pie', metric: 'count' }, rows, 'light') as {
+      color: string[];
+      series: Array<{ itemStyle: { borderColor: string } }>;
+    };
+    expect(pieLight.color).toEqual(CHART_PALETTE_LIGHT);
+    expect(pieLight.series[0].itemStyle.borderColor).toBe(light.surface);
+
+    const treeLight = buildSeriesOption({ chartType: 'treemap', metric: 'count' }, rows, 'light') as {
+      color: string[];
+      series: Array<{ itemStyle: { borderColor: string } }>;
+    };
+    expect(treeLight.color).toEqual(CHART_PALETTE_LIGHT);
+    expect(treeLight.series[0].itemStyle.borderColor).toBe(light.surface);
+  });
+});
