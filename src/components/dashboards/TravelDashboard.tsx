@@ -83,6 +83,37 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+interface CachedGpsQuery {
+  gridStepDeg: number;
+  paddedBounds?: GpsViewportBounds;
+  truncated: boolean;
+}
+
+function padBounds(bounds: GpsViewportBounds, marginFactor = 0.5): GpsViewportBounds {
+  const latSpan = Math.max(0.5, bounds.maxLat - bounds.minLat);
+  const lonSpan = Math.max(0.5, bounds.maxLon - bounds.minLon);
+  return {
+    minLat: Math.max(-90, bounds.minLat - latSpan * marginFactor),
+    maxLat: Math.min(90, bounds.maxLat + latSpan * marginFactor),
+    minLon: Math.max(-180, bounds.minLon - lonSpan * marginFactor),
+    maxLon: Math.min(180, bounds.maxLon + lonSpan * marginFactor),
+  };
+}
+
+function boundsContained(
+  inner: GpsViewportBounds | undefined,
+  outer: GpsViewportBounds | undefined
+): boolean {
+  if (!outer) return true;
+  if (!inner) return false;
+  return (
+    inner.minLat >= outer.minLat &&
+    inner.maxLat <= outer.maxLat &&
+    inner.minLon >= outer.minLon &&
+    inner.maxLon <= outer.maxLon
+  );
+}
+
 export function TravelDashboard({
   filters,
   theme,
@@ -92,10 +123,13 @@ export function TravelDashboard({
   const [mapMode, setMapMode] = useState<WorldMapMode>('choropleth');
   const [worldRows, setWorldRows] = useState<ExplorerRow[]>([]);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
-  const [gpsTotalInView, setGpsTotalInView] = useState(0);
+  const [gpsTotalPadded, setGpsTotalPadded] = useState(0);
+  const [loadedTruncated, setLoadedTruncated] = useState(false);
   const [gpsZoom, setGpsZoom] = useState(1);
   const [gpsStepDeg, setGpsStepDeg] = useState(1.5);
-  const [gpsBounds, setGpsBounds] = useState<GpsViewportBounds | undefined>(undefined);
+  const [gpsVisibleBounds, setGpsVisibleBounds] = useState<GpsViewportBounds | undefined>(
+    undefined
+  );
   const [shouldResetMerge, setShouldResetMerge] = useState(true);
 
   const [countryRows, setCountryRows] = useState<ExplorerRow[]>([]);
@@ -107,19 +141,46 @@ export function TravelDashboard({
 
   const chartInstanceRef = useRef<echarts.ECharts | null>(null);
   const roamTimerRef = useRef<number | null>(null);
+  const latestGeoViewRef = useRef<{ zoom: number; bounds?: GpsViewportBounds }>({
+    zoom: 1,
+    bounds: undefined,
+  });
+  const loadedQueryRef = useRef<CachedGpsQuery | null>(null);
+  const gpsRequestIdRef = useRef(0);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
 
   const fetchGps = useCallback(
-    async (zoom: number, bounds?: GpsViewportBounds) => {
+    async (zoom: number, bounds?: GpsViewportBounds, force = false) => {
       const step = gridStepForZoom(zoom);
+      const cached = loadedQueryRef.current;
+      if (
+        !force &&
+        cached &&
+        !cached.truncated &&
+        cached.gridStepDeg === step &&
+        boundsContained(bounds, cached.paddedBounds)
+      ) {
+        return;
+      }
+
+      const paddedBounds = bounds ? padBounds(bounds, 0.5) : undefined;
+      const reqId = ++gpsRequestIdRef.current;
       const res = await duckdbEngine.queryGpsPoints(filtersRef.current, {
-        bounds,
+        bounds: paddedBounds,
         gridStepDeg: step,
         limit: 3500,
       });
+      if (reqId !== gpsRequestIdRef.current) return;
+
+      loadedQueryRef.current = {
+        gridStepDeg: res.gridStepDeg,
+        paddedBounds,
+        truncated: res.truncated,
+      };
       setGpsPoints(res.points);
-      setGpsTotalInView(res.totalPhotosInView);
+      setGpsTotalPadded(res.totalPhotosInView);
+      setLoadedTruncated(res.truncated);
       setGpsStepDeg(res.gridStepDeg);
     },
     []
@@ -132,10 +193,12 @@ export function TravelDashboard({
       window.clearTimeout(roamTimerRef.current);
       roamTimerRef.current = null;
     }
+    loadedQueryRef.current = null;
+    latestGeoViewRef.current = { zoom: 1, bounds: undefined };
     setShouldResetMerge(true);
     setGpsZoom(1);
     setGpsStepDeg(1.5);
-    setGpsBounds(undefined);
+    setGpsVisibleBounds(undefined);
     setMapMode(next);
   };
 
@@ -152,15 +215,25 @@ export function TravelDashboard({
           );
           if (!cancelled) setWorldRows(rows);
         } else {
-          const step = gridStepForZoom(gpsZoom);
+          loadedQueryRef.current = null;
+          const view = latestGeoViewRef.current;
+          const step = gridStepForZoom(view.zoom);
+          const paddedBounds = view.bounds ? padBounds(view.bounds, 0.5) : undefined;
+          const reqId = ++gpsRequestIdRef.current;
           const res = await duckdbEngine.queryGpsPoints(filters, {
-            bounds: gpsBounds,
+            bounds: paddedBounds,
             gridStepDeg: step,
             limit: 3500,
           });
-          if (!cancelled) {
+          if (!cancelled && reqId === gpsRequestIdRef.current) {
+            loadedQueryRef.current = {
+              gridStepDeg: res.gridStepDeg,
+              paddedBounds,
+              truncated: res.truncated,
+            };
             setGpsPoints(res.points);
-            setGpsTotalInView(res.totalPhotosInView);
+            setGpsTotalPadded(res.totalPhotosInView);
+            setLoadedTruncated(res.truncated);
             setGpsStepDeg(res.gridStepDeg);
             setShouldResetMerge(false);
           }
@@ -174,7 +247,6 @@ export function TravelDashboard({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, mapMode]);
 
   useEffect(() => {
@@ -216,14 +288,17 @@ export function TravelDashboard({
   const handleGeoRoam = useCallback(
     (info: GeoRoamInfo) => {
       if (mapMode !== 'gps') return;
-      setGpsZoom(info.zoom);
-      setGpsBounds(info.bounds);
+      latestGeoViewRef.current = { zoom: info.zoom, bounds: info.bounds };
       if (roamTimerRef.current !== null) {
         window.clearTimeout(roamTimerRef.current);
       }
       roamTimerRef.current = window.setTimeout(() => {
-        void fetchGps(info.zoom, info.bounds);
-      }, 150);
+        roamTimerRef.current = null;
+        const view = latestGeoViewRef.current;
+        setGpsZoom(view.zoom);
+        setGpsVisibleBounds(view.bounds);
+        void fetchGps(view.zoom, view.bounds);
+      }, 260);
     },
     [fetchGps, mapMode]
   );
@@ -232,16 +307,19 @@ export function TravelDashboard({
     const chart = chartInstanceRef.current;
     if (!chart) return;
 
+    if (roamTimerRef.current !== null) {
+      window.clearTimeout(roamTimerRef.current);
+      roamTimerRef.current = null;
+    }
+
     if (factor === 'reset') {
-      setShouldResetMerge(true);
+      loadedQueryRef.current = null;
+      latestGeoViewRef.current = { zoom: 1, bounds: undefined };
       setGpsZoom(1);
-      setGpsBounds(undefined);
+      setGpsVisibleBounds(undefined);
       if (mapMode === 'gps') {
-        chart.setOption(
-          { geo: { zoom: 1, center: undefined } },
-          { notMerge: false }
-        );
-        void fetchGps(1, undefined);
+        chart.setOption(worldOption, { notMerge: true });
+        void fetchGps(1, undefined, true);
       } else {
         chart.setOption(
           { series: [{ zoom: 1, center: undefined }] },
@@ -281,18 +359,34 @@ export function TravelDashboard({
               maxLon: Math.min(180, Math.max(tl[0], br[0])),
             }
           : undefined;
+      latestGeoViewRef.current = { zoom: nextZoom, bounds };
       setGpsZoom(nextZoom);
-      setGpsBounds(bounds);
+      setGpsVisibleBounds(bounds);
       void fetchGps(nextZoom, bounds);
     } else {
       chart.setOption({ series: [{ zoom: nextZoom }] }, { notMerge: false });
     }
   };
 
-  const maxClusterCnt = useMemo(
-    () => Math.max(1, ...gpsPoints.map((p) => p.cnt)),
-    [gpsPoints]
-  );
+  const visibleGpsStats = useMemo(() => {
+    const b = gpsVisibleBounds;
+    if (!b) {
+      const sum = gpsPoints.reduce((acc, p) => acc + p.cnt, 0);
+      return {
+        clusters: gpsPoints.length,
+        photos: loadedTruncated ? Math.max(gpsTotalPadded, sum) : sum,
+      };
+    }
+    let clusters = 0;
+    let photos = 0;
+    for (const p of gpsPoints) {
+      if (p.lat >= b.minLat && p.lat <= b.maxLat && p.lon >= b.minLon && p.lon <= b.maxLon) {
+        clusters += 1;
+        photos += p.cnt;
+      }
+    }
+    return { clusters, photos };
+  }, [gpsPoints, gpsVisibleBounds, gpsTotalPadded, loadedTruncated]);
 
   const worldOption = useMemo<EChartsOption>(() => {
     if (mapMode === 'choropleth') {
@@ -303,6 +397,7 @@ export function TravelDashboard({
     const tc = getThemeColors(theme);
 
     return {
+      animation: false,
       tooltip: {
         trigger: 'item',
         backgroundColor: tc.tooltipBg,
@@ -341,6 +436,8 @@ export function TravelDashboard({
         {
           type: 'scatter',
           coordinateSystem: 'geo',
+          animation: false,
+          progressive: 0,
           data: gpsPoints.map((pt) => ({
             name: pt.country,
             city: pt.city,
@@ -348,9 +445,8 @@ export function TravelDashboard({
           })),
           symbolSize: (val: unknown) => {
             const coords = Array.isArray(val) ? val : [];
-            const cnt = Number(coords[2] ?? 0);
-            const norm = Math.sqrt(cnt) / Math.sqrt(maxClusterCnt);
-            return Math.round(5 + norm * 16);
+            const cnt = Math.max(0, Number(coords[2] ?? 0));
+            return Math.max(4, Math.min(20, Math.round(4 + Math.log10(cnt + 1) * 5.2)));
           },
           itemStyle: {
             color: '#f59e0b',
@@ -366,7 +462,7 @@ export function TravelDashboard({
         },
       ],
     };
-  }, [mapMode, worldRows, gpsPoints, maxClusterCnt, theme]);
+  }, [mapMode, worldRows, gpsPoints, theme]);
 
   const countriesOption = useMemo(
     () => buildSeriesOption(TOP_COUNTRIES_CONFIG, countryRows, theme),
@@ -391,7 +487,7 @@ export function TravelDashboard({
   const worldSubtitle =
     mapMode === 'choropleth'
       ? `${worldRows.length.toLocaleString()} countries · click a country to filter`
-      : `${gpsPoints.length.toLocaleString()} clusters · ${gpsTotalInView.toLocaleString()} photos in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid)`;
+      : `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid)`;
 
   return (
     <div className="dashboard-grid">

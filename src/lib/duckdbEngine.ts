@@ -137,6 +137,7 @@ export interface GpsQueryResult {
   points: GpsPointRow[];
   totalPhotosInView: number;
   gridStepDeg: number;
+  truncated: boolean;
 }
 
 export function gridStepForZoom(zoom: number): number {
@@ -462,7 +463,7 @@ class DuckDbEngine {
   ): Promise<GpsQueryResult> {
     const gridStepDeg = Math.max(0.0002, options?.gridStepDeg ?? 1.5);
     if (!this.hasData) {
-      return { points: [], totalPhotosInView: 0, gridStepDeg };
+      return { points: [], totalPhotosInView: 0, gridStepDeg, truncated: false };
     }
     const whereSql = buildWhereClause(filters);
     const clauses: string[] = [];
@@ -512,6 +513,7 @@ class DuckDbEngine {
       })),
       totalPhotosInView: Number(totalRows[0]?.total ?? 0),
       gridStepDeg,
+      truncated: rows.length >= limit,
     };
   }
 
