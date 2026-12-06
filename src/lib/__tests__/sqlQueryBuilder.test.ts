@@ -198,4 +198,59 @@ describe('sqlQueryBuilder', () => {
     );
     expect(pvQuery).toContain('process_version');
   });
+
+  it('supports up to 50 topN series and percentile-based top series selection', () => {
+    const filters = createDefaultFilters();
+    const top50 = buildExplorerQuery(
+      {
+        chartType: 'stacked_hbar',
+        xDim: 'camera',
+        yDim: 'month',
+        breakdownDim: 'lens',
+        metric: 'count',
+        topN: 50,
+        topMode: 'count',
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(top50).toContain('LIMIT 50');
+
+    const pctBreakdown = buildExplorerQuery(
+      {
+        chartType: 'stacked_hbar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'lens',
+        metric: 'count',
+        topN: 10,
+        topMode: 'percentile',
+        topPercentile: 90,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(pctBreakdown).toContain('prev_cum < total_cnt * 0.9000');
+    expect(pctBreakdown).toContain('LIMIT 50');
+
+    const pctSingle = buildExplorerQuery(
+      {
+        chartType: 'hbar',
+        xDim: 'lens',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 10,
+        topMode: 'percentile',
+        topPercentile: 85,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(pctSingle).toContain('prev_cum < total_cnt * 0.8500');
+    expect(pctSingle).toContain('LIMIT 50');
+  });
 });

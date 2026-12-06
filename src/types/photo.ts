@@ -208,6 +208,8 @@ export type MetricKey =
 
 export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc';
 
+export type TopSeriesMode = 'count' | 'percentile';
+
 export interface ExplorerChartConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
@@ -215,6 +217,8 @@ export interface ExplorerChartConfig {
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
   topN: number;
+  topMode?: TopSeriesMode;
+  topPercentile?: number;
   sortOrder: SortOrder;
   hideUnknown: boolean;
 }

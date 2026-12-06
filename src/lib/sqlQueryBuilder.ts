@@ -483,6 +483,9 @@ export function buildExplorerQuery(
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
   const metricExpr = getMetricSql(config.metric);
+  const topMode = config.topMode === 'percentile' ? 'percentile' : 'count';
+  const topPct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
+  const topFraction = (topPct / 100).toFixed(4);
 
   const extraConds: string[] = [];
   if (config.hideUnknown && xSpec.unknownFilterExpr) {
@@ -491,14 +494,18 @@ export function buildExplorerQuery(
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], extraConds);
+    const isFixedAxis =
+      config.chartType === 'world_map' ||
+      config.chartType === 'table' ||
+      config.xDim === 'year' ||
+      config.xDim === 'month' ||
+      config.xDim === 'day_of_week' ||
+      config.xDim === 'hour' ||
+      config.xDim.endsWith('_bucket');
     const limitSql =
       config.chartType === 'world_map' || config.chartType === 'table'
         ? 'LIMIT 200'
-        : config.xDim === 'year' ||
-            config.xDim === 'month' ||
-            config.xDim === 'day_of_week' ||
-            config.xDim === 'hour' ||
-            config.xDim.endsWith('_bucket')
+        : isFixedAxis
           ? 'LIMIT 100'
           : `LIMIT ${Math.max(5, Math.min(50, config.topN * 2))}`;
 
@@ -510,6 +517,53 @@ export function buildExplorerQuery(
           : config.sortOrder === 'dim_desc'
             ? `${xSpec.orderExpr} DESC NULLS LAST`
             : 'metric_val DESC NULLS LAST';
+
+    const metricSelectExpr =
+      config.metric === 'pct'
+        ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
+        : config.metric === 'cumulative'
+          ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ASC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
+          : 'metric_val';
+
+    if (topMode === 'percentile' && !isFixedAxis) {
+      return `
+WITH agg AS (
+  SELECT
+    ${xSpec.selectExpr} AS x_val,
+    ${metricExpr} AS metric_val,
+    CAST(COUNT(*) AS DOUBLE) AS row_count
+  ${fromSql}
+  GROUP BY 1
+),
+ranked AS (
+  SELECT
+    *,
+    SUM(row_count) OVER () AS total_cnt,
+    COALESCE(
+      SUM(row_count) OVER (
+        ORDER BY row_count DESC, x_val ASC
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ),
+      0
+    ) AS prev_cum
+  FROM agg
+),
+filtered AS (
+  SELECT x_val, metric_val, row_count
+  FROM ranked
+  WHERE prev_cum < total_cnt * ${topFraction}
+  ORDER BY row_count DESC, x_val ASC
+  LIMIT 50
+)
+SELECT
+  x_val,
+  'Total' AS series_val,
+  ${metricSelectExpr} AS metric_val,
+  row_count
+FROM filtered
+ORDER BY ${orderBy}
+`.trim();
+    }
 
     return `
 WITH agg AS (
@@ -523,13 +577,7 @@ WITH agg AS (
 SELECT
   x_val,
   'Total' AS series_val,
-  ${
-    config.metric === 'pct'
-      ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
-      : config.metric === 'cumulative'
-        ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ASC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
-        : 'metric_val'
-  } AS metric_val,
+  ${metricSelectExpr} AS metric_val,
   row_count
 FROM agg
 ORDER BY ${orderBy}
@@ -537,13 +585,13 @@ ${limitSql}
 `.trim();
   }
 
-  // Breakdown query: keep Top N breakdown series globally and collapse rest into 'Other'
+  // Breakdown query: keep Top N (or percentile) series globally and collapse rest into 'Other'
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
   if (config.hideUnknown && bSpec.unknownFilterExpr) {
     extraConds.push(bSpec.unknownFilterExpr);
   }
   const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], extraConds);
-  const topN = Math.max(2, Math.min(25, config.topN));
+  const topN = Math.max(2, Math.min(50, config.topN));
 
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   const xOrderExpr =
@@ -554,6 +602,42 @@ ${limitSql}
         : config.sortOrder === 'metric_asc'
           ? 'x_total ASC'
           : 'x_total DESC';
+
+  const topSeriesCtes =
+    topMode === 'percentile'
+      ? `series_counts AS (
+  SELECT b_raw, COUNT(*) AS cnt
+  FROM base
+  GROUP BY b_raw
+),
+series_ranked AS (
+  SELECT
+    b_raw,
+    cnt,
+    SUM(cnt) OVER () AS total_cnt,
+    COALESCE(
+      SUM(cnt) OVER (
+        ORDER BY cnt DESC, b_raw ASC
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ),
+      0
+    ) AS prev_cum
+  FROM series_counts
+),
+top_series AS (
+  SELECT b_raw
+  FROM series_ranked
+  WHERE prev_cum < total_cnt * ${topFraction}
+  ORDER BY cnt DESC, b_raw ASC
+  LIMIT 50
+)`
+      : `top_series AS (
+  SELECT b_raw
+  FROM base
+  GROUP BY b_raw
+  ORDER BY COUNT(*) DESC, b_raw ASC
+  LIMIT ${topN}
+)`;
 
   return `
 WITH base AS (
@@ -572,13 +656,7 @@ WITH base AS (
     day
   ${fromSql}
 ),
-top_series AS (
-  SELECT b_raw
-  FROM base
-  GROUP BY b_raw
-  ORDER BY COUNT(*) DESC
-  LIMIT ${topN}
-),
+${topSeriesCtes},
 bucketed AS (
   SELECT
     x_val,
@@ -600,7 +678,7 @@ x_totals AS (
   FROM bucketed
   GROUP BY x_val
   ORDER BY x_total DESC
-  LIMIT 40
+  LIMIT 50
 )
 SELECT
   b.x_val,
