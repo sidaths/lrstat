@@ -221,6 +221,7 @@ export interface SavedChart {
   id: string;
   title: string;
   width: 'half' | 'full';
+  height?: 'half' | 'full';
   config: ExplorerChartConfig;
   createdAt: string;
 }

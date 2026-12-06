@@ -8,6 +8,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
       id: 'preset-cam-year',
       title: 'Shots per Year by Camera',
       width: 'full',
+      height: 'half',
       createdAt: new Date().toISOString(),
       config: {
         chartType: 'stacked_bar',
@@ -24,6 +25,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
       id: 'preset-focal-buckets',
       title: 'Focal Length Distribution',
       width: 'half',
+      height: 'half',
       createdAt: new Date().toISOString(),
       config: {
         chartType: 'bar',
@@ -58,7 +60,10 @@ export function loadWorkspace(): WorkspaceConfig {
       theme: parseThemePreference(parsed.theme, 'system'),
       cleanupRules: parsed.cleanupRules ?? createDefaultCleanupRules(),
       savedCharts: Array.isArray(parsed.savedCharts)
-        ? parsed.savedCharts
+        ? parsed.savedCharts.map((c) => ({
+            ...c,
+            height: c.height === 'full' ? 'full' : 'half',
+          }))
         : createDefaultSavedCharts(),
     };
   } catch {

@@ -206,6 +206,7 @@ export function ExplorerView({
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<'half' | 'full'>('half');
+  const [saveHeight, setSaveHeight] = useState<'half' | 'full'>('half');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -296,6 +297,7 @@ export function ExplorerView({
       id: `chart-${Date.now()}`,
       title,
       width: saveWidth,
+      height: saveHeight,
       config: { ...config },
       createdAt: new Date().toISOString(),
     });
@@ -453,17 +455,31 @@ export function ExplorerView({
             value={saveTitle}
             onChange={(e) => setSaveTitle(e.target.value)}
           />
-          <div style={{ display: 'flex', gap: 6, marginBlockStart: 4 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlockStart: 4 }}>
             <select
               aria-label="Saved card width"
               value={saveWidth}
               onChange={(e) => setSaveWidth(e.target.value as 'half' | 'full')}
-              style={{ flex: 1 }}
+              style={{ flex: '1 1 110px' }}
             >
               <option value="half">Half Width</option>
               <option value="full">Full Width</option>
             </select>
-            <button type="button" className="btn btn-primary" onClick={handleSave}>
+            <select
+              aria-label="Saved card height"
+              value={saveHeight}
+              onChange={(e) => setSaveHeight(e.target.value as 'half' | 'full')}
+              style={{ flex: '1 1 110px' }}
+            >
+              <option value="half">Half Height</option>
+              <option value="full">Full Height</option>
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleSave}
+              style={{ flex: '1 0 100%' }}
+            >
               <BookmarkPlus size={14} aria-hidden="true" />
               <span>Save</span>
             </button>
@@ -480,7 +496,7 @@ export function ExplorerView({
             title={autoTitle}
             subtitle={`${rows.length.toLocaleString()} plotted rows`}
             option={chartOption}
-            height={480}
+            height={saveHeight === 'full' ? 680 : 440}
             className="col-12"
             loading={loading}
             emptyMessage={rows.length === 0 && !loading ? 'No matching data' : undefined}

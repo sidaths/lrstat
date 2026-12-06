@@ -316,6 +316,7 @@ export function buildSeriesOption(
     data: orderedCategories,
     axisLabel: {
       color: tc.text,
+      fontSize: isHorizontal && orderedCategories.length > 20 ? 11 : 12,
       rotate: !isHorizontal && orderedCategories.length > 12 ? 32 : 0,
       width: 130,
       overflow: 'truncate',

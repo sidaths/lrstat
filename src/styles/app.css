@@ -523,6 +523,14 @@
   gap: 16px;
 }
 
+.dashboard-grid-dense {
+  grid-auto-flow: dense;
+}
+
+.row-2 {
+  grid-row: span 2;
+}
+
 .col-12 {
   grid-column: span 12;
 }
@@ -544,6 +552,10 @@
   .col-6,
   .col-4 {
     grid-column: span 12;
+  }
+
+  .row-2 {
+    grid-row: auto;
   }
 }
 
@@ -610,6 +622,11 @@
 .chart-host {
   inline-size: 100%;
   min-block-size: 300px;
+}
+
+.card.row-2:not(.is-fullscreen) .chart-host,
+.card.row-2:not(.is-fullscreen) .table-wrap {
+  flex: 1 0 auto;
 }
 
 .card.is-fullscreen {
