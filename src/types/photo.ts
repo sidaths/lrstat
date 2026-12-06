@@ -53,10 +53,29 @@ export interface PhotoRecord {
   crop_ratio: number | null;
 
   is_edited: boolean;
+  edit_state: 'Adjusted' | 'Reset' | 'Untouched';
+  is_cropped: boolean;
   is_bw: boolean;
   is_hdr: boolean;
   has_masks: boolean;
   has_ai_masks: boolean;
+  has_point_color: boolean;
+  has_lens_blur: boolean;
+  has_profile_corrections: boolean;
+  has_ca_removal: boolean;
+  process_version: string;
+  white_balance: string;
+  has_retouch: boolean;
+  has_heal: boolean;
+  has_clone: boolean;
+  has_content_aware_remove: boolean;
+  has_generative_remove: boolean;
+  is_hdr_merge: boolean;
+  is_pano: boolean;
+  is_ai_denoise: boolean;
+  is_super_res: boolean;
+  is_raw_details: boolean;
+  is_external_edit: boolean;
   face_count: number;
 
   root_folder: string;
@@ -158,6 +177,13 @@ export type DimensionKey =
   | 'color_label'
   | 'orientation'
   | 'edit_status'
+  | 'edit_state'
+  | 'merge_type'
+  | 'retouch_type'
+  | 'enhance_type'
+  | 'white_balance'
+  | 'process_version'
+  | 'crop_status'
   | 'keyword'
   | 'collection';
 
@@ -202,6 +228,7 @@ export interface WorkspaceConfig {
 }
 
 export interface SnapshotMetadata {
+  schemaVersion?: number;
   sourceFileName: string;
   ingestedAt: string;
   totalRows: number;

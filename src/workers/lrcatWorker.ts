@@ -84,29 +84,53 @@ async function getDevelopColumns(
   db: number
 ): Promise<DevelopColumnAvailability> {
   const hasTable = await tableExists(sqlite3, db, 'Adobe_imageDevelopSettings');
-  if (!hasTable) {
-    return {
-      hasTable: false,
-      hasDevelopAdjustmentsEx: false,
-      hasGrayscale: false,
-      hasIsHdrEditMode: false,
-      hasMasks: false,
-      hasAIMasks: false,
-      hasCroppedWidth: false,
-      hasCroppedHeight: false,
-    };
+  const hasDngMetadataTable = await tableExists(sqlite3, db, 'AgHarvestedDNGMetadata');
+  const hasDevelopAdditionalTable = await tableExists(
+    sqlite3,
+    db,
+    'AgDevelopAdditionalMetadata'
+  );
+
+  const devNames = new Set<string>();
+  if (hasTable) {
+    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(Adobe_imageDevelopSettings)');
+    for (const r of cols) devNames.add(String(r[1]));
   }
-  const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(Adobe_imageDevelopSettings)');
-  const names = new Set(cols.map((r) => String(r[1])));
+
+  const dngNames = new Set<string>();
+  if (hasDngMetadataTable) {
+    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgHarvestedDNGMetadata)');
+    for (const r of cols) dngNames.add(String(r[1]));
+  }
+
+  const damNames = new Set<string>();
+  if (hasDevelopAdditionalTable) {
+    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgDevelopAdditionalMetadata)');
+    for (const r of cols) damNames.add(String(r[1]));
+  }
+
   return {
-    hasTable: true,
-    hasDevelopAdjustmentsEx: names.has('hasDevelopAdjustmentsEx'),
-    hasGrayscale: names.has('grayscale'),
-    hasIsHdrEditMode: names.has('isHdrEditMode'),
-    hasMasks: names.has('hasMasks'),
-    hasAIMasks: names.has('hasAIMasks'),
-    hasCroppedWidth: names.has('croppedWidth'),
-    hasCroppedHeight: names.has('croppedHeight'),
+    hasTable,
+    hasDevelopAdjustmentsEx: devNames.has('hasDevelopAdjustmentsEx'),
+    hasGrayscale: devNames.has('grayscale'),
+    hasIsHdrEditMode: devNames.has('isHdrEditMode'),
+    hasMasks: devNames.has('hasMasks'),
+    hasAIMasks: devNames.has('hasAIMasks'),
+    hasLensBlur: devNames.has('hasLensBlur'),
+    hasPointColor: devNames.has('hasPointColor'),
+    hasRetouch: devNames.has('hasRetouch'),
+    hasProfileCorrections: devNames.has('profileCorrections'),
+    hasRemoveChromaticAberration: devNames.has('removeChromaticAberration'),
+    hasProcessVersion: devNames.has('processVersion'),
+    hasWhiteBalance: devNames.has('whiteBalance'),
+    hasAiEditStatus: devNames.has('aiEditStatus'),
+    hasCroppedWidth: devNames.has('croppedWidth'),
+    hasCroppedHeight: devNames.has('croppedHeight'),
+    hasDngMetadataTable,
+    hasDngIsHdr: dngNames.has('isHDR'),
+    hasDngIsPano: dngNames.has('isPano'),
+    hasDevelopAdditionalTable,
+    hasEnhanceCol: damNames.has('hasEnhance'),
   };
 }
 
@@ -273,10 +297,29 @@ function buildArrowIpc(rows: NormalizedPhotoRow[]): Uint8Array {
   const bOrientation = utf8Nullable();
   const bCropRatio = floatNullable();
   const bIsEdited = boolBuilder();
+  const bEditState = utf8Nullable();
+  const bIsCropped = boolBuilder();
   const bIsBw = boolBuilder();
   const bIsHdr = boolBuilder();
   const bHasMasks = boolBuilder();
   const bHasAiMasks = boolBuilder();
+  const bHasPointColor = boolBuilder();
+  const bHasLensBlur = boolBuilder();
+  const bHasProfileCorrections = boolBuilder();
+  const bHasCaRemoval = boolBuilder();
+  const bProcessVersion = utf8Nullable();
+  const bWhiteBalance = utf8Nullable();
+  const bHasRetouch = boolBuilder();
+  const bHasHeal = boolBuilder();
+  const bHasClone = boolBuilder();
+  const bHasContentAwareRemove = boolBuilder();
+  const bHasGenerativeRemove = boolBuilder();
+  const bIsHdrMerge = boolBuilder();
+  const bIsPano = boolBuilder();
+  const bIsAiDenoise = boolBuilder();
+  const bIsSuperRes = boolBuilder();
+  const bIsRawDetails = boolBuilder();
+  const bIsExternalEdit = boolBuilder();
   const bFaceCount = intNullable();
   const bRootFolder = utf8Nullable();
   const bFolderPath = utf8Nullable();
@@ -330,10 +373,29 @@ function buildArrowIpc(rows: NormalizedPhotoRow[]): Uint8Array {
     bOrientation.append(r.orientation);
     bCropRatio.append(r.crop_ratio);
     bIsEdited.append(r.is_edited);
+    bEditState.append(r.edit_state);
+    bIsCropped.append(r.is_cropped);
     bIsBw.append(r.is_bw);
     bIsHdr.append(r.is_hdr);
     bHasMasks.append(r.has_masks);
     bHasAiMasks.append(r.has_ai_masks);
+    bHasPointColor.append(r.has_point_color);
+    bHasLensBlur.append(r.has_lens_blur);
+    bHasProfileCorrections.append(r.has_profile_corrections);
+    bHasCaRemoval.append(r.has_ca_removal);
+    bProcessVersion.append(r.process_version);
+    bWhiteBalance.append(r.white_balance);
+    bHasRetouch.append(r.has_retouch);
+    bHasHeal.append(r.has_heal);
+    bHasClone.append(r.has_clone);
+    bHasContentAwareRemove.append(r.has_content_aware_remove);
+    bHasGenerativeRemove.append(r.has_generative_remove);
+    bIsHdrMerge.append(r.is_hdr_merge);
+    bIsPano.append(r.is_pano);
+    bIsAiDenoise.append(r.is_ai_denoise);
+    bIsSuperRes.append(r.is_super_res);
+    bIsRawDetails.append(r.is_raw_details);
+    bIsExternalEdit.append(r.is_external_edit);
     bFaceCount.append(r.face_count);
     bRootFolder.append(r.root_folder);
     bFolderPath.append(r.folder_path);
@@ -387,10 +449,29 @@ function buildArrowIpc(rows: NormalizedPhotoRow[]): Uint8Array {
     orientation: bOrientation.finish().toVector(),
     crop_ratio: bCropRatio.finish().toVector(),
     is_edited: bIsEdited.finish().toVector(),
+    edit_state: bEditState.finish().toVector(),
+    is_cropped: bIsCropped.finish().toVector(),
     is_bw: bIsBw.finish().toVector(),
     is_hdr: bIsHdr.finish().toVector(),
     has_masks: bHasMasks.finish().toVector(),
     has_ai_masks: bHasAiMasks.finish().toVector(),
+    has_point_color: bHasPointColor.finish().toVector(),
+    has_lens_blur: bHasLensBlur.finish().toVector(),
+    has_profile_corrections: bHasProfileCorrections.finish().toVector(),
+    has_ca_removal: bHasCaRemoval.finish().toVector(),
+    process_version: bProcessVersion.finish().toVector(),
+    white_balance: bWhiteBalance.finish().toVector(),
+    has_retouch: bHasRetouch.finish().toVector(),
+    has_heal: bHasHeal.finish().toVector(),
+    has_clone: bHasClone.finish().toVector(),
+    has_content_aware_remove: bHasContentAwareRemove.finish().toVector(),
+    has_generative_remove: bHasGenerativeRemove.finish().toVector(),
+    is_hdr_merge: bIsHdrMerge.finish().toVector(),
+    is_pano: bIsPano.finish().toVector(),
+    is_ai_denoise: bIsAiDenoise.finish().toVector(),
+    is_super_res: bIsSuperRes.finish().toVector(),
+    is_raw_details: bIsRawDetails.finish().toVector(),
+    is_external_edit: bIsExternalEdit.finish().toVector(),
     face_count: bFaceCount.finish().toVector(),
     root_folder: bRootFolder.finish().toVector(),
     folder_path: bFolderPath.finish().toVector(),

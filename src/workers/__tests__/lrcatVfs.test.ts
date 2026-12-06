@@ -67,7 +67,7 @@ describe('FileSliceVfs', () => {
 });
 
 describe('lrcatSql normalization', () => {
-  it('builds resilient main query and normalizes a catalog row with offline GPS fallback', () => {
+  it('builds resilient main query and normalizes a catalog row with offline GPS, merge, AI, and retouch flags', () => {
     const sql = buildMainPhotoQuery({
       hasTable: true,
       hasDevelopAdjustmentsEx: true,
@@ -75,10 +75,25 @@ describe('lrcatSql normalization', () => {
       hasIsHdrEditMode: false,
       hasMasks: true,
       hasAIMasks: false,
+      hasLensBlur: true,
+      hasPointColor: true,
+      hasRetouch: true,
+      hasProfileCorrections: true,
+      hasRemoveChromaticAberration: true,
+      hasProcessVersion: true,
+      hasWhiteBalance: true,
+      hasAiEditStatus: true,
       hasCroppedWidth: true,
       hasCroppedHeight: true,
+      hasDngMetadataTable: true,
+      hasDngIsHdr: true,
+      hasDngIsPano: true,
+      hasDevelopAdditionalTable: true,
+      hasEnhanceCol: true,
     });
-    expect(sql).toContain('d.digest = i.developSettingsIDCache');
+    expect(sql).toContain('d.id_local = i.developSettingsIDCache');
+    expect(sql).toContain('AgHarvestedDNGMetadata');
+    expect(sql).toContain('AgDevelopAdditionalMetadata');
     expect(sql).toContain('NULL AS isHdrEditMode');
     expect(sql).not.toContain('d.text');
 
@@ -104,6 +119,8 @@ describe('lrcatSql normalization', () => {
       10, 1, 1, 2, 35, 2.970854, 7.965784, 100, 0, 1, 6.8404, 80.5168,
       null, null, null, null, null,
       1, 0, 0, 1, 0, 8000, 5333,
+      0, 1, '10101', 1, 1, '15.4', 'Custom', '001000000000010',
+      1, 1, '101', '20260123-171500_SS-HDR-Pano-Enhanced-NR-Edit',
     ];
 
     const norm = normalizeCatalogRow(row, lookups, true);
@@ -118,6 +135,19 @@ describe('lrcatSql normalization', () => {
     expect(norm.collections).toEqual(['Portfolio']);
     expect(norm.face_count).toBe(2);
     expect(norm.is_edited).toBe(true);
+    expect(norm.edit_state).toBe('Adjusted');
+    expect(norm.is_cropped).toBe(true);
     expect(norm.has_masks).toBe(true);
+    expect(norm.has_point_color).toBe(true);
+    expect(norm.has_retouch).toBe(true);
+    expect(norm.has_heal).toBe(true);
+    expect(norm.has_generative_remove).toBe(true);
+    expect(norm.has_content_aware_remove).toBe(false);
+    expect(norm.process_version).toBe('15.4');
+    expect(norm.white_balance).toBe('Custom');
+    expect(norm.is_hdr_merge).toBe(true);
+    expect(norm.is_pano).toBe(true);
+    expect(norm.is_ai_denoise).toBe(true);
+    expect(norm.is_external_edit).toBe(true);
   });
 });

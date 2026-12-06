@@ -19,7 +19,7 @@ ShotStats runs 100% client-side in the browser (designed for static hosting or G
 
 ## Lightroom Classic `.lrcat` Schema Invariants
 - Always open `.lrcat` read-only (`FileSliceVfs` rejects `-wal`/`-shm`/`-journal` so SQLite operates in standalone read-only mode).
-- Join `Adobe_imageDevelopSettings` 1:1 with `Adobe_images` using `d.image = i.id_local AND d.digest = i.developSettingsIDCache` (never join solely on `image`, which has multiple history/snapshot rows).
+- Join `Adobe_imageDevelopSettings` 1:1 with `Adobe_images` using `d.id_local = i.developSettingsIDCache` (`developSettingsIDCache` holds the `Adobe_imageDevelopSettings.id_local` key, not `digest`). Also join `AgHarvestedDNGMetadata` (HDR/Pano merge flags) and `AgDevelopAdditionalMetadata` (`hasEnhance`).
 - **Never select `Adobe_imageDevelopSettings.text`** or `Adobe_AdditionalMetadata.xmp` during bulk ingestion; they live in hundreds of megabytes of overflow pages.
 - Use `LEFT JOIN` for `AgLibraryFile`, `AgHarvestedExifMetadata`, `AgInternedExifCameraModel`, `AgInternedExifLens`, and `AgHarvestedIptcMetadata` so videos, scans, and manual lenses are preserved.
 - Decode Lightroom APEX `aperture` (`2^(Av/2)`) and `shutterSpeed` (`2^(-Tv)` seconds, supporting negative `Tv` for long exposures > 1s).
