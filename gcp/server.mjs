@@ -12,7 +12,7 @@ const DIST_DIR = fs.existsSync(path.resolve(__dirname, 'dist'))
 
 const PORT = Number(process.env.PORT || 8080);
 const GCS_BUCKET = process.env.GCS_BUCKET || '';
-const SNAPSHOT_OBJECT = process.env.SNAPSHOT_OBJECT || 'library.parquet';
+const SNAPSHOT_OBJECT = process.env.SNAPSHOT_OBJECT || 'library.shotstats';
 const METADATA_OBJECT = process.env.METADATA_OBJECT || 'library.meta.json';
 const WORKSPACE_OBJECT = process.env.WORKSPACE_OBJECT || 'workspace.json';
 const REQUIRE_IAP = process.env.REQUIRE_IAP === 'true';

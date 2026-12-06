@@ -142,7 +142,7 @@ export function App() {
       setIngestProgress({
         stage: 'done',
         percent: 100,
-        message: `Loaded ${meta.totalRows.toLocaleString()} items (${(pqBytes.byteLength / (1024 * 1024)).toFixed(2)} MB Parquet).`,
+        message: `Loaded ${meta.totalRows.toLocaleString()} items (${(pqBytes.byteLength / (1024 * 1024)).toFixed(2)} MB .shotstats).`,
       });
       setImportOpen(false);
     } catch (err) {
@@ -190,8 +190,9 @@ export function App() {
 
   const handleDownloadParquet = async () => {
     const bytes = parquetBytes ?? (await duckdbEngine.exportCurrentParquet());
-    const base = metadata?.sourceFileName.replace(/\.(lrcat|parquet)$/i, '') || 'shotstats';
-    downloadBytesAsFile(bytes, `${base}.shotstats.parquet`);
+    const base =
+      metadata?.sourceFileName.replace(/\.(lrcat|shotstats|parquet)$/i, '') || 'shotstats';
+    downloadBytesAsFile(bytes, `${base}.shotstats`);
   };
 
   const handleImportWorkspace = async (file: File) => {
@@ -264,7 +265,7 @@ export function App() {
             <p>
               Select your local <code>.lrcat</code> catalog to ingest EXIF, gear, locations,
               keywords, collections, ratings, and develop metadata 100% locally in your browser —
-              or open a previously exported <code>.parquet</code> snapshot.
+              or open a previously exported <code>.shotstats</code> snapshot.
             </p>
             <div className="hero-actions">
               <button
@@ -273,7 +274,7 @@ export function App() {
                 onClick={() => setImportOpen(true)}
               >
                 <FolderUp size={16} aria-hidden="true" />
-                <span>Import `.lrcat` or Open `.parquet`</span>
+                <span>Import .lrcat or Open .shotstats</span>
               </button>
             </div>
           </section>

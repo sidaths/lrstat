@@ -2,7 +2,7 @@
 
 This directory contains the blueprint for hosting ShotStats on **Google App Engine (Standard, Node.js 22, F1)** backed by a **private Google Cloud Storage (GCS)** bucket and protected by **Google Identity-Aware Proxy (IAP)**.
 
-Because all `.lrcat` parsing, DuckDB analytics, and Parquet generation still run 100% client-side in your browser, App Engine only needs to serve the built static bundle (`dist/`) and mint short-lived (15-minute) v4 GCS signed URLs for your compact `.parquet` snapshot and `workspace.json`.
+Because all `.lrcat` parsing, DuckDB analytics, and snapshot generation still run 100% client-side in your browser, App Engine only needs to serve the built static bundle (`dist/`) and mint short-lived (15-minute) v4 GCS signed URLs for your compact `.shotstats` snapshot and `workspace.json`.
 
 ---
 
@@ -40,7 +40,7 @@ Update `GCS_BUCKET` in `gcp/app.yaml` to match your bucket name.
 
 ## 3. Configure GCS CORS for Browser Signed URLs
 
-`CloudGcsStore` (`src/lib/snapshotStore.ts`) fetches and uploads the `.parquet` snapshot **directly between your browser and GCS** using the v4 signed URLs minted by `gcp/server.mjs`. Configure CORS on the bucket to allow `GET` and `PUT` from your App Engine origin:
+`CloudGcsStore` (`src/lib/snapshotStore.ts`) fetches and uploads the `.shotstats` snapshot **directly between your browser and GCS** using the v4 signed URLs minted by `gcp/server.mjs`. Configure CORS on the bucket to allow `GET` and `PUT` from your App Engine origin:
 
 ```bash
 cat <<'EOF' > /tmp/shotstats-cors.json

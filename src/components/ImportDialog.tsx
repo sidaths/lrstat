@@ -72,7 +72,7 @@ export function ImportDialog({
   const handleFile = async (file: File | undefined) => {
     if (!file || busy) return;
     const lower = file.name.toLowerCase();
-    if (lower.endsWith('.parquet')) {
+    if (lower.endsWith('.shotstats') || lower.endsWith('.parquet')) {
       await onSelectParquet(file);
     } else {
       await onSelectLrcat(file, enableOfflineGps);
@@ -120,14 +120,14 @@ export function ImportDialog({
           }}
         >
           <Upload size={28} color="var(--accent)" aria-hidden="true" />
-          <strong>Drop your `.lrcat` catalog or `.parquet` snapshot here</strong>
+          <strong>Drop your .lrcat catalog or .shotstats snapshot here</strong>
           <p className="card-subtitle">
             Supports multi-GB Lightroom Classic catalogs (reads only metadata B-tree pages).
           </p>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".lrcat,.parquet"
+            accept=".lrcat,.shotstats,.parquet"
             style={{ display: 'none' }}
             onChange={(e) => {
               void handleFile(e.target.files?.[0]);
@@ -142,7 +142,7 @@ export function ImportDialog({
             onClick={() => fileInputRef.current?.click()}
           >
             <FileSpreadsheet size={16} aria-hidden="true" />
-            Choose `.lrcat` or `.parquet` File
+            Choose .lrcat or .shotstats File
           </button>
         </div>
 
@@ -187,7 +187,7 @@ export function ImportDialog({
         >
           <ShieldCheck size={16} color="var(--success)" aria-hidden="true" />
           <span>
-            Runs 100% locally in your browser — your `.lrcat` database never leaves your machine or gets modified.
+            Runs 100% locally in your browser — your .lrcat database never leaves your machine or gets modified.
           </span>
         </div>
       </div>
