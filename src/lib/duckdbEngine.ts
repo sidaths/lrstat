@@ -123,6 +123,29 @@ export interface GpsPointRow {
   lon: number;
   cnt: number;
   country: string;
+  city: string;
+}
+
+export interface GpsViewportBounds {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
+export interface GpsQueryResult {
+  points: GpsPointRow[];
+  totalPhotosInView: number;
+  gridStepDeg: number;
+}
+
+export function gridStepForZoom(zoom: number): number {
+  if (zoom < 1.8) return 1.5;
+  if (zoom < 4) return 0.4;
+  if (zoom < 10) return 0.1;
+  if (zoom < 25) return 0.02;
+  if (zoom < 80) return 0.004;
+  return 0.0005;
 }
 
 class DuckDbEngine {
@@ -433,31 +456,63 @@ class DuckDbEngine {
     }));
   }
 
-  async queryGpsPoints(filters: GlobalFilters, limit = 4000): Promise<GpsPointRow[]> {
-    if (!this.hasData) return [];
+  async queryGpsPoints(
+    filters: GlobalFilters,
+    options?: { bounds?: GpsViewportBounds; gridStepDeg?: number; limit?: number }
+  ): Promise<GpsQueryResult> {
+    const gridStepDeg = Math.max(0.0002, options?.gridStepDeg ?? 1.5);
+    if (!this.hasData) {
+      return { points: [], totalPhotosInView: 0, gridStepDeg };
+    }
     const whereSql = buildWhereClause(filters);
-    const cond = whereSql
-      ? `${whereSql} AND lat IS NOT NULL AND lon IS NOT NULL`
-      : 'WHERE lat IS NOT NULL AND lon IS NOT NULL';
-    // Cluster by ~0.05 deg (~5 km) so 165k points render smoothly on the world map
-    const rows = await this.runRows<GpsPointRow>(`
-      SELECT
-        ROUND(lat, 2) AS lat,
-        ROUND(lon, 2) AS lon,
-        COUNT(*) AS cnt,
-        ANY_VALUE(country) AS country
-      FROM photos_clean
-      ${cond}
-      GROUP BY ROUND(lat, 2), ROUND(lon, 2)
-      ORDER BY cnt DESC
-      LIMIT ${Math.max(100, Math.min(10000, limit))}
-    `);
-    return rows.map((r) => ({
-      lat: Number(r.lat),
-      lon: Number(r.lon),
-      cnt: Number(r.cnt),
-      country: String(r.country ?? 'Unknown'),
-    }));
+    const clauses: string[] = [];
+    if (whereSql) {
+      clauses.push(whereSql.replace(/^WHERE\s+/i, ''));
+    }
+    clauses.push('lat IS NOT NULL', 'lon IS NOT NULL');
+
+    if (options?.bounds) {
+      const minLat = Math.max(-90, Math.min(90, options.bounds.minLat));
+      const maxLat = Math.max(-90, Math.min(90, options.bounds.maxLat));
+      const minLon = Math.max(-180, Math.min(180, options.bounds.minLon));
+      const maxLon = Math.max(-180, Math.min(180, options.bounds.maxLon));
+      if (minLat < maxLat && minLon < maxLon) {
+        clauses.push(`lat BETWEEN ${minLat} AND ${maxLat}`);
+        clauses.push(`lon BETWEEN ${minLon} AND ${maxLon}`);
+      }
+    }
+
+    const cond = `WHERE ${clauses.join(' AND ')}`;
+    const limit = Math.max(100, Math.min(8000, options?.limit ?? 3500));
+
+    const [rows, totalRows] = await Promise.all([
+      this.runRows<GpsPointRow>(`
+        SELECT
+          AVG(lat) AS lat,
+          AVG(lon) AS lon,
+          COUNT(*) AS cnt,
+          ANY_VALUE(country) AS country,
+          COALESCE(ANY_VALUE(NULLIF(city, '')), '') AS city
+        FROM photos_clean
+        ${cond}
+        GROUP BY CAST(FLOOR(lat / ${gridStepDeg}) AS BIGINT), CAST(FLOOR(lon / ${gridStepDeg}) AS BIGINT)
+        ORDER BY cnt DESC
+        LIMIT ${limit}
+      `),
+      this.runRows<{ total: number }>(`SELECT COUNT(*) AS total FROM photos_clean ${cond}`),
+    ]);
+
+    return {
+      points: rows.map((r) => ({
+        lat: Number(r.lat),
+        lon: Number(r.lon),
+        cnt: Number(r.cnt),
+        country: String(r.country ?? 'Unknown'),
+        city: String(r.city ?? ''),
+      })),
+      totalPhotosInView: Number(totalRows[0]?.total ?? 0),
+      gridStepDeg,
+    };
   }
 
   async queryRawValueAudit(field: 'camera' | 'lens' | 'country'): Promise<RawAuditRow[]> {

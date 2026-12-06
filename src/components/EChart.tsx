@@ -3,6 +3,12 @@ import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 import { Download, Compass } from 'lucide-react';
 
+export interface GeoRoamInfo {
+  zoom: number;
+  center: [number, number];
+  bounds: { minLat: number; maxLat: number; minLon: number; maxLon: number };
+}
+
 export interface EChartCardProps {
   title: string;
   subtitle?: string;
@@ -11,8 +17,11 @@ export interface EChartCardProps {
   className?: string;
   loading?: boolean;
   emptyMessage?: string;
+  mergeOption?: boolean;
   headerRight?: React.ReactNode;
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
+  onGeoRoam?: (info: GeoRoamInfo) => void;
+  onChartReady?: (chart: echarts.ECharts | null) => void;
   onOpenInExplorer?: () => void;
 }
 
@@ -24,26 +33,37 @@ export function EChartCard({
   className = 'col-6',
   loading = false,
   emptyMessage,
+  mergeOption = false,
   headerRight,
   onPointClick,
+  onGeoRoam,
+  onChartReady,
   onOpenInExplorer,
 }: EChartCardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const clickRef = useRef(onPointClick);
   clickRef.current = onPointClick;
+  const geoRoamRef = useRef(onGeoRoam);
+  geoRoamRef.current = onGeoRoam;
+  const chartReadyRef = useRef(onChartReady);
+  chartReadyRef.current = onChartReady;
   const optionRef = useRef(option);
   optionRef.current = option;
   const hasHost = !emptyMessage;
 
   useEffect(() => {
-    if (!hasHost) return;
+    if (!hasHost) {
+      chartReadyRef.current?.(null);
+      return;
+    }
     const el = hostRef.current;
     if (!el) return;
 
     const chart = echarts.init(el);
     chartRef.current = chart;
     chart.setOption(optionRef.current, { notMerge: true });
+    chartReadyRef.current?.(chart);
 
     chart.on('click', (params: unknown) => {
       const p = params as { name?: string; seriesName?: string; value?: unknown };
@@ -56,6 +76,43 @@ export function EChartCard({
       }
     });
 
+    chart.on('georoam', () => {
+      if (!geoRoamRef.current) return;
+      const opt = chart.getOption() as {
+        geo?: Array<{ zoom?: number; center?: [number, number] }>;
+      };
+      const geoEntry = opt?.geo?.[0];
+      if (!geoEntry) return;
+      const zoom = Number(geoEntry.zoom ?? 1);
+      const center: [number, number] =
+        Array.isArray(geoEntry.center) && geoEntry.center.length === 2
+          ? [Number(geoEntry.center[0]), Number(geoEntry.center[1])]
+          : [0, 20];
+
+      const w = chart.getWidth();
+      const h = chart.getHeight();
+      const tl = chart.convertFromPixel({ geoIndex: 0 }, [0, 0]);
+      const br = chart.convertFromPixel({ geoIndex: 0 }, [w, h]);
+      const valid =
+        Array.isArray(tl) &&
+        Array.isArray(br) &&
+        Number.isFinite(tl[0]) &&
+        Number.isFinite(tl[1]) &&
+        Number.isFinite(br[0]) &&
+        Number.isFinite(br[1]);
+
+      const bounds = valid
+        ? {
+            minLat: Math.max(-90, Math.min(tl[1], br[1])),
+            maxLat: Math.min(90, Math.max(tl[1], br[1])),
+            minLon: Math.max(-180, Math.min(tl[0], br[0])),
+            maxLon: Math.min(180, Math.max(tl[0], br[0])),
+          }
+        : { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 };
+
+      geoRoamRef.current({ zoom, center, bounds });
+    });
+
     const ro = new ResizeObserver(() => {
       chart.resize();
     });
@@ -63,6 +120,7 @@ export function EChartCard({
 
     return () => {
       ro.disconnect();
+      chartReadyRef.current?.(null);
       chart.dispose();
       chartRef.current = null;
     };
@@ -70,8 +128,8 @@ export function EChartCard({
 
   useEffect(() => {
     if (!chartRef.current || !hasHost) return;
-    chartRef.current.setOption(option, { notMerge: true });
-  }, [option, hasHost]);
+    chartRef.current.setOption(option, { notMerge: !mergeOption });
+  }, [option, hasHost, mergeOption]);
 
   const handleDownloadPng = () => {
     if (!chartRef.current) return;
