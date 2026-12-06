@@ -1,28 +1,27 @@
 import { useEffect, useMemo, useState } from 'react';
 import { EChartCard } from '../EChart';
 import { buildSeriesOption } from '../../lib/chartOptions';
-import { duckdbEngine, type ExplorerRow } from '../../lib/duckdbEngine';
+import {
+  duckdbEngine,
+  type DevelopStats,
+  type ExplorerRow,
+  type SummaryKpis,
+} from '../../lib/duckdbEngine';
 import type { ExplorerChartConfig } from '../../types/photo';
 import type { DashboardProps } from './types';
 
-interface DevelopStats {
-  total: number;
-  edited: number;
-  bw: number;
-  hdr: number;
-  masks: number;
-  aiMasks: number;
-  withFaces: number;
-}
-
-const EMPTY_STATS: DevelopStats = {
-  total: 0,
-  edited: 0,
-  bw: 0,
-  hdr: 0,
-  masks: 0,
-  aiMasks: 0,
-  withFaces: 0,
+const EMPTY_KPIS: SummaryKpis = {
+  totalShots: 0,
+  keeperCount: 0,
+  keeperRate: 0,
+  camerasCount: 0,
+  lensesCount: 0,
+  countriesCount: 0,
+  shootingDays: 0,
+  medianIso: null,
+  editedPct: 0,
+  minYear: null,
+  maxYear: null,
 };
 
 const KEEPER_CAMERA_CONFIG: ExplorerChartConfig = {
@@ -69,15 +68,15 @@ const ORIENTATION_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
-const EDIT_STATUS_CONFIG: ExplorerChartConfig = {
+const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
-  xDim: 'edit_status',
-  yDim: 'edit_status',
+  xDim: 'color_label',
+  yDim: 'color_label',
   breakdownDim: 'none',
   metric: 'count',
-  topN: 15,
+  topN: 10,
   sortOrder: 'metric_desc',
-  hideUnknown: false,
+  hideUnknown: true,
 };
 
 const TOP_KEYWORDS_CONFIG: ExplorerChartConfig = {
@@ -114,12 +113,13 @@ export function CullingDashboard({
   onOpenInExplorer,
 }: DashboardProps) {
   const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState<DevelopStats>(EMPTY_STATS);
+  const [kpis, setKpis] = useState<SummaryKpis>(EMPTY_KPIS);
+  const [devStats, setDevStats] = useState<DevelopStats | null>(null);
   const [keeperCameraRows, setKeeperCameraRows] = useState<ExplorerRow[]>([]);
   const [keeperLensRows, setKeeperLensRows] = useState<ExplorerRow[]>([]);
   const [fileFormatRows, setFileFormatRows] = useState<ExplorerRow[]>([]);
   const [orientationRows, setOrientationRows] = useState<ExplorerRow[]>([]);
-  const [editStatusRows, setEditStatusRows] = useState<ExplorerRow[]>([]);
+  const [colorLabelRows, setColorLabelRows] = useState<ExplorerRow[]>([]);
   const [keywordRows, setKeywordRows] = useState<ExplorerRow[]>([]);
   const [collectionRows, setCollectionRows] = useState<ExplorerRow[]>([]);
 
@@ -128,33 +128,36 @@ export function CullingDashboard({
     setLoading(true);
 
     Promise.all([
+      duckdbEngine.querySummaryKpis(filters),
       duckdbEngine.queryDevelopStats(filters),
       duckdbEngine.queryExplorer(KEEPER_CAMERA_CONFIG, filters),
       duckdbEngine.queryExplorer(KEEPER_LENS_CONFIG, filters),
       duckdbEngine.queryExplorer(FILE_FORMAT_CONFIG, filters),
       duckdbEngine.queryExplorer(ORIENTATION_CONFIG, filters),
-      duckdbEngine.queryExplorer(EDIT_STATUS_CONFIG, filters),
+      duckdbEngine.queryExplorer(COLOR_LABEL_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_KEYWORDS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_COLLECTIONS_CONFIG, filters),
     ])
       .then(
         ([
+          summaryKpis,
           developStats,
           camRows,
           lensRows,
           fmtRows,
           orientRows,
-          editRows,
+          colorRows,
           kwRows,
           colRows,
         ]) => {
           if (!active) return;
-          setStats(developStats);
+          setKpis(summaryKpis);
+          setDevStats(developStats);
           setKeeperCameraRows(camRows.slice(0, KEEPER_CAMERA_CONFIG.topN));
           setKeeperLensRows(lensRows.slice(0, KEEPER_LENS_CONFIG.topN));
           setFileFormatRows(fmtRows.slice(0, FILE_FORMAT_CONFIG.topN));
           setOrientationRows(orientRows.slice(0, ORIENTATION_CONFIG.topN));
-          setEditStatusRows(editRows.slice(0, EDIT_STATUS_CONFIG.topN));
+          setColorLabelRows(colorRows.slice(0, COLOR_LABEL_CONFIG.topN));
           setKeywordRows(kwRows.slice(0, TOP_KEYWORDS_CONFIG.topN));
           setCollectionRows(colRows.slice(0, TOP_COLLECTIONS_CONFIG.topN));
         }
@@ -188,9 +191,9 @@ export function CullingDashboard({
     () => buildSeriesOption(ORIENTATION_CONFIG, orientationRows, theme),
     [orientationRows, theme]
   );
-  const editStatusOption = useMemo(
-    () => buildSeriesOption(EDIT_STATUS_CONFIG, editStatusRows, theme),
-    [editStatusRows, theme]
+  const colorLabelOption = useMemo(
+    () => buildSeriesOption(COLOR_LABEL_CONFIG, colorLabelRows, theme),
+    [colorLabelRows, theme]
   );
   const keywordOption = useMemo(
     () => buildSeriesOption(TOP_KEYWORDS_CONFIG, keywordRows, theme),
@@ -201,151 +204,147 @@ export function CullingDashboard({
     [collectionRows, theme]
   );
 
+  const virtualCopies = devStats?.virtualCopies ?? 0;
+  const withFaces = devStats?.withFaces ?? 0;
+  const filteredTotal = devStats?.total ?? kpis.totalShots;
+
   const kpiItems = [
     {
-      label: 'Edited',
-      value: stats.edited.toLocaleString(),
-      sub: `${formatPct(stats.edited, stats.total)} of ${stats.total.toLocaleString()}`,
+      label: 'Total Items',
+      value: kpis.totalShots.toLocaleString(),
+      sub: 'matching filters',
     },
     {
-      label: 'Black & White',
-      value: stats.bw.toLocaleString(),
-      sub: `${formatPct(stats.bw, stats.total)} of catalog`,
+      label: 'Keepers',
+      value: kpis.keeperCount.toLocaleString(),
+      sub: `${kpis.keeperRate}% keeper rate`,
     },
     {
-      label: 'HDR Edit Mode',
-      value: stats.hdr.toLocaleString(),
-      sub: `${formatPct(stats.hdr, stats.total)} of catalog`,
-    },
-    {
-      label: 'Masked',
-      value: stats.masks.toLocaleString(),
-      sub: `${formatPct(stats.masks, stats.total)} of catalog`,
-    },
-    {
-      label: 'AI Masks',
-      value: stats.aiMasks.toLocaleString(),
-      sub: `${formatPct(stats.aiMasks, stats.total)} of catalog`,
+      label: 'Virtual Copies',
+      value: virtualCopies.toLocaleString(),
+      sub: `${formatPct(virtualCopies, filteredTotal)} of filtered`,
     },
     {
       label: 'Photos with Detected Faces',
-      value: stats.withFaces.toLocaleString(),
-      sub: `${formatPct(stats.withFaces, stats.total)} of catalog`,
+      value: withFaces.toLocaleString(),
+      sub: `${formatPct(withFaces, filteredTotal)} of filtered`,
     },
   ];
 
   return (
-    <div className="dashboard-grid">
-      <div className="col-12">
-        <div className="kpi-grid">
-          {kpiItems.map((item) => (
-            <div key={item.label} className="kpi-card">
-              <span className="kpi-label">{item.label}</span>
-              <span className="kpi-value">{item.value}</span>
-              <span className="kpi-sub">{item.sub}</span>
-            </div>
-          ))}
-        </div>
+    <>
+      <section className="kpi-grid" aria-label="Curation KPIs">
+        {kpiItems.map((item) => (
+          <article key={item.label} className="kpi-card">
+            <span className="kpi-label">{item.label}</span>
+            <span className="kpi-value">{item.value}</span>
+            <span className="kpi-sub">{item.sub}</span>
+          </article>
+        ))}
+      </section>
+
+      <div className="dashboard-grid">
+        <EChartCard
+          className="col-6"
+          title="Keeper Rate (%) by Camera"
+          subtitle="Picked or ≥ 3★ · click bar to filter"
+          height={360}
+          loading={loading}
+          emptyMessage={!loading && keeperCameraRows.length === 0 ? 'No camera data' : undefined}
+          option={keeperCameraOption}
+          onPointClick={(p) =>
+            onCrossFilter({
+              cameras:
+                filters.cameras.length === 1 && filters.cameras[0] === p.name ? [] : [p.name],
+            })
+          }
+          onOpenInExplorer={() => onOpenInExplorer(KEEPER_CAMERA_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-6"
+          title="Keeper Rate (%) by Lens"
+          subtitle="Picked or ≥ 3★ · click bar to filter"
+          height={360}
+          loading={loading}
+          emptyMessage={!loading && keeperLensRows.length === 0 ? 'No lens data' : undefined}
+          option={keeperLensOption}
+          onPointClick={(p) =>
+            onCrossFilter({
+              lenses:
+                filters.lenses.length === 1 && filters.lenses[0] === p.name ? [] : [p.name],
+            })
+          }
+          onOpenInExplorer={() => onOpenInExplorer(KEEPER_LENS_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-4"
+          title="File Formats"
+          subtitle="Top 10 formats"
+          height={300}
+          loading={loading}
+          emptyMessage={!loading && fileFormatRows.length === 0 ? 'No format data' : undefined}
+          option={fileFormatOption}
+          onOpenInExplorer={() => onOpenInExplorer(FILE_FORMAT_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-4"
+          title="Orientation Mix"
+          subtitle="Frame aspect orientation"
+          height={300}
+          loading={loading}
+          emptyMessage={
+            !loading && orientationRows.length === 0 ? 'No orientation data' : undefined
+          }
+          option={orientationOption}
+          onOpenInExplorer={() => onOpenInExplorer(ORIENTATION_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-4"
+          title="Color Labels"
+          subtitle="Top 10 Lightroom labels"
+          height={300}
+          loading={loading}
+          emptyMessage={!loading && colorLabelRows.length === 0 ? 'No color label data' : undefined}
+          option={colorLabelOption}
+          onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-6"
+          title="Top Keywords"
+          subtitle="Top 18 keywords · click bar to filter"
+          height={380}
+          loading={loading}
+          emptyMessage={!loading && keywordRows.length === 0 ? 'No keyword data' : undefined}
+          option={keywordOption}
+          onPointClick={(p) =>
+            onCrossFilter({
+              keyword: filters.keyword === p.name ? null : p.name,
+            })
+          }
+          onOpenInExplorer={() => onOpenInExplorer(TOP_KEYWORDS_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-6"
+          title="Top Collections"
+          subtitle="Top 18 collections · click bar to filter"
+          height={380}
+          loading={loading}
+          emptyMessage={!loading && collectionRows.length === 0 ? 'No collection data' : undefined}
+          option={collectionOption}
+          onPointClick={(p) =>
+            onCrossFilter({
+              collection: filters.collection === p.name ? null : p.name,
+            })
+          }
+          onOpenInExplorer={() => onOpenInExplorer(TOP_COLLECTIONS_CONFIG)}
+        />
       </div>
-
-      <EChartCard
-        className="col-6"
-        title="Keeper Rate (%) by Camera"
-        subtitle="Picked or ≥ 3★ · click bar to filter"
-        height={360}
-        loading={loading}
-        emptyMessage={!loading && keeperCameraRows.length === 0 ? 'No camera data' : undefined}
-        option={keeperCameraOption}
-        onPointClick={(p) =>
-          onCrossFilter({
-            cameras:
-              filters.cameras.length === 1 && filters.cameras[0] === p.name ? [] : [p.name],
-          })
-        }
-        onOpenInExplorer={() => onOpenInExplorer(KEEPER_CAMERA_CONFIG)}
-      />
-
-      <EChartCard
-        className="col-6"
-        title="Keeper Rate (%) by Lens"
-        subtitle="Picked or ≥ 3★ · click bar to filter"
-        height={360}
-        loading={loading}
-        emptyMessage={!loading && keeperLensRows.length === 0 ? 'No lens data' : undefined}
-        option={keeperLensOption}
-        onPointClick={(p) =>
-          onCrossFilter({
-            lenses:
-              filters.lenses.length === 1 && filters.lenses[0] === p.name ? [] : [p.name],
-          })
-        }
-        onOpenInExplorer={() => onOpenInExplorer(KEEPER_LENS_CONFIG)}
-      />
-
-      <EChartCard
-        className="col-4"
-        title="File Formats"
-        subtitle="Top 10 formats"
-        height={300}
-        loading={loading}
-        emptyMessage={!loading && fileFormatRows.length === 0 ? 'No format data' : undefined}
-        option={fileFormatOption}
-        onOpenInExplorer={() => onOpenInExplorer(FILE_FORMAT_CONFIG)}
-      />
-
-      <EChartCard
-        className="col-4"
-        title="Orientation Mix"
-        subtitle="Frame aspect orientation"
-        height={300}
-        loading={loading}
-        emptyMessage={!loading && orientationRows.length === 0 ? 'No orientation data' : undefined}
-        option={orientationOption}
-        onOpenInExplorer={() => onOpenInExplorer(ORIENTATION_CONFIG)}
-      />
-
-      <EChartCard
-        className="col-4"
-        title="Edit Status Breakdown"
-        subtitle="Develop pipeline stages"
-        height={300}
-        loading={loading}
-        emptyMessage={!loading && editStatusRows.length === 0 ? 'No edit status data' : undefined}
-        option={editStatusOption}
-        onOpenInExplorer={() => onOpenInExplorer(EDIT_STATUS_CONFIG)}
-      />
-
-      <EChartCard
-        className="col-6"
-        title="Top Keywords"
-        subtitle="Top 18 keywords · click bar to filter"
-        height={380}
-        loading={loading}
-        emptyMessage={!loading && keywordRows.length === 0 ? 'No keyword data' : undefined}
-        option={keywordOption}
-        onPointClick={(p) =>
-          onCrossFilter({
-            keyword: filters.keyword === p.name ? null : p.name,
-          })
-        }
-        onOpenInExplorer={() => onOpenInExplorer(TOP_KEYWORDS_CONFIG)}
-      />
-
-      <EChartCard
-        className="col-6"
-        title="Top Collections"
-        subtitle="Top 18 collections · click bar to filter"
-        height={380}
-        loading={loading}
-        emptyMessage={!loading && collectionRows.length === 0 ? 'No collection data' : undefined}
-        option={collectionOption}
-        onPointClick={(p) =>
-          onCrossFilter({
-            collection: filters.collection === p.name ? null : p.name,
-          })
-        }
-        onOpenInExplorer={() => onOpenInExplorer(TOP_COLLECTIONS_CONFIG)}
-      />
-    </div>
+    </>
   );
 }

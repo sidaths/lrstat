@@ -13,6 +13,7 @@ import {
   Sun,
   Tags,
   Upload,
+  Wand2,
   Wrench,
 } from 'lucide-react';
 import type { SnapshotMetadata } from '../types/photo';
@@ -22,6 +23,7 @@ export type ActiveTab =
   | 'gear'
   | 'travel'
   | 'culling'
+  | 'develop'
   | 'explorer'
   | 'custom'
   | 'cleanup';
@@ -43,6 +45,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: 'gear', label: 'Gear & Optics', icon: <Camera size={16} aria-hidden="true" /> },
   { id: 'travel', label: 'Travel & Map', icon: <Globe size={16} aria-hidden="true" /> },
   { id: 'culling', label: 'Culling & Tags', icon: <Tags size={16} aria-hidden="true" /> },
+  { id: 'develop', label: 'Develop & AI', icon: <Wand2 size={16} aria-hidden="true" /> },
   { id: 'explorer', label: 'Chart Explorer', icon: <Compass size={16} aria-hidden="true" /> },
   { id: 'custom', label: 'Custom Board', icon: <Sparkles size={16} aria-hidden="true" /> },
   { id: 'cleanup', label: 'Cleanup Rules', icon: <Wrench size={16} aria-hidden="true" /> },

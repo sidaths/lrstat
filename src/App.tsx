@@ -7,6 +7,7 @@ import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { GearDashboard } from './components/dashboards/GearDashboard';
 import { TravelDashboard } from './components/dashboards/TravelDashboard';
 import { CullingDashboard } from './components/dashboards/CullingDashboard';
+import { DevelopDashboard } from './components/dashboards/DevelopDashboard';
 import { ExplorerView } from './components/ExplorerView';
 import { CustomDashboardView } from './components/CustomDashboardView';
 import { CleanupManagerView } from './components/CleanupManagerView';
@@ -312,6 +313,14 @@ export function App() {
             )}
             {activeTab === 'culling' && (
               <CullingDashboard
+                filters={filters}
+                theme={workspace.theme}
+                onCrossFilter={handleCrossFilter}
+                onOpenInExplorer={handleOpenInExplorer}
+              />
+            )}
+            {activeTab === 'develop' && (
+              <DevelopDashboard
                 filters={filters}
                 theme={workspace.theme}
                 onCrossFilter={handleCrossFilter}
