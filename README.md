@@ -80,15 +80,16 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 ├── AGENTS.md                 # Developer & agent architecture/commit guidelines
 ├── index.html                # App entry & pre-paint theme initialization
 ├── vite.config.ts
-├── src/
-│   ├── App.tsx               # App shell, ingest orchestration, OPFS hydration
-│   ├── types/                # Photo schema, filters, chart configs, snapshot metadata
-│   ├── workers/              # wa-sqlite FileSliceVfs, .lrcat SQL queries, Web Worker
-│   ├── lib/                  # DuckDB-WASM engine, SQL builder, geo lookup, cleanup rules, ECharts options
-│   ├── components/           # Header, GlobalFilterBar, dialogs, Chart Explorer, Custom Board, Cleanup Manager
-│   │   └── dashboards/       # Overview, Gear, Travel, Culling, Develop & AI views
-│   └── styles/               # Semantic design tokens (light/dark/system) and layout CSS
-└── gcp/                      # Optional App Engine + GCS + IAP deployment blueprint
+├── firebase.json             # Firebase Hosting config (lrstat.web.app)
+├── .firebaserc               # Firebase project alias
+└── src/
+    ├── App.tsx               # App shell, ingest orchestration, OPFS hydration
+    ├── types/                # Photo schema, filters, chart configs, snapshot metadata
+    ├── workers/              # wa-sqlite FileSliceVfs, .lrcat SQL queries, Web Worker
+    ├── lib/                  # DuckDB-WASM engine, SQL builder, geo lookup, cleanup rules, ECharts options
+    ├── components/           # Header, GlobalFilterBar, dialogs, Chart Explorer, Custom Board, Cleanup Manager
+    │   └── dashboards/       # Overview, Gear, Travel, Culling, Develop & AI views
+    └── styles/               # Semantic design tokens (light/dark/system) and layout CSS
 ```
 
 ---
@@ -102,12 +103,6 @@ npm run deploy:hosting
 ```
 
 Everything runs 100% client-side in the user's browser; catalogs and snapshots are cached locally in OPFS/IndexedDB and can be exported/re-imported as `.lrstat` files.
-
----
-
-## Optional Cloud Hosting (Google Cloud)
-
-If you want to access your `.lrstat` snapshot and workspace remotely from a private personal deployment, see [gcp/README.md](gcp/README.md) for a zero-idle-cost **Google App Engine + private GCS bucket + Identity-Aware Proxy (IAP)** setup where ingestion and DuckDB analytics still run strictly in your browser.
 
 ---
 

@@ -2,16 +2,16 @@
 
 ## Directory Layout
 - `../Data/` — Read-only local reference assets (`ss.lrcat`, `proc_lr_db.py`) kept outside this git repository. **Do not modify or commit `Data/`.**
-- `source/` (this git repository, `main` branch) — Contains `AGENTS.md`, the LRStat web application, tests, and the GCP deployment blueprint.
+- `source/` (this git repository, `main` branch) — Contains `AGENTS.md`, the LRStat web application, tests, and the Firebase Hosting configuration.
 
 ## Architecture Overview
-LRStat runs 100% client-side in the browser (designed for static hosting or Google App Engine + GCS):
+LRStat runs 100% client-side in the browser (deployed as a static app on Firebase Hosting):
 1. **Client-Side Catalog Ingestion (`src/workers/`)**
    - Uses `wa-sqlite` with a custom read-only `FileSliceVfs` (`File.slice()` + `FileReaderSync` + 64 KB aligned LRU block cache) inside a Web Worker.
    - Reads only the needed metadata B-tree pages (~130–180 MB) from multi-GB `.lrcat` catalogs (tested on 11.4 GB / 184,705 rows) using 64-bit offsets without loading the file into RAM.
    - Decodes Lightroom APEX values, validates dates, computes buckets, optionally fills missing countries offline via Natural Earth polygon lookup, and streams columnar Arrow IPC back to the main thread.
 2. **In-Browser Analytics & Compact Snapshots (`src/lib/duckdbEngine.ts`)**
-   - `@duckdb/duckdb-wasm` ingests the Arrow IPC stream, exports a ZSTD-compressed `.parquet` snapshot (~5–15 MB) that can be cached in OPFS/IndexedDB, downloaded locally, or published to Cloud Storage.
+   - `@duckdb/duckdb-wasm` ingests the Arrow IPC stream, exports a ZSTD-compressed `.parquet` snapshot (~5–15 MB) that can be cached in OPFS/IndexedDB or downloaded locally.
    - Semantic cleanup rules (camera/lens/country regexes and aliases from `proc_lr_db.py`) are applied dynamically in a DuckDB `photos_clean` view so rules can be edited live without re-ingesting `.lrcat`.
 3. **Visualization & Explorer (`src/components/`)**
    - Built with React, TypeScript, and Apache ECharts (with `world-atlas` + `topojson-client` for geo maps).

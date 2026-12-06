@@ -148,55 +148,6 @@ export class LocalOpfsStore implements SnapshotStore {
   }
 }
 
-/**
- * Cloud Storage snapshot store designed for App Engine + Google Cloud Storage.
- * Calls the App Engine backend (/api/snapshot/*) which mints short-lived GCS signed URLs.
- */
-export class CloudGcsStore implements SnapshotStore {
-  private readonly apiBase: string;
-
-  constructor(apiBase = (import.meta.env.VITE_CLOUD_API_BASE as string | undefined) || '/api') {
-    this.apiBase = apiBase.replace(/\/$/, '');
-  }
-
-  async loadSnapshot(): Promise<StoredSnapshot | null> {
-    const res = await fetch(`${this.apiBase}/snapshot/download-url`);
-    if (!res.ok) return null;
-    const { url, metadata } = (await res.json()) as {
-      url: string;
-      metadata: SnapshotMetadata;
-    };
-    const dataRes = await fetch(url);
-    if (!dataRes.ok) return null;
-    const buf = await dataRes.arrayBuffer();
-    return { bytes: new Uint8Array(buf), metadata };
-  }
-
-  async saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata): Promise<void> {
-    const res = await fetch(`${this.apiBase}/snapshot/upload-url`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ metadata }),
-    });
-    if (!res.ok) {
-      throw new Error(`Failed to request GCS upload URL (${res.status})`);
-    }
-    const { url } = (await res.json()) as { url: string };
-    const putRes = await fetch(url, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: bytes as unknown as BodyInit,
-    });
-    if (!putRes.ok) {
-      throw new Error(`GCS upload failed (${putRes.status})`);
-    }
-  }
-
-  async clearSnapshot(): Promise<void> {
-    await fetch(`${this.apiBase}/snapshot`, { method: 'DELETE' });
-  }
-}
-
 export function downloadBytesAsFile(
   bytes: Uint8Array,
   filename: string,
