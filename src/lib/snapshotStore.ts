@@ -11,9 +11,9 @@ export interface SnapshotStore {
   clearSnapshot(): Promise<void>;
 }
 
-const OPFS_PARQUET_NAME = 'shotstats_snapshot.parquet';
-const OPFS_META_NAME = 'shotstats_snapshot.meta.json';
-const IDB_NAME = 'shotstats-db';
+const OPFS_PARQUET_NAME = 'lrstat_snapshot.parquet';
+const OPFS_META_NAME = 'lrstat_snapshot.meta.json';
+const IDB_NAME = 'lrstat-db';
 const IDB_STORE = 'snapshots';
 
 function openIdb(): Promise<IDBDatabase> {

@@ -1,6 +1,6 @@
 {
-  "name": "ShotStats",
-  "short_name": "ShotStats",
+  "name": "LRStat",
+  "short_name": "LRStat",
   "description": "Client-side Adobe Lightroom Classic catalog analytics",
   "start_url": "/",
   "display": "standalone",

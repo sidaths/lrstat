@@ -91,7 +91,7 @@ export function exportWorkspaceJson(config: WorkspaceConfig): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'shotstats-workspace.json';
+  a.download = 'lrstat-workspace.json';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

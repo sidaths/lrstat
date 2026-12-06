@@ -7,7 +7,7 @@ describe('FileSliceVfs', () => {
   it('supports 64-bit offsets past 4 GB and blocks sidecar/journal opens', () => {
     const VIRTUAL_SIZE = 12 * 1024 * 1024 * 1024; // 12 GB virtual size
     const TEST_OFFSET = 9 * 1024 * 1024 * 1024 + 12345; // > 4 GB offset
-    const payload = new TextEncoder().encode('SHOTSTATS_64BIT_OK');
+    const payload = new TextEncoder().encode('LRSTAT_64BIT_OK');
 
     const mockFile: FileLike = {
       size: VIRTUAL_SIZE,
@@ -56,7 +56,7 @@ describe('FileSliceVfs', () => {
     // Reads across >4 GB boundary accurately
     const readBuf = new Uint8Array(payload.length);
     expect(vfs.xRead(2, readBuf, TEST_OFFSET)).toBe(VFS.SQLITE_OK);
-    expect(new TextDecoder().decode(readBuf)).toBe('SHOTSTATS_64BIT_OK');
+    expect(new TextDecoder().decode(readBuf)).toBe('LRSTAT_64BIT_OK');
 
     // Second read hits LRU cache (no extra disk reads)
     const before = vfs.getStats().bytesReadFromDisk;

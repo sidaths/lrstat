@@ -17,7 +17,7 @@ import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
-import { buildShotstatsDownloadFilename } from './lib/snapshotMeta';
+import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import {
   applyThemeToDocument,
   getSystemTheme,
@@ -114,7 +114,7 @@ export function App() {
         const hydratedMeta: SnapshotMetadata = emb
           ? {
               ...cached.metadata,
-              sourceFileName: /\.(shotstats|parquet)$/i.test(cached.metadata.sourceFileName)
+              sourceFileName: /\.(lrstat|parquet)$/i.test(cached.metadata.sourceFileName)
                 ? emb.sourceFileName
                 : cached.metadata.sourceFileName || emb.sourceFileName,
               sourceFileSizeBytes: cached.metadata.sourceFileSizeBytes ?? emb.sourceFileSizeBytes,
@@ -237,7 +237,7 @@ export function App() {
       setIngestProgress({
         stage: 'done',
         percent: 100,
-        message: `Loaded ${meta.totalRows.toLocaleString()} items (${(pqBytes.byteLength / (1024 * 1024)).toFixed(2)} MB .shotstats).`,
+        message: `Loaded ${meta.totalRows.toLocaleString()} items (${(pqBytes.byteLength / (1024 * 1024)).toFixed(2)} MB .lrstat).`,
       });
       setImportOpen(false);
     } catch (err) {
@@ -297,7 +297,7 @@ export function App() {
       parquetBytes && parquetBytes.byteLength > 0
         ? parquetBytes
         : await duckdbEngine.exportCurrentParquet();
-    downloadBytesAsFile(bytes, buildShotstatsDownloadFilename(metadata?.sourceFileName));
+    downloadBytesAsFile(bytes, buildLrstatDownloadFilename(metadata?.sourceFileName));
   };
 
   const handleImportWorkspace = async (file: File) => {
@@ -372,7 +372,7 @@ export function App() {
             <p>
               Select your local <code>.lrcat</code> catalog to ingest EXIF, gear, locations,
               keywords, collections, ratings, and develop metadata 100% locally in your browser —
-              or open a previously exported <code>.shotstats</code> snapshot.
+              or open a previously exported <code>.lrstat</code> snapshot.
             </p>
             <div className="hero-actions">
               <button
@@ -381,7 +381,7 @@ export function App() {
                 onClick={() => setImportOpen(true)}
               >
                 <FolderUp size={16} aria-hidden="true" />
-                <span>Import .lrcat or Open .shotstats</span>
+                <span>Import .lrcat or Open .lrstat</span>
               </button>
             </div>
           </section>

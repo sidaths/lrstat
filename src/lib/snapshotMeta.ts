@@ -1,28 +1,28 @@
 import type { EmbeddedSnapshotMetadata } from '../types/photo';
 
 /**
- * Formats a `.shotstats` download filename with the local YYYY-MM-DD date suffix.
+ * Formats a `.lrstat` download filename with the local YYYY-MM-DD date suffix.
  * Only strips an existing `-YYYY-MM-DD` suffix when the input already ended in
- * `.shotstats` or `.parquet`, so date-stamped `.lrcat` names keep their catalog date.
+ * `.lrstat` or `.parquet`, so date-stamped `.lrcat` names keep their catalog date.
  */
-export function buildShotstatsDownloadFilename(
+export function buildLrstatDownloadFilename(
   sourceFileName: string | undefined,
   now: Date = new Date()
 ): string {
   const raw = (sourceFileName ?? '').trim();
-  const isSnapshotExt = /\.(shotstats|parquet)$/i.test(raw);
-  let base = raw.replace(/\.(lrcat|shotstats|parquet)$/i, '').trim();
+  const isSnapshotExt = /\.(lrstat|parquet)$/i.test(raw);
+  let base = raw.replace(/\.(lrcat|lrstat|parquet)$/i, '').trim();
   if (isSnapshotExt) {
     base = base.replace(/-\d{4}-\d{2}-\d{2}$/, '').trim();
   }
   if (!base) {
-    base = 'shotstats';
+    base = 'lrstat';
   }
 
   const yyyy = String(now.getFullYear());
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
-  return `${base}-${yyyy}-${mm}-${dd}.shotstats`;
+  return `${base}-${yyyy}-${mm}-${dd}.lrstat`;
 }
 
 export function formatBytes(bytes: number | undefined): string {

@@ -307,7 +307,7 @@ export function ExplorerView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `shotstats-${config.xDim}-${config.metric}.csv`;
+    a.download = `lrstat-${config.xDim}-${config.metric}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

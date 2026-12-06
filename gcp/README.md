@@ -1,8 +1,8 @@
-# ShotStats — Google App Engine + Cloud Storage Deployment Guide
+# LRStat — Google App Engine + Cloud Storage Deployment Guide
 
-This directory contains the blueprint for hosting ShotStats on **Google App Engine (Standard, Node.js 22, F1)** backed by a **private Google Cloud Storage (GCS)** bucket and protected by **Google Identity-Aware Proxy (IAP)**.
+This directory contains the blueprint for hosting LRStat on **Google App Engine (Standard, Node.js 22, F1)** backed by a **private Google Cloud Storage (GCS)** bucket and protected by **Google Identity-Aware Proxy (IAP)**.
 
-Because all `.lrcat` parsing, DuckDB analytics, and snapshot generation still run 100% client-side in your browser, App Engine only needs to serve the built static bundle (`dist/`) and mint short-lived (15-minute) v4 GCS signed URLs for your compact `.shotstats` snapshot and `workspace.json`.
+Because all `.lrcat` parsing, DuckDB analytics, and snapshot generation still run 100% client-side in your browser, App Engine only needs to serve the built static bundle (`dist/`) and mint short-lived (15-minute) v4 GCS signed URLs for your compact `.lrstat` snapshot and `workspace.json`.
 
 ---
 
@@ -26,7 +26,7 @@ Because all `.lrcat` parsing, DuckDB analytics, and snapshot generation still ru
 Create a private bucket with uniform bucket-level access (no public access):
 
 ```bash
-export GCS_BUCKET="your-shotstats-bucket"
+export GCS_BUCKET="your-lrstat-bucket"
 
 gcloud storage buckets create "gs://${GCS_BUCKET}" \
   --location=us-central1 \
@@ -40,10 +40,10 @@ Update `GCS_BUCKET` in `gcp/app.yaml` to match your bucket name.
 
 ## 3. Configure GCS CORS for Browser Signed URLs
 
-`CloudGcsStore` (`src/lib/snapshotStore.ts`) fetches and uploads the `.shotstats` snapshot **directly between your browser and GCS** using the v4 signed URLs minted by `gcp/server.mjs`. Configure CORS on the bucket to allow `GET` and `PUT` from your App Engine origin:
+`CloudGcsStore` (`src/lib/snapshotStore.ts`) fetches and uploads the `.lrstat` snapshot **directly between your browser and GCS** using the v4 signed URLs minted by `gcp/server.mjs`. Configure CORS on the bucket to allow `GET` and `PUT` from your App Engine origin:
 
 ```bash
-cat <<'EOF' > /tmp/shotstats-cors.json
+cat <<'EOF' > /tmp/lrstat-cors.json
 [
   {
     "origin": ["https://YOUR_GCP_PROJECT_ID.uc.r.appspot.com"],
@@ -55,7 +55,7 @@ cat <<'EOF' > /tmp/shotstats-cors.json
 EOF
 
 gcloud storage buckets update "gs://${GCS_BUCKET}" \
-  --cors-file=/tmp/shotstats-cors.json
+  --cors-file=/tmp/lrstat-cors.json
 ```
 
 *(Replace `.uc.r.appspot.com` with your region's App Engine domain if you did not use `us-central`, or add `http://localhost:8080` while testing locally.)*
@@ -121,7 +121,7 @@ To test `gcp/server.mjs` locally against your GCS bucket without IAP headers:
 
 ```bash
 npm run build
-GCS_BUCKET="your-shotstats-bucket" REQUIRE_IAP="false" node gcp/server.mjs
+GCS_BUCKET="your-lrstat-bucket" REQUIRE_IAP="false" node gcp/server.mjs
 ```
 
 Then open <http://localhost:8080>. Make sure `gcloud auth application-default login` has been run (or `GOOGLE_APPLICATION_CREDENTIALS` is set to a service account key with `storage.objectAdmin`) so local signed URL generation succeeds.

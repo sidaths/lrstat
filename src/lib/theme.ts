@@ -1,6 +1,6 @@
 import type { ResolvedTheme, ThemePreference } from '../types/photo';
 
-export const WORKSPACE_STORAGE_KEY = 'shotstats.workspace.v1';
+export const WORKSPACE_STORAGE_KEY = 'lrstat.workspace.v1';
 const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
 
 export function parseThemePreference(

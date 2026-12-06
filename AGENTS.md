@@ -1,11 +1,11 @@
-# ShotStats — Agent & Developer Guide
+# LRStat — Agent & Developer Guide
 
 ## Directory Layout
 - `../Data/` — Read-only local reference assets (`ss.lrcat`, `proc_lr_db.py`) kept outside this git repository. **Do not modify or commit `Data/`.**
-- `source/` (this git repository, `main` branch) — Contains `AGENTS.md`, the ShotStats web application, tests, and the GCP deployment blueprint.
+- `source/` (this git repository, `main` branch) — Contains `AGENTS.md`, the LRStat web application, tests, and the GCP deployment blueprint.
 
 ## Architecture Overview
-ShotStats runs 100% client-side in the browser (designed for static hosting or Google App Engine + GCS):
+LRStat runs 100% client-side in the browser (designed for static hosting or Google App Engine + GCS):
 1. **Client-Side Catalog Ingestion (`src/workers/`)**
    - Uses `wa-sqlite` with a custom read-only `FileSliceVfs` (`File.slice()` + `FileReaderSync` + 64 KB aligned LRU block cache) inside a Web Worker.
    - Reads only the needed metadata B-tree pages (~130–180 MB) from multi-GB `.lrcat` catalogs (tested on 11.4 GB / 184,705 rows) using 64-bit offsets without loading the file into RAM.

@@ -13,7 +13,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <script>
       try {
-        var raw = localStorage.getItem('shotstats.workspace.v1');
+        var raw = localStorage.getItem('lrstat.workspace.v1');
         var parsed = raw ? JSON.parse(raw) : null;
         var theme = parsed && parsed.theme;
         if (theme === 'light' || theme === 'dark') {
@@ -23,7 +23,7 @@
         }
       } catch (e) {}
     </script>
-    <title>ShotStats — Lightroom Catalog Analytics</title>
+    <title>LRStat — Lightroom Catalog Analytics</title>
   </head>
   <body>
     <div id="root"></div>

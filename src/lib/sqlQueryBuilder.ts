@@ -139,7 +139,7 @@ SELECT
   CASE WHEN cleaned.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
   CASE cleaned.location_source
     WHEN 'lightroom' THEN 'Included in Lightroom'
-    WHEN 'offline_gps' THEN 'Filled by ShotStats'
+    WHEN 'offline_gps' THEN 'Filled by LRStat'
     ELSE 'No Location Name'
   END AS location_source_label
 FROM cleaned
@@ -361,7 +361,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
     case 'location_source':
       return {
         selectExpr: 'location_source_label',
-        orderExpr: `CASE ${alias} WHEN 'Included in Lightroom' THEN 1 WHEN 'Filled by ShotStats' THEN 2 ELSE 3 END`,
+        orderExpr: `CASE ${alias} WHEN 'Included in Lightroom' THEN 1 WHEN 'Filled by LRStat' THEN 2 ELSE 3 END`,
       };
     case 'shoot_name':
       return {

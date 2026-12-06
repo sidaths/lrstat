@@ -176,7 +176,7 @@ export function CatalogInfoDialog({
             </div>
 
             <div className="catalog-info-item">
-              <dt className="catalog-info-label">Filled by ShotStats</dt>
+              <dt className="catalog-info-label">Filled by LRStat</dt>
               <dd className="catalog-info-value">{metadata.offlineGpsFilled.toLocaleString()}</dd>
               <dd className="catalog-info-sub">
                 {pct(metadata.offlineGpsFilled)}% via offline GPS · {noLocationCount.toLocaleString()} unnamed
@@ -209,7 +209,7 @@ export function CatalogInfoDialog({
               }}
             >
               <Download size={15} aria-hidden="true" />
-              <span>Download .shotstats</span>
+              <span>Download .lrstat</span>
             </button>
           )}
           <button type="button" className="btn btn-primary" onClick={onClose}>

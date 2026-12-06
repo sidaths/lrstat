@@ -512,7 +512,7 @@ export function OverviewDashboard({
                   {metadata.lightroomLocationCount.toLocaleString()} included
                 </dd>
                 <dd className="catalog-info-sub">
-                  {metadata.offlineGpsFilled.toLocaleString()} filled by ShotStats
+                  {metadata.offlineGpsFilled.toLocaleString()} filled by LRStat
                 </dd>
               </div>
               <div className="catalog-info-item">

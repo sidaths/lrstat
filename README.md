@@ -1,4 +1,4 @@
-# ShotStats
+# LRStat
 
 **100% client-side analytics for Adobe Lightroom Classic (`.lrcat`) catalogs.**
 
@@ -9,13 +9,13 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 ## Key Features
 
 - **Direct Multi-GB `.lrcat` Ingestion (Read-Only):** Reads SQLite catalog files locally inside a Web Worker using `wa-sqlite` and a custom `File.slice()` virtual filesystem (`FileSliceVfs` with a 64 KB LRU page cache). Streams only the required metadata B-tree pages while skipping heavy `.text` and `.xmp` overflow pages—tested against an 11.4 GB / 184,705-item catalog.
-- **Compact `.shotstats` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.shotstats` file (~3.5 MB for ~185k items) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
-- **Instant Reload via Browser Cache:** Caches snapshots locally in the Origin Private File System (OPFS, with an IndexedDB fallback) so reopening ShotStats restores your library immediately. Exported `.shotstats` files are date-stamped automatically (`<catalog>-YYYY-MM-DD.shotstats`).
-- **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 50m country polygons (`world-atlas`)—completely offline and free—while separately tracking locations included in Lightroom vs. filled by ShotStats.
+- **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (~3.5 MB for ~185k items) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
+- **Instant Reload via Browser Cache:** Caches snapshots locally in the Origin Private File System (OPFS, with an IndexedDB fallback) so reopening LRStat restores your library immediately. Exported `.lrstat` files are date-stamped automatically (`<catalog>-YYYY-MM-DD.lrstat`).
+- **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 50m country polygons (`world-atlas`)—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
 - **5 Curated Analytics Dashboards:**
   - **Overview:** Summary KPIs, shots per year by camera, year × month heatmap, shooting cadence by hour, ratings, pick/reject flags, color labels, yearly EXIF parameter averages, and Catalog & Snapshot Info.
   - **Gear & Optics:** Camera and lens usage, shutter/aperture/focal-length/ISO distributions, body × lens pairings, and lens performance tables.
-  - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. ShotStats location breakdowns, top countries/cities, and top shoots/trips.
+  - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Keeper rates, star rating/flag trends, file formats, virtual copies, keywords, and collections.
   - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions.
 - **Chart Explorer & Custom Board:** Build custom charts across 30+ dimensions (including `UNNEST` keyword/collection dimensions, GPS status, and location source), 10 metrics, and 11 visualization types (bar, stacked, 100% stacked, line, area, donut/pie, treemap, 2D heatmap, world map, and data table), export charts as PNG/CSV, or pin them to your **Custom Board**.
@@ -34,7 +34,7 @@ Columnar Apache Arrow IPC stream
   │  APEX decoding, date validation, bucketing, offline Natural Earth geocoding
   ▼
 In-Browser DuckDB-WASM
-  ├─▶ photos_raw  ──▶ ZSTD Parquet export (.shotstats + embedded KV_METADATA) ──▶ OPFS / Download
+  ├─▶ photos_raw  ──▶ ZSTD Parquet export (.lrstat + embedded KV_METADATA) ──▶ OPFS / Download
   └─▶ photos_clean (live regex + alias SQL view) ──▶ React + Apache ECharts Dashboards
 ```
 
@@ -49,15 +49,15 @@ In-Browser DuckDB-WASM
 ### Install & Run Locally
 
 ```bash
-git clone git@github.com:sidaths/shotstats.git
-cd shotstats
+git clone git@github.com:sidaths/lrstat.git
+cd lrstat
 npm install
 npm run dev
 ```
 
 Open the local URL shown by Vite (default <http://localhost:5173/>), click **Import**, and select either:
 - Your Lightroom Classic `.lrcat` catalog file, **or**
-- A previously exported `.shotstats` snapshot file.
+- A previously exported `.lrstat` snapshot file.
 
 ---
 
@@ -95,7 +95,7 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 
 ## Optional Cloud Hosting (Google Cloud)
 
-If you want to access your `.shotstats` snapshot and workspace remotely from a private personal deployment, see [gcp/README.md](gcp/README.md) for a zero-idle-cost **Google App Engine + private GCS bucket + Identity-Aware Proxy (IAP)** setup where ingestion and DuckDB analytics still run strictly in your browser.
+If you want to access your `.lrstat` snapshot and workspace remotely from a private personal deployment, see [gcp/README.md](gcp/README.md) for a zero-idle-cost **Google App Engine + private GCS bucket + Identity-Aware Proxy (IAP)** setup where ingestion and DuckDB analytics still run strictly in your browser.
 
 ---
 

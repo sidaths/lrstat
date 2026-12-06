@@ -72,7 +72,7 @@ export function ImportDialog({
   const handleFile = async (file: File | undefined) => {
     if (!file || busy) return;
     const lower = file.name.toLowerCase();
-    if (lower.endsWith('.shotstats') || lower.endsWith('.parquet')) {
+    if (lower.endsWith('.lrstat') || lower.endsWith('.parquet')) {
       await onSelectParquet(file);
     } else {
       await onSelectLrcat(file, enableOfflineGps);
@@ -120,14 +120,14 @@ export function ImportDialog({
           }}
         >
           <Upload size={28} color="var(--accent)" aria-hidden="true" />
-          <strong>Drop your .lrcat catalog or .shotstats snapshot here</strong>
+          <strong>Drop your .lrcat catalog or .lrstat snapshot here</strong>
           <p className="card-subtitle">
             Supports multi-GB Lightroom Classic catalogs (reads only metadata B-tree pages).
           </p>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".lrcat,.shotstats,.parquet"
+            accept=".lrcat,.lrstat,.parquet"
             style={{ display: 'none' }}
             onChange={(e) => {
               void handleFile(e.target.files?.[0]);
@@ -142,7 +142,7 @@ export function ImportDialog({
             onClick={() => fileInputRef.current?.click()}
           >
             <FileSpreadsheet size={16} aria-hidden="true" />
-            Choose .lrcat or .shotstats File
+            Choose .lrcat or .lrstat File
           </button>
         </div>
 

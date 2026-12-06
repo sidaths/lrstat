@@ -4,7 +4,7 @@ interface BrandLogoProps {
   title?: string;
 }
 
-/** ShotStats vector emblem: viewfinder corner brackets framing a rising histogram. */
+/** LRStat vector emblem: viewfinder corner brackets framing a rising histogram. */
 export function BrandLogo({ size = 32, className, title }: BrandLogoProps) {
   return (
     <svg

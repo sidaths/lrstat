@@ -184,7 +184,7 @@ class DuckDbEngine {
     if (!meta) {
       return 'FORMAT PARQUET, COMPRESSION ZSTD';
     }
-    return `FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA { shotstats_meta: ${sqlQuote(JSON.stringify(meta))} }`;
+    return `FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA { lrstat_meta: ${sqlQuote(JSON.stringify(meta))} }`;
   }
 
   async init(): Promise<void> {
@@ -257,9 +257,9 @@ class DuckDbEngine {
     await this.applyCleanupRules(rules);
 
     const copyOpts = this.buildParquetCopyOptions(embeddedMeta);
-    await conn.query(`COPY photos_raw TO 'shotstats_snapshot.parquet' (${copyOpts})`);
-    const parquetBuf = await db.copyFileToBuffer('shotstats_snapshot.parquet');
-    await db.dropFile('shotstats_snapshot.parquet');
+    await conn.query(`COPY photos_raw TO 'lrstat_snapshot.parquet' (${copyOpts})`);
+    const parquetBuf = await db.copyFileToBuffer('lrstat_snapshot.parquet');
+    await db.dropFile('lrstat_snapshot.parquet');
     return parquetBuf;
   }
 
@@ -278,18 +278,18 @@ class DuckDbEngine {
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     const { db, conn } = await this.ensureConn();
-    await db.registerFileBuffer('shotstats_snapshot.parquet', parquetBytes.slice());
+    await db.registerFileBuffer('lrstat_snapshot.parquet', parquetBytes.slice());
 
     let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
     try {
       await conn.query(
-        "CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('shotstats_snapshot.parquet')"
+        "CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('lrstat_snapshot.parquet')"
       );
       try {
         const kvRows = await this.runRows<{ key: unknown; value: unknown }>(
-          "SELECT key, value FROM parquet_kv_metadata('shotstats_snapshot.parquet')"
+          "SELECT key, value FROM parquet_kv_metadata('lrstat_snapshot.parquet')"
         );
-        const match = kvRows.find((r) => this.decodeKvText(r.key) === 'shotstats_meta');
+        const match = kvRows.find((r) => this.decodeKvText(r.key) === 'lrstat_meta');
         if (match) {
           embeddedMetadata = parseEmbeddedSnapshotMetadata(this.decodeKvText(match.value));
         }
@@ -297,7 +297,7 @@ class DuckDbEngine {
         // Older snapshots or files without readable KV metadata fall back to null.
       }
     } finally {
-      await db.dropFile('shotstats_snapshot.parquet').catch(() => {});
+      await db.dropFile('lrstat_snapshot.parquet').catch(() => {});
     }
 
     this.hasData = true;
@@ -378,9 +378,9 @@ class DuckDbEngine {
     if (!this.hasData) throw new Error('No catalog snapshot loaded');
     const { db, conn } = await this.ensureConn();
     const copyOpts = this.buildParquetCopyOptions(embeddedMeta ?? this.lastEmbeddedMetadata);
-    await conn.query(`COPY photos_raw TO 'shotstats_export.parquet' (${copyOpts})`);
-    const buf = await db.copyFileToBuffer('shotstats_export.parquet');
-    await db.dropFile('shotstats_export.parquet');
+    await conn.query(`COPY photos_raw TO 'lrstat_export.parquet' (${copyOpts})`);
+    const buf = await db.copyFileToBuffer('lrstat_export.parquet');
+    await db.dropFile('lrstat_export.parquet');
     return buf;
   }
 

@@ -114,7 +114,7 @@ export function Header({
               <Info size={12} aria-hidden="true" />
             </button>
           ) : (
-            <div className="brand-sub">Import .lrcat or .shotstats</div>
+            <div className="brand-sub">Import .lrcat or .lrstat</div>
           )}
         </div>
       </div>
@@ -140,7 +140,7 @@ export function Header({
           type="button"
           className="btn btn-primary btn-icon"
           aria-label="Import catalog or snapshot"
-          title="Import .lrcat or .shotstats"
+          title="Import .lrcat or .lrstat"
           onClick={onOpenImport}
         >
           <FolderUp size={16} aria-hidden="true" />
@@ -214,7 +214,7 @@ export function Header({
               >
                 <Download size={15} aria-hidden="true" />
                 <span>
-                  Download .shotstats
+                  Download .lrstat
                   {metadata?.parquetBytes
                     ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
                     : ''}
