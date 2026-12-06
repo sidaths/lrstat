@@ -154,10 +154,316 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
       };
 }
 
+export interface LegendLayout {
+  mode: 'single' | 'two-row' | 'paged';
+  rows: 1 | 2;
+  bottomPadding: number;
+  pages: string[][][];
+}
+
+export interface ResponsiveLegendResult {
+  option: EChartsOption;
+  page: number;
+  totalPages: number;
+}
+
+let legendMeasureCtx: CanvasRenderingContext2D | null | undefined;
+
+function measureLegendTextWidth(text: string): number {
+  if (legendMeasureCtx === undefined) {
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      legendMeasureCtx = canvas.getContext('2d');
+      if (legendMeasureCtx) {
+        legendMeasureCtx.font = '12px sans-serif';
+      }
+    } else {
+      legendMeasureCtx = null;
+    }
+  }
+  const raw = legendMeasureCtx ? legendMeasureCtx.measureText(text).width : text.length * 7.2;
+  return raw * 1.06;
+}
+
+function measureLegendRowWidth(widths: number[], start: number, end: number, itemGap: number): number {
+  if (end <= start) return 0;
+  let total = 0;
+  for (let i = start; i < end; i++) {
+    total += widths[i];
+    if (i > start) total += itemGap;
+  }
+  return total;
+}
+
+function splitIntoTwoBalancedRows(
+  sliceNames: string[],
+  sliceWidths: number[],
+  maxRowWidth: number,
+  itemGap: number
+): [string[], string[]] | null {
+  let bestSplit = -1;
+  let bestDiff = Infinity;
+  let bestTopWidth = -1;
+  for (let split = 1; split < sliceNames.length; split++) {
+    const w1 = measureLegendRowWidth(sliceWidths, 0, split, itemGap);
+    const w2 = measureLegendRowWidth(sliceWidths, split, sliceNames.length, itemGap);
+    if (w1 <= maxRowWidth && w2 <= maxRowWidth) {
+      const diff = Math.abs(w1 - w2);
+      if (diff < bestDiff - 0.5 || (Math.abs(diff - bestDiff) <= 0.5 && w1 > bestTopWidth)) {
+        bestDiff = diff;
+        bestSplit = split;
+        bestTopWidth = w1;
+      }
+    }
+  }
+  if (bestSplit === -1) return null;
+  return [sliceNames.slice(0, bestSplit), sliceNames.slice(bestSplit)];
+}
+
+/**
+ * Picks a 1-row plain, balanced 2-row plain, or ordered multi-page 2-row
+ * legend layout depending on measured legend labels vs. available chart width.
+ */
+export function computeLegendLayout(names: string[], containerWidth = 640): LegendLayout {
+  if (names.length === 0) {
+    return { mode: 'single', rows: 1, bottomPadding: 46, pages: [[[]]] };
+  }
+  const maxRowWidth = Math.max(200, containerWidth - 24);
+  const itemGap = 10;
+  const itemWidths = names.map((name) => Math.min(maxRowWidth, 32 + measureLegendTextWidth(name)));
+  const totalWidth = measureLegendRowWidth(itemWidths, 0, names.length, itemGap);
+
+  if (totalWidth <= maxRowWidth) {
+    return { mode: 'single', rows: 1, bottomPadding: 46, pages: [[names]] };
+  }
+
+  const twoRow = splitIntoTwoBalancedRows(names, itemWidths, maxRowWidth, itemGap);
+  if (twoRow) {
+    return {
+      mode: 'two-row',
+      rows: 2,
+      bottomPadding: 70,
+      pages: [twoRow],
+    };
+  }
+
+  // Overflow beyond 2 plain rows: pack ordered 2-row pages sequentially.
+  const packRowEnd = (start: number): number => {
+    let width = itemWidths[start];
+    let idx = start + 1;
+    while (idx < names.length && width + itemGap + itemWidths[idx] <= maxRowWidth) {
+      width += itemGap + itemWidths[idx];
+      idx += 1;
+    }
+    return idx;
+  };
+
+  const pages: string[][][] = [];
+  let cursor = 0;
+  while (cursor < names.length) {
+    const row1End = packRowEnd(cursor);
+    if (row1End >= names.length) {
+      pages.push([names.slice(cursor, row1End)]);
+      cursor = row1End;
+      break;
+    }
+    const row2End = packRowEnd(row1End);
+    const balanced = splitIntoTwoBalancedRows(
+      names.slice(cursor, row2End),
+      itemWidths.slice(cursor, row2End),
+      maxRowWidth,
+      itemGap
+    );
+    if (balanced) {
+      pages.push(balanced);
+    } else {
+      pages.push([names.slice(cursor, row1End), names.slice(row1End, row2End)]);
+    }
+    cursor = row2End;
+  }
+
+  return {
+    mode: 'paged',
+    rows: 2,
+    bottomPadding: 70,
+    pages,
+  };
+}
+
+function createLegendRowOption(
+  data: string[],
+  bottom: number,
+  tc: ChartThemeColors,
+  itemGap = 10,
+  selected?: Record<string, boolean>
+) {
+  return {
+    type: 'plain' as const,
+    left: 'center' as const,
+    bottom,
+    padding: [2, 5] as [number, number],
+    itemGap,
+    data,
+    textStyle: { color: tc.text },
+    pageIconColor: tc.text,
+    pageIconInactiveColor: tc.muted,
+    pageTextStyle: { color: tc.text },
+    ...(selected && Object.keys(selected).length > 0 ? { selected } : {}),
+  };
+}
+
+function buildLegendOptionForPage(
+  layout: LegendLayout,
+  pageIndex: number,
+  tc: ChartThemeColors,
+  itemGap = 10,
+  selected?: Record<string, boolean>
+): NonNullable<EChartsOption['legend']> {
+  const safePage = Math.max(0, Math.min(pageIndex, layout.pages.length - 1));
+  const pageRows = layout.pages[safePage] ?? [[]];
+  if (layout.rows === 1) {
+    return createLegendRowOption(pageRows[0] ?? [], 0, tc, itemGap, selected);
+  }
+  if (pageRows.length === 1) {
+    return createLegendRowOption(pageRows[0], 24, tc, itemGap, selected);
+  }
+  return [
+    createLegendRowOption(pageRows[0], 24, tc, itemGap, selected),
+    createLegendRowOption(pageRows[1], 0, tc, itemGap, selected),
+  ];
+}
+
+export function buildLegendOption(
+  names: string[],
+  tc: ChartThemeColors,
+  containerWidth = 640,
+  page = 0
+): NonNullable<EChartsOption['legend']> {
+  const layout = computeLegendLayout(names, containerWidth);
+  return buildLegendOptionForPage(layout, page, tc);
+}
+
+/**
+ * Extracts ordered legend label names from a chart option's series or pie data.
+ */
+export function extractLegendNames(option: EChartsOption): string[] {
+  if (!option.legend) return [];
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  if (seriesArr.length === 0) return [];
+
+  const first = seriesArr[0] as { type?: unknown; data?: unknown };
+  if (first?.type === 'pie') {
+    return (Array.isArray(first.data) ? first.data : [])
+      .map((d) => String((d as { name?: unknown })?.name ?? ''))
+      .filter(Boolean);
+  }
+  return seriesArr
+    .map((s) => String((s as { name?: unknown })?.name ?? ''))
+    .filter(Boolean);
+}
+
+/**
+ * Resolves a chart option's responsive legend (1-row, balanced 2-row, or unified
+ * 2-row paged) along with the clamped page index and total page count.
+ */
+export function resolveResponsiveLegend(
+  option: EChartsOption,
+  containerWidth: number,
+  page = 0,
+  selected?: Record<string, boolean>
+): ResponsiveLegendResult {
+  if (!option.legend || containerWidth <= 0) {
+    return { option, page: 0, totalPages: 1 };
+  }
+
+  const baseLegend = (Array.isArray(option.legend) ? option.legend[0] : option.legend) as
+    | {
+        itemGap?: number;
+        textStyle?: { color?: string };
+        pageIconColor?: string;
+        pageIconInactiveColor?: string;
+      }
+    | undefined;
+  if (!baseLegend) {
+    return { option, page: 0, totalPages: 1 };
+  }
+
+  const names = extractLegendNames(option);
+  if (names.length === 0) {
+    return { option, page: 0, totalPages: 1 };
+  }
+
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  const first = seriesArr[0] as { type?: unknown; data?: unknown };
+  const isPie = first?.type === 'pie';
+
+  const itemGap = baseLegend.itemGap ?? 10;
+  const textColor = String(baseLegend.textStyle?.color ?? '#c8cdd5');
+  const mutedColor = String(baseLegend.pageIconInactiveColor ?? '#8e96a3');
+  const tc = { text: textColor, muted: mutedColor } as ChartThemeColors;
+  const layout = computeLegendLayout(names, containerWidth);
+  const safePage = Math.max(0, Math.min(page, layout.pages.length - 1));
+  const legendOption = buildLegendOptionForPage(layout, safePage, tc, itemGap, selected);
+
+  const next: EChartsOption = {
+    ...option,
+    legend: legendOption,
+  };
+
+  if (isPie) {
+    const nextFirst = {
+      ...first,
+      center: layout.rows === 2 ? ['50%', '41%'] : ['50%', '46%'],
+      radius: layout.rows === 2 ? ['38%', '64%'] : ['42%', '72%'],
+    };
+    next.series = Array.isArray(option.series)
+      ? ([nextFirst, ...seriesArr.slice(1)] as EChartsOption['series'])
+      : (nextFirst as EChartsOption['series']);
+  } else if (option.grid && !Array.isArray(option.grid)) {
+    const xAxisObj = Array.isArray(option.xAxis) ? option.xAxis[0] : option.xAxis;
+    const rotate = Number(
+      (xAxisObj as { axisLabel?: { rotate?: number } } | undefined)?.axisLabel?.rotate ?? 0
+    );
+    const hasRotatedX = rotate > 0;
+    next.grid = {
+      ...option.grid,
+      bottom: layout.rows === 2 ? (hasRotatedX ? 96 : 70) : hasRotatedX ? 74 : 46,
+    };
+  }
+
+  return {
+    option: next,
+    page: safePage,
+    totalPages: layout.pages.length,
+  };
+}
+
+/**
+ * Adapts an existing EChartsOption's legend (`plain` 1/2 rows vs. unified 2-row
+ * paged) and bottom spacing/pie center when the host container resizes.
+ */
+export function applyResponsiveLegend(
+  option: EChartsOption,
+  containerWidth: number,
+  page = 0,
+  selected?: Record<string, boolean>
+): EChartsOption {
+  return resolveResponsiveLegend(option, containerWidth, page, selected).option;
+}
+
 export function buildSeriesOption(
   config: Pick<ExplorerChartConfig, 'chartType' | 'metric'>,
   rows: ExplorerRow[],
-  theme: 'dark' | 'light'
+  theme: 'dark' | 'light',
+  containerWidth = 640
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
@@ -179,6 +485,7 @@ export function buildSeriesOption(
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
       return { name: cat, value: sum };
     });
+    const legendLayout = computeLegendLayout(categories, containerWidth);
     return {
       color: tc.palette,
       tooltip: {
@@ -189,19 +496,12 @@ export function buildSeriesOption(
         extraCssText: tc.tooltipShadow,
         formatter: `{b}: {c}${ySuffix} ({d}%)`,
       },
-      legend: {
-        type: 'scroll',
-        bottom: 0,
-        textStyle: { color: tc.text },
-        pageIconColor: tc.text,
-        pageIconInactiveColor: tc.muted,
-        pageTextStyle: { color: tc.text },
-      },
+      legend: buildLegendOption(categories, tc, containerWidth),
       series: [
         {
           type: 'pie',
-          radius: ['42%', '72%'],
-          center: ['50%', '46%'],
+          radius: legendLayout.rows === 2 ? ['38%', '64%'] : ['42%', '72%'],
+          center: legendLayout.rows === 2 ? ['50%', '41%'] : ['50%', '46%'],
           itemStyle: { borderRadius: 4, borderColor: tc.surface, borderWidth: 2 },
           label: { color: tc.text, formatter: '{b}: {d}%' },
           labelLine: { lineStyle: { color: tc.muted } },
@@ -381,6 +681,21 @@ export function buildSeriesOption(
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
 
+  const hasRotatedX = !isHorizontal && orderedCategories.length > 12;
+  const legendLayout =
+    seriesNames.length > 1 ? computeLegendLayout(seriesNames, containerWidth) : null;
+  const gridBottom = legendLayout
+    ? legendLayout.rows === 2
+      ? hasRotatedX
+        ? 96
+        : 70
+      : hasRotatedX
+        ? 74
+        : 46
+    : hasRotatedX
+      ? 64
+      : 34;
+
   return {
     color: tc.palette,
     tooltip: {
@@ -396,21 +711,12 @@ export function buildSeriesOption(
       extraCssText: tc.tooltipShadow,
     },
     legend:
-      seriesNames.length > 1
-        ? {
-            type: 'scroll',
-            bottom: 0,
-            textStyle: { color: tc.text },
-            pageIconColor: tc.text,
-            pageIconInactiveColor: tc.muted,
-            pageTextStyle: { color: tc.text },
-          }
-        : undefined,
+      seriesNames.length > 1 ? buildLegendOption(seriesNames, tc, containerWidth) : undefined,
     grid: {
       left: isHorizontal ? 140 : 52,
       right: 18,
       top: 18,
-      bottom: seriesNames.length > 1 ? 46 : !isHorizontal && orderedCategories.length > 12 ? 64 : 34,
+      bottom: gridBottom,
     },
     xAxis: isHorizontal
       ? (valueAxis as echarts.XAXisComponentOption)

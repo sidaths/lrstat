@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyResponsiveLegend,
   buildHeatmapEChartOption,
   buildSeriesOption,
   CHART_PALETTE_DARK,
   CHART_PALETTE_LIGHT,
+  computeLegendLayout,
   getThemeColors,
+  resolveResponsiveLegend,
   scaleHeatmapValue,
   unscaleHeatmapValue,
 } from '../chartOptions';
@@ -251,5 +254,132 @@ describe('chartOptions theming', () => {
     expect(hStacked100.series.every((s) => s.type === 'bar' && s.stack === 'total')).toBe(true);
     expect(hStacked100.series[0].data).toEqual([30, 60]);
     expect(hStacked100.series[1].data).toEqual([70, 40]);
+  });
+
+  it('uses 1-row plain, balanced 2-row plain, or unified 2-row paged legends', () => {
+    const shortNames = ['Sony A7 IV', 'Canon R5'];
+    expect(computeLegendLayout(shortNames, 640)).toEqual({
+      mode: 'single',
+      rows: 1,
+      bottomPadding: 46,
+      pages: [[shortNames]],
+    });
+
+    const mediumNames = Array.from({ length: 8 }, (_, i) => `Lens Model ${i + 1}`);
+    const mediumLayout = computeLegendLayout(mediumNames, 600);
+    expect(mediumLayout.mode).toBe('two-row');
+    expect(mediumLayout.rows).toBe(2);
+    expect(mediumLayout.bottomPadding).toBe(70);
+    expect(mediumLayout.pages).toHaveLength(1);
+    expect(mediumLayout.pages[0]).toHaveLength(2);
+    expect(mediumLayout.pages[0].flat()).toEqual(mediumNames);
+    expect(mediumLayout.pages[0][0].length).toBeGreaterThanOrEqual(mediumLayout.pages[0][1].length);
+
+    const manyNames = Array.from({ length: 25 }, (_, i) => `Custom Lens ${i + 1}`);
+    const pagedLayout = computeLegendLayout(manyNames, 500);
+    expect(pagedLayout.mode).toBe('paged');
+    expect(pagedLayout.rows).toBe(2);
+    expect(pagedLayout.bottomPadding).toBe(70);
+    expect(pagedLayout.pages.length).toBeGreaterThan(1);
+    expect(pagedLayout.pages.flat(2)).toEqual(manyNames);
+    for (const p of pagedLayout.pages) {
+      expect(p.length).toBeGreaterThanOrEqual(1);
+      expect(p.length).toBeLessThanOrEqual(2);
+    }
+
+    const pieRows: ExplorerRow[] = mediumNames.map((n, i) => ({
+      x_val: n,
+      series_val: 'Total',
+      metric_val: 100 - i * 5,
+      row_count: 100 - i * 5,
+    }));
+    const pie2Rows = buildSeriesOption(
+      { chartType: 'pie', metric: 'count' },
+      pieRows,
+      'dark',
+      600
+    ) as {
+      legend: Array<{ type: string; left: string; bottom: number; data: string[] }>;
+      series: Array<{ center: [string, string]; radius: [string, string] }>;
+    };
+    expect(Array.isArray(pie2Rows.legend)).toBe(true);
+    expect(pie2Rows.legend).toHaveLength(2);
+    expect(pie2Rows.legend[0]).toMatchObject({ type: 'plain', left: 'center', bottom: 24 });
+    expect(pie2Rows.legend[1]).toMatchObject({ type: 'plain', left: 'center', bottom: 0 });
+    expect(pie2Rows.series[0].center).toEqual(['50%', '41%']);
+    expect(pie2Rows.series[0].radius).toEqual(['38%', '64%']);
+
+    const tenSeriesRows: ExplorerRow[] = Array.from({ length: 10 }, (_, i) => ({
+      x_val: '2025',
+      series_val: `Series ${String(i + 1).padStart(2, '0')} X`,
+      metric_val: 50 + i,
+      row_count: 50 + i,
+    }));
+    const tenNames = tenSeriesRows.map((r) => r.series_val);
+    const baseOpt = buildSeriesOption(
+      { chartType: 'stacked_bar', metric: 'count' },
+      tenSeriesRows,
+      'dark',
+      400
+    );
+    const narrowPage0Res = resolveResponsiveLegend(baseOpt, 400, 0);
+    expect(narrowPage0Res.page).toBe(0);
+    expect(narrowPage0Res.totalPages).toBeGreaterThan(1);
+    const narrowPage0 = narrowPage0Res.option as {
+      legend: Array<{ type: string; left: string; bottom: number; data: string[] }>;
+      grid: { bottom: number };
+    };
+    expect(narrowPage0.legend).toHaveLength(2);
+    expect(narrowPage0.legend[0]).toMatchObject({ type: 'plain', left: 'center', bottom: 24 });
+    expect(narrowPage0.legend[1]).toMatchObject({ type: 'plain', left: 'center', bottom: 0 });
+    expect(narrowPage0.grid.bottom).toBe(70);
+
+    const hiddenFirst = { [tenNames[0]]: false };
+    const narrowPage1Res = resolveResponsiveLegend(baseOpt, 400, 1, hiddenFirst);
+    expect(narrowPage1Res.page).toBe(1);
+    const narrowPage1Legend = narrowPage1Res.option.legend;
+    const page1Rows = Array.isArray(narrowPage1Legend) ? narrowPage1Legend : [narrowPage1Legend];
+    const page1Names = page1Rows.flatMap((row) => (row as { data: string[] }).data);
+    const page0Count = narrowPage0.legend[0].data.length + narrowPage0.legend[1].data.length;
+    expect(page1Names).toEqual(tenNames.slice(page0Count, page0Count + page1Names.length));
+    for (const row of page1Rows) {
+      expect((row as { selected?: Record<string, boolean> }).selected).toEqual(hiddenFirst);
+    }
+
+    const clampedOut = resolveResponsiveLegend(baseOpt, 400, 99);
+    expect(clampedOut.page).toBe(narrowPage0Res.totalPages - 1);
+
+    const mediumRes = resolveResponsiveLegend(baseOpt, 900);
+    expect(mediumRes.totalPages).toBe(1);
+    const medium = applyResponsiveLegend(baseOpt, 900) as {
+      legend: Array<{ type: string; left: string; bottom: number }>;
+      grid: { bottom: number };
+    };
+    expect(medium.legend).toHaveLength(2);
+    expect(medium.legend[0]).toMatchObject({ type: 'plain', left: 'center', bottom: 24 });
+    expect(medium.legend[1]).toMatchObject({ type: 'plain', left: 'center', bottom: 0 });
+    expect(medium.grid.bottom).toBe(70);
+
+    const wideRes = resolveResponsiveLegend(baseOpt, 1800);
+    expect(wideRes.totalPages).toBe(1);
+    const wide = applyResponsiveLegend(baseOpt, 1800) as {
+      legend: { type: string; left: string; bottom: number };
+      grid: { bottom: number };
+    };
+    expect(Array.isArray(wide.legend)).toBe(false);
+    expect(wide.legend).toMatchObject({ type: 'plain', left: 'center', bottom: 0 });
+    expect(wide.grid.bottom).toBe(46);
+
+    const worldOpt = buildSeriesOption(
+      { chartType: 'world_map', metric: 'count' },
+      [{ x_val: 'Japan', series_val: 'Total', metric_val: 10, row_count: 10 }],
+      'dark'
+    );
+    expect(applyResponsiveLegend(worldOpt, 500)).toBe(worldOpt);
+    expect(resolveResponsiveLegend(worldOpt, 500)).toEqual({
+      option: worldOpt,
+      page: 0,
+      totalPages: 1,
+    });
   });
 });

@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
-import { Download, Compass } from 'lucide-react';
+import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
+import { extractLegendNames, resolveResponsiveLegend } from '../lib/chartOptions';
 import { FullscreenButton, usePanelFullscreen } from './PanelCard';
 
 export interface GeoRoamInfo {
@@ -51,8 +52,32 @@ export function EChartCard({
   chartReadyRef.current = onChartReady;
   const optionRef = useRef(option);
   optionRef.current = option;
+  const mergeOptionRef = useRef(mergeOption);
+  mergeOptionRef.current = mergeOption;
+  const hostWidthRef = useRef(0);
+  const [legendPage, setLegendPage] = useState(0);
+  const [legendTotalPages, setLegendTotalPages] = useState(1);
+  const legendPageRef = useRef(0);
+  const legendSelectedRef = useRef<Record<string, boolean>>({});
+  const legendNamesKeyRef = useRef('');
   const hasHost = !emptyMessage;
   const { isFullscreen, toggleFullscreen } = usePanelFullscreen();
+
+  const syncSelectionForOption = (opt: EChartsOption) => {
+    const names = extractLegendNames(opt);
+    const key = names.join('\0');
+    if (key !== legendNamesKeyRef.current) {
+      legendNamesKeyRef.current = key;
+      legendPageRef.current = 0;
+      setLegendPage(0);
+      const valid = new Set(names);
+      const nextSelected: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(legendSelectedRef.current)) {
+        if (valid.has(k)) nextSelected[k] = v;
+      }
+      legendSelectedRef.current = nextSelected;
+    }
+  };
 
   useEffect(() => {
     if (!hasHost) {
@@ -64,8 +89,28 @@ export function EChartCard({
 
     const chart = echarts.init(el);
     chartRef.current = chart;
-    chart.setOption(optionRef.current, { notMerge: true });
+    hostWidthRef.current = el.clientWidth || 640;
+    syncSelectionForOption(optionRef.current);
+    const initialResolved = resolveResponsiveLegend(
+      optionRef.current,
+      hostWidthRef.current,
+      legendPageRef.current,
+      legendSelectedRef.current
+    );
+    legendPageRef.current = initialResolved.page;
+    setLegendPage(initialResolved.page);
+    setLegendTotalPages(initialResolved.totalPages);
+    chart.setOption(initialResolved.option, {
+      notMerge: true,
+    });
     chartReadyRef.current?.(chart);
+
+    chart.on('legendselectchanged', (params: unknown) => {
+      const sel = (params as { selected?: Record<string, boolean> })?.selected;
+      if (sel) {
+        legendSelectedRef.current = { ...legendSelectedRef.current, ...sel };
+      }
+    });
 
     chart.on('click', (params: unknown) => {
       const p = params as { name?: string; seriesName?: string; value?: unknown };
@@ -117,6 +162,29 @@ export function EChartCard({
 
     const ro = new ResizeObserver(() => {
       chart.resize();
+      const w = el.clientWidth;
+      if (
+        w > 0 &&
+        Math.abs(w - hostWidthRef.current) >= 24 &&
+        optionRef.current.legend
+      ) {
+        hostWidthRef.current = w;
+        const resolved = resolveResponsiveLegend(
+          optionRef.current,
+          w,
+          legendPageRef.current,
+          legendSelectedRef.current
+        );
+        legendPageRef.current = resolved.page;
+        setLegendPage(resolved.page);
+        setLegendTotalPages(resolved.totalPages);
+        chart.setOption(
+          resolved.option,
+          mergeOptionRef.current
+            ? { notMerge: false, replaceMerge: ['legend'] }
+            : { notMerge: true }
+        );
+      }
     });
     ro.observe(el);
 
@@ -130,7 +198,22 @@ export function EChartCard({
 
   useEffect(() => {
     if (!chartRef.current || !hasHost) return;
-    chartRef.current.setOption(option, { notMerge: !mergeOption });
+    const w = hostRef.current?.clientWidth || hostWidthRef.current || 640;
+    hostWidthRef.current = w;
+    syncSelectionForOption(option);
+    const resolved = resolveResponsiveLegend(
+      option,
+      w,
+      legendPageRef.current,
+      legendSelectedRef.current
+    );
+    legendPageRef.current = resolved.page;
+    setLegendPage(resolved.page);
+    setLegendTotalPages(resolved.totalPages);
+    chartRef.current.setOption(
+      resolved.option,
+      mergeOption ? { notMerge: false, replaceMerge: ['legend'] } : { notMerge: true }
+    );
   }, [option, hasHost, mergeOption]);
 
   useEffect(() => {
@@ -139,6 +222,22 @@ export function EChartCard({
     });
     return () => cancelAnimationFrame(id);
   }, [isFullscreen]);
+
+  const handleLegendPageChange = (nextPage: number) => {
+    const clamped = Math.max(0, Math.min(nextPage, legendTotalPages - 1));
+    legendPageRef.current = clamped;
+    setLegendPage(clamped);
+    const resolved = resolveResponsiveLegend(
+      optionRef.current,
+      hostWidthRef.current || 640,
+      clamped,
+      legendSelectedRef.current
+    );
+    chartRef.current?.setOption(
+      { legend: resolved.option.legend },
+      { notMerge: false, replaceMerge: ['legend'] }
+    );
+  };
 
   const handleDownloadPng = () => {
     if (!chartRef.current) return;
@@ -211,6 +310,31 @@ export function EChartCard({
           className="chart-host"
           style={{ blockSize: isFullscreen ? undefined : height, opacity: loading ? 0.5 : 1 }}
         />
+      )}
+      {!emptyMessage && legendTotalPages > 1 && (
+        <div className="chart-legend-pager" role="navigation" aria-label="Legend pages">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm chart-legend-pager-btn"
+            onClick={() => handleLegendPageChange(legendPage - 1)}
+            disabled={legendPage <= 0}
+            aria-label="Previous legend page"
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+          </button>
+          <span className="chart-legend-pager-label">
+            {legendPage + 1} / {legendTotalPages}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm chart-legend-pager-btn"
+            onClick={() => handleLegendPageChange(legendPage + 1)}
+            disabled={legendPage >= legendTotalPages - 1}
+            aria-label="Next legend page"
+          >
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        </div>
       )}
     </section>
   );

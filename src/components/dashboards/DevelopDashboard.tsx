@@ -3,7 +3,9 @@ import type { EChartsOption } from 'echarts';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import {
+  buildLegendOption,
   buildSeriesOption,
+  computeLegendLayout,
   getThemeColors,
 } from '../../lib/chartOptions';
 import {
@@ -173,6 +175,10 @@ export function DevelopDashboard({
     const years = timeline.map((r) => String(r.year));
     const isLine = timelineMode === 'line';
 
+    const legendNames = TIMELINE_SERIES.map((s) => s.name);
+    const legendLayout = computeLegendLayout(legendNames);
+    const hasRotatedYears = years.length > 14;
+
     return {
       color: tc.palette,
       tooltip: {
@@ -187,19 +193,19 @@ export function DevelopDashboard({
         textStyle: { color: tc.text },
         extraCssText: tc.tooltipShadow,
       },
-      legend: {
-        type: 'scroll',
-        bottom: 0,
-        textStyle: { color: tc.text },
-        pageIconColor: tc.text,
-        pageIconInactiveColor: tc.muted,
-        pageTextStyle: { color: tc.text },
-      },
+      legend: buildLegendOption(legendNames, tc),
       grid: {
         left: 56,
         right: 18,
         top: 18,
-        bottom: 46,
+        bottom:
+          legendLayout.rows === 2
+            ? hasRotatedYears
+              ? 96
+              : 70
+            : hasRotatedYears
+              ? 74
+              : 46,
       },
       xAxis: {
         type: 'category',
