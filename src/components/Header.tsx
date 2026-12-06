@@ -101,7 +101,9 @@ export function Header({
           SS
         </div>
         <div>
-          <div className="brand-title">ShotStats</div>
+          <div className="brand-title" title={metadata?.sourceFileName}>
+            {metadata ? metadata.sourceFileName : 'No catalog loaded'}
+          </div>
           {metadata ? (
             <button
               type="button"
@@ -109,13 +111,11 @@ export function Header({
               onClick={onOpenCatalogInfo}
               title="View catalog scan stats & metadata"
             >
-              <span>
-                {metadata.sourceFileName} · {metadata.totalRows.toLocaleString()} items
-              </span>
+              <span>{metadata.totalRows.toLocaleString()} items</span>
               <Info size={12} aria-hidden="true" />
             </button>
           ) : (
-            <div className="brand-sub">No catalog loaded</div>
+            <div className="brand-sub">Import .lrcat or .shotstats</div>
           )}
         </div>
       </div>

@@ -23,6 +23,7 @@
   align-items: center;
   gap: 10px;
   min-inline-size: 0;
+  max-inline-size: 100%;
   justify-self: start;
 }
 
@@ -46,6 +47,9 @@
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-sub {
