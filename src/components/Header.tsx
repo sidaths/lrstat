@@ -100,7 +100,7 @@ export function Header({
         <div className="brand-mark" aria-hidden="true">
           SS
         </div>
-        <div>
+        <div className="brand-text">
           <div className="brand-title" title={metadata?.sourceFileName}>
             {metadata ? metadata.sourceFileName : 'No catalog loaded'}
           </div>

@@ -22,30 +22,39 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  inline-size: 100%;
   min-inline-size: 0;
   max-inline-size: 100%;
   justify-self: start;
 }
 
-.brand > div {
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   min-inline-size: 0;
+  flex: 1;
 }
 
 .brand-mark {
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: 32px;
+  block-size: 32px;
   border-radius: 8px;
   background: var(--brand-gradient);
   color: var(--brand-text);
   display: grid;
   place-items: center;
+  font-size: 13px;
   font-weight: 700;
+  line-height: 1;
   flex-shrink: 0;
 }
 
 .brand-title {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.02em;
   white-space: nowrap;
   overflow: hidden;
@@ -54,6 +63,7 @@
 
 .brand-sub {
   font-size: 11px;
+  line-height: 1.2;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -214,6 +224,11 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+  }
+
+  .brand {
+    inline-size: auto;
+    flex: 1;
   }
 
   .main-nav {
@@ -762,15 +777,17 @@
 }
 
 .brand-sub-btn {
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-inline-size: 100%;
-  padding: 1px 6px;
-  margin-inline-start: -6px;
+  gap: 4px;
+  max-inline-size: calc(100% + 10px);
+  padding: 1px 5px;
+  margin: -1px -5px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
+  overflow: visible;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
@@ -778,6 +795,10 @@
 .brand-sub-btn span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.brand-sub-btn svg {
+  flex-shrink: 0;
 }
 
 .brand-sub-btn:hover,
