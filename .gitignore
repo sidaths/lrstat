@@ -5,6 +5,8 @@ dist/
 *.lrcat
 *.lrcat-*
 *.parquet
-*.shotstats
+*.lrstat
 .DS_Store
 coverage/
+.firebase/
+.vite/

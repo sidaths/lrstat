@@ -109,6 +109,8 @@ export interface CleanupRules {
   camera: FieldCleanupRules;
   lens: FieldCleanupRules;
   country: FieldCleanupRules;
+  cameraBrand: FieldCleanupRules;
+  lensBrand: FieldCleanupRules;
 }
 
 export type MediaFilter = 'photos' | 'all' | 'videos';
@@ -121,7 +123,9 @@ export interface GlobalFilters {
   yearFrom: number | null;
   yearTo: number | null;
   cameras: string[];
+  cameraBrands: string[];
   lenses: string[];
+  lensBrands: string[];
   countries: string[];
   fileFormats: string[];
   media: MediaFilter;
@@ -149,6 +153,8 @@ export type ChartKind =
   | 'hbar'
   | 'stacked_bar'
   | 'stacked_bar_100'
+  | 'stacked_hbar'
+  | 'stacked_hbar_100'
   | 'line'
   | 'area'
   | 'pie'
@@ -164,7 +170,9 @@ export type DimensionKey =
   | 'day_of_week'
   | 'hour'
   | 'camera'
+  | 'camera_brand'
   | 'lens'
+  | 'lens_brand'
   | 'focal_length_bucket'
   | 'aperture_bucket'
   | 'shutter_bucket'
@@ -206,6 +214,8 @@ export type MetricKey =
 
 export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc';
 
+export type TopSeriesMode = 'count' | 'percentile';
+
 export interface ExplorerChartConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
@@ -213,6 +223,8 @@ export interface ExplorerChartConfig {
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
   topN: number;
+  topMode?: TopSeriesMode;
+  topPercentile?: number;
   sortOrder: SortOrder;
   hideUnknown: boolean;
 }
@@ -221,6 +233,7 @@ export interface SavedChart {
   id: string;
   title: string;
   width: 'half' | 'full';
+  height?: 'half' | 'full';
   config: ExplorerChartConfig;
   createdAt: string;
 }

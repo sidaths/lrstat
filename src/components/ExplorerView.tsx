@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookmarkPlus, Download, Table2 } from 'lucide-react';
 import { EChartCard } from './EChart';
-import { buildHeatmapEChartOption, buildSeriesOption } from '../lib/chartOptions';
+import { PanelCard } from './PanelCard';
+import {
+  buildHeatmapEChartOption,
+  buildSeriesOption,
+  formatChartDataSummary,
+} from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
   ChartKind,
@@ -23,8 +28,10 @@ interface ExplorerViewProps {
 const CHART_TYPES: { id: ChartKind; label: string }[] = [
   { id: 'bar', label: 'Bar (Vertical)' },
   { id: 'hbar', label: 'Bar (Horizontal)' },
-  { id: 'stacked_bar', label: 'Stacked Bar' },
-  { id: 'stacked_bar_100', label: '100% Stacked Bar' },
+  { id: 'stacked_bar', label: 'Stacked Bar (Vertical)' },
+  { id: 'stacked_bar_100', label: '100% Stacked Bar (Vertical)' },
+  { id: 'stacked_hbar', label: 'Stacked Bar (Horizontal)' },
+  { id: 'stacked_hbar_100', label: '100% Stacked Bar (Horizontal)' },
   { id: 'line', label: 'Line' },
   { id: 'area', label: 'Area' },
   { id: 'pie', label: 'Donut / Pie' },
@@ -41,7 +48,9 @@ const DIMENSIONS: { id: DimensionKey; label: string }[] = [
   { id: 'day_of_week', label: 'Day of Week' },
   { id: 'hour', label: 'Hour of Day' },
   { id: 'camera', label: 'Camera' },
+  { id: 'camera_brand', label: 'Camera Brand' },
   { id: 'lens', label: 'Lens' },
+  { id: 'lens_brand', label: 'Lens Brand' },
   { id: 'focal_length_bucket', label: 'Focal Length Bucket' },
   { id: 'aperture_bucket', label: 'Aperture Bucket' },
   { id: 'shutter_bucket', label: 'Shutter Speed Bucket' },
@@ -104,6 +113,19 @@ const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
       xDim: 'year',
       yDim: 'month',
       breakdownDim: 'lens',
+      metric: 'count',
+      topN: 10,
+      sortOrder: 'dim_asc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Lens Brands / Year',
+    config: {
+      chartType: 'stacked_bar_100',
+      xDim: 'year',
+      yDim: 'month',
+      breakdownDim: 'lens_brand',
       metric: 'count',
       topN: 10,
       sortOrder: 'dim_asc',
@@ -205,6 +227,7 @@ export function ExplorerView({
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<'half' | 'full'>('half');
+  const [saveHeight, setSaveHeight] = useState<'half' | 'full'>('half');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -284,7 +307,7 @@ export function ExplorerView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `shotstats-${config.xDim}-${config.metric}.csv`;
+    a.download = `lrstat-${config.xDim}-${config.metric}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -295,6 +318,7 @@ export function ExplorerView({
       id: `chart-${Date.now()}`,
       title,
       width: saveWidth,
+      height: saveHeight,
       config: { ...config },
       createdAt: new Date().toISOString(),
     });
@@ -421,15 +445,67 @@ export function ExplorerView({
         </div>
 
         <div className="form-group">
-          <label htmlFor="exp-topn">Top N Series / Categories ({config.topN})</label>
-          <input
-            id="exp-topn"
-            type="range"
-            min={3}
-            max={25}
-            value={config.topN}
-            onChange={(e) => patch({ topN: Number(e.target.value) })}
-          />
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+            }}
+          >
+            <label htmlFor="exp-topn">
+              {config.topMode === 'percentile'
+                ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`
+                : `Top N Series / Categories (${config.topN})`}
+            </label>
+            <div className="segmented" role="group" aria-label="Series limit mode">
+              <button
+                type="button"
+                aria-pressed={config.topMode !== 'percentile'}
+                onClick={() => patch({ topMode: 'count' })}
+              >
+                Top N
+              </button>
+              <button
+                type="button"
+                aria-pressed={config.topMode === 'percentile'}
+                onClick={() =>
+                  patch({
+                    topMode: 'percentile',
+                    topPercentile: config.topPercentile ?? 90,
+                  })
+                }
+              >
+                Percentile
+              </button>
+            </div>
+          </div>
+          {config.topMode === 'percentile' ? (
+            <>
+              <input
+                id="exp-topn"
+                type="range"
+                min={50}
+                max={99}
+                step={1}
+                value={config.topPercentile ?? 90}
+                onChange={(e) => patch({ topPercentile: Number(e.target.value) })}
+              />
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Includes top series covering {config.topPercentile ?? 90}% of shots (max 50)
+              </span>
+            </>
+          ) : (
+            <input
+              id="exp-topn"
+              type="range"
+              min={3}
+              max={50}
+              value={config.topN}
+              onChange={(e) => patch({ topN: Number(e.target.value) })}
+            />
+          )}
         </div>
 
         <label className="filter-toggle">
@@ -452,17 +528,31 @@ export function ExplorerView({
             value={saveTitle}
             onChange={(e) => setSaveTitle(e.target.value)}
           />
-          <div style={{ display: 'flex', gap: 6, marginBlockStart: 4 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlockStart: 4 }}>
             <select
               aria-label="Saved card width"
               value={saveWidth}
               onChange={(e) => setSaveWidth(e.target.value as 'half' | 'full')}
-              style={{ flex: 1 }}
+              style={{ flex: '1 1 110px' }}
             >
               <option value="half">Half Width</option>
               <option value="full">Full Width</option>
             </select>
-            <button type="button" className="btn btn-primary" onClick={handleSave}>
+            <select
+              aria-label="Saved card height"
+              value={saveHeight}
+              onChange={(e) => setSaveHeight(e.target.value as 'half' | 'full')}
+              style={{ flex: '1 1 110px' }}
+            >
+              <option value="half">Half Height</option>
+              <option value="full">Full Height</option>
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleSave}
+              style={{ flex: '1 0 100%' }}
+            >
               <BookmarkPlus size={14} aria-hidden="true" />
               <span>Save</span>
             </button>
@@ -477,9 +567,9 @@ export function ExplorerView({
         {config.chartType !== 'table' && (
           <EChartCard
             title={autoTitle}
-            subtitle={`${rows.length.toLocaleString()} plotted rows`}
+            subtitle={formatChartDataSummary(config, rows, heatCells)}
             option={chartOption}
-            height={480}
+            height={saveHeight === 'full' ? 680 : 440}
             className="col-12"
             loading={loading}
             emptyMessage={rows.length === 0 && !loading ? 'No matching data' : undefined}
@@ -503,17 +593,16 @@ export function ExplorerView({
         )}
 
         {(showTable || config.chartType === 'table') && (
-          <section className="card">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">{autoTitle} — Underlying Data</h3>
-                <p className="card-subtitle">{rows.length.toLocaleString()} rows</p>
-              </div>
+          <PanelCard
+            title={`${autoTitle} — Underlying Data`}
+            subtitle={`${rows.length.toLocaleString()} rows`}
+            headerRight={
               <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
                 <Download size={13} aria-hidden="true" />
                 <span>Export CSV</span>
               </button>
-            </div>
+            }
+          >
             <div className="table-wrap" style={{ maxBlockSize: 420 }}>
               <table className="data-table">
                 <thead>
@@ -536,7 +625,7 @@ export function ExplorerView({
                 </tbody>
               </table>
             </div>
-          </section>
+          </PanelCard>
         )}
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FolderUp, Sparkles } from 'lucide-react';
+import { FolderUp } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogo';
 import { Header, type ActiveTab } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
@@ -13,9 +14,10 @@ import { ExplorerView } from './components/ExplorerView';
 import { CustomDashboardView } from './components/CustomDashboardView';
 import { CleanupManagerView } from './components/CleanupManagerView';
 import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
+import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
-import { buildShotstatsDownloadFilename } from './lib/snapshotMeta';
+import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import {
   applyThemeToDocument,
   getSystemTheme,
@@ -39,7 +41,9 @@ import type { IngestWorkerResponse } from './workers/lrcatWorker';
 const EMPTY_OPTIONS: FilterOptions = {
   years: [],
   cameras: [],
+  cameraBrands: [],
   lenses: [],
+  lensBrands: [],
   countries: [],
   fileFormats: [],
   colorLabels: [],
@@ -110,7 +114,7 @@ export function App() {
         const hydratedMeta: SnapshotMetadata = emb
           ? {
               ...cached.metadata,
-              sourceFileName: /\.(shotstats|parquet)$/i.test(cached.metadata.sourceFileName)
+              sourceFileName: /\.(lrstat|parquet)$/i.test(cached.metadata.sourceFileName)
                 ? emb.sourceFileName
                 : cached.metadata.sourceFileName || emb.sourceFileName,
               sourceFileSizeBytes: cached.metadata.sourceFileSizeBytes ?? emb.sourceFileSizeBytes,
@@ -233,7 +237,7 @@ export function App() {
       setIngestProgress({
         stage: 'done',
         percent: 100,
-        message: `Loaded ${meta.totalRows.toLocaleString()} items (${(pqBytes.byteLength / (1024 * 1024)).toFixed(2)} MB .shotstats).`,
+        message: `Loaded ${meta.totalRows.toLocaleString()} items (${(pqBytes.byteLength / (1024 * 1024)).toFixed(2)} MB .lrstat).`,
       });
       setImportOpen(false);
     } catch (err) {
@@ -293,7 +297,22 @@ export function App() {
       parquetBytes && parquetBytes.byteLength > 0
         ? parquetBytes
         : await duckdbEngine.exportCurrentParquet();
-    downloadBytesAsFile(bytes, buildShotstatsDownloadFilename(metadata?.sourceFileName));
+    downloadBytesAsFile(bytes, buildLrstatDownloadFilename(metadata?.sourceFileName));
+  };
+
+  const handleClearCachedCatalog = async () => {
+    const ok = window.confirm(
+      'Remove the cached catalog from this browser? Your original .lrcat file is untouched and you can re-import anytime.'
+    );
+    if (!ok) return;
+    await localSnapshotStore.clearSnapshot();
+    await duckdbEngine.clear();
+    setMetadata(null);
+    setParquetBytes(null);
+    setFilters(createDefaultFilters());
+    setFilterOptions(EMPTY_OPTIONS);
+    setCatalogInfoOpen(false);
+    setActiveTab('overview');
   };
 
   const handleImportWorkspace = async (file: File) => {
@@ -302,7 +321,9 @@ export function App() {
       const next: WorkspaceConfig = {
         ...workspace,
         theme: parseThemePreference(parsed.theme, workspace.theme),
-        cleanupRules: parsed.cleanupRules ?? workspace.cleanupRules,
+        cleanupRules: parsed.cleanupRules
+          ? normalizeCleanupRules(parsed.cleanupRules, (parsed.version ?? 1) < 2)
+          : workspace.cleanupRules,
         savedCharts: Array.isArray(parsed.savedCharts)
           ? parsed.savedCharts
           : workspace.savedCharts,
@@ -342,6 +363,7 @@ export function App() {
         }}
         onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
         onDownloadParquet={() => void handleDownloadParquet()}
+        onClearSnapshot={() => void handleClearCachedCatalog()}
         onExportWorkspace={() => exportWorkspaceJson(workspace)}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
       />
@@ -361,12 +383,12 @@ export function App() {
           </div>
         ) : !metadata ? (
           <section className="empty-hero" aria-label="Welcome">
-            <Sparkles size={34} color="var(--accent)" aria-hidden="true" />
+            <BrandLogo size={64} className="hero-logo" />
             <h2>Explore Your Lightroom Classic Library</h2>
             <p>
               Select your local <code>.lrcat</code> catalog to ingest EXIF, gear, locations,
               keywords, collections, ratings, and develop metadata 100% locally in your browser —
-              or open a previously exported <code>.shotstats</code> snapshot.
+              or open a previously exported <code>.lrstat</code> snapshot.
             </p>
             <div className="hero-actions">
               <button
@@ -375,9 +397,16 @@ export function App() {
                 onClick={() => setImportOpen(true)}
               >
                 <FolderUp size={16} aria-hidden="true" />
-                <span>Import .lrcat or Open .shotstats</span>
+                <span>
+                  Import <code>.lrcat</code> or Open <code>.lrstat</code>
+                </span>
               </button>
             </div>
+            <p className="hero-footnote">
+              100% client-side — your catalog never leaves your device. Processed snapshots are
+              cached in this browser for instant revisits, or download a <code>.lrstat</code> file
+              anytime to back up or open elsewhere.
+            </p>
           </section>
         ) : (
           <>
@@ -472,6 +501,7 @@ export function App() {
         onClose={() => setCatalogInfoOpen(false)}
         metadata={metadata}
         onDownloadParquet={() => void handleDownloadParquet()}
+        onClearSnapshot={() => void handleClearCachedCatalog()}
       />
     </div>
   );

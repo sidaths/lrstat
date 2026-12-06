@@ -1,6 +1,8 @@
 import type { SavedChart, WorkspaceConfig } from '../types/photo';
-import { createDefaultCleanupRules } from './defaultCleanupRules';
+import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
+
+export const WORKSPACE_VERSION = 2;
 
 export function createDefaultSavedCharts(): SavedChart[] {
   return [
@@ -8,6 +10,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
       id: 'preset-cam-year',
       title: 'Shots per Year by Camera',
       width: 'full',
+      height: 'half',
       createdAt: new Date().toISOString(),
       config: {
         chartType: 'stacked_bar',
@@ -24,6 +27,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
       id: 'preset-focal-buckets',
       title: 'Focal Length Distribution',
       width: 'half',
+      height: 'half',
       createdAt: new Date().toISOString(),
       config: {
         chartType: 'bar',
@@ -41,7 +45,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
 
 export function createDefaultWorkspace(): WorkspaceConfig {
   return {
-    version: 1,
+    version: WORKSPACE_VERSION,
     theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
     savedCharts: createDefaultSavedCharts(),
@@ -54,11 +58,17 @@ export function loadWorkspace(): WorkspaceConfig {
     if (!raw) return createDefaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<WorkspaceConfig>;
     return {
-      version: 1,
+      version: WORKSPACE_VERSION,
       theme: parseThemePreference(parsed.theme, 'system'),
-      cleanupRules: parsed.cleanupRules ?? createDefaultCleanupRules(),
+      cleanupRules: normalizeCleanupRules(
+        parsed.cleanupRules,
+        (parsed.version ?? 1) < WORKSPACE_VERSION
+      ),
       savedCharts: Array.isArray(parsed.savedCharts)
-        ? parsed.savedCharts
+        ? parsed.savedCharts.map((c) => ({
+            ...c,
+            height: c.height === 'full' ? 'full' : 'half',
+          }))
         : createDefaultSavedCharts(),
     };
   } catch {
@@ -81,7 +91,7 @@ export function exportWorkspaceJson(config: WorkspaceConfig): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'shotstats-workspace.json';
+  a.download = 'lrstat-workspace.json';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

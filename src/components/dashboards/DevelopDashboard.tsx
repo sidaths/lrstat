@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChartCard } from '../EChart';
+import { PanelCard } from '../PanelCard';
 import {
+  buildLegendOption,
   buildSeriesOption,
+  computeLegendLayout,
+  createStackedTooltipFormatter,
   getThemeColors,
 } from '../../lib/chartOptions';
 import {
@@ -172,6 +176,10 @@ export function DevelopDashboard({
     const years = timeline.map((r) => String(r.year));
     const isLine = timelineMode === 'line';
 
+    const legendNames = TIMELINE_SERIES.map((s) => s.name);
+    const legendLayout = computeLegendLayout(legendNames);
+    const hasRotatedYears = years.length > 14;
+
     return {
       color: tc.palette,
       tooltip: {
@@ -184,21 +192,25 @@ export function DevelopDashboard({
         backgroundColor: tc.tooltipBg,
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
-        extraCssText: tc.tooltipShadow,
+        confine: !isLine ? true : undefined,
+        extraCssText: !isLine
+          ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
+          : tc.tooltipShadow,
+        formatter: !isLine ? createStackedTooltipFormatter({ tc }) : undefined,
       },
-      legend: {
-        type: 'scroll',
-        bottom: 0,
-        textStyle: { color: tc.text },
-        pageIconColor: tc.text,
-        pageIconInactiveColor: tc.muted,
-        pageTextStyle: { color: tc.text },
-      },
+      legend: buildLegendOption(legendNames, tc),
       grid: {
         left: 56,
         right: 18,
         top: 18,
-        bottom: 46,
+        bottom:
+          legendLayout.rows === 2
+            ? hasRotatedYears
+              ? 96
+              : 70
+            : hasRotatedYears
+              ? 74
+              : 46,
       },
       xAxis: {
         type: 'category',
@@ -470,15 +482,11 @@ export function DevelopDashboard({
           onOpenInExplorer={() => onOpenInExplorer(WHITE_BALANCE_CONFIG)}
         />
 
-        <section className="card col-12">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Crop Aggressiveness by Lens</h3>
-              <p className="card-subtitle">
-                Top 15 lenses with at least 10 photos; click a lens to filter
-              </p>
-            </div>
-          </div>
+        <PanelCard
+          className="col-12"
+          title="Crop Aggressiveness by Lens"
+          subtitle="Top 15 lenses with at least 10 photos; click a lens to filter"
+        >
 
           {cropLensRows.length === 0 && !loading ? (
             <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -535,7 +543,7 @@ export function DevelopDashboard({
               </table>
             </div>
           )}
-        </section>
+        </PanelCard>
       </div>
     </>
   );

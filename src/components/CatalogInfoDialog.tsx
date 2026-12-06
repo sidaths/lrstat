@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Download, Info, X } from 'lucide-react';
+import { Download, Info, Trash2, X } from 'lucide-react';
 import {
   formatBytes,
   formatDurationMs,
@@ -12,6 +12,7 @@ interface CatalogInfoDialogProps {
   onClose: () => void;
   metadata: SnapshotMetadata | null;
   onDownloadParquet: () => void;
+  onClearSnapshot: () => void;
 }
 
 export function CatalogInfoDialog({
@@ -19,6 +20,7 @@ export function CatalogInfoDialog({
   onClose,
   metadata,
   onDownloadParquet,
+  onClearSnapshot,
 }: CatalogInfoDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -176,7 +178,7 @@ export function CatalogInfoDialog({
             </div>
 
             <div className="catalog-info-item">
-              <dt className="catalog-info-label">Filled by ShotStats</dt>
+              <dt className="catalog-info-label">Filled by LRStat</dt>
               <dd className="catalog-info-value">{metadata.offlineGpsFilled.toLocaleString()}</dd>
               <dd className="catalog-info-sub">
                 {pct(metadata.offlineGpsFilled)}% via offline GPS · {noLocationCount.toLocaleString()} unnamed
@@ -201,16 +203,29 @@ export function CatalogInfoDialog({
           }}
         >
           {metadata && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                onDownloadParquet();
-              }}
-            >
-              <Download size={15} aria-hidden="true" />
-              <span>Download .shotstats</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-danger-ghost"
+                style={{ marginInlineEnd: 'auto' }}
+                onClick={onClearSnapshot}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                <span>Clear Cache</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  onDownloadParquet();
+                }}
+              >
+                <Download size={15} aria-hidden="true" />
+                <span>
+                  Download <code>.lrstat</code>
+                </span>
+              </button>
+            </>
           )}
           <button type="button" className="btn btn-primary" onClick={onClose}>
             Close

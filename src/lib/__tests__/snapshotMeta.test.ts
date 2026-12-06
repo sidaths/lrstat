@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildShotstatsDownloadFilename,
+  buildLrstatDownloadFilename,
   formatBytes,
   formatDurationMs,
   formatProcessedTimestamp,
@@ -8,19 +8,19 @@ import {
 } from '../snapshotMeta';
 
 describe('snapshotMeta', () => {
-  it('builds dated .shotstats filenames from .lrcat and snapshot names', () => {
+  it('builds dated .lrstat filenames from .lrcat and snapshot names', () => {
     const fixedDate = new Date(2026, 11, 6, 14, 30, 0); // Dec 6, 2026 local
-    expect(buildShotstatsDownloadFilename('MyCatalog.lrcat', fixedDate)).toBe(
-      'MyCatalog-2026-12-06.shotstats'
+    expect(buildLrstatDownloadFilename('MyCatalog.lrcat', fixedDate)).toBe(
+      'MyCatalog-2026-12-06.lrstat'
     );
-    expect(buildShotstatsDownloadFilename('sample-2026-01-15.shotstats', fixedDate)).toBe(
-      'sample-2026-12-06.shotstats'
+    expect(buildLrstatDownloadFilename('sample-2026-01-15.lrstat', fixedDate)).toBe(
+      'sample-2026-12-06.lrstat'
     );
-    expect(buildShotstatsDownloadFilename('Catalog-2025-11-01.lrcat', fixedDate)).toBe(
-      'Catalog-2025-11-01-2026-12-06.shotstats'
+    expect(buildLrstatDownloadFilename('Catalog-2025-11-01.lrcat', fixedDate)).toBe(
+      'Catalog-2025-11-01-2026-12-06.lrstat'
     );
-    expect(buildShotstatsDownloadFilename(undefined, fixedDate)).toBe(
-      'shotstats-2026-12-06.shotstats'
+    expect(buildLrstatDownloadFilename(undefined, fixedDate)).toBe(
+      'lrstat-2026-12-06.lrstat'
     );
   });
 

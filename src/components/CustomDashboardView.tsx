@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
+  ArrowUpDown,
   Compass,
-  Maximize2,
-  Minimize2,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import { EChartCard } from './EChart';
-import { buildHeatmapEChartOption, buildSeriesOption } from '../lib/chartOptions';
+import { PanelCard } from './PanelCard';
+import {
+  buildHeatmapEChartOption,
+  buildSeriesOption,
+  formatChartDataSummary,
+} from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
   DimensionKey,
@@ -34,7 +39,9 @@ const DIMENSION_LABELS: Record<DimensionKey, string> = {
   day_of_week: 'Day of Week',
   hour: 'Hour',
   camera: 'Camera',
+  camera_brand: 'Camera Brand',
   lens: 'Lens',
+  lens_brand: 'Lens Brand',
   focal_length_bucket: 'Focal Length',
   aperture_bucket: 'Aperture',
   shutter_bucket: 'Shutter Speed',
@@ -83,6 +90,7 @@ interface SavedChartCardProps {
   isFirst: boolean;
   isLast: boolean;
   onToggleWidth: () => void;
+  onToggleHeight: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDelete: () => void;
@@ -96,6 +104,7 @@ function SavedChartCard({
   isFirst,
   isLast,
   onToggleWidth,
+  onToggleHeight,
   onMoveUp,
   onMoveDown,
   onDelete,
@@ -148,19 +157,15 @@ function SavedChartCard({
   }, [config, filters]);
 
   const xLabel = DIMENSION_LABELS[config.xDim];
-  const yLabel = DIMENSION_LABELS[config.yDim];
   const mLabel = METRIC_LABELS[config.metric];
   const bLabel =
     config.breakdownDim === 'none' ? null : DIMENSION_LABELS[config.breakdownDim];
 
-  const subtitle =
-    config.chartType === 'heatmap'
-      ? `${mLabel} · ${xLabel} × ${yLabel} (${heatCells.length.toLocaleString()} cells)`
-      : bLabel
-        ? `${mLabel} by ${xLabel} · ${bLabel} (${rows.length.toLocaleString()} rows)`
-        : `${mLabel} by ${xLabel} (${rows.length.toLocaleString()} rows)`;
+  const subtitle = `${mLabel} · ${formatChartDataSummary(config, rows, heatCells)}`;
 
-  const colClass = chart.width === 'full' ? 'col-12' : 'col-6';
+  const isFullHeight = chart.height === 'full';
+  const cardHeight = isFullHeight ? 700 : 340;
+  const gridClass = `${chart.width === 'full' ? 'col-12' : 'col-6'}${isFullHeight ? ' row-2' : ''}`;
 
   const chartOption = useMemo(() => {
     if (config.chartType === 'heatmap') {
@@ -185,12 +190,22 @@ function SavedChartCard({
             : `Switch ${chart.title} to full width`
         }
       >
-        {chart.width === 'full' ? (
-          <Minimize2 size={13} aria-hidden="true" />
-        ) : (
-          <Maximize2 size={13} aria-hidden="true" />
-        )}
-        <span>{chart.width === 'full' ? 'Half' : 'Full'}</span>
+        <ArrowLeftRight size={13} aria-hidden="true" />
+        <span>{chart.width === 'full' ? 'W: Full' : 'W: Half'}</span>
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={onToggleHeight}
+        title={isFullHeight ? 'Switch to half height' : 'Switch to full height'}
+        aria-label={
+          isFullHeight
+            ? `Switch ${chart.title} to half height`
+            : `Switch ${chart.title} to full height`
+        }
+      >
+        <ArrowUpDown size={13} aria-hidden="true" />
+        <span>{isFullHeight ? 'H: Full' : 'H: Half'}</span>
       </button>
       <button
         type="button"
@@ -226,13 +241,12 @@ function SavedChartCard({
 
   if (config.chartType === 'table') {
     return (
-      <section className={`card ${colClass}`}>
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">{chart.title}</h3>
-            <p className="card-subtitle">{subtitle}</p>
-          </div>
-          <div className="card-actions">
+      <PanelCard
+        className={gridClass}
+        title={chart.title}
+        subtitle={subtitle}
+        headerRight={
+          <>
             {headerButtons}
             <button
               type="button"
@@ -243,15 +257,16 @@ function SavedChartCard({
             >
               <Compass size={14} aria-hidden="true" />
             </button>
-          </div>
-        </div>
+          </>
+        }
+      >
 
         {error ? (
           <div className="error-banner">{error}</div>
         ) : rows.length === 0 && !loading ? (
           <div
             style={{
-              blockSize: 340,
+              blockSize: cardHeight,
               display: 'grid',
               placeItems: 'center',
               color: 'var(--text-muted)',
@@ -262,7 +277,7 @@ function SavedChartCard({
         ) : (
           <div
             className="table-wrap"
-            style={{ blockSize: 340, opacity: loading ? 0.5 : 1 }}
+            style={{ blockSize: cardHeight, opacity: loading ? 0.5 : 1 }}
           >
             <table className="data-table">
               <thead>
@@ -286,7 +301,7 @@ function SavedChartCard({
             </table>
           </div>
         )}
-      </section>
+      </PanelCard>
     );
   }
 
@@ -298,8 +313,8 @@ function SavedChartCard({
       title={chart.title}
       subtitle={subtitle}
       option={chartOption}
-      height={340}
-      className={colClass}
+      height={cardHeight}
+      className={gridClass}
       loading={loading}
       emptyMessage={error ?? (isEmpty && !loading ? 'No matching data' : undefined)}
       headerRight={headerButtons}
@@ -336,6 +351,14 @@ export function CustomDashboardView({
     );
   };
 
+  const handleToggleHeight = (index: number) => {
+    onUpdateCharts(
+      charts.map((c, i) =>
+        i === index ? { ...c, height: c.height === 'full' ? 'half' : 'full' } : c
+      )
+    );
+  };
+
   const handleMove = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= charts.length) return;
@@ -350,7 +373,7 @@ export function CustomDashboardView({
   };
 
   return (
-    <div className="dashboard-grid">
+    <div className="dashboard-grid dashboard-grid-dense">
       {charts.map((chart, index) => (
         <SavedChartCard
           key={chart.id}
@@ -360,6 +383,7 @@ export function CustomDashboardView({
           isFirst={index === 0}
           isLast={index === charts.length - 1}
           onToggleWidth={() => handleToggleWidth(index)}
+          onToggleHeight={() => handleToggleHeight(index)}
           onMoveUp={() => handleMove(index, -1)}
           onMoveDown={() => handleMove(index, 1)}
           onDelete={() => handleDelete(index)}

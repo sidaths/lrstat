@@ -621,7 +621,7 @@ export function TravelDashboard({
         </article>
 
         <article className="kpi-card">
-          <span className="kpi-label">ShotStats Filled</span>
+          <span className="kpi-label">LRStat Filled</span>
           <span className="kpi-value">{locStats.offlineGpsFilled.toLocaleString()}</span>
           <span className="kpi-sub">
             {pctOfTotal(locStats.offlineGpsFilled)}% inferred from GPS

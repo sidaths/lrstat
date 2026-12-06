@@ -3,8 +3,8 @@ instance_class: F1
 entrypoint: node gcp/server.mjs
 
 env_variables:
-  GCS_BUCKET: "your-shotstats-bucket"
-  SNAPSHOT_OBJECT: "library.shotstats"
+  GCS_BUCKET: "your-lrstat-bucket"
+  SNAPSHOT_OBJECT: "library.lrstat"
   METADATA_OBJECT: "library.meta.json"
   WORKSPACE_OBJECT: "workspace.json"
   REQUIRE_IAP: "true"

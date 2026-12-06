@@ -37,7 +37,9 @@ export interface SummaryKpis {
 export interface FilterOptions {
   years: number[];
   cameras: { value: string; count: number }[];
+  cameraBrands: { value: string; count: number }[];
   lenses: { value: string; count: number }[];
+  lensBrands: { value: string; count: number }[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
@@ -168,6 +170,12 @@ class DuckDbEngine {
   private initPromise: Promise<void> | null = null;
   private hasData = false;
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
+  private virtualFileSeq = 0;
+
+  private nextVirtualParquetName(prefix: string): string {
+    this.virtualFileSeq += 1;
+    return `${prefix}_${this.virtualFileSeq}.parquet`;
+  }
 
   private decodeKvText(v: unknown): string {
     if (typeof v === 'string') return v;
@@ -182,7 +190,7 @@ class DuckDbEngine {
     if (!meta) {
       return 'FORMAT PARQUET, COMPRESSION ZSTD';
     }
-    return `FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA { shotstats_meta: ${sqlQuote(JSON.stringify(meta))} }`;
+    return `FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA { lrstat_meta: ${sqlQuote(JSON.stringify(meta))} }`;
   }
 
   async init(): Promise<void> {
@@ -255,10 +263,13 @@ class DuckDbEngine {
     await this.applyCleanupRules(rules);
 
     const copyOpts = this.buildParquetCopyOptions(embeddedMeta);
-    await conn.query(`COPY photos_raw TO 'shotstats_snapshot.parquet' (${copyOpts})`);
-    const parquetBuf = await db.copyFileToBuffer('shotstats_snapshot.parquet');
-    await db.dropFile('shotstats_snapshot.parquet');
-    return parquetBuf;
+    const tempFile = this.nextVirtualParquetName('lrstat_write');
+    try {
+      await conn.query(`COPY photos_raw TO '${tempFile}' (${copyOpts})`);
+      return await db.copyFileToBuffer(tempFile);
+    } finally {
+      await db.dropFile(tempFile).catch(() => {});
+    }
   }
 
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
@@ -276,18 +287,19 @@ class DuckDbEngine {
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     const { db, conn } = await this.ensureConn();
-    await db.registerFileBuffer('shotstats_snapshot.parquet', parquetBytes.slice());
+    const tempFile = this.nextVirtualParquetName('lrstat_read');
+    await db.registerFileBuffer(tempFile, parquetBytes.slice());
 
     let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
     try {
       await conn.query(
-        "CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('shotstats_snapshot.parquet')"
+        `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
       );
       try {
         const kvRows = await this.runRows<{ key: unknown; value: unknown }>(
-          "SELECT key, value FROM parquet_kv_metadata('shotstats_snapshot.parquet')"
+          `SELECT key, value FROM parquet_kv_metadata('${tempFile}')`
         );
-        const match = kvRows.find((r) => this.decodeKvText(r.key) === 'shotstats_meta');
+        const match = kvRows.find((r) => this.decodeKvText(r.key) === 'lrstat_meta');
         if (match) {
           embeddedMetadata = parseEmbeddedSnapshotMetadata(this.decodeKvText(match.value));
         }
@@ -295,7 +307,7 @@ class DuckDbEngine {
         // Older snapshots or files without readable KV metadata fall back to null.
       }
     } finally {
-      await db.dropFile('shotstats_snapshot.parquet').catch(() => {});
+      await db.dropFile(tempFile).catch(() => {});
     }
 
     this.hasData = true;
@@ -343,6 +355,16 @@ class DuckDbEngine {
     };
   }
 
+  /** Clears in-memory DuckDB tables/views without initializing if unused. */
+  async clear(): Promise<void> {
+    if (this.conn) {
+      await this.conn.query('DROP VIEW IF EXISTS photos_clean');
+      await this.conn.query('DROP TABLE IF EXISTS photos_raw');
+    }
+    this.hasData = false;
+    this.lastEmbeddedMetadata = null;
+  }
+
   /** Re-applies camera/lens/country cleanup regexes and aliases live via `photos_clean` view. */
   async applyCleanupRules(rules: CleanupRules): Promise<void> {
     if (!this.hasData) return;
@@ -366,6 +388,8 @@ class DuckDbEngine {
     await populateAliasTable('alias_camera', rules.camera.aliases);
     await populateAliasTable('alias_lens', rules.lens.aliases);
     await populateAliasTable('alias_country', rules.country.aliases);
+    await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
+    await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
     await conn.query(buildCleanupViewSql(rules));
   }
@@ -374,10 +398,13 @@ class DuckDbEngine {
     if (!this.hasData) throw new Error('No catalog snapshot loaded');
     const { db, conn } = await this.ensureConn();
     const copyOpts = this.buildParquetCopyOptions(embeddedMeta ?? this.lastEmbeddedMetadata);
-    await conn.query(`COPY photos_raw TO 'shotstats_export.parquet' (${copyOpts})`);
-    const buf = await db.copyFileToBuffer('shotstats_export.parquet');
-    await db.dropFile('shotstats_export.parquet');
-    return buf;
+    const tempFile = this.nextVirtualParquetName('lrstat_export');
+    try {
+      await conn.query(`COPY photos_raw TO '${tempFile}' (${copyOpts})`);
+      return await db.copyFileToBuffer(tempFile);
+    } finally {
+      await db.dropFile(tempFile).catch(() => {});
+    }
   }
 
   async querySummaryKpis(filters: GlobalFilters): Promise<SummaryKpis> {
@@ -444,35 +471,66 @@ class DuckDbEngine {
 
   async queryFilterOptions(): Promise<FilterOptions> {
     if (!this.hasData) {
-      return { years: [], cameras: [], lenses: [], countries: [], fileFormats: [], colorLabels: [] };
+      return {
+        years: [],
+        cameras: [],
+        cameraBrands: [],
+        lenses: [],
+        lensBrands: [],
+        countries: [],
+        fileFormats: [],
+        colorLabels: [],
+      };
     }
 
-    const [yearRows, cameraRows, lensRows, countryRows, formatRows, labelRows] =
-      await Promise.all([
-        this.runRows<{ year: number }>(
-          'SELECT DISTINCT year FROM photos_clean WHERE date_valid AND year IS NOT NULL ORDER BY year ASC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT camera AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT lens AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT country AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          'SELECT file_format AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-        ),
-        this.runRows<{ value: string; count: number }>(
-          "SELECT color_label AS value, COUNT(*) AS count FROM photos_clean WHERE color_label != 'None' GROUP BY 1 ORDER BY count DESC"
-        ),
-      ]);
+    const [
+      yearRows,
+      cameraRows,
+      cameraBrandRows,
+      lensRows,
+      lensBrandRows,
+      countryRows,
+      formatRows,
+      labelRows,
+    ] = await Promise.all([
+      this.runRows<{ year: number }>(
+        'SELECT DISTINCT year FROM photos_clean WHERE date_valid AND year IS NOT NULL ORDER BY year ASC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT camera AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT camera_brand AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT lens AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT lens_brand AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT country AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        'SELECT file_format AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
+      ),
+      this.runRows<{ value: string; count: number }>(
+        "SELECT color_label AS value, COUNT(*) AS count FROM photos_clean WHERE color_label != 'None' GROUP BY 1 ORDER BY count DESC"
+      ),
+    ]);
 
     return {
       years: yearRows.map((r) => Number(r.year)),
       cameras: cameraRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      cameraBrands: cameraBrandRows.map((r) => ({
+        value: String(r.value),
+        count: Number(r.count),
+      })),
       lenses: lensRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+      lensBrands: lensBrandRows.map((r) => ({
+        value: String(r.value),
+        count: Number(r.count),
+      })),
       countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
       fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
       colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
@@ -644,11 +702,26 @@ class DuckDbEngine {
     };
   }
 
-  async queryRawValueAudit(field: 'camera' | 'lens' | 'country'): Promise<RawAuditRow[]> {
+  async queryRawValueAudit(
+    field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand'
+  ): Promise<RawAuditRow[]> {
     if (!this.hasData) return [];
     const rawCol =
-      field === 'camera' ? 'camera_raw' : field === 'lens' ? 'lens_raw' : 'country_raw';
-    const cleanCol = field;
+      field === 'camera'
+        ? 'camera_raw'
+        : field === 'lens'
+          ? 'lens_raw'
+          : field === 'country'
+            ? 'country_raw'
+            : field === 'cameraBrand'
+              ? 'camera'
+              : 'lens';
+    const cleanCol =
+      field === 'cameraBrand'
+        ? 'camera_brand'
+        : field === 'lensBrand'
+          ? 'lens_brand'
+          : field;
     const rows = await this.runRows<RawAuditRow>(`
       SELECT
         ${rawCol} AS raw_value,

@@ -22,7 +22,9 @@ export function createDefaultFilters(): GlobalFilters {
     yearFrom: null,
     yearTo: null,
     cameras: [],
+    cameraBrands: [],
     lenses: [],
+    lensBrands: [],
     countries: [],
     fileFormats: [],
     media: 'photos',
@@ -59,60 +61,88 @@ function buildFieldCleanupSql(
   return `COALESCE((SELECT a.to_val FROM ${aliasTable} a WHERE a.from_val = ${expr} LIMIT 1), NULLIF(TRIM(${expr}), ''), 'Unknown')`;
 }
 
+function buildBrandCleanupSql(
+  cleanedCol: string,
+  aliasTable: string,
+  rules?: FieldCleanupRules
+): string {
+  const enabledRegexes = (rules?.regexes ?? []).filter((rx) => rx.enabled && rx.pattern);
+  const regexExpr =
+    enabledRegexes.length > 0
+      ? `CASE ${enabledRegexes
+          .map(
+            (rx) =>
+              `WHEN regexp_matches(${cleanedCol}, ${sqlQuote(rx.pattern)}, 'i') THEN ${sqlQuote(rx.replacement.trim() || 'Unknown')}`
+          )
+          .join(' ')} ELSE 'Unknown' END`
+      : `'Unknown'`;
+
+  return `CASE WHEN ${cleanedCol} = 'Unknown' THEN 'Unknown' ELSE COALESCE((SELECT a.to_val FROM ${aliasTable} a WHERE a.from_val = ${cleanedCol} LIMIT 1), ${regexExpr}) END`;
+}
+
 export function buildCleanupViewSql(rules: CleanupRules): string {
   const camExpr = buildFieldCleanupSql('p.camera_raw', 'alias_camera', rules.camera);
   const lensExpr = buildFieldCleanupSql('p.lens_raw', 'alias_lens', rules.lens);
   const ctryExpr = buildFieldCleanupSql('p.country_raw', 'alias_country', rules.country);
+  const camBrandExpr = buildBrandCleanupSql('cleaned.camera', 'alias_camera_brand', rules.cameraBrand);
+  const lensBrandExpr = buildBrandCleanupSql('cleaned.lens', 'alias_lens_brand', rules.lensBrand);
 
   return `
 CREATE OR REPLACE VIEW photos_clean AS
+WITH cleaned AS (
+  SELECT
+    p.*,
+    ${camExpr} AS camera,
+    ${lensExpr} AS lens,
+    ${ctryExpr} AS country
+  FROM photos_raw p
+)
 SELECT
-  p.*,
-  ${camExpr} AS camera,
-  ${lensExpr} AS lens,
-  ${ctryExpr} AS country,
+  cleaned.*,
+  ${camBrandExpr} AS camera_brand,
+  ${lensBrandExpr} AS lens_brand,
   CASE
-    WHEN p.pick = 1 THEN 'Picked'
-    WHEN p.pick = -1 THEN 'Rejected'
+    WHEN cleaned.pick = 1 THEN 'Picked'
+    WHEN cleaned.pick = -1 THEN 'Rejected'
     ELSE 'Unflagged'
   END AS pick_label,
   CASE
-    WHEN p.is_hdr AND p.is_bw THEN 'HDR + B&W'
-    WHEN p.is_hdr THEN 'HDR'
-    WHEN p.is_bw THEN 'B&W'
-    WHEN p.has_ai_masks THEN 'AI Masks'
-    WHEN p.has_masks THEN 'Masked'
-    WHEN p.is_edited THEN 'Edited'
+    WHEN cleaned.is_hdr AND cleaned.is_bw THEN 'HDR + B&W'
+    WHEN cleaned.is_hdr THEN 'HDR'
+    WHEN cleaned.is_bw THEN 'B&W'
+    WHEN cleaned.has_ai_masks THEN 'AI Masks'
+    WHEN cleaned.has_masks THEN 'Masked'
+    WHEN cleaned.is_edited THEN 'Edited'
     ELSE 'Unedited'
   END AS edit_status,
   CASE
-    WHEN p.is_hdr_merge AND p.is_pano THEN 'HDR Panorama'
-    WHEN p.is_hdr_merge THEN 'HDR Merge'
-    WHEN p.is_pano THEN 'Panorama'
+    WHEN cleaned.is_hdr_merge AND cleaned.is_pano THEN 'HDR Panorama'
+    WHEN cleaned.is_hdr_merge THEN 'HDR Merge'
+    WHEN cleaned.is_pano THEN 'Panorama'
     ELSE 'Single Frame'
   END AS merge_type,
   CASE
-    WHEN p.has_generative_remove THEN 'Generative Remove'
-    WHEN p.has_content_aware_remove THEN 'Content-Aware Remove'
-    WHEN p.has_heal AND p.has_clone THEN 'Heal & Clone'
-    WHEN p.has_heal THEN 'Heal'
-    WHEN p.has_clone THEN 'Clone'
+    WHEN cleaned.has_generative_remove THEN 'Generative Remove'
+    WHEN cleaned.has_content_aware_remove THEN 'Content-Aware Remove'
+    WHEN cleaned.has_heal AND cleaned.has_clone THEN 'Heal & Clone'
+    WHEN cleaned.has_heal THEN 'Heal'
+    WHEN cleaned.has_clone THEN 'Clone'
     ELSE 'None'
   END AS retouch_type,
   CASE
-    WHEN p.is_ai_denoise THEN 'AI Denoise'
-    WHEN p.is_super_res THEN 'Super Resolution'
-    WHEN p.is_raw_details THEN 'Raw Details'
+    WHEN cleaned.is_ai_denoise THEN 'AI Denoise'
+    WHEN cleaned.is_super_res THEN 'Super Resolution'
+    WHEN cleaned.is_raw_details THEN 'Raw Details'
     ELSE 'None'
   END AS enhance_type,
-  CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
-  CASE WHEN p.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
-  CASE p.location_source
+  CASE WHEN cleaned.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
+  CASE WHEN cleaned.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
+  CASE cleaned.location_source
     WHEN 'lightroom' THEN 'Included in Lightroom'
-    WHEN 'offline_gps' THEN 'Filled by ShotStats'
+    WHEN 'offline_gps' THEN 'Filled by LRStat'
     ELSE 'No Location Name'
   END AS location_source_label
-FROM photos_raw p
+FROM cleaned
 `.trim();
 }
 
@@ -139,8 +169,14 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.cameras.length > 0) {
     clauses.push(`camera IN (${filters.cameras.map(sqlQuote).join(', ')})`);
   }
+  if (filters.cameraBrands.length > 0) {
+    clauses.push(`camera_brand IN (${filters.cameraBrands.map(sqlQuote).join(', ')})`);
+  }
   if (filters.lenses.length > 0) {
     clauses.push(`lens IN (${filters.lenses.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.lensBrands.length > 0) {
+    clauses.push(`lens_brand IN (${filters.lensBrands.map(sqlQuote).join(', ')})`);
   }
   if (filters.countries.length > 0) {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
@@ -254,11 +290,23 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "camera != 'Unknown'",
       };
+    case 'camera_brand':
+      return {
+        selectExpr: 'camera_brand',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "camera_brand != 'Unknown'",
+      };
     case 'lens':
       return {
         selectExpr: 'lens',
         orderExpr: `${alias}`,
         unknownFilterExpr: "lens != 'Unknown'",
+      };
+    case 'lens_brand':
+      return {
+        selectExpr: 'lens_brand',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "lens_brand != 'Unknown'",
       };
     case 'focal_length_bucket':
       return {
@@ -313,7 +361,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
     case 'location_source':
       return {
         selectExpr: 'location_source_label',
-        orderExpr: `CASE ${alias} WHEN 'Included in Lightroom' THEN 1 WHEN 'Filled by ShotStats' THEN 2 ELSE 3 END`,
+        orderExpr: `CASE ${alias} WHEN 'Included in Lightroom' THEN 1 WHEN 'Filled by LRStat' THEN 2 ELSE 3 END`,
       };
     case 'shoot_name':
       return {
@@ -483,6 +531,9 @@ export function buildExplorerQuery(
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
   const metricExpr = getMetricSql(config.metric);
+  const topMode = config.topMode === 'percentile' ? 'percentile' : 'count';
+  const topPct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
+  const topFraction = (topPct / 100).toFixed(4);
 
   const extraConds: string[] = [];
   if (config.hideUnknown && xSpec.unknownFilterExpr) {
@@ -491,14 +542,18 @@ export function buildExplorerQuery(
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], extraConds);
+    const isFixedAxis =
+      config.chartType === 'world_map' ||
+      config.chartType === 'table' ||
+      config.xDim === 'year' ||
+      config.xDim === 'month' ||
+      config.xDim === 'day_of_week' ||
+      config.xDim === 'hour' ||
+      config.xDim.endsWith('_bucket');
     const limitSql =
       config.chartType === 'world_map' || config.chartType === 'table'
         ? 'LIMIT 200'
-        : config.xDim === 'year' ||
-            config.xDim === 'month' ||
-            config.xDim === 'day_of_week' ||
-            config.xDim === 'hour' ||
-            config.xDim.endsWith('_bucket')
+        : isFixedAxis
           ? 'LIMIT 100'
           : `LIMIT ${Math.max(5, Math.min(50, config.topN * 2))}`;
 
@@ -510,6 +565,53 @@ export function buildExplorerQuery(
           : config.sortOrder === 'dim_desc'
             ? `${xSpec.orderExpr} DESC NULLS LAST`
             : 'metric_val DESC NULLS LAST';
+
+    const metricSelectExpr =
+      config.metric === 'pct'
+        ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
+        : config.metric === 'cumulative'
+          ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ASC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
+          : 'metric_val';
+
+    if (topMode === 'percentile' && !isFixedAxis) {
+      return `
+WITH agg AS (
+  SELECT
+    ${xSpec.selectExpr} AS x_val,
+    ${metricExpr} AS metric_val,
+    CAST(COUNT(*) AS DOUBLE) AS row_count
+  ${fromSql}
+  GROUP BY 1
+),
+ranked AS (
+  SELECT
+    *,
+    SUM(row_count) OVER () AS total_cnt,
+    COALESCE(
+      SUM(row_count) OVER (
+        ORDER BY row_count DESC, x_val ASC
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ),
+      0
+    ) AS prev_cum
+  FROM agg
+),
+filtered AS (
+  SELECT x_val, metric_val, row_count
+  FROM ranked
+  WHERE prev_cum < total_cnt * ${topFraction}
+  ORDER BY row_count DESC, x_val ASC
+  LIMIT 50
+)
+SELECT
+  x_val,
+  'Total' AS series_val,
+  ${metricSelectExpr} AS metric_val,
+  row_count
+FROM filtered
+ORDER BY ${orderBy}
+`.trim();
+    }
 
     return `
 WITH agg AS (
@@ -523,13 +625,7 @@ WITH agg AS (
 SELECT
   x_val,
   'Total' AS series_val,
-  ${
-    config.metric === 'pct'
-      ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
-      : config.metric === 'cumulative'
-        ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ASC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
-        : 'metric_val'
-  } AS metric_val,
+  ${metricSelectExpr} AS metric_val,
   row_count
 FROM agg
 ORDER BY ${orderBy}
@@ -537,13 +633,13 @@ ${limitSql}
 `.trim();
   }
 
-  // Breakdown query: keep Top N breakdown series globally and collapse rest into 'Other'
+  // Breakdown query: keep Top N (or percentile) series globally and collapse rest into 'Other'
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
   if (config.hideUnknown && bSpec.unknownFilterExpr) {
     extraConds.push(bSpec.unknownFilterExpr);
   }
   const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], extraConds);
-  const topN = Math.max(2, Math.min(25, config.topN));
+  const topN = Math.max(2, Math.min(50, config.topN));
 
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   const xOrderExpr =
@@ -554,6 +650,42 @@ ${limitSql}
         : config.sortOrder === 'metric_asc'
           ? 'x_total ASC'
           : 'x_total DESC';
+
+  const topSeriesCtes =
+    topMode === 'percentile'
+      ? `series_counts AS (
+  SELECT b_raw, COUNT(*) AS cnt
+  FROM base
+  GROUP BY b_raw
+),
+series_ranked AS (
+  SELECT
+    b_raw,
+    cnt,
+    SUM(cnt) OVER () AS total_cnt,
+    COALESCE(
+      SUM(cnt) OVER (
+        ORDER BY cnt DESC, b_raw ASC
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ),
+      0
+    ) AS prev_cum
+  FROM series_counts
+),
+top_series AS (
+  SELECT b_raw
+  FROM series_ranked
+  WHERE prev_cum < total_cnt * ${topFraction}
+  ORDER BY cnt DESC, b_raw ASC
+  LIMIT 50
+)`
+      : `top_series AS (
+  SELECT b_raw
+  FROM base
+  GROUP BY b_raw
+  ORDER BY COUNT(*) DESC, b_raw ASC
+  LIMIT ${topN}
+)`;
 
   return `
 WITH base AS (
@@ -572,13 +704,7 @@ WITH base AS (
     day
   ${fromSql}
 ),
-top_series AS (
-  SELECT b_raw
-  FROM base
-  GROUP BY b_raw
-  ORDER BY COUNT(*) DESC
-  LIMIT ${topN}
-),
+${topSeriesCtes},
 bucketed AS (
   SELECT
     x_val,
@@ -600,7 +726,7 @@ x_totals AS (
   FROM bucketed
   GROUP BY x_val
   ORDER BY x_total DESC
-  LIMIT 40
+  LIMIT 50
 )
 SELECT
   b.x_val,

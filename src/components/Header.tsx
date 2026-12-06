@@ -15,11 +15,13 @@ import {
   Sparkles,
   Sun,
   Tags,
+  Trash2,
   Upload,
   Wand2,
   Wrench,
 } from 'lucide-react';
 import { nextThemePreference } from '../lib/theme';
+import { BrandLogo } from './BrandLogo';
 import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/photo';
 
 export type ActiveTab =
@@ -42,6 +44,7 @@ interface HeaderProps {
   onOpenImport: () => void;
   onOpenCatalogInfo: () => void;
   onDownloadParquet: () => void;
+  onClearSnapshot: () => void;
   onExportWorkspace: () => void;
   onImportWorkspace: (file: File) => void;
 }
@@ -67,6 +70,7 @@ export function Header({
   onOpenImport,
   onOpenCatalogInfo,
   onDownloadParquet,
+  onClearSnapshot,
   onExportWorkspace,
   onImportWorkspace,
 }: HeaderProps) {
@@ -97,9 +101,7 @@ export function Header({
   return (
     <header className="app-header">
       <div className="brand">
-        <div className="brand-mark" aria-hidden="true">
-          SS
-        </div>
+        <BrandLogo size={32} className="brand-mark" />
         <div className="brand-text">
           <div className="brand-title" title={metadata?.sourceFileName}>
             {metadata ? metadata.sourceFileName : 'No catalog loaded'}
@@ -115,7 +117,9 @@ export function Header({
               <Info size={12} aria-hidden="true" />
             </button>
           ) : (
-            <div className="brand-sub">Import .lrcat or .shotstats</div>
+            <div className="brand-sub">
+              Import <code>.lrcat</code> or <code>.lrstat</code>
+            </div>
           )}
         </div>
       </div>
@@ -141,11 +145,23 @@ export function Header({
           type="button"
           className="btn btn-primary btn-icon"
           aria-label="Import catalog or snapshot"
-          title="Import .lrcat or .shotstats"
+          title="Import .lrcat or .lrstat"
           onClick={onOpenImport}
         >
           <FolderUp size={16} aria-hidden="true" />
         </button>
+
+        {metadata && (
+          <button
+            type="button"
+            className="btn btn-icon"
+            aria-label="Download .lrstat snapshot"
+            title="Download .lrstat snapshot"
+            onClick={onDownloadParquet}
+          >
+            <Download size={16} aria-hidden="true" />
+          </button>
+        )}
 
         {(() => {
           const next = nextThemePreference(themePreference);
@@ -215,11 +231,25 @@ export function Header({
               >
                 <Download size={15} aria-hidden="true" />
                 <span>
-                  Download .shotstats
+                  Download <code>.lrstat</code>
                   {metadata?.parquetBytes
                     ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
                     : ''}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item header-menu-item-danger"
+                disabled={!metadata}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onClearSnapshot();
+                }}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                <span>Clear Cached Catalog</span>
               </button>
 
               <div className="header-menu-divider" role="separator" />

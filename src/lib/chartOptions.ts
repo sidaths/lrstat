@@ -2,7 +2,7 @@ import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
 import { getWorldGeoJson } from './geoLookup';
-import type { ExplorerChartConfig } from '../types/photo';
+import type { DimensionKey, ExplorerChartConfig } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
   '#f59e0b',
@@ -35,6 +35,23 @@ export const CHART_PALETTE_LIGHT = [
 ];
 
 export const CHART_PALETTE = CHART_PALETTE_DARK;
+
+const HEATMAP_LOG_EXPONENT = 1.25;
+
+/**
+ * Applies a gentle logarithmic curve (ln(1 + v)^1.25) so heavily skewed
+ * counts (e.g., a photographer's home country) do not compress all other
+ * destinations or cells into the bottom of the color ramp.
+ */
+export function scaleHeatmapValue(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.log1p(value) ** HEATMAP_LOG_EXPONENT;
+}
+
+export function unscaleHeatmapValue(scaled: number): number {
+  if (!Number.isFinite(scaled) || scaled <= 0) return 0;
+  return Math.expm1(scaled ** (1 / HEATMAP_LOG_EXPONENT));
+}
 
 export interface ChartThemeColors {
   palette: string[];
@@ -89,13 +106,13 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#1b2130',
         tooltipBorder: '#343f5a',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);',
-        heatmapRange: ['#1e293b', '#0e7490', '#f59e0b'],
+        heatmapRange: ['#1e3a5f', '#0e7490', '#14b8a6', '#eab308', '#f97316', '#ef4444'],
         heatmapSplitArea: ['rgba(148, 163, 184, 0.03)', 'rgba(148, 163, 184, 0.07)'],
         heatmapBorder: '#151922',
         heatmapEmphasisShadow: 'rgba(0, 0, 0, 0.5)',
         mapArea: '#1e2433',
         mapBorder: '#343f5a',
-        mapVisualRange: ['#1e293b', '#0891b2', '#f59e0b'],
+        mapVisualRange: ['#234c7e', '#0891b2', '#10b981', '#eab308', '#f97316', '#ef4444'],
         mapEmphasisArea: '#fbbf24',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.65)',
@@ -118,13 +135,13 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#ffffff',
         tooltipBorder: '#cbd5e1',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);',
-        heatmapRange: ['#fff3e6', '#fbd3ab', '#f29c63', '#d46a36'],
+        heatmapRange: ['#e0f2fe', '#7dd3c8', '#a3d977', '#f6c453', '#e57a3c', '#b8324a'],
         heatmapSplitArea: ['rgba(15, 23, 42, 0.015)', 'rgba(15, 23, 42, 0.04)'],
         heatmapBorder: '#ffffff',
         heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
         mapArea: '#e8edf3',
         mapBorder: '#a3b1c2',
-        mapVisualRange: ['#fde4c8', '#f6b27a', '#e8834a', '#c95c2b'],
+        mapVisualRange: ['#cfe8fc', '#6dc7be', '#9fd474', '#f4bc46', '#df6f33', '#ad2844'],
         mapEmphasisArea: '#5aa7d4',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.75)',
@@ -137,10 +154,536 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
       };
 }
 
+export interface LegendLayout {
+  mode: 'single' | 'two-row' | 'paged';
+  rows: 1 | 2;
+  bottomPadding: number;
+  pages: string[][][];
+}
+
+export interface ResponsiveLegendResult {
+  option: EChartsOption;
+  page: number;
+  totalPages: number;
+}
+
+let legendMeasureCtx: CanvasRenderingContext2D | null | undefined;
+
+function measureLegendTextWidth(text: string): number {
+  if (legendMeasureCtx === undefined) {
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      legendMeasureCtx = canvas.getContext('2d');
+      if (legendMeasureCtx) {
+        legendMeasureCtx.font = '12px sans-serif';
+      }
+    } else {
+      legendMeasureCtx = null;
+    }
+  }
+  const raw = legendMeasureCtx ? legendMeasureCtx.measureText(text).width : text.length * 7.2;
+  return raw * 1.06;
+}
+
+function measureLegendRowWidth(widths: number[], start: number, end: number, itemGap: number): number {
+  if (end <= start) return 0;
+  let total = 0;
+  for (let i = start; i < end; i++) {
+    total += widths[i];
+    if (i > start) total += itemGap;
+  }
+  return total;
+}
+
+function splitIntoTwoBalancedRows(
+  sliceNames: string[],
+  sliceWidths: number[],
+  maxRowWidth: number,
+  itemGap: number
+): [string[], string[]] | null {
+  let bestSplit = -1;
+  let bestDiff = Infinity;
+  let bestTopWidth = -1;
+  for (let split = 1; split < sliceNames.length; split++) {
+    const w1 = measureLegendRowWidth(sliceWidths, 0, split, itemGap);
+    const w2 = measureLegendRowWidth(sliceWidths, split, sliceNames.length, itemGap);
+    if (w1 <= maxRowWidth && w2 <= maxRowWidth) {
+      const diff = Math.abs(w1 - w2);
+      if (diff < bestDiff - 0.5 || (Math.abs(diff - bestDiff) <= 0.5 && w1 > bestTopWidth)) {
+        bestDiff = diff;
+        bestSplit = split;
+        bestTopWidth = w1;
+      }
+    }
+  }
+  if (bestSplit === -1) return null;
+  return [sliceNames.slice(0, bestSplit), sliceNames.slice(bestSplit)];
+}
+
+/**
+ * Picks a 1-row plain, balanced 2-row plain, or ordered multi-page 2-row
+ * legend layout depending on measured legend labels vs. available chart width.
+ */
+export function computeLegendLayout(names: string[], containerWidth = 640): LegendLayout {
+  if (names.length === 0) {
+    return { mode: 'single', rows: 1, bottomPadding: 46, pages: [[[]]] };
+  }
+  const maxRowWidth = Math.max(200, containerWidth - 24);
+  const itemGap = 10;
+  const itemWidths = names.map((name) => Math.min(maxRowWidth, 32 + measureLegendTextWidth(name)));
+  const totalWidth = measureLegendRowWidth(itemWidths, 0, names.length, itemGap);
+
+  if (totalWidth <= maxRowWidth) {
+    return { mode: 'single', rows: 1, bottomPadding: 46, pages: [[names]] };
+  }
+
+  const twoRow = splitIntoTwoBalancedRows(names, itemWidths, maxRowWidth, itemGap);
+  if (twoRow) {
+    return {
+      mode: 'two-row',
+      rows: 2,
+      bottomPadding: 70,
+      pages: [twoRow],
+    };
+  }
+
+  // Overflow beyond 2 plain rows: pack ordered 2-row pages sequentially.
+  const packRowEnd = (start: number): number => {
+    let width = itemWidths[start];
+    let idx = start + 1;
+    while (idx < names.length && width + itemGap + itemWidths[idx] <= maxRowWidth) {
+      width += itemGap + itemWidths[idx];
+      idx += 1;
+    }
+    return idx;
+  };
+
+  const pages: string[][][] = [];
+  let cursor = 0;
+  while (cursor < names.length) {
+    const row1End = packRowEnd(cursor);
+    if (row1End >= names.length) {
+      pages.push([names.slice(cursor, row1End)]);
+      cursor = row1End;
+      break;
+    }
+    const row2End = packRowEnd(row1End);
+    const balanced = splitIntoTwoBalancedRows(
+      names.slice(cursor, row2End),
+      itemWidths.slice(cursor, row2End),
+      maxRowWidth,
+      itemGap
+    );
+    if (balanced) {
+      pages.push(balanced);
+    } else {
+      pages.push([names.slice(cursor, row1End), names.slice(row1End, row2End)]);
+    }
+    cursor = row2End;
+  }
+
+  return {
+    mode: 'paged',
+    rows: 2,
+    bottomPadding: 70,
+    pages,
+  };
+}
+
+function createLegendRowOption(
+  data: string[],
+  bottom: number,
+  tc: ChartThemeColors,
+  itemGap = 10,
+  selected?: Record<string, boolean>
+) {
+  return {
+    type: 'plain' as const,
+    left: 'center' as const,
+    bottom,
+    padding: [2, 5] as [number, number],
+    itemGap,
+    data,
+    textStyle: { color: tc.text },
+    pageIconColor: tc.text,
+    pageIconInactiveColor: tc.muted,
+    pageTextStyle: { color: tc.text },
+    ...(selected && Object.keys(selected).length > 0 ? { selected } : {}),
+  };
+}
+
+function buildLegendOptionForPage(
+  layout: LegendLayout,
+  pageIndex: number,
+  tc: ChartThemeColors,
+  itemGap = 10,
+  selected?: Record<string, boolean>
+): NonNullable<EChartsOption['legend']> {
+  const safePage = Math.max(0, Math.min(pageIndex, layout.pages.length - 1));
+  const pageRows = layout.pages[safePage] ?? [[]];
+  if (layout.rows === 1) {
+    return createLegendRowOption(pageRows[0] ?? [], 0, tc, itemGap, selected);
+  }
+  if (pageRows.length === 1) {
+    return createLegendRowOption(pageRows[0], 24, tc, itemGap, selected);
+  }
+  return [
+    createLegendRowOption(pageRows[0], 24, tc, itemGap, selected),
+    createLegendRowOption(pageRows[1], 0, tc, itemGap, selected),
+  ];
+}
+
+export function buildLegendOption(
+  names: string[],
+  tc: ChartThemeColors,
+  containerWidth = 640,
+  page = 0
+): NonNullable<EChartsOption['legend']> {
+  const layout = computeLegendLayout(names, containerWidth);
+  return buildLegendOptionForPage(layout, page, tc);
+}
+
+/**
+ * Extracts ordered legend label names from a chart option's series or pie data.
+ */
+export function extractLegendNames(option: EChartsOption): string[] {
+  if (!option.legend) return [];
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  if (seriesArr.length === 0) return [];
+
+  const first = seriesArr[0] as { type?: unknown; data?: unknown };
+  if (first?.type === 'pie') {
+    return (Array.isArray(first.data) ? first.data : [])
+      .map((d) => String((d as { name?: unknown })?.name ?? ''))
+      .filter(Boolean);
+  }
+  return seriesArr
+    .map((s) => String((s as { name?: unknown })?.name ?? ''))
+    .filter(Boolean);
+}
+
+/**
+ * Resolves a chart option's responsive legend (1-row, balanced 2-row, or unified
+ * 2-row paged) along with the clamped page index and total page count.
+ */
+export function resolveResponsiveLegend(
+  option: EChartsOption,
+  containerWidth: number,
+  page = 0,
+  selected?: Record<string, boolean>
+): ResponsiveLegendResult {
+  if (!option.legend || containerWidth <= 0) {
+    return { option, page: 0, totalPages: 1 };
+  }
+
+  const baseLegend = (Array.isArray(option.legend) ? option.legend[0] : option.legend) as
+    | {
+        itemGap?: number;
+        textStyle?: { color?: string };
+        pageIconColor?: string;
+        pageIconInactiveColor?: string;
+      }
+    | undefined;
+  if (!baseLegend) {
+    return { option, page: 0, totalPages: 1 };
+  }
+
+  const names = extractLegendNames(option);
+  if (names.length === 0) {
+    return { option, page: 0, totalPages: 1 };
+  }
+
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  const first = seriesArr[0] as { type?: unknown; data?: unknown };
+  const isPie = first?.type === 'pie';
+
+  const itemGap = baseLegend.itemGap ?? 10;
+  const textColor = String(baseLegend.textStyle?.color ?? '#c8cdd5');
+  const mutedColor = String(baseLegend.pageIconInactiveColor ?? '#8e96a3');
+  const tc = { text: textColor, muted: mutedColor } as ChartThemeColors;
+  const layout = computeLegendLayout(names, containerWidth);
+  const safePage = Math.max(0, Math.min(page, layout.pages.length - 1));
+  const legendOption = buildLegendOptionForPage(layout, safePage, tc, itemGap, selected);
+
+  const next: EChartsOption = {
+    ...option,
+    legend: legendOption,
+  };
+
+  if (isPie) {
+    const nextFirst = {
+      ...first,
+      center: layout.rows === 2 ? ['50%', '41%'] : ['50%', '46%'],
+      radius: layout.rows === 2 ? ['38%', '64%'] : ['42%', '72%'],
+    };
+    next.series = Array.isArray(option.series)
+      ? ([nextFirst, ...seriesArr.slice(1)] as EChartsOption['series'])
+      : (nextFirst as EChartsOption['series']);
+  } else if (option.grid && !Array.isArray(option.grid)) {
+    const xAxisObj = Array.isArray(option.xAxis) ? option.xAxis[0] : option.xAxis;
+    const rotate = Number(
+      (xAxisObj as { axisLabel?: { rotate?: number } } | undefined)?.axisLabel?.rotate ?? 0
+    );
+    const hasRotatedX = rotate > 0;
+    next.grid = {
+      ...option.grid,
+      bottom: layout.rows === 2 ? (hasRotatedX ? 96 : 70) : hasRotatedX ? 74 : 46,
+    };
+  }
+
+  return {
+    option: next,
+    page: safePage,
+    totalPages: layout.pages.length,
+  };
+}
+
+/**
+ * Adapts an existing EChartsOption's legend (`plain` 1/2 rows vs. unified 2-row
+ * paged) and bottom spacing/pie center when the host container resizes.
+ */
+export function applyResponsiveLegend(
+  option: EChartsOption,
+  containerWidth: number,
+  page = 0,
+  selected?: Record<string, boolean>
+): EChartsOption {
+  return resolveResponsiveLegend(option, containerWidth, page, selected).option;
+}
+
+const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
+  year: ['year', 'years'],
+  year_month: ['month', 'months'],
+  month: ['month', 'months'],
+  day_of_week: ['day of week', 'days of week'],
+  hour: ['hour', 'hours'],
+  camera: ['camera', 'cameras'],
+  camera_brand: ['camera brand', 'camera brands'],
+  lens: ['lens', 'lenses'],
+  lens_brand: ['lens brand', 'lens brands'],
+  focal_length_bucket: ['focal length bucket', 'focal length buckets'],
+  aperture_bucket: ['aperture bucket', 'aperture buckets'],
+  shutter_bucket: ['shutter speed bucket', 'shutter speed buckets'],
+  iso_bucket: ['ISO bucket', 'ISO buckets'],
+  country: ['country', 'countries'],
+  state: ['state / region', 'states / regions'],
+  city: ['city', 'cities'],
+  gps_status: ['GPS status', 'GPS statuses'],
+  location_source: ['location source', 'location sources'],
+  shoot_name: ['shoot / trip folder', 'shoot / trip folders'],
+  root_folder: ['root folder', 'root folders'],
+  file_format: ['file format', 'file formats'],
+  rating: ['star rating', 'star ratings'],
+  pick_label: ['pick flag', 'pick flags'],
+  color_label: ['color label', 'color labels'],
+  orientation: ['orientation', 'orientations'],
+  edit_status: ['edit status', 'edit statuses'],
+  edit_state: ['develop state', 'develop states'],
+  merge_type: ['photo merge', 'photo merges'],
+  retouch_type: ['retouch tool', 'retouch tools'],
+  enhance_type: ['AI enhance mode', 'AI enhance modes'],
+  white_balance: ['white balance mode', 'white balance modes'],
+  process_version: ['process version', 'process versions'],
+  crop_status: ['crop status', 'crop statuses'],
+  keyword: ['keyword', 'keywords'],
+  collection: ['collection', 'collections'],
+};
+
+function formatDimensionCount(dim: DimensionKey, count: number): string {
+  const [singular, plural] = DIMENSION_COUNT_NOUNS[dim];
+  return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
+}
+
+/**
+ * Formats a human-readable chart data summary such as
+ * "2 years, stacked with 30 lenses" instead of raw Cartesian row counts.
+ */
+export function formatChartDataSummary(
+  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'yDim' | 'breakdownDim'>,
+  rows: ExplorerRow[],
+  heatCells?: HeatmapCell[]
+): string {
+  if (config.chartType === 'heatmap') {
+    const source = heatCells && heatCells.length > 0 ? heatCells : rows;
+    const xCount = new Set(source.map((c) => c.x_val)).size;
+    const yCount = new Set(
+      source.map((c) => ('y_val' in c ? c.y_val : c.series_val))
+    ).size;
+    const cellCount = source.length;
+    return `${formatDimensionCount(config.xDim, xCount)} × ${formatDimensionCount(config.yDim, yCount)} (${cellCount.toLocaleString()} ${cellCount === 1 ? 'cell' : 'cells'})`;
+  }
+
+  const xCount = new Set(rows.map((r) => r.x_val)).size;
+  const seriesCount = new Set(rows.map((r) => r.series_val)).size;
+  const isStacked =
+    config.chartType === 'stacked_bar' ||
+    config.chartType === 'stacked_bar_100' ||
+    config.chartType === 'stacked_hbar' ||
+    config.chartType === 'stacked_hbar_100';
+
+  if (config.breakdownDim !== 'none') {
+    if (isStacked) {
+      return `${formatDimensionCount(config.xDim, xCount)}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+    }
+    if (
+      config.chartType === 'bar' ||
+      config.chartType === 'hbar' ||
+      config.chartType === 'line' ||
+      config.chartType === 'area'
+    ) {
+      return `${formatDimensionCount(config.xDim, xCount)}, broken down by ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+    }
+  }
+
+  return formatDimensionCount(config.xDim, xCount);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatTooltipNumber(val: number): string {
+  return Number.isInteger(val)
+    ? val.toLocaleString()
+    : val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+export interface StackedTooltipOptions {
+  tc: ChartThemeColors;
+  ySuffix?: string;
+  isStacked100?: boolean;
+  rawLookup?: Map<string, number>;
+  colSums?: Map<string, number>;
+  rawSuffix?: string;
+}
+
+/**
+ * Creates a stacked bar tooltip formatter that omits zero-valued series,
+ * sorts non-zero items descending, and displays a bar Total footer row.
+ */
+export function createStackedTooltipFormatter(
+  opts: StackedTooltipOptions
+): (params: unknown) => string {
+  const ySuffix = opts.ySuffix ?? '';
+  const rawSuffix = opts.rawSuffix ?? '';
+
+  return (params: unknown) => {
+    const list = (Array.isArray(params) ? params : params ? [params] : []) as Array<{
+      axisValueLabel?: unknown;
+      axisValue?: unknown;
+      name?: unknown;
+      seriesName?: unknown;
+      marker?: unknown;
+      value?: unknown;
+    }>;
+    if (list.length === 0) return '';
+
+    const first = list[0];
+    const axisLabel = String(first.axisValueLabel ?? first.axisValue ?? first.name ?? '');
+    const rawCategory = String(first.axisValue ?? first.name ?? '');
+
+    const entries: Array<{
+      marker: string;
+      seriesName: string;
+      val: number;
+      rawVal: number;
+    }> = [];
+
+    for (const p of list) {
+      const seriesName = String(p.seriesName ?? '');
+      const rawPVal = p.value;
+      const numVal = Array.isArray(rawPVal)
+        ? Number(rawPVal[1])
+        : typeof rawPVal === 'object' && rawPVal !== null && 'value' in rawPVal
+          ? Number((rawPVal as { value: unknown }).value)
+          : Number(rawPVal);
+
+      if (opts.isStacked100 && opts.rawLookup) {
+        const rawVal = opts.rawLookup.get(`${rawCategory}:::${seriesName}`) ?? 0;
+        if (!Number.isFinite(rawVal) || rawVal === 0) continue;
+        entries.push({
+          marker: typeof p.marker === 'string' ? p.marker : '',
+          seriesName,
+          val: Number.isFinite(numVal) ? numVal : 0,
+          rawVal,
+        });
+      } else {
+        if (!Number.isFinite(numVal) || numVal === 0) continue;
+        entries.push({
+          marker: typeof p.marker === 'string' ? p.marker : '',
+          seriesName,
+          val: numVal,
+          rawVal: numVal,
+        });
+      }
+    }
+
+    entries.sort((a, b) =>
+      opts.isStacked100 && opts.rawLookup ? b.rawVal - a.rawVal : b.val - a.val
+    );
+
+    let valSum = 0;
+    let rawSum = 0;
+    const rowsHtml = entries
+      .map((entry) => {
+        valSum += entry.val;
+        rawSum += entry.rawVal;
+        const formattedVal =
+          opts.isStacked100 && opts.rawLookup
+            ? `${formatTooltipNumber(entry.val)}% (${formatTooltipNumber(entry.rawVal)}${rawSuffix})`
+            : `${formatTooltipNumber(entry.val)}${ySuffix}`;
+        return (
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5">' +
+          `<span>${entry.marker}${escapeHtml(entry.seriesName)}</span>` +
+          `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
+          '</div>'
+        );
+      })
+      .join('');
+
+    let totalStr: string;
+    if (opts.isStacked100 && opts.rawLookup) {
+      const fullColSum = opts.colSums?.get(rawCategory) ?? 0;
+      if (rawSum === 0) {
+        totalStr = `0% (0${rawSuffix})`;
+      } else if (fullColSum > 0 && Math.abs(rawSum - fullColSum) < 1e-6) {
+        totalStr = `100% (${formatTooltipNumber(rawSum)}${rawSuffix})`;
+      } else {
+        totalStr = `${formatTooltipNumber(Math.round(valSum * 10) / 10)}% (${formatTooltipNumber(rawSum)}${rawSuffix})`;
+      }
+    } else {
+      totalStr = `${formatTooltipNumber(Math.round(valSum * 100) / 100)}${ySuffix}`;
+    }
+
+    return (
+      `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>` +
+      rowsHtml +
+      `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
+      '<span>Total</span>' +
+      `<span style="font-variant-numeric:tabular-nums">${totalStr}</span>` +
+      '</div>'
+    );
+  };
+}
+
 export function buildSeriesOption(
   config: Pick<ExplorerChartConfig, 'chartType' | 'metric'>,
   rows: ExplorerRow[],
-  theme: 'dark' | 'light'
+  theme: 'dark' | 'light',
+  containerWidth = 640
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
@@ -151,7 +694,9 @@ export function buildSeriesOption(
     lookup.set(`${r.x_val}:::${r.series_val}`, r.metric_val);
   }
 
-  const isPct = config.metric === 'pct' || config.chartType === 'stacked_bar_100';
+  const isStacked100 =
+    config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
+  const isPct = config.metric === 'pct' || isStacked100;
   const ySuffix = isPct || config.metric === 'keeper_rate' ? '%' : '';
 
   if (config.chartType === 'pie') {
@@ -160,6 +705,7 @@ export function buildSeriesOption(
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
       return { name: cat, value: sum };
     });
+    const legendLayout = computeLegendLayout(categories, containerWidth);
     return {
       color: tc.palette,
       tooltip: {
@@ -170,19 +716,12 @@ export function buildSeriesOption(
         extraCssText: tc.tooltipShadow,
         formatter: `{b}: {c}${ySuffix} ({d}%)`,
       },
-      legend: {
-        type: 'scroll',
-        bottom: 0,
-        textStyle: { color: tc.text },
-        pageIconColor: tc.text,
-        pageIconInactiveColor: tc.muted,
-        pageTextStyle: { color: tc.text },
-      },
+      legend: buildLegendOption(categories, tc, containerWidth),
       series: [
         {
           type: 'pie',
-          radius: ['42%', '72%'],
-          center: ['50%', '46%'],
+          radius: legendLayout.rows === 2 ? ['38%', '64%'] : ['42%', '72%'],
+          center: legendLayout.rows === 2 ? ['50%', '41%'] : ['50%', '46%'],
           itemStyle: { borderRadius: 4, borderColor: tc.surface, borderWidth: 2 },
           label: { color: tc.text, formatter: '{b}: {d}%' },
           labelLine: { lineStyle: { color: tc.muted } },
@@ -231,9 +770,10 @@ export function buildSeriesOption(
     const mapData = categories.map((cat) => {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
-      return { name: cat, value: sum };
+      return { name: cat, value: scaleHeatmapValue(sum), rawValue: sum };
     });
-    const maxVal = Math.max(1, ...mapData.map((d) => d.value));
+    const maxVal = Math.max(1, ...mapData.map((d) => d.rawValue));
+    const maxScaled = scaleHeatmapValue(maxVal);
     return {
       tooltip: {
         trigger: 'item',
@@ -241,14 +781,34 @@ export function buildSeriesOption(
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
         extraCssText: tc.tooltipShadow,
+        formatter: (params: unknown) => {
+          const p = params as {
+            name?: string;
+            data?: { rawValue?: number };
+            value?: unknown;
+          };
+          const label = p.name || 'Unknown';
+          const raw =
+            typeof p.data?.rawValue === 'number'
+              ? p.data.rawValue
+              : Number.isFinite(Number(p.value))
+                ? Math.round(unscaleHeatmapValue(Number(p.value)))
+                : null;
+          if (raw === null || Number.isNaN(raw)) {
+            return `${label}: No data`;
+          }
+          return `${label}: <b>${raw.toLocaleString()}${ySuffix}</b>`;
+        },
       },
       visualMap: {
         min: 0,
-        max: maxVal,
+        max: maxScaled,
         left: 12,
         bottom: 12,
         text: ['High', 'Low'],
         calculable: true,
+        formatter: (val: unknown) =>
+          `${Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString()}${ySuffix}`,
         inRange: { color: tc.mapVisualRange },
         outOfRange: { color: [tc.mapArea] },
         textStyle: { color: tc.text },
@@ -277,14 +837,20 @@ export function buildSeriesOption(
     };
   }
 
-  const isHorizontal = config.chartType === 'hbar';
+  const isHorizontal =
+    config.chartType === 'hbar' ||
+    config.chartType === 'stacked_hbar' ||
+    config.chartType === 'stacked_hbar_100';
   const isStacked =
-    config.chartType === 'stacked_bar' || config.chartType === 'stacked_bar_100';
+    config.chartType === 'stacked_bar' ||
+    config.chartType === 'stacked_bar_100' ||
+    config.chartType === 'stacked_hbar' ||
+    config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
 
   // For 100% stacked bar, normalize each category column to sum to 100
   const colSums = new Map<string, number>();
-  if (config.chartType === 'stacked_bar_100') {
+  if (isStacked100) {
     for (const cat of categories) {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
@@ -303,7 +869,7 @@ export function buildSeriesOption(
     emphasis: { focus: 'series' },
     data: orderedCategories.map((cat) => {
       const raw = lookup.get(`${cat}:::${name}`) ?? 0;
-      if (config.chartType === 'stacked_bar_100') {
+      if (isStacked100) {
         const tot = colSums.get(cat) ?? 0;
         return tot > 0 ? Math.round((raw / tot) * 1000) / 10 : 0;
       }
@@ -316,6 +882,7 @@ export function buildSeriesOption(
     data: orderedCategories,
     axisLabel: {
       color: tc.text,
+      fontSize: isHorizontal && orderedCategories.length > 20 ? 11 : 12,
       rotate: !isHorizontal && orderedCategories.length > 12 ? 32 : 0,
       width: 130,
       overflow: 'truncate',
@@ -326,13 +893,30 @@ export function buildSeriesOption(
 
   const valueAxis: echarts.XAXisComponentOption | echarts.YAXisComponentOption = {
     type: 'value',
-    max: config.chartType === 'stacked_bar_100' ? 100 : undefined,
+    max: isStacked100 ? 100 : undefined,
     axisLabel: {
       color: tc.text,
       formatter: ySuffix ? `{value}${ySuffix}` : undefined,
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
+
+  const hasRotatedX = !isHorizontal && orderedCategories.length > 12;
+  const legendLayout =
+    seriesNames.length > 1 ? computeLegendLayout(seriesNames, containerWidth) : null;
+  const gridBottom = legendLayout
+    ? legendLayout.rows === 2
+      ? hasRotatedX
+        ? 96
+        : 70
+      : hasRotatedX
+        ? 74
+        : 46
+    : hasRotatedX
+      ? 64
+      : 34;
+
+  const rawSuffix = config.metric === 'pct' || config.metric === 'keeper_rate' ? '%' : '';
 
   return {
     color: tc.palette,
@@ -346,24 +930,28 @@ export function buildSeriesOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      extraCssText: tc.tooltipShadow,
+      confine: isStacked ? true : undefined,
+      extraCssText: isStacked
+        ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
+        : tc.tooltipShadow,
+      formatter: isStacked
+        ? createStackedTooltipFormatter({
+            tc,
+            ySuffix,
+            isStacked100,
+            rawLookup: isStacked100 ? lookup : undefined,
+            colSums: isStacked100 ? colSums : undefined,
+            rawSuffix,
+          })
+        : undefined,
     },
     legend:
-      seriesNames.length > 1
-        ? {
-            type: 'scroll',
-            bottom: 0,
-            textStyle: { color: tc.text },
-            pageIconColor: tc.text,
-            pageIconInactiveColor: tc.muted,
-            pageTextStyle: { color: tc.text },
-          }
-        : undefined,
+      seriesNames.length > 1 ? buildLegendOption(seriesNames, tc, containerWidth) : undefined,
     grid: {
       left: isHorizontal ? 140 : 52,
       right: 18,
       top: 18,
-      bottom: seriesNames.length > 1 ? 46 : !isHorizontal && orderedCategories.length > 12 ? 64 : 34,
+      bottom: gridBottom,
     },
     xAxis: isHorizontal
       ? (valueAxis as echarts.XAXisComponentOption)
@@ -387,13 +975,13 @@ export function buildHeatmapEChartOption(
   const xIdx = new Map(xs.map((v, i) => [v, i]));
   const yIdx = new Map(ys.map((v, i) => [v, i]));
 
-  const data: [number, number, number][] = [];
+  const data: [number, number, number, number][] = [];
   let maxVal = 1;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
     if (xi === undefined || yi === undefined) continue;
-    data.push([xi, yi, c.metric_val]);
+    data.push([xi, yi, c.metric_val, scaleHeatmapValue(c.metric_val)]);
     if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
 
@@ -405,7 +993,7 @@ export function buildHeatmapEChartOption(
       textStyle: { color: tc.text },
       extraCssText: tc.tooltipShadow,
       formatter: (params: unknown) => {
-        const p = params as { value: [number, number, number] };
+        const p = params as { value: [number, number, number, number?] };
         return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}</b>`;
       },
     },
@@ -427,12 +1015,16 @@ export function buildHeatmapEChartOption(
       splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
     },
     visualMap: {
+      dimension: 3,
       min: 0,
-      max: maxVal,
+      max: scaleHeatmapValue(maxVal),
       calculable: false,
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
+      text: [maxVal.toLocaleString(), '0'],
+      formatter: (val: unknown) =>
+        Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString(),
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },

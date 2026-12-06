@@ -14,6 +14,7 @@ import {
   formatProcessedTimestamp,
 } from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
+import { PanelCard } from '../PanelCard';
 import type { DashboardProps } from './types';
 
 const MONTH_LABELS = [
@@ -407,15 +408,11 @@ export function OverviewDashboard({
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
         />
 
-        <section className="card col-12">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Parameter Averages by Year</h3>
-              <p className="card-subtitle">
-                Annual photo count with average aperture, ISO, and focal length
-              </p>
-            </div>
-          </div>
+        <PanelCard
+          className="col-12"
+          title="Parameter Averages by Year"
+          subtitle="Annual photo count with average aperture, ISO, and focal length"
+        >
           {paramRows.length === 0 && !loading ? (
             <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
               No yearly parameter data for the current filters.
@@ -454,18 +451,15 @@ export function OverviewDashboard({
               </table>
             </div>
           )}
-        </section>
+        </PanelCard>
 
         {metadata && (
-          <section className="card col-12" aria-label="Catalog & Snapshot Info">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">Catalog &amp; Snapshot Info</h3>
-                <p className="card-subtitle">
-                  Source Lightroom catalog provenance and local ingestion metrics
-                </p>
-              </div>
-            </div>
+          <PanelCard
+            className="col-12"
+            title="Catalog & Snapshot Info"
+            subtitle="Source Lightroom catalog provenance and local ingestion metrics"
+            ariaLabel="Catalog & Snapshot Info"
+          >
             <dl className="catalog-summary-grid">
               <div className="catalog-info-item">
                 <dt className="catalog-info-label">Catalog File</dt>
@@ -518,7 +512,7 @@ export function OverviewDashboard({
                   {metadata.lightroomLocationCount.toLocaleString()} included
                 </dd>
                 <dd className="catalog-info-sub">
-                  {metadata.offlineGpsFilled.toLocaleString()} filled by ShotStats
+                  {metadata.offlineGpsFilled.toLocaleString()} filled by LRStat
                 </dd>
               </div>
               <div className="catalog-info-item">
@@ -526,7 +520,7 @@ export function OverviewDashboard({
                 <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
               </div>
             </dl>
-          </section>
+          </PanelCard>
         )}
       </div>
     </>

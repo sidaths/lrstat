@@ -3,10 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="100% client-side analytics for Adobe Lightroom Classic (.lrcat) catalogs. Explore camera gear, lenses, travel maps, culling rates, and Develop & AI edits privately in your browser."
+    />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0d0f14" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="LRStat — Lightroom Catalog Analytics" />
+    <meta
+      property="og:description"
+      content="100% client-side analytics for Adobe Lightroom Classic (.lrcat) catalogs. Explore camera gear, lenses, travel maps, culling rates, and Develop & AI edits privately in your browser."
+    />
+    <meta property="og:url" content="https://lrstat.web.app/" />
+    <meta property="og:image" content="https://lrstat.web.app/icon-512.png" />
+    <link rel="canonical" href="https://lrstat.web.app/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <script>
       try {
-        var raw = localStorage.getItem('shotstats.workspace.v1');
+        var raw = localStorage.getItem('lrstat.workspace.v1');
         var parsed = raw ? JSON.parse(raw) : null;
         var theme = parsed && parsed.theme;
         if (theme === 'light' || theme === 'dark') {
@@ -16,7 +36,7 @@
         }
       } catch (e) {}
     </script>
-    <title>ShotStats — Lightroom Catalog Analytics</title>
+    <title>LRStat — Lightroom Catalog Analytics</title>
   </head>
   <body>
     <div id="root"></div>

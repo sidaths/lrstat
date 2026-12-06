@@ -38,6 +38,28 @@ const TOP_LENSES_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
+const TOP_CAMERA_BRANDS_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'camera_brand',
+  yDim: 'lens_brand',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+};
+
+const TOP_LENS_BRANDS_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'lens_brand',
+  yDim: 'camera_brand',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+};
+
 const FOCAL_LENGTH_CONFIG: ExplorerChartConfig = {
   chartType: 'bar',
   xDim: 'focal_length_bucket',
@@ -102,7 +124,9 @@ const APERTURE_Y_ORDER: string[] = APERTURE_BUCKET_ORDER.filter(
 
 interface GearData {
   cameras: ExplorerRow[];
+  cameraBrands: ExplorerRow[];
   lenses: ExplorerRow[];
+  lensBrands: ExplorerRow[];
   focalLengths: ExplorerRow[];
   apertures: ExplorerRow[];
   shutters: ExplorerRow[];
@@ -112,7 +136,9 @@ interface GearData {
 
 const EMPTY_DATA: GearData = {
   cameras: [],
+  cameraBrands: [],
   lenses: [],
+  lensBrands: [],
   focalLengths: [],
   apertures: [],
   shutters: [],
@@ -135,7 +161,9 @@ export function GearDashboard({
 
     Promise.all([
       duckdbEngine.queryExplorer(TOP_CAMERAS_CONFIG, filters),
+      duckdbEngine.queryExplorer(TOP_CAMERA_BRANDS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENSES_CONFIG, filters),
+      duckdbEngine.queryExplorer(TOP_LENS_BRANDS_CONFIG, filters),
       duckdbEngine.queryExplorer(FOCAL_LENGTH_CONFIG, filters),
       duckdbEngine.queryExplorer(APERTURE_CONFIG, filters),
       duckdbEngine.queryExplorer(SHUTTER_CONFIG, filters),
@@ -150,7 +178,9 @@ export function GearDashboard({
       .then(
         ([
           cameras,
+          cameraBrands,
           lenses,
+          lensBrands,
           focalLengths,
           apertures,
           shutters,
@@ -160,7 +190,9 @@ export function GearDashboard({
           if (cancelled) return;
           setData({
             cameras: cameras.slice(0, TOP_CAMERAS_CONFIG.topN),
+            cameraBrands: cameraBrands.slice(0, TOP_CAMERA_BRANDS_CONFIG.topN),
             lenses: lenses.slice(0, TOP_LENSES_CONFIG.topN),
+            lensBrands: lensBrands.slice(0, TOP_LENS_BRANDS_CONFIG.topN),
             focalLengths,
             apertures,
             shutters,
@@ -190,6 +222,16 @@ export function GearDashboard({
   const lensesOption = useMemo(
     () => buildSeriesOption(TOP_LENSES_CONFIG, data.lenses, theme),
     [data.lenses, theme]
+  );
+
+  const cameraBrandsOption = useMemo(
+    () => buildSeriesOption(TOP_CAMERA_BRANDS_CONFIG, data.cameraBrands, theme),
+    [data.cameraBrands, theme]
+  );
+
+  const lensBrandsOption = useMemo(
+    () => buildSeriesOption(TOP_LENS_BRANDS_CONFIG, data.lensBrands, theme),
+    [data.lensBrands, theme]
   );
 
   const focalOption = useMemo(
@@ -251,6 +293,34 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(TOP_LENSES_CONFIG)}
+      />
+
+      <EChartCard
+        title="Photos by Camera Brand"
+        subtitle="Camera body brands by photo count (click bar to filter)"
+        className="col-6"
+        height={300}
+        option={cameraBrandsOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.cameraBrands.length === 0 ? 'No matching camera brand data' : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ cameraBrands: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(TOP_CAMERA_BRANDS_CONFIG)}
+      />
+
+      <EChartCard
+        title="Photos by Lens Brand"
+        subtitle="Lens brands by photo count (click bar to filter)"
+        className="col-6"
+        height={300}
+        option={lensBrandsOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.lensBrands.length === 0 ? 'No matching lens brand data' : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ lensBrands: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(TOP_LENS_BRANDS_CONFIG)}
       />
 
       <EChartCard

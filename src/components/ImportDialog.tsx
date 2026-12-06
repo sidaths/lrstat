@@ -72,7 +72,7 @@ export function ImportDialog({
   const handleFile = async (file: File | undefined) => {
     if (!file || busy) return;
     const lower = file.name.toLowerCase();
-    if (lower.endsWith('.shotstats') || lower.endsWith('.parquet')) {
+    if (lower.endsWith('.lrstat') || lower.endsWith('.parquet')) {
       await onSelectParquet(file);
     } else {
       await onSelectLrcat(file, enableOfflineGps);
@@ -107,6 +107,29 @@ export function ImportDialog({
         </div>
 
         <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 12,
+            lineHeight: 1.45,
+            color: 'var(--text-muted)',
+          }}
+        >
+          <ShieldCheck
+            size={32}
+            color="var(--success)"
+            style={{ flexShrink: 0 }}
+            aria-hidden="true"
+          />
+          <span>
+            Runs 100% locally in your browser: your <code>.lrcat</code> never leaves your machine
+            or gets modified. Snapshots are cached in your browser for revisits &amp; can be
+            downloaded as <code>.lrstat</code> files.
+          </span>
+        </div>
+
+        <div
           className={`dropzone ${dragging ? 'is-dragging' : ''}`}
           onDragOver={(e) => {
             e.preventDefault();
@@ -120,14 +143,16 @@ export function ImportDialog({
           }}
         >
           <Upload size={28} color="var(--accent)" aria-hidden="true" />
-          <strong>Drop your .lrcat catalog or .shotstats snapshot here</strong>
+          <strong>
+            Drop your <code>.lrcat</code> catalog or <code>.lrstat</code> snapshot here
+          </strong>
           <p className="card-subtitle">
             Supports multi-GB Lightroom Classic catalogs (reads only metadata B-tree pages).
           </p>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".lrcat,.shotstats,.parquet"
+            accept=".lrcat,.lrstat,.parquet"
             style={{ display: 'none' }}
             onChange={(e) => {
               void handleFile(e.target.files?.[0]);
@@ -142,7 +167,9 @@ export function ImportDialog({
             onClick={() => fileInputRef.current?.click()}
           >
             <FileSpreadsheet size={16} aria-hidden="true" />
-            Choose .lrcat or .shotstats File
+            <span>
+              Choose <code>.lrcat</code> or <code>.lrstat</code> File
+            </span>
           </button>
         </div>
 
@@ -151,7 +178,8 @@ export function ImportDialog({
             <strong>Offline GPS → Country fallback</strong>
             <br />
             <span className="card-subtitle">
-              Fill missing IPTC countries from GPS coordinates using bundled Natural Earth boundaries ($0, offline).
+              Fills in missing IPTC location names for your GPS-tagged items. This happens entirely
+              locally in your browser using bundled Natural Earth boundaries data.
             </span>
           </span>
           <input
@@ -175,21 +203,6 @@ export function ImportDialog({
         )}
 
         {error && <div className="error-banner">{error}</div>}
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            fontSize: 12,
-            color: 'var(--text-muted)',
-          }}
-        >
-          <ShieldCheck size={16} color="var(--success)" aria-hidden="true" />
-          <span>
-            Runs 100% locally in your browser — your .lrcat database never leaves your machine or gets modified.
-          </span>
-        </div>
       </div>
     </dialog>
   );
