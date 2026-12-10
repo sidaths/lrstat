@@ -40,8 +40,8 @@
   position: relative;
   z-index: 20;
   background: transparent;
-  padding-inline: 20px;
-  padding-block: 10px;
+  padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+  padding-block: max(10px, env(safe-area-inset-top)) 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -996,7 +996,8 @@
 
 /* Main Workspace */
 .app-main {
-  padding: 12px 20px 20px;
+  padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+  padding-block: 12px max(20px, env(safe-area-inset-bottom));
   max-inline-size: 1680px;
   inline-size: 100%;
   margin-inline: auto;
@@ -1209,6 +1210,8 @@
   align-items: center;
   gap: 6px;
   justify-self: end;
+  max-inline-size: 100%;
+  min-inline-size: 0;
 }
 
 .card-title {
@@ -1250,15 +1253,24 @@
   .card-header:not(.has-toolbar) .card-actions:has(.segmented) {
     grid-column: 1 / -1;
     justify-self: start;
+    max-inline-size: 100%;
+    min-inline-size: 0;
   }
 }
 
 .segmented {
   display: inline-flex;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 2px;
+}
+
+.segmented::-webkit-scrollbar {
+  display: none;
 }
 
 .segmented button {
@@ -1294,7 +1306,11 @@
   z-index: 100;
   border-radius: 0;
   border: none;
-  padding: 20px 24px;
+  padding:
+    max(20px, env(safe-area-inset-top))
+    max(24px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom))
+    max(24px, env(safe-area-inset-left));
   inline-size: 100dvw;
   block-size: 100dvh;
   max-inline-size: none;
@@ -1652,4 +1668,29 @@
   font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px), (max-height: 500px) {
+  .app-header {
+    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    padding-block: max(8px, env(safe-area-inset-top)) 8px;
+  }
+
+  .app-main {
+    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    padding-block: 10px max(16px, env(safe-area-inset-bottom));
+    gap: 14px;
+  }
+
+  .filter-bar {
+    padding: 12px;
+  }
+
+  .card {
+    padding: 12px 14px;
+  }
+
+  .dashboard-grid {
+    gap: 12px;
+  }
 }
