@@ -1,11 +1,16 @@
+import { useId } from 'react';
+
 interface BrandLogoProps {
   size?: number;
   className?: string;
   title?: string;
 }
 
-/** LRStat vector emblem: viewfinder corner brackets framing a rising histogram. */
+/** LRStat vector emblem: rounded inverted triangle with amber-to-orange gradient and three pill bars. */
 export function BrandLogo({ size = 32, className, title }: BrandLogoProps) {
+  const uid = useId();
+  const gradId = `${uid}-grad`;
+
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -18,16 +23,21 @@ export function BrandLogo({ size = 32, className, title }: BrandLogoProps) {
       aria-hidden={title ? undefined : true}
     >
       {title && <title>{title}</title>}
-      <g fill="#D74C0F">
-        <path d="M 24 24 H 186 V 66 H 66 V 186 H 24 Z" />
-        <path d="M 326 24 H 488 V 186 H 446 V 66 H 326 Z" />
-        <path d="M 446 326 H 488 V 488 H 326 V 446 H 446 Z" />
-        <path d="M 24 326 H 66 V 446 H 186 V 488 H 24 Z" />
-      </g>
-      <g fill="#EB991C">
-        <rect x="112" y="296" width="74" height="104" />
-        <rect x="219" y="204" width="74" height="196" />
-        <rect x="326" y="112" width="74" height="288" />
+      <defs>
+        <linearGradient id={gradId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#F59B0E" />
+          <stop offset="50%" stopColor="#F67716" />
+          <stop offset="100%" stopColor="#EB570F" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M 67.00 48.00 H 445.00 A 45 45 0 0 1 483.97 115.50 L 294.97 442.86 A 45 45 0 0 1 217.03 442.86 L 28.03 115.50 A 45 45 0 0 1 67.00 48.00 Z"
+        fill={`url(#${gradId})`}
+      />
+      <g fill="#1E1B16">
+        <rect x="102" y="100" width="308" height="52" rx="26" ry="26" />
+        <rect x="153" y="204" width="206" height="52" rx="26" ry="26" />
+        <rect x="204" y="308" width="104" height="52" rx="26" ry="26" />
       </g>
     </svg>
   );
