@@ -54,21 +54,27 @@ interface PopoverCoords {
   placement: 'bottom' | 'top' | 'sheet';
 }
 
-function CurvedResetIcon() {
+export function ResetArrowIcon({
+  size = 13,
+  strokeWidth = 2.2,
+}: {
+  size?: number;
+  strokeWidth?: number;
+}) {
   return (
     <svg
-      width="13"
-      height="13"
-      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.65"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M2.5 5.5H6.5V1.5" />
-      <path d="M3 5.2A5.5 5.5 0 1 1 2.7 9.8" />
+      <path d="M4.5 16A8.5 8.5 0 1 0 4.5 8" />
+      <path d="M4.5 3.6V8H8.9" />
     </svg>
   );
 }
@@ -471,7 +477,7 @@ export function SearchableFilterDropdown({
           title={`Reset ${label.toLowerCase()} filter`}
           onClick={handleInlineReset}
         >
-          <CurvedResetIcon />
+          <ResetArrowIcon />
         </button>
       )}
 

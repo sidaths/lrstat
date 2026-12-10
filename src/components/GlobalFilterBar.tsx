@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { RotateCcw, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import type {
   CheckboxSectionValue,
@@ -15,7 +15,7 @@ import type {
   MediaFilter,
   PickFilter,
 } from '../types/photo';
-import { SearchableFilterDropdown } from './SearchableFilterDropdown';
+import { ResetArrowIcon, SearchableFilterDropdown } from './SearchableFilterDropdown';
 
 interface GlobalFilterBarProps {
   filters: GlobalFilters;
@@ -847,7 +847,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
               title="Reset all filters"
               onClick={() => onChange(createDefaultFilters())}
             >
-              <RotateCcw size={17} strokeWidth={2.4} aria-hidden="true" />
+              <ResetArrowIcon size={17} strokeWidth={2.4} />
             </button>
           )}
         </div>
