@@ -57,6 +57,37 @@ export function FullscreenButton({ isFullscreen, onToggle, title }: FullscreenBu
   );
 }
 
+export interface PanelHeaderProps {
+  title: string;
+  subtitle?: ReactNode;
+  toolbar?: ReactNode;
+  cornerActions?: ReactNode;
+}
+
+/**
+ * Shared panel header keeping top-right corner actions pinned while letting
+ * titles and subtitles wrap cleanly inside the remaining inline track.
+ */
+export function PanelHeader({
+  title,
+  subtitle,
+  toolbar,
+  cornerActions,
+}: PanelHeaderProps) {
+  return (
+    <div className={`card-header panel-corner-row${toolbar ? ' has-toolbar' : ''}`}>
+      <div className="panel-corner-main card-heading">
+        <h3 className="card-title">{title}</h3>
+        {subtitle && <p className="card-subtitle">{subtitle}</p>}
+      </div>
+      {toolbar && <div className="card-toolbar">{toolbar}</div>}
+      {cornerActions && (
+        <div className="panel-corner-actions card-actions">{cornerActions}</div>
+      )}
+    </div>
+  );
+}
+
 interface PanelCardProps {
   title: string;
   subtitle?: ReactNode;
@@ -85,20 +116,18 @@ export function PanelCard({
       className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}
       aria-label={ariaLabel}
     >
-      <div className="card-header">
-        <div>
-          <h3 className="card-title">{title}</h3>
-          {subtitle && <p className="card-subtitle">{subtitle}</p>}
-        </div>
-        <div className="card-actions">
-          {headerRight}
+      <PanelHeader
+        title={title}
+        subtitle={subtitle}
+        toolbar={headerRight}
+        cornerActions={
           <FullscreenButton
             isFullscreen={isFullscreen}
             onToggle={toggleFullscreen}
             title={title}
           />
-        </div>
-      </div>
+        }
+      />
       {children}
     </section>
   );

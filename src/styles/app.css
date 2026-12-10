@@ -339,9 +339,28 @@
   padding: 7px 9px;
 }
 
+/* Shared top-right action layout for panels & filter bar */
+.panel-corner-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 12px;
+}
+
+.panel-corner-main {
+  min-inline-size: 0;
+}
+
+.panel-corner-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  justify-self: end;
+}
+
 /* Global Filter Bar */
 .filter-bar {
-  position: relative;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -357,7 +376,10 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 10px 12px;
-  padding-inline-end: 30px;
+}
+
+.filter-bar-actions {
+  min-inline-size: 25px;
 }
 
 .filter-field {
@@ -465,9 +487,6 @@
 }
 
 .filter-reset-btn {
-  position: absolute;
-  inset-block-start: 10px;
-  inset-inline-end: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1053,11 +1072,30 @@
 }
 
 .card-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 12px;
+}
+
+.card-header > :first-child {
+  min-inline-size: 0;
+}
+
+.card-header.has-toolbar {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.card-heading {
+  min-inline-size: 0;
+}
+
+.card-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  justify-self: end;
 }
 
 .card-title {
@@ -1073,7 +1111,33 @@
 .card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  flex-shrink: 0;
+  justify-self: end;
+}
+
+@container (max-width: 540px) {
+  .card-header.has-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .card-header.has-toolbar .card-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .card-header.has-toolbar .card-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+@container (max-width: 680px) {
+  .card-header:not(.has-toolbar) .card-actions:has(.segmented) {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
 
 .segmented {

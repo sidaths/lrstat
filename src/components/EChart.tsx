@@ -3,7 +3,7 @@ import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import { extractLegendNames, resolveResponsiveLegend } from '../lib/chartOptions';
-import { FullscreenButton, usePanelFullscreen } from './PanelCard';
+import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 
 export interface GeoRoamInfo {
   zoom: number;
@@ -257,40 +257,40 @@ export function EChartCard({
 
   return (
     <section className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
-      <div className="card-header">
-        <div>
-          <h3 className="card-title">{title}</h3>
-          {subtitle && <p className="card-subtitle">{subtitle}</p>}
-        </div>
-        <div className="card-actions">
-          {headerRight}
-          {onOpenInExplorer && (
+      <PanelHeader
+        title={title}
+        subtitle={subtitle}
+        toolbar={headerRight}
+        cornerActions={
+          <>
+            {onOpenInExplorer && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onOpenInExplorer}
+                title="Open in Chart Explorer"
+                aria-label={`Open ${title} in Chart Explorer`}
+              >
+                <Compass size={14} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={onOpenInExplorer}
-              title="Open in Chart Explorer"
-              aria-label={`Open ${title} in Chart Explorer`}
+              onClick={handleDownloadPng}
+              title="Download PNG"
+              aria-label={`Download ${title} as PNG`}
             >
-              <Compass size={14} aria-hidden="true" />
+              <Download size={14} aria-hidden="true" />
             </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={handleDownloadPng}
-            title="Download PNG"
-            aria-label={`Download ${title} as PNG`}
-          >
-            <Download size={14} aria-hidden="true" />
-          </button>
-          <FullscreenButton
-            isFullscreen={isFullscreen}
-            onToggle={toggleFullscreen}
-            title={title}
-          />
-        </div>
-      </div>
+            <FullscreenButton
+              isFullscreen={isFullscreen}
+              onToggle={toggleFullscreen}
+              title={title}
+            />
+          </>
+        }
+      />
 
       {emptyMessage ? (
         <div

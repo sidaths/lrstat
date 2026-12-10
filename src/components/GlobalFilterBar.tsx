@@ -743,7 +743,8 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
   return (
     <search className="filter-bar" aria-label="Catalog filters">
-      <div className="filter-controls">
+      <div className="panel-corner-row">
+        <div className="panel-corner-main filter-controls">
         <SearchableFilterDropdown
           id="years"
           label="Dates"
@@ -823,31 +824,34 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           getDraftCount={(d) => duckdbEngine.queryFilterCount(applyEditDraft(d))}
         />
 
-        <SearchableFilterDropdown
-          id="media"
-          label="Media"
-          headerLabel="Media"
-          defaultSummary="Photos only"
-          summary={mediaSummary}
-          sections={mediaSections}
-          value={mediaValue}
-          searchPlaceholder="Search media or file formats..."
-          onApply={(d) => onChange(applyMediaDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyMediaDraft(d))}
-        />
-      </div>
+          <SearchableFilterDropdown
+            id="media"
+            label="Media"
+            headerLabel="Media"
+            defaultSummary="Photos only"
+            summary={mediaSummary}
+            sections={mediaSections}
+            value={mediaValue}
+            searchPlaceholder="Search media or file formats..."
+            onApply={(d) => onChange(applyMediaDraft(d))}
+            getDraftCount={(d) => duckdbEngine.queryFilterCount(applyMediaDraft(d))}
+          />
+        </div>
 
-      {hasAnyActiveFilter && (
-        <button
-          type="button"
-          className="filter-reset-btn"
-          aria-label="Reset all filters"
-          title="Reset all filters"
-          onClick={() => onChange(createDefaultFilters())}
-        >
-          <RotateCcw size={17} strokeWidth={2.4} aria-hidden="true" />
-        </button>
-      )}
+        <div className="panel-corner-actions filter-bar-actions">
+          {hasAnyActiveFilter && (
+            <button
+              type="button"
+              className="filter-reset-btn"
+              aria-label="Reset all filters"
+              title="Reset all filters"
+              onClick={() => onChange(createDefaultFilters())}
+            >
+              <RotateCcw size={17} strokeWidth={2.4} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
 
       {crossFilterChips.length > 0 && (
         <div className="filter-chips">
