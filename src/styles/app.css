@@ -700,6 +700,23 @@
   color: var(--accent);
 }
 
+.sfd-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--backdrop);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  overscroll-behavior: contain;
+}
+
 .sfd-popover {
   z-index: 90;
   display: flex;
@@ -710,6 +727,14 @@
   box-shadow: var(--shadow-lg);
   color: var(--text-primary);
   overflow: hidden;
+}
+
+.sfd-popover.sfd-placement-sheet {
+  position: relative;
+  z-index: 1;
+  inline-size: min(440px, 100%);
+  max-block-size: min(86dvh, 460px);
+  outline: none;
 }
 
 .sfd-search-wrap {

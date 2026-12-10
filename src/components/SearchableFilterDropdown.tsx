@@ -51,7 +51,7 @@ interface PopoverCoords {
   left: number;
   width: number;
   maxHeight: number;
-  placement: 'bottom' | 'top';
+  placement: 'bottom' | 'top' | 'sheet';
 }
 
 function CurvedResetIcon() {
@@ -150,11 +150,16 @@ export function SearchableFilterDropdown({
   };
 
   const updatePosition = useCallback(() => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (vh < 540 || vw < 520) {
+      setCoords({ left: 0, width: 0, maxHeight: 0, placement: 'sheet' });
+      return;
+    }
+
     const el = boxRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
     const margin = 8;
     const gap = 6;
     const width = Math.min(popoverWidth, Math.max(240, vw - margin * 2));
@@ -206,9 +211,26 @@ export function SearchableFilterDropdown({
     };
   }, [open, updatePosition]);
 
+  const isSheet = open && coords?.placement === 'sheet';
+
+  useEffect(() => {
+    if (!isSheet) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isSheet]);
+
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
+      const isSheetViewport = window.innerHeight < 540 || window.innerWidth < 520;
+      const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      if (isSheetViewport && isCoarsePointer) {
+        popoverRef.current?.focus();
+        return;
+      }
       if (searchable && searchInputRef.current) {
         searchInputRef.current.focus();
       } else {
@@ -409,16 +431,17 @@ export function SearchableFilterDropdown({
     );
   };
 
-  const popoverStyle: CSSProperties | undefined = coords
-    ? {
-        position: 'fixed',
-        left: coords.left,
-        width: coords.width,
-        maxBlockSize: coords.maxHeight,
-        ...(coords.top !== undefined ? { top: coords.top } : {}),
-        ...(coords.bottom !== undefined ? { bottom: coords.bottom } : {}),
-      }
-    : undefined;
+  const popoverStyle: CSSProperties | undefined =
+    coords && coords.placement !== 'sheet'
+      ? {
+          position: 'fixed',
+          left: coords.left,
+          width: coords.width,
+          maxBlockSize: coords.maxHeight,
+          ...(coords.top !== undefined ? { top: coords.top } : {}),
+          ...(coords.bottom !== undefined ? { bottom: coords.bottom } : {}),
+        }
+      : undefined;
 
   const boxElement = (
     <div
@@ -463,14 +486,18 @@ export function SearchableFilterDropdown({
       {open &&
         coords &&
         createPortal(
-          <div
-            ref={popoverRef}
-            id={popoverId}
-            role="dialog"
-            aria-label={`${label} filter`}
-            className={`sfd-popover sfd-placement-${coords.placement}`}
-            style={popoverStyle}
-          >
+          (() => {
+            const popoverNode = (
+              <div
+                ref={popoverRef}
+                id={popoverId}
+                role="dialog"
+                aria-modal={coords.placement === 'sheet' ? true : undefined}
+                aria-label={`${label} filter`}
+                tabIndex={coords.placement === 'sheet' ? -1 : undefined}
+                className={`sfd-popover sfd-placement-${coords.placement}`}
+                style={popoverStyle}
+              >
             {searchable && (
               <div className="sfd-search-wrap">
                 <Search size={14} className="sfd-search-icon" aria-hidden="true" />
@@ -728,7 +755,14 @@ export function SearchableFilterDropdown({
                 </button>
               </div>
             </div>
-          </div>,
+          </div>
+            );
+            return coords.placement === 'sheet' ? (
+              <div className="sfd-sheet-backdrop">{popoverNode}</div>
+            ) : (
+              popoverNode
+            );
+          })(),
           document.body
         )}
     </div>
