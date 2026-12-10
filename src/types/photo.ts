@@ -119,21 +119,54 @@ export type PickFilter = 'all' | 'picked' | 'unflagged' | 'rejected';
 
 export type GpsFilter = 'all' | 'with_gps' | 'without_gps';
 
+export type EditStatusFilter = 'all' | 'edited' | 'unedited';
+
+export type EditFeatureKey =
+  | 'cropped'
+  | 'masks'
+  | 'ai_masks'
+  | 'bw'
+  | 'hdr_edit'
+  | 'hdr_merge'
+  | 'pano'
+  | 'point_color'
+  | 'lens_blur'
+  | 'heal'
+  | 'clone'
+  | 'content_aware_remove'
+  | 'generative_remove'
+  | 'ai_denoise'
+  | 'super_res'
+  | 'raw_details'
+  | 'external_edit';
+
 export interface GlobalFilters {
   yearFrom: number | null;
   yearTo: number | null;
   cameras: string[];
+  camerasMatchNone: boolean;
   cameraBrands: string[];
   lenses: string[];
+  lensesMatchNone: boolean;
   lensBrands: string[];
   countries: string[];
+  countriesMatchNone: boolean;
   fileFormats: string[];
+  fileFormatsMatchNone: boolean;
   media: MediaFilter;
   minRating: number;
+  ratings: number[];
+  ratingsMatchNone: boolean;
   pick: PickFilter;
+  picks: Exclude<PickFilter, 'all'>[];
+  picksMatchNone: boolean;
   gps: GpsFilter;
   colorLabels: string[];
+  colorLabelsMatchNone: boolean;
   onlyEdited: boolean;
+  editStatus: EditStatusFilter;
+  editFeatures: EditFeatureKey[];
+  editFeaturesMatchNone: boolean;
   onlyHdr: boolean;
   onlyBw: boolean;
   includeOfflineGps: boolean;

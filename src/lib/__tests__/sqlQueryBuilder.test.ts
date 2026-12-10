@@ -3,6 +3,7 @@ import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import {
   buildCleanupViewSql,
   buildExplorerQuery,
+  buildFacetCondition,
   buildHeatmapQuery,
   buildWhereClause,
   createDefaultFilters,
@@ -51,6 +52,46 @@ describe('sqlQueryBuilder', () => {
     const withoutGps = createDefaultFilters();
     withoutGps.gps = 'without_gps';
     expect(buildWhereClause(withoutGps)).toContain('has_gps = FALSE');
+
+    const grouped = createDefaultFilters();
+    grouped.ratings = [4, 5];
+    grouped.picks = ['picked', 'unflagged'];
+    grouped.editStatus = 'unedited';
+    const groupedWhere = buildWhereClause(grouped);
+    expect(groupedWhere).toContain('rating IN (4, 5)');
+    expect(groupedWhere).toContain('pick IN (1, 0)');
+    expect(groupedWhere).toContain('is_edited = FALSE');
+
+    const features = createDefaultFilters();
+    features.editFeatures = ['ai_masks', 'cropped'];
+    expect(buildWhereClause(features)).toContain('(has_ai_masks = TRUE OR is_cropped = TRUE)');
+
+    const emptyCustom = createDefaultFilters();
+    emptyCustom.camerasMatchNone = true;
+    expect(buildWhereClause(emptyCustom)).toContain('1 = 0');
+  });
+
+  it('builds parenthesized facet conditions omitting the target facet', () => {
+    const f = createDefaultFilters();
+    f.cameras = ['Sony A7 IV'];
+    f.lenses = ['Sony 35mm F1.4 GM'];
+    f.editFeatures = ['ai_masks', 'cropped'];
+
+    const camFacet = buildFacetCondition(f, {
+      cameras: [],
+      cameraBrands: [],
+      camerasMatchNone: false,
+    });
+    expect(camFacet.startsWith('(') && camFacet.endsWith(')')).toBe(true);
+    expect(camFacet).not.toContain('camera IN');
+    expect(camFacet).toContain("lens IN ('Sony 35mm F1.4 GM')");
+    expect(camFacet).toContain('(has_ai_masks = TRUE OR is_cropped = TRUE)');
+
+    const bare = createDefaultFilters();
+    bare.excludeInvalidDates = false;
+    bare.excludeVirtualCopies = false;
+    bare.media = 'all';
+    expect(buildFacetCondition(bare, {})).toBe('TRUE');
   });
 
   it('builds UNNEST queries for keyword and collection dimensions', () => {

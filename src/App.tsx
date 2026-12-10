@@ -13,7 +13,7 @@ import { DevelopDashboard } from './components/dashboards/DevelopDashboard';
 import { ExplorerView } from './components/ExplorerView';
 import { CustomDashboardView } from './components/CustomDashboardView';
 import { CleanupManagerView } from './components/CleanupManagerView';
-import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
+import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
@@ -38,16 +38,7 @@ import type {
 } from './types/photo';
 import type { IngestWorkerResponse } from './workers/lrcatWorker';
 
-const EMPTY_OPTIONS: FilterOptions = {
-  years: [],
-  cameras: [],
-  cameraBrands: [],
-  lenses: [],
-  lensBrands: [],
-  countries: [],
-  fileFormats: [],
-  colorLabels: [],
-};
+const EMPTY_OPTIONS: FilterOptions = createEmptyFilterOptions();
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(() => loadWorkspace());
@@ -92,10 +83,26 @@ export function App() {
     saveWorkspace(workspace);
   }, [workspace]);
 
-  const refreshOptions = useCallback(async () => {
-    const opts = await duckdbEngine.queryFilterOptions();
+  const refreshOptions = useCallback(async (activeFilters: GlobalFilters) => {
+    const opts = await duckdbEngine.queryFilterOptions(activeFilters);
     setFilterOptions(opts);
   }, []);
+
+  useEffect(() => {
+    if (!metadata) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const opts = await duckdbEngine.queryFilterOptions(filters);
+        if (!cancelled) setFilterOptions(opts);
+      } catch (err) {
+        console.warn('Failed to refresh faceted filter options:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filters, metadata]);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,7 +145,7 @@ export function App() {
             };
         setParquetBytes(cached.bytes);
         setMetadata(hydratedMeta);
-        await refreshOptions();
+        await refreshOptions(filters);
       } catch (err) {
         console.warn('Failed to restore cached snapshot:', err);
       } finally {
@@ -230,10 +237,11 @@ export function App() {
       };
 
       await localSnapshotStore.saveSnapshot(pqBytes, meta);
+      const nextFilters = createDefaultFilters();
       setParquetBytes(pqBytes);
       setMetadata(meta);
-      setFilters(createDefaultFilters());
-      await refreshOptions();
+      setFilters(nextFilters);
+      await refreshOptions(nextFilters);
       setIngestProgress({
         stage: 'done',
         percent: 100,
@@ -279,10 +287,11 @@ export function App() {
         catalogDbVersion: emb?.catalogDbVersion,
       };
       await localSnapshotStore.saveSnapshot(bytes, meta);
+      const nextFilters = createDefaultFilters();
       setParquetBytes(bytes);
       setMetadata(meta);
-      setFilters(createDefaultFilters());
-      await refreshOptions();
+      setFilters(nextFilters);
+      await refreshOptions(nextFilters);
       setImportOpen(false);
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : String(err));
@@ -331,7 +340,7 @@ export function App() {
       setWorkspace(next);
       if (metadata) {
         await duckdbEngine.applyCleanupRules(next.cleanupRules);
-        await refreshOptions();
+        await refreshOptions(filters);
       }
     } catch (err) {
       alert(`Failed to import workspace JSON: ${err instanceof Error ? err.message : String(err)}`);
@@ -339,7 +348,45 @@ export function App() {
   };
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
-    setFilters((prev) => ({ ...prev, ...patch }));
+    setFilters((prev) => {
+      const next: GlobalFilters = { ...prev, ...patch };
+      if ('cameras' in patch) {
+        next.camerasMatchNone = false;
+        next.cameraBrands = [];
+      }
+      if ('cameraBrands' in patch) {
+        next.cameras = [];
+        next.camerasMatchNone = false;
+      }
+      if ('lenses' in patch) {
+        next.lensesMatchNone = false;
+        next.lensBrands = [];
+      }
+      if ('lensBrands' in patch) {
+        next.lenses = [];
+        next.lensesMatchNone = false;
+      }
+      if ('countries' in patch) {
+        next.countriesMatchNone = false;
+      }
+      if ('minRating' in patch) {
+        next.ratings = [];
+        next.ratingsMatchNone = false;
+      }
+      if ('pick' in patch) {
+        next.picks = [];
+        next.picksMatchNone = false;
+      }
+      if ('colorLabels' in patch) {
+        next.colorLabelsMatchNone = false;
+      }
+      if ('onlyEdited' in patch) {
+        next.editStatus = 'all';
+        next.editFeatures = [];
+        next.editFeaturesMatchNone = false;
+      }
+      return next;
+    });
   };
 
   const handleOpenInExplorer = (config: ExplorerChartConfig) => {
@@ -475,7 +522,7 @@ export function App() {
                 onChangeRules={async (cleanupRules) => {
                   setWorkspace((w) => ({ ...w, cleanupRules }));
                   await duckdbEngine.applyCleanupRules(cleanupRules);
-                  await refreshOptions();
+                  await refreshOptions(filters);
                 }}
               />
             )}

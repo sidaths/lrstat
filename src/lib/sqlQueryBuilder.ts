@@ -1,6 +1,7 @@
 import type {
   CleanupRules,
   DimensionKey,
+  EditFeatureKey,
   ExplorerChartConfig,
   FieldCleanupRules,
   GlobalFilters,
@@ -13,6 +14,42 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 
+export const EDIT_FEATURE_DEFS: readonly {
+  key: EditFeatureKey;
+  label: string;
+  column: string;
+}[] = [
+  { key: 'cropped', label: 'Cropped', column: 'is_cropped' },
+  { key: 'masks', label: 'Masks', column: 'has_masks' },
+  { key: 'ai_masks', label: 'AI Masks', column: 'has_ai_masks' },
+  { key: 'bw', label: 'Black & White', column: 'is_bw' },
+  { key: 'hdr_edit', label: 'HDR Edit', column: 'is_hdr' },
+  { key: 'hdr_merge', label: 'HDR Merge', column: 'is_hdr_merge' },
+  { key: 'pano', label: 'Panorama', column: 'is_pano' },
+  { key: 'point_color', label: 'Point Color', column: 'has_point_color' },
+  { key: 'lens_blur', label: 'Lens Blur', column: 'has_lens_blur' },
+  { key: 'heal', label: 'Heal', column: 'has_heal' },
+  { key: 'clone', label: 'Clone', column: 'has_clone' },
+  {
+    key: 'content_aware_remove',
+    label: 'Content-Aware Remove',
+    column: 'has_content_aware_remove',
+  },
+  {
+    key: 'generative_remove',
+    label: 'Generative Remove',
+    column: 'has_generative_remove',
+  },
+  { key: 'ai_denoise', label: 'AI Denoise', column: 'is_ai_denoise' },
+  { key: 'super_res', label: 'Super Resolution', column: 'is_super_res' },
+  { key: 'raw_details', label: 'Raw Details', column: 'is_raw_details' },
+  { key: 'external_edit', label: 'External Edit', column: 'is_external_edit' },
+];
+
+const EDIT_FEATURE_COLUMN_MAP = new Map<EditFeatureKey, string>(
+  EDIT_FEATURE_DEFS.map((d) => [d.key, d.column])
+);
+
 export function sqlQuote(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
@@ -22,17 +59,29 @@ export function createDefaultFilters(): GlobalFilters {
     yearFrom: null,
     yearTo: null,
     cameras: [],
+    camerasMatchNone: false,
     cameraBrands: [],
     lenses: [],
+    lensesMatchNone: false,
     lensBrands: [],
     countries: [],
+    countriesMatchNone: false,
     fileFormats: [],
+    fileFormatsMatchNone: false,
     media: 'photos',
     minRating: 0,
+    ratings: [],
+    ratingsMatchNone: false,
     pick: 'all',
+    picks: [],
+    picksMatchNone: false,
     gps: 'all',
     colorLabels: [],
+    colorLabelsMatchNone: false,
     onlyEdited: false,
+    editStatus: 'all',
+    editFeatures: [],
+    editFeaturesMatchNone: false,
     onlyHdr: false,
     onlyBw: false,
     includeOfflineGps: true,
@@ -166,6 +215,18 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.yearTo !== null) {
     clauses.push(`year <= ${Math.trunc(filters.yearTo)}`);
   }
+  if (
+    filters.camerasMatchNone ||
+    filters.lensesMatchNone ||
+    filters.countriesMatchNone ||
+    filters.fileFormatsMatchNone ||
+    filters.ratingsMatchNone ||
+    filters.picksMatchNone ||
+    filters.colorLabelsMatchNone ||
+    filters.editFeaturesMatchNone
+  ) {
+    clauses.push('1 = 0');
+  }
   if (filters.cameras.length > 0) {
     clauses.push(`camera IN (${filters.cameras.map(sqlQuote).join(', ')})`);
   }
@@ -187,6 +248,9 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.minRating > 0) {
     clauses.push(`rating >= ${Math.trunc(filters.minRating)}`);
   }
+  if (filters.ratings.length > 0) {
+    clauses.push(`rating IN (${filters.ratings.map((r) => Math.trunc(r)).join(', ')})`);
+  }
   if (filters.pick === 'picked') {
     clauses.push('pick = 1');
   } else if (filters.pick === 'unflagged') {
@@ -194,10 +258,26 @@ export function buildWhereClause(filters: GlobalFilters): string {
   } else if (filters.pick === 'rejected') {
     clauses.push('pick = -1');
   }
+  if (filters.picks.length > 0) {
+    const pickNums = filters.picks.map((p) => (p === 'picked' ? 1 : p === 'rejected' ? -1 : 0));
+    clauses.push(`pick IN (${pickNums.join(', ')})`);
+  }
   if (filters.colorLabels.length > 0) {
     clauses.push(`color_label IN (${filters.colorLabels.map(sqlQuote).join(', ')})`);
   }
-  if (filters.onlyEdited) clauses.push('is_edited = TRUE');
+  if (filters.onlyEdited || filters.editStatus === 'edited') {
+    clauses.push('is_edited = TRUE');
+  } else if (filters.editStatus === 'unedited') {
+    clauses.push('is_edited = FALSE');
+  }
+  if (filters.editFeatures.length > 0) {
+    const cols = filters.editFeatures
+      .map((k) => EDIT_FEATURE_COLUMN_MAP.get(k))
+      .filter((c): c is string => Boolean(c));
+    if (cols.length > 0) {
+      clauses.push(`(${cols.map((c) => `${c} = TRUE`).join(' OR ')})`);
+    }
+  }
   if (filters.onlyHdr) clauses.push('is_hdr = TRUE');
   if (filters.onlyBw) clauses.push('is_bw = TRUE');
   if (filters.gps === 'with_gps') {
@@ -231,6 +311,15 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
 
   return clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+}
+
+export function buildFacetCondition(
+  filters: GlobalFilters,
+  omit: Partial<GlobalFilters>
+): string {
+  const where = buildWhereClause({ ...filters, ...omit });
+  if (!where) return 'TRUE';
+  return `(${where.replace(/^WHERE\s+/i, '')})`;
 }
 
 function buildBucketSortCase(colSql: string, order: readonly string[]): string {

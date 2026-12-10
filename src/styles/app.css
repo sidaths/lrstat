@@ -355,8 +355,9 @@
 .filter-controls {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-end;
+  gap: 10px 12px;
+  padding-inline-end: 30px;
 }
 
 .filter-field {
@@ -450,6 +451,38 @@
   letter-spacing: 0.04em;
   color: var(--text-muted);
   line-height: 1.2;
+}
+
+.filter-controls .sfd-field {
+  flex: 0 0 180px;
+  inline-size: 180px;
+  max-inline-size: 100%;
+}
+
+.filter-controls .sfd-box {
+  inline-size: 100%;
+  max-inline-size: none;
+}
+
+.filter-reset-btn {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--danger);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.filter-reset-btn:hover,
+.filter-reset-btn:focus-visible {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .sfd-box {
