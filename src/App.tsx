@@ -368,14 +368,6 @@ export function App() {
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
       />
 
-      {metadata && (
-        <GlobalFilterBar
-          filters={filters}
-          options={filterOptions}
-          onChange={setFilters}
-        />
-      )}
-
       <main className="app-main">
         {booting ? (
           <div className="empty-hero">
@@ -410,6 +402,11 @@ export function App() {
           </section>
         ) : (
           <>
+            <GlobalFilterBar
+              filters={filters}
+              options={filterOptions}
+              onChange={setFilters}
+            />
             {activeTab === 'overview' && (
               <OverviewDashboard
                 filters={filters}

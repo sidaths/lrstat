@@ -1,15 +1,45 @@
 .app-shell {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--bg-canvas);
   display: grid;
-  grid-template-rows: auto auto 1fr;
+  grid-template-rows: auto 1fr;
   min-block-size: 100dvh;
 }
 
-.app-header {
-  position: sticky;
+.app-shell::before,
+.app-shell::after {
+  content: '';
+  position: absolute;
   inset-block-start: 0;
+  inset-inline: 0;
+  block-size: 640px;
+  max-block-size: 100%;
+  pointer-events: none;
+}
+
+.app-shell::before {
+  z-index: -2;
+  background: radial-gradient(
+    ellipse 75% 600px at 50% 0%,
+    var(--bg-glow) 0%,
+    var(--bg-glow-mid) 45%,
+    var(--bg-canvas) 100%
+  );
+}
+
+.app-shell::after {
+  z-index: -1;
+  background-image: var(--bg-noise-image);
+  background-repeat: repeat;
+  background-size: 240px 240px;
+  opacity: var(--bg-noise-opacity);
+}
+
+.app-header {
+  position: relative;
   z-index: 20;
-  background: var(--bg-surface);
-  border-block-end: 1px solid var(--border-subtle);
+  background: transparent;
   padding-inline: 20px;
   padding-block: 10px;
   display: grid;
@@ -111,7 +141,7 @@
   grid-template-columns: auto 1fr;
   gap: 7px;
   padding-inline: 11px;
-  background: var(--bg-subtle);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   color: var(--text-primary);
 }
 
@@ -311,13 +341,15 @@
 
 /* Global Filter Bar */
 .filter-bar {
-  background: var(--bg-elevated);
-  border-block-end: 1px solid var(--border-subtle);
-  padding-inline: 20px;
-  padding-block: 10px;
+  position: relative;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-inline-size: 0;
 }
 
 .filter-controls {
@@ -340,13 +372,23 @@
 .filter-field input[type='text'],
 .input,
 .select {
-  background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 5px 8px;
   font-size: 12px;
   color: var(--text-primary);
   min-inline-size: 0;
+}
+
+.filter-field select,
+.filter-field input[type='number'],
+.filter-field input[type='text'] {
+  background: var(--bg-elevated);
+}
+
+.input,
+.select {
+  background: var(--bg-surface);
 }
 
 .filter-field select {
@@ -362,7 +404,7 @@
   padding: 4px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: var(--bg-elevated);
   cursor: pointer;
 }
 
@@ -395,7 +437,7 @@
 
 /* Main Workspace */
 .app-main {
-  padding: 20px;
+  padding: 12px 20px 20px;
   max-inline-size: 1680px;
   inline-size: 100%;
   margin-inline: auto;
