@@ -136,7 +136,6 @@
   transition: opacity 0.16s ease;
 }
 
-.nav-tab:hover,
 .nav-tab:focus-visible {
   grid-template-columns: auto 1fr;
   gap: 7px;
@@ -145,9 +144,22 @@
   color: var(--text-primary);
 }
 
-.nav-tab:hover .nav-tab-label,
 .nav-tab:focus-visible .nav-tab-label {
   opacity: 1;
+}
+
+@media (hover: hover) {
+  .nav-tab:hover {
+    grid-template-columns: auto 1fr;
+    gap: 7px;
+    padding-inline: 11px;
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    color: var(--text-primary);
+  }
+
+  .nav-tab:hover .nav-tab-label {
+    opacity: 1;
+  }
 }
 
 .nav-tab[aria-current='page'] {
@@ -250,7 +262,7 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 760px) {
   .app-header {
     display: flex;
     flex-wrap: wrap;
@@ -266,7 +278,24 @@
     order: 3;
     flex-basis: 100%;
     justify-content: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-inline-size: 100%;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+
+  .main-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-tab {
+    padding: 6px 8px;
+  }
+
+  .nav-tab[aria-current='page'] {
+    padding-inline: 10px;
+    gap: 5px;
   }
 }
 
