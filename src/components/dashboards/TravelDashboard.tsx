@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type * as echarts from 'echarts';
-import type { EChartsOption } from 'echarts';
+import type { ECharts, EChartsOption } from '../../lib/echartsCore';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import {
   duckdbEngine,
@@ -191,7 +190,7 @@ export function TravelDashboard({
   const [mapLoading, setMapLoading] = useState(true);
   const [chartsLoading, setChartsLoading] = useState(true);
 
-  const chartInstanceRef = useRef<echarts.ECharts | null>(null);
+  const chartInstanceRef = useRef<ECharts | null>(null);
   const roamTimerRef = useRef<number | null>(null);
   const latestGeoViewRef = useRef<{ zoom: number; bounds?: GpsViewportBounds }>({
     zoom: 1,

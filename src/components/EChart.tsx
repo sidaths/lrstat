@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import * as echarts from 'echarts';
-import type { EChartsOption } from 'echarts';
+import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
 import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
@@ -28,7 +27,7 @@ export interface EChartCardProps {
   headerRight?: React.ReactNode;
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
   onGeoRoam?: (info: GeoRoamInfo) => void;
-  onChartReady?: (chart: echarts.ECharts | null) => void;
+  onChartReady?: (chart: ECharts | null) => void;
   onOpenInExplorer?: () => void;
 }
 
@@ -59,7 +58,7 @@ export function EChartCard({
   onOpenInExplorer,
 }: EChartCardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
+  const chartRef = useRef<ECharts | null>(null);
   const clickRef = useRef(onPointClick);
   clickRef.current = onPointClick;
   const geoRoamRef = useRef(onGeoRoam);

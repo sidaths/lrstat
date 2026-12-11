@@ -1,5 +1,10 @@
-import * as echarts from 'echarts';
-import type { EChartsOption } from 'echarts';
+import {
+  echarts,
+  type EChartsOption,
+  type SeriesOption,
+  type XAXisComponentOption,
+  type YAXisComponentOption,
+} from './echartsCore';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
 import { getWorldGeoJson } from './geoLookup';
 import type { ColorScaleMode, DimensionKey, ExplorerChartConfig } from '../types/photo';
@@ -1016,7 +1021,7 @@ export function buildSeriesOption(
 
   const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
 
-  const series: echarts.SeriesOption[] = seriesNames.map((name) => ({
+  const series: SeriesOption[] = seriesNames.map((name) => ({
     name,
     type: isLine ? 'line' : 'bar',
     stack: isStacked ? 'total' : undefined,
@@ -1033,7 +1038,7 @@ export function buildSeriesOption(
     }),
   }));
 
-  const categoryAxis: echarts.XAXisComponentOption | echarts.YAXisComponentOption = {
+  const categoryAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'category',
     data: orderedCategories,
     axisLabel: {
@@ -1047,7 +1052,7 @@ export function buildSeriesOption(
     axisTick: { lineStyle: { color: tc.axisLine } },
   };
 
-  const valueAxis: echarts.XAXisComponentOption | echarts.YAXisComponentOption = {
+  const valueAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'value',
     max: isStacked100 ? 100 : undefined,
     axisLabel: {
@@ -1110,11 +1115,11 @@ export function buildSeriesOption(
       bottom: gridBottom,
     },
     xAxis: isHorizontal
-      ? (valueAxis as echarts.XAXisComponentOption)
-      : (categoryAxis as echarts.XAXisComponentOption),
+      ? (valueAxis as XAXisComponentOption)
+      : (categoryAxis as XAXisComponentOption),
     yAxis: isHorizontal
-      ? (categoryAxis as echarts.YAXisComponentOption)
-      : (valueAxis as echarts.YAXisComponentOption),
+      ? (categoryAxis as YAXisComponentOption)
+      : (valueAxis as YAXisComponentOption),
     series,
   };
 }

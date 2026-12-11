@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { EChartsOption } from 'echarts';
+import type { EChartsOption } from '../../lib/echartsCore';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import {
