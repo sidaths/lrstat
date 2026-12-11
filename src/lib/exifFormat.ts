@@ -154,6 +154,9 @@ export interface ParsedCaptureTime {
 }
 
 const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/;
+const CURRENT_MAX_YEAR = new Date().getFullYear() + 1;
+const DAY_OF_WEEK_CACHE_LIMIT = 50_000;
+const dayOfWeekCache = new Map<number, number>();
 
 export function parseCaptureTime(raw: string | null | undefined): ParsedCaptureTime {
   if (!raw) {
@@ -167,7 +170,8 @@ export function parseCaptureTime(raw: string | null | undefined): ParsedCaptureT
       dateValid: false,
     };
   }
-  const m = ISO_RE.exec(raw.trim());
+  const trimmed = raw.trim();
+  const m = ISO_RE.exec(trimmed);
   if (!m) {
     return {
       captureTime: raw,
@@ -183,20 +187,32 @@ export function parseCaptureTime(raw: string | null | undefined): ParsedCaptureT
   const month = Number(m[2]);
   const day = Number(m[3]);
   const hour = m[4] !== undefined ? Number(m[4]) : null;
-  const currentMaxYear = new Date().getFullYear() + 1;
   const dateValid =
     year >= 1980 &&
-    year <= currentMaxYear &&
+    year <= CURRENT_MAX_YEAR &&
     month >= 1 &&
     month <= 12 &&
     day >= 1 &&
     day <= 31;
 
-  // Compute day of week in UTC from calendar Y/M/D to avoid local timezone shifts
-  const dayOfWeek = dateValid ? new Date(Date.UTC(year, month - 1, day)).getUTCDay() : null;
+  // Compute day of week in UTC from calendar Y/M/D (cached per unique date)
+  let dayOfWeek: number | null = null;
+  if (dateValid) {
+    const dateKey = year * 10000 + month * 100 + day;
+    const cachedDow = dayOfWeekCache.get(dateKey);
+    if (cachedDow !== undefined) {
+      dayOfWeek = cachedDow;
+    } else {
+      dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+      if (dayOfWeekCache.size >= DAY_OF_WEEK_CACHE_LIMIT) {
+        dayOfWeekCache.clear();
+      }
+      dayOfWeekCache.set(dateKey, dayOfWeek);
+    }
+  }
 
   return {
-    captureTime: raw.trim(),
+    captureTime: trimmed,
     year: dateValid ? year : null,
     month: dateValid ? month : null,
     day: dateValid ? day : null,
