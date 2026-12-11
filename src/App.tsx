@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FolderUp } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { Header, type ActiveTab } from './components/Header';
@@ -74,6 +74,9 @@ export function App() {
   const [ingestError, setIngestError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
+  const [cleanupVersion, setCleanupVersion] = useState(0);
+  const cleanupApplySeqRef = useRef(0);
+  const filterOptionsDirtyRef = useRef(false);
 
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
 
@@ -110,6 +113,7 @@ export function App() {
   useEffect(() => {
     if (!metadata) return;
     let cancelled = false;
+    filterOptionsDirtyRef.current = false;
     (async () => {
       try {
         const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
@@ -124,6 +128,14 @@ export function App() {
       cancelled = true;
     };
   }, [filters, metadata]);
+
+  useEffect(() => {
+    if (!metadata || activeTab === 'cleanup' || !filterOptionsDirtyRef.current) return;
+    filterOptionsDirtyRef.current = false;
+    void refreshOptions(filters).catch((err) => {
+      console.warn('Failed to refresh filter options after cleanup edits:', err);
+    });
+  }, [activeTab, filters, metadata, refreshOptions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -363,6 +375,8 @@ export function App() {
       setWorkspace(next);
       if (metadata) {
         await duckdbEngine.applyCleanupRules(next.cleanupRules);
+        filterOptionsDirtyRef.current = false;
+        setCleanupVersion((v) => v + 1);
         await refreshOptions(filters);
       }
     } catch (err) {
@@ -553,10 +567,15 @@ export function App() {
                 {activeTab === 'cleanup' && (
                   <CleanupManagerView
                     rules={workspace.cleanupRules}
+                    cleanupVersion={cleanupVersion}
                     onChangeRules={async (cleanupRules) => {
+                      const seq = ++cleanupApplySeqRef.current;
                       setWorkspace((w) => ({ ...w, cleanupRules }));
                       await duckdbEngine.applyCleanupRules(cleanupRules);
-                      await refreshOptions(filters);
+                      if (seq === cleanupApplySeqRef.current) {
+                        filterOptionsDirtyRef.current = true;
+                        setCleanupVersion((v) => v + 1);
+                      }
                     }}
                   />
                 )}

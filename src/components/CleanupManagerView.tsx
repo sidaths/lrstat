@@ -45,10 +45,15 @@ const FIELD_META: Record<
 
 interface CleanupManagerViewProps {
   rules: CleanupRules;
+  cleanupVersion?: number;
   onChangeRules: (next: CleanupRules) => Promise<void>;
 }
 
-export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewProps) {
+export function CleanupManagerView({
+  rules,
+  cleanupVersion = 0,
+  onChangeRules,
+}: CleanupManagerViewProps) {
   const [field, setField] = useState<CleanupField>('camera');
   const [auditRows, setAuditRows] = useState<RawAuditRow[]>([]);
   const [search, setSearch] = useState('');
@@ -80,7 +85,7 @@ export function CleanupManagerView({ rules, onChangeRules }: CleanupManagerViewP
     return () => {
       cancelled = true;
     };
-  }, [field, rules]);
+  }, [field, cleanupVersion]);
 
   const filteredAudit = useMemo(() => {
     const q = search.trim().toLowerCase();
