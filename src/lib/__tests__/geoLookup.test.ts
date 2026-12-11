@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { getWorldGeoJson, lookupCountryByCoords } from '../geoLookup';
+import { loadWorldGeoJson, lookupCountryByCoords, preloadCountryLookup } from '../geoLookup';
 
 describe('geoLookup', () => {
-  it('builds normalized world GeoJSON features with zero antimeridian jumps', () => {
-    const geo = getWorldGeoJson();
+  it('builds normalized world GeoJSON features with zero antimeridian jumps', async () => {
+    const geo = await loadWorldGeoJson();
     expect(geo.type).toBe('FeatureCollection');
     expect(geo.features.length).toBeGreaterThan(200);
     const names = new Set(geo.features.map((f) => f.properties.name));
@@ -27,7 +27,8 @@ describe('geoLookup', () => {
     }
   });
 
-  it('reverse-geocodes GPS coordinates offline (including antimeridian countries)', () => {
+  it('reverse-geocodes GPS coordinates offline (including antimeridian countries)', async () => {
+    await preloadCountryLookup();
     // Central Sri Lanka (from ss.lrcat GPS-only sample: 6.84, 80.51)
     expect(lookupCountryByCoords(6.8404, 80.5168)).toBe('Sri Lanka');
     // London, UK

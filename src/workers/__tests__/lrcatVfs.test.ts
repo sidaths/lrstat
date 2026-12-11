@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as VFS from 'wa-sqlite/src/VFS.js';
 import { FileSliceVfs, type FileLike, type SyncFileSliceReader } from '../lrcatVfs';
 import { buildMainPhotoQuery, normalizeCatalogRow, type CatalogLookups } from '../lrcatSql';
+import { preloadCountryLookup } from '../../lib/geoLookup';
 
 describe('FileSliceVfs', () => {
   it('supports 64-bit offsets past 4 GB and blocks sidecar/journal opens', () => {
@@ -67,7 +68,8 @@ describe('FileSliceVfs', () => {
 });
 
 describe('lrcatSql normalization', () => {
-  it('builds resilient main query and normalizes a catalog row with offline GPS, merge, AI, and retouch flags', () => {
+  it('builds resilient main query and normalizes a catalog row with offline GPS, merge, AI, and retouch flags', async () => {
+    await preloadCountryLookup();
     const sql = buildMainPhotoQuery({
       hasTable: true,
       hasDevelopAdjustmentsEx: true,

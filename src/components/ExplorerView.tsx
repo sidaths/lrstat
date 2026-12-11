@@ -5,6 +5,7 @@ import { PanelCard } from './PanelCard';
 import {
   buildHeatmapEChartOption,
   buildSeriesOption,
+  ensureWorldMapRegistered,
   formatChartDataSummary,
 } from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
@@ -285,7 +286,15 @@ export function ExplorerView({
             );
           }
         } else {
-          const data = await duckdbEngine.queryExplorer(queryConfig, filters);
+          const data =
+            queryConfig.chartType === 'world_map'
+              ? (
+                  await Promise.all([
+                    duckdbEngine.queryExplorer(queryConfig, filters),
+                    ensureWorldMapRegistered(),
+                  ])
+                )[0]
+              : await duckdbEngine.queryExplorer(queryConfig, filters);
           if (!cancelled) setRows(data);
         }
       } finally {

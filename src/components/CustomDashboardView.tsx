@@ -13,6 +13,7 @@ import { PanelCard } from './PanelCard';
 import {
   buildHeatmapEChartOption,
   buildSeriesOption,
+  ensureWorldMapRegistered,
   formatChartDataSummary,
 } from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
@@ -136,7 +137,15 @@ function SavedChartCard({
             setRows([]);
           }
         } else {
-          const data = await duckdbEngine.queryExplorer(config, filters);
+          const data =
+            config.chartType === 'world_map'
+              ? (
+                  await Promise.all([
+                    duckdbEngine.queryExplorer(config, filters),
+                    ensureWorldMapRegistered(),
+                  ])
+                )[0]
+              : await duckdbEngine.queryExplorer(config, filters);
           if (!cancelled) {
             setRows(data);
             setHeatCells([]);

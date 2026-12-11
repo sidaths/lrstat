@@ -3,7 +3,9 @@ import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
 import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
+  ensureWorldMapRegistered,
   extractLegendNames,
+  isWorldMapRegistered,
   resolveResponsiveLegend,
 } from '../lib/chartOptions';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
@@ -29,6 +31,22 @@ export interface EChartCardProps {
   onGeoRoam?: (info: GeoRoamInfo) => void;
   onChartReady?: (chart: ECharts | null) => void;
   onOpenInExplorer?: () => void;
+}
+
+function optionUsesWorldMap(opt: EChartsOption): boolean {
+  const geo = (opt as { geo?: { map?: string } | Array<{ map?: string }> }).geo;
+  if (Array.isArray(geo)) {
+    if (geo.some((g) => g?.map === 'world')) return true;
+  } else if (geo?.map === 'world') {
+    return true;
+  }
+  const series = (opt as { series?: { map?: string } | Array<{ map?: string }> }).series;
+  if (Array.isArray(series)) {
+    if (series.some((s) => s?.map === 'world')) return true;
+  } else if (series?.map === 'world') {
+    return true;
+  }
+  return false;
 }
 
 function applyAnimationDefaults(opt: EChartsOption): EChartsOption {
@@ -79,6 +97,7 @@ export function EChartCard({
   const legendSelectedRef = useRef<Record<string, boolean>>({});
   const legendNamesKeyRef = useRef('');
   const hasHost = !emptyMessage;
+  const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const { isFullscreen, toggleFullscreen } = usePanelFullscreen();
 
   const syncSelectionForOption = (opt: EChartsOption) => {
@@ -227,6 +246,17 @@ export function EChartCard({
 
   useEffect(() => {
     if (!chartRef.current || !hasHost) return;
+    if (optionUsesWorldMap(option) && !isWorldMapRegistered()) {
+      let cancelled = false;
+      void ensureWorldMapRegistered()
+        .then(() => {
+          if (!cancelled) setWorldMapReady(true);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
     const endSetOptionSpan = perfMonitor.isEnabled()
       ? perfMonitor.start('chart', `chart:setOption:${titleRef.current}`)
       : null;
@@ -251,7 +281,7 @@ export function EChartCard({
         : { notMerge: false, replaceMerge: ['legend'] }
     );
     endSetOptionSpan?.();
-  }, [option, hasHost, mergeOption]);
+  }, [option, hasHost, mergeOption, worldMapReady]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {

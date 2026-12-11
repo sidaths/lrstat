@@ -13,6 +13,7 @@ import {
   tableToIPC,
 } from 'apache-arrow';
 import { FileSliceVfs } from './lrcatVfs';
+import { preloadCountryLookup } from '../lib/geoLookup';
 import {
   LOOKUP_QUERIES,
   buildMainPhotoQuery,
@@ -535,6 +536,16 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     const lookups = await loadCatalogLookups(sqlite3, db);
     const devCols = await getDevelopColumns(sqlite3, db);
     const mainSql = buildMainPhotoQuery(devCols);
+
+    if (enableOfflineGps) {
+      postProgress({
+        stage: 'reading_lookups',
+        percent: 28,
+        message: 'Loading offline 50m world country boundaries...',
+        totalRows,
+      });
+      await preloadCountryLookup();
+    }
 
     postProgress({
       stage: 'querying_photos',

@@ -6,7 +6,7 @@ import {
   type YAXisComponentOption,
 } from './echartsCore';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
-import { getWorldGeoJson } from './geoLookup';
+import { loadWorldGeoJson } from './geoLookup';
 import type { ColorScaleMode, DimensionKey, ExplorerChartConfig } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
@@ -139,12 +139,26 @@ export interface ChartThemeColors {
 }
 
 let worldMapRegistered = false;
+let worldMapPromise: Promise<void> | null = null;
 
-export function ensureWorldMapRegistered(): void {
+export function isWorldMapRegistered(): boolean {
+  return worldMapRegistered;
+}
+
+export async function ensureWorldMapRegistered(): Promise<void> {
   if (worldMapRegistered) return;
-  const geo = getWorldGeoJson();
-  echarts.registerMap('world', geo as unknown as Parameters<typeof echarts.registerMap>[1]);
-  worldMapRegistered = true;
+  if (!worldMapPromise) {
+    worldMapPromise = loadWorldGeoJson()
+      .then((geo) => {
+        echarts.registerMap('world', geo as unknown as Parameters<typeof echarts.registerMap>[1]);
+        worldMapRegistered = true;
+      })
+      .catch((err) => {
+        worldMapPromise = null;
+        throw err;
+      });
+  }
+  return worldMapPromise;
 }
 
 export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
@@ -918,7 +932,6 @@ export function buildSeriesOption(
   }
 
   if (config.chartType === 'world_map') {
-    ensureWorldMapRegistered();
     const rawEntries = categories.map((cat) => {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;

@@ -1,6 +1,5 @@
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
-import countriesAtlas from 'world-atlas/countries-50m.json';
 
 export interface CountryFeature {
   type: 'Feature';
@@ -53,6 +52,7 @@ interface CountryPolyIndex {
 }
 
 let cachedGeoJson: WorldGeoJson | null = null;
+let geoJsonPromise: Promise<WorldGeoJson> | null = null;
 let cachedIndex: CountryPolyIndex[] | null = null;
 
 function computeRingBBox(ring: number[][]): RingBBox {
@@ -219,11 +219,9 @@ function normalizeAntimeridianGeometry(
   return { type: 'MultiPolygon', coordinates: outPolys };
 }
 
-export function getWorldGeoJson(): WorldGeoJson {
-  if (cachedGeoJson) return cachedGeoJson;
-  const topology = countriesAtlas as unknown as Topology<{
-    countries: GeometryCollection<{ name?: string }>;
-  }>;
+function buildWorldGeoJson(
+  topology: Topology<{ countries: GeometryCollection<{ name?: string }> }>
+): WorldGeoJson {
   const fc = feature(topology, topology.objects.countries) as unknown as {
     type: 'FeatureCollection';
     features: Array<{
@@ -249,13 +247,36 @@ export function getWorldGeoJson(): WorldGeoJson {
     });
   }
 
-  cachedGeoJson = { type: 'FeatureCollection', features };
+  return { type: 'FeatureCollection', features };
+}
+
+export async function loadWorldGeoJson(): Promise<WorldGeoJson> {
+  if (cachedGeoJson) return cachedGeoJson;
+  if (!geoJsonPromise) {
+    geoJsonPromise = import('world-atlas/countries-50m.json')
+      .then((mod) => {
+        const topology = (mod.default ?? mod) as unknown as Topology<{
+          countries: GeometryCollection<{ name?: string }>;
+        }>;
+        cachedGeoJson = buildWorldGeoJson(topology);
+        return cachedGeoJson;
+      })
+      .catch((err) => {
+        geoJsonPromise = null;
+        throw err;
+      });
+  }
+  return geoJsonPromise;
+}
+
+export function getWorldGeoJsonSync(): WorldGeoJson | null {
   return cachedGeoJson;
 }
 
 function getCountryIndex(): CountryPolyIndex[] {
   if (cachedIndex) return cachedIndex;
-  const fc = getWorldGeoJson();
+  const fc = cachedGeoJson;
+  if (!fc) return [];
   const list: CountryPolyIndex[] = [];
 
   for (const f of fc.features) {
@@ -297,9 +318,14 @@ function getCountryIndex(): CountryPolyIndex[] {
   return list;
 }
 
+export async function preloadCountryLookup(): Promise<void> {
+  await loadWorldGeoJson();
+  getCountryIndex();
+}
+
 /**
- * Offline point-in-polygon country lookup using Natural Earth 110m boundaries.
- * Returns null for ocean/unmatched coordinates.
+ * Offline point-in-polygon country lookup using Natural Earth 50m boundaries.
+ * Call `preloadCountryLookup()` first; returns null for ocean/unmatched coords.
  */
 export function lookupCountryByCoords(lat: number, lon: number): string | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
