@@ -260,6 +260,53 @@ describe('chartOptions theming', () => {
     expect(darkColors.mapVisualRange[0].toLowerCase()).not.toBe(
       darkColors.mapArea.toLowerCase()
     );
+
+    // Explicit linear colorScale mode disables adaptive power exponent for both heatmaps and choropleths
+    const skewedCells: HeatmapCell[] = [
+      { x_val: '2024', y_val: 'Jan', metric_val: 10 },
+      { x_val: '2024', y_val: 'Feb', metric_val: 100 },
+      { x_val: '2024', y_val: 'Mar', metric_val: 10000 },
+    ];
+    const adaptiveHm = buildHeatmapEChartOption(
+      skewedCells,
+      'dark',
+      undefined,
+      undefined,
+      undefined,
+      'adaptive'
+    ) as {
+      series: Array<{ data: Array<[number, number, number, number]> }>;
+    };
+    const linearHm = buildHeatmapEChartOption(
+      skewedCells,
+      'dark',
+      undefined,
+      undefined,
+      undefined,
+      'linear'
+    ) as {
+      visualMap: { formatter: (v: unknown) => string };
+      series: Array<{ data: Array<[number, number, number, number]> }>;
+    };
+    expect(adaptiveHm.series[0].data[1][3]).toBeGreaterThan(0.1);
+    expect(linearHm.series[0].data[1][3]).toBeCloseTo(0.01, 6);
+    expect(linearHm.visualMap.formatter(0.5)).toBe('5,000');
+
+    const skewedCountryRows: ExplorerRow[] = [
+      { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
+      { x_val: 'Japan', series_val: 'Total', metric_val: 1000, row_count: 1000 },
+      { x_val: 'Italy', series_val: 'Total', metric_val: 400, row_count: 400 },
+    ];
+    const linearMap = buildSeriesOption(
+      { chartType: 'world_map', metric: 'count', colorScale: 'linear' },
+      skewedCountryRows,
+      'dark'
+    ) as {
+      visualMap: { formatter: (v: unknown) => string };
+      series: Array<{ data: Array<{ name: string; value: number; rawValue: number }> }>;
+    };
+    expect(linearMap.series[0].data[1].value).toBeCloseTo(0.01, 6);
+    expect(linearMap.visualMap.formatter(0.5)).toBe('50,000');
   });
 
   it('builds horizontal stacked and horizontal 100% stacked bar charts', () => {

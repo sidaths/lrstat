@@ -169,7 +169,14 @@ function SavedChartCard({
 
   const chartOption = useMemo(() => {
     if (config.chartType === 'heatmap') {
-      return buildHeatmapEChartOption(heatCells, theme);
+      return buildHeatmapEChartOption(
+        heatCells,
+        theme,
+        undefined,
+        undefined,
+        undefined,
+        config.colorScale
+      );
     }
     if (config.chartType === 'table') {
       return {};

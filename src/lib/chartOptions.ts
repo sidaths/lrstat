@@ -2,7 +2,7 @@ import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
 import { getWorldGeoJson } from './geoLookup';
-import type { DimensionKey, ExplorerChartConfig } from '../types/photo';
+import type { ColorScaleMode, DimensionKey, ExplorerChartConfig } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
   '#f59e0b',
@@ -827,7 +827,7 @@ export function createStackedTooltipFormatter(
 }
 
 export function buildSeriesOption(
-  config: Pick<ExplorerChartConfig, 'chartType' | 'metric'>,
+  config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'>,
   rows: ExplorerRow[],
   theme: 'dark' | 'light',
   containerWidth = 640
@@ -920,7 +920,10 @@ export function buildSeriesOption(
       return { name: cat, rawValue: sum };
     });
     const maxVal = Math.max(1, ...rawEntries.map((d) => d.rawValue));
-    const gamma = computeAdaptiveHeatmapGamma(rawEntries.map((d) => d.rawValue));
+    const gamma =
+      config.colorScale === 'linear'
+        ? 1
+        : computeAdaptiveHeatmapGamma(rawEntries.map((d) => d.rawValue));
     const mapData = rawEntries.map((d) => ({
       name: d.name,
       value: scaleAdaptiveHeatmapValue(d.rawValue, maxVal, gamma),
@@ -1121,7 +1124,8 @@ export function buildHeatmapEChartOption(
   theme: 'dark' | 'light',
   xOrder?: string[],
   yOrder?: string[],
-  containerWidth?: number
+  containerWidth?: number,
+  colorScale: ColorScaleMode = 'adaptive'
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const xs = xOrder ?? Array.from(new Set(cells.map((c) => c.x_val)));
@@ -1139,7 +1143,10 @@ export function buildHeatmapEChartOption(
     plotted.push([xi, yi, c.metric_val]);
     if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
-  const gamma = computeAdaptiveHeatmapGamma(plotted.map((p) => p[2]));
+  const gamma =
+    colorScale === 'linear'
+      ? 1
+      : computeAdaptiveHeatmapGamma(plotted.map((p) => p[2]));
   const data: [number, number, number, number][] = plotted.map(([xi, yi, rawVal]) => [
     xi,
     yi,

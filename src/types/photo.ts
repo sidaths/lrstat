@@ -249,6 +249,8 @@ export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc';
 
 export type TopSeriesMode = 'count' | 'percentile';
 
+export type ColorScaleMode = 'adaptive' | 'linear';
+
 export interface ExplorerChartConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
@@ -260,6 +262,7 @@ export interface ExplorerChartConfig {
   topPercentile?: number;
   sortOrder: SortOrder;
   hideUnknown: boolean;
+  colorScale?: ColorScaleMode;
 }
 
 export interface SavedChart {
