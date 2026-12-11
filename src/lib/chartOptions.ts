@@ -66,7 +66,7 @@ export interface ChartThemeColors {
   tooltipBorder: string;
   tooltipShadow: string;
   heatmapRange: string[];
-  heatmapSplitArea: [string, string];
+  heatmapSplitArea: string;
   heatmapBorder: string;
   heatmapEmphasisShadow: string;
   mapArea: string;
@@ -106,8 +106,8 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#1b2130',
         tooltipBorder: '#343f5a',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);',
-        heatmapRange: ['#1e3a5f', '#0e7490', '#14b8a6', '#eab308', '#f97316', '#ef4444'],
-        heatmapSplitArea: ['rgba(148, 163, 184, 0.03)', 'rgba(148, 163, 184, 0.07)'],
+        heatmapRange: ['#1b2636', '#1c4252', '#216e70', '#c49a2a', '#f0701e', '#f43f3f'],
+        heatmapSplitArea: 'rgba(148, 163, 184, 0.04)',
         heatmapBorder: '#151922',
         heatmapEmphasisShadow: 'rgba(0, 0, 0, 0.5)',
         mapArea: '#1e2433',
@@ -135,8 +135,8 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#ffffff',
         tooltipBorder: '#cbd5e1',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);',
-        heatmapRange: ['#e0f2fe', '#7dd3c8', '#a3d977', '#f6c453', '#e57a3c', '#b8324a'],
-        heatmapSplitArea: ['rgba(15, 23, 42, 0.015)', 'rgba(15, 23, 42, 0.04)'],
+        heatmapRange: ['#edf2f6', '#c4dcdf', '#c4d8ad', '#f0c465', '#e6732e', '#bd2a3e'],
+        heatmapSplitArea: 'rgba(15, 23, 42, 0.025)',
         heatmapBorder: '#ffffff',
         heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
         mapArea: '#e8edf3',
@@ -167,21 +167,21 @@ export interface ResponsiveLegendResult {
   totalPages: number;
 }
 
-let legendMeasureCtx: CanvasRenderingContext2D | null | undefined;
+let chartMeasureCtx: CanvasRenderingContext2D | null | undefined;
 
-function measureLegendTextWidth(text: string): number {
-  if (legendMeasureCtx === undefined) {
+function measureChartTextWidth(text: string): number {
+  if (chartMeasureCtx === undefined) {
     if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
-      legendMeasureCtx = canvas.getContext('2d');
-      if (legendMeasureCtx) {
-        legendMeasureCtx.font = '12px sans-serif';
+      chartMeasureCtx = canvas.getContext('2d');
+      if (chartMeasureCtx) {
+        chartMeasureCtx.font = '12px sans-serif';
       }
     } else {
-      legendMeasureCtx = null;
+      chartMeasureCtx = null;
     }
   }
-  const raw = legendMeasureCtx ? legendMeasureCtx.measureText(text).width : text.length * 7.2;
+  const raw = chartMeasureCtx ? chartMeasureCtx.measureText(text).width : text.length * 7.2;
   return raw * 1.06;
 }
 
@@ -230,7 +230,7 @@ export function computeLegendLayout(names: string[], containerWidth = 640): Lege
   }
   const maxRowWidth = Math.max(200, containerWidth - 24);
   const itemGap = 10;
-  const itemWidths = names.map((name) => Math.min(maxRowWidth, 32 + measureLegendTextWidth(name)));
+  const itemWidths = names.map((name) => Math.min(maxRowWidth, 32 + measureChartTextWidth(name)));
   const totalWidth = measureLegendRowWidth(itemWidths, 0, names.length, itemGap);
 
   if (totalWidth <= maxRowWidth) {
@@ -457,6 +457,103 @@ export function applyResponsiveLegend(
   selected?: Record<string, boolean>
 ): EChartsOption {
   return resolveResponsiveLegend(option, containerWidth, page, selected).option;
+}
+
+const HEATMAP_LEFT_OVERHEAD = 16;
+const HEATMAP_MIN_LEFT = 28;
+const HEATMAP_MAX_LEFT = 140;
+const HEATMAP_NARROW_MIN_CAP = 72;
+
+/**
+ * Computes the left grid margin and maximum Y-axis label width for a 2D
+ * heatmap based on measured label lengths and optional container width.
+ */
+export function computeHeatmapLeftLayout(
+  yLabels: readonly string[],
+  containerWidth?: number
+): { left: number; maxLabelWidth: number } {
+  const maxLeft =
+    containerWidth && containerWidth > 0
+      ? Math.min(
+          HEATMAP_MAX_LEFT,
+          Math.max(HEATMAP_NARROW_MIN_CAP, Math.floor(containerWidth * 0.3))
+        )
+      : HEATMAP_MAX_LEFT;
+  const maxMeasured = yLabels.reduce(
+    (max, label) => Math.max(max, measureChartTextWidth(label)),
+    0
+  );
+  const left = Math.min(
+    maxLeft,
+    Math.max(HEATMAP_MIN_LEFT, Math.ceil(maxMeasured) + HEATMAP_LEFT_OVERHEAD)
+  );
+  const maxLabelWidth = Math.max(16, maxLeft - HEATMAP_LEFT_OVERHEAD);
+  return { left, maxLabelWidth };
+}
+
+/**
+ * Adapts a heatmap EChartsOption's `grid.left` and Y-axis label truncation
+ * width for the current container width while keeping short-label heatmaps
+ * tightly sized.
+ */
+export function applyResponsiveHeatmapGrid(
+  option: EChartsOption,
+  containerWidth: number
+): EChartsOption {
+  if (containerWidth <= 0) {
+    return option;
+  }
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  const first = seriesArr[0] as { type?: unknown } | undefined;
+  if (
+    first?.type !== 'heatmap' ||
+    !option.grid ||
+    Array.isArray(option.grid) ||
+    !option.yAxis ||
+    Array.isArray(option.yAxis)
+  ) {
+    return option;
+  }
+
+  const yAxisObj = option.yAxis as {
+    data?: unknown;
+    axisLabel?: Record<string, unknown>;
+  };
+  if (!Array.isArray(yAxisObj.data)) {
+    return option;
+  }
+  const labels = yAxisObj.data.map((v) => String(v ?? ''));
+  const { left, maxLabelWidth } = computeHeatmapLeftLayout(labels, containerWidth);
+
+  const currentGrid = option.grid as { left?: unknown };
+  const currentAxisLabel = yAxisObj.axisLabel;
+  if (
+    currentGrid.left === left &&
+    currentAxisLabel?.width === maxLabelWidth &&
+    currentAxisLabel?.overflow === 'truncate'
+  ) {
+    return option;
+  }
+
+  return {
+    ...option,
+    grid: {
+      ...option.grid,
+      left,
+    },
+    yAxis: {
+      ...option.yAxis,
+      axisLabel: {
+        ...(currentAxisLabel ?? {}),
+        width: maxLabelWidth,
+        overflow: 'truncate',
+      },
+    } as EChartsOption['yAxis'],
+  };
 }
 
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
@@ -967,13 +1064,15 @@ export function buildHeatmapEChartOption(
   cells: HeatmapCell[],
   theme: 'dark' | 'light',
   xOrder?: string[],
-  yOrder?: string[]
+  yOrder?: string[],
+  containerWidth?: number
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const xs = xOrder ?? Array.from(new Set(cells.map((c) => c.x_val)));
   const ys = yOrder ?? Array.from(new Set(cells.map((c) => c.y_val)));
   const xIdx = new Map(xs.map((v, i) => [v, i]));
   const yIdx = new Map(ys.map((v, i) => [v, i]));
+  const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);
 
   const data: [number, number, number, number][] = [];
   let maxVal = 1;
@@ -997,22 +1096,24 @@ export function buildHeatmapEChartOption(
         return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}</b>`;
       },
     },
-    grid: { left: 95, right: 20, top: 14, bottom: 56 },
+    grid: { left, right: 20, top: 14, bottom: 56 },
     xAxis: {
       type: 'category',
       data: xs,
       axisLabel: { color: tc.text, rotate: xs.length > 12 ? 30 : 0 },
       axisLine: { lineStyle: { color: tc.axisLine } },
       axisTick: { lineStyle: { color: tc.axisLine } },
-      splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
+      splitArea: { show: true, areaStyle: { color: [tc.heatmapSplitArea] } },
+      splitLine: { show: false },
     },
     yAxis: {
       type: 'category',
       data: ys,
-      axisLabel: { color: tc.text },
+      axisLabel: { color: tc.text, width: maxLabelWidth, overflow: 'truncate' },
       axisLine: { lineStyle: { color: tc.axisLine } },
       axisTick: { lineStyle: { color: tc.axisLine } },
-      splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
+      splitArea: { show: false },
+      splitLine: { show: false },
     },
     visualMap: {
       dimension: 3,

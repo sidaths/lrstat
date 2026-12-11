@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
-import { extractLegendNames, resolveResponsiveLegend } from '../lib/chartOptions';
+import {
+  applyResponsiveHeatmapGrid,
+  extractLegendNames,
+  resolveResponsiveLegend,
+} from '../lib/chartOptions';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 
 export interface GeoRoamInfo {
@@ -100,9 +104,12 @@ export function EChartCard({
     legendPageRef.current = initialResolved.page;
     setLegendPage(initialResolved.page);
     setLegendTotalPages(initialResolved.totalPages);
-    chart.setOption(initialResolved.option, {
-      notMerge: true,
-    });
+    chart.setOption(
+      applyResponsiveHeatmapGrid(initialResolved.option, hostWidthRef.current),
+      {
+        notMerge: true,
+      }
+    );
     chartReadyRef.current?.(chart);
 
     chart.on('legendselectchanged', (params: unknown) => {
@@ -163,27 +170,34 @@ export function EChartCard({
     const ro = new ResizeObserver(() => {
       chart.resize();
       const w = el.clientWidth;
-      if (
-        w > 0 &&
-        Math.abs(w - hostWidthRef.current) >= 24 &&
-        optionRef.current.legend
-      ) {
-        hostWidthRef.current = w;
-        const resolved = resolveResponsiveLegend(
-          optionRef.current,
-          w,
-          legendPageRef.current,
-          legendSelectedRef.current
-        );
-        legendPageRef.current = resolved.page;
-        setLegendPage(resolved.page);
-        setLegendTotalPages(resolved.totalPages);
-        chart.setOption(
-          resolved.option,
-          mergeOptionRef.current
-            ? { notMerge: false, replaceMerge: ['legend'] }
-            : { notMerge: true }
-        );
+      if (w > 0 && Math.abs(w - hostWidthRef.current) >= 24) {
+        if (optionRef.current.legend) {
+          hostWidthRef.current = w;
+          const resolved = resolveResponsiveLegend(
+            optionRef.current,
+            w,
+            legendPageRef.current,
+            legendSelectedRef.current
+          );
+          legendPageRef.current = resolved.page;
+          setLegendPage(resolved.page);
+          setLegendTotalPages(resolved.totalPages);
+          chart.setOption(
+            applyResponsiveHeatmapGrid(resolved.option, w),
+            mergeOptionRef.current
+              ? { notMerge: false, replaceMerge: ['legend'] }
+              : { notMerge: true }
+          );
+        } else {
+          const adapted = applyResponsiveHeatmapGrid(optionRef.current, w);
+          hostWidthRef.current = w;
+          if (adapted !== optionRef.current) {
+            chart.setOption(
+              adapted,
+              mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
+            );
+          }
+        }
       }
     });
     ro.observe(el);
@@ -211,7 +225,7 @@ export function EChartCard({
     setLegendPage(resolved.page);
     setLegendTotalPages(resolved.totalPages);
     chartRef.current.setOption(
-      resolved.option,
+      applyResponsiveHeatmapGrid(resolved.option, w),
       mergeOption ? { notMerge: false, replaceMerge: ['legend'] } : { notMerge: true }
     );
   }, [option, hasHost, mergeOption]);

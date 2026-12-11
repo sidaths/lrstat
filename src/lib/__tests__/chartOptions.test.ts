@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyResponsiveHeatmapGrid,
   applyResponsiveLegend,
   buildHeatmapEChartOption,
   buildSeriesOption,
   CHART_PALETTE_DARK,
   CHART_PALETTE_LIGHT,
+  computeHeatmapLeftLayout,
   computeLegendLayout,
   formatChartDataSummary,
   getThemeColors,
@@ -89,10 +91,20 @@ describe('chartOptions theming', () => {
 
     const xAxis = opt.xAxis as {
       axisLine: { lineStyle: { color: string } };
-      splitArea: { areaStyle: { color: [string, string] } };
+      splitArea: { show: boolean; areaStyle: { color: string[] } };
+      splitLine: { show: boolean };
     };
     expect(xAxis.axisLine.lineStyle.color).toBe(lightColors.axisLine);
-    expect(xAxis.splitArea.areaStyle.color).toEqual(lightColors.heatmapSplitArea);
+    expect(xAxis.splitArea.show).toBe(true);
+    expect(xAxis.splitArea.areaStyle.color).toEqual([lightColors.heatmapSplitArea]);
+    expect(xAxis.splitLine.show).toBe(false);
+
+    const yAxis = opt.yAxis as {
+      splitArea: { show: boolean };
+      splitLine: { show: boolean };
+    };
+    expect(yAxis.splitArea.show).toBe(false);
+    expect(yAxis.splitLine.show).toBe(false);
 
     const series = opt.series as Array<{
       itemStyle: { borderColor: string };
@@ -100,6 +112,11 @@ describe('chartOptions theming', () => {
     }>;
     expect(series[0].itemStyle.borderColor).toBe(lightColors.heatmapBorder);
     expect(series[0].emphasis.itemStyle.shadowColor).toBe(lightColors.heatmapEmphasisShadow);
+
+    const darkColors = getThemeColors('dark');
+    expect(relativeLuminance(darkColors.heatmapRange[0])).toBeLessThan(
+      relativeLuminance(darkColors.heatmapRange[darkColors.heatmapRange.length - 1])
+    );
   });
 
   it('adapts world_map, bar, pie, and treemap options for light and dark themes', () => {
@@ -551,5 +568,70 @@ describe('chartOptions theming', () => {
       'dark'
     ) as { tooltip: { formatter?: unknown } };
     expect(barOpt.tooltip.formatter).toBeUndefined();
+  });
+
+  it('sizes heatmap left grid margin to Y-axis labels and caps long labels responsively', () => {
+    const shortOpt = buildHeatmapEChartOption(
+      [
+        { x_val: '2024', y_val: 'Jan', metric_val: 10 },
+        { x_val: '2024', y_val: 'Feb', metric_val: 20 },
+        { x_val: '2024', y_val: 'Dec', metric_val: 30 },
+      ],
+      'dark'
+    ) as {
+      grid: { left: number };
+      yAxis: { axisLabel: { width: number; overflow: string } };
+    };
+    expect(shortOpt.grid.left).toBeLessThan(50);
+    expect(shortOpt.yAxis.axisLabel.overflow).toBe('truncate');
+
+    const apertureOpt = buildHeatmapEChartOption(
+      [
+        { x_val: '35mm', y_val: '<=f/1.4', metric_val: 15 },
+        { x_val: '35mm', y_val: 'f/2.2–2.8', metric_val: 25 },
+      ],
+      'dark'
+    ) as { grid: { left: number } };
+    expect(apertureOpt.grid.left).toBeGreaterThan(shortOpt.grid.left);
+    expect(apertureOpt.grid.left).toBeLessThan(95);
+
+    const longOpt = buildHeatmapEChartOption(
+      [
+        {
+          x_val: '2024',
+          y_val: 'FE 24-70mm F2.8 GM II Ultra Long Lens Name',
+          metric_val: 40,
+        },
+      ],
+      'light',
+      undefined,
+      undefined,
+      900
+    ) as {
+      grid: { left: number };
+      yAxis: { axisLabel: { width: number; overflow: string } };
+    };
+    expect(longOpt.grid.left).toBe(140);
+    expect(longOpt.yAxis.axisLabel).toMatchObject({ width: 124, overflow: 'truncate' });
+
+    const narrowAdapted = applyResponsiveHeatmapGrid(longOpt as never, 320) as {
+      grid: { left: number };
+      yAxis: { axisLabel: { width: number; overflow: string } };
+    };
+    expect(narrowAdapted.grid.left).toBe(96);
+    expect(narrowAdapted.yAxis.axisLabel).toMatchObject({ width: 80, overflow: 'truncate' });
+
+    const shortAtWide = applyResponsiveHeatmapGrid(shortOpt as never, 900);
+    expect(shortAtWide).toBe(shortOpt);
+
+    const layoutNarrow = computeHeatmapLeftLayout(['Jan', 'Feb'], 200);
+    expect(layoutNarrow.left).toBeLessThan(50);
+
+    const barOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count' },
+      [{ x_val: '2024', series_val: 'Total', metric_val: 10, row_count: 10 }],
+      'dark'
+    );
+    expect(applyResponsiveHeatmapGrid(barOpt, 320)).toBe(barOpt);
   });
 });
