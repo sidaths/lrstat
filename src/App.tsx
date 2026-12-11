@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { FolderUp } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { Header, type ActiveTab } from './components/Header';
@@ -6,18 +6,35 @@ import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
-import { GearDashboard } from './components/dashboards/GearDashboard';
-import { TravelDashboard } from './components/dashboards/TravelDashboard';
-import { CullingDashboard } from './components/dashboards/CullingDashboard';
-import { DevelopDashboard } from './components/dashboards/DevelopDashboard';
-import { ExplorerView } from './components/ExplorerView';
-import { CustomDashboardView } from './components/CustomDashboardView';
-import { CleanupManagerView } from './components/CleanupManagerView';
 import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
-import { PerfDebugPanel } from './components/PerfDebugPanel';
+
+const GearDashboard = lazy(() =>
+  import('./components/dashboards/GearDashboard').then((m) => ({ default: m.GearDashboard }))
+);
+const TravelDashboard = lazy(() =>
+  import('./components/dashboards/TravelDashboard').then((m) => ({ default: m.TravelDashboard }))
+);
+const CullingDashboard = lazy(() =>
+  import('./components/dashboards/CullingDashboard').then((m) => ({ default: m.CullingDashboard }))
+);
+const DevelopDashboard = lazy(() =>
+  import('./components/dashboards/DevelopDashboard').then((m) => ({ default: m.DevelopDashboard }))
+);
+const ExplorerView = lazy(() =>
+  import('./components/ExplorerView').then((m) => ({ default: m.ExplorerView }))
+);
+const CustomDashboardView = lazy(() =>
+  import('./components/CustomDashboardView').then((m) => ({ default: m.CustomDashboardView }))
+);
+const CleanupManagerView = lazy(() =>
+  import('./components/CleanupManagerView').then((m) => ({ default: m.CleanupManagerView }))
+);
+const PerfDebugPanel = lazy(() =>
+  import('./components/PerfDebugPanel').then((m) => ({ default: m.PerfDebugPanel }))
+);
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import {
@@ -472,68 +489,78 @@ export function App() {
                 onOpenInExplorer={handleOpenInExplorer}
               />
             )}
-            {activeTab === 'gear' && (
-              <GearDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'travel' && (
-              <TravelDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'culling' && (
-              <CullingDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'develop' && (
-              <DevelopDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'explorer' && (
-              <ExplorerView
-                filters={filters}
-                theme={resolvedTheme}
-                seedConfig={explorerSeed}
-                onSaveChart={(chart) =>
-                  setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
+            {activeTab !== 'overview' && (
+              <Suspense
+                fallback={
+                  <div className="empty-hero">
+                    <p>Loading view...</p>
+                  </div>
                 }
-              />
-            )}
-            {activeTab === 'custom' && (
-              <CustomDashboardView
-                charts={workspace.savedCharts}
-                filters={filters}
-                theme={resolvedTheme}
-                onUpdateCharts={(savedCharts) =>
-                  setWorkspace((w) => ({ ...w, savedCharts }))
-                }
-                onEditInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'cleanup' && (
-              <CleanupManagerView
-                rules={workspace.cleanupRules}
-                onChangeRules={async (cleanupRules) => {
-                  setWorkspace((w) => ({ ...w, cleanupRules }));
-                  await duckdbEngine.applyCleanupRules(cleanupRules);
-                  await refreshOptions(filters);
-                }}
-              />
+              >
+                {activeTab === 'gear' && (
+                  <GearDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'travel' && (
+                  <TravelDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'culling' && (
+                  <CullingDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'develop' && (
+                  <DevelopDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'explorer' && (
+                  <ExplorerView
+                    filters={filters}
+                    theme={resolvedTheme}
+                    seedConfig={explorerSeed}
+                    onSaveChart={(chart) =>
+                      setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
+                    }
+                  />
+                )}
+                {activeTab === 'custom' && (
+                  <CustomDashboardView
+                    charts={workspace.savedCharts}
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onUpdateCharts={(savedCharts) =>
+                      setWorkspace((w) => ({ ...w, savedCharts }))
+                    }
+                    onEditInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'cleanup' && (
+                  <CleanupManagerView
+                    rules={workspace.cleanupRules}
+                    onChangeRules={async (cleanupRules) => {
+                      setWorkspace((w) => ({ ...w, cleanupRules }));
+                      await duckdbEngine.applyCleanupRules(cleanupRules);
+                      await refreshOptions(filters);
+                    }}
+                  />
+                )}
+              </Suspense>
             )}
           </>
         )}
@@ -557,7 +584,11 @@ export function App() {
         onClearSnapshot={() => void handleClearCachedCatalog()}
       />
 
-      {isPerfOverlayEnabled() && <PerfDebugPanel />}
+      {isPerfOverlayEnabled() && (
+        <Suspense fallback={null}>
+          <PerfDebugPanel />
+        </Suspense>
+      )}
     </div>
   );
 }
