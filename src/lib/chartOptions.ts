@@ -36,21 +36,71 @@ export const CHART_PALETTE_LIGHT = [
 
 export const CHART_PALETTE = CHART_PALETTE_DARK;
 
-const HEATMAP_LOG_EXPONENT = 1.25;
+const HEATMAP_ADAPTIVE_MEDIAN_TARGET = 0.3;
+const HEATMAP_ADAPTIVE_GAMMA_MIN = 0.45;
+const HEATMAP_ADAPTIVE_GAMMA_MAX = 1.0;
 
 /**
- * Applies a gentle logarithmic curve (ln(1 + v)^1.25) so heavily skewed
- * counts (e.g., a photographer's home country) do not compress all other
- * destinations or cells into the bottom of the color ramp.
+ * Picks a distribution-adaptive power exponent gamma in [0.45, 1.0] from
+ * positive 2D heatmap or world choropleth values so skewed data keeps peaks
+ * vivid while even distributions remain linear.
  */
-export function scaleHeatmapValue(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.log1p(value) ** HEATMAP_LOG_EXPONENT;
+export function computeAdaptiveHeatmapGamma(values: readonly number[]): number {
+  const pos = values
+    .filter((v) => Number.isFinite(v) && v > 0)
+    .sort((a, b) => a - b);
+  if (pos.length < 3) {
+    return HEATMAP_ADAPTIVE_GAMMA_MAX;
+  }
+  const mid = Math.floor(pos.length / 2);
+  const median = pos.length % 2 === 1 ? pos[mid] : (pos[mid - 1] + pos[mid]) / 2;
+  const maxVal = pos[pos.length - 1];
+  if (median <= 0 || maxVal <= 0 || median >= maxVal) {
+    return HEATMAP_ADAPTIVE_GAMMA_MAX;
+  }
+  const ratio = median / maxVal;
+  if (ratio >= HEATMAP_ADAPTIVE_MEDIAN_TARGET) {
+    return HEATMAP_ADAPTIVE_GAMMA_MAX;
+  }
+  const raw = Math.log(HEATMAP_ADAPTIVE_MEDIAN_TARGET) / Math.log(ratio);
+  return Math.max(HEATMAP_ADAPTIVE_GAMMA_MIN, Math.min(HEATMAP_ADAPTIVE_GAMMA_MAX, raw));
 }
 
-export function unscaleHeatmapValue(scaled: number): number {
-  if (!Number.isFinite(scaled) || scaled <= 0) return 0;
-  return Math.expm1(scaled ** (1 / HEATMAP_LOG_EXPONENT));
+/**
+ * Scales a 2D heatmap or world choropleth value into [0, 1] using an
+ * adaptive power curve.
+ */
+export function scaleAdaptiveHeatmapValue(
+  value: number,
+  maxVal: number,
+  gamma: number
+): number {
+  if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(maxVal) || maxVal <= 0) {
+    return 0;
+  }
+  return Math.min(1, value / maxVal) ** gamma;
+}
+
+/**
+ * Inverts `scaleAdaptiveHeatmapValue` back to a raw value for legend labels
+ * and tooltips across 2D heatmaps and world choropleths.
+ */
+export function unscaleAdaptiveHeatmapValue(
+  scaled: number,
+  maxVal: number,
+  gamma: number
+): number {
+  if (
+    !Number.isFinite(scaled) ||
+    scaled <= 0 ||
+    !Number.isFinite(maxVal) ||
+    maxVal <= 0 ||
+    !Number.isFinite(gamma) ||
+    gamma <= 0
+  ) {
+    return 0;
+  }
+  return maxVal * Math.min(1, scaled) ** (1 / gamma);
 }
 
 export interface ChartThemeColors {
@@ -112,7 +162,7 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         heatmapEmphasisShadow: 'rgba(0, 0, 0, 0.5)',
         mapArea: '#1e2433',
         mapBorder: '#343f5a',
-        mapVisualRange: ['#234c7e', '#0891b2', '#10b981', '#eab308', '#f97316', '#ef4444'],
+        mapVisualRange: ['#1d334d', '#1d4d5e', '#217475', '#c49a2a', '#f0701e', '#f43f3f'],
         mapEmphasisArea: '#fbbf24',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.65)',
@@ -141,7 +191,7 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
         mapArea: '#e8edf3',
         mapBorder: '#a3b1c2',
-        mapVisualRange: ['#cfe8fc', '#6dc7be', '#9fd474', '#f4bc46', '#df6f33', '#ad2844'],
+        mapVisualRange: ['#d2e3ef', '#aed2d7', '#b8d19e', '#f0c465', '#e6732e', '#bd2a3e'],
         mapEmphasisArea: '#5aa7d4',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.75)',
@@ -864,13 +914,18 @@ export function buildSeriesOption(
 
   if (config.chartType === 'world_map') {
     ensureWorldMapRegistered();
-    const mapData = categories.map((cat) => {
+    const rawEntries = categories.map((cat) => {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
-      return { name: cat, value: scaleHeatmapValue(sum), rawValue: sum };
+      return { name: cat, rawValue: sum };
     });
-    const maxVal = Math.max(1, ...mapData.map((d) => d.rawValue));
-    const maxScaled = scaleHeatmapValue(maxVal);
+    const maxVal = Math.max(1, ...rawEntries.map((d) => d.rawValue));
+    const gamma = computeAdaptiveHeatmapGamma(rawEntries.map((d) => d.rawValue));
+    const mapData = rawEntries.map((d) => ({
+      name: d.name,
+      value: scaleAdaptiveHeatmapValue(d.rawValue, maxVal, gamma),
+      rawValue: d.rawValue,
+    }));
     return {
       tooltip: {
         trigger: 'item',
@@ -889,7 +944,7 @@ export function buildSeriesOption(
             typeof p.data?.rawValue === 'number'
               ? p.data.rawValue
               : Number.isFinite(Number(p.value))
-                ? Math.round(unscaleHeatmapValue(Number(p.value)))
+                ? Math.round(unscaleAdaptiveHeatmapValue(Number(p.value), maxVal, gamma))
                 : null;
           if (raw === null || Number.isNaN(raw)) {
             return `${label}: No data`;
@@ -899,13 +954,14 @@ export function buildSeriesOption(
       },
       visualMap: {
         min: 0,
-        max: maxScaled,
+        max: 1,
+        precision: 4,
         left: 12,
         bottom: 12,
         text: ['High', 'Low'],
         calculable: true,
         formatter: (val: unknown) =>
-          `${Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString()}${ySuffix}`,
+          `${Math.round(unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)).toLocaleString()}${ySuffix}`,
         inRange: { color: tc.mapVisualRange },
         outOfRange: { color: [tc.mapArea] },
         textStyle: { color: tc.text },
@@ -1074,15 +1130,22 @@ export function buildHeatmapEChartOption(
   const yIdx = new Map(ys.map((v, i) => [v, i]));
   const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);
 
-  const data: [number, number, number, number][] = [];
+  const plotted: [number, number, number][] = [];
   let maxVal = 1;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
     if (xi === undefined || yi === undefined) continue;
-    data.push([xi, yi, c.metric_val, scaleHeatmapValue(c.metric_val)]);
+    plotted.push([xi, yi, c.metric_val]);
     if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
+  const gamma = computeAdaptiveHeatmapGamma(plotted.map((p) => p[2]));
+  const data: [number, number, number, number][] = plotted.map(([xi, yi, rawVal]) => [
+    xi,
+    yi,
+    rawVal,
+    scaleAdaptiveHeatmapValue(rawVal, maxVal, gamma),
+  ]);
 
   return {
     tooltip: {
@@ -1118,14 +1181,14 @@ export function buildHeatmapEChartOption(
     visualMap: {
       dimension: 3,
       min: 0,
-      max: scaleHeatmapValue(maxVal),
+      max: 1,
       calculable: false,
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
       text: [maxVal.toLocaleString(), '0'],
       formatter: (val: unknown) =>
-        Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString(),
+        Math.round(unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)).toLocaleString(),
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },

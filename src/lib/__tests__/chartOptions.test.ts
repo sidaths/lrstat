@@ -6,13 +6,14 @@ import {
   buildSeriesOption,
   CHART_PALETTE_DARK,
   CHART_PALETTE_LIGHT,
+  computeAdaptiveHeatmapGamma,
   computeHeatmapLeftLayout,
   computeLegendLayout,
   formatChartDataSummary,
   getThemeColors,
   resolveResponsiveLegend,
-  scaleHeatmapValue,
-  unscaleHeatmapValue,
+  scaleAdaptiveHeatmapValue,
+  unscaleAdaptiveHeatmapValue,
 } from '../chartOptions';
 import type { ExplorerRow, HeatmapCell } from '../duckdbEngine';
 
@@ -112,11 +113,6 @@ describe('chartOptions theming', () => {
     }>;
     expect(series[0].itemStyle.borderColor).toBe(lightColors.heatmapBorder);
     expect(series[0].emphasis.itemStyle.shadowColor).toBe(lightColors.heatmapEmphasisShadow);
-
-    const darkColors = getThemeColors('dark');
-    expect(relativeLuminance(darkColors.heatmapRange[0])).toBeLessThan(
-      relativeLuminance(darkColors.heatmapRange[darkColors.heatmapRange.length - 1])
-    );
   });
 
   it('adapts world_map, bar, pie, and treemap options for light and dark themes', () => {
@@ -175,41 +171,45 @@ describe('chartOptions theming', () => {
     expect(treeLight.series[0].label.textShadowColor).toBe(light.treemapLabelShadow);
   });
 
-  it('uses gentle log scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
-    expect(scaleHeatmapValue(0)).toBe(0);
-    expect(scaleHeatmapValue(-10)).toBe(0);
-    expect(unscaleHeatmapValue(0)).toBe(0);
-
-    const low = scaleHeatmapValue(10);
-    const mid = scaleHeatmapValue(1000);
-    const high = scaleHeatmapValue(100000);
-    expect(low).toBeGreaterThan(0);
-    expect(mid).toBeGreaterThan(low);
-    expect(high).toBeGreaterThan(mid);
-    // Mid-skewed 1,000 vs 100,000 occupies ~53% of the color ramp instead of 1%
-    expect(mid / high).toBeGreaterThan(0.45);
-    expect(mid / high).toBeLessThan(0.65);
-    expect(Math.round(unscaleHeatmapValue(mid))).toBe(1000);
-    expect(Math.round(unscaleHeatmapValue(high))).toBe(100000);
-
+  it('uses distribution-adaptive power scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
     const skewedRows: ExplorerRow[] = [
       { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
       { x_val: 'Japan', series_val: 'Total', metric_val: 1000, row_count: 1000 },
+      { x_val: 'Italy', series_val: 'Total', metric_val: 400, row_count: 400 },
+      { x_val: 'France', series_val: 'Total', metric_val: 100, row_count: 100 },
+      { x_val: 'Spain', series_val: 'Total', metric_val: 20, row_count: 20 },
     ];
+    const mapGamma = computeAdaptiveHeatmapGamma(skewedRows.map((r) => r.metric_val));
+    expect(mapGamma).toBeCloseTo(0.45, 6);
+
     const mapOpt = buildSeriesOption(
       { chartType: 'world_map', metric: 'count' },
       skewedRows,
       'dark'
     ) as {
       tooltip: { formatter: (params: unknown) => string };
-      visualMap: { max: number };
+      visualMap: {
+        min: number;
+        max: number;
+        precision: number;
+        formatter: (v: unknown) => string;
+      };
       series: Array<{ data: Array<{ name: string; value: number; rawValue: number }> }>;
     };
-    expect(mapOpt.visualMap.max).toBeCloseTo(high, 6);
+    expect(mapOpt.visualMap.min).toBe(0);
+    expect(mapOpt.visualMap.max).toBe(1);
+    expect(mapOpt.visualMap.precision).toBe(4);
+    expect(mapOpt.visualMap.formatter(1)).toBe('100,000');
     expect(mapOpt.series[0].data[1].rawValue).toBe(1000);
-    expect(mapOpt.series[0].data[1].value).toBeCloseTo(mid, 6);
+    expect(mapOpt.series[0].data[1].value).toBeCloseTo(
+      scaleAdaptiveHeatmapValue(1000, 100000, mapGamma),
+      6
+    );
     expect(mapOpt.tooltip.formatter({ name: 'United Kingdom', data: { rawValue: 100000 } })).toContain(
       '100,000'
+    );
+    expect(mapOpt.tooltip.formatter({ name: 'Japan', value: mapOpt.series[0].data[1].value })).toContain(
+      '1,000'
     );
     expect(mapOpt.tooltip.formatter({ name: 'Antarctica', value: Number.NaN })).toBe(
       'Antarctica: No data'
@@ -220,13 +220,46 @@ describe('chartOptions theming', () => {
       { x_val: '2024', y_val: 'Feb', metric_val: 5000 },
     ];
     const hmOpt = buildHeatmapEChartOption(cells, 'dark') as {
-      visualMap: { dimension: number; max: number };
+      visualMap: { dimension: number; max: number; formatter: (v: unknown) => string };
       series: Array<{ data: Array<[number, number, number, number]> }>;
     };
     expect(hmOpt.visualMap.dimension).toBe(3);
-    expect(hmOpt.visualMap.max).toBeCloseTo(scaleHeatmapValue(5000), 6);
+    expect(hmOpt.visualMap.max).toBe(1);
     expect(hmOpt.series[0].data[0][2]).toBe(10);
-    expect(hmOpt.series[0].data[0][3]).toBeCloseTo(scaleHeatmapValue(10), 6);
+    expect(hmOpt.series[0].data[0][3]).toBeCloseTo(
+      scaleAdaptiveHeatmapValue(10, 5000, 1),
+      6
+    );
+    expect(hmOpt.series[0].data[1][3]).toBeCloseTo(1, 6);
+    expect(hmOpt.visualMap.formatter(1)).toBe('5,000');
+  });
+
+  it('uses distribution-adaptive power scaling and muted low stops for 2D heatmaps', () => {
+    expect(computeAdaptiveHeatmapGamma([200, 300, 400, 500])).toBe(1);
+    expect(computeAdaptiveHeatmapGamma([0, 0, 200, 300, 400, 500])).toBe(1);
+
+    const modGamma = computeAdaptiveHeatmapGamma([10, 30, 60, 100, 150, 220, 350, 600, 1000]);
+    expect(modGamma).toBeGreaterThan(0.5);
+    expect(modGamma).toBeLessThan(0.85);
+
+    const heavyGamma = computeAdaptiveHeatmapGamma([2, 5, 15, 30, 60, 150, 400, 1200, 5000]);
+    expect(heavyGamma).toBeCloseTo(0.45, 6);
+
+    const scaledLow = scaleAdaptiveHeatmapValue(60, 5000, heavyGamma);
+    expect(scaledLow).toBeLessThan(0.2);
+    expect(Math.round(unscaleAdaptiveHeatmapValue(scaledLow, 5000, heavyGamma))).toBe(60);
+    expect(Math.round(unscaleAdaptiveHeatmapValue(0.5, 1000, modGamma))).toBeGreaterThan(250);
+
+    const darkColors = getThemeColors('dark');
+    expect(relativeLuminance(darkColors.heatmapRange[0])).toBeLessThan(
+      relativeLuminance(darkColors.heatmapRange[darkColors.heatmapRange.length - 1])
+    );
+    expect(relativeLuminance(darkColors.mapVisualRange[0])).toBeLessThan(
+      relativeLuminance(darkColors.mapVisualRange[darkColors.mapVisualRange.length - 1])
+    );
+    expect(darkColors.mapVisualRange[0].toLowerCase()).not.toBe(
+      darkColors.mapArea.toLowerCase()
+    );
   });
 
   it('builds horizontal stacked and horizontal 100% stacked bar charts', () => {
