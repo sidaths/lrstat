@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExplorerChartConfig } from '../../types/photo';
 import {
   duckdbEngine,
@@ -15,6 +15,7 @@ import {
 } from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
+import { perfMonitor } from '../../lib/perfMonitor';
 import type { DashboardProps } from './types';
 
 const MONTH_LABELS = [
@@ -131,11 +132,16 @@ export function OverviewDashboard({
   const [paramRows, setParamRows] = useState<ParameterAverageRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const bootMarkedRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    const perfOn = perfMonitor.isEnabled();
+    const endOverviewQueries = perfOn
+      ? perfMonitor.start('ui', 'dashboard:overview:queries')
+      : null;
 
     Promise.all([
       duckdbEngine.querySummaryKpis(filters),
@@ -159,6 +165,7 @@ export function OverviewDashboard({
           paRows,
         ]) => {
           if (cancelled) return;
+          endOverviewQueries?.();
           setKpis(summary);
           setYearCameraRows(ycRows);
           setHeatmapCells(hmCells);
@@ -168,10 +175,15 @@ export function OverviewDashboard({
           setColorRows(clRows);
           setParamRows(paRows);
           setLoading(false);
+          if (perfOn && !bootMarkedRef.current) {
+            bootMarkedRef.current = true;
+            requestAnimationFrame(() => perfMonitor.markBootDone());
+          }
         }
       )
       .catch((err: unknown) => {
         if (cancelled) return;
+        endOverviewQueries?.({ error: true });
         setError(err instanceof Error ? err.message : String(err));
         setLoading(false);
       });

@@ -16,6 +16,8 @@ import { CleanupManagerView } from './components/CleanupManagerView';
 import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
+import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
+import { PerfDebugPanel } from './components/PerfDebugPanel';
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import {
@@ -93,7 +95,9 @@ export function App() {
     let cancelled = false;
     (async () => {
       try {
-        const opts = await duckdbEngine.queryFilterOptions(filters);
+        const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
+          duckdbEngine.queryFilterOptions(filters)
+        );
         if (!cancelled) setFilterOptions(opts);
       } catch (err) {
         console.warn('Failed to refresh faceted filter options:', err);
@@ -108,7 +112,9 @@ export function App() {
     let cancelled = false;
     (async () => {
       try {
-        const cached = await localSnapshotStore.loadSnapshot();
+        const cached = await perfMonitor.measureAsync('storage', 'boot:loadSnapshot', () =>
+          localSnapshotStore.loadSnapshot()
+        );
         if (!cached || cancelled) return;
         if (cached.metadata.schemaVersion !== 2 || cached.bytes.byteLength === 0) {
           await localSnapshotStore.clearSnapshot();
@@ -145,11 +151,16 @@ export function App() {
             };
         setParquetBytes(cached.bytes);
         setMetadata(hydratedMeta);
-        await refreshOptions(filters);
+        await perfMonitor.measureAsync('boot', 'boot:refreshOptions', () =>
+          refreshOptions(filters)
+        );
       } catch (err) {
         console.warn('Failed to restore cached snapshot:', err);
       } finally {
-        if (!cancelled) setBooting(false);
+        if (!cancelled) {
+          perfMonitor.mark('boot', 'boot:setBootingFalse');
+          setBooting(false);
+        }
       }
     })();
     return () => {
@@ -398,7 +409,10 @@ export function App() {
     <div className="app-shell">
       <Header
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          perfMonitor.mark('ui', `tab:select:${tab}`);
+          setActiveTab(tab);
+        }}
         metadata={metadata}
         themePreference={workspace.theme}
         systemTheme={systemTheme}
@@ -547,6 +561,8 @@ export function App() {
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
       />
+
+      {isPerfOverlayEnabled() && <PerfDebugPanel />}
     </div>
   );
 }

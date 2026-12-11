@@ -8,6 +8,7 @@ import {
   resolveResponsiveLegend,
 } from '../lib/chartOptions';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
+import { perfMonitor } from '../lib/perfMonitor';
 
 export interface GeoRoamInfo {
   zoom: number;
@@ -58,6 +59,8 @@ export function EChartCard({
   optionRef.current = option;
   const mergeOptionRef = useRef(mergeOption);
   mergeOptionRef.current = mergeOption;
+  const titleRef = useRef(title);
+  titleRef.current = title;
   const hostWidthRef = useRef(0);
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
@@ -91,6 +94,9 @@ export function EChartCard({
     const el = hostRef.current;
     if (!el) return;
 
+    const endMountSpan = perfMonitor.isEnabled()
+      ? perfMonitor.start('chart', `chart:mount:${titleRef.current}`)
+      : null;
     const chart = echarts.init(el);
     chartRef.current = chart;
     hostWidthRef.current = el.clientWidth || 640;
@@ -110,6 +116,7 @@ export function EChartCard({
         notMerge: true,
       }
     );
+    endMountSpan?.();
     chartReadyRef.current?.(chart);
 
     chart.on('legendselectchanged', (params: unknown) => {
@@ -212,6 +219,9 @@ export function EChartCard({
 
   useEffect(() => {
     if (!chartRef.current || !hasHost) return;
+    const endSetOptionSpan = perfMonitor.isEnabled()
+      ? perfMonitor.start('chart', `chart:setOption:${titleRef.current}`)
+      : null;
     const w = hostRef.current?.clientWidth || hostWidthRef.current || 640;
     hostWidthRef.current = w;
     syncSelectionForOption(option);
@@ -228,6 +238,7 @@ export function EChartCard({
       applyResponsiveHeatmapGrid(resolved.option, w),
       mergeOption ? { notMerge: false, replaceMerge: ['legend'] } : { notMerge: true }
     );
+    endSetOptionSpan?.();
   }, [option, hasHost, mergeOption]);
 
   useEffect(() => {
