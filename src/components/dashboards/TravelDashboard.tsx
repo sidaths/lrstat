@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type * as echarts from 'echarts';
-import type { EChartsOption } from 'echarts';
+import type { ECharts, EChartsOption } from '../../lib/echartsCore';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import {
   duckdbEngine,
@@ -191,7 +190,7 @@ export function TravelDashboard({
   const [mapLoading, setMapLoading] = useState(true);
   const [chartsLoading, setChartsLoading] = useState(true);
 
-  const chartInstanceRef = useRef<echarts.ECharts | null>(null);
+  const chartInstanceRef = useRef<ECharts | null>(null);
   const roamTimerRef = useRef<number | null>(null);
   const latestGeoViewRef = useRef<{ zoom: number; bounds?: GpsViewportBounds }>({
     zoom: 1,
@@ -261,10 +260,10 @@ export function TravelDashboard({
     const loadMap = async () => {
       try {
         if (mapMode === 'choropleth') {
-          const rows = await duckdbEngine.queryExplorer(
-            WORLD_CHOROPLETH_CONFIG,
-            filters
-          );
+          const [, rows] = await Promise.all([
+            ensureWorldMapRegistered(),
+            duckdbEngine.queryExplorer(WORLD_CHOROPLETH_CONFIG, filters),
+          ]);
           if (!cancelled) setWorldRows(rows);
         } else {
           loadedQueryRef.current = null;
@@ -272,11 +271,14 @@ export function TravelDashboard({
           const step = gridStepForZoom(view.zoom);
           const paddedBounds = view.bounds ? padBounds(view.bounds, 0.5) : undefined;
           const reqId = ++gpsRequestIdRef.current;
-          const res = await duckdbEngine.queryGpsPoints(filters, {
-            bounds: paddedBounds,
-            gridStepDeg: step,
-            limit: 3500,
-          });
+          const [, res] = await Promise.all([
+            ensureWorldMapRegistered(),
+            duckdbEngine.queryGpsPoints(filters, {
+              bounds: paddedBounds,
+              gridStepDeg: step,
+              limit: 3500,
+            }),
+          ]);
           if (!cancelled && reqId === gpsRequestIdRef.current) {
             loadedQueryRef.current = {
               gridStepDeg: res.gridStepDeg,
@@ -454,7 +456,6 @@ export function TravelDashboard({
       return buildSeriesOption(WORLD_CHOROPLETH_CONFIG, worldRows, theme);
     }
 
-    ensureWorldMapRegistered();
     const tc = getThemeColors(theme);
 
     return {

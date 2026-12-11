@@ -6,6 +6,7 @@ import duckdbEhWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js
 import type {
   CleanupRules,
   DimensionKey,
+  EditFeatureKey,
   EmbeddedSnapshotMetadata,
   ExplorerChartConfig,
   GlobalFilters,
@@ -14,11 +15,15 @@ import type {
 import {
   buildCleanupViewSql,
   buildExplorerQuery,
+  buildFacetCondition,
   buildHeatmapQuery,
   buildWhereClause,
+  createDefaultFilters,
+  EDIT_FEATURE_DEFS,
   sqlQuote,
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
+import { perfMonitor } from './perfMonitor';
 
 export interface SummaryKpis {
   totalShots: number;
@@ -34,15 +39,67 @@ export interface SummaryKpis {
   maxYear: number | null;
 }
 
+export interface BrandedFilterOption {
+  value: string;
+  brand: string;
+  count: number;
+}
+
 export interface FilterOptions {
+  totalCount: number;
   years: number[];
-  cameras: { value: string; count: number }[];
+  cameras: BrandedFilterOption[];
   cameraBrands: { value: string; count: number }[];
-  lenses: { value: string; count: number }[];
+  lenses: BrandedFilterOption[];
   lensBrands: { value: string; count: number }[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
+  gpsCounts: {
+    all: number;
+    withGps: number;
+    withoutGps: number;
+    offlineGps: number;
+  };
+  mediaCounts: {
+    photos: number;
+    videos: number;
+    all: number;
+  };
+  ratingCounts: Record<number, number>;
+  pickCounts: {
+    picked: number;
+    unflagged: number;
+    rejected: number;
+  };
+  editCounts: {
+    all: number;
+    edited: number;
+    unedited: number;
+    features: Record<EditFeatureKey, number>;
+  };
+}
+
+export function createEmptyFilterOptions(): FilterOptions {
+  const features = Object.fromEntries(
+    EDIT_FEATURE_DEFS.map((d) => [d.key, 0])
+  ) as Record<EditFeatureKey, number>;
+  return {
+    totalCount: 0,
+    years: [],
+    cameras: [],
+    cameraBrands: [],
+    lenses: [],
+    lensBrands: [],
+    countries: [],
+    fileFormats: [],
+    colorLabels: [],
+    gpsCounts: { all: 0, withGps: 0, withoutGps: 0, offlineGps: 0 },
+    mediaCounts: { photos: 0, videos: 0, all: 0 },
+    ratingCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+    pickCounts: { picked: 0, unflagged: 0, rejected: 0 },
+    editCounts: { all: 0, edited: 0, unedited: 0, features },
+  };
 }
 
 export interface ExplorerRow {
@@ -171,6 +228,7 @@ class DuckDbEngine {
   private hasData = false;
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
+  private activeQueries = 0;
 
   private nextVirtualParquetName(prefix: string): string {
     this.virtualFileSeq += 1;
@@ -197,20 +255,26 @@ class DuckDbEngine {
     if (this.db && this.conn) return;
     if (this.initPromise) return this.initPromise;
 
-    this.initPromise = (async () => {
-      const bundle = await duckdb.selectBundle({
-        mvp: { mainModule: duckdbMvpWasm, mainWorker: duckdbMvpWorker },
-        eh: { mainModule: duckdbEhWasm, mainWorker: duckdbEhWorker },
-      });
+    this.initPromise = perfMonitor.measureAsync('duckdb', 'duckdb:init', async () => {
+      const bundle = await perfMonitor.measureAsync('duckdb', 'duckdb:selectBundle', () =>
+        duckdb.selectBundle({
+          mvp: { mainModule: duckdbMvpWasm, mainWorker: duckdbMvpWorker },
+          eh: { mainModule: duckdbEhWasm, mainWorker: duckdbEhWorker },
+        })
+      );
       const workerUrl = bundle.mainWorker!;
       const worker = new Worker(workerUrl);
       const logger = new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING);
       const db = new duckdb.AsyncDuckDB(logger, worker);
-      await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
-      const conn = await db.connect();
+      await perfMonitor.measureAsync('duckdb', 'duckdb:instantiate', () =>
+        db.instantiate(bundle.mainModule, bundle.pthreadWorker)
+      );
+      const conn = await perfMonitor.measureAsync('duckdb', 'duckdb:connect', () =>
+        db.connect()
+      );
       this.db = db;
       this.conn = conn;
-    })();
+    });
 
     return this.initPromise;
   }
@@ -226,21 +290,37 @@ class DuckDbEngine {
     return { db: this.db, conn: this.conn };
   }
 
-  private async runRows<T = Record<string, unknown>>(sql: string): Promise<T[]> {
+  private async runRows<T = Record<string, unknown>>(
+    sql: string,
+    label = 'sql'
+  ): Promise<T[]> {
     const { conn } = await this.ensureConn();
-    const res = await conn.query(sql);
-    const rows: T[] = [];
-    for (let i = 0; i < res.numRows; i++) {
-      const row = res.get(i);
-      if (!row) continue;
-      const plain: Record<string, unknown> = {};
-      for (const field of res.schema.fields) {
-        const v = row[field.name];
-        plain[field.name] = typeof v === 'bigint' ? Number(v) : v;
-      }
-      rows.push(plain as T);
+    const perfOn = perfMonitor.isEnabled();
+    let endSpan: ((extraMeta?: Record<string, unknown>) => unknown) | null = null;
+    if (perfOn) {
+      this.activeQueries += 1;
+      endSpan = perfMonitor.start('query', label, { inFlight: this.activeQueries });
     }
-    return rows;
+    const rows: T[] = [];
+    try {
+      const res = await conn.query(sql);
+      for (let i = 0; i < res.numRows; i++) {
+        const row = res.get(i);
+        if (!row) continue;
+        const plain: Record<string, unknown> = {};
+        for (const field of res.schema.fields) {
+          const v = row[field.name];
+          plain[field.name] = typeof v === 'bigint' ? Number(v) : v;
+        }
+        rows.push(plain as T);
+      }
+      return rows;
+    } finally {
+      if (perfOn) {
+        this.activeQueries -= 1;
+        endSpan?.({ rows: rows.length });
+      }
+    }
   }
 
   /**
@@ -286,112 +366,136 @@ class DuckDbEngine {
     offlineGpsFilled: number;
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
-    const { db, conn } = await this.ensureConn();
-    const tempFile = this.nextVirtualParquetName('lrstat_read');
-    await db.registerFileBuffer(tempFile, parquetBytes.slice());
-
-    let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
-    try {
-      await conn.query(
-        `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
+    return perfMonitor.measureAsync('duckdb', 'duckdb:loadFromParquet', async () => {
+      const { db, conn } = await this.ensureConn();
+      const tempFile = this.nextVirtualParquetName('lrstat_read');
+      await perfMonitor.measureAsync('duckdb', 'parquet:registerBuffer', () =>
+        db.registerFileBuffer(tempFile, parquetBytes.slice())
       );
+
+      let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
       try {
-        const kvRows = await this.runRows<{ key: unknown; value: unknown }>(
-          `SELECT key, value FROM parquet_kv_metadata('${tempFile}')`
+        await perfMonitor.measureAsync('duckdb', 'parquet:createPhotosRaw', () =>
+          conn.query(
+            `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
+          )
         );
-        const match = kvRows.find((r) => this.decodeKvText(r.key) === 'lrstat_meta');
-        if (match) {
-          embeddedMetadata = parseEmbeddedSnapshotMetadata(this.decodeKvText(match.value));
+        try {
+          const kvRows = await perfMonitor.measureAsync('duckdb', 'parquet:kvMetadata', () =>
+            this.runRows<{ key: unknown; value: unknown }>(
+              `SELECT key, value FROM parquet_kv_metadata('${tempFile}')`,
+              'parquet:kvMetadata'
+            )
+          );
+          const match = kvRows.find((r) => this.decodeKvText(r.key) === 'lrstat_meta');
+          if (match) {
+            embeddedMetadata = parseEmbeddedSnapshotMetadata(this.decodeKvText(match.value));
+          }
+        } catch {
+          // Older snapshots or files without readable KV metadata fall back to null.
         }
-      } catch {
-        // Older snapshots or files without readable KV metadata fall back to null.
+      } finally {
+        await db.dropFile(tempFile).catch(() => {});
       }
-    } finally {
-      await db.dropFile(tempFile).catch(() => {});
-    }
 
-    this.hasData = true;
-    this.lastEmbeddedMetadata = embeddedMetadata;
-    await this.applyCleanupRules(rules);
+      this.hasData = true;
+      this.lastEmbeddedMetadata = embeddedMetadata;
+      await perfMonitor.measureAsync('duckdb', 'parquet:applyCleanupRules', () =>
+        this.applyCleanupRules(rules)
+      );
 
-    const counts = await this.runRows<{
-      total_rows: number;
-      photo_count: number;
-      video_count: number;
-      with_gps_count: number;
-      without_gps_count: number;
-      lightroom_location_count: number;
-      offline_gps_filled: number;
-    }>(`
-      SELECT
-        COUNT(*) AS total_rows,
-        SUM(CASE WHEN is_video = FALSE THEN 1 ELSE 0 END) AS photo_count,
-        SUM(CASE WHEN is_video = TRUE THEN 1 ELSE 0 END) AS video_count,
-        SUM(CASE WHEN has_gps THEN 1 ELSE 0 END) AS with_gps_count,
-        SUM(CASE WHEN NOT has_gps THEN 1 ELSE 0 END) AS without_gps_count,
-        SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
-        SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled
-      FROM photos_raw
-    `);
+      const counts = await perfMonitor.measureAsync('duckdb', 'parquet:countRaw', () =>
+        this.runRows<{
+          total_rows: number;
+          photo_count: number;
+          video_count: number;
+          with_gps_count: number;
+          without_gps_count: number;
+          lightroom_location_count: number;
+          offline_gps_filled: number;
+        }>(
+          `
+        SELECT
+          COUNT(*) AS total_rows,
+          SUM(CASE WHEN is_video = FALSE THEN 1 ELSE 0 END) AS photo_count,
+          SUM(CASE WHEN is_video = TRUE THEN 1 ELSE 0 END) AS video_count,
+          SUM(CASE WHEN has_gps THEN 1 ELSE 0 END) AS with_gps_count,
+          SUM(CASE WHEN NOT has_gps THEN 1 ELSE 0 END) AS without_gps_count,
+          SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
+          SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled
+        FROM photos_raw
+      `,
+          'parquet:countRaw'
+        )
+      );
 
-    const c = counts[0] ?? {
-      total_rows: 0,
-      photo_count: 0,
-      video_count: 0,
-      with_gps_count: 0,
-      without_gps_count: 0,
-      lightroom_location_count: 0,
-      offline_gps_filled: 0,
-    };
-    return {
-      totalRows: Number(c.total_rows ?? 0),
-      photoCount: Number(c.photo_count ?? 0),
-      videoCount: Number(c.video_count ?? 0),
-      withGpsCount: Number(c.with_gps_count ?? 0),
-      withoutGpsCount: Number(c.without_gps_count ?? 0),
-      lightroomLocationCount: Number(c.lightroom_location_count ?? 0),
-      offlineGpsFilled: Number(c.offline_gps_filled ?? 0),
-      embeddedMetadata,
-    };
+      const c = counts[0] ?? {
+        total_rows: 0,
+        photo_count: 0,
+        video_count: 0,
+        with_gps_count: 0,
+        without_gps_count: 0,
+        lightroom_location_count: 0,
+        offline_gps_filled: 0,
+      };
+      return {
+        totalRows: Number(c.total_rows ?? 0),
+        photoCount: Number(c.photo_count ?? 0),
+        videoCount: Number(c.video_count ?? 0),
+        withGpsCount: Number(c.with_gps_count ?? 0),
+        withoutGpsCount: Number(c.without_gps_count ?? 0),
+        lightroomLocationCount: Number(c.lightroom_location_count ?? 0),
+        offlineGpsFilled: Number(c.offline_gps_filled ?? 0),
+        embeddedMetadata,
+      };
+    });
   }
 
   /** Clears in-memory DuckDB tables/views without initializing if unused. */
   async clear(): Promise<void> {
     if (this.conn) {
-      await this.conn.query('DROP VIEW IF EXISTS photos_clean');
+      await this.conn.query('DROP TABLE IF EXISTS photos_clean');
       await this.conn.query('DROP TABLE IF EXISTS photos_raw');
     }
     this.hasData = false;
     this.lastEmbeddedMetadata = null;
   }
 
-  /** Re-applies camera/lens/country cleanup regexes and aliases live via `photos_clean` view. */
+  /** Re-applies camera/lens/country cleanup rules and materializes `photos_clean`. */
   async applyCleanupRules(rules: CleanupRules): Promise<void> {
     if (!this.hasData) return;
-    const { conn } = await this.ensureConn();
+    await perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
+      const { conn } = await this.ensureConn();
 
-    const populateAliasTable = async (
-      tableName: string,
-      aliases: CleanupRules['camera']['aliases']
-    ) => {
-      await conn.query(
-        `CREATE OR REPLACE TABLE ${tableName} (from_val VARCHAR, to_val VARCHAR)`
-      );
-      const active = aliases.filter((a) => a.enabled && a.from && a.to);
-      if (active.length === 0) return;
-      const values = active
-        .map((a) => `(${sqlQuote(a.from)}, ${sqlQuote(a.to)})`)
-        .join(', ');
-      await conn.query(`INSERT INTO ${tableName} VALUES ${values}`);
-    };
+      const populateAliasTable = async (
+        tableName: string,
+        aliases: CleanupRules['camera']['aliases']
+      ) => {
+        await conn.query(
+          `CREATE OR REPLACE TABLE ${tableName} (from_val VARCHAR, to_val VARCHAR)`
+        );
+        const seen = new Set<string>();
+        const active: CleanupRules['camera']['aliases'] = [];
+        for (const a of aliases) {
+          if (!a.enabled || !a.from || !a.to || seen.has(a.from)) continue;
+          seen.add(a.from);
+          active.push(a);
+        }
+        if (active.length === 0) return;
+        const values = active
+          .map((a) => `(${sqlQuote(a.from)}, ${sqlQuote(a.to)})`)
+          .join(', ');
+        await conn.query(`INSERT INTO ${tableName} VALUES ${values}`);
+      };
 
-    await populateAliasTable('alias_camera', rules.camera.aliases);
-    await populateAliasTable('alias_lens', rules.lens.aliases);
-    await populateAliasTable('alias_country', rules.country.aliases);
-    await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
-    await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
+      await populateAliasTable('alias_camera', rules.camera.aliases);
+      await populateAliasTable('alias_lens', rules.lens.aliases);
+      await populateAliasTable('alias_country', rules.country.aliases);
+      await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
+      await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
-    await conn.query(buildCleanupViewSql(rules));
+      await conn.query(buildCleanupViewSql(rules));
+    });
   }
 
   async exportCurrentParquet(embeddedMeta?: EmbeddedSnapshotMetadata | null): Promise<Uint8Array> {
@@ -449,7 +553,9 @@ class DuckDbEngine {
         MAX(CASE WHEN date_valid THEN year END) AS max_year
       FROM photos_clean
       ${whereSql}
-    `);
+    `,
+      'summaryKpis'
+    );
 
     const r = rows[0];
     const total = Number(r?.total_shots ?? 0);
@@ -469,72 +575,212 @@ class DuckDbEngine {
     };
   }
 
-  async queryFilterOptions(): Promise<FilterOptions> {
+  async queryFilterCount(filters: GlobalFilters): Promise<number> {
+    if (!this.hasData) return 0;
+    const whereSql = buildWhereClause(filters);
+    const rows = await this.runRows<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM photos_clean ${whereSql}`,
+      'filterCount'
+    );
+    return Number(rows[0]?.cnt ?? 0);
+  }
+
+  async queryFilterOptions(
+    filters: GlobalFilters = createDefaultFilters()
+  ): Promise<FilterOptions> {
     if (!this.hasData) {
-      return {
-        years: [],
-        cameras: [],
-        cameraBrands: [],
-        lenses: [],
-        lensBrands: [],
-        countries: [],
-        fileFormats: [],
-        colorLabels: [],
-      };
+      return createEmptyFilterOptions();
     }
 
-    const [
-      yearRows,
-      cameraRows,
-      cameraBrandRows,
-      lensRows,
-      lensBrandRows,
-      countryRows,
-      formatRows,
-      labelRows,
-    ] = await Promise.all([
-      this.runRows<{ year: number }>(
-        'SELECT DISTINCT year FROM photos_clean WHERE date_valid AND year IS NOT NULL ORDER BY year ASC'
-      ),
-      this.runRows<{ value: string; count: number }>(
-        'SELECT camera AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-      ),
-      this.runRows<{ value: string; count: number }>(
-        'SELECT camera_brand AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-      ),
-      this.runRows<{ value: string; count: number }>(
-        'SELECT lens AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-      ),
-      this.runRows<{ value: string; count: number }>(
-        'SELECT lens_brand AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-      ),
-      this.runRows<{ value: string; count: number }>(
-        'SELECT country AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-      ),
-      this.runRows<{ value: string; count: number }>(
-        'SELECT file_format AS value, COUNT(*) AS count FROM photos_clean GROUP BY 1 ORDER BY count DESC'
-      ),
-      this.runRows<{ value: string; count: number }>(
-        "SELECT color_label AS value, COUNT(*) AS count FROM photos_clean WHERE color_label != 'None' GROUP BY 1 ORDER BY count DESC"
-      ),
-    ]);
+    return perfMonitor.measureAsync('query', 'queryFilterOptions:total', async () => {
+      const baseScope = 'date_valid = TRUE AND is_virtual_copy = FALSE';
+      const cameraCond = buildFacetCondition(filters, {
+        cameras: [],
+        cameraBrands: [],
+        camerasMatchNone: false,
+      });
+      const lensCond = buildFacetCondition(filters, {
+        lenses: [],
+        lensBrands: [],
+        lensesMatchNone: false,
+      });
+      const countryCond = buildFacetCondition(filters, {
+        countries: [],
+        countriesMatchNone: false,
+      });
+      const gpsCond = buildFacetCondition(filters, { gps: 'all' });
+      const offlineCond = buildFacetCondition(filters, { includeOfflineGps: true });
+      const ratingCond = buildFacetCondition(filters, {
+        minRating: 0,
+        ratings: [],
+        ratingsMatchNone: false,
+      });
+      const pickCond = buildFacetCondition(filters, {
+        pick: 'all',
+        picks: [],
+        picksMatchNone: false,
+      });
+      const colorLabelCond = buildFacetCondition(filters, {
+        colorLabels: [],
+        colorLabelsMatchNone: false,
+      });
+      const editCond = buildFacetCondition(filters, {
+        onlyEdited: false,
+        editStatus: 'all',
+        editFeatures: [],
+        editFeaturesMatchNone: false,
+      });
+      const mediaCond = buildFacetCondition(filters, { media: 'all' });
+      const formatCond = buildFacetCondition(filters, {
+        fileFormats: [],
+        fileFormatsMatchNone: false,
+      });
 
-    return {
-      years: yearRows.map((r) => Number(r.year)),
-      cameras: cameraRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
-      cameraBrands: cameraBrandRows.map((r) => ({
+      const featureSelectSql = EDIT_FEATURE_DEFS.map(
+        (d) => `SUM(CASE WHEN (${editCond}) AND ${d.column} THEN 1 ELSE 0 END) AS feat_${d.key}`
+      ).join(',\n        ');
+
+      const [
+        yearRows,
+        cameraRows,
+        lensRows,
+        countryRows,
+        formatRows,
+        labelRows,
+        summaryRows,
+      ] = await Promise.all([
+        this.runRows<{ year: number }>(
+          `SELECT DISTINCT year FROM photos_clean WHERE ${baseScope} AND year IS NOT NULL ORDER BY year ASC`,
+          'filterOpts:years'
+        ),
+        this.runRows<{ value: string; brand: string; count: number }>(
+          `SELECT camera AS value, ANY_VALUE(camera_brand) AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:cameras'
+        ),
+        this.runRows<{ value: string; brand: string; count: number }>(
+          `SELECT lens AS value, ANY_VALUE(lens_brand) AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:lenses'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:countries'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          `SELECT file_format AS value, SUM(CASE WHEN ${formatCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:fileFormats'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          `SELECT color_label AS value, SUM(CASE WHEN ${colorLabelCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} AND color_label != 'None' GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:colorLabels'
+        ),
+        this.runRows<Record<string, number>>(
+          `
+        SELECT
+          COUNT(*) AS total_count,
+          SUM(CASE WHEN (${gpsCond}) AND has_gps THEN 1 ELSE 0 END) AS with_gps,
+          SUM(CASE WHEN (${gpsCond}) AND NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
+          SUM(CASE WHEN (${offlineCond}) AND location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps,
+          SUM(CASE WHEN (${mediaCond}) AND is_video = FALSE THEN 1 ELSE 0 END) AS photos_count,
+          SUM(CASE WHEN (${mediaCond}) AND is_video = TRUE THEN 1 ELSE 0 END) AS videos_count,
+          SUM(CASE WHEN (${ratingCond}) AND rating = 0 THEN 1 ELSE 0 END) AS r0,
+          SUM(CASE WHEN (${ratingCond}) AND rating = 1 THEN 1 ELSE 0 END) AS r1,
+          SUM(CASE WHEN (${ratingCond}) AND rating = 2 THEN 1 ELSE 0 END) AS r2,
+          SUM(CASE WHEN (${ratingCond}) AND rating = 3 THEN 1 ELSE 0 END) AS r3,
+          SUM(CASE WHEN (${ratingCond}) AND rating = 4 THEN 1 ELSE 0 END) AS r4,
+          SUM(CASE WHEN (${ratingCond}) AND rating = 5 THEN 1 ELSE 0 END) AS r5,
+          SUM(CASE WHEN (${pickCond}) AND pick = 1 THEN 1 ELSE 0 END) AS pick_picked,
+          SUM(CASE WHEN (${pickCond}) AND pick = 0 THEN 1 ELSE 0 END) AS pick_unflagged,
+          SUM(CASE WHEN (${pickCond}) AND pick = -1 THEN 1 ELSE 0 END) AS pick_rejected,
+          SUM(CASE WHEN (${editCond}) AND is_edited THEN 1 ELSE 0 END) AS edited_count,
+          SUM(CASE WHEN (${editCond}) AND NOT is_edited THEN 1 ELSE 0 END) AS unedited_count,
+          ${featureSelectSql}
+        FROM photos_clean
+        WHERE ${baseScope}
+      `,
+          'filterOpts:summary'
+        ),
+      ]);
+
+      const cameras = cameraRows.map((r) => ({
         value: String(r.value),
+        brand: String(r.brand ?? 'Unknown'),
         count: Number(r.count),
-      })),
-      lenses: lensRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
-      lensBrands: lensBrandRows.map((r) => ({
+      }));
+      const cameraBrandMap = new Map<string, number>();
+      for (const c of cameras) {
+        cameraBrandMap.set(c.brand, (cameraBrandMap.get(c.brand) ?? 0) + c.count);
+      }
+      const cameraBrands = Array.from(cameraBrandMap.entries())
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+
+      const lenses = lensRows.map((r) => ({
         value: String(r.value),
+        brand: String(r.brand ?? 'Unknown'),
         count: Number(r.count),
-      })),
-      countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
-      fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
-      colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
-    };
+      }));
+      const lensBrandMap = new Map<string, number>();
+      for (const l of lenses) {
+        lensBrandMap.set(l.brand, (lensBrandMap.get(l.brand) ?? 0) + l.count);
+      }
+      const lensBrands = Array.from(lensBrandMap.entries())
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+
+      const s = summaryRows[0] ?? {};
+      const features = Object.fromEntries(
+        EDIT_FEATURE_DEFS.map((d) => [d.key, Number(s[`feat_${d.key}`] ?? 0)])
+      ) as Record<EditFeatureKey, number>;
+
+      const withGps = Number(s.with_gps ?? 0);
+      const withoutGps = Number(s.without_gps ?? 0);
+      const photosCount = Number(s.photos_count ?? 0);
+      const videosCount = Number(s.videos_count ?? 0);
+      const editedCount = Number(s.edited_count ?? 0);
+      const uneditedCount = Number(s.unedited_count ?? 0);
+
+      return {
+        totalCount: Number(s.total_count ?? 0),
+        years: yearRows.map((r) => Number(r.year)),
+        cameras,
+        cameraBrands,
+        lenses,
+        lensBrands,
+        countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+        fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+        colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
+        gpsCounts: {
+          all: withGps + withoutGps,
+          withGps,
+          withoutGps,
+          offlineGps: Number(s.offline_gps ?? 0),
+        },
+        mediaCounts: {
+          photos: photosCount,
+          videos: videosCount,
+          all: photosCount + videosCount,
+        },
+        ratingCounts: {
+          0: Number(s.r0 ?? 0),
+          1: Number(s.r1 ?? 0),
+          2: Number(s.r2 ?? 0),
+          3: Number(s.r3 ?? 0),
+          4: Number(s.r4 ?? 0),
+          5: Number(s.r5 ?? 0),
+        },
+        pickCounts: {
+          picked: Number(s.pick_picked ?? 0),
+          unflagged: Number(s.pick_unflagged ?? 0),
+          rejected: Number(s.pick_rejected ?? 0),
+        },
+        editCounts: {
+          all: editedCount + uneditedCount,
+          edited: editedCount,
+          unedited: uneditedCount,
+          features,
+        },
+      };
+    });
   }
 
   async queryExplorer(
@@ -543,7 +789,8 @@ class DuckDbEngine {
   ): Promise<ExplorerRow[]> {
     if (!this.hasData) return [];
     const sql = buildExplorerQuery(config, filters);
-    const rows = await this.runRows<ExplorerRow>(sql);
+    const label = `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
+    const rows = await this.runRows<ExplorerRow>(sql, label);
     return rows.map((r) => ({
       x_val: String(r.x_val ?? 'Unknown'),
       series_val: String(r.series_val ?? 'Total'),
@@ -560,7 +807,7 @@ class DuckDbEngine {
   ): Promise<HeatmapCell[]> {
     if (!this.hasData) return [];
     const sql = buildHeatmapQuery(xDim, yDim, metric, filters);
-    const rows = await this.runRows<HeatmapCell>(sql);
+    const rows = await this.runRows<HeatmapCell>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
     return rows.map((r) => ({
       x_val: String(r.x_val ?? 'Unknown'),
       y_val: String(r.y_val ?? 'Unknown'),
@@ -583,7 +830,9 @@ class DuckDbEngine {
       ${cond}
       GROUP BY year
       ORDER BY year ASC
-    `);
+    `,
+      'parameterAverages'
+    );
     return rows.map((r) => ({
       year: Number(r.year),
       photos: Number(r.photos),
@@ -635,8 +884,13 @@ class DuckDbEngine {
         GROUP BY CAST(FLOOR(lat / ${gridStepDeg}) AS BIGINT), CAST(FLOOR(lon / ${gridStepDeg}) AS BIGINT)
         ORDER BY cnt DESC
         LIMIT ${limit}
-      `),
-      this.runRows<{ total: number }>(`SELECT COUNT(*) AS total FROM photos_clean ${cond}`),
+      `,
+        'gps:points'
+      ),
+      this.runRows<{ total: number }>(
+        `SELECT COUNT(*) AS total FROM photos_clean ${cond}`,
+        'gps:count'
+      ),
     ]);
 
     return {
@@ -688,7 +942,9 @@ class DuckDbEngine {
         COUNT(DISTINCT NULLIF(city, '')) AS cities_count
       FROM photos_clean
       ${whereSql}
-    `);
+    `,
+      'locationStats'
+    );
     const r = rows[0];
     return {
       total: Number(r?.total ?? 0),
@@ -730,7 +986,9 @@ class DuckDbEngine {
       FROM photos_clean
       GROUP BY ${rawCol}
       ORDER BY photo_count DESC
-    `);
+    `,
+      `rawAudit:${field}`
+    );
     return rows.map((r) => ({
       raw_value: String(r.raw_value ?? 'Unknown'),
       cleaned_value: String(r.cleaned_value ?? 'Unknown'),
@@ -804,7 +1062,9 @@ class DuckDbEngine {
         SUM(CASE WHEN face_count > 0 THEN 1 ELSE 0 END) AS with_faces
       FROM photos_clean
       ${whereSql}
-    `);
+    `,
+      'developStats'
+    );
     const r = rows[0] ?? {};
     const num = (k: string) => Number(r[k] ?? 0);
     return {
@@ -859,7 +1119,9 @@ class DuckDbEngine {
       ${cond}
       GROUP BY year
       ORDER BY year ASC
-    `);
+    `,
+      'developTimeline'
+    );
     return rows.map((r) => ({
       year: Number(r.year),
       aiMasks: Number(r.ai_masks ?? 0),
@@ -889,7 +1151,9 @@ class DuckDbEngine {
       HAVING COUNT(*) >= 10
       ORDER BY cropped_photos DESC, crop_rate_pct DESC
       LIMIT ${Math.max(5, Math.min(50, limit))}
-    `);
+    `,
+      'cropByLens'
+    );
     return rows.map((r) => ({
       lens: String(r.lens),
       total_photos: Number(r.total_photos ?? 0),

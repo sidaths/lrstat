@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FolderUp } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { Header, type ActiveTab } from './components/Header';
@@ -6,16 +6,35 @@ import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
-import { GearDashboard } from './components/dashboards/GearDashboard';
-import { TravelDashboard } from './components/dashboards/TravelDashboard';
-import { CullingDashboard } from './components/dashboards/CullingDashboard';
-import { DevelopDashboard } from './components/dashboards/DevelopDashboard';
-import { ExplorerView } from './components/ExplorerView';
-import { CustomDashboardView } from './components/CustomDashboardView';
-import { CleanupManagerView } from './components/CleanupManagerView';
-import { duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
+import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
+import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
+
+const GearDashboard = lazy(() =>
+  import('./components/dashboards/GearDashboard').then((m) => ({ default: m.GearDashboard }))
+);
+const TravelDashboard = lazy(() =>
+  import('./components/dashboards/TravelDashboard').then((m) => ({ default: m.TravelDashboard }))
+);
+const CullingDashboard = lazy(() =>
+  import('./components/dashboards/CullingDashboard').then((m) => ({ default: m.CullingDashboard }))
+);
+const DevelopDashboard = lazy(() =>
+  import('./components/dashboards/DevelopDashboard').then((m) => ({ default: m.DevelopDashboard }))
+);
+const ExplorerView = lazy(() =>
+  import('./components/ExplorerView').then((m) => ({ default: m.ExplorerView }))
+);
+const CustomDashboardView = lazy(() =>
+  import('./components/CustomDashboardView').then((m) => ({ default: m.CustomDashboardView }))
+);
+const CleanupManagerView = lazy(() =>
+  import('./components/CleanupManagerView').then((m) => ({ default: m.CleanupManagerView }))
+);
+const PerfDebugPanel = lazy(() =>
+  import('./components/PerfDebugPanel').then((m) => ({ default: m.PerfDebugPanel }))
+);
 import { downloadBytesAsFile, localSnapshotStore } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import {
@@ -38,16 +57,7 @@ import type {
 } from './types/photo';
 import type { IngestWorkerResponse } from './workers/lrcatWorker';
 
-const EMPTY_OPTIONS: FilterOptions = {
-  years: [],
-  cameras: [],
-  cameraBrands: [],
-  lenses: [],
-  lensBrands: [],
-  countries: [],
-  fileFormats: [],
-  colorLabels: [],
-};
+const EMPTY_OPTIONS: FilterOptions = createEmptyFilterOptions();
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(() => loadWorkspace());
@@ -64,6 +74,9 @@ export function App() {
   const [ingestError, setIngestError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
+  const [cleanupVersion, setCleanupVersion] = useState(0);
+  const cleanupApplySeqRef = useRef(0);
+  const filterOptionsDirtyRef = useRef(false);
 
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
 
@@ -92,16 +105,45 @@ export function App() {
     saveWorkspace(workspace);
   }, [workspace]);
 
-  const refreshOptions = useCallback(async () => {
-    const opts = await duckdbEngine.queryFilterOptions();
+  const refreshOptions = useCallback(async (activeFilters: GlobalFilters) => {
+    const opts = await duckdbEngine.queryFilterOptions(activeFilters);
     setFilterOptions(opts);
   }, []);
+
+  useEffect(() => {
+    if (!metadata) return;
+    let cancelled = false;
+    filterOptionsDirtyRef.current = false;
+    (async () => {
+      try {
+        const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
+          duckdbEngine.queryFilterOptions(filters)
+        );
+        if (!cancelled) setFilterOptions(opts);
+      } catch (err) {
+        console.warn('Failed to refresh faceted filter options:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filters, metadata]);
+
+  useEffect(() => {
+    if (!metadata || activeTab === 'cleanup' || !filterOptionsDirtyRef.current) return;
+    filterOptionsDirtyRef.current = false;
+    void refreshOptions(filters).catch((err) => {
+      console.warn('Failed to refresh filter options after cleanup edits:', err);
+    });
+  }, [activeTab, filters, metadata, refreshOptions]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const cached = await localSnapshotStore.loadSnapshot();
+        const cached = await perfMonitor.measureAsync('storage', 'boot:loadSnapshot', () =>
+          localSnapshotStore.loadSnapshot()
+        );
         if (!cached || cancelled) return;
         if (cached.metadata.schemaVersion !== 2 || cached.bytes.byteLength === 0) {
           await localSnapshotStore.clearSnapshot();
@@ -138,11 +180,13 @@ export function App() {
             };
         setParquetBytes(cached.bytes);
         setMetadata(hydratedMeta);
-        await refreshOptions();
       } catch (err) {
         console.warn('Failed to restore cached snapshot:', err);
       } finally {
-        if (!cancelled) setBooting(false);
+        if (!cancelled) {
+          perfMonitor.mark('boot', 'boot:setBootingFalse');
+          setBooting(false);
+        }
       }
     })();
     return () => {
@@ -230,10 +274,10 @@ export function App() {
       };
 
       await localSnapshotStore.saveSnapshot(pqBytes, meta);
+      const nextFilters = createDefaultFilters();
       setParquetBytes(pqBytes);
       setMetadata(meta);
-      setFilters(createDefaultFilters());
-      await refreshOptions();
+      setFilters(nextFilters);
       setIngestProgress({
         stage: 'done',
         percent: 100,
@@ -279,10 +323,10 @@ export function App() {
         catalogDbVersion: emb?.catalogDbVersion,
       };
       await localSnapshotStore.saveSnapshot(bytes, meta);
+      const nextFilters = createDefaultFilters();
       setParquetBytes(bytes);
       setMetadata(meta);
-      setFilters(createDefaultFilters());
-      await refreshOptions();
+      setFilters(nextFilters);
       setImportOpen(false);
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : String(err));
@@ -331,7 +375,9 @@ export function App() {
       setWorkspace(next);
       if (metadata) {
         await duckdbEngine.applyCleanupRules(next.cleanupRules);
-        await refreshOptions();
+        filterOptionsDirtyRef.current = false;
+        setCleanupVersion((v) => v + 1);
+        await refreshOptions(filters);
       }
     } catch (err) {
       alert(`Failed to import workspace JSON: ${err instanceof Error ? err.message : String(err)}`);
@@ -339,7 +385,45 @@ export function App() {
   };
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
-    setFilters((prev) => ({ ...prev, ...patch }));
+    setFilters((prev) => {
+      const next: GlobalFilters = { ...prev, ...patch };
+      if ('cameras' in patch) {
+        next.camerasMatchNone = false;
+        next.cameraBrands = [];
+      }
+      if ('cameraBrands' in patch) {
+        next.cameras = [];
+        next.camerasMatchNone = false;
+      }
+      if ('lenses' in patch) {
+        next.lensesMatchNone = false;
+        next.lensBrands = [];
+      }
+      if ('lensBrands' in patch) {
+        next.lenses = [];
+        next.lensesMatchNone = false;
+      }
+      if ('countries' in patch) {
+        next.countriesMatchNone = false;
+      }
+      if ('minRating' in patch) {
+        next.ratings = [];
+        next.ratingsMatchNone = false;
+      }
+      if ('pick' in patch) {
+        next.picks = [];
+        next.picksMatchNone = false;
+      }
+      if ('colorLabels' in patch) {
+        next.colorLabelsMatchNone = false;
+      }
+      if ('onlyEdited' in patch) {
+        next.editStatus = 'all';
+        next.editFeatures = [];
+        next.editFeaturesMatchNone = false;
+      }
+      return next;
+    });
   };
 
   const handleOpenInExplorer = (config: ExplorerChartConfig) => {
@@ -351,7 +435,10 @@ export function App() {
     <div className="app-shell">
       <Header
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          perfMonitor.mark('ui', `tab:select:${tab}`);
+          setActiveTab(tab);
+        }}
         metadata={metadata}
         themePreference={workspace.theme}
         systemTheme={systemTheme}
@@ -367,14 +454,6 @@ export function App() {
         onExportWorkspace={() => exportWorkspaceJson(workspace)}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
       />
-
-      {metadata && (
-        <GlobalFilterBar
-          filters={filters}
-          options={filterOptions}
-          onChange={setFilters}
-        />
-      )}
 
       <main className="app-main">
         {booting ? (
@@ -410,6 +489,11 @@ export function App() {
           </section>
         ) : (
           <>
+            <GlobalFilterBar
+              filters={filters}
+              options={filterOptions}
+              onChange={setFilters}
+            />
             {activeTab === 'overview' && (
               <OverviewDashboard
                 filters={filters}
@@ -419,68 +503,83 @@ export function App() {
                 onOpenInExplorer={handleOpenInExplorer}
               />
             )}
-            {activeTab === 'gear' && (
-              <GearDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'travel' && (
-              <TravelDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'culling' && (
-              <CullingDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'develop' && (
-              <DevelopDashboard
-                filters={filters}
-                theme={resolvedTheme}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'explorer' && (
-              <ExplorerView
-                filters={filters}
-                theme={resolvedTheme}
-                seedConfig={explorerSeed}
-                onSaveChart={(chart) =>
-                  setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
+            {activeTab !== 'overview' && (
+              <Suspense
+                fallback={
+                  <div className="empty-hero">
+                    <p>Loading view...</p>
+                  </div>
                 }
-              />
-            )}
-            {activeTab === 'custom' && (
-              <CustomDashboardView
-                charts={workspace.savedCharts}
-                filters={filters}
-                theme={resolvedTheme}
-                onUpdateCharts={(savedCharts) =>
-                  setWorkspace((w) => ({ ...w, savedCharts }))
-                }
-                onEditInExplorer={handleOpenInExplorer}
-              />
-            )}
-            {activeTab === 'cleanup' && (
-              <CleanupManagerView
-                rules={workspace.cleanupRules}
-                onChangeRules={async (cleanupRules) => {
-                  setWorkspace((w) => ({ ...w, cleanupRules }));
-                  await duckdbEngine.applyCleanupRules(cleanupRules);
-                  await refreshOptions();
-                }}
-              />
+              >
+                {activeTab === 'gear' && (
+                  <GearDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'travel' && (
+                  <TravelDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'culling' && (
+                  <CullingDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'develop' && (
+                  <DevelopDashboard
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onCrossFilter={handleCrossFilter}
+                    onOpenInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'explorer' && (
+                  <ExplorerView
+                    filters={filters}
+                    theme={resolvedTheme}
+                    seedConfig={explorerSeed}
+                    onSaveChart={(chart) =>
+                      setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
+                    }
+                  />
+                )}
+                {activeTab === 'custom' && (
+                  <CustomDashboardView
+                    charts={workspace.savedCharts}
+                    filters={filters}
+                    theme={resolvedTheme}
+                    onUpdateCharts={(savedCharts) =>
+                      setWorkspace((w) => ({ ...w, savedCharts }))
+                    }
+                    onEditInExplorer={handleOpenInExplorer}
+                  />
+                )}
+                {activeTab === 'cleanup' && (
+                  <CleanupManagerView
+                    rules={workspace.cleanupRules}
+                    cleanupVersion={cleanupVersion}
+                    onChangeRules={async (cleanupRules) => {
+                      const seq = ++cleanupApplySeqRef.current;
+                      setWorkspace((w) => ({ ...w, cleanupRules }));
+                      await duckdbEngine.applyCleanupRules(cleanupRules);
+                      if (seq === cleanupApplySeqRef.current) {
+                        filterOptionsDirtyRef.current = true;
+                        setCleanupVersion((v) => v + 1);
+                      }
+                    }}
+                  />
+                )}
+              </Suspense>
             )}
           </>
         )}
@@ -503,6 +602,12 @@ export function App() {
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
       />
+
+      {isPerfOverlayEnabled() && (
+        <Suspense fallback={null}>
+          <PerfDebugPanel />
+        </Suspense>
+      )}
     </div>
   );
 }

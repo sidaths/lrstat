@@ -5,6 +5,7 @@ import { PanelCard } from './PanelCard';
 import {
   buildHeatmapEChartOption,
   buildSeriesOption,
+  ensureWorldMapRegistered,
   formatChartDataSummary,
 } from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
@@ -234,16 +235,43 @@ export function ExplorerView({
     if (seedConfig) setConfig(seedConfig);
   }, [seedConfig]);
 
+  const queryConfig = useMemo<ExplorerChartConfig>(
+    () => ({
+      chartType: config.chartType,
+      xDim: config.xDim,
+      yDim: config.yDim,
+      breakdownDim: config.breakdownDim,
+      metric: config.metric,
+      topN: config.topN,
+      topMode: config.topMode,
+      topPercentile: config.topPercentile,
+      sortOrder: config.sortOrder,
+      hideUnknown: config.hideUnknown,
+    }),
+    [
+      config.chartType,
+      config.xDim,
+      config.yDim,
+      config.breakdownDim,
+      config.metric,
+      config.topN,
+      config.topMode,
+      config.topPercentile,
+      config.sortOrder,
+      config.hideUnknown,
+    ]
+  );
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     (async () => {
       try {
-        if (config.chartType === 'heatmap') {
+        if (queryConfig.chartType === 'heatmap') {
           const cells = await duckdbEngine.queryHeatmap(
-            config.xDim,
-            config.yDim,
-            config.metric,
+            queryConfig.xDim,
+            queryConfig.yDim,
+            queryConfig.metric,
             filters
           );
           if (!cancelled) {
@@ -258,7 +286,15 @@ export function ExplorerView({
             );
           }
         } else {
-          const data = await duckdbEngine.queryExplorer(config, filters);
+          const data =
+            queryConfig.chartType === 'world_map'
+              ? (
+                  await Promise.all([
+                    duckdbEngine.queryExplorer(queryConfig, filters),
+                    ensureWorldMapRegistered(),
+                  ])
+                )[0]
+              : await duckdbEngine.queryExplorer(queryConfig, filters);
           if (!cancelled) setRows(data);
         }
       } finally {
@@ -268,7 +304,7 @@ export function ExplorerView({
     return () => {
       cancelled = true;
     };
-  }, [config, filters]);
+  }, [queryConfig, filters]);
 
   const xLabel = DIMENSIONS.find((d) => d.id === config.xDim)?.label ?? config.xDim;
   const yLabel = DIMENSIONS.find((d) => d.id === config.yDim)?.label ?? config.yDim;
@@ -287,7 +323,14 @@ export function ExplorerView({
 
   const chartOption = useMemo(() => {
     if (config.chartType === 'heatmap') {
-      return buildHeatmapEChartOption(heatCells, theme);
+      return buildHeatmapEChartOption(
+        heatCells,
+        theme,
+        undefined,
+        undefined,
+        undefined,
+        config.colorScale
+      );
     }
     if (config.chartType === 'table') return {};
     return buildSeriesOption(config, rows, theme);
@@ -429,6 +472,38 @@ export function ExplorerView({
             ))}
           </select>
         </div>
+
+        {(config.chartType === 'heatmap' || config.chartType === 'world_map') && (
+          <div className="form-group">
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+              }}
+            >
+              <label>Color Scaling</label>
+              <div className="segmented" role="group" aria-label="Color scaling mode">
+                <button
+                  type="button"
+                  aria-pressed={config.colorScale !== 'linear'}
+                  onClick={() => patch({ colorScale: 'adaptive' })}
+                >
+                  Adaptive
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={config.colorScale === 'linear'}
+                  onClick={() => patch({ colorScale: 'linear' })}
+                >
+                  Linear
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="form-group">
           <label htmlFor="exp-sort">Sort Order</label>

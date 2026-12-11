@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import * as echarts from 'echarts';
-import type { EChartsOption } from 'echarts';
+import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
 import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
-import { extractLegendNames, resolveResponsiveLegend } from '../lib/chartOptions';
-import { FullscreenButton, usePanelFullscreen } from './PanelCard';
+import {
+  applyResponsiveHeatmapGrid,
+  ensureWorldMapRegistered,
+  extractLegendNames,
+  isWorldMapRegistered,
+  resolveResponsiveLegend,
+} from '../lib/chartOptions';
+import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
+import { perfMonitor } from '../lib/perfMonitor';
 
 export interface GeoRoamInfo {
   zoom: number;
@@ -23,8 +29,35 @@ export interface EChartCardProps {
   headerRight?: React.ReactNode;
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
   onGeoRoam?: (info: GeoRoamInfo) => void;
-  onChartReady?: (chart: echarts.ECharts | null) => void;
+  onChartReady?: (chart: ECharts | null) => void;
   onOpenInExplorer?: () => void;
+}
+
+function optionUsesWorldMap(opt: EChartsOption): boolean {
+  const geo = (opt as { geo?: { map?: string } | Array<{ map?: string }> }).geo;
+  if (Array.isArray(geo)) {
+    if (geo.some((g) => g?.map === 'world')) return true;
+  } else if (geo?.map === 'world') {
+    return true;
+  }
+  const series = (opt as { series?: { map?: string } | Array<{ map?: string }> }).series;
+  if (Array.isArray(series)) {
+    if (series.some((s) => s?.map === 'world')) return true;
+  } else if (series?.map === 'world') {
+    return true;
+  }
+  return false;
+}
+
+function applyAnimationDefaults(opt: EChartsOption): EChartsOption {
+  if (opt.animation === false || opt.animationDuration !== undefined) {
+    return opt;
+  }
+  return {
+    animationDuration: 250,
+    animationDurationUpdate: 200,
+    ...opt,
+  };
 }
 
 export function EChartCard({
@@ -43,7 +76,7 @@ export function EChartCard({
   onOpenInExplorer,
 }: EChartCardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
+  const chartRef = useRef<ECharts | null>(null);
   const clickRef = useRef(onPointClick);
   clickRef.current = onPointClick;
   const geoRoamRef = useRef(onGeoRoam);
@@ -54,13 +87,17 @@ export function EChartCard({
   optionRef.current = option;
   const mergeOptionRef = useRef(mergeOption);
   mergeOptionRef.current = mergeOption;
+  const titleRef = useRef(title);
+  titleRef.current = title;
   const hostWidthRef = useRef(0);
+  const hasAppliedOptionRef = useRef(false);
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
   const legendPageRef = useRef(0);
   const legendSelectedRef = useRef<Record<string, boolean>>({});
   const legendNamesKeyRef = useRef('');
   const hasHost = !emptyMessage;
+  const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const { isFullscreen, toggleFullscreen } = usePanelFullscreen();
 
   const syncSelectionForOption = (opt: EChartsOption) => {
@@ -87,22 +124,14 @@ export function EChartCard({
     const el = hostRef.current;
     if (!el) return;
 
+    const endMountSpan = perfMonitor.isEnabled()
+      ? perfMonitor.start('chart', `chart:mount:${titleRef.current}`)
+      : null;
     const chart = echarts.init(el);
     chartRef.current = chart;
     hostWidthRef.current = el.clientWidth || 640;
-    syncSelectionForOption(optionRef.current);
-    const initialResolved = resolveResponsiveLegend(
-      optionRef.current,
-      hostWidthRef.current,
-      legendPageRef.current,
-      legendSelectedRef.current
-    );
-    legendPageRef.current = initialResolved.page;
-    setLegendPage(initialResolved.page);
-    setLegendTotalPages(initialResolved.totalPages);
-    chart.setOption(initialResolved.option, {
-      notMerge: true,
-    });
+    hasAppliedOptionRef.current = false;
+    endMountSpan?.();
     chartReadyRef.current?.(chart);
 
     chart.on('legendselectchanged', (params: unknown) => {
@@ -160,36 +189,55 @@ export function EChartCard({
       geoRoamRef.current({ zoom, center, bounds });
     });
 
+    let resizeRafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      chart.resize();
-      const w = el.clientWidth;
-      if (
-        w > 0 &&
-        Math.abs(w - hostWidthRef.current) >= 24 &&
-        optionRef.current.legend
-      ) {
-        hostWidthRef.current = w;
-        const resolved = resolveResponsiveLegend(
-          optionRef.current,
-          w,
-          legendPageRef.current,
-          legendSelectedRef.current
-        );
-        legendPageRef.current = resolved.page;
-        setLegendPage(resolved.page);
-        setLegendTotalPages(resolved.totalPages);
-        chart.setOption(
-          resolved.option,
-          mergeOptionRef.current
-            ? { notMerge: false, replaceMerge: ['legend'] }
-            : { notMerge: true }
-        );
-      }
+      if (resizeRafId !== null) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = null;
+        if (chart.isDisposed()) return;
+        const w = el.clientWidth;
+        const h = el.clientHeight;
+        if (w <= 0 || h <= 0) return;
+        chart.resize();
+        if (Math.abs(w - hostWidthRef.current) >= 24) {
+          if (optionRef.current.legend) {
+            hostWidthRef.current = w;
+            const resolved = resolveResponsiveLegend(
+              optionRef.current,
+              w,
+              legendPageRef.current,
+              legendSelectedRef.current
+            );
+            legendPageRef.current = resolved.page;
+            setLegendPage(resolved.page);
+            setLegendTotalPages(resolved.totalPages);
+            chart.setOption(
+              applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
+              mergeOptionRef.current
+                ? { notMerge: false, replaceMerge: ['legend'] }
+                : { notMerge: true }
+            );
+          } else {
+            const adapted = applyResponsiveHeatmapGrid(optionRef.current, w);
+            hostWidthRef.current = w;
+            if (adapted !== optionRef.current) {
+              chart.setOption(
+                applyAnimationDefaults(adapted),
+                mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
+              );
+            }
+          }
+        }
+      });
     });
     ro.observe(el);
 
     return () => {
+      if (resizeRafId !== null) {
+        cancelAnimationFrame(resizeRafId);
+      }
       ro.disconnect();
+      hasAppliedOptionRef.current = false;
       chartReadyRef.current?.(null);
       chart.dispose();
       chartRef.current = null;
@@ -198,6 +246,20 @@ export function EChartCard({
 
   useEffect(() => {
     if (!chartRef.current || !hasHost) return;
+    if (optionUsesWorldMap(option) && !isWorldMapRegistered()) {
+      let cancelled = false;
+      void ensureWorldMapRegistered()
+        .then(() => {
+          if (!cancelled) setWorldMapReady(true);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+    const endSetOptionSpan = perfMonitor.isEnabled()
+      ? perfMonitor.start('chart', `chart:setOption:${titleRef.current}`)
+      : null;
     const w = hostRef.current?.clientWidth || hostWidthRef.current || 640;
     hostWidthRef.current = w;
     syncSelectionForOption(option);
@@ -210,11 +272,16 @@ export function EChartCard({
     legendPageRef.current = resolved.page;
     setLegendPage(resolved.page);
     setLegendTotalPages(resolved.totalPages);
+    const isInitial = !hasAppliedOptionRef.current;
+    hasAppliedOptionRef.current = true;
     chartRef.current.setOption(
-      resolved.option,
-      mergeOption ? { notMerge: false, replaceMerge: ['legend'] } : { notMerge: true }
+      applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
+      isInitial || !mergeOption
+        ? { notMerge: true }
+        : { notMerge: false, replaceMerge: ['legend'] }
     );
-  }, [option, hasHost, mergeOption]);
+    endSetOptionSpan?.();
+  }, [option, hasHost, mergeOption, worldMapReady]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {
@@ -257,40 +324,40 @@ export function EChartCard({
 
   return (
     <section className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
-      <div className="card-header">
-        <div>
-          <h3 className="card-title">{title}</h3>
-          {subtitle && <p className="card-subtitle">{subtitle}</p>}
-        </div>
-        <div className="card-actions">
-          {headerRight}
-          {onOpenInExplorer && (
+      <PanelHeader
+        title={title}
+        subtitle={subtitle}
+        toolbar={headerRight}
+        cornerActions={
+          <>
+            {onOpenInExplorer && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onOpenInExplorer}
+                title="Open in Chart Explorer"
+                aria-label={`Open ${title} in Chart Explorer`}
+              >
+                <Compass size={14} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={onOpenInExplorer}
-              title="Open in Chart Explorer"
-              aria-label={`Open ${title} in Chart Explorer`}
+              onClick={handleDownloadPng}
+              title="Download PNG"
+              aria-label={`Download ${title} as PNG`}
             >
-              <Compass size={14} aria-hidden="true" />
+              <Download size={14} aria-hidden="true" />
             </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={handleDownloadPng}
-            title="Download PNG"
-            aria-label={`Download ${title} as PNG`}
-          >
-            <Download size={14} aria-hidden="true" />
-          </button>
-          <FullscreenButton
-            isFullscreen={isFullscreen}
-            onToggle={toggleFullscreen}
-            title={title}
-          />
-        </div>
-      </div>
+            <FullscreenButton
+              isFullscreen={isFullscreen}
+              onToggle={toggleFullscreen}
+              title={title}
+            />
+          </>
+        }
+      />
 
       {emptyMessage ? (
         <div

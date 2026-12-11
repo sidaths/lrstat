@@ -1,6 +1,5 @@
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
-import countriesAtlas from 'world-atlas/countries-50m.json';
 
 export interface CountryFeature {
   type: 'Feature';
@@ -53,6 +52,7 @@ interface CountryPolyIndex {
 }
 
 let cachedGeoJson: WorldGeoJson | null = null;
+let geoJsonPromise: Promise<WorldGeoJson> | null = null;
 let cachedIndex: CountryPolyIndex[] | null = null;
 
 function computeRingBBox(ring: number[][]): RingBBox {
@@ -219,11 +219,9 @@ function normalizeAntimeridianGeometry(
   return { type: 'MultiPolygon', coordinates: outPolys };
 }
 
-export function getWorldGeoJson(): WorldGeoJson {
-  if (cachedGeoJson) return cachedGeoJson;
-  const topology = countriesAtlas as unknown as Topology<{
-    countries: GeometryCollection<{ name?: string }>;
-  }>;
+function buildWorldGeoJson(
+  topology: Topology<{ countries: GeometryCollection<{ name?: string }> }>
+): WorldGeoJson {
   const fc = feature(topology, topology.objects.countries) as unknown as {
     type: 'FeatureCollection';
     features: Array<{
@@ -249,13 +247,36 @@ export function getWorldGeoJson(): WorldGeoJson {
     });
   }
 
-  cachedGeoJson = { type: 'FeatureCollection', features };
+  return { type: 'FeatureCollection', features };
+}
+
+export async function loadWorldGeoJson(): Promise<WorldGeoJson> {
+  if (cachedGeoJson) return cachedGeoJson;
+  if (!geoJsonPromise) {
+    geoJsonPromise = import('world-atlas/countries-50m.json')
+      .then((mod) => {
+        const topology = (mod.default ?? mod) as unknown as Topology<{
+          countries: GeometryCollection<{ name?: string }>;
+        }>;
+        cachedGeoJson = buildWorldGeoJson(topology);
+        return cachedGeoJson;
+      })
+      .catch((err) => {
+        geoJsonPromise = null;
+        throw err;
+      });
+  }
+  return geoJsonPromise;
+}
+
+export function getWorldGeoJsonSync(): WorldGeoJson | null {
   return cachedGeoJson;
 }
 
 function getCountryIndex(): CountryPolyIndex[] {
   if (cachedIndex) return cachedIndex;
-  const fc = getWorldGeoJson();
+  const fc = cachedGeoJson;
+  if (!fc) return [];
   const list: CountryPolyIndex[] = [];
 
   for (const f of fc.features) {
@@ -297,37 +318,71 @@ function getCountryIndex(): CountryPolyIndex[] {
   return list;
 }
 
+export async function preloadCountryLookup(): Promise<void> {
+  await loadWorldGeoJson();
+  getCountryIndex();
+}
+
+const COORD_CACHE_LIMIT = 20_000;
+const coordCache = new Map<number, string | null>();
+let lastMatchedCountry: CountryPolyIndex | null = null;
+
+function pointInCountry(lon: number, lat: number, country: CountryPolyIndex): boolean {
+  if (
+    lon < country.minLon ||
+    lon > country.maxLon ||
+    lat < country.minLat ||
+    lat > country.maxLat
+  ) {
+    return false;
+  }
+  for (let p = 0; p < country.polygons.length; p++) {
+    const poly = country.polygons[p];
+    if (!pointInRing(lon, lat, poly.outer)) continue;
+    let inHole = false;
+    for (let h = 0; h < poly.holes.length; h++) {
+      if (pointInRing(lon, lat, poly.holes[h])) {
+        inHole = true;
+        break;
+      }
+    }
+    if (!inHole) return true;
+  }
+  return false;
+}
+
 /**
- * Offline point-in-polygon country lookup using Natural Earth 110m boundaries.
- * Returns null for ocean/unmatched coordinates.
+ * Offline point-in-polygon country lookup using Natural Earth 50m boundaries.
+ * Call `preloadCountryLookup()` first; returns null for ocean/unmatched coords.
  */
 export function lookupCountryByCoords(lat: number, lon: number): string | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
 
-  const index = getCountryIndex();
-  for (let i = 0; i < index.length; i++) {
-    const country = index[i];
-    if (
-      lon < country.minLon ||
-      lon > country.maxLon ||
-      lat < country.minLat ||
-      lat > country.maxLat
-    ) {
-      continue;
-    }
-    for (let p = 0; p < country.polygons.length; p++) {
-      const poly = country.polygons[p];
-      if (!pointInRing(lon, lat, poly.outer)) continue;
-      let inHole = false;
-      for (let h = 0; h < poly.holes.length; h++) {
-        if (pointInRing(lon, lat, poly.holes[h])) {
-          inHole = true;
-          break;
-        }
+  const latKey = Math.round((lat + 90) * 500);
+  const lonKey = Math.round((lon + 180) * 500);
+  const cacheKey = latKey * 180001 + lonKey;
+  const cached = coordCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  let matched: string | null = null;
+  if (lastMatchedCountry && pointInCountry(lon, lat, lastMatchedCountry)) {
+    matched = lastMatchedCountry.name;
+  } else {
+    const index = getCountryIndex();
+    for (let i = 0; i < index.length; i++) {
+      const country = index[i];
+      if (pointInCountry(lon, lat, country)) {
+        lastMatchedCountry = country;
+        matched = country.name;
+        break;
       }
-      if (!inHole) return country.name;
     }
   }
-  return null;
+
+  if (coordCache.size >= COORD_CACHE_LIMIT) {
+    coordCache.clear();
+  }
+  coordCache.set(cacheKey, matched);
+  return matched;
 }

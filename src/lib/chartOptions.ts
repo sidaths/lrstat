@@ -1,8 +1,13 @@
-import * as echarts from 'echarts';
-import type { EChartsOption } from 'echarts';
+import {
+  echarts,
+  type EChartsOption,
+  type SeriesOption,
+  type XAXisComponentOption,
+  type YAXisComponentOption,
+} from './echartsCore';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
-import { getWorldGeoJson } from './geoLookup';
-import type { DimensionKey, ExplorerChartConfig } from '../types/photo';
+import { loadWorldGeoJson } from './geoLookup';
+import type { ColorScaleMode, DimensionKey, ExplorerChartConfig } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
   '#f59e0b',
@@ -36,21 +41,71 @@ export const CHART_PALETTE_LIGHT = [
 
 export const CHART_PALETTE = CHART_PALETTE_DARK;
 
-const HEATMAP_LOG_EXPONENT = 1.25;
+const HEATMAP_ADAPTIVE_MEDIAN_TARGET = 0.3;
+const HEATMAP_ADAPTIVE_GAMMA_MIN = 0.45;
+const HEATMAP_ADAPTIVE_GAMMA_MAX = 1.0;
 
 /**
- * Applies a gentle logarithmic curve (ln(1 + v)^1.25) so heavily skewed
- * counts (e.g., a photographer's home country) do not compress all other
- * destinations or cells into the bottom of the color ramp.
+ * Picks a distribution-adaptive power exponent gamma in [0.45, 1.0] from
+ * positive 2D heatmap or world choropleth values so skewed data keeps peaks
+ * vivid while even distributions remain linear.
  */
-export function scaleHeatmapValue(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.log1p(value) ** HEATMAP_LOG_EXPONENT;
+export function computeAdaptiveHeatmapGamma(values: readonly number[]): number {
+  const pos = values
+    .filter((v) => Number.isFinite(v) && v > 0)
+    .sort((a, b) => a - b);
+  if (pos.length < 3) {
+    return HEATMAP_ADAPTIVE_GAMMA_MAX;
+  }
+  const mid = Math.floor(pos.length / 2);
+  const median = pos.length % 2 === 1 ? pos[mid] : (pos[mid - 1] + pos[mid]) / 2;
+  const maxVal = pos[pos.length - 1];
+  if (median <= 0 || maxVal <= 0 || median >= maxVal) {
+    return HEATMAP_ADAPTIVE_GAMMA_MAX;
+  }
+  const ratio = median / maxVal;
+  if (ratio >= HEATMAP_ADAPTIVE_MEDIAN_TARGET) {
+    return HEATMAP_ADAPTIVE_GAMMA_MAX;
+  }
+  const raw = Math.log(HEATMAP_ADAPTIVE_MEDIAN_TARGET) / Math.log(ratio);
+  return Math.max(HEATMAP_ADAPTIVE_GAMMA_MIN, Math.min(HEATMAP_ADAPTIVE_GAMMA_MAX, raw));
 }
 
-export function unscaleHeatmapValue(scaled: number): number {
-  if (!Number.isFinite(scaled) || scaled <= 0) return 0;
-  return Math.expm1(scaled ** (1 / HEATMAP_LOG_EXPONENT));
+/**
+ * Scales a 2D heatmap or world choropleth value into [0, 1] using an
+ * adaptive power curve.
+ */
+export function scaleAdaptiveHeatmapValue(
+  value: number,
+  maxVal: number,
+  gamma: number
+): number {
+  if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(maxVal) || maxVal <= 0) {
+    return 0;
+  }
+  return Math.min(1, value / maxVal) ** gamma;
+}
+
+/**
+ * Inverts `scaleAdaptiveHeatmapValue` back to a raw value for legend labels
+ * and tooltips across 2D heatmaps and world choropleths.
+ */
+export function unscaleAdaptiveHeatmapValue(
+  scaled: number,
+  maxVal: number,
+  gamma: number
+): number {
+  if (
+    !Number.isFinite(scaled) ||
+    scaled <= 0 ||
+    !Number.isFinite(maxVal) ||
+    maxVal <= 0 ||
+    !Number.isFinite(gamma) ||
+    gamma <= 0
+  ) {
+    return 0;
+  }
+  return maxVal * Math.min(1, scaled) ** (1 / gamma);
 }
 
 export interface ChartThemeColors {
@@ -66,7 +121,7 @@ export interface ChartThemeColors {
   tooltipBorder: string;
   tooltipShadow: string;
   heatmapRange: string[];
-  heatmapSplitArea: [string, string];
+  heatmapSplitArea: string;
   heatmapBorder: string;
   heatmapEmphasisShadow: string;
   mapArea: string;
@@ -84,12 +139,26 @@ export interface ChartThemeColors {
 }
 
 let worldMapRegistered = false;
+let worldMapPromise: Promise<void> | null = null;
 
-export function ensureWorldMapRegistered(): void {
+export function isWorldMapRegistered(): boolean {
+  return worldMapRegistered;
+}
+
+export async function ensureWorldMapRegistered(): Promise<void> {
   if (worldMapRegistered) return;
-  const geo = getWorldGeoJson();
-  echarts.registerMap('world', geo as unknown as Parameters<typeof echarts.registerMap>[1]);
-  worldMapRegistered = true;
+  if (!worldMapPromise) {
+    worldMapPromise = loadWorldGeoJson()
+      .then((geo) => {
+        echarts.registerMap('world', geo as unknown as Parameters<typeof echarts.registerMap>[1]);
+        worldMapRegistered = true;
+      })
+      .catch((err) => {
+        worldMapPromise = null;
+        throw err;
+      });
+  }
+  return worldMapPromise;
 }
 
 export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
@@ -106,13 +175,13 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#1b2130',
         tooltipBorder: '#343f5a',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);',
-        heatmapRange: ['#1e3a5f', '#0e7490', '#14b8a6', '#eab308', '#f97316', '#ef4444'],
-        heatmapSplitArea: ['rgba(148, 163, 184, 0.03)', 'rgba(148, 163, 184, 0.07)'],
+        heatmapRange: ['#1b2636', '#1c4252', '#216e70', '#c49a2a', '#f0701e', '#f43f3f'],
+        heatmapSplitArea: 'rgba(148, 163, 184, 0.04)',
         heatmapBorder: '#151922',
         heatmapEmphasisShadow: 'rgba(0, 0, 0, 0.5)',
         mapArea: '#1e2433',
         mapBorder: '#343f5a',
-        mapVisualRange: ['#234c7e', '#0891b2', '#10b981', '#eab308', '#f97316', '#ef4444'],
+        mapVisualRange: ['#1d334d', '#1d4d5e', '#217475', '#c49a2a', '#f0701e', '#f43f3f'],
         mapEmphasisArea: '#fbbf24',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.65)',
@@ -135,13 +204,13 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#ffffff',
         tooltipBorder: '#cbd5e1',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);',
-        heatmapRange: ['#e0f2fe', '#7dd3c8', '#a3d977', '#f6c453', '#e57a3c', '#b8324a'],
-        heatmapSplitArea: ['rgba(15, 23, 42, 0.015)', 'rgba(15, 23, 42, 0.04)'],
+        heatmapRange: ['#edf2f6', '#c4dcdf', '#c4d8ad', '#f0c465', '#e6732e', '#bd2a3e'],
+        heatmapSplitArea: 'rgba(15, 23, 42, 0.025)',
         heatmapBorder: '#ffffff',
         heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
         mapArea: '#e8edf3',
         mapBorder: '#a3b1c2',
-        mapVisualRange: ['#cfe8fc', '#6dc7be', '#9fd474', '#f4bc46', '#df6f33', '#ad2844'],
+        mapVisualRange: ['#d2e3ef', '#aed2d7', '#b8d19e', '#f0c465', '#e6732e', '#bd2a3e'],
         mapEmphasisArea: '#5aa7d4',
         mapEmphasisLabel: '#0f172a',
         mapEmphasisLabelBorder: 'rgba(255, 255, 255, 0.75)',
@@ -167,21 +236,21 @@ export interface ResponsiveLegendResult {
   totalPages: number;
 }
 
-let legendMeasureCtx: CanvasRenderingContext2D | null | undefined;
+let chartMeasureCtx: CanvasRenderingContext2D | null | undefined;
 
-function measureLegendTextWidth(text: string): number {
-  if (legendMeasureCtx === undefined) {
+function measureChartTextWidth(text: string): number {
+  if (chartMeasureCtx === undefined) {
     if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
-      legendMeasureCtx = canvas.getContext('2d');
-      if (legendMeasureCtx) {
-        legendMeasureCtx.font = '12px sans-serif';
+      chartMeasureCtx = canvas.getContext('2d');
+      if (chartMeasureCtx) {
+        chartMeasureCtx.font = '12px sans-serif';
       }
     } else {
-      legendMeasureCtx = null;
+      chartMeasureCtx = null;
     }
   }
-  const raw = legendMeasureCtx ? legendMeasureCtx.measureText(text).width : text.length * 7.2;
+  const raw = chartMeasureCtx ? chartMeasureCtx.measureText(text).width : text.length * 7.2;
   return raw * 1.06;
 }
 
@@ -230,7 +299,7 @@ export function computeLegendLayout(names: string[], containerWidth = 640): Lege
   }
   const maxRowWidth = Math.max(200, containerWidth - 24);
   const itemGap = 10;
-  const itemWidths = names.map((name) => Math.min(maxRowWidth, 32 + measureLegendTextWidth(name)));
+  const itemWidths = names.map((name) => Math.min(maxRowWidth, 32 + measureChartTextWidth(name)));
   const totalWidth = measureLegendRowWidth(itemWidths, 0, names.length, itemGap);
 
   if (totalWidth <= maxRowWidth) {
@@ -459,6 +528,103 @@ export function applyResponsiveLegend(
   return resolveResponsiveLegend(option, containerWidth, page, selected).option;
 }
 
+const HEATMAP_LEFT_OVERHEAD = 16;
+const HEATMAP_MIN_LEFT = 28;
+const HEATMAP_MAX_LEFT = 140;
+const HEATMAP_NARROW_MIN_CAP = 72;
+
+/**
+ * Computes the left grid margin and maximum Y-axis label width for a 2D
+ * heatmap based on measured label lengths and optional container width.
+ */
+export function computeHeatmapLeftLayout(
+  yLabels: readonly string[],
+  containerWidth?: number
+): { left: number; maxLabelWidth: number } {
+  const maxLeft =
+    containerWidth && containerWidth > 0
+      ? Math.min(
+          HEATMAP_MAX_LEFT,
+          Math.max(HEATMAP_NARROW_MIN_CAP, Math.floor(containerWidth * 0.3))
+        )
+      : HEATMAP_MAX_LEFT;
+  const maxMeasured = yLabels.reduce(
+    (max, label) => Math.max(max, measureChartTextWidth(label)),
+    0
+  );
+  const left = Math.min(
+    maxLeft,
+    Math.max(HEATMAP_MIN_LEFT, Math.ceil(maxMeasured) + HEATMAP_LEFT_OVERHEAD)
+  );
+  const maxLabelWidth = Math.max(16, maxLeft - HEATMAP_LEFT_OVERHEAD);
+  return { left, maxLabelWidth };
+}
+
+/**
+ * Adapts a heatmap EChartsOption's `grid.left` and Y-axis label truncation
+ * width for the current container width while keeping short-label heatmaps
+ * tightly sized.
+ */
+export function applyResponsiveHeatmapGrid(
+  option: EChartsOption,
+  containerWidth: number
+): EChartsOption {
+  if (containerWidth <= 0) {
+    return option;
+  }
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  const first = seriesArr[0] as { type?: unknown } | undefined;
+  if (
+    first?.type !== 'heatmap' ||
+    !option.grid ||
+    Array.isArray(option.grid) ||
+    !option.yAxis ||
+    Array.isArray(option.yAxis)
+  ) {
+    return option;
+  }
+
+  const yAxisObj = option.yAxis as {
+    data?: unknown;
+    axisLabel?: Record<string, unknown>;
+  };
+  if (!Array.isArray(yAxisObj.data)) {
+    return option;
+  }
+  const labels = yAxisObj.data.map((v) => String(v ?? ''));
+  const { left, maxLabelWidth } = computeHeatmapLeftLayout(labels, containerWidth);
+
+  const currentGrid = option.grid as { left?: unknown };
+  const currentAxisLabel = yAxisObj.axisLabel;
+  if (
+    currentGrid.left === left &&
+    currentAxisLabel?.width === maxLabelWidth &&
+    currentAxisLabel?.overflow === 'truncate'
+  ) {
+    return option;
+  }
+
+  return {
+    ...option,
+    grid: {
+      ...option.grid,
+      left,
+    },
+    yAxis: {
+      ...option.yAxis,
+      axisLabel: {
+        ...(currentAxisLabel ?? {}),
+        width: maxLabelWidth,
+        overflow: 'truncate',
+      },
+    } as EChartsOption['yAxis'],
+  };
+}
+
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   year: ['year', 'years'],
   year_month: ['month', 'months'],
@@ -680,7 +846,7 @@ export function createStackedTooltipFormatter(
 }
 
 export function buildSeriesOption(
-  config: Pick<ExplorerChartConfig, 'chartType' | 'metric'>,
+  config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'>,
   rows: ExplorerRow[],
   theme: 'dark' | 'light',
   containerWidth = 640
@@ -766,14 +932,21 @@ export function buildSeriesOption(
   }
 
   if (config.chartType === 'world_map') {
-    ensureWorldMapRegistered();
-    const mapData = categories.map((cat) => {
+    const rawEntries = categories.map((cat) => {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
-      return { name: cat, value: scaleHeatmapValue(sum), rawValue: sum };
+      return { name: cat, rawValue: sum };
     });
-    const maxVal = Math.max(1, ...mapData.map((d) => d.rawValue));
-    const maxScaled = scaleHeatmapValue(maxVal);
+    const maxVal = Math.max(1, ...rawEntries.map((d) => d.rawValue));
+    const gamma =
+      config.colorScale === 'linear'
+        ? 1
+        : computeAdaptiveHeatmapGamma(rawEntries.map((d) => d.rawValue));
+    const mapData = rawEntries.map((d) => ({
+      name: d.name,
+      value: scaleAdaptiveHeatmapValue(d.rawValue, maxVal, gamma),
+      rawValue: d.rawValue,
+    }));
     return {
       tooltip: {
         trigger: 'item',
@@ -792,7 +965,7 @@ export function buildSeriesOption(
             typeof p.data?.rawValue === 'number'
               ? p.data.rawValue
               : Number.isFinite(Number(p.value))
-                ? Math.round(unscaleHeatmapValue(Number(p.value)))
+                ? Math.round(unscaleAdaptiveHeatmapValue(Number(p.value), maxVal, gamma))
                 : null;
           if (raw === null || Number.isNaN(raw)) {
             return `${label}: No data`;
@@ -802,13 +975,14 @@ export function buildSeriesOption(
       },
       visualMap: {
         min: 0,
-        max: maxScaled,
+        max: 1,
+        precision: 4,
         left: 12,
         bottom: 12,
         text: ['High', 'Low'],
         calculable: true,
         formatter: (val: unknown) =>
-          `${Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString()}${ySuffix}`,
+          `${Math.round(unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)).toLocaleString()}${ySuffix}`,
         inRange: { color: tc.mapVisualRange },
         outOfRange: { color: [tc.mapArea] },
         textStyle: { color: tc.text },
@@ -860,7 +1034,7 @@ export function buildSeriesOption(
 
   const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
 
-  const series: echarts.SeriesOption[] = seriesNames.map((name) => ({
+  const series: SeriesOption[] = seriesNames.map((name) => ({
     name,
     type: isLine ? 'line' : 'bar',
     stack: isStacked ? 'total' : undefined,
@@ -877,7 +1051,7 @@ export function buildSeriesOption(
     }),
   }));
 
-  const categoryAxis: echarts.XAXisComponentOption | echarts.YAXisComponentOption = {
+  const categoryAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'category',
     data: orderedCategories,
     axisLabel: {
@@ -891,7 +1065,7 @@ export function buildSeriesOption(
     axisTick: { lineStyle: { color: tc.axisLine } },
   };
 
-  const valueAxis: echarts.XAXisComponentOption | echarts.YAXisComponentOption = {
+  const valueAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'value',
     max: isStacked100 ? 100 : undefined,
     axisLabel: {
@@ -954,11 +1128,11 @@ export function buildSeriesOption(
       bottom: gridBottom,
     },
     xAxis: isHorizontal
-      ? (valueAxis as echarts.XAXisComponentOption)
-      : (categoryAxis as echarts.XAXisComponentOption),
+      ? (valueAxis as XAXisComponentOption)
+      : (categoryAxis as XAXisComponentOption),
     yAxis: isHorizontal
-      ? (categoryAxis as echarts.YAXisComponentOption)
-      : (valueAxis as echarts.YAXisComponentOption),
+      ? (categoryAxis as YAXisComponentOption)
+      : (valueAxis as YAXisComponentOption),
     series,
   };
 }
@@ -967,23 +1141,36 @@ export function buildHeatmapEChartOption(
   cells: HeatmapCell[],
   theme: 'dark' | 'light',
   xOrder?: string[],
-  yOrder?: string[]
+  yOrder?: string[],
+  containerWidth?: number,
+  colorScale: ColorScaleMode = 'adaptive'
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const xs = xOrder ?? Array.from(new Set(cells.map((c) => c.x_val)));
   const ys = yOrder ?? Array.from(new Set(cells.map((c) => c.y_val)));
   const xIdx = new Map(xs.map((v, i) => [v, i]));
   const yIdx = new Map(ys.map((v, i) => [v, i]));
+  const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);
 
-  const data: [number, number, number, number][] = [];
+  const plotted: [number, number, number][] = [];
   let maxVal = 1;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
     if (xi === undefined || yi === undefined) continue;
-    data.push([xi, yi, c.metric_val, scaleHeatmapValue(c.metric_val)]);
+    plotted.push([xi, yi, c.metric_val]);
     if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
+  const gamma =
+    colorScale === 'linear'
+      ? 1
+      : computeAdaptiveHeatmapGamma(plotted.map((p) => p[2]));
+  const data: [number, number, number, number][] = plotted.map(([xi, yi, rawVal]) => [
+    xi,
+    yi,
+    rawVal,
+    scaleAdaptiveHeatmapValue(rawVal, maxVal, gamma),
+  ]);
 
   return {
     tooltip: {
@@ -997,34 +1184,36 @@ export function buildHeatmapEChartOption(
         return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}</b>`;
       },
     },
-    grid: { left: 95, right: 20, top: 14, bottom: 56 },
+    grid: { left, right: 20, top: 14, bottom: 56 },
     xAxis: {
       type: 'category',
       data: xs,
       axisLabel: { color: tc.text, rotate: xs.length > 12 ? 30 : 0 },
       axisLine: { lineStyle: { color: tc.axisLine } },
       axisTick: { lineStyle: { color: tc.axisLine } },
-      splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
+      splitArea: { show: true, areaStyle: { color: [tc.heatmapSplitArea] } },
+      splitLine: { show: false },
     },
     yAxis: {
       type: 'category',
       data: ys,
-      axisLabel: { color: tc.text },
+      axisLabel: { color: tc.text, width: maxLabelWidth, overflow: 'truncate' },
       axisLine: { lineStyle: { color: tc.axisLine } },
       axisTick: { lineStyle: { color: tc.axisLine } },
-      splitArea: { show: true, areaStyle: { color: tc.heatmapSplitArea } },
+      splitArea: { show: false },
+      splitLine: { show: false },
     },
     visualMap: {
       dimension: 3,
       min: 0,
-      max: scaleHeatmapValue(maxVal),
+      max: 1,
       calculable: false,
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
       text: [maxVal.toLocaleString(), '0'],
       formatter: (val: unknown) =>
-        Math.round(unscaleHeatmapValue(Number(val ?? 0))).toLocaleString(),
+        Math.round(unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)).toLocaleString(),
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },

@@ -5,6 +5,36 @@ export default defineConfig({
   plugins: [react()],
   build: {
     target: 'esnext',
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (id.includes('node_modules/echarts/') || id.includes('node_modules/zrender/')) {
+            return 'vendor-echarts';
+          }
+          if (id.includes('node_modules/@duckdb/duckdb-wasm/')) {
+            return 'vendor-duckdb';
+          }
+          if (
+            id.includes('node_modules/apache-arrow/') ||
+            id.includes('node_modules/flatbuffers/') ||
+            id.includes('node_modules/tslib/')
+          ) {
+            return 'vendor-arrow';
+          }
+          if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (id.includes('node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   worker: {
     format: 'es',

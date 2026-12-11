@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyResponsiveHeatmapGrid,
   applyResponsiveLegend,
   buildHeatmapEChartOption,
   buildSeriesOption,
   CHART_PALETTE_DARK,
   CHART_PALETTE_LIGHT,
+  computeAdaptiveHeatmapGamma,
+  computeHeatmapLeftLayout,
   computeLegendLayout,
   formatChartDataSummary,
   getThemeColors,
   resolveResponsiveLegend,
-  scaleHeatmapValue,
-  unscaleHeatmapValue,
+  scaleAdaptiveHeatmapValue,
+  unscaleAdaptiveHeatmapValue,
 } from '../chartOptions';
 import type { ExplorerRow, HeatmapCell } from '../duckdbEngine';
 
@@ -89,10 +92,20 @@ describe('chartOptions theming', () => {
 
     const xAxis = opt.xAxis as {
       axisLine: { lineStyle: { color: string } };
-      splitArea: { areaStyle: { color: [string, string] } };
+      splitArea: { show: boolean; areaStyle: { color: string[] } };
+      splitLine: { show: boolean };
     };
     expect(xAxis.axisLine.lineStyle.color).toBe(lightColors.axisLine);
-    expect(xAxis.splitArea.areaStyle.color).toEqual(lightColors.heatmapSplitArea);
+    expect(xAxis.splitArea.show).toBe(true);
+    expect(xAxis.splitArea.areaStyle.color).toEqual([lightColors.heatmapSplitArea]);
+    expect(xAxis.splitLine.show).toBe(false);
+
+    const yAxis = opt.yAxis as {
+      splitArea: { show: boolean };
+      splitLine: { show: boolean };
+    };
+    expect(yAxis.splitArea.show).toBe(false);
+    expect(yAxis.splitLine.show).toBe(false);
 
     const series = opt.series as Array<{
       itemStyle: { borderColor: string };
@@ -158,41 +171,45 @@ describe('chartOptions theming', () => {
     expect(treeLight.series[0].label.textShadowColor).toBe(light.treemapLabelShadow);
   });
 
-  it('uses gentle log scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
-    expect(scaleHeatmapValue(0)).toBe(0);
-    expect(scaleHeatmapValue(-10)).toBe(0);
-    expect(unscaleHeatmapValue(0)).toBe(0);
-
-    const low = scaleHeatmapValue(10);
-    const mid = scaleHeatmapValue(1000);
-    const high = scaleHeatmapValue(100000);
-    expect(low).toBeGreaterThan(0);
-    expect(mid).toBeGreaterThan(low);
-    expect(high).toBeGreaterThan(mid);
-    // Mid-skewed 1,000 vs 100,000 occupies ~53% of the color ramp instead of 1%
-    expect(mid / high).toBeGreaterThan(0.45);
-    expect(mid / high).toBeLessThan(0.65);
-    expect(Math.round(unscaleHeatmapValue(mid))).toBe(1000);
-    expect(Math.round(unscaleHeatmapValue(high))).toBe(100000);
-
+  it('uses distribution-adaptive power scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
     const skewedRows: ExplorerRow[] = [
       { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
       { x_val: 'Japan', series_val: 'Total', metric_val: 1000, row_count: 1000 },
+      { x_val: 'Italy', series_val: 'Total', metric_val: 400, row_count: 400 },
+      { x_val: 'France', series_val: 'Total', metric_val: 100, row_count: 100 },
+      { x_val: 'Spain', series_val: 'Total', metric_val: 20, row_count: 20 },
     ];
+    const mapGamma = computeAdaptiveHeatmapGamma(skewedRows.map((r) => r.metric_val));
+    expect(mapGamma).toBeCloseTo(0.45, 6);
+
     const mapOpt = buildSeriesOption(
       { chartType: 'world_map', metric: 'count' },
       skewedRows,
       'dark'
     ) as {
       tooltip: { formatter: (params: unknown) => string };
-      visualMap: { max: number };
+      visualMap: {
+        min: number;
+        max: number;
+        precision: number;
+        formatter: (v: unknown) => string;
+      };
       series: Array<{ data: Array<{ name: string; value: number; rawValue: number }> }>;
     };
-    expect(mapOpt.visualMap.max).toBeCloseTo(high, 6);
+    expect(mapOpt.visualMap.min).toBe(0);
+    expect(mapOpt.visualMap.max).toBe(1);
+    expect(mapOpt.visualMap.precision).toBe(4);
+    expect(mapOpt.visualMap.formatter(1)).toBe('100,000');
     expect(mapOpt.series[0].data[1].rawValue).toBe(1000);
-    expect(mapOpt.series[0].data[1].value).toBeCloseTo(mid, 6);
+    expect(mapOpt.series[0].data[1].value).toBeCloseTo(
+      scaleAdaptiveHeatmapValue(1000, 100000, mapGamma),
+      6
+    );
     expect(mapOpt.tooltip.formatter({ name: 'United Kingdom', data: { rawValue: 100000 } })).toContain(
       '100,000'
+    );
+    expect(mapOpt.tooltip.formatter({ name: 'Japan', value: mapOpt.series[0].data[1].value })).toContain(
+      '1,000'
     );
     expect(mapOpt.tooltip.formatter({ name: 'Antarctica', value: Number.NaN })).toBe(
       'Antarctica: No data'
@@ -203,13 +220,93 @@ describe('chartOptions theming', () => {
       { x_val: '2024', y_val: 'Feb', metric_val: 5000 },
     ];
     const hmOpt = buildHeatmapEChartOption(cells, 'dark') as {
-      visualMap: { dimension: number; max: number };
+      visualMap: { dimension: number; max: number; formatter: (v: unknown) => string };
       series: Array<{ data: Array<[number, number, number, number]> }>;
     };
     expect(hmOpt.visualMap.dimension).toBe(3);
-    expect(hmOpt.visualMap.max).toBeCloseTo(scaleHeatmapValue(5000), 6);
+    expect(hmOpt.visualMap.max).toBe(1);
     expect(hmOpt.series[0].data[0][2]).toBe(10);
-    expect(hmOpt.series[0].data[0][3]).toBeCloseTo(scaleHeatmapValue(10), 6);
+    expect(hmOpt.series[0].data[0][3]).toBeCloseTo(
+      scaleAdaptiveHeatmapValue(10, 5000, 1),
+      6
+    );
+    expect(hmOpt.series[0].data[1][3]).toBeCloseTo(1, 6);
+    expect(hmOpt.visualMap.formatter(1)).toBe('5,000');
+  });
+
+  it('uses distribution-adaptive power scaling and muted low stops for 2D heatmaps', () => {
+    expect(computeAdaptiveHeatmapGamma([200, 300, 400, 500])).toBe(1);
+    expect(computeAdaptiveHeatmapGamma([0, 0, 200, 300, 400, 500])).toBe(1);
+
+    const modGamma = computeAdaptiveHeatmapGamma([10, 30, 60, 100, 150, 220, 350, 600, 1000]);
+    expect(modGamma).toBeGreaterThan(0.5);
+    expect(modGamma).toBeLessThan(0.85);
+
+    const heavyGamma = computeAdaptiveHeatmapGamma([2, 5, 15, 30, 60, 150, 400, 1200, 5000]);
+    expect(heavyGamma).toBeCloseTo(0.45, 6);
+
+    const scaledLow = scaleAdaptiveHeatmapValue(60, 5000, heavyGamma);
+    expect(scaledLow).toBeLessThan(0.2);
+    expect(Math.round(unscaleAdaptiveHeatmapValue(scaledLow, 5000, heavyGamma))).toBe(60);
+    expect(Math.round(unscaleAdaptiveHeatmapValue(0.5, 1000, modGamma))).toBeGreaterThan(250);
+
+    const darkColors = getThemeColors('dark');
+    expect(relativeLuminance(darkColors.heatmapRange[0])).toBeLessThan(
+      relativeLuminance(darkColors.heatmapRange[darkColors.heatmapRange.length - 1])
+    );
+    expect(relativeLuminance(darkColors.mapVisualRange[0])).toBeLessThan(
+      relativeLuminance(darkColors.mapVisualRange[darkColors.mapVisualRange.length - 1])
+    );
+    expect(darkColors.mapVisualRange[0].toLowerCase()).not.toBe(
+      darkColors.mapArea.toLowerCase()
+    );
+
+    // Explicit linear colorScale mode disables adaptive power exponent for both heatmaps and choropleths
+    const skewedCells: HeatmapCell[] = [
+      { x_val: '2024', y_val: 'Jan', metric_val: 10 },
+      { x_val: '2024', y_val: 'Feb', metric_val: 100 },
+      { x_val: '2024', y_val: 'Mar', metric_val: 10000 },
+    ];
+    const adaptiveHm = buildHeatmapEChartOption(
+      skewedCells,
+      'dark',
+      undefined,
+      undefined,
+      undefined,
+      'adaptive'
+    ) as {
+      series: Array<{ data: Array<[number, number, number, number]> }>;
+    };
+    const linearHm = buildHeatmapEChartOption(
+      skewedCells,
+      'dark',
+      undefined,
+      undefined,
+      undefined,
+      'linear'
+    ) as {
+      visualMap: { formatter: (v: unknown) => string };
+      series: Array<{ data: Array<[number, number, number, number]> }>;
+    };
+    expect(adaptiveHm.series[0].data[1][3]).toBeGreaterThan(0.1);
+    expect(linearHm.series[0].data[1][3]).toBeCloseTo(0.01, 6);
+    expect(linearHm.visualMap.formatter(0.5)).toBe('5,000');
+
+    const skewedCountryRows: ExplorerRow[] = [
+      { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
+      { x_val: 'Japan', series_val: 'Total', metric_val: 1000, row_count: 1000 },
+      { x_val: 'Italy', series_val: 'Total', metric_val: 400, row_count: 400 },
+    ];
+    const linearMap = buildSeriesOption(
+      { chartType: 'world_map', metric: 'count', colorScale: 'linear' },
+      skewedCountryRows,
+      'dark'
+    ) as {
+      visualMap: { formatter: (v: unknown) => string };
+      series: Array<{ data: Array<{ name: string; value: number; rawValue: number }> }>;
+    };
+    expect(linearMap.series[0].data[1].value).toBeCloseTo(0.01, 6);
+    expect(linearMap.visualMap.formatter(0.5)).toBe('50,000');
   });
 
   it('builds horizontal stacked and horizontal 100% stacked bar charts', () => {
@@ -551,5 +648,70 @@ describe('chartOptions theming', () => {
       'dark'
     ) as { tooltip: { formatter?: unknown } };
     expect(barOpt.tooltip.formatter).toBeUndefined();
+  });
+
+  it('sizes heatmap left grid margin to Y-axis labels and caps long labels responsively', () => {
+    const shortOpt = buildHeatmapEChartOption(
+      [
+        { x_val: '2024', y_val: 'Jan', metric_val: 10 },
+        { x_val: '2024', y_val: 'Feb', metric_val: 20 },
+        { x_val: '2024', y_val: 'Dec', metric_val: 30 },
+      ],
+      'dark'
+    ) as {
+      grid: { left: number };
+      yAxis: { axisLabel: { width: number; overflow: string } };
+    };
+    expect(shortOpt.grid.left).toBeLessThan(50);
+    expect(shortOpt.yAxis.axisLabel.overflow).toBe('truncate');
+
+    const apertureOpt = buildHeatmapEChartOption(
+      [
+        { x_val: '35mm', y_val: '<=f/1.4', metric_val: 15 },
+        { x_val: '35mm', y_val: 'f/2.2–2.8', metric_val: 25 },
+      ],
+      'dark'
+    ) as { grid: { left: number } };
+    expect(apertureOpt.grid.left).toBeGreaterThan(shortOpt.grid.left);
+    expect(apertureOpt.grid.left).toBeLessThan(95);
+
+    const longOpt = buildHeatmapEChartOption(
+      [
+        {
+          x_val: '2024',
+          y_val: 'FE 24-70mm F2.8 GM II Ultra Long Lens Name',
+          metric_val: 40,
+        },
+      ],
+      'light',
+      undefined,
+      undefined,
+      900
+    ) as {
+      grid: { left: number };
+      yAxis: { axisLabel: { width: number; overflow: string } };
+    };
+    expect(longOpt.grid.left).toBe(140);
+    expect(longOpt.yAxis.axisLabel).toMatchObject({ width: 124, overflow: 'truncate' });
+
+    const narrowAdapted = applyResponsiveHeatmapGrid(longOpt as never, 320) as {
+      grid: { left: number };
+      yAxis: { axisLabel: { width: number; overflow: string } };
+    };
+    expect(narrowAdapted.grid.left).toBe(96);
+    expect(narrowAdapted.yAxis.axisLabel).toMatchObject({ width: 80, overflow: 'truncate' });
+
+    const shortAtWide = applyResponsiveHeatmapGrid(shortOpt as never, 900);
+    expect(shortAtWide).toBe(shortOpt);
+
+    const layoutNarrow = computeHeatmapLeftLayout(['Jan', 'Feb'], 200);
+    expect(layoutNarrow.left).toBeLessThan(50);
+
+    const barOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count' },
+      [{ x_val: '2024', series_val: 'Total', metric_val: 10, row_count: 10 }],
+      'dark'
+    );
+    expect(applyResponsiveHeatmapGrid(barOpt, 320)).toBe(barOpt);
   });
 });

@@ -49,15 +49,15 @@ interface HeaderProps {
   onImportWorkspace: (file: File) => void;
 }
 
-const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
-  { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={16} aria-hidden="true" /> },
-  { id: 'gear', label: 'Gear & Optics', icon: <Camera size={16} aria-hidden="true" /> },
-  { id: 'travel', label: 'Travel & Map', icon: <Globe size={16} aria-hidden="true" /> },
-  { id: 'culling', label: 'Culling & Tags', icon: <Tags size={16} aria-hidden="true" /> },
-  { id: 'develop', label: 'Develop & AI', icon: <Wand2 size={16} aria-hidden="true" /> },
-  { id: 'explorer', label: 'Chart Explorer', icon: <Compass size={16} aria-hidden="true" /> },
-  { id: 'custom', label: 'Custom Board', icon: <Sparkles size={16} aria-hidden="true" /> },
-  { id: 'cleanup', label: 'Cleanup Rules', icon: <Wrench size={16} aria-hidden="true" /> },
+const NAV_ITEMS: { id: ActiveTab; label: string; title: string; icon: React.ReactNode }[] = [
+  { id: 'overview', label: 'Overview', title: 'Overview', icon: <LayoutDashboard size={16} aria-hidden="true" /> },
+  { id: 'gear', label: 'Gear', title: 'Gear & Optics', icon: <Camera size={16} aria-hidden="true" /> },
+  { id: 'travel', label: 'Travel', title: 'Travel & Map', icon: <Globe size={16} aria-hidden="true" /> },
+  { id: 'culling', label: 'Culling', title: 'Culling & Tags', icon: <Tags size={16} aria-hidden="true" /> },
+  { id: 'develop', label: 'Develop', title: 'Develop & AI', icon: <Wand2 size={16} aria-hidden="true" /> },
+  { id: 'explorer', label: 'Explorer', title: 'Chart Explorer', icon: <Compass size={16} aria-hidden="true" /> },
+  { id: 'custom', label: 'Custom', title: 'Custom Board', icon: <Sparkles size={16} aria-hidden="true" /> },
+  { id: 'cleanup', label: 'Cleanup', title: 'Cleanup Rules', icon: <Wrench size={16} aria-hidden="true" /> },
 ];
 
 export function Header({
@@ -130,7 +130,8 @@ export function Header({
             key={item.id}
             type="button"
             className="nav-tab"
-            aria-label={item.label}
+            aria-label={item.title}
+            title={item.title}
             aria-current={activeTab === item.id ? 'page' : undefined}
             onClick={() => onSelectTab(item.id)}
           >
