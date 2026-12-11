@@ -32,6 +32,17 @@ export interface EChartCardProps {
   onOpenInExplorer?: () => void;
 }
 
+function applyAnimationDefaults(opt: EChartsOption): EChartsOption {
+  if (opt.animation === false || opt.animationDuration !== undefined) {
+    return opt;
+  }
+  return {
+    animationDuration: 250,
+    animationDurationUpdate: 200,
+    ...opt,
+  };
+}
+
 export function EChartCard({
   title,
   subtitle,
@@ -62,6 +73,7 @@ export function EChartCard({
   const titleRef = useRef(title);
   titleRef.current = title;
   const hostWidthRef = useRef(0);
+  const hasAppliedOptionRef = useRef(false);
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
   const legendPageRef = useRef(0);
@@ -100,22 +112,7 @@ export function EChartCard({
     const chart = echarts.init(el);
     chartRef.current = chart;
     hostWidthRef.current = el.clientWidth || 640;
-    syncSelectionForOption(optionRef.current);
-    const initialResolved = resolveResponsiveLegend(
-      optionRef.current,
-      hostWidthRef.current,
-      legendPageRef.current,
-      legendSelectedRef.current
-    );
-    legendPageRef.current = initialResolved.page;
-    setLegendPage(initialResolved.page);
-    setLegendTotalPages(initialResolved.totalPages);
-    chart.setOption(
-      applyResponsiveHeatmapGrid(initialResolved.option, hostWidthRef.current),
-      {
-        notMerge: true,
-      }
-    );
+    hasAppliedOptionRef.current = false;
     endMountSpan?.();
     chartReadyRef.current?.(chart);
 
@@ -174,43 +171,55 @@ export function EChartCard({
       geoRoamRef.current({ zoom, center, bounds });
     });
 
+    let resizeRafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      chart.resize();
-      const w = el.clientWidth;
-      if (w > 0 && Math.abs(w - hostWidthRef.current) >= 24) {
-        if (optionRef.current.legend) {
-          hostWidthRef.current = w;
-          const resolved = resolveResponsiveLegend(
-            optionRef.current,
-            w,
-            legendPageRef.current,
-            legendSelectedRef.current
-          );
-          legendPageRef.current = resolved.page;
-          setLegendPage(resolved.page);
-          setLegendTotalPages(resolved.totalPages);
-          chart.setOption(
-            applyResponsiveHeatmapGrid(resolved.option, w),
-            mergeOptionRef.current
-              ? { notMerge: false, replaceMerge: ['legend'] }
-              : { notMerge: true }
-          );
-        } else {
-          const adapted = applyResponsiveHeatmapGrid(optionRef.current, w);
-          hostWidthRef.current = w;
-          if (adapted !== optionRef.current) {
-            chart.setOption(
-              adapted,
-              mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
+      if (resizeRafId !== null) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = null;
+        if (chart.isDisposed()) return;
+        const w = el.clientWidth;
+        const h = el.clientHeight;
+        if (w <= 0 || h <= 0) return;
+        chart.resize();
+        if (Math.abs(w - hostWidthRef.current) >= 24) {
+          if (optionRef.current.legend) {
+            hostWidthRef.current = w;
+            const resolved = resolveResponsiveLegend(
+              optionRef.current,
+              w,
+              legendPageRef.current,
+              legendSelectedRef.current
             );
+            legendPageRef.current = resolved.page;
+            setLegendPage(resolved.page);
+            setLegendTotalPages(resolved.totalPages);
+            chart.setOption(
+              applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
+              mergeOptionRef.current
+                ? { notMerge: false, replaceMerge: ['legend'] }
+                : { notMerge: true }
+            );
+          } else {
+            const adapted = applyResponsiveHeatmapGrid(optionRef.current, w);
+            hostWidthRef.current = w;
+            if (adapted !== optionRef.current) {
+              chart.setOption(
+                applyAnimationDefaults(adapted),
+                mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
+              );
+            }
           }
         }
-      }
+      });
     });
     ro.observe(el);
 
     return () => {
+      if (resizeRafId !== null) {
+        cancelAnimationFrame(resizeRafId);
+      }
       ro.disconnect();
+      hasAppliedOptionRef.current = false;
       chartReadyRef.current?.(null);
       chart.dispose();
       chartRef.current = null;
@@ -234,9 +243,13 @@ export function EChartCard({
     legendPageRef.current = resolved.page;
     setLegendPage(resolved.page);
     setLegendTotalPages(resolved.totalPages);
+    const isInitial = !hasAppliedOptionRef.current;
+    hasAppliedOptionRef.current = true;
     chartRef.current.setOption(
-      applyResponsiveHeatmapGrid(resolved.option, w),
-      mergeOption ? { notMerge: false, replaceMerge: ['legend'] } : { notMerge: true }
+      applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
+      isInitial || !mergeOption
+        ? { notMerge: true }
+        : { notMerge: false, replaceMerge: ['legend'] }
     );
     endSetOptionSpan?.();
   }, [option, hasHost, mergeOption]);
