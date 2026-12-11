@@ -10,10 +10,10 @@ import {
 } from '../sqlQueryBuilder';
 
 describe('sqlQueryBuilder', () => {
-  it('generates cleanup view SQL incorporating regexes, alias tables, and brand columns', () => {
+  it('generates materialized cleanup table SQL with distinct-value CTEs and aliases', () => {
     const sql = buildCleanupViewSql(createDefaultCleanupRules());
-    expect(sql).toContain('CREATE OR REPLACE VIEW photos_clean AS');
-    expect(sql).toContain('WITH cleaned AS');
+    expect(sql).toContain('CREATE OR REPLACE TABLE photos_clean AS');
+    expect(sql).toContain('distinct_cam AS');
     expect(sql).toContain('alias_camera');
     expect(sql).toContain('alias_lens');
     expect(sql).toContain('alias_country');

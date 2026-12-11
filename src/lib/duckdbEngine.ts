@@ -454,14 +454,14 @@ class DuckDbEngine {
   /** Clears in-memory DuckDB tables/views without initializing if unused. */
   async clear(): Promise<void> {
     if (this.conn) {
-      await this.conn.query('DROP VIEW IF EXISTS photos_clean');
+      await this.conn.query('DROP TABLE IF EXISTS photos_clean');
       await this.conn.query('DROP TABLE IF EXISTS photos_raw');
     }
     this.hasData = false;
     this.lastEmbeddedMetadata = null;
   }
 
-  /** Re-applies camera/lens/country cleanup regexes and aliases live via `photos_clean` view. */
+  /** Re-applies camera/lens/country cleanup rules and materializes `photos_clean`. */
   async applyCleanupRules(rules: CleanupRules): Promise<void> {
     if (!this.hasData) return;
     await perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
@@ -474,7 +474,13 @@ class DuckDbEngine {
         await conn.query(
           `CREATE OR REPLACE TABLE ${tableName} (from_val VARCHAR, to_val VARCHAR)`
         );
-        const active = aliases.filter((a) => a.enabled && a.from && a.to);
+        const seen = new Set<string>();
+        const active: CleanupRules['camera']['aliases'] = [];
+        for (const a of aliases) {
+          if (!a.enabled || !a.from || !a.to || seen.has(a.from)) continue;
+          seen.add(a.from);
+          active.push(a);
+        }
         if (active.length === 0) return;
         const values = active
           .map((a) => `(${sqlQuote(a.from)}, ${sqlQuote(a.to)})`)

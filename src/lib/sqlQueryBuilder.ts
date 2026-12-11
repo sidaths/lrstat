@@ -97,101 +97,164 @@ export function createDefaultFilters(): GlobalFilters {
   };
 }
 
-function buildFieldCleanupSql(
-  rawCol: string,
-  aliasTable: string,
-  rules: FieldCleanupRules
-): string {
-  let expr = `COALESCE(NULLIF(TRIM(${rawCol}), ''), 'Unknown')`;
-  for (const rx of rules.regexes) {
+function buildRegexChainSql(colExpr: string, rules?: FieldCleanupRules): string {
+  let expr = `COALESCE(NULLIF(TRIM(${colExpr}), ''), 'Unknown')`;
+  for (const rx of rules?.regexes ?? []) {
     if (!rx.enabled || !rx.pattern) continue;
     expr = `regexp_replace(${expr}, ${sqlQuote(rx.pattern)}, ${sqlQuote(rx.replacement)}, 'g')`;
   }
-  return `COALESCE((SELECT a.to_val FROM ${aliasTable} a WHERE a.from_val = ${expr} LIMIT 1), NULLIF(TRIM(${expr}), ''), 'Unknown')`;
+  return expr;
 }
 
-function buildBrandCleanupSql(
-  cleanedCol: string,
-  aliasTable: string,
-  rules?: FieldCleanupRules
-): string {
+function buildBrandCaseSql(cleanedCol: string, rules?: FieldCleanupRules): string {
   const enabledRegexes = (rules?.regexes ?? []).filter((rx) => rx.enabled && rx.pattern);
-  const regexExpr =
-    enabledRegexes.length > 0
-      ? `CASE ${enabledRegexes
-          .map(
-            (rx) =>
-              `WHEN regexp_matches(${cleanedCol}, ${sqlQuote(rx.pattern)}, 'i') THEN ${sqlQuote(rx.replacement.trim() || 'Unknown')}`
-          )
-          .join(' ')} ELSE 'Unknown' END`
-      : `'Unknown'`;
-
-  return `CASE WHEN ${cleanedCol} = 'Unknown' THEN 'Unknown' ELSE COALESCE((SELECT a.to_val FROM ${aliasTable} a WHERE a.from_val = ${cleanedCol} LIMIT 1), ${regexExpr}) END`;
+  if (enabledRegexes.length === 0) return `'Unknown'`;
+  return `CASE ${enabledRegexes
+    .map(
+      (rx) =>
+        `WHEN regexp_matches(${cleanedCol}, ${sqlQuote(rx.pattern)}, 'i') THEN ${sqlQuote(rx.replacement.trim() || 'Unknown')}`
+    )
+    .join(' ')} ELSE 'Unknown' END`;
 }
 
+/**
+ * Builds SQL that materializes `photos_clean` as a DuckDB table using
+ * distinct-value lookup CTEs so regexes and alias joins evaluate once per
+ * unique raw string instead of per photo row on every query.
+ */
 export function buildCleanupViewSql(rules: CleanupRules): string {
-  const camExpr = buildFieldCleanupSql('p.camera_raw', 'alias_camera', rules.camera);
-  const lensExpr = buildFieldCleanupSql('p.lens_raw', 'alias_lens', rules.lens);
-  const ctryExpr = buildFieldCleanupSql('p.country_raw', 'alias_country', rules.country);
-  const camBrandExpr = buildBrandCleanupSql('cleaned.camera', 'alias_camera_brand', rules.cameraBrand);
-  const lensBrandExpr = buildBrandCleanupSql('cleaned.lens', 'alias_lens_brand', rules.lensBrand);
+  const camRxExpr = buildRegexChainSql('camera_raw', rules.camera);
+  const lensRxExpr = buildRegexChainSql('lens_raw', rules.lens);
+  const ctryRxExpr = buildRegexChainSql('country_raw', rules.country);
+  const camBrandCase = buildBrandCaseSql('cm.camera', rules.cameraBrand);
+  const lensBrandCase = buildBrandCaseSql('lm.lens', rules.lensBrand);
 
   return `
-CREATE OR REPLACE VIEW photos_clean AS
-WITH cleaned AS (
-  SELECT
-    p.*,
-    ${camExpr} AS camera,
-    ${lensExpr} AS lens,
-    ${ctryExpr} AS country
-  FROM photos_raw p
-)
+CREATE OR REPLACE TABLE photos_clean AS
+WITH
+  distinct_cam AS (
+    SELECT DISTINCT camera_raw FROM photos_raw
+  ),
+  cam_rx AS (
+    SELECT camera_raw, ${camRxExpr} AS rx_val FROM distinct_cam
+  ),
+  cam_clean AS (
+    SELECT
+      c.camera_raw,
+      COALESCE(a.to_val, NULLIF(TRIM(c.rx_val), ''), 'Unknown') AS camera
+    FROM cam_rx c
+    LEFT JOIN (
+      SELECT from_val, FIRST(to_val) AS to_val FROM alias_camera GROUP BY from_val
+    ) a ON a.from_val = c.rx_val
+  ),
+  cam_map AS (
+    SELECT
+      cm.camera_raw,
+      cm.camera,
+      CASE
+        WHEN cm.camera = 'Unknown' THEN 'Unknown'
+        ELSE COALESCE(ab.to_val, ${camBrandCase})
+      END AS camera_brand
+    FROM cam_clean cm
+    LEFT JOIN (
+      SELECT from_val, FIRST(to_val) AS to_val FROM alias_camera_brand GROUP BY from_val
+    ) ab ON ab.from_val = cm.camera
+  ),
+  distinct_lens AS (
+    SELECT DISTINCT lens_raw FROM photos_raw
+  ),
+  lens_rx AS (
+    SELECT lens_raw, ${lensRxExpr} AS rx_val FROM distinct_lens
+  ),
+  lens_clean AS (
+    SELECT
+      l.lens_raw,
+      COALESCE(a.to_val, NULLIF(TRIM(l.rx_val), ''), 'Unknown') AS lens
+    FROM lens_rx l
+    LEFT JOIN (
+      SELECT from_val, FIRST(to_val) AS to_val FROM alias_lens GROUP BY from_val
+    ) a ON a.from_val = l.rx_val
+  ),
+  lens_map AS (
+    SELECT
+      lm.lens_raw,
+      lm.lens,
+      CASE
+        WHEN lm.lens = 'Unknown' THEN 'Unknown'
+        ELSE COALESCE(ab.to_val, ${lensBrandCase})
+      END AS lens_brand
+    FROM lens_clean lm
+    LEFT JOIN (
+      SELECT from_val, FIRST(to_val) AS to_val FROM alias_lens_brand GROUP BY from_val
+    ) ab ON ab.from_val = lm.lens
+  ),
+  distinct_ctry AS (
+    SELECT DISTINCT country_raw FROM photos_raw
+  ),
+  ctry_rx AS (
+    SELECT country_raw, ${ctryRxExpr} AS rx_val FROM distinct_ctry
+  ),
+  ctry_map AS (
+    SELECT
+      c.country_raw,
+      COALESCE(a.to_val, NULLIF(TRIM(c.rx_val), ''), 'Unknown') AS country
+    FROM ctry_rx c
+    LEFT JOIN (
+      SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
+    ) a ON a.from_val = c.rx_val
+  )
 SELECT
-  cleaned.*,
-  ${camBrandExpr} AS camera_brand,
-  ${lensBrandExpr} AS lens_brand,
+  p.*,
+  cm.camera,
+  lm.lens,
+  ctm.country,
+  cm.camera_brand,
+  lm.lens_brand,
   CASE
-    WHEN cleaned.pick = 1 THEN 'Picked'
-    WHEN cleaned.pick = -1 THEN 'Rejected'
+    WHEN p.pick = 1 THEN 'Picked'
+    WHEN p.pick = -1 THEN 'Rejected'
     ELSE 'Unflagged'
   END AS pick_label,
   CASE
-    WHEN cleaned.is_hdr AND cleaned.is_bw THEN 'HDR + B&W'
-    WHEN cleaned.is_hdr THEN 'HDR'
-    WHEN cleaned.is_bw THEN 'B&W'
-    WHEN cleaned.has_ai_masks THEN 'AI Masks'
-    WHEN cleaned.has_masks THEN 'Masked'
-    WHEN cleaned.is_edited THEN 'Edited'
+    WHEN p.is_hdr AND p.is_bw THEN 'HDR + B&W'
+    WHEN p.is_hdr THEN 'HDR'
+    WHEN p.is_bw THEN 'B&W'
+    WHEN p.has_ai_masks THEN 'AI Masks'
+    WHEN p.has_masks THEN 'Masked'
+    WHEN p.is_edited THEN 'Edited'
     ELSE 'Unedited'
   END AS edit_status,
   CASE
-    WHEN cleaned.is_hdr_merge AND cleaned.is_pano THEN 'HDR Panorama'
-    WHEN cleaned.is_hdr_merge THEN 'HDR Merge'
-    WHEN cleaned.is_pano THEN 'Panorama'
+    WHEN p.is_hdr_merge AND p.is_pano THEN 'HDR Panorama'
+    WHEN p.is_hdr_merge THEN 'HDR Merge'
+    WHEN p.is_pano THEN 'Panorama'
     ELSE 'Single Frame'
   END AS merge_type,
   CASE
-    WHEN cleaned.has_generative_remove THEN 'Generative Remove'
-    WHEN cleaned.has_content_aware_remove THEN 'Content-Aware Remove'
-    WHEN cleaned.has_heal AND cleaned.has_clone THEN 'Heal & Clone'
-    WHEN cleaned.has_heal THEN 'Heal'
-    WHEN cleaned.has_clone THEN 'Clone'
+    WHEN p.has_generative_remove THEN 'Generative Remove'
+    WHEN p.has_content_aware_remove THEN 'Content-Aware Remove'
+    WHEN p.has_heal AND p.has_clone THEN 'Heal & Clone'
+    WHEN p.has_heal THEN 'Heal'
+    WHEN p.has_clone THEN 'Clone'
     ELSE 'None'
   END AS retouch_type,
   CASE
-    WHEN cleaned.is_ai_denoise THEN 'AI Denoise'
-    WHEN cleaned.is_super_res THEN 'Super Resolution'
-    WHEN cleaned.is_raw_details THEN 'Raw Details'
+    WHEN p.is_ai_denoise THEN 'AI Denoise'
+    WHEN p.is_super_res THEN 'Super Resolution'
+    WHEN p.is_raw_details THEN 'Raw Details'
     ELSE 'None'
   END AS enhance_type,
-  CASE WHEN cleaned.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
-  CASE WHEN cleaned.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
-  CASE cleaned.location_source
+  CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
+  CASE WHEN p.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
+  CASE p.location_source
     WHEN 'lightroom' THEN 'Included in Lightroom'
     WHEN 'offline_gps' THEN 'Filled by LRStat'
     ELSE 'No Location Name'
   END AS location_source_label
-FROM cleaned
+FROM photos_raw p
+LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
+LEFT JOIN lens_map lm ON lm.lens_raw IS NOT DISTINCT FROM p.lens_raw
+LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
 `.trim();
 }
 
