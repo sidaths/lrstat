@@ -151,9 +151,6 @@ export function App() {
             };
         setParquetBytes(cached.bytes);
         setMetadata(hydratedMeta);
-        await perfMonitor.measureAsync('boot', 'boot:refreshOptions', () =>
-          refreshOptions(filters)
-        );
       } catch (err) {
         console.warn('Failed to restore cached snapshot:', err);
       } finally {
@@ -252,7 +249,6 @@ export function App() {
       setParquetBytes(pqBytes);
       setMetadata(meta);
       setFilters(nextFilters);
-      await refreshOptions(nextFilters);
       setIngestProgress({
         stage: 'done',
         percent: 100,
@@ -302,7 +298,6 @@ export function App() {
       setParquetBytes(bytes);
       setMetadata(meta);
       setFilters(nextFilters);
-      await refreshOptions(nextFilters);
       setImportOpen(false);
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : String(err));
