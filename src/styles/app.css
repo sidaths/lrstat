@@ -348,6 +348,12 @@
   border-color: transparent;
 }
 
+.btn-ghost.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
 .btn-danger-ghost {
   background: transparent;
   border-color: var(--danger-border);
@@ -1273,23 +1279,26 @@
 .card-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px 12px;
-}
-
-.card-header > :first-child {
-  min-inline-size: 0;
+  align-items: center;
+  gap: 6px 12px;
 }
 
 .card-header.has-toolbar {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
-.card-heading {
+.card-title {
+  grid-column: 1;
+  grid-row: 1;
   min-inline-size: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 .card-toolbar {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1299,17 +1308,16 @@
   min-inline-size: 0;
 }
 
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-}
-
 .card-subtitle {
+  grid-column: 1 / -1;
+  grid-row: 2;
   font-size: 12px;
   color: var(--text-muted);
 }
 
 .card-actions {
+  grid-column: -2 / -1;
+  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1317,29 +1325,37 @@
   justify-self: end;
 }
 
+.card-header .segmented button {
+  padding: 3px 9px;
+  line-height: 1.25;
+}
+
+.card-actions .btn-sm,
+.card-toolbar .btn-sm {
+  min-block-size: 26px;
+  padding: 4px 7px;
+  line-height: 1.2;
+}
+
 @container (max-width: 540px) {
   .card-header.has-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .card-header.has-toolbar .card-toolbar {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-self: start;
   }
 
   .card-header.has-toolbar .card-actions {
     grid-column: 2;
     grid-row: 1;
   }
-}
 
-@container (max-width: 680px) {
-  .card-header:not(.has-toolbar) .card-actions:has(.segmented) {
+  .card-header.has-toolbar .card-subtitle {
     grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .card-header.has-toolbar .card-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 3;
     justify-self: start;
-    max-inline-size: 100%;
-    min-inline-size: 0;
   }
 }
 

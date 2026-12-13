@@ -885,18 +885,25 @@ export function ExplorerView({
             loading={loading}
             emptyMessage={rows.length === 0 && !loading ? 'No matching data' : undefined}
             headerRight={
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className={`btn btn-ghost btn-sm${showTable ? ' is-active' : ''}`}
                   onClick={() => setShowTable((s) => !s)}
+                  aria-pressed={showTable}
+                  title={showTable ? 'Hide data table' : 'Show data table'}
+                  aria-label={showTable ? 'Hide underlying data table' : 'Show underlying data table'}
                 >
-                  <Table2 size={13} aria-hidden="true" />
-                  <span>{showTable ? 'Hide Table' : 'Show Table'}</span>
+                  <Table2 size={14} aria-hidden="true" />
                 </button>
-                <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
-                  <Download size={13} aria-hidden="true" />
-                  <span>CSV</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleExportCsv}
+                  title="Download CSV"
+                  aria-label="Download underlying data as CSV"
+                >
+                  <Download size={14} aria-hidden="true" />
                 </button>
               </div>
             }
@@ -908,9 +915,14 @@ export function ExplorerView({
             title={`${autoTitle} — Underlying Data`}
             subtitle={`${rows.length.toLocaleString()} rows`}
             headerRight={
-              <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
-                <Download size={13} aria-hidden="true" />
-                <span>Export CSV</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={handleExportCsv}
+                title="Download CSV"
+                aria-label="Download underlying data as CSV"
+              >
+                <Download size={14} aria-hidden="true" />
               </button>
             }
           >

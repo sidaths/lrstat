@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { ECharts, EChartsOption } from '../../lib/echartsCore';
-import { Download, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Camera, Minus, Plus, RotateCcw } from 'lucide-react';
 import {
   duckdbEngine,
   gridStepForZoom,
@@ -917,10 +917,10 @@ export function TravelDashboard({
                   className="btn btn-ghost btn-sm"
                   onClick={() => void handleDownloadOpenFreeMapPng()}
                   disabled={gpsProvider !== 'openfreemap'}
-                  title="Download PNG"
-                  aria-label="Download World Photo Coverage as PNG"
+                  title="Save map screenshot (PNG)"
+                  aria-label="Save World Photo Coverage screenshot as PNG"
                 >
-                  <Download size={14} aria-hidden="true" />
+                  <Camera size={14} aria-hidden="true" />
                 </button>
                 <FullscreenButton
                   isFullscreen={worldCardFullscreen.isFullscreen}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
-import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Camera, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
   buildActiveLegendPatch,
@@ -513,10 +513,10 @@ export function EChartCard({
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={handleDownloadPng}
-              title="Download PNG"
-              aria-label={`Download ${title} as PNG`}
+              title="Save chart screenshot (PNG)"
+              aria-label={`Save ${title} screenshot as PNG`}
             >
-              <Download size={14} aria-hidden="true" />
+              <Camera size={14} aria-hidden="true" />
             </button>
             <FullscreenButton
               isFullscreen={isFullscreen}
