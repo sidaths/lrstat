@@ -115,6 +115,7 @@ export interface CleanupRules {
   country: FieldCleanupRules;
   cameraBrand: FieldCleanupRules;
   lensBrand: FieldCleanupRules;
+  cropFactor: FieldCleanupRules;
 }
 
 export type MediaFilter = 'photos' | 'all' | 'videos';

@@ -331,6 +331,7 @@ describe('sqlQueryBuilder', () => {
     const viewSql = buildCleanupViewSql(rules);
     expect(viewSql).toContain('LEFT JOIN camera_crop_factor ccf');
     expect(viewSql).toContain('ccf.crop_factor AS sensor_crop_factor');
+    expect(viewSql).toContain("COALESCE(ccf.crop_factor_source, 'unmatched') AS sensor_crop_factor_source");
     expect(viewSql).toContain('ROUND(p.focal_length * ccf.crop_factor, 1)');
     expect(viewSql).toContain('AS focal_length_35mm');
     expect(viewSql).toContain('AS focal_length_35mm_bucket');

@@ -143,6 +143,10 @@ export function createDefaultCleanupRules(): CleanupRules {
         { id: 'lens-brand-rx-15', pattern: '^iPhone|^iPad|^Apple\\b', replacement: 'Apple', enabled: true },
       ],
     },
+    cropFactor: {
+      aliases: [],
+      regexes: [],
+    },
   };
 }
 
@@ -203,6 +207,7 @@ export function normalizeCleanupRules(
     country: mergeFieldRules(raw.country, defaults.country, false),
     cameraBrand: mergeFieldRules(raw.cameraBrand, defaults.cameraBrand, false),
     lensBrand: mergeFieldRules(raw.lensBrand, defaults.lensBrand, false),
+    cropFactor: mergeFieldRules(raw.cropFactor, defaults.cropFactor, false),
   };
 }
 
@@ -261,4 +266,57 @@ export function applyBrandLookup(cleanedValue: string, rules: FieldCleanupRules)
   }
 
   return 'Unknown';
+}
+
+/**
+ * Parses a user-entered crop factor string (accepting an optional trailing `x`
+ * or `×`), returning a 3-decimal number in `(0.1, 30]` or `null` if invalid.
+ */
+export function parseCropFactorValue(raw: string): number | null {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[x×]$/i, '')
+    .trim();
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const num = Number.parseFloat(cleaned);
+  if (!Number.isFinite(num) || num <= 0.1 || num > 30) return null;
+  return Math.round(num * 1000) / 1000;
+}
+
+/**
+ * Resolves a user-configured crop factor override for a camera body:
+ * 1) Exact enabled alias match on cleaned or raw camera name,
+ * 2) Case-insensitive enabled regex match on cleaned or raw camera name.
+ */
+export function applyCropFactorOverride(
+  rawCamera: string,
+  cleanedCamera: string,
+  rules?: FieldCleanupRules
+): number | null {
+  if (!rules) return null;
+  const rawTrim = rawCamera.trim();
+  const cleanTrim = cleanedCamera.trim();
+
+  for (const alias of rules.aliases) {
+    if (!alias.enabled || !alias.from) continue;
+    if (alias.from === cleanTrim || alias.from === rawTrim) {
+      const parsed = parseCropFactorValue(alias.to);
+      if (parsed !== null) return parsed;
+    }
+  }
+
+  for (const rx of rules.regexes) {
+    if (!rx.enabled || !rx.pattern) continue;
+    try {
+      const re = new RegExp(rx.pattern, 'i');
+      if ((cleanTrim && re.test(cleanTrim)) || (rawTrim && re.test(rawTrim))) {
+        const parsed = parseCropFactorValue(rx.replacement);
+        if (parsed !== null) return parsed;
+      }
+    } catch {
+      // Ignore invalid user-entered regex patterns
+    }
+  }
+
+  return null;
 }

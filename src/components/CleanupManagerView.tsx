@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { PanelCard } from './PanelCard';
-import { createDefaultCleanupRules } from '../lib/defaultCleanupRules';
+import {
+  createDefaultCleanupRules,
+  parseCropFactorValue,
+} from '../lib/defaultCleanupRules';
 import { duckdbEngine, type RawAuditRow } from '../lib/duckdbEngine';
 import type { CleanupRules } from '../types/photo';
 
-type CleanupField = 'camera' | 'cameraBrand' | 'lens' | 'lensBrand' | 'country';
+type CleanupField =
+  | 'camera'
+  | 'cameraBrand'
+  | 'cropFactor'
+  | 'lens'
+  | 'lensBrand'
+  | 'country';
 
 const FIELD_META: Record<
   CleanupField,
@@ -22,6 +31,12 @@ const FIELD_META: Record<
     searchLabel: 'cleaned camera',
     auditInputCol: 'Cleaned Camera',
     auditOutputCol: 'Brand',
+  },
+  cropFactor: {
+    tabLabel: 'Crop Factors',
+    searchLabel: 'cleaned camera',
+    auditInputCol: 'Cleaned Camera',
+    auditOutputCol: 'Crop Factor',
   },
   lens: {
     tabLabel: 'Lenses',
@@ -61,10 +76,13 @@ export function CleanupManagerView({
   const [rxReplace, setRxReplace] = useState('');
   const [aliasFrom, setAliasFrom] = useState('');
   const [aliasTo, setAliasTo] = useState('');
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
 
   const fieldRules = rules[field];
   const isBrandField = field === 'cameraBrand' || field === 'lensBrand';
+  const isCropField = field === 'cropFactor';
+  const isMappingFirst = isBrandField || isCropField;
   const meta = FIELD_META[field];
 
   const handleSelectField = (nextField: CleanupField) => {
@@ -74,6 +92,7 @@ export function CleanupManagerView({
     setRxReplace('');
     setAliasFrom('');
     setAliasTo('');
+    setValidationError(null);
   };
 
   useEffect(() => {
@@ -109,6 +128,18 @@ export function CleanupManagerView({
   const handleAddRegex = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rxPattern.trim()) return;
+    let replacement = rxReplace;
+    if (isCropField) {
+      const parsed = parseCropFactorValue(rxReplace);
+      if (parsed === null) {
+        setValidationError(
+          'Enter a valid crop factor between 0.1 and 30 (e.g. 1.0, 1.5, 2.73).'
+        );
+        return;
+      }
+      replacement = String(parsed);
+    }
+    setValidationError(null);
     await updateField({
       ...fieldRules,
       regexes: [
@@ -116,7 +147,7 @@ export function CleanupManagerView({
         {
           id: `${field}-rx-${Date.now()}`,
           pattern: rxPattern,
-          replacement: rxReplace,
+          replacement,
           enabled: true,
         },
       ],
@@ -128,19 +159,31 @@ export function CleanupManagerView({
   const handleAddAlias = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!aliasFrom.trim() || !aliasTo.trim()) return;
+    let targetVal = aliasTo.trim();
+    if (isCropField) {
+      const parsed = parseCropFactorValue(aliasTo);
+      if (parsed === null) {
+        setValidationError(
+          'Enter a valid crop factor between 0.1 and 30 (e.g. 1.0, 1.5, 2.73).'
+        );
+        return;
+      }
+      targetVal = String(parsed);
+    }
+    setValidationError(null);
     const existingIdx = fieldRules.aliases.findIndex((a) => a.from === aliasFrom.trim());
     const nextAliases = [...fieldRules.aliases];
     if (existingIdx >= 0) {
       nextAliases[existingIdx] = {
         ...nextAliases[existingIdx],
-        to: aliasTo.trim(),
+        to: targetVal,
         enabled: true,
       };
     } else {
       nextAliases.unshift({
         id: `${field}-alias-${Date.now()}`,
         from: aliasFrom.trim(),
-        to: aliasTo.trim(),
+        to: targetVal,
         enabled: true,
       });
     }
@@ -160,15 +203,18 @@ export function CleanupManagerView({
 
   const regexSection = (
     <div key="regex-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {isBrandField && (
+      {isMappingFirst && (
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              Fallback Brand Patterns ({fieldRules.regexes.length})
+              {isCropField
+                ? `Fallback Crop Factor Patterns (${fieldRules.regexes.length})`
+                : `Fallback Brand Patterns (${fieldRules.regexes.length})`}
             </h3>
             <p className="card-subtitle">
-              Case-insensitive regexes checked in order if no exact mapping matches; unmatched
-              values default to <code>Unknown</code>.
+              {isCropField
+                ? 'Case-insensitive regexes checked if no exact override matches; unmatched bodies fall back to the bundled sensor database.'
+                : 'Case-insensitive regexes checked in order if no exact mapping matches; unmatched values default to Unknown.'}
             </p>
           </div>
         </div>
@@ -181,22 +227,40 @@ export function CleanupManagerView({
         <input
           className="input"
           type="text"
-          placeholder={isBrandField ? 'Regex pattern (e.g. ^Sigma\\b)' : 'Regex pattern (e.g. @\\d+$)'}
+          placeholder={
+            isCropField
+              ? 'Regex pattern (e.g. ^Canon EOS R)'
+              : isBrandField
+                ? 'Regex pattern (e.g. ^Sigma\\b)'
+                : 'Regex pattern (e.g. @\\d+$)'
+          }
           value={rxPattern}
-          onChange={(e) => setRxPattern(e.target.value)}
+          onChange={(e) => {
+            setRxPattern(e.target.value);
+            if (validationError) setValidationError(null);
+          }}
           style={{ flex: '1 1 160px' }}
         />
         <input
           className="input"
           type="text"
-          placeholder={isBrandField ? 'Brand name (e.g. Sigma)' : 'Replacement (empty to strip)'}
+          placeholder={
+            isCropField
+              ? 'Crop factor (e.g. 1.0)'
+              : isBrandField
+                ? 'Brand name (e.g. Sigma)'
+                : 'Replacement (empty to strip)'
+          }
           value={rxReplace}
-          onChange={(e) => setRxReplace(e.target.value)}
+          onChange={(e) => {
+            setRxReplace(e.target.value);
+            if (validationError) setValidationError(null);
+          }}
           style={{ flex: '1 1 140px' }}
         />
         <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
           <Plus size={14} aria-hidden="true" />
-          <span>{isBrandField ? 'Add Pattern' : 'Add Regex'}</span>
+          <span>{isMappingFirst ? 'Add Pattern' : 'Add Regex'}</span>
         </button>
       </form>
 
@@ -206,7 +270,7 @@ export function CleanupManagerView({
             <tr>
               <th>On</th>
               <th>Pattern</th>
-              <th>{isBrandField ? 'Brand' : 'Replacement'}</th>
+              <th>{isCropField ? 'Crop Factor' : isBrandField ? 'Brand' : 'Replacement'}</th>
               <th className="num">Action</th>
             </tr>
           </thead>
@@ -267,13 +331,19 @@ export function CleanupManagerView({
 
   const aliasSection = (
     <div key="alias-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {!isBrandField && (
+      {!isMappingFirst && (
         <div className="card-header" style={{ marginBlockStart: 8 }}>
           <div>
             <h3 className="card-title">Exact Aliases ({fieldRules.aliases.length})</h3>
             <p className="card-subtitle">Matched after regex normalization.</p>
           </div>
         </div>
+      )}
+
+      {validationError && (
+        <p role="alert" style={{ margin: 0, color: 'var(--danger, #f43f5e)', fontSize: 13 }}>
+          {validationError}
+        </p>
       )}
 
       <form
@@ -283,7 +353,13 @@ export function CleanupManagerView({
         <input
           className="input"
           type="text"
-          placeholder={isBrandField ? `${meta.auditInputCol} name` : 'Raw / post-regex value'}
+          placeholder={
+            isCropField
+              ? 'Cleaned camera name'
+              : isBrandField
+                ? `${meta.auditInputCol} name`
+                : 'Raw / post-regex value'
+          }
           value={aliasFrom}
           onChange={(e) => setAliasFrom(e.target.value)}
           style={{ flex: '1 1 160px' }}
@@ -291,14 +367,25 @@ export function CleanupManagerView({
         <input
           className="input"
           type="text"
-          placeholder={isBrandField ? 'Brand name (e.g. Tamron)' : 'Clean display name'}
+          placeholder={
+            isCropField
+              ? 'Crop factor (e.g. 1.5, 2.73)'
+              : isBrandField
+                ? 'Brand name (e.g. Tamron)'
+                : 'Clean display name'
+          }
           value={aliasTo}
-          onChange={(e) => setAliasTo(e.target.value)}
+          onChange={(e) => {
+            setAliasTo(e.target.value);
+            if (validationError) setValidationError(null);
+          }}
           style={{ flex: '1 1 160px' }}
         />
         <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
           <Plus size={14} aria-hidden="true" />
-          <span>{isBrandField ? 'Add Mapping' : 'Add Alias'}</span>
+          <span>
+            {isCropField ? 'Add Override' : isBrandField ? 'Add Mapping' : 'Add Alias'}
+          </span>
         </button>
       </form>
 
@@ -307,8 +394,8 @@ export function CleanupManagerView({
           <thead>
             <tr>
               <th>On</th>
-              <th>{isBrandField ? meta.auditInputCol : 'From'}</th>
-              <th>{isBrandField ? 'Brand' : 'To'}</th>
+              <th>{isMappingFirst ? meta.auditInputCol : 'From'}</th>
+              <th>{isCropField ? 'Crop Factor' : isBrandField ? 'Brand' : 'To'}</th>
               <th className="num">Action</th>
             </tr>
           </thead>
@@ -372,7 +459,14 @@ export function CleanupManagerView({
           <div className="card-actions">
             <div className="segmented" role="group" aria-label="Rule category">
               {(
-                ['camera', 'cameraBrand', 'lens', 'lensBrand', 'country'] as CleanupField[]
+                [
+                  'camera',
+                  'cameraBrand',
+                  'cropFactor',
+                  'lens',
+                  'lensBrand',
+                  'country',
+                ] as CleanupField[]
               ).map((f) => (
                 <button
                   key={f}
@@ -401,17 +495,21 @@ export function CleanupManagerView({
         <PanelCard
           className="col-6"
           title={
-            isBrandField
-              ? `Exact Brand Mappings (${fieldRules.aliases.length})`
-              : `Regex Rules (${fieldRules.regexes.length})`
+            isCropField
+              ? `Exact Crop Factor Overrides (${fieldRules.aliases.length})`
+              : isBrandField
+                ? `Exact Brand Mappings (${fieldRules.aliases.length})`
+                : `Regex Rules (${fieldRules.regexes.length})`
           }
           subtitle={
-            isBrandField
-              ? 'Checked first against the cleaned model name (overrides fallback patterns).'
-              : 'Applied first in order to raw values.'
+            isCropField
+              ? 'Checked before the bundled sensor database (overrides lensfun/LSC/AliceVision values).'
+              : isBrandField
+                ? 'Checked first against the cleaned model name (overrides fallback patterns).'
+                : 'Applied first in order to raw values.'
           }
         >
-          {isBrandField ? (
+          {isMappingFirst ? (
             <>
               {aliasSection}
               {regexSection}
@@ -428,7 +526,12 @@ export function CleanupManagerView({
           className="col-6"
           title={`Live Catalog Audit (${auditRows.length})`}
           subtitle={
-            isBrandField ? (
+            isCropField ? (
+              <>
+                Resolved crop factor for every camera body in your catalog (from overrides or
+                bundled sensor database). Click “Override” to customize.
+              </>
+            ) : isBrandField ? (
               <>
                 Every cleaned {field === 'cameraBrand' ? 'camera body' : 'lens'} in your loaded
                 catalog. Click “Map” to prefill a brand override.
@@ -458,6 +561,7 @@ export function CleanupManagerView({
                 <tr>
                   <th>{meta.auditInputCol}</th>
                   <th>{meta.auditOutputCol}</th>
+                  {isCropField && <th>Source</th>}
                   <th className="num">Photos</th>
                   <th className="num">Quick Map</th>
                 </tr>
@@ -467,7 +571,15 @@ export function CleanupManagerView({
                   <tr key={row.raw_value}>
                     <td>{row.raw_value}</td>
                     <td>
-                      {row.cleaned_value !== row.raw_value ? (
+                      {isCropField ? (
+                        row.source === 'override' ? (
+                          <span className="badge" style={{ color: 'var(--accent)' }}>
+                            {row.cleaned_value}
+                          </span>
+                        ) : (
+                          row.cleaned_value
+                        )
+                      ) : row.cleaned_value !== row.raw_value ? (
                         <span className="badge" style={{ color: 'var(--accent)' }}>
                           {row.cleaned_value}
                         </span>
@@ -475,6 +587,21 @@ export function CleanupManagerView({
                         row.cleaned_value
                       )}
                     </td>
+                    {isCropField && (
+                      <td>
+                        {row.source === 'override' ? (
+                          <span className="badge" style={{ color: 'var(--accent)' }}>
+                            Override
+                          </span>
+                        ) : row.source === 'database' ? (
+                          <span className="badge">Sensor DB</span>
+                        ) : (
+                          <span className="badge" style={{ color: 'var(--text-muted)' }}>
+                            Unmatched
+                          </span>
+                        )}
+                      </td>
+                    )}
                     <td className="num">{row.photo_count.toLocaleString()}</td>
                     <td className="num">
                       <button
@@ -482,10 +609,17 @@ export function CleanupManagerView({
                         className="btn btn-sm"
                         onClick={() => {
                           setAliasFrom(row.raw_value);
-                          setAliasTo(row.cleaned_value);
+                          setAliasTo(
+                            isCropField
+                              ? row.crop_factor !== null && row.crop_factor !== undefined
+                                ? String(row.crop_factor)
+                                : ''
+                              : row.cleaned_value
+                          );
+                          setValidationError(null);
                         }}
                       >
-                        {isBrandField ? 'Map' : 'Alias'}
+                        {isCropField ? 'Override' : isBrandField ? 'Map' : 'Alias'}
                       </button>
                     </td>
                   </tr>

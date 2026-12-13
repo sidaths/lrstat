@@ -24,7 +24,11 @@ import {
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { perfMonitor } from './perfMonitor';
-import { applyBrandLookup, applyFieldCleanup } from './defaultCleanupRules';
+import {
+  applyBrandLookup,
+  applyCropFactorOverride,
+  applyFieldCleanup,
+} from './defaultCleanupRules';
 import { loadCameraSensorDb, lookupCropFactor } from './cameraSensors';
 
 export interface SummaryKpis {
@@ -130,6 +134,8 @@ export interface RawAuditRow {
   raw_value: string;
   cleaned_value: string;
   photo_count: number;
+  crop_factor?: number | null;
+  source?: 'override' | 'database' | 'unmatched';
 }
 
 export interface DevelopStats {
@@ -515,7 +521,7 @@ class DuckDbEngine {
       );
 
       await conn.query(
-        'CREATE OR REPLACE TABLE camera_crop_factor (camera_raw VARCHAR, crop_factor DOUBLE)'
+        'CREATE OR REPLACE TABLE camera_crop_factor (camera_raw VARCHAR, crop_factor DOUBLE, crop_factor_source VARCHAR)'
       );
 
       const cropRows: string[] = [];
@@ -524,9 +530,14 @@ class DuckDbEngine {
         if (!rawCam || rawCam === 'Unknown') continue;
         const cleaned = applyFieldCleanup(rawCam, rules.camera);
         const brand = applyBrandLookup(cleaned, rules.cameraBrand);
+        const overrideCf = applyCropFactorOverride(rawCam, cleaned, rules.cropFactor);
+        if (overrideCf !== null) {
+          cropRows.push(`(${sqlQuote(rawCam)}, ${overrideCf}, 'override')`);
+          continue;
+        }
         const cropFactor = lookupCropFactor(sensorDb, rawCam, cleaned, brand);
         if (cropFactor !== null && Number.isFinite(cropFactor) && cropFactor > 0) {
-          cropRows.push(`(${sqlQuote(rawCam)}, ${cropFactor})`);
+          cropRows.push(`(${sqlQuote(rawCam)}, ${cropFactor}, 'database')`);
         }
       }
       if (cropRows.length > 0) {
@@ -1003,9 +1014,52 @@ class DuckDbEngine {
   }
 
   async queryRawValueAudit(
-    field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand'
+    field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand' | 'cropFactor'
   ): Promise<RawAuditRow[]> {
     if (!this.hasData) return [];
+    if (field === 'cropFactor') {
+      const rows = await this.runRows<{
+        raw_value: string;
+        crop_factor: number | null;
+        source: string;
+        photo_count: number;
+      }>(
+        `
+      SELECT
+        camera AS raw_value,
+        MAX(sensor_crop_factor) AS crop_factor,
+        CASE
+          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 2 THEN 'override'
+          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 1 THEN 'database'
+          ELSE 'unmatched'
+        END AS source,
+        COUNT(*) AS photo_count
+      FROM photos_clean
+      GROUP BY camera
+      ORDER BY photo_count DESC
+    `,
+        'rawAudit:cropFactor'
+      );
+      return rows.map((r) => {
+        const cf =
+          r.crop_factor !== null && r.crop_factor !== undefined
+            ? Number(r.crop_factor)
+            : null;
+        const src: RawAuditRow['source'] =
+          r.source === 'override'
+            ? 'override'
+            : r.source === 'database'
+              ? 'database'
+              : 'unmatched';
+        return {
+          raw_value: String(r.raw_value ?? 'Unknown'),
+          cleaned_value: cf !== null ? `${Number(cf.toFixed(2))}×` : 'Unmatched',
+          crop_factor: cf,
+          source: src,
+          photo_count: Number(r.photo_count ?? 0),
+        };
+      });
+    }
     const rawCol =
       field === 'camera'
         ? 'camera_raw'

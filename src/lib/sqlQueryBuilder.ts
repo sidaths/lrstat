@@ -242,6 +242,7 @@ SELECT
   cm.camera_brand,
   lm.lens_brand,
   ccf.crop_factor AS sensor_crop_factor,
+  COALESCE(ccf.crop_factor_source, 'unmatched') AS sensor_crop_factor_source,
   ${focal35Expr} AS focal_length_35mm,
   CASE
     WHEN p.pick = 1 THEN 'Picked'
