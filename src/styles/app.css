@@ -1264,6 +1264,30 @@
   }
 }
 
+.custom-board-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.custom-board-row {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.custom-board-slot {
+  grid-column: var(--card-col-start, 1) / span var(--card-col-span, 12);
+  min-inline-size: 0;
+}
+
+@media (max-width: 1100px) {
+  .custom-board-slot {
+    grid-column: 1 / -1;
+  }
+}
+
 .card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);

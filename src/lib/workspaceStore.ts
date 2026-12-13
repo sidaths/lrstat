@@ -1,4 +1,8 @@
-import type { SavedChart, WorkspaceConfig } from '../types/photo';
+import type {
+  SavedChart,
+  SavedChartWidth,
+  WorkspaceConfig,
+} from '../types/photo';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 
@@ -78,9 +82,24 @@ export function loadWorkspace(): WorkspaceConfig {
                     config: { ...c.config, xDim: 'focal_length_35mm_bucket' as const },
                   }
                 : c;
+            const width: SavedChartWidth =
+              migrated.width === 'third' ||
+              migrated.width === 'half' ||
+              migrated.width === 'two_thirds' ||
+              migrated.width === 'full'
+                ? migrated.width
+                : 'half';
+            const row =
+              typeof migrated.row === 'number' &&
+              Number.isInteger(migrated.row) &&
+              migrated.row >= 0
+                ? migrated.row
+                : undefined;
             return {
               ...migrated,
+              width,
               height: migrated.height === 'full' ? 'full' : 'half',
+              ...(row !== undefined ? { row } : {}),
             };
           })
         : createDefaultSavedCharts(),

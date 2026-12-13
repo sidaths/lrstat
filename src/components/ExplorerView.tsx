@@ -30,6 +30,8 @@ import type {
   GlobalFilters,
   MetricKey,
   SavedChart,
+  SavedChartHeight,
+  SavedChartWidth,
   SortOrder,
 } from '../types/photo';
 
@@ -236,18 +238,20 @@ const SORT_ORDER_GROUPS: SelectOptionGroup<SortOrder>[] = [
   },
 ];
 
-const SAVE_WIDTH_GROUPS: SelectOptionGroup<'half' | 'full'>[] = [
+const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
     id: 'width',
     label: 'Card Width',
     options: [
-      { value: 'half', label: 'Half Width' },
+      { value: 'third', label: '1/3 Width' },
+      { value: 'half', label: '1/2 Width' },
+      { value: 'two_thirds', label: '2/3 Width' },
       { value: 'full', label: 'Full Width' },
     ],
   },
 ];
 
-const SAVE_HEIGHT_GROUPS: SelectOptionGroup<'half' | 'full'>[] = [
+const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
   {
     id: 'height',
     label: 'Card Height',
@@ -461,8 +465,8 @@ export function ExplorerView({
   const [loading, setLoading] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
-  const [saveWidth, setSaveWidth] = useState<'half' | 'full'>('half');
-  const [saveHeight, setSaveHeight] = useState<'half' | 'full'>('half');
+  const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
+  const [saveHeight, setSaveHeight] = useState<SavedChartHeight>('half');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {

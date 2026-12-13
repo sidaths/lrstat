@@ -292,11 +292,16 @@ export interface ExplorerChartConfig {
   colorScale?: ColorScaleMode;
 }
 
+export type SavedChartWidth = 'third' | 'half' | 'two_thirds' | 'full';
+
+export type SavedChartHeight = 'half' | 'full';
+
 export interface SavedChart {
   id: string;
   title: string;
-  width: 'half' | 'full';
-  height?: 'half' | 'full';
+  width: SavedChartWidth;
+  height?: SavedChartHeight;
+  row?: number;
   config: ExplorerChartConfig;
   createdAt: string;
 }
