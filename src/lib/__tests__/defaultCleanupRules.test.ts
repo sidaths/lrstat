@@ -5,6 +5,7 @@ import {
   applyFieldCleanup,
   applyRegexList,
   createDefaultCleanupRules,
+  hasCleanupModifications,
   normalizeCleanupRules,
   parseCropFactorValue,
 } from '../defaultCleanupRules';
@@ -174,5 +175,44 @@ describe('defaultCleanupRules', () => {
     expect(applyCropFactorOverride('Bad Value', 'Bad Value', cropRules)).toBeNull();
     expect(applyCropFactorOverride('iPhone 15 Pro Max', 'iPhone 15 Pro Max', cropRules)).toBe(4.5);
     expect(applyCropFactorOverride('Disabled Cam', 'Disabled Cam', cropRules)).toBeNull();
+  });
+
+  it('detects whether cleanup rules differ from defaults', () => {
+    const defaults = createDefaultCleanupRules();
+    expect(hasCleanupModifications(defaults)).toBe(false);
+
+    const sameWithDifferentIds = createDefaultCleanupRules();
+    sameWithDifferentIds.camera.aliases[0] = {
+      ...sameWithDifferentIds.camera.aliases[0],
+      id: 'different-id',
+    };
+    sameWithDifferentIds.lens.postRegexes = undefined;
+    expect(hasCleanupModifications(sameWithDifferentIds)).toBe(false);
+
+    const toggled = createDefaultCleanupRules();
+    toggled.lens.regexes[0] = {
+      ...toggled.lens.regexes[0],
+      enabled: !toggled.lens.regexes[0].enabled,
+    };
+    expect(hasCleanupModifications(toggled)).toBe(true);
+
+    const addedAlias = createDefaultCleanupRules();
+    addedAlias.country.aliases = [
+      ...addedAlias.country.aliases,
+      { id: 'c-new', from: 'Nippon', to: 'Japan', enabled: true },
+    ];
+    expect(hasCleanupModifications(addedAlias)).toBe(true);
+
+    const addedCrop = createDefaultCleanupRules();
+    addedCrop.cropFactor.aliases = [
+      { id: 'cf-new', from: 'Custom Cam', to: '1.5', enabled: true },
+    ];
+    expect(hasCleanupModifications(addedCrop)).toBe(true);
+
+    const editedPostRegex = createDefaultCleanupRules();
+    editedPostRegex.lens.postRegexes = [
+      { id: 'lens-post-1', pattern: '^Foo', replacement: 'Bar', enabled: true },
+    ];
+    expect(hasCleanupModifications(editedPostRegex)).toBe(true);
   });
 });

@@ -4,6 +4,7 @@ import { PanelCard } from './PanelCard';
 import { ResetArrowIcon } from './SearchableFilterDropdown';
 import {
   createDefaultCleanupRules,
+  hasCleanupModifications,
   parseCropFactorValue,
 } from '../lib/defaultCleanupRules';
 import { duckdbEngine, type RawAuditRow } from '../lib/duckdbEngine';
@@ -88,6 +89,7 @@ export function CleanupManagerView({
   const isMappingFirst = isBrandField || isCropField;
   const hasPostRegexes = field === 'camera' || field === 'lens';
   const postRegexes = fieldRules.postRegexes ?? [];
+  const hasModifications = useMemo(() => hasCleanupModifications(rules), [rules]);
   const meta = FIELD_META[field];
 
   const handleSelectField = (nextField: CleanupField) => {
@@ -634,16 +636,18 @@ export function CleanupManagerView({
             </div>
           </div>
           <div className="panel-corner-actions" style={{ gridColumn: 3 }}>
-            <button
-              type="button"
-              className="filter-reset-btn"
-              aria-label="Reset cleanup rules to defaults"
-              title="Reset cleanup rules to defaults"
-              disabled={applying}
-              onClick={() => void handleResetDefaults()}
-            >
-              <ResetArrowIcon size={17} strokeWidth={2.4} />
-            </button>
+            {hasModifications && (
+              <button
+                type="button"
+                className="filter-reset-btn"
+                aria-label="Reset cleanup rules to defaults"
+                title="Reset cleanup rules to defaults"
+                disabled={applying}
+                onClick={() => void handleResetDefaults()}
+              >
+                <ResetArrowIcon size={17} strokeWidth={2.4} />
+              </button>
+            )}
           </div>
         </div>
       </section>

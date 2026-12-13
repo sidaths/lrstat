@@ -310,3 +310,60 @@ export function applyCropFactorOverride(
 
   return null;
 }
+
+const CLEANUP_RULE_FIELDS = [
+  'camera',
+  'lens',
+  'country',
+  'cameraBrand',
+  'lensBrand',
+  'cropFactor',
+] as const satisfies readonly (keyof CleanupRules)[];
+
+function regexListsEqual(
+  a: readonly RegexRule[] | undefined,
+  b: readonly RegexRule[] | undefined
+): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  if (left.length !== right.length) return false;
+  return left.every(
+    (item, idx) =>
+      item.pattern === right[idx].pattern &&
+      item.replacement === right[idx].replacement &&
+      item.enabled === right[idx].enabled
+  );
+}
+
+function aliasListsEqual(
+  a: readonly AliasRule[] | undefined,
+  b: readonly AliasRule[] | undefined
+): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  if (left.length !== right.length) return false;
+  return left.every(
+    (item, idx) =>
+      item.from === right[idx].from &&
+      item.to === right[idx].to &&
+      item.enabled === right[idx].enabled
+  );
+}
+
+/**
+ * Returns `true` when any field in `rules` differs in rule entries or enabled
+ * state from `createDefaultCleanupRules()`, ignoring rule IDs and empty/undefined `postRegexes`.
+ */
+export function hasCleanupModifications(rules: CleanupRules): boolean {
+  const defaults = createDefaultCleanupRules();
+  return CLEANUP_RULE_FIELDS.some((field) => {
+    const current = rules[field];
+    const baseline = defaults[field];
+    if (!current) return true;
+    return (
+      !regexListsEqual(current.regexes, baseline.regexes) ||
+      !aliasListsEqual(current.aliases, baseline.aliases) ||
+      !regexListsEqual(current.postRegexes, baseline.postRegexes)
+    );
+  });
+}
