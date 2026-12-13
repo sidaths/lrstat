@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import {
+  buildAreaExactMedianQuery,
   buildCleanupViewSql,
   buildExplorerQuery,
   buildFacetCondition,
@@ -508,5 +509,253 @@ describe('sqlQueryBuilder', () => {
     expect(mountBreakdown).toContain('camera_mount AS b_raw');
     expect(mountBreakdown).toContain('aperture_35mm,');
     expect(mountBreakdown).toContain('ROUND(AVG(aperture_35mm), 2)');
+  });
+
+  it('builds exact numeric median SQL only for bucketed EXIF Area charts', () => {
+    const filters = createDefaultFilters();
+
+    const focal35Sql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'focal_length_35mm_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(focal35Sql).toContain('SELECT MEDIAN(focal_length_35mm) AS x_median');
+    expect(focal35Sql).toContain('focal_length_35mm IS NOT NULL AND focal_length_35mm > 0');
+    expect(focal35Sql).toContain("focal_length_35mm_bucket != 'Unknown'");
+
+    const apertureSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'aperture_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'pct',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(apertureSql).toContain('SELECT MEDIAN(aperture) AS x_median');
+
+    const aperture35Sql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'aperture_35mm_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'cumulative',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: false,
+      },
+      filters
+    );
+    expect(aperture35Sql).toContain('SELECT MEDIAN(aperture_35mm) AS x_median');
+    expect(aperture35Sql).not.toContain("aperture_35mm_bucket != 'Unknown'");
+
+    const shutterSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'shutter_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(shutterSql).toContain('SELECT MEDIAN(shutter_seconds) AS x_median');
+
+    const isoSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'iso_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(isoSql).toContain('SELECT MEDIAN(iso) AS x_median');
+
+    const focalWithKeywordBreakdown = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'focal_length_bucket',
+        yDim: 'month',
+        breakdownDim: 'keyword',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(focalWithKeywordBreakdown).toContain('WITH base AS (');
+    expect(focalWithKeywordBreakdown).toContain('top_series AS (');
+    expect(focalWithKeywordBreakdown).toContain('MEDIAN(median_val) AS x_median');
+    expect(focalWithKeywordBreakdown).toContain('GROUP BY series_val');
+    expect(focalWithKeywordBreakdown).toContain('CROSS JOIN UNNEST(keywords)');
+    expect(focalWithKeywordBreakdown).toContain("kw_unnest IS NOT NULL AND kw_unnest != ''");
+
+    const lineFocalSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'line',
+        xDim: 'focal_length_35mm_bucket',
+        yDim: 'month',
+        breakdownDim: 'camera',
+        metric: 'count',
+        topN: 8,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(lineFocalSql).toContain('WITH base AS (');
+    expect(lineFocalSql).toContain('focal_length_35mm AS median_val');
+    expect(lineFocalSql).toContain('MEDIAN(median_val) AS x_median');
+    expect(lineFocalSql).toContain('GROUP BY series_val');
+
+    const yearCumSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'cumulative',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(yearCumSql).toContain(
+      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))) AS x_median"
+    );
+    expect(yearCumSql).toContain('year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL');
+
+    const yearMonthSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'year_month',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(yearMonthSql).toContain(
+      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))) AS x_median"
+    );
+    expect(yearMonthSql).toContain('year IS NOT NULL AND month IS NOT NULL');
+
+    // Non-area, non-exact-median, or non-count/metric-sorted queries return null
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'month',
+          yDim: 'year',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 12,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'bar',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 20,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'hour',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 24,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'avg_iso',
+          topN: 20,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 20,
+          sortOrder: 'metric_desc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 20,
+          sortOrder: 'metric_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
   });
 });

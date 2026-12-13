@@ -13,6 +13,7 @@ import type {
   MetricKey,
 } from '../types/photo';
 import {
+  buildAreaExactMedianQuery,
   buildCleanupViewSql,
   buildExplorerQuery,
   buildFacetCondition,
@@ -121,6 +122,7 @@ export interface ExplorerRow {
   series_val: string;
   metric_val: number;
   row_count: number;
+  x_median?: number | null;
 }
 
 export interface HeatmapCell {
@@ -935,13 +937,50 @@ class DuckDbEngine {
     if (!this.hasData) return [];
     const sql = buildExplorerQuery(config, filters);
     const label = `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
-    const rows = await this.runRows<ExplorerRow>(sql, label);
-    return rows.map((r) => ({
-      x_val: String(r.x_val ?? 'Unknown'),
-      series_val: String(r.series_val ?? 'Total'),
-      metric_val: Number(r.metric_val ?? 0),
-      row_count: Number(r.row_count ?? 0),
-    }));
+    const medianSql = buildAreaExactMedianQuery(config, filters);
+
+    let rows: ExplorerRow[];
+    let scalarMedian: number | undefined;
+    let medianBySeries: Map<string, number> | null = null;
+
+    if (medianSql) {
+      const [explorerRows, medianRows] = await Promise.all([
+        this.runRows<ExplorerRow>(sql, label),
+        this.runRows<{ series_val?: unknown; x_median: number | null }>(
+          medianSql,
+          `explorer:median:${config.xDim}`
+        ),
+      ]);
+      rows = explorerRows;
+      if (medianRows.some((mr) => 'series_val' in mr && mr.series_val !== undefined)) {
+        medianBySeries = new Map<string, number>();
+        for (const mr of medianRows) {
+          const raw = mr.x_median;
+          if (raw !== null && raw !== undefined && Number.isFinite(Number(raw))) {
+            medianBySeries.set(String(mr.series_val ?? 'Total'), Number(raw));
+          }
+        }
+      } else {
+        const raw = medianRows[0]?.x_median;
+        if (raw !== null && raw !== undefined && Number.isFinite(Number(raw))) {
+          scalarMedian = Number(raw);
+        }
+      }
+    } else {
+      rows = await this.runRows<ExplorerRow>(sql, label);
+    }
+
+    return rows.map((r) => {
+      const seriesVal = String(r.series_val ?? 'Total');
+      const rowMedian = medianBySeries ? medianBySeries.get(seriesVal) : scalarMedian;
+      return {
+        x_val: String(r.x_val ?? 'Unknown'),
+        series_val: seriesVal,
+        metric_val: Number(r.metric_val ?? 0),
+        row_count: Number(r.row_count ?? 0),
+        ...(rowMedian !== undefined ? { x_median: rowMedian } : {}),
+      };
+    });
   }
 
   async queryHeatmap(

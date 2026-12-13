@@ -6,6 +6,13 @@ import {
   type YAXisComponentOption,
 } from './echartsCore';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
+import {
+  APERTURE_BUCKET_ORDER,
+  FOCAL_LENGTH_BUCKET_ORDER,
+  formatShutterLabel,
+  ISO_BUCKET_ORDER,
+  SHUTTER_BUCKET_ORDER,
+} from './exifFormat';
 import { loadWorldGeoJson } from './geoLookup';
 import type { ColorScaleMode, DimensionKey, ExplorerChartConfig } from '../types/photo';
 
@@ -136,6 +143,10 @@ export interface ChartThemeColors {
   treemapLabel: string;
   treemapLabelShadow: string;
   areaOpacity: number;
+  medianLine: string;
+  medianLabelBg: string;
+  medianLabelBorder: string;
+  medianLabelText: string;
 }
 
 let worldMapRegistered = false;
@@ -191,6 +202,10 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         treemapLabel: '#ffffff',
         treemapLabelShadow: 'rgba(0, 0, 0, 0.45)',
         areaOpacity: 0.22,
+        medianLine: '#fb7185',
+        medianLabelBg: '#1b2130',
+        medianLabelBorder: 'rgba(251, 113, 133, 0.55)',
+        medianLabelText: '#fda4af',
       }
     : {
         palette: CHART_PALETTE_LIGHT,
@@ -220,6 +235,10 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         treemapLabel: '#0f172a',
         treemapLabelShadow: 'rgba(255, 255, 255, 0.45)',
         areaOpacity: 0.22,
+        medianLine: '#c2410c',
+        medianLabelBg: '#fff7ed',
+        medianLabelBorder: 'rgba(194, 65, 12, 0.45)',
+        medianLabelText: '#9a3412',
       };
 }
 
@@ -430,9 +449,13 @@ export function extractLegendNames(option: EChartsOption): string[] {
       .map((d) => String((d as { name?: unknown })?.name ?? ''))
       .filter(Boolean);
   }
-  return seriesArr
-    .map((s) => String((s as { name?: unknown })?.name ?? ''))
-    .filter(Boolean);
+  return Array.from(
+    new Set(
+      seriesArr
+        .map((s) => String((s as { name?: unknown })?.name ?? ''))
+        .filter(Boolean)
+    )
+  );
 }
 
 /**
@@ -851,8 +874,636 @@ export function createStackedTooltipFormatter(
   };
 }
 
+export interface AreaMedianResult {
+  xCoord: number;
+  label: string;
+  medianHour?: number;
+}
+
+const HOUR_CATEGORY_RE = /^(\d{2}):00$/;
+
+type BucketedNumericDim =
+  | 'focal_length_35mm_bucket'
+  | 'focal_length_bucket'
+  | 'aperture_bucket'
+  | 'aperture_35mm_bucket'
+  | 'shutter_bucket'
+  | 'iso_bucket';
+
+const BUCKETED_DIM_SET = new Set<DimensionKey>([
+  'focal_length_35mm_bucket',
+  'focal_length_bucket',
+  'aperture_bucket',
+  'aperture_35mm_bucket',
+  'shutter_bucket',
+  'iso_bucket',
+]);
+
+const FOCAL_BUCKET_RANGES: Record<string, readonly [number, number]> = {
+  '0–14 mm': [0, 14],
+  '15–24 mm': [15, 24],
+  '25–34 mm': [25, 34],
+  '35–49 mm': [35, 49],
+  '50–69 mm': [50, 69],
+  '70–99 mm': [70, 99],
+  '100–150 mm': [100, 150],
+  '151–200 mm': [151, 200],
+  '201–300 mm': [201, 300],
+  '301–400 mm': [301, 400],
+};
+
+const APERTURE_BUCKET_RANGES: Record<string, readonly [number, number]> = {
+  'f/1.8–2.0': [1.8, 2.0],
+  'f/2.2–2.8': [2.2, 2.8],
+  'f/3.2–4.0': [3.2, 4.0],
+  'f/4.5–5.6': [4.5, 5.6],
+  'f/6.3–8.0': [6.3, 8.0],
+  'f/9–11': [9, 11],
+  'f/13–16': [13, 16],
+};
+
+const SHUTTER_BUCKET_RANGES: Record<string, readonly [number, number]> = {
+  '1/1000–1/500s': [1 / 1000, 1 / 500],
+  '1/250–1/125s': [1 / 250, 1 / 125],
+  '1/60–1/30s': [1 / 60, 1 / 30],
+  '1/15–1/4s': [1 / 15, 1 / 4],
+  '0.5–1s': [0.5, 1],
+  '2–10s': [2, 10],
+};
+
+const ISO_BUCKET_RANGES: Record<string, readonly [number, number]> = {
+  '125–200': [125, 200],
+  '250–400': [250, 400],
+  '500–800': [500, 800],
+  '1000–1600': [1000, 1600],
+  '2000–3200': [2000, 3200],
+  '4000–6400': [4000, 6400],
+};
+
+const FOCAL_ORDER_SET = new Set<string>(
+  FOCAL_LENGTH_BUCKET_ORDER.filter((b) => b !== 'Unknown')
+);
+const APERTURE_ORDER_SET = new Set<string>(
+  APERTURE_BUCKET_ORDER.filter((b) => b !== 'Unknown')
+);
+const SHUTTER_ORDER_SET = new Set<string>(
+  SHUTTER_BUCKET_ORDER.filter((b) => b !== 'Unknown')
+);
+const ISO_ORDER_SET = new Set<string>(
+  ISO_BUCKET_ORDER.filter((b) => b !== 'Unknown')
+);
+
+function resolveBucketedDim(
+  categories: readonly string[],
+  xDim?: DimensionKey
+): BucketedNumericDim | null {
+  if (xDim !== undefined) {
+    return BUCKETED_DIM_SET.has(xDim) ? (xDim as BucketedNumericDim) : null;
+  }
+  const nonUnknown = categories.filter((c) => c !== 'Unknown');
+  if (nonUnknown.length === 0) return null;
+  if (nonUnknown.every((c) => FOCAL_ORDER_SET.has(c))) return 'focal_length_35mm_bucket';
+  if (nonUnknown.every((c) => APERTURE_ORDER_SET.has(c))) return 'aperture_bucket';
+  if (nonUnknown.every((c) => SHUTTER_ORDER_SET.has(c))) return 'shutter_bucket';
+  if (nonUnknown.every((c) => ISO_ORDER_SET.has(c))) return 'iso_bucket';
+  return null;
+}
+
+function getBucketOrderAndRanges(dim: BucketedNumericDim): {
+  order: readonly string[];
+  ranges: Record<string, readonly [number, number]>;
+  linear: boolean;
+} {
+  switch (dim) {
+    case 'focal_length_35mm_bucket':
+    case 'focal_length_bucket':
+      return { order: FOCAL_LENGTH_BUCKET_ORDER, ranges: FOCAL_BUCKET_RANGES, linear: true };
+    case 'aperture_bucket':
+    case 'aperture_35mm_bucket':
+      return { order: APERTURE_BUCKET_ORDER, ranges: APERTURE_BUCKET_RANGES, linear: false };
+    case 'shutter_bucket':
+      return { order: SHUTTER_BUCKET_ORDER, ranges: SHUTTER_BUCKET_RANGES, linear: false };
+    case 'iso_bucket':
+      return { order: ISO_BUCKET_ORDER, ranges: ISO_BUCKET_RANGES, linear: false };
+  }
+}
+
+function formatBucketedMedianValue(dim: BucketedNumericDim, value: number): string {
+  switch (dim) {
+    case 'focal_length_35mm_bucket':
+    case 'focal_length_bucket': {
+      const rounded = Math.round(value * 10) / 10;
+      return Number.isInteger(rounded) ? `${Math.round(rounded)} mm` : `${rounded.toFixed(1)} mm`;
+    }
+    case 'aperture_bucket':
+    case 'aperture_35mm_bucket': {
+      const rounded = Math.round(value * 10) / 10;
+      return rounded >= 10 && Number.isInteger(rounded)
+        ? `f/${Math.round(rounded)}`
+        : `f/${rounded.toFixed(1)}`;
+    }
+    case 'shutter_bucket':
+      return formatShutterLabel(value);
+    case 'iso_bucket':
+      return `ISO ${Math.round(value).toLocaleString()}`;
+  }
+}
+
+function isBucketOrderDescending(
+  categories: readonly string[],
+  order: readonly string[]
+): boolean {
+  const rank = new Map(order.map((label, idx) => [label, idx]));
+  const indices: number[] = [];
+  for (const cat of categories) {
+    if (cat === 'Unknown') continue;
+    const idx = rank.get(cat);
+    if (idx !== undefined) indices.push(idx);
+  }
+  return indices.length >= 2 && indices[0] > indices[indices.length - 1];
+}
+
+export const ORDERED_AREA_MEDIAN_DIMS: ReadonlySet<DimensionKey> = new Set<DimensionKey>([
+  'year',
+  'year_month',
+  'month',
+  'day_of_week',
+  'hour',
+  'sensor_format',
+  'crop_factor',
+  'focal_length_35mm_bucket',
+  'focal_length_bucket',
+  'aperture_bucket',
+  'aperture_35mm_bucket',
+  'shutter_bucket',
+  'iso_bucket',
+  'rating',
+  'process_version',
+]);
+
+const STAR_RATING_RE = /^([1-5])\s*★$/;
+const YEAR_CATEGORY_RE = /^(\d{4})$/;
+const YEAR_MONTH_CATEGORY_RE = /^(\d{4})-(\d{2})$/;
+const MS_PER_DAY = 86_400_000;
+
+function parseStarRating(category: string): number | null {
+  if (category === 'Unrated') {
+    return 0;
+  }
+  const match = STAR_RATING_RE.exec(category);
+  return match ? Number(match[1]) : null;
+}
+
+function formatEpochDaysDate(epochDays: number): string {
+  const d = new Date(Math.round(epochDays) * MS_PER_DAY);
+  const yyyy = String(d.getUTCFullYear()).padStart(4, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function parseCalendarSpanDays(
+  dim: 'year' | 'year_month',
+  category: string
+): readonly [number, number] | null {
+  if (dim === 'year') {
+    const m = YEAR_CATEGORY_RE.exec(category);
+    if (!m) return null;
+    const yr = Number(m[1]);
+    return [Date.UTC(yr, 0, 1) / MS_PER_DAY, Date.UTC(yr + 1, 0, 1) / MS_PER_DAY];
+  }
+  const m = YEAR_MONTH_CATEGORY_RE.exec(category);
+  if (!m) return null;
+  const yr = Number(m[1]);
+  const mo = Number(m[2]);
+  if (mo < 1 || mo > 12) return null;
+  return [Date.UTC(yr, mo - 1, 1) / MS_PER_DAY, Date.UTC(yr, mo, 1) / MS_PER_DAY];
+}
+
+function isCalendarOrderDescending(
+  dim: 'year' | 'year_month',
+  categories: readonly string[]
+): boolean {
+  const starts: number[] = [];
+  for (const cat of categories) {
+    const span = parseCalendarSpanDays(dim, cat);
+    if (span) starts.push(span[0]);
+  }
+  return starts.length >= 2 && starts[0] > starts[starts.length - 1];
+}
+
+/**
+ * Computes the weighted median position along an Area chart's category axis
+ * and its formatted label (`HH:MM` for hour-of-day distributions, `YYYY-MM-DD`
+ * for `year`/`year_month`, `N ★` for star ratings, or an exact / interpolated
+ * numeric value for bucketed EXIF dimensions). Returns `null` when `xDim` is
+ * not an ordered dimension.
+ */
+export function computeAreaMedian(
+  categories: readonly string[],
+  weights: readonly number[],
+  xDim?: DimensionKey,
+  exactMedian?: number | null
+): AreaMedianResult | null {
+  if (categories.length === 0) {
+    return null;
+  }
+  if (xDim !== undefined && !ORDERED_AREA_MEDIAN_DIMS.has(xDim)) {
+    return null;
+  }
+
+  const nonUnknown = categories.filter((c) => c !== 'Unknown');
+  const isHourSeries =
+    xDim === 'hour' ||
+    (xDim === undefined &&
+      nonUnknown.length > 0 &&
+      nonUnknown.every((c) => {
+        const m = HOUR_CATEGORY_RE.exec(c);
+        if (!m) return false;
+        const h = Number(m[1]);
+        return Number.isInteger(h) && h >= 0 && h <= 23;
+      }));
+
+  if (isHourSeries) {
+    const validBins: Array<{ hour: number; axisIndex: number; weight: number }> = [];
+    for (let i = 0; i < categories.length; i++) {
+      const m = HOUR_CATEGORY_RE.exec(categories[i]);
+      if (!m) continue;
+      const hour = Number(m[1]);
+      if (!Number.isInteger(hour) || hour < 0 || hour > 23) continue;
+      const rawWeight = weights[i] ?? 0;
+      const weight = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 0;
+      validBins.push({ hour, axisIndex: i, weight });
+    }
+
+    if (validBins.length > 0) {
+      let isAscending = true;
+      let isDescending = true;
+      for (let i = 1; i < validBins.length; i++) {
+        if (validBins[i].hour <= validBins[i - 1].hour) isAscending = false;
+        if (validBins[i].hour >= validBins[i - 1].hour) isDescending = false;
+      }
+
+      if (validBins.length === 1 || isAscending || isDescending) {
+        const ascBins = [...validBins].sort((a, b) => a.hour - b.hour);
+        const totalWeight = ascBins.reduce((sum, b) => sum + b.weight, 0);
+        if (totalWeight <= 0) {
+          return null;
+        }
+
+        const half = totalWeight / 2;
+        let cum = 0;
+        let medianHour = ascBins[0].hour;
+        for (let i = 0; i < ascBins.length; i++) {
+          const bin = ascBins[i];
+          if (bin.weight <= 0) continue;
+          const nextCum = cum + bin.weight;
+          if (nextCum > half) {
+            medianHour = bin.hour + (half - cum) / bin.weight;
+            break;
+          }
+          if (nextCum === half) {
+            let nextIdx = -1;
+            for (let j = i + 1; j < ascBins.length; j++) {
+              if (ascBins[j].weight > 0) {
+                nextIdx = j;
+                break;
+              }
+            }
+            medianHour =
+              nextIdx !== -1 ? (bin.hour + 1 + ascBins[nextIdx].hour) / 2 : bin.hour + 1;
+            break;
+          }
+          cum = nextCum;
+        }
+
+        const totalMinutes = Math.min(23 * 60 + 59, Math.max(0, Math.round(medianHour * 60)));
+        const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+        const mm = String(totalMinutes % 60).padStart(2, '0');
+        const label = `${hh}:${mm}`;
+
+        let xCoord: number;
+        if (ascBins.length === 1) {
+          xCoord = ascBins[0].axisIndex;
+        } else if (medianHour <= ascBins[0].hour) {
+          xCoord = ascBins[0].axisIndex;
+        } else if (medianHour >= ascBins[ascBins.length - 1].hour) {
+          const prev = ascBins[ascBins.length - 2];
+          const last = ascBins[ascBins.length - 1];
+          const slope = (last.axisIndex - prev.axisIndex) / (last.hour - prev.hour);
+          xCoord = last.axisIndex + (medianHour - last.hour) * slope;
+        } else {
+          xCoord = ascBins[0].axisIndex;
+          for (let i = 0; i < ascBins.length - 1; i++) {
+            const left = ascBins[i];
+            const right = ascBins[i + 1];
+            if (medianHour >= left.hour && medianHour <= right.hour) {
+              const t = (medianHour - left.hour) / (right.hour - left.hour);
+              xCoord = left.axisIndex + t * (right.axisIndex - left.axisIndex);
+              break;
+            }
+          }
+        }
+
+        xCoord = Math.max(-0.5, Math.min(categories.length - 0.5, xCoord));
+        return { xCoord, label, medianHour };
+      }
+    }
+  }
+
+  let totalWeight = 0;
+  for (let i = 0; i < categories.length; i++) {
+    const rawWeight = weights[i] ?? 0;
+    if (Number.isFinite(rawWeight) && rawWeight > 0) {
+      totalWeight += rawWeight;
+    }
+  }
+  if (totalWeight <= 0) {
+    return null;
+  }
+
+  const bucketDim = resolveBucketedDim(categories, xDim);
+  const bucketMeta = bucketDim ? getBucketOrderAndRanges(bucketDim) : null;
+  const bucketDescending = bucketMeta
+    ? isBucketOrderDescending(categories, bucketMeta.order)
+    : false;
+  const hasExactMedian =
+    exactMedian !== null &&
+    exactMedian !== undefined &&
+    Number.isFinite(exactMedian) &&
+    exactMedian > 0;
+  const isDateSeries = xDim === 'year' || xDim === 'year_month';
+  const hasExactDateMedian =
+    isDateSeries &&
+    exactMedian !== null &&
+    exactMedian !== undefined &&
+    Number.isFinite(exactMedian);
+  const dateDescending = isDateSeries
+    ? isCalendarOrderDescending(xDim, categories)
+    : false;
+  const isRatingSeries =
+    xDim === 'rating' ||
+    (xDim === undefined && categories.every((c) => parseStarRating(c) !== null));
+
+  const half = totalWeight / 2;
+  let cum = 0;
+  for (let i = 0; i < categories.length; i++) {
+    const rawWeight = weights[i] ?? 0;
+    const w = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 0;
+    if (w <= 0) continue;
+    const nextCum = cum + w;
+    if (nextCum > half) {
+      const frac = (half - cum) / w;
+      const xCoord = Math.max(-0.5, Math.min(categories.length - 0.5, i + (frac - 0.5)));
+      let label = categories[i];
+      if (isDateSeries && label !== 'Unknown') {
+        if (hasExactDateMedian) {
+          label = formatEpochDaysDate(exactMedian!);
+        } else {
+          const span = parseCalendarSpanDays(xDim, label);
+          if (span) {
+            const t = dateDescending ? 1 - frac : frac;
+            const days = span[1] - span[0];
+            const dayOffset = Math.min(days - 1, Math.max(0, Math.floor(t * days)));
+            label = formatEpochDaysDate(span[0] + dayOffset);
+          }
+        }
+      } else if (isRatingSeries) {
+        const starVal = parseStarRating(label);
+        if (starVal !== null) {
+          label = `${starVal} ★`;
+        }
+      } else if (bucketDim && bucketMeta && label !== 'Unknown') {
+        if (hasExactMedian) {
+          label = formatBucketedMedianValue(bucketDim, exactMedian!);
+        } else {
+          const range = bucketMeta.ranges[label];
+          if (range) {
+            const t = bucketDescending ? 1 - frac : frac;
+            const interpolated = bucketMeta.linear
+              ? range[0] + t * (range[1] - range[0])
+              : range[0] * (range[1] / range[0]) ** t;
+            label = formatBucketedMedianValue(bucketDim, interpolated);
+          }
+        }
+      }
+      return { xCoord, label };
+    }
+    if (nextCum === half) {
+      let nextIdx = -1;
+      for (let j = i + 1; j < categories.length; j++) {
+        const nextW = weights[j] ?? 0;
+        if (Number.isFinite(nextW) && nextW > 0) {
+          nextIdx = j;
+          break;
+        }
+      }
+      const xCoord = nextIdx !== -1 ? (i + nextIdx) / 2 : i;
+      let label = categories[i];
+      if (isDateSeries && label !== 'Unknown') {
+        if (hasExactDateMedian) {
+          label = formatEpochDaysDate(exactMedian!);
+        } else if (nextIdx !== -1) {
+          const spanA = parseCalendarSpanDays(xDim, categories[i]);
+          const spanB = parseCalendarSpanDays(xDim, categories[nextIdx]);
+          if (spanA && spanB) {
+            const [lowSpan, highSpan] =
+              spanA[0] <= spanB[0] ? [spanA, spanB] : [spanB, spanA];
+            label = formatEpochDaysDate((lowSpan[1] + highSpan[0]) / 2);
+          }
+        }
+      } else if (isRatingSeries) {
+        const starA = parseStarRating(categories[i]);
+        const starB = nextIdx !== -1 ? parseStarRating(categories[nextIdx]) : null;
+        if (starA !== null && starB !== null) {
+          const mid = (starA + starB) / 2;
+          label = `${Number.isInteger(mid) ? mid : mid.toFixed(1)} ★`;
+        } else if (starA !== null) {
+          label = `${starA} ★`;
+        }
+      } else if (bucketDim && bucketMeta && label !== 'Unknown') {
+        if (hasExactMedian) {
+          label = formatBucketedMedianValue(bucketDim, exactMedian!);
+        } else if (nextIdx !== -1) {
+          const rangeA = bucketMeta.ranges[categories[i]];
+          const rangeB = bucketMeta.ranges[categories[nextIdx]];
+          if (rangeA && rangeB) {
+            const [lowRange, highRange] =
+              rangeA[0] <= rangeB[0] ? [rangeA, rangeB] : [rangeB, rangeA];
+            const boundary = bucketMeta.linear
+              ? (lowRange[1] + highRange[0]) / 2
+              : Math.sqrt(lowRange[1] * highRange[0]);
+            label = formatBucketedMedianValue(bucketDim, boundary);
+          }
+        }
+      }
+      return { xCoord, label };
+    }
+    cum = nextCum;
+  }
+
+  return null;
+}
+
+export const MAX_MULTI_SERIES_MEDIANS = 10;
+export const MULTI_SERIES_MEDIAN_ID_PREFIX = '__lrstat_median__:';
+
+/**
+ * Returns true if the ECharts option contains per-series median helper series.
+ */
+export function hasMultiSeriesMedians(option: EChartsOption): boolean {
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  return seriesArr.some(
+    (s) =>
+      typeof (s as { id?: unknown })?.id === 'string' &&
+      ((s as { id: string }).id).startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX)
+  );
+}
+
+/**
+ * Builds a partial `series` patch updating multi-series median line opacities
+ * and top value-badge visibility for the currently active series (or resetting
+ * all multi-series medians to idle when `activeSeriesName` is `null`).
+ */
+export function buildActiveMultiSeriesMedianPatch(
+  option: EChartsOption,
+  activeSeriesName: string | null
+): EChartsOption | null {
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+
+  type MedianMarkLineDataItem = {
+    xAxis?: number;
+    lineStyle?: Record<string, unknown>;
+    label?: Record<string, unknown>;
+    blur?: Record<string, unknown>;
+  };
+  type MedianHelperSeries = {
+    id?: unknown;
+    name?: unknown;
+    markLine?: {
+      data?: MedianMarkLineDataItem[];
+      [key: string]: unknown;
+    };
+  };
+
+  const helpers = seriesArr.filter((s) => {
+    const item = s as MedianHelperSeries;
+    return (
+      typeof item?.id === 'string' &&
+      item.id.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX) &&
+      Array.isArray(item.markLine?.data) &&
+      item.markLine!.data.length > 0
+    );
+  }) as MedianHelperSeries[];
+
+  if (helpers.length === 0) {
+    return null;
+  }
+
+  const patchedSeries = helpers.map((s) => {
+    const seriesName = String(s.name ?? '');
+    const isActive = activeSeriesName !== null && seriesName === activeSeriesName;
+    const isDimmed = activeSeriesName !== null && !isActive;
+    const lineOpacity = isDimmed ? 0.1 : 1;
+    const labelOpacity = isActive ? 1 : 0;
+    const baseDataItem = s.markLine!.data![0];
+
+    return {
+      id: s.id as string,
+      markLine: {
+        z: isActive ? 12 : 6,
+        blur: {
+          lineStyle: { opacity: lineOpacity },
+          label: { opacity: labelOpacity },
+        },
+        data: [
+          {
+            ...baseDataItem,
+            lineStyle: {
+              ...(baseDataItem.lineStyle ?? {}),
+              opacity: lineOpacity,
+            },
+            label: {
+              ...(baseDataItem.label ?? {}),
+              show: isActive,
+              opacity: labelOpacity,
+            },
+            blur: {
+              lineStyle: { opacity: lineOpacity },
+              label: { opacity: labelOpacity },
+            },
+          },
+        ],
+      },
+    };
+  });
+
+  return {
+    series: patchedSeries as unknown as EChartsOption['series'],
+  };
+}
+
+const HEX_COLOR_RE = /^#([0-9a-f]{6})$/i;
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const m = HEX_COLOR_RE.exec(hex.trim());
+  if (!m) return null;
+  const v = m[1];
+  return [
+    parseInt(v.slice(0, 2), 16),
+    parseInt(v.slice(2, 4), 16),
+    parseInt(v.slice(4, 6), 16),
+  ];
+}
+
+function mixHexColor(baseHex: string, targetHex: string, amount: number): string {
+  const a = parseHexRgb(baseHex);
+  const b = parseHexRgb(targetHex);
+  if (!a || !b) return baseHex;
+  const toHex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  const r = a[0] + (b[0] - a[0]) * amount;
+  const g = a[1] + (b[1] - a[1]) * amount;
+  const bl = a[2] + (b[2] - a[2]) * amount;
+  return `#${toHex(r)}${toHex(g)}${toHex(bl)}`;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return hex;
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+/**
+ * Derives a distinct, theme-adapted median line color from a series color so
+ * multi-series median lines remain visually linked to their parent series.
+ */
+export function deriveSeriesMedianColor(hex: string, theme: 'dark' | 'light'): string {
+  return theme === 'dark'
+    ? mixHexColor(hex, '#ffffff', 0.24)
+    : mixHexColor(hex, '#0f172a', 0.28);
+}
+
+/**
+ * Derives a high-contrast badge text color from a series color against the
+ * chart tooltip/badge background surface.
+ */
+export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light'): string {
+  return theme === 'dark'
+    ? mixHexColor(hex, '#ffffff', 0.30)
+    : mixHexColor(hex, '#0f172a', 0.40);
+}
+
 export function buildSeriesOption(
-  config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'>,
+  config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
+    Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder'>>,
   rows: ExplorerRow[],
   theme: 'dark' | 'light',
   containerWidth = 640
@@ -862,8 +1513,19 @@ export function buildSeriesOption(
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
 
   const lookup = new Map<string, number>();
+  const rowCountLookup = new Map<string, number>();
+  const exactMedianBySeries = new Map<string, number>();
   for (const r of rows) {
-    lookup.set(`${r.x_val}:::${r.series_val}`, r.metric_val);
+    const key = `${r.x_val}:::${r.series_val}`;
+    lookup.set(key, r.metric_val);
+    rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
+    if (
+      !exactMedianBySeries.has(r.series_val) &&
+      typeof r.x_median === 'number' &&
+      Number.isFinite(r.x_median)
+    ) {
+      exactMedianBySeries.set(r.series_val, r.x_median);
+    }
   }
 
   const isStacked100 =
@@ -1046,7 +1708,8 @@ export function buildSeriesOption(
     stack: isStacked ? 'total' : undefined,
     smooth: isLine ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
-    emphasis: { focus: 'series' },
+    emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
+    triggerLineEvent: isLine && seriesNames.length > 1 ? true : undefined,
     data: orderedCategories.map((cat) => {
       const raw = lookup.get(`${cat}:::${name}`) ?? 0;
       if (isStacked100) {
@@ -1056,6 +1719,230 @@ export function buildSeriesOption(
       return raw;
     }),
   }));
+
+  const isMetricSorted =
+    config.sortOrder === 'metric_desc' || config.sortOrder === 'metric_asc';
+  const isOrderedAreaDim =
+    config.xDim === undefined || ORDERED_AREA_MEDIAN_DIMS.has(config.xDim);
+
+  const computeSeriesWeights = (seriesName: string): number[] => {
+    if (config.metric === 'cumulative') {
+      const rowCountWeights = orderedCategories.map((cat) =>
+        Math.max(0, rowCountLookup.get(`${cat}:::${seriesName}`) ?? 0)
+      );
+      if (rowCountWeights.some((w) => w > 0)) {
+        return rowCountWeights;
+      }
+      let prevCum = 0;
+      return orderedCategories.map((cat) => {
+        const val = lookup.get(`${cat}:::${seriesName}`) ?? 0;
+        const delta = Math.max(0, val - prevCum);
+        prevCum = val;
+        return delta;
+      });
+    }
+    return orderedCategories.map((cat) => {
+      const val = lookup.get(`${cat}:::${seriesName}`) ?? 0;
+      return Number.isFinite(val) && val > 0 ? val : 0;
+    });
+  };
+
+  let medianXAxis: XAXisComponentOption | null = null;
+  let medianGridTop = 18;
+
+  if (
+    isLine &&
+    orderedCategories.length > 0 &&
+    seriesNames.length > 0 &&
+    !isMetricSorted &&
+    isOrderedAreaDim
+  ) {
+    if (seriesNames.length === 1) {
+      const singleName = seriesNames[0];
+      const weights = computeSeriesWeights(singleName);
+      const exactMedian = exactMedianBySeries.get(singleName) ?? null;
+      const singleMedian = computeAreaMedian(
+        orderedCategories,
+        weights,
+        config.xDim,
+        exactMedian
+      );
+      if (singleMedian !== null) {
+        const normX = (singleMedian.xCoord + 0.5) / orderedCategories.length;
+        const labelAlign = normX < 0.14 ? 'left' : normX > 0.86 ? 'right' : 'center';
+        medianXAxis = {
+          type: 'value',
+          min: -0.5,
+          max: orderedCategories.length - 0.5,
+          show: false,
+          axisPointer: { show: false },
+        };
+        medianGridTop = 30;
+        series.push({
+          name: '',
+          type: 'line',
+          xAxisIndex: 1,
+          data: [],
+          silent: true,
+          showSymbol: false,
+          legendHoverLink: false,
+          tooltip: { show: false },
+          emphasis: { disabled: true },
+          markLine: {
+            silent: true,
+            symbol: ['none', 'none'],
+            precision: 4,
+            z: 6,
+            animation: false,
+            blur: {
+              lineStyle: { opacity: 1 },
+              label: { opacity: 1 },
+            },
+            data: [
+              {
+                xAxis: singleMedian.xCoord,
+                lineStyle: {
+                  color: tc.medianLine,
+                  width: 1.75,
+                  type: 'dashed',
+                },
+                label: {
+                  show: true,
+                  position: 'end',
+                  distance: 4,
+                  align: labelAlign,
+                  formatter: `Median: ${singleMedian.label}`,
+                  color: tc.medianLabelText,
+                  backgroundColor: tc.medianLabelBg,
+                  borderColor: tc.medianLabelBorder,
+                  borderWidth: 1,
+                  borderRadius: 4,
+                  padding: [2, 6],
+                  fontSize: 11,
+                  fontWeight: 600,
+                },
+                blur: {
+                  lineStyle: { opacity: 1 },
+                  label: { opacity: 1 },
+                },
+              },
+            ],
+          },
+        });
+      }
+    } else {
+      const candidates = seriesNames
+        .map((seriesName, seriesIndex) => {
+          const weights = computeSeriesWeights(seriesName);
+          const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+          return { seriesName, seriesIndex, weights, totalWeight };
+        })
+        .filter((item) => item.totalWeight > 0);
+
+      const namedCandidates = candidates
+        .filter((c) => c.seriesName !== 'Other')
+        .sort((a, b) => b.totalWeight - a.totalWeight || a.seriesIndex - b.seriesIndex);
+      const selected = namedCandidates.slice(0, MAX_MULTI_SERIES_MEDIANS);
+      if (selected.length < MAX_MULTI_SERIES_MEDIANS) {
+        const otherItem = candidates.find((c) => c.seriesName === 'Other');
+        if (otherItem) {
+          selected.push(otherItem);
+        }
+      }
+
+      let addedCount = 0;
+
+      for (const item of selected) {
+        const exactMedian = exactMedianBySeries.get(item.seriesName) ?? null;
+        const median = computeAreaMedian(
+          orderedCategories,
+          item.weights,
+          config.xDim,
+          exactMedian
+        );
+        if (!median) continue;
+
+        const baseColor = tc.palette[item.seriesIndex % tc.palette.length];
+        const lineColor = deriveSeriesMedianColor(baseColor, theme);
+        const labelColor = deriveSeriesMedianLabelColor(baseColor, theme);
+        const borderColor = hexToRgba(lineColor, theme === 'dark' ? 0.6 : 0.55);
+
+        const normX = (median.xCoord + 0.5) / orderedCategories.length;
+        const labelAlign: 'left' | 'right' | 'center' =
+          normX < 0.14 ? 'left' : normX > 0.86 ? 'right' : 'center';
+
+        addedCount += 1;
+        series.push({
+          id: `${MULTI_SERIES_MEDIAN_ID_PREFIX}${item.seriesName}`,
+          name: item.seriesName,
+          type: 'line',
+          xAxisIndex: 1,
+          data: [],
+          silent: false,
+          showSymbol: false,
+          legendHoverLink: false,
+          tooltip: { show: false },
+          emphasis: { disabled: true },
+          markLine: {
+            silent: false,
+            symbol: ['none', 'none'],
+            precision: 4,
+            z: 6,
+            animation: false,
+            tooltip: { show: false },
+            emphasis: { disabled: true },
+            blur: {
+              lineStyle: { opacity: 1 },
+              label: { opacity: 0 },
+            },
+            data: [
+              {
+                xAxis: median.xCoord,
+                emphasis: { disabled: true },
+                lineStyle: {
+                  color: lineColor,
+                  width: 1.75,
+                  type: 'dotted',
+                  opacity: 1,
+                },
+                label: {
+                  show: false,
+                  opacity: 0,
+                  position: 'end',
+                  distance: 4,
+                  align: labelAlign,
+                  formatter: `Median: ${median.label}`,
+                  color: labelColor,
+                  backgroundColor: tc.tooltipBg,
+                  borderColor,
+                  borderWidth: 1,
+                  borderRadius: 4,
+                  padding: [2, 6],
+                  fontSize: 11,
+                  fontWeight: 600,
+                },
+                blur: {
+                  lineStyle: { opacity: 1 },
+                  label: { opacity: 0 },
+                },
+              },
+            ],
+          },
+        });
+      }
+
+      if (addedCount > 0) {
+        medianXAxis = {
+          type: 'value',
+          min: -0.5,
+          max: orderedCategories.length - 0.5,
+          show: false,
+          axisPointer: { show: false },
+        };
+        medianGridTop = 30;
+      }
+    }
+  }
 
   const categoryAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'category',
@@ -1130,12 +2017,14 @@ export function buildSeriesOption(
     grid: {
       left: isHorizontal ? 140 : 52,
       right: 18,
-      top: 18,
+      top: medianGridTop,
       bottom: gridBottom,
     },
     xAxis: isHorizontal
       ? (valueAxis as XAXisComponentOption)
-      : (categoryAxis as XAXisComponentOption),
+      : medianXAxis
+        ? [categoryAxis as XAXisComponentOption, medianXAxis]
+        : (categoryAxis as XAXisComponentOption),
     yAxis: isHorizontal
       ? (categoryAxis as YAXisComponentOption)
       : (valueAxis as YAXisComponentOption),

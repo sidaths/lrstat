@@ -856,6 +856,47 @@ function buildFromWithUnnest(
   return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
 }
 
+function buildTopSeriesCtesSql(
+  topMode: 'count' | 'percentile',
+  topN: number,
+  topFraction: string
+): string {
+  return topMode === 'percentile'
+    ? `series_counts AS (
+  SELECT b_raw, COUNT(*) AS cnt
+  FROM base
+  GROUP BY b_raw
+),
+series_ranked AS (
+  SELECT
+    b_raw,
+    cnt,
+    SUM(cnt) OVER () AS total_cnt,
+    COALESCE(
+      SUM(cnt) OVER (
+        ORDER BY cnt DESC, b_raw ASC
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ),
+      0
+    ) AS prev_cum
+  FROM series_counts
+),
+top_series AS (
+  SELECT b_raw
+  FROM series_ranked
+  WHERE prev_cum < total_cnt * ${topFraction}
+  ORDER BY cnt DESC, b_raw ASC
+  LIMIT 50
+)`
+    : `top_series AS (
+  SELECT b_raw
+  FROM base
+  GROUP BY b_raw
+  ORDER BY COUNT(*) DESC, b_raw ASC
+  LIMIT ${topN}
+)`;
+}
+
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters
@@ -986,41 +1027,7 @@ ${limitSql}
           ? 'x_total ASC'
           : 'x_total DESC';
 
-  const topSeriesCtes =
-    topMode === 'percentile'
-      ? `series_counts AS (
-  SELECT b_raw, COUNT(*) AS cnt
-  FROM base
-  GROUP BY b_raw
-),
-series_ranked AS (
-  SELECT
-    b_raw,
-    cnt,
-    SUM(cnt) OVER () AS total_cnt,
-    COALESCE(
-      SUM(cnt) OVER (
-        ORDER BY cnt DESC, b_raw ASC
-        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-      ),
-      0
-    ) AS prev_cum
-  FROM series_counts
-),
-top_series AS (
-  SELECT b_raw
-  FROM series_ranked
-  WHERE prev_cum < total_cnt * ${topFraction}
-  ORDER BY cnt DESC, b_raw ASC
-  LIMIT 50
-)`
-      : `top_series AS (
-  SELECT b_raw
-  FROM base
-  GROUP BY b_raw
-  ORDER BY COUNT(*) DESC, b_raw ASC
-  LIMIT ${topN}
-)`;
+  const topSeriesCtes = buildTopSeriesCtesSql(topMode, topN, topFraction);
 
   return `
 WITH base AS (
@@ -1082,6 +1089,119 @@ FROM bucketed b
 JOIN x_totals t ON t.x_val = b.x_val
 GROUP BY b.x_val, b.series_val, t.x_total
 ORDER BY ${xOrderExpr}, row_count DESC
+`.trim();
+}
+
+const DATE_MEDIAN_EXPR =
+  "DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))";
+const DATE_MEDIAN_FILTER = 'year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL';
+
+const EXACT_MEDIAN_SPECS: Partial<
+  Record<DimensionKey, { expr: string; filterExpr: string }>
+> = {
+  year: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
+  year_month: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
+  focal_length_35mm_bucket: {
+    expr: 'focal_length_35mm',
+    filterExpr: 'focal_length_35mm IS NOT NULL AND focal_length_35mm > 0',
+  },
+  focal_length_bucket: {
+    expr: 'focal_length',
+    filterExpr: 'focal_length IS NOT NULL AND focal_length > 0',
+  },
+  aperture_bucket: {
+    expr: 'aperture',
+    filterExpr: 'aperture IS NOT NULL AND aperture > 0',
+  },
+  aperture_35mm_bucket: {
+    expr: 'aperture_35mm',
+    filterExpr: 'aperture_35mm IS NOT NULL AND aperture_35mm > 0',
+  },
+  shutter_bucket: {
+    expr: 'shutter_seconds',
+    filterExpr: 'shutter_seconds IS NOT NULL AND shutter_seconds > 0',
+  },
+  iso_bucket: {
+    expr: 'iso',
+    filterExpr: 'iso IS NOT NULL AND iso > 0',
+  },
+};
+
+/**
+ * Builds a DuckDB query returning the exact numeric median (`x_median`) of the
+ * underlying column or epoch-day date for supported Area and Line charts (per
+ * series when broken down by a second dimension), or `null` when not applicable.
+ */
+export function buildAreaExactMedianQuery(
+  config: ExplorerChartConfig,
+  filters: GlobalFilters
+): string | null {
+  if (config.chartType !== 'area' && config.chartType !== 'line') {
+    return null;
+  }
+  if (config.sortOrder === 'metric_desc' || config.sortOrder === 'metric_asc') {
+    return null;
+  }
+  if (
+    config.metric !== 'count' &&
+    config.metric !== 'pct' &&
+    config.metric !== 'cumulative'
+  ) {
+    return null;
+  }
+  const spec = EXACT_MEDIAN_SPECS[config.xDim];
+  if (!spec) {
+    return null;
+  }
+
+  const whereSql = buildWhereClause(filters);
+  const xSpec = getDimensionSpec(config.xDim, 'x_val');
+  const specs: DimensionSpec[] = [xSpec];
+  const extraConds: string[] = [spec.filterExpr];
+  if (
+    config.hideUnknown &&
+    xSpec.unknownFilterExpr &&
+    xSpec.unknownFilterExpr !== spec.filterExpr
+  ) {
+    extraConds.push(xSpec.unknownFilterExpr);
+  }
+
+  if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
+    const fromSql = buildFromWithUnnest(whereSql, specs, extraConds);
+    return `SELECT MEDIAN(${spec.expr}) AS x_median ${fromSql}`.trim();
+  }
+
+  const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
+  specs.push(bSpec);
+  if (config.hideUnknown && bSpec.unknownFilterExpr) {
+    extraConds.push(bSpec.unknownFilterExpr);
+  }
+  const fromSql = buildFromWithUnnest(whereSql, specs, extraConds);
+  const topN = Math.max(2, Math.min(50, config.topN));
+  const topMode = config.topMode === 'percentile' ? 'percentile' : 'count';
+  const topPct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
+  const topFraction = (topPct / 100).toFixed(4);
+  const topSeriesCtes = buildTopSeriesCtesSql(topMode, topN, topFraction);
+
+  return `
+WITH base AS (
+  SELECT
+    ${bSpec.selectExpr} AS b_raw,
+    ${spec.expr} AS median_val
+  ${fromSql}
+),
+${topSeriesCtes},
+bucketed AS (
+  SELECT
+    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val,
+    median_val
+  FROM base
+)
+SELECT
+  series_val,
+  MEDIAN(median_val) AS x_median
+FROM bucketed
+GROUP BY series_val
 `.trim();
 }
 

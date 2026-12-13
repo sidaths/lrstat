@@ -13,6 +13,7 @@ import {
   GeoComponent,
   GridComponent,
   LegendComponent,
+  MarkLineComponent,
   TooltipComponent,
   VisualMapComponent,
 } from 'echarts/components';
@@ -30,6 +31,7 @@ echarts.use([
   TooltipComponent,
   AxisPointerComponent,
   LegendComponent,
+  MarkLineComponent,
   VisualMapComponent,
   GeoComponent,
   CanvasRenderer,
