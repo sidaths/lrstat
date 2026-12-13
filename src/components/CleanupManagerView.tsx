@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Plus, Search, Trash2 } from 'lucide-react';
 import { PanelCard } from './PanelCard';
+import { ResetArrowIcon } from './SearchableFilterDropdown';
 import {
   createDefaultCleanupRules,
   parseCropFactorValue,
@@ -587,16 +588,29 @@ export function CleanupManagerView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">EXIF, Brand &amp; Location Cleanup Rules</h2>
-            <p className="card-subtitle">
-              Pre-seeded with all regexes, aliases, and brand groupings from{' '}
-              <code>proc_lr_db.py</code> and <code>ss.lrcat</code>. Changes apply live in DuckDB
-              without re-ingesting your <code>.lrcat</code> catalog.
-            </p>
-          </div>
-          <div className="card-actions">
+        <div
+          className="panel-corner-row"
+          style={{ gridTemplateColumns: '25px minmax(0, 1fr) 25px' }}
+        >
+          <div
+            className="panel-corner-main"
+            style={{
+              gridColumn: 2,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 12,
+              textAlign: 'center',
+            }}
+          >
+            <div>
+              <h2 className="card-title">EXIF, Brand &amp; Location Cleanup Rules</h2>
+              <p className="card-subtitle">
+                Pre-seeded with all regexes, aliases, and brand groupings from{' '}
+                <code>proc_lr_db.py</code> and <code>ss.lrcat</code>. Changes apply live in DuckDB
+                without re-ingesting your <code>.lrcat</code> catalog.
+              </p>
+            </div>
             <div className="segmented" role="group" aria-label="Rule category">
               {(
                 [
@@ -618,14 +632,17 @@ export function CleanupManagerView({
                 </button>
               ))}
             </div>
+          </div>
+          <div className="panel-corner-actions" style={{ gridColumn: 3 }}>
             <button
               type="button"
-              className="btn btn-sm"
+              className="filter-reset-btn"
+              aria-label="Reset cleanup rules to defaults"
+              title="Reset cleanup rules to defaults"
               disabled={applying}
               onClick={() => void handleResetDefaults()}
             >
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>Reset Defaults</span>
+              <ResetArrowIcon size={17} strokeWidth={2.4} />
             </button>
           </div>
         </div>

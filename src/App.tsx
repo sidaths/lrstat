@@ -507,11 +507,13 @@ export function App() {
           </section>
         ) : (
           <>
-            <GlobalFilterBar
-              filters={filters}
-              options={filterOptions}
-              onChange={setFilters}
-            />
+            {activeTab !== 'cleanup' && (
+              <GlobalFilterBar
+                filters={filters}
+                options={filterOptions}
+                onChange={setFilters}
+              />
+            )}
             {activeTab === 'overview' && (
               <OverviewDashboard
                 filters={filters}
