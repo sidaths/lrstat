@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
 import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
@@ -19,7 +19,7 @@ export interface GeoRoamInfo {
 
 export interface EChartCardProps {
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   option: EChartsOption;
   height?: number;
   className?: string;
@@ -27,6 +27,7 @@ export interface EChartCardProps {
   emptyMessage?: string;
   mergeOption?: boolean;
   headerRight?: React.ReactNode;
+  fullscreen?: { isFullscreen: boolean; toggleFullscreen: () => void };
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
   onGeoRoam?: (info: GeoRoamInfo) => void;
   onChartReady?: (chart: ECharts | null) => void;
@@ -70,6 +71,7 @@ export function EChartCard({
   emptyMessage,
   mergeOption = false,
   headerRight,
+  fullscreen,
   onPointClick,
   onGeoRoam,
   onChartReady,
@@ -98,7 +100,8 @@ export function EChartCard({
   const legendNamesKeyRef = useRef('');
   const hasHost = !emptyMessage;
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
-  const { isFullscreen, toggleFullscreen } = usePanelFullscreen();
+  const localFullscreen = usePanelFullscreen();
+  const { isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);

@@ -16,6 +16,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 3. **Visualization & Explorer (`src/components/`)**
    - Built with React, TypeScript, and Apache ECharts (with `world-atlas` + `topojson-client` for geo maps).
    - Provides curated dashboards (Overview, Gear & Optics, Travel & Map, Culling & Tags), a Tableau-style Chart Explorer, a saveable Custom Dashboard, and a live Cleanup & Alias Manager.
+   - Uses lazy-loaded MapLibre GL JS with external OpenFreeMap vector tiles (`OpenFreeMapGpsView.tsx`) for the GPS Density Points map, automatically falling back to the bundled ECharts + `world-atlas` vector map when offline or when WebGL is unavailable. Tiles are fetched directly from OpenFreeMap by the user's browser with no LRStat server interaction, keeping catalog processing 100% client-side.
 
 ## Lightroom Classic `.lrcat` Schema Invariants
 - Always open `.lrcat` read-only (`FileSliceVfs` rejects `-wal`/`-shm`/`-journal` so SQLite operates in standalone read-only mode).

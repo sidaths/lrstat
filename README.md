@@ -110,6 +110,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
+- **Interactive Maps:** [MapLibre GL JS](https://maplibre.org/) with [OpenFreeMap](https://openfreemap.org/) vector tiles for GPS Density Points (automatically falling back to the bundled offline map when offline or when WebGL is unavailable). Tiles are fetched directly from OpenFreeMap by your browser with no interaction with the LRStat server, keeping all catalog processing 100% client-side.
 - **Offline Geo:** `world-atlas` (Natural Earth 50m TopoJSON) + `topojson-client`
 - **Testing:** Vitest
 

@@ -846,7 +846,7 @@ class DuckDbEngine {
     filters: GlobalFilters,
     options?: { bounds?: GpsViewportBounds; gridStepDeg?: number; limit?: number }
   ): Promise<GpsQueryResult> {
-    const gridStepDeg = Math.max(0.0002, options?.gridStepDeg ?? 1.5);
+    const gridStepDeg = Math.max(0.00005, options?.gridStepDeg ?? 1.5);
     if (!this.hasData) {
       return { points: [], totalPhotosInView: 0, gridStepDeg, truncated: false };
     }

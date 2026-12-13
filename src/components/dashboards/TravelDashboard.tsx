@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { ECharts, EChartsOption } from '../../lib/echartsCore';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { Download, Minus, Plus, RotateCcw } from 'lucide-react';
 import {
   duckdbEngine,
   gridStepForZoom,
@@ -14,11 +23,25 @@ import {
   ensureWorldMapRegistered,
   getThemeColors,
 } from '../../lib/chartOptions';
-import type { ExplorerChartConfig } from '../../types/photo';
+import {
+  boundsContained,
+  DEFAULT_OPENFREEMAP_ZOOM,
+  getOpenFreeMapStyleUrl,
+  gridStepForMercatorZoom,
+  padBounds,
+  probeOpenFreeMapStyle,
+} from '../../lib/gpsMapUtils';
+import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { EChartCard, type GeoRoamInfo } from '../EChart';
+import { FullscreenButton, PanelHeader, usePanelFullscreen } from '../PanelCard';
+import type { OpenFreeMapHandle } from '../OpenFreeMapGpsView';
 import type { DashboardProps } from './types';
 
+const OpenFreeMapGpsView = lazy(() => import('../OpenFreeMapGpsView'));
+
 type WorldMapMode = 'choropleth' | 'gps';
+type GpsProviderStatus = 'idle' | 'probing' | 'openfreemap' | 'fallback';
+type GpsFallbackReason = 'offline' | 'network' | 'webgl' | null;
 
 const WORLD_CHOROPLETH_CONFIG: ExplorerChartConfig = {
   chartType: 'world_map',
@@ -127,34 +150,10 @@ function escapeHtml(text: string): string {
 }
 
 interface CachedGpsQuery {
+  filters: GlobalFilters;
   gridStepDeg: number;
   paddedBounds?: GpsViewportBounds;
   truncated: boolean;
-}
-
-function padBounds(bounds: GpsViewportBounds, marginFactor = 0.5): GpsViewportBounds {
-  const latSpan = Math.max(0.5, bounds.maxLat - bounds.minLat);
-  const lonSpan = Math.max(0.5, bounds.maxLon - bounds.minLon);
-  return {
-    minLat: Math.max(-90, bounds.minLat - latSpan * marginFactor),
-    maxLat: Math.min(90, bounds.maxLat + latSpan * marginFactor),
-    minLon: Math.max(-180, bounds.minLon - lonSpan * marginFactor),
-    maxLon: Math.min(180, bounds.maxLon + lonSpan * marginFactor),
-  };
-}
-
-function boundsContained(
-  inner: GpsViewportBounds | undefined,
-  outer: GpsViewportBounds | undefined
-): boolean {
-  if (!outer) return true;
-  if (!inner) return false;
-  return (
-    inner.minLat >= outer.minLat &&
-    inner.maxLat <= outer.maxLat &&
-    inner.minLon >= outer.minLon &&
-    inner.maxLon <= outer.maxLon
-  );
 }
 
 export function TravelDashboard({
@@ -164,6 +163,19 @@ export function TravelDashboard({
   onOpenInExplorer,
 }: DashboardProps) {
   const [mapMode, setMapMode] = useState<WorldMapMode>('choropleth');
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [gpsProvider, setGpsProvider] = useState<GpsProviderStatus>('idle');
+  const [fallbackReason, setFallbackReason] = useState<GpsFallbackReason>(null);
+  const fallbackReasonRef = useRef<GpsFallbackReason>(null);
+  fallbackReasonRef.current = fallbackReason;
+  const [probeNonce, setProbeNonce] = useState(0);
+  const openFreeMapRef = useRef<OpenFreeMapHandle | null>(null);
+  const worldCardFullscreen = usePanelFullscreen();
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+
   const [worldRows, setWorldRows] = useState<ExplorerRow[]>([]);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
   const [gpsTotalPadded, setGpsTotalPadded] = useState(0);
@@ -201,13 +213,103 @@ export function TravelDashboard({
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
 
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (mapMode !== 'gps') {
+      setGpsProvider('idle');
+      return;
+    }
+
+    if (fallbackReasonRef.current === 'webgl') {
+      setGpsProvider('fallback');
+      return;
+    }
+
+    if (!isOnline) {
+      fallbackReasonRef.current = 'offline';
+      setFallbackReason('offline');
+      setGpsProvider('fallback');
+      latestGeoViewRef.current = { zoom: 1, bounds: undefined };
+      setGpsZoom(1);
+      setGpsVisibleBounds(undefined);
+      setShouldResetMerge(true);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setGpsProvider('probing');
+    fallbackReasonRef.current = null;
+    setFallbackReason(null);
+
+    void (async () => {
+      const result = await probeOpenFreeMapStyle(getOpenFreeMapStyleUrl(themeRef.current), {
+        signal: controller.signal,
+        timeoutMs: 6000,
+      });
+      if (cancelled || controller.signal.aborted) return;
+
+      if (result.ok) {
+        latestGeoViewRef.current = { zoom: DEFAULT_OPENFREEMAP_ZOOM, bounds: undefined };
+        setGpsZoom(DEFAULT_OPENFREEMAP_ZOOM);
+        setGpsVisibleBounds(undefined);
+        setGpsProvider('openfreemap');
+      } else {
+        latestGeoViewRef.current = { zoom: 1, bounds: undefined };
+        setGpsZoom(1);
+        setGpsVisibleBounds(undefined);
+        setShouldResetMerge(true);
+        fallbackReasonRef.current = result.reason;
+        setFallbackReason(result.reason);
+        setGpsProvider('fallback');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [mapMode, isOnline, probeNonce]);
+
+  const handleOpenFreeMapFallback = useCallback((reason: 'webgl' | 'network') => {
+    if (roamTimerRef.current !== null) {
+      window.clearTimeout(roamTimerRef.current);
+      roamTimerRef.current = null;
+    }
+    fallbackReasonRef.current = reason;
+    setFallbackReason(reason);
+    setGpsProvider('fallback');
+    latestGeoViewRef.current = { zoom: 1, bounds: undefined };
+    setGpsZoom(1);
+    setGpsVisibleBounds(undefined);
+    setShouldResetMerge(true);
+  }, []);
+
   const fetchGps = useCallback(
-    async (zoom: number, bounds?: GpsViewportBounds, force = false) => {
-      const step = gridStepForZoom(zoom);
+    async (
+      zoom: number,
+      bounds?: GpsViewportBounds,
+      force = false,
+      engine: 'openfreemap' | 'echarts' = 'echarts'
+    ) => {
+      const step =
+        engine === 'openfreemap' ? gridStepForMercatorZoom(zoom) : gridStepForZoom(zoom);
+      const activeFilters = filtersRef.current;
       const cached = loadedQueryRef.current;
       if (
         !force &&
         cached &&
+        cached.filters === activeFilters &&
         !cached.truncated &&
         cached.gridStepDeg === step &&
         boundsContained(bounds, cached.paddedBounds)
@@ -217,7 +319,7 @@ export function TravelDashboard({
 
       const paddedBounds = bounds ? padBounds(bounds, 0.5) : undefined;
       const reqId = ++gpsRequestIdRef.current;
-      const res = await duckdbEngine.queryGpsPoints(filtersRef.current, {
+      const res = await duckdbEngine.queryGpsPoints(activeFilters, {
         bounds: paddedBounds,
         gridStepDeg: step,
         limit: 3500,
@@ -225,6 +327,7 @@ export function TravelDashboard({
       if (reqId !== gpsRequestIdRef.current) return;
 
       loadedQueryRef.current = {
+        filters: activeFilters,
         gridStepDeg: res.gridStepDeg,
         paddedBounds,
         truncated: res.truncated,
@@ -250,10 +353,23 @@ export function TravelDashboard({
     setGpsZoom(1);
     setGpsStepDeg(1.5);
     setGpsVisibleBounds(undefined);
+    if (fallbackReasonRef.current !== 'webgl') {
+      fallbackReasonRef.current = null;
+      setFallbackReason(null);
+    }
     setMapMode(next);
   };
 
   useEffect(() => {
+    loadedQueryRef.current = null;
+  }, [filters]);
+
+  useEffect(() => {
+    if (mapMode === 'gps' && gpsProvider === 'idle') {
+      setMapLoading(true);
+      return;
+    }
+
     let cancelled = false;
     setMapLoading(true);
 
@@ -266,13 +382,34 @@ export function TravelDashboard({
           ]);
           if (!cancelled) setWorldRows(rows);
         } else {
-          loadedQueryRef.current = null;
           const view = latestGeoViewRef.current;
-          const step = gridStepForZoom(view.zoom);
+          const step =
+            gpsProvider === 'openfreemap'
+              ? gridStepForMercatorZoom(view.zoom)
+              : gridStepForZoom(view.zoom);
           const paddedBounds = view.bounds ? padBounds(view.bounds, 0.5) : undefined;
+          const cached = loadedQueryRef.current;
+          const isCacheHit =
+            cached !== null &&
+            cached.filters === filters &&
+            !cached.truncated &&
+            cached.gridStepDeg === step &&
+            boundsContained(view.bounds, cached.paddedBounds);
+
+          const worldMapPromise =
+            gpsProvider === 'fallback' ? ensureWorldMapRegistered() : Promise.resolve();
+
+          if (isCacheHit) {
+            await worldMapPromise;
+            if (!cancelled && gpsProvider === 'fallback') {
+              setShouldResetMerge(false);
+            }
+            return;
+          }
+
           const reqId = ++gpsRequestIdRef.current;
           const [, res] = await Promise.all([
-            ensureWorldMapRegistered(),
+            worldMapPromise,
             duckdbEngine.queryGpsPoints(filters, {
               bounds: paddedBounds,
               gridStepDeg: step,
@@ -281,6 +418,7 @@ export function TravelDashboard({
           ]);
           if (!cancelled && reqId === gpsRequestIdRef.current) {
             loadedQueryRef.current = {
+              filters,
               gridStepDeg: res.gridStepDeg,
               paddedBounds,
               truncated: res.truncated,
@@ -289,7 +427,9 @@ export function TravelDashboard({
             setGpsTotalPadded(res.totalPhotosInView);
             setLoadedTruncated(res.truncated);
             setGpsStepDeg(res.gridStepDeg);
-            setShouldResetMerge(false);
+            if (gpsProvider === 'fallback') {
+              setShouldResetMerge(false);
+            }
           }
         }
       } finally {
@@ -301,7 +441,7 @@ export function TravelDashboard({
     return () => {
       cancelled = true;
     };
-  }, [filters, mapMode]);
+  }, [filters, mapMode, gpsProvider]);
 
   useEffect(() => {
     return () => {
@@ -360,20 +500,78 @@ export function TravelDashboard({
         const view = latestGeoViewRef.current;
         setGpsZoom(view.zoom);
         setGpsVisibleBounds(view.bounds);
-        void fetchGps(view.zoom, view.bounds);
+        void fetchGps(view.zoom, view.bounds, false, 'echarts');
       }, 260);
     },
     [fetchGps, mapMode]
   );
 
-  const adjustMapZoom = (factor: number | 'reset') => {
-    const chart = chartInstanceRef.current;
-    if (!chart) return;
+  const handleOpenFreeMapViewportChange = useCallback(
+    (info: { zoom: number; bounds: GpsViewportBounds }) => {
+      if (mapMode !== 'gps' || gpsProvider !== 'openfreemap') return;
+      latestGeoViewRef.current = { zoom: info.zoom, bounds: info.bounds };
+      if (roamTimerRef.current !== null) {
+        window.clearTimeout(roamTimerRef.current);
+      }
+      roamTimerRef.current = window.setTimeout(() => {
+        roamTimerRef.current = null;
+        const view = latestGeoViewRef.current;
+        setGpsZoom(view.zoom);
+        setGpsVisibleBounds(view.bounds);
+        void fetchGps(view.zoom, view.bounds, false, 'openfreemap');
+      }, 180);
+    },
+    [fetchGps, gpsProvider, mapMode]
+  );
 
+  const handleOpenFreeMapCountryClick = useCallback(
+    (country: string) => {
+      if (country && country !== 'Unknown') {
+        onCrossFilter({ countries: [country] });
+      }
+    },
+    [onCrossFilter]
+  );
+
+  const handleOpenFreeMapReady = useCallback((handle: OpenFreeMapHandle | null) => {
+    openFreeMapRef.current = handle;
+  }, []);
+
+  const handleDownloadOpenFreeMapPng = async () => {
+    const url = await openFreeMapRef.current?.exportPng();
+    if (!url) return;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'world-photo-coverage.png';
+    a.click();
+  };
+
+  const adjustMapZoom = (factor: number | 'reset') => {
     if (roamTimerRef.current !== null) {
       window.clearTimeout(roamTimerRef.current);
       roamTimerRef.current = null;
     }
+
+    if (mapMode === 'gps' && gpsProvider === 'openfreemap') {
+      const handle = openFreeMapRef.current;
+      if (!handle) return;
+      if (factor === 'reset') {
+        const targetZoom = handle.resetView() ?? DEFAULT_OPENFREEMAP_ZOOM;
+        loadedQueryRef.current = null;
+        latestGeoViewRef.current = { zoom: targetZoom, bounds: undefined };
+        setGpsZoom(targetZoom);
+        setGpsVisibleBounds(undefined);
+        void fetchGps(targetZoom, undefined, true, 'openfreemap');
+      } else if (factor > 1) {
+        handle.zoomIn();
+      } else {
+        handle.zoomOut();
+      }
+      return;
+    }
+
+    const chart = chartInstanceRef.current;
+    if (!chart) return;
 
     if (factor === 'reset') {
       loadedQueryRef.current = null;
@@ -382,7 +580,7 @@ export function TravelDashboard({
       setGpsVisibleBounds(undefined);
       if (mapMode === 'gps') {
         chart.setOption(worldOption, { notMerge: true });
-        void fetchGps(1, undefined, true);
+        void fetchGps(1, undefined, true, 'echarts');
       } else {
         chart.setOption(
           { series: [{ zoom: 1, center: undefined }] },
@@ -425,7 +623,7 @@ export function TravelDashboard({
       latestGeoViewRef.current = { zoom: nextZoom, bounds };
       setGpsZoom(nextZoom);
       setGpsVisibleBounds(bounds);
-      void fetchGps(nextZoom, bounds);
+      void fetchGps(nextZoom, bounds, false, 'echarts');
     } else {
       chart.setOption({ series: [{ zoom: nextZoom }] }, { notMerge: false });
     }
@@ -577,10 +775,77 @@ export function TravelDashboard({
   const pctOfTotal = (n: number) =>
     locStats.total > 0 ? ((n / locStats.total) * 100).toFixed(1) : '0.0';
 
-  const worldSubtitle =
-    mapMode === 'choropleth'
-      ? `${worldRows.length.toLocaleString()} countries · click a country to filter`
-      : `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid)`;
+  const worldSubtitle: ReactNode =
+    mapMode === 'choropleth' ? (
+      `${worldRows.length.toLocaleString()} countries · click a country to filter`
+    ) : gpsProvider === 'openfreemap' ? (
+      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · z${gpsZoom.toFixed(1)} (${gpsStepDeg}° grid) · OpenFreeMap`
+    ) : gpsProvider === 'probing' ? (
+      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · Loading OpenFreeMap…`
+    ) : (
+      <>
+        {`${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid) · Offline vector map`}
+        {isOnline && fallbackReason === 'network' && (
+          <>
+            {' · '}
+            <button
+              type="button"
+              className="gps-map-retry-btn"
+              onClick={() => setProbeNonce((n) => n + 1)}
+            >
+              Retry OpenFreeMap
+            </button>
+          </>
+        )}
+      </>
+    );
+
+  const worldHeaderRight = (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      <div className="segmented" role="group" aria-label="Map zoom controls">
+        <button
+          type="button"
+          aria-label="Zoom in map"
+          title="Zoom in"
+          onClick={() => adjustMapZoom(2)}
+        >
+          <Plus size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom out map"
+          title="Zoom out"
+          onClick={() => adjustMapZoom(0.5)}
+        >
+          <Minus size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          aria-label="Reset map zoom"
+          title="Reset zoom"
+          onClick={() => adjustMapZoom('reset')}
+        >
+          <RotateCcw size={13} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="segmented" role="group" aria-label="World map view mode">
+        <button
+          type="button"
+          aria-pressed={mapMode === 'choropleth'}
+          onClick={() => handleSwitchMode('choropleth')}
+        >
+          Country Choropleth
+        </button>
+        <button
+          type="button"
+          aria-pressed={mapMode === 'gps'}
+          onClick={() => handleSwitchMode('gps')}
+        >
+          GPS Density Points
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -637,77 +902,95 @@ export function TravelDashboard({
       </section>
 
       <div className="dashboard-grid">
-      <EChartCard
-        className="col-12"
-        title="World Photo Coverage"
-        subtitle={worldSubtitle}
-        height={450}
-        loading={mapLoading}
-        option={worldOption}
-        mergeOption={mapMode === 'gps' && !shouldResetMerge}
-        onChartReady={(c) => {
-          chartInstanceRef.current = c;
-        }}
-        onGeoRoam={handleGeoRoam}
-        headerRight={
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-            <div className="segmented" role="group" aria-label="Map zoom controls">
-              <button
-                type="button"
-                aria-label="Zoom in map"
-                title="Zoom in"
-                onClick={() => adjustMapZoom(2)}
-              >
-                <Plus size={13} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Zoom out map"
-                title="Zoom out"
-                onClick={() => adjustMapZoom(0.5)}
-              >
-                <Minus size={13} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Reset map zoom"
-                title="Reset zoom"
-                onClick={() => adjustMapZoom('reset')}
-              >
-                <RotateCcw size={13} aria-hidden="true" />
-              </button>
+      {mapMode === 'gps' && (gpsProvider === 'openfreemap' || gpsProvider === 'probing') ? (
+        <section
+          className={`card col-12 ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
+        >
+          <PanelHeader
+            title="World Photo Coverage"
+            subtitle={worldSubtitle}
+            toolbar={worldHeaderRight}
+            cornerActions={
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void handleDownloadOpenFreeMapPng()}
+                  disabled={gpsProvider !== 'openfreemap'}
+                  title="Download PNG"
+                  aria-label="Download World Photo Coverage as PNG"
+                >
+                  <Download size={14} aria-hidden="true" />
+                </button>
+                <FullscreenButton
+                  isFullscreen={worldCardFullscreen.isFullscreen}
+                  onToggle={worldCardFullscreen.toggleFullscreen}
+                  title="World Photo Coverage"
+                />
+              </>
+            }
+          />
+          {gpsProvider === 'probing' ? (
+            <div
+              className="gps-map-host gps-map-loading"
+              style={{ blockSize: worldCardFullscreen.isFullscreen ? undefined : 450 }}
+            >
+              Loading OpenFreeMap vector map…
             </div>
-            <div className="segmented" role="group" aria-label="World map view mode">
-              <button
-                type="button"
-                aria-pressed={mapMode === 'choropleth'}
-                onClick={() => handleSwitchMode('choropleth')}
-              >
-                Country Choropleth
-              </button>
-              <button
-                type="button"
-                aria-pressed={mapMode === 'gps'}
-                onClick={() => handleSwitchMode('gps')}
-              >
-                GPS Density Points
-              </button>
-            </div>
-          </div>
-        }
-        onPointClick={(p) => {
-          if (mapMode === 'choropleth' && p.name) {
-            onCrossFilter({ countries: [p.name] });
-          } else if (mapMode === 'gps' && p.name && p.name !== 'Unknown') {
-            onCrossFilter({ countries: [p.name] });
+          ) : (
+            <Suspense
+              fallback={
+                <div
+                  className="gps-map-host gps-map-loading"
+                  style={{ blockSize: worldCardFullscreen.isFullscreen ? undefined : 450 }}
+                >
+                  Loading map…
+                </div>
+              }
+            >
+              <OpenFreeMapGpsView
+                points={gpsPoints}
+                theme={theme}
+                height={450}
+                isFullscreen={worldCardFullscreen.isFullscreen}
+                loading={mapLoading}
+                onViewportChange={handleOpenFreeMapViewportChange}
+                onCountryClick={handleOpenFreeMapCountryClick}
+                onFallback={handleOpenFreeMapFallback}
+                onReady={handleOpenFreeMapReady}
+              />
+            </Suspense>
+          )}
+        </section>
+      ) : (
+        <EChartCard
+          className="col-12"
+          title="World Photo Coverage"
+          subtitle={worldSubtitle}
+          height={450}
+          loading={mapLoading}
+          option={worldOption}
+          mergeOption={mapMode === 'gps' && !shouldResetMerge}
+          fullscreen={worldCardFullscreen}
+          onChartReady={(c) => {
+            chartInstanceRef.current = c;
+          }}
+          onGeoRoam={handleGeoRoam}
+          headerRight={worldHeaderRight}
+          onPointClick={(p) => {
+            if (mapMode === 'choropleth' && p.name) {
+              onCrossFilter({ countries: [p.name] });
+            } else if (mapMode === 'gps' && p.name && p.name !== 'Unknown') {
+              onCrossFilter({ countries: [p.name] });
+            }
+          }}
+          onOpenInExplorer={
+            mapMode === 'choropleth'
+              ? () => onOpenInExplorer(WORLD_CHOROPLETH_CONFIG)
+              : undefined
           }
-        }}
-        onOpenInExplorer={
-          mapMode === 'choropleth'
-            ? () => onOpenInExplorer(WORLD_CHOROPLETH_CONFIG)
-            : undefined
-        }
-      />
+        />
+      )}
 
       <EChartCard
         className="col-8"
