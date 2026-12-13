@@ -563,7 +563,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       postProgress({
         stage: 'reading_lookups',
         percent: 28,
-        message: 'Loading offline 50m world country boundaries...',
+        message: 'Loading offline 10m world country boundaries...',
         totalRows,
       });
       await preloadCountryLookup();

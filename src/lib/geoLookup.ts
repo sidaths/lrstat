@@ -53,7 +53,8 @@ interface CountryPolyIndex {
 
 let cachedGeoJson: WorldGeoJson | null = null;
 let geoJsonPromise: Promise<WorldGeoJson> | null = null;
-let cachedIndex: CountryPolyIndex[] | null = null;
+let cachedLookupIndex: CountryPolyIndex[] | null = null;
+let lookupIndexPromise: Promise<CountryPolyIndex[]> | null = null;
 
 function computeRingBBox(ring: number[][]): RingBBox {
   let minLon = Infinity;
@@ -273,10 +274,7 @@ export function getWorldGeoJsonSync(): WorldGeoJson | null {
   return cachedGeoJson;
 }
 
-function getCountryIndex(): CountryPolyIndex[] {
-  if (cachedIndex) return cachedIndex;
-  const fc = cachedGeoJson;
-  if (!fc) return [];
+function buildCountryIndex(fc: WorldGeoJson): CountryPolyIndex[] {
   const list: CountryPolyIndex[] = [];
 
   for (const f of fc.features) {
@@ -314,16 +312,33 @@ function getCountryIndex(): CountryPolyIndex[] {
     }
   }
 
-  cachedIndex = list;
   return list;
 }
 
 export async function preloadCountryLookup(): Promise<void> {
-  await loadWorldGeoJson();
-  getCountryIndex();
+  if (cachedLookupIndex) return;
+  if (!lookupIndexPromise) {
+    lookupIndexPromise = import('world-atlas/countries-10m.json')
+      .then((mod) => {
+        const topology = (mod.default ?? mod) as unknown as Topology<{
+          countries: GeometryCollection<{ name?: string }>;
+        }>;
+        const geo = buildWorldGeoJson(topology);
+        cachedLookupIndex = buildCountryIndex(geo);
+        return cachedLookupIndex;
+      })
+      .catch((err) => {
+        lookupIndexPromise = null;
+        throw err;
+      });
+  }
+  await lookupIndexPromise;
 }
 
 const COORD_CACHE_LIMIT = 20_000;
+/** 12 nautical miles (UNCLOS territorial sea limit). */
+const COASTAL_SNAP_MAX_KM = 22.224;
+const KM_PER_DEG_LAT = 111.32;
 const coordCache = new Map<number, string | null>();
 let lastMatchedCountry: CountryPolyIndex | null = null;
 
@@ -351,17 +366,121 @@ function pointInCountry(lon: number, lat: number, country: CountryPolyIndex): bo
   return false;
 }
 
+function pointToRingDistSqKm(
+  lon: number,
+  lat: number,
+  rb: RingBBox,
+  latPad: number,
+  lonPad: number,
+  kmPerDegLon: number
+): number {
+  if (
+    lon < rb.minLon - lonPad ||
+    lon > rb.maxLon + lonPad ||
+    lat < rb.minLat - latPad ||
+    lat > rb.maxLat + latPad
+  ) {
+    return Infinity;
+  }
+  const ring = rb.ring;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const x1 = (ring[i][0] - lon) * kmPerDegLon;
+    const y1 = (ring[i][1] - lat) * KM_PER_DEG_LAT;
+    const x2 = (ring[i + 1][0] - lon) * kmPerDegLon;
+    const y2 = (ring[i + 1][1] - lat) * KM_PER_DEG_LAT;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, -(x1 * dx + y1 * dy) / len2)) : 0;
+    const cx = x1 + t * dx;
+    const cy = y1 + t * dy;
+    const d2 = cx * cx + cy * cy;
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+    }
+  }
+  return bestDistSq;
+}
+
+function findNearestCountryWithinKm(
+  lon: number,
+  lat: number,
+  index: CountryPolyIndex[],
+  maxDistKm: number
+): CountryPolyIndex | null {
+  const latPad = maxDistKm / KM_PER_DEG_LAT;
+  const cosLat = Math.max(0.01, Math.cos((lat * Math.PI) / 180));
+  const kmPerDegLon = KM_PER_DEG_LAT * cosLat;
+  const lonPad = maxDistKm / kmPerDegLon;
+  let bestDistSq = maxDistKm * maxDistKm;
+  let bestCountry: CountryPolyIndex | null = null;
+
+  const candidateLons = [lon];
+  if (lon + lonPad > 180) {
+    candidateLons.push(lon - 360);
+  } else if (lon - lonPad < -180) {
+    candidateLons.push(lon + 360);
+  }
+
+  for (let i = 0; i < index.length; i++) {
+    const country = index[i];
+    if (lat < country.minLat - latPad || lat > country.maxLat + latPad) {
+      continue;
+    }
+    for (let k = 0; k < candidateLons.length; k++) {
+      const qLon = candidateLons[k];
+      if (qLon < country.minLon - lonPad || qLon > country.maxLon + lonPad) {
+        continue;
+      }
+      for (let p = 0; p < country.polygons.length; p++) {
+        const poly = country.polygons[p];
+        const outerDistSq = pointToRingDistSqKm(
+          qLon,
+          lat,
+          poly.outer,
+          latPad,
+          lonPad,
+          kmPerDegLon
+        );
+        if (outerDistSq < bestDistSq) {
+          bestDistSq = outerDistSq;
+          bestCountry = country;
+        }
+        for (let h = 0; h < poly.holes.length; h++) {
+          const holeDistSq = pointToRingDistSqKm(
+            qLon,
+            lat,
+            poly.holes[h],
+            latPad,
+            lonPad,
+            kmPerDegLon
+          );
+          if (holeDistSq < bestDistSq) {
+            bestDistSq = holeDistSq;
+            bestCountry = country;
+          }
+        }
+      }
+    }
+  }
+
+  return bestCountry;
+}
+
 /**
- * Offline point-in-polygon country lookup using Natural Earth 50m boundaries.
+ * Offline point-in-polygon country lookup using Natural Earth 10m boundaries
+ * with a 12 NM (22.224 km) UNCLOS territorial-sea coastal snap fallback.
  * Call `preloadCountryLookup()` first; returns null for ocean/unmatched coords.
  */
 export function lookupCountryByCoords(lat: number, lon: number): string | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  if (!cachedLookupIndex || cachedLookupIndex.length === 0) return null;
 
-  const latKey = Math.round((lat + 90) * 500);
-  const lonKey = Math.round((lon + 180) * 500);
-  const cacheKey = latKey * 180001 + lonKey;
+  const latKey = Math.round((lat + 90) * 1000);
+  const lonKey = Math.round((lon + 180) * 1000);
+  const cacheKey = latKey * 360001 + lonKey;
   const cached = coordCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
@@ -369,13 +488,24 @@ export function lookupCountryByCoords(lat: number, lon: number): string | null {
   if (lastMatchedCountry && pointInCountry(lon, lat, lastMatchedCountry)) {
     matched = lastMatchedCountry.name;
   } else {
-    const index = getCountryIndex();
-    for (let i = 0; i < index.length; i++) {
-      const country = index[i];
+    for (let i = 0; i < cachedLookupIndex.length; i++) {
+      const country = cachedLookupIndex[i];
       if (pointInCountry(lon, lat, country)) {
         lastMatchedCountry = country;
         matched = country.name;
         break;
+      }
+    }
+    if (matched === null) {
+      const snapped = findNearestCountryWithinKm(
+        lon,
+        lat,
+        cachedLookupIndex,
+        COASTAL_SNAP_MAX_KM
+      );
+      if (snapped) {
+        lastMatchedCountry = snapped;
+        matched = snapped.name;
       }
     }
   }

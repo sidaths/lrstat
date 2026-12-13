@@ -9,12 +9,12 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 1. **Client-Side Catalog Ingestion (`src/workers/`)**
    - Uses `wa-sqlite` with a custom read-only `FileSliceVfs` (`File.slice()` + `FileReaderSync` + 64 KB aligned LRU block cache) inside a Web Worker.
    - Reads only the needed metadata B-tree pages (~130–180 MB) from multi-GB `.lrcat` catalogs (tested on 11.4 GB / 184,705 rows) using 64-bit offsets without loading the file into RAM.
-   - Decodes Lightroom APEX values, validates dates, computes buckets, optionally fills missing countries offline via Natural Earth polygon lookup, and streams columnar Arrow IPC back to the main thread.
+   - Decodes Lightroom APEX values, validates dates, computes buckets, optionally fills missing countries offline via Natural Earth 10m polygon lookup (`world-atlas/countries-10m.json`, lazy-loaded only in the worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) nearest-polygon coastal snap fallback when strict containment misses (covering coastal cliffs, lagoons, small unmapped atolls like the Maldives, and territorial-water/coastal-approach shots while keeping international waters `Unknown`), and streams columnar Arrow IPC back to the main thread.
 2. **In-Browser Analytics & Compact Snapshots (`src/lib/duckdbEngine.ts`)**
    - `@duckdb/duckdb-wasm` ingests the Arrow IPC stream, exports a ZSTD-compressed `.parquet` snapshot (~5–15 MB) that can be cached in OPFS/IndexedDB or downloaded locally.
    - Semantic cleanup rules (camera/lens/country regexes and aliases from `proc_lr_db.py`) and the compact v2 camera metadata lookup (`public/camera-sensors.json`) are applied dynamically in DuckDB `photos_clean` materialization so rules, canonical camera names/brands, mounts, types, sensor formats, and 35mm-equivalent focal length / aperture update live without re-ingesting `.lrcat`.
 3. **Visualization & Explorer (`src/components/`)**
-   - Built with React, TypeScript, and Apache ECharts (with `world-atlas` + `topojson-client` for geo maps).
+   - Built with React, TypeScript, and Apache ECharts (with `world-atlas/countries-50m.json` + `topojson-client` for geo maps — intentionally kept at 50m and decoupled from the 10m worker lookup to avoid UI bundle bloat and Canvas 2D pan/hover jank from 522k-vertex `CompoundPath` countries).
    - Provides curated dashboards (Overview, Gear & Optics, Travel & Map, Culling & Tags), a Tableau-style Chart Explorer, a saveable Custom Dashboard, and a live Cleanup & Alias Manager.
    - Uses lazy-loaded MapLibre GL JS with external OpenFreeMap vector tiles (`OpenFreeMapGpsView.tsx`) for the GPS Density Points map, automatically falling back to the bundled ECharts + `world-atlas` vector map when offline or when WebGL is unavailable. Tiles are fetched directly from OpenFreeMap by the user's browser with no LRStat server interaction, keeping catalog processing 100% client-side.
 
