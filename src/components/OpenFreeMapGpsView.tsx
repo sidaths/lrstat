@@ -120,6 +120,13 @@ export function OpenFreeMapGpsView({
 
     mapRef.current = map;
 
+    const attribEl = el.querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+    if (attribEl) {
+      attribEl.classList.add('maplibregl-compact');
+      attribEl.classList.remove('maplibregl-compact-show');
+      attribEl.removeAttribute('open');
+    }
+
     const popup = new Popup({
       closeButton: false,
       closeOnClick: false,

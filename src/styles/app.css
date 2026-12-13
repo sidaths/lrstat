@@ -1407,7 +1407,7 @@
 .gps-map-host .maplibregl-ctrl-attrib {
   background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   color: var(--text-muted);
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   font-size: 11px;
 }
 
