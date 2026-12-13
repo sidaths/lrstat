@@ -1089,7 +1089,7 @@
 .app-main {
   padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
   padding-block: 12px max(20px, env(safe-area-inset-bottom));
-  max-inline-size: 1680px;
+  max-inline-size: 2520px;
   inline-size: 100%;
   margin-inline: auto;
   display: flex;
