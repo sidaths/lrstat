@@ -10,7 +10,9 @@ import {
 import { buildHeatmapEChartOption, buildSeriesOption } from '../../lib/chartOptions';
 import {
   formatBytes,
+  formatBytesPerItem,
   formatDurationMs,
+  formatPercentSigFigs,
   formatProcessedTimestamp,
 } from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
@@ -501,18 +503,36 @@ export function OverviewDashboard({
                 <dd className="catalog-info-value">
                   {formatBytes(metadata.sourceFileSizeBytes)}
                 </dd>
-                {metadata.bytesReadFromDisk !== undefined && (
-                  <dd className="catalog-info-sub">
-                    Read {formatBytes(metadata.bytesReadFromDisk)}
-                    {metadata.sourceFileSizeBytes
-                      ? ` (${((metadata.bytesReadFromDisk / metadata.sourceFileSizeBytes) * 100).toFixed(1)}%)`
-                      : ''}
-                  </dd>
-                )}
+                {(() => {
+                  const perItem = formatBytesPerItem(
+                    metadata.sourceFileSizeBytes,
+                    metadata.totalRows
+                  );
+                  const readPart =
+                    metadata.bytesReadFromDisk !== undefined
+                      ? `Read ${formatBytes(metadata.bytesReadFromDisk)}${
+                          metadata.sourceFileSizeBytes
+                            ? ` (${((metadata.bytesReadFromDisk / metadata.sourceFileSizeBytes) * 100).toFixed(1)}%)`
+                            : ''
+                        }`
+                      : null;
+                  const sub = [perItem, readPart].filter(Boolean).join(' · ');
+                  return sub ? <dd className="catalog-info-sub">{sub}</dd> : null;
+                })()}
               </div>
               <div className="catalog-info-item">
                 <dt className="catalog-info-label">Snapshot Size</dt>
                 <dd className="catalog-info-value">{formatBytes(metadata.parquetBytes)}</dd>
+                {(() => {
+                  const snapshotPct = formatPercentSigFigs(
+                    metadata.parquetBytes,
+                    metadata.sourceFileSizeBytes,
+                    2
+                  );
+                  return snapshotPct ? (
+                    <dd className="catalog-info-sub">{snapshotPct} of catalog</dd>
+                  ) : null;
+                })()}
               </div>
               <div className="catalog-info-item">
                 <dt className="catalog-info-label">GPS Data</dt>

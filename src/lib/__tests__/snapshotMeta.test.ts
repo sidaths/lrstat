@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildLrstatDownloadFilename,
   formatBytes,
+  formatBytesPerItem,
   formatDurationMs,
+  formatPercentSigFigs,
   formatProcessedTimestamp,
   parseEmbeddedSnapshotMetadata,
 } from '../snapshotMeta';
@@ -39,6 +41,22 @@ describe('snapshotMeta', () => {
     expect(formatDurationMs(42)).toBe('< 0.1s');
     expect(formatDurationMs(1420)).toBe('1.4s');
     expect(formatDurationMs(125_000)).toBe('2m 5s');
+  });
+
+  it('formats significant-digit percentages and per-item byte footprints', () => {
+    expect(formatPercentSigFigs(3_770_927, 11_412_905_984, 2)).toBe('0.033%');
+    expect(formatPercentSigFigs(0.0996, 100, 2)).toBe('0.10%');
+    expect(formatPercentSigFigs(0.03001, 100, 2)).toBe('0.030%');
+    expect(formatPercentSigFigs(1.24, 100, 2)).toBe('1.2%');
+    expect(formatPercentSigFigs(12.6, 100, 2)).toBe('13%');
+    expect(formatPercentSigFigs(0, 100, 2)).toBe('0%');
+    expect(formatPercentSigFigs(undefined, 100, 2)).toBeNull();
+    expect(formatPercentSigFigs(10, 0, 2)).toBeNull();
+    expect(formatPercentSigFigs(-1, 100, 2)).toBeNull();
+
+    expect(formatBytesPerItem(11_412_905_984, 184_705)).toBe('60.3 KB / item');
+    expect(formatBytesPerItem(undefined, 100)).toBeNull();
+    expect(formatBytesPerItem(1024, 0)).toBeNull();
   });
 
   it('formats valid timestamps and rejects invalid ones', () => {
