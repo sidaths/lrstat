@@ -994,6 +994,91 @@
   padding: 4px 8px;
 }
 
+/* Searchable Single-Select Dropdown */
+.sfd-box.ssd-box {
+  inline-size: 100%;
+  max-inline-size: none;
+}
+
+.sfd-trigger.ssd-trigger {
+  inline-size: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.sfd-chevron.ssd-chevron {
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease;
+}
+
+.sfd-box.ssd-box.is-open .sfd-chevron.ssd-chevron {
+  transform: rotate(180deg);
+}
+
+.ssd-option-btn {
+  inline-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ssd-option-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ssd-option-btn:hover:not(:disabled),
+.ssd-option-btn.is-highlighted:not(:disabled) {
+  background: var(--bg-elevated);
+}
+
+.ssd-option-btn.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ssd-option-btn.is-selected.is-highlighted {
+  background: var(--accent-soft);
+}
+
+.ssd-option-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ssd-option-desc {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ssd-check {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
 /* Main Workspace */
 .app-main {
   padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
@@ -1606,12 +1691,12 @@
 /* Explorer Layout */
 .explorer-layout {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: 370px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1020px) {
   .explorer-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1653,7 +1738,91 @@
 .preset-list {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
+}
+
+.preset-chip {
+  --chip-bg: var(--bg-elevated);
+  --chip-bg-hover: var(--bg-subtle);
+  --chip-border: var(--border-strong);
+  --chip-text: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--chip-border);
+  background: var(--chip-bg);
+  color: var(--chip-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.12s ease;
+}
+
+.preset-chip:hover {
+  background: var(--chip-bg-hover);
+}
+
+.preset-chip:active {
+  transform: scale(0.98);
+}
+
+.preset-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.preset-chip.is-active {
+  box-shadow: 0 0 0 1px var(--chip-border), var(--shadow-sm);
+}
+
+.preset-chip[data-tone='stacked100'] {
+  --chip-bg: var(--preset-stacked100-bg);
+  --chip-bg-hover: var(--preset-stacked100-bg-hover);
+  --chip-border: var(--preset-stacked100-border);
+  --chip-text: var(--preset-stacked100-text);
+}
+
+.preset-chip[data-tone='stacked'] {
+  --chip-bg: var(--preset-stacked-bg);
+  --chip-bg-hover: var(--preset-stacked-bg-hover);
+  --chip-border: var(--preset-stacked-border);
+  --chip-text: var(--preset-stacked-text);
+}
+
+.preset-chip[data-tone='bar'] {
+  --chip-bg: var(--preset-bar-bg);
+  --chip-bg-hover: var(--preset-bar-bg-hover);
+  --chip-border: var(--preset-bar-border);
+  --chip-text: var(--preset-bar-text);
+}
+
+.preset-chip[data-tone='heatmap'] {
+  --chip-bg: var(--preset-heatmap-bg);
+  --chip-bg-hover: var(--preset-heatmap-bg-hover);
+  --chip-border: var(--preset-heatmap-border);
+  --chip-text: var(--preset-heatmap-text);
+}
+
+.preset-chip[data-tone='trend'] {
+  --chip-bg: var(--preset-trend-bg);
+  --chip-bg-hover: var(--preset-trend-bg-hover);
+  --chip-border: var(--preset-trend-border);
+  --chip-text: var(--preset-trend-text);
+}
+
+.preset-chip[data-tone='part'] {
+  --chip-bg: var(--preset-part-bg);
+  --chip-bg-hover: var(--preset-part-bg-hover);
+  --chip-border: var(--preset-part-border);
+  --chip-text: var(--preset-part-text);
 }
 
 .error-banner {
