@@ -72,6 +72,7 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 | `npm run test` | Run the Vitest unit test suite once |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |
+| `npm run update:iphone-db` | Fetch latest Apple iPhone EXIF identifier mappings and rebuild `src/lib/iphoneModelAliases.ts` |
 
 ---
 
@@ -87,7 +88,8 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 ├── public/
 │   └── camera-sensors.json   # Pruned offline v2 camera metadata & crop-factor lookup database
 ├── scripts/
-│   └── update-camera-db.mjs  # Standalone script to refresh camera-sensors.json from upstream sources
+│   ├── update-camera-db.mjs     # Standalone script to refresh camera-sensors.json from upstream sources
+│   └── update-iphone-aliases.mjs # Standalone script to refresh src/lib/iphoneModelAliases.ts
 └── src/
     ├── App.tsx               # App shell, ingest orchestration, OPFS hydration
     ├── types/                # Photo schema, filters, chart configs, snapshot metadata
@@ -129,9 +131,10 @@ LRStat bundles compact, offline reference datasets derived from the following op
 - **[Lensfun](https://github.com/lensfun/lensfun)** (`CC-BY-SA-3.0`) — Primary EXIF camera crop-factor database.
 - **[LeaveStyleCode CameraDatabase](https://github.com/leavestylecode/CameraDatabase)** (`MIT`) — Secondary digital camera crop-factor and specification dataset.
 - **[AliceVision SensorDB](https://github.com/alicevision/sensordb)** (`MPL-2.0`) — Tertiary EXIF sensor-width database covering drones, compacts, and legacy bodies.
+- **[apple-device-identifiers](https://github.com/kyle-seongwoo-jun/apple-device-identifiers)** (`MIT`) — Hardware identifier to marketing name mappings for baked iPhone EXIF aliases (`src/lib/iphoneModelAliases.ts`).
 - **[Natural Earth](https://www.naturalearthdata.com/)** via **[world-atlas](https://github.com/topojson/world-atlas)** (`ISC` / Public Domain) — Offline GPS country reverse-geocoding and world map boundaries.
 
-Run `npm run update:camera-db` to fetch the latest upstream camera datasets and regenerate the compact pruned lookup file (`public/camera-sensors.json`, plus `dist/camera-sensors.json` when present) used at runtime.
+Run `npm run update:camera-db` to fetch the latest upstream camera datasets and regenerate the compact pruned lookup file (`public/camera-sensors.json`, plus `dist/camera-sensors.json` when present) used at runtime, or `npm run update:iphone-db` to refresh the baked iPhone EXIF aliases.
 
 ---
 

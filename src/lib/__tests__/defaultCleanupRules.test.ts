@@ -12,9 +12,13 @@ import {
 describe('defaultCleanupRules', () => {
   const rules = createDefaultCleanupRules();
 
-  it('normalizes non-DB camera names and applies default Sony Alpha post-regex', () => {
+  it('normalizes non-DB camera names, baked iPhone identifiers, and default Sony Alpha post-regex', () => {
     expect(applyFieldCleanup('FC7303', rules.camera)).toBe('DJI Mini 2');
     expect(applyFieldCleanup('iPhone18,2', rules.camera)).toBe('iPhone 17 Pro Max');
+    expect(applyFieldCleanup('iPhone18,4', rules.camera)).toBe('iPhone Air');
+    expect(applyFieldCleanup('iPhone16,2', rules.camera)).toBe('iPhone 15 Pro Max');
+    expect(applyFieldCleanup('iPhone14,2', rules.camera)).toBe('iPhone 13 Pro');
+    expect(applyFieldCleanup('iPhone1,1', rules.camera)).toBe('iPhone');
     expect(applyFieldCleanup('ILCE-1M2', rules.camera)).toBe('ILCE-1M2');
     expect(applyRegexList('Sony Alpha 7R IV', rules.camera.postRegexes)).toBe('Sony α7R IV');
     expect(applyRegexList('Sony Alpha 1 II', rules.camera.postRegexes)).toBe('Sony α1 II');

@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "update:camera-db": "node scripts/update-camera-db.mjs",
+    "update:iphone-db": "node scripts/update-iphone-aliases.mjs",
     "deploy:hosting": "npm run build && firebase deploy --only hosting"
   },
   "dependencies": {

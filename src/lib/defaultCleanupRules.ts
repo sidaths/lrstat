@@ -1,4 +1,5 @@
 import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
+import { IPHONE_MODEL_ALIASES } from './iphoneModelAliases';
 
 /**
  * Default EXIF, brand, and location cleanup rules ported from Data/proc_lr_db.py
@@ -10,7 +11,12 @@ export function createDefaultCleanupRules(): CleanupRules {
       regexes: [],
       aliases: [
         { id: 'cam-8', from: 'FC7303', to: 'DJI Mini 2', enabled: true },
-        { id: 'cam-20', from: 'iPhone18,2', to: 'iPhone 17 Pro Max', enabled: true },
+        ...IPHONE_MODEL_ALIASES.map(([from, to]) => ({
+          id: `cam-iphone-${from.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+          from,
+          to,
+          enabled: true,
+        })),
       ],
       postRegexes: [
         {
