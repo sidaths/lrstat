@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FolderUp } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
+import { Footer } from './components/Footer';
 import { Header, type ActiveTab } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
@@ -604,6 +605,8 @@ export function App() {
           </>
         )}
       </main>
+
+      <Footer />
 
       <ImportDialog
         open={importOpen}
