@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { ECharts, EChartsOption } from '../../lib/echartsCore';
-import { Camera, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Camera, Minus, Plus } from 'lucide-react';
 import {
   duckdbEngine,
   gridStepForZoom,
@@ -34,6 +34,7 @@ import {
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { EChartCard, type GeoRoamInfo } from '../EChart';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from '../PanelCard';
+import { ResetArrowIcon } from '../SearchableFilterDropdown';
 import type { OpenFreeMapHandle } from '../OpenFreeMapGpsView';
 import type { DashboardProps } from './types';
 
@@ -825,7 +826,7 @@ export function TravelDashboard({
           title="Reset zoom"
           onClick={() => adjustMapZoom('reset')}
         >
-          <RotateCcw size={13} aria-hidden="true" />
+          <ResetArrowIcon size={13} strokeWidth={2.2} />
         </button>
       </div>
       <div className="segmented" role="group" aria-label="World map view mode">
