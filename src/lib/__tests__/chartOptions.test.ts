@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyResponsiveHeatmapGrid,
   applyResponsiveLegend,
+  buildActiveLegendPatch,
   buildActiveMultiSeriesMedianPatch,
   buildHeatmapEChartOption,
   buildSeriesOption,
@@ -16,6 +17,7 @@ import {
   extractLegendNames,
   formatChartDataSummary,
   getThemeColors,
+  hasInteractiveSeriesLegend,
   hasMultiSeriesMedians,
   MAX_MULTI_SERIES_MEDIANS,
   MULTI_SERIES_MEDIAN_ID_PREFIX,
@@ -1565,5 +1567,105 @@ describe('chartOptions theming', () => {
       expect(s.markLine.data[0].lineStyle.opacity).toBe(0.1);
       expect(s.markLine.data[0].label).toMatchObject({ show: false, opacity: 0 });
     }
+  });
+
+  it('fades non-active legend items on multi-series charts across 1-row and 2-row layouts', () => {
+    const singleBar = buildSeriesOption(
+      { chartType: 'bar', metric: 'count', xDim: 'year' },
+      [
+        { x_val: '2023', series_val: 'Total', metric_val: 10, row_count: 10 },
+        { x_val: '2024', series_val: 'Total', metric_val: 20, row_count: 20 },
+      ],
+      'dark'
+    );
+    expect(hasInteractiveSeriesLegend(singleBar)).toBe(false);
+    expect(buildActiveLegendPatch(singleBar, 640, 0, 'Total')).toBeNull();
+
+    const pieChart = buildSeriesOption(
+      { chartType: 'pie', metric: 'count', xDim: 'camera' },
+      [
+        { x_val: 'Sony A7 IV', series_val: 'Total', metric_val: 50, row_count: 50 },
+        { x_val: 'Leica Q3', series_val: 'Total', metric_val: 30, row_count: 30 },
+      ],
+      'dark'
+    );
+    expect(hasInteractiveSeriesLegend(pieChart)).toBe(false);
+    expect(buildActiveLegendPatch(pieChart, 640, 0, 'Sony A7 IV')).toBeNull();
+
+    const multiBar = buildSeriesOption(
+      { chartType: 'stacked_bar', metric: 'count', xDim: 'year' },
+      [
+        { x_val: '2023', series_val: 'Sony A7 IV', metric_val: 40, row_count: 40 },
+        { x_val: '2023', series_val: 'Leica Q3', metric_val: 20, row_count: 20 },
+        { x_val: '2024', series_val: 'Ricoh GR III', metric_val: 15, row_count: 15 },
+      ],
+      'dark'
+    );
+    expect(hasInteractiveSeriesLegend(multiBar)).toBe(true);
+
+    // Wide container -> single-row legend object
+    const oneRowPatch = buildActiveLegendPatch(
+      multiBar,
+      900,
+      0,
+      'Leica Q3',
+      { 'Ricoh GR III': false }
+    ) as {
+      legend: {
+        data: Array<{
+          name: string;
+          itemStyle: { opacity: number };
+          lineStyle: { opacity: number };
+          textStyle: { opacity: number };
+        }>;
+        selected?: Record<string, boolean>;
+      };
+    };
+    expect(Array.isArray(oneRowPatch.legend)).toBe(false);
+    expect(oneRowPatch.legend.selected).toEqual({ 'Ricoh GR III': false });
+    expect(oneRowPatch.legend.data).toEqual([
+      {
+        name: 'Sony A7 IV',
+        itemStyle: { opacity: 0.25 },
+        lineStyle: { opacity: 0.25 },
+        textStyle: { opacity: 0.25 },
+      },
+      {
+        name: 'Leica Q3',
+        itemStyle: { opacity: 1 },
+        lineStyle: { opacity: 1 },
+        textStyle: { opacity: 1 },
+      },
+      {
+        name: 'Ricoh GR III',
+        itemStyle: { opacity: 0.25 },
+        lineStyle: { opacity: 0.25 },
+        textStyle: { opacity: 0.25 },
+      },
+    ]);
+
+    // Clearing restores plain string legend items
+    const clearedOneRow = buildActiveLegendPatch(multiBar, 900, 0, null) as {
+      legend: { data: string[] };
+    };
+    expect(clearedOneRow.legend.data).toEqual(['Sony A7 IV', 'Leica Q3', 'Ricoh GR III']);
+
+    // Narrow container -> 2-row legend array `[row0, row1]`
+    const twoRowPatch = buildActiveLegendPatch(multiBar, 240, 0, 'Sony A7 IV') as {
+      legend: Array<{
+        data: Array<{
+          name: string;
+          itemStyle: { opacity: number };
+          lineStyle: { opacity: number };
+          textStyle: { opacity: number };
+        }>;
+      }>;
+    };
+    expect(Array.isArray(twoRowPatch.legend)).toBe(true);
+    expect(twoRowPatch.legend).toHaveLength(2);
+    const flatItems = twoRowPatch.legend.flatMap((row) => row.data);
+    expect(flatItems.find((item) => item.name === 'Sony A7 IV')?.textStyle.opacity).toBe(1);
+    expect(flatItems.find((item) => item.name === 'Leica Q3')?.textStyle.opacity).toBe(0.25);
+    expect(flatItems.find((item) => item.name === 'Ricoh GR III')?.lineStyle.opacity).toBe(0.25);
   });
 });

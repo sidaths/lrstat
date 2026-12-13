@@ -378,8 +378,17 @@ export function computeLegendLayout(names: string[], containerWidth = 640): Lege
   };
 }
 
+type LegendRowDataItem =
+  | string
+  | {
+      name: string;
+      itemStyle: { opacity: number };
+      lineStyle: { opacity: number };
+      textStyle: { opacity: number };
+    };
+
 function createLegendRowOption(
-  data: string[],
+  data: LegendRowDataItem[],
   bottom: number,
   tc: ChartThemeColors,
   itemGap = 10,
@@ -405,20 +414,98 @@ function buildLegendOptionForPage(
   pageIndex: number,
   tc: ChartThemeColors,
   itemGap = 10,
-  selected?: Record<string, boolean>
+  selected?: Record<string, boolean>,
+  activeSeriesName: string | null = null
 ): NonNullable<EChartsOption['legend']> {
   const safePage = Math.max(0, Math.min(pageIndex, layout.pages.length - 1));
   const pageRows = layout.pages[safePage] ?? [[]];
+  const mapRowData = (names: string[]): LegendRowDataItem[] => {
+    if (activeSeriesName === null) {
+      return names;
+    }
+    return names.map((name) => {
+      const opacity = name === activeSeriesName ? 1 : 0.25;
+      return {
+        name,
+        itemStyle: { opacity },
+        lineStyle: { opacity },
+        textStyle: { opacity },
+      };
+    });
+  };
   if (layout.rows === 1) {
-    return createLegendRowOption(pageRows[0] ?? [], 0, tc, itemGap, selected);
+    return createLegendRowOption(mapRowData(pageRows[0] ?? []), 0, tc, itemGap, selected);
   }
   if (pageRows.length === 1) {
-    return createLegendRowOption(pageRows[0], 24, tc, itemGap, selected);
+    return createLegendRowOption(mapRowData(pageRows[0]), 24, tc, itemGap, selected);
   }
   return [
-    createLegendRowOption(pageRows[0], 24, tc, itemGap, selected),
-    createLegendRowOption(pageRows[1], 0, tc, itemGap, selected),
+    createLegendRowOption(mapRowData(pageRows[0]), 24, tc, itemGap, selected),
+    createLegendRowOption(mapRowData(pageRows[1]), 0, tc, itemGap, selected),
   ];
+}
+
+/**
+ * Returns true if the ECharts option renders a multi-series legend that can
+ * dim inactive legend items when hovering a series or legend entry.
+ */
+export function hasInteractiveSeriesLegend(option: EChartsOption): boolean {
+  if (!option.legend) return false;
+  const seriesArr = Array.isArray(option.series)
+    ? option.series
+    : option.series
+      ? [option.series]
+      : [];
+  if (seriesArr.length === 0) return false;
+  const first = seriesArr[0] as { type?: unknown };
+  if (first?.type === 'pie') return false;
+  return extractLegendNames(option).length > 1;
+}
+
+/**
+ * Builds a partial `{ legend }` patch dimming non-active legend items when a
+ * series is hovered (or restoring full opacity when `activeSeriesName` is null).
+ */
+export function buildActiveLegendPatch(
+  option: EChartsOption,
+  containerWidth: number,
+  page: number,
+  activeSeriesName: string | null,
+  selected?: Record<string, boolean>
+): Pick<EChartsOption, 'legend'> | null {
+  if (!hasInteractiveSeriesLegend(option) || containerWidth <= 0) {
+    return null;
+  }
+  const baseLegend = (Array.isArray(option.legend) ? option.legend[0] : option.legend) as
+    | {
+        itemGap?: number;
+        textStyle?: { color?: string };
+        pageIconInactiveColor?: string;
+      }
+    | undefined;
+  if (!baseLegend) {
+    return null;
+  }
+  const names = extractLegendNames(option);
+  if (names.length <= 1) {
+    return null;
+  }
+  const itemGap = baseLegend.itemGap ?? 10;
+  const textColor = String(baseLegend.textStyle?.color ?? '#c8cdd5');
+  const mutedColor = String(baseLegend.pageIconInactiveColor ?? '#8e96a3');
+  const tc = { text: textColor, muted: mutedColor } as ChartThemeColors;
+  const layout = computeLegendLayout(names, containerWidth);
+  const safePage = Math.max(0, Math.min(page, layout.pages.length - 1));
+  return {
+    legend: buildLegendOptionForPage(
+      layout,
+      safePage,
+      tc,
+      itemGap,
+      selected,
+      activeSeriesName
+    ),
+  };
 }
 
 export function buildLegendOption(

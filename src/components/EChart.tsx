@@ -3,9 +3,11 @@ import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
 import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
+  buildActiveLegendPatch,
   buildActiveMultiSeriesMedianPatch,
   ensureWorldMapRegistered,
   extractLegendNames,
+  hasInteractiveSeriesLegend,
   hasMultiSeriesMedians,
   isWorldMapRegistered,
   MULTI_SERIES_MEDIAN_ID_PREFIX,
@@ -152,7 +154,11 @@ export function EChartCard({
 
     const applyActiveMedianSeries = (nextSeries: string | null) => {
       cancelPendingMedianClear();
-      if (chart.isDisposed() || !hasMultiSeriesMedians(optionRef.current)) {
+      if (
+        chart.isDisposed() ||
+        (!hasMultiSeriesMedians(optionRef.current) &&
+          !hasInteractiveSeriesLegend(optionRef.current))
+      ) {
         return;
       }
       if (nextSeries !== null && legendSelectedRef.current[nextSeries] === false) {
@@ -163,11 +169,24 @@ export function EChartCard({
         return;
       }
       activeMedianSeriesRef.current = nextSeries;
-      const patch = buildActiveMultiSeriesMedianPatch(optionRef.current, nextSeries);
-      if (!patch) {
+      const medianPatch = buildActiveMultiSeriesMedianPatch(optionRef.current, nextSeries);
+      const legendPatch = buildActiveLegendPatch(
+        optionRef.current,
+        hostWidthRef.current || 640,
+        legendPageRef.current,
+        nextSeries,
+        legendSelectedRef.current
+      );
+      if (!medianPatch && !legendPatch) {
         return;
       }
-      chart.setOption(patch, { notMerge: false });
+      chart.setOption(
+        {
+          ...(medianPatch ?? {}),
+          ...(legendPatch ?? {}),
+        },
+        { notMerge: false }
+      );
       if (nextSeries !== null) {
         internalHighlightRef.current = true;
         try {
@@ -436,6 +455,11 @@ export function EChartCard({
 
   const handleLegendPageChange = (nextPage: number) => {
     const clamped = Math.max(0, Math.min(nextPage, legendTotalPages - 1));
+    if (clearMedianRafRef.current !== null) {
+      cancelAnimationFrame(clearMedianRafRef.current);
+      clearMedianRafRef.current = null;
+    }
+    activeMedianSeriesRef.current = null;
     legendPageRef.current = clamped;
     setLegendPage(clamped);
     const resolved = resolveResponsiveLegend(
