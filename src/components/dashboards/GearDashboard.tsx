@@ -60,6 +60,28 @@ const TOP_LENS_BRANDS_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
+const SENSOR_FORMATS_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'sensor_format',
+  yDim: 'camera_brand',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const CAMERA_MOUNTS_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'camera_mount',
+  yDim: 'camera_brand',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+};
+
 const FOCAL_LENGTH_CONFIG: ExplorerChartConfig = {
   chartType: 'bar',
   xDim: 'focal_length_35mm_bucket',
@@ -125,6 +147,8 @@ const APERTURE_Y_ORDER: string[] = APERTURE_BUCKET_ORDER.filter(
 interface GearData {
   cameras: ExplorerRow[];
   cameraBrands: ExplorerRow[];
+  sensorFormats: ExplorerRow[];
+  cameraMounts: ExplorerRow[];
   lenses: ExplorerRow[];
   lensBrands: ExplorerRow[];
   focalLengths: ExplorerRow[];
@@ -137,6 +161,8 @@ interface GearData {
 const EMPTY_DATA: GearData = {
   cameras: [],
   cameraBrands: [],
+  sensorFormats: [],
+  cameraMounts: [],
   lenses: [],
   lensBrands: [],
   focalLengths: [],
@@ -162,6 +188,8 @@ export function GearDashboard({
     Promise.all([
       duckdbEngine.queryExplorer(TOP_CAMERAS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_CAMERA_BRANDS_CONFIG, filters),
+      duckdbEngine.queryExplorer(SENSOR_FORMATS_CONFIG, filters),
+      duckdbEngine.queryExplorer(CAMERA_MOUNTS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENSES_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENS_BRANDS_CONFIG, filters),
       duckdbEngine.queryExplorer(FOCAL_LENGTH_CONFIG, filters),
@@ -179,6 +207,8 @@ export function GearDashboard({
         ([
           cameras,
           cameraBrands,
+          sensorFormats,
+          cameraMounts,
           lenses,
           lensBrands,
           focalLengths,
@@ -191,6 +221,8 @@ export function GearDashboard({
           setData({
             cameras: cameras.slice(0, TOP_CAMERAS_CONFIG.topN),
             cameraBrands: cameraBrands.slice(0, TOP_CAMERA_BRANDS_CONFIG.topN),
+            sensorFormats: sensorFormats.slice(0, SENSOR_FORMATS_CONFIG.topN),
+            cameraMounts: cameraMounts.slice(0, CAMERA_MOUNTS_CONFIG.topN),
             lenses: lenses.slice(0, TOP_LENSES_CONFIG.topN),
             lensBrands: lensBrands.slice(0, TOP_LENS_BRANDS_CONFIG.topN),
             focalLengths,
@@ -232,6 +264,16 @@ export function GearDashboard({
   const lensBrandsOption = useMemo(
     () => buildSeriesOption(TOP_LENS_BRANDS_CONFIG, data.lensBrands, theme),
     [data.lensBrands, theme]
+  );
+
+  const sensorFormatsOption = useMemo(
+    () => buildSeriesOption(SENSOR_FORMATS_CONFIG, data.sensorFormats, theme),
+    [data.sensorFormats, theme]
+  );
+
+  const cameraMountsOption = useMemo(
+    () => buildSeriesOption(CAMERA_MOUNTS_CONFIG, data.cameraMounts, theme),
+    [data.cameraMounts, theme]
   );
 
   const focalOption = useMemo(
@@ -321,6 +363,36 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ lensBrands: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(TOP_LENS_BRANDS_CONFIG)}
+      />
+
+      <EChartCard
+        title="Photos by Sensor Format"
+        subtitle="Sensor size classes derived from crop factor (click bar to filter)"
+        className="col-6"
+        height={300}
+        option={sensorFormatsOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.sensorFormats.length === 0
+            ? 'No matching sensor format data'
+            : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ sensorFormats: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(SENSOR_FORMATS_CONFIG)}
+      />
+
+      <EChartCard
+        title="Photos by Lens Mount"
+        subtitle="Camera lens mounts and fixed-lens systems (click bar to filter)"
+        className="col-6"
+        height={300}
+        option={cameraMountsOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.cameraMounts.length === 0 ? 'No matching lens mount data' : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ cameraMounts: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(CAMERA_MOUNTS_CONFIG)}
       />
 
       <EChartCard

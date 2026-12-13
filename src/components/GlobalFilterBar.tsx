@@ -129,7 +129,117 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     return 'All years';
   }, [filters.yearFrom, filters.yearTo]);
 
-  // 2. Camera (Brands + Models linked)
+  // 2. Camera Specs (Sensor Format + Camera Type + Lens Mount)
+  const cameraSpecsSections = useMemo<FilterSectionConfig[]>(
+    () => [
+      {
+        id: 'sensorFormats',
+        kind: 'checkbox',
+        label: 'Sensor Format',
+        options: options.sensorFormats.map((s) => ({
+          value: s.value,
+          label: s.value,
+          count: s.count,
+        })),
+      },
+      {
+        id: 'cameraTypes',
+        kind: 'checkbox',
+        label: 'Camera Type',
+        options: options.cameraTypes.map((t) => ({
+          value: t.value,
+          label: t.value,
+          count: t.count,
+        })),
+      },
+      {
+        id: 'cameraMounts',
+        kind: 'checkbox',
+        label: 'Lens Mount',
+        options: options.cameraMounts.map((m) => ({
+          value: m.value,
+          label: m.value,
+          count: m.count,
+        })),
+      },
+    ],
+    [options.cameraMounts, options.cameraTypes, options.sensorFormats]
+  );
+
+  const cameraSpecsValue = useMemo<FilterDropdownValue>(() => {
+    const toSectionState = (
+      selected: readonly string[],
+      matchNone: boolean
+    ): CheckboxSectionValue =>
+      matchNone
+        ? { kind: 'checkbox', mode: 'custom', selected: [] }
+        : selected.length > 0
+          ? { kind: 'checkbox', mode: 'custom', selected: [...selected] }
+          : { kind: 'checkbox', mode: 'all', selected: [] };
+    return {
+      sensorFormats: toSectionState(filters.sensorFormats, filters.sensorFormatsMatchNone),
+      cameraTypes: toSectionState(filters.cameraTypes, filters.cameraTypesMatchNone),
+      cameraMounts: toSectionState(filters.cameraMounts, filters.cameraMountsMatchNone),
+    };
+  }, [
+    filters.cameraMounts,
+    filters.cameraMountsMatchNone,
+    filters.cameraTypes,
+    filters.cameraTypesMatchNone,
+    filters.sensorFormats,
+    filters.sensorFormatsMatchNone,
+  ]);
+
+  const applyCameraSpecsDraft = (draft: FilterDropdownValue): GlobalFilters => {
+    const resolveCheckbox = (sec: FilterDropdownValue[string]) => {
+      if (sec?.kind !== 'checkbox' || sec.mode === 'all') {
+        return { selected: [] as string[], matchNone: false };
+      }
+      if (sec.selected.length === 0) {
+        return { selected: [] as string[], matchNone: true };
+      }
+      return { selected: sec.selected, matchNone: false };
+    };
+    const sf = resolveCheckbox(draft.sensorFormats);
+    const ct = resolveCheckbox(draft.cameraTypes);
+    const cm = resolveCheckbox(draft.cameraMounts);
+    return {
+      ...filters,
+      sensorFormats: sf.selected,
+      sensorFormatsMatchNone: sf.matchNone,
+      cameraTypes: ct.selected,
+      cameraTypesMatchNone: ct.matchNone,
+      cameraMounts: cm.selected,
+      cameraMountsMatchNone: cm.matchNone,
+    };
+  };
+
+  const cameraSpecsSummary = useMemo(() => {
+    if (
+      filters.sensorFormatsMatchNone ||
+      filters.cameraTypesMatchNone ||
+      filters.cameraMountsMatchNone
+    ) {
+      return 'No specs (0)';
+    }
+    const parts: string[] = [];
+    if (filters.sensorFormats.length === 1) parts.push(filters.sensorFormats[0]);
+    else if (filters.sensorFormats.length > 1) parts.push(`${filters.sensorFormats.length} formats`);
+    if (filters.cameraTypes.length === 1) parts.push(filters.cameraTypes[0]);
+    else if (filters.cameraTypes.length > 1) parts.push(`${filters.cameraTypes.length} types`);
+    if (filters.cameraMounts.length === 1) parts.push(filters.cameraMounts[0]);
+    else if (filters.cameraMounts.length > 1) parts.push(`${filters.cameraMounts.length} mounts`);
+    return parts.length > 0 ? parts.join(' · ') : 'All specs';
+  }, [
+    filters.cameraMounts,
+    filters.cameraMountsMatchNone,
+    filters.cameraTypes,
+    filters.cameraTypesMatchNone,
+    filters.sensorFormats,
+    filters.sensorFormatsMatchNone,
+  ]);
+
+  // 3. Camera (Brands + Models linked)
   const cameraSections = useMemo<FilterSectionConfig[]>(
     () => [
       {
@@ -739,6 +849,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
   const hasAnyActiveFilter =
     yearSummary !== 'All years' ||
+    cameraSpecsSummary !== 'All specs' ||
     cameraSummary !== 'All cameras' ||
     lensSummary !== 'All lenses' ||
     locationSummary !== 'All locations' ||
@@ -763,6 +874,19 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           popoverWidth={320}
           onApply={(d) => onChange(applyYearDraft(d))}
           getDraftCount={(d) => duckdbEngine.queryFilterCount(applyYearDraft(d))}
+        />
+
+        <SearchableFilterDropdown
+          id="camera-specs"
+          label="Camera Specs"
+          headerLabel="Camera Specs"
+          defaultSummary="All specs"
+          summary={cameraSpecsSummary}
+          sections={cameraSpecsSections}
+          value={cameraSpecsValue}
+          searchPlaceholder="Search format, type, or mount..."
+          onApply={(d) => onChange(applyCameraSpecsDraft(d))}
+          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraSpecsDraft(d))}
         />
 
         <SearchableFilterDropdown

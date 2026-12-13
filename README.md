@@ -12,16 +12,16 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 - **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (~3.5 MB for ~185k items) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
 - **Instant Reload via Browser Cache:** Caches snapshots locally in the Origin Private File System (OPFS, with an IndexedDB fallback) so reopening LRStat restores your library immediately. Exported `.lrstat` files are date-stamped automatically (`<catalog>-YYYY-MM-DD.lrstat`).
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 50m country polygons (`world-atlas`)—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
-- **35mm-Equivalent Focal Length Normalization:** Normalizes focal lengths across full-frame, APS-C, medium format, 1", compact, and drone sensors using a compact offline camera sensor database (`camera-sensors.json`) for accurate field-of-view comparisons; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical focal length in Chart Explorer and Custom Board.
+- **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and Custom Board.
 - **5 Curated Analytics Dashboards:**
   - **Overview:** Summary KPIs, shots per year by camera, year × month heatmap, shooting cadence by hour, ratings, pick/reject flags, color labels, yearly EXIF parameter averages (including 35mm-equivalent focal length), and Catalog & Snapshot Info.
-  - **Gear & Optics:** Camera and lens usage, shutter/aperture/35mm-equivalent focal-length/ISO distributions, body × lens pairings, and lens performance tables.
+  - **Gear & Optics:** Camera and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, and focal-length × aperture heatmap.
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Keeper rates, star rating/flag trends, file formats, virtual copies, keywords, and collections.
   - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions.
-- **Chart Explorer & Custom Board:** Build custom charts across 30+ dimensions (including `UNNEST` keyword/collection dimensions, 35mm-equivalent and actual focal-length buckets, sensor crop factor, GPS status, and location source), 10+ metrics (including average crop factor), and 11 visualization types (bar, stacked, 100% stacked, line, area, donut/pie, treemap, 2D heatmap, world map, and data table), export charts as PNG/CSV, or pin them to your **Custom Board**.
+- **Chart Explorer & Custom Board:** Build custom charts across 35+ dimensions (including `UNNEST` keyword/collection dimensions, sensor format, camera type, lens mount, crop factor, 35mm-equivalent and actual focal-length/aperture buckets, GPS status, and location source), 13 metrics (including average crop factor and 35mm-equivalent aperture), and 11 visualization types (bar, stacked, 100% stacked, line, area, donut/pie, treemap, 2D heatmap, world map, and data table), export charts as PNG/CSV, or pin them to your **Custom Board**.
 - **Live Cleanup Rules:** Normalize noisy camera names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override per-camera sensor crop factors—via a live DuckDB `photos_clean` table with no re-ingest required.
-- **Global Filters & Themes:** Sticky filter bar (years, camera, lens, country, GPS status, media type, rating, pick flag, offline GPS toggle, edited-only toggle) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
+- **Global Filters & Themes:** Sticky filter bar (dates, **Camera Specs** for sensor format / camera type / lens mount, cameras, lenses, locations, ratings, edits, media) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
 
 ---
 
@@ -36,7 +36,7 @@ Columnar Apache Arrow IPC stream
   ▼
 In-Browser DuckDB-WASM
   ├─▶ photos_raw  ──▶ ZSTD Parquet export (.lrstat + embedded KV_METADATA) ──▶ OPFS / Download
-  └─▶ photos_clean (live regex + alias rules & camera-sensors.json crop-factor lookup) ──▶ React + Apache ECharts Dashboards
+  └─▶ photos_clean (live cleanup rules & camera-sensors.json v2 metadata) ──▶ React + Apache ECharts Dashboards
 ```
 
 ---
@@ -85,7 +85,7 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 ├── firebase.json             # Firebase Hosting config (lrstat.web.app)
 ├── .firebaserc               # Firebase project alias
 ├── public/
-│   └── camera-sensors.json   # Pruned offline camera crop-factor lookup database
+│   └── camera-sensors.json   # Pruned offline v2 camera metadata & crop-factor lookup database
 ├── scripts/
 │   └── update-camera-db.mjs  # Standalone script to refresh camera-sensors.json from upstream sources
 └── src/

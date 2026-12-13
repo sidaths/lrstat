@@ -404,6 +404,15 @@ export function App() {
         next.cameras = [];
         next.camerasMatchNone = false;
       }
+      if ('sensorFormats' in patch) {
+        next.sensorFormatsMatchNone = false;
+      }
+      if ('cameraTypes' in patch) {
+        next.cameraTypesMatchNone = false;
+      }
+      if ('cameraMounts' in patch) {
+        next.cameraMountsMatchNone = false;
+      }
       if ('lenses' in patch) {
         next.lensesMatchNone = false;
         next.lensBrands = [];
