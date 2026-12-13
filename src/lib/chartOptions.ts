@@ -633,6 +633,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   hour: ['hour', 'hours'],
   camera: ['camera', 'cameras'],
   camera_brand: ['camera brand', 'camera brands'],
+  crop_factor: ['crop factor', 'crop factors'],
   lens: ['lens', 'lenses'],
   lens_brand: ['lens brand', 'lens brands'],
   focal_length_35mm_bucket: ['focal length (35mm) bucket', 'focal length (35mm) buckets'],

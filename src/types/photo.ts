@@ -210,6 +210,7 @@ export type DimensionKey =
   | 'hour'
   | 'camera'
   | 'camera_brand'
+  | 'crop_factor'
   | 'lens'
   | 'lens_brand'
   | 'focal_length_bucket'
@@ -250,6 +251,7 @@ export type MetricKey =
   | 'avg_focal_length'
   | 'avg_focal_length_35mm'
   | 'avg_aperture'
+  | 'avg_crop_factor'
   | 'distinct_days'
   | 'total_megapixels';
 

@@ -490,6 +490,13 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "camera_brand != 'Unknown'",
       };
+    case 'crop_factor':
+      return {
+        selectExpr:
+          "CASE WHEN sensor_crop_factor IS NOT NULL THEN printf('%.1f×', ROUND(sensor_crop_factor, 1)) ELSE 'Unknown' END",
+        orderExpr: `TRY_CAST(REPLACE(${alias}, '×', '') AS DOUBLE)`,
+        unknownFilterExpr: 'sensor_crop_factor IS NOT NULL',
+      };
     case 'lens':
       return {
         selectExpr: 'lens',
@@ -686,6 +693,8 @@ export function getMetricSql(metric: MetricKey): string {
       return 'ROUND(AVG(focal_length_35mm), 1)';
     case 'avg_aperture':
       return 'ROUND(AVG(aperture), 2)';
+    case 'avg_crop_factor':
+      return 'ROUND(AVG(sensor_crop_factor), 2)';
     case 'distinct_days':
       return 'CAST(COUNT(DISTINCT CASE WHEN date_valid THEN printf(\'%04d-%02d-%02d\', year, month, day) END) AS DOUBLE)';
     case 'total_megapixels':
@@ -751,6 +760,7 @@ export function buildExplorerQuery(
       config.xDim === 'month' ||
       config.xDim === 'day_of_week' ||
       config.xDim === 'hour' ||
+      config.xDim === 'crop_factor' ||
       config.xDim.endsWith('_bucket');
     const limitSql =
       config.chartType === 'world_map' || config.chartType === 'table'
@@ -898,6 +908,7 @@ WITH base AS (
     focal_length,
     focal_length_35mm,
     aperture,
+    sensor_crop_factor,
     megapixels,
     pick,
     rating,
@@ -916,6 +927,7 @@ bucketed AS (
     focal_length,
     focal_length_35mm,
     aperture,
+    sensor_crop_factor,
     megapixels,
     pick,
     rating,

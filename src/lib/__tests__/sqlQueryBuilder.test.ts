@@ -389,5 +389,64 @@ describe('sqlQueryBuilder', () => {
     );
     expect(heatmap35).toContain('focal_length_35mm_bucket AS x_val');
     expect(heatmap35).toContain("focal_length_35mm_bucket != 'Unknown'");
+
+    const cropDimSingle = buildExplorerQuery(
+      {
+        chartType: 'bar',
+        xDim: 'crop_factor',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(cropDimSingle).toContain("printf('%.1f×', ROUND(sensor_crop_factor, 1))");
+    expect(cropDimSingle).toContain("TRY_CAST(REPLACE(x_val, '×', '') AS DOUBLE) ASC NULLS LAST");
+    expect(cropDimSingle).toContain('sensor_crop_factor IS NOT NULL');
+
+    const cropMetricSingle = buildExplorerQuery(
+      {
+        chartType: 'line',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'avg_crop_factor',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(cropMetricSingle).toContain('ROUND(AVG(sensor_crop_factor), 2)');
+
+    const cropMetricBreakdown = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'camera_brand',
+        metric: 'avg_crop_factor',
+        topN: 8,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(cropMetricBreakdown).toContain('sensor_crop_factor');
+    expect(cropMetricBreakdown).toContain('ROUND(AVG(sensor_crop_factor), 2)');
+
+    const cropHeatmap = buildHeatmapQuery(
+      'crop_factor',
+      'focal_length_35mm_bucket',
+      'count',
+      createDefaultFilters()
+    );
+    expect(cropHeatmap).toContain(
+      "printf('%.1f×', ROUND(sensor_crop_factor, 1)) ELSE 'Unknown' END AS x_val"
+    );
+    expect(cropHeatmap).toContain('focal_length_35mm_bucket AS y_val');
   });
 });
