@@ -7,6 +7,7 @@ import type {
   FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { createDefaultFilters, EDIT_FEATURE_DEFS } from '../lib/sqlQueryBuilder';
+import { formatBoundsShort } from '../lib/gpsMapUtils';
 import type {
   EditFeatureKey,
   EditStatusFilter,
@@ -381,9 +382,19 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     [filters.lensBrands, filters.lenses, filters.lensesMatchNone, lensBrandMembers]
   );
 
-  // 4. Location (GPS radio + Countries checkboxes + Offline GPS toggle)
-  const locationSections = useMemo<FilterSectionConfig[]>(
-    () => [
+  // 4. Location (Optional Custom Map Area + GPS radio + Countries checkboxes + Offline GPS toggle)
+  const locationSections = useMemo<FilterSectionConfig[]>(() => {
+    const secs: FilterSectionConfig[] = [];
+    if (filters.locationBounds) {
+      secs.push({
+        id: 'customArea',
+        kind: 'toggle',
+        label: 'Map Area',
+        optionLabel: `Custom (${formatBoundsShort(filters.locationBounds)})`,
+        defaultChecked: false,
+      });
+    }
+    secs.push(
       {
         id: 'gps',
         kind: 'radio',
@@ -422,13 +433,13 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         optionLabel: 'Include offline GPS countries',
         count: options.gpsCounts.offlineGps,
         defaultChecked: true,
-      },
-    ],
-    [options.countries, options.gpsCounts, options.totalCount]
-  );
+      }
+    );
+    return secs;
+  }, [filters.locationBounds, options.countries, options.gpsCounts]);
 
-  const locationValue = useMemo<FilterDropdownValue>(
-    () => ({
+  const locationValue = useMemo<FilterDropdownValue>(() => {
+    const val: FilterDropdownValue = {
       gps: { kind: 'radio', value: filters.gps },
       countries: filters.countriesMatchNone
         ? { kind: 'checkbox', mode: 'custom', selected: [] }
@@ -436,24 +447,44 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           ? { kind: 'checkbox', mode: 'custom', selected: filters.countries }
           : { kind: 'checkbox', mode: 'all', selected: [] },
       offlineGps: { kind: 'toggle', checked: filters.includeOfflineGps },
-    }),
-    [filters.countries, filters.countriesMatchNone, filters.gps, filters.includeOfflineGps]
-  );
+    };
+    if (filters.locationBounds) {
+      val.customArea = { kind: 'toggle', checked: true };
+    }
+    return val;
+  }, [
+    filters.countries,
+    filters.countriesMatchNone,
+    filters.gps,
+    filters.includeOfflineGps,
+    filters.locationBounds,
+  ]);
 
   const applyLocationDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const g = draft.gps;
     const c = draft.countries;
     const off = draft.offlineGps;
+    const area = draft.customArea;
     const gps: GpsFilter = g?.kind === 'radio' ? (g.value as GpsFilter) : 'all';
     const countries = c?.kind === 'checkbox' && c.mode === 'custom' ? c.selected : [];
     const countriesMatchNone =
       c?.kind === 'checkbox' && c.mode === 'custom' && c.selected.length === 0;
     const includeOfflineGps = off?.kind === 'toggle' ? off.checked : true;
-    return { ...filters, gps, countries, countriesMatchNone, includeOfflineGps };
+    const locationBounds =
+      area?.kind === 'toggle' && area.checked ? filters.locationBounds : null;
+    return {
+      ...filters,
+      gps,
+      countries,
+      countriesMatchNone,
+      includeOfflineGps,
+      locationBounds,
+    };
   };
 
   const locationSummary = useMemo(() => {
     const parts: string[] = [];
+    if (filters.locationBounds) parts.push('Custom area');
     if (filters.gps === 'with_gps') parts.push('GPS available');
     else if (filters.gps === 'without_gps') parts.push('No GPS');
 
@@ -463,7 +494,13 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
     if (!filters.includeOfflineGps) parts.push('Excl. offline GPS');
     return parts.length > 0 ? parts.join(' · ') : 'All locations';
-  }, [filters.countries, filters.countriesMatchNone, filters.gps, filters.includeOfflineGps]);
+  }, [
+    filters.countries,
+    filters.countriesMatchNone,
+    filters.gps,
+    filters.includeOfflineGps,
+    filters.locationBounds,
+  ]);
 
   // 5. Rating (Star ratings + Pick flags + Color labels)
   const ratingSections = useMemo<FilterSectionConfig[]>(() => {

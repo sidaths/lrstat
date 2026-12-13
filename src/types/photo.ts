@@ -132,6 +132,13 @@ export type GpsFilter = 'all' | 'with_gps' | 'without_gps';
 
 export type EditStatusFilter = 'all' | 'edited' | 'unedited';
 
+export interface GpsViewportBounds {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
 export type EditFeatureKey =
   | 'cropped'
   | 'masks'
@@ -189,6 +196,7 @@ export interface GlobalFilters {
   includeOfflineGps: boolean;
   excludeInvalidDates: boolean;
   excludeVirtualCopies: boolean;
+  locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
   focalLength35mmBucket: string | null;
   apertureBucket: string | null;

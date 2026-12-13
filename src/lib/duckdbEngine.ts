@@ -10,6 +10,7 @@ import type {
   EmbeddedSnapshotMetadata,
   ExplorerChartConfig,
   GlobalFilters,
+  GpsViewportBounds,
   MetricKey,
 } from '../types/photo';
 import {
@@ -217,12 +218,7 @@ export interface LocationStats {
   citiesCount: number;
 }
 
-export interface GpsViewportBounds {
-  minLat: number;
-  maxLat: number;
-  minLon: number;
-  maxLon: number;
-}
+export type { GpsViewportBounds };
 
 export interface GpsQueryResult {
   points: GpsPointRow[];

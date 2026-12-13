@@ -80,6 +80,17 @@ describe('sqlQueryBuilder', () => {
     const emptyCustom = createDefaultFilters();
     emptyCustom.camerasMatchNone = true;
     expect(buildWhereClause(emptyCustom)).toContain('1 = 0');
+
+    const viewport = createDefaultFilters();
+    viewport.locationBounds = { minLat: -95, maxLat: 42.5, minLon: -10.25, maxLon: 190 };
+    const viewportWhere = buildWhereClause(viewport);
+    expect(viewportWhere).toContain(
+      'lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN -90 AND 42.5 AND lon BETWEEN -10.25 AND 180'
+    );
+
+    const invalidViewport = createDefaultFilters();
+    invalidViewport.locationBounds = { minLat: 50, maxLat: 20, minLon: 0, maxLon: 10 };
+    expect(buildWhereClause(invalidViewport)).not.toContain('lat BETWEEN');
   });
 
   it('builds parenthesized facet conditions omitting the target facet', () => {

@@ -95,6 +95,7 @@ export function createDefaultFilters(): GlobalFilters {
     includeOfflineGps: true,
     excludeInvalidDates: true,
     excludeVirtualCopies: true,
+    locationBounds: null,
     focalLengthBucket: null,
     focalLength35mmBucket: null,
     apertureBucket: null,
@@ -484,6 +485,26 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
   if (!filters.includeOfflineGps) {
     clauses.push(`location_source != 'offline_gps'`);
+  }
+  if (filters.locationBounds) {
+    const { minLat: rawMinLat, maxLat: rawMaxLat, minLon: rawMinLon, maxLon: rawMaxLon } =
+      filters.locationBounds;
+    if (
+      Number.isFinite(rawMinLat) &&
+      Number.isFinite(rawMaxLat) &&
+      Number.isFinite(rawMinLon) &&
+      Number.isFinite(rawMaxLon)
+    ) {
+      const minLat = Math.max(-90, Math.min(90, rawMinLat));
+      const maxLat = Math.max(-90, Math.min(90, rawMaxLat));
+      const minLon = Math.max(-180, Math.min(180, rawMinLon));
+      const maxLon = Math.max(-180, Math.min(180, rawMaxLon));
+      if (minLat < maxLat && minLon < maxLon) {
+        clauses.push(
+          `lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN ${minLat} AND ${maxLat} AND lon BETWEEN ${minLon} AND ${maxLon}`
+        );
+      }
+    }
   }
   if (filters.focalLengthBucket) {
     clauses.push(`focal_length_bucket = ${sqlQuote(filters.focalLengthBucket)}`);
