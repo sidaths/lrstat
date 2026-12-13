@@ -13,12 +13,14 @@ import { getThemeColors } from '../lib/chartOptions';
 import type { GpsPointRow, GpsViewportBounds } from '../lib/duckdbEngine';
 import {
   applyBasemapPaintOverrides,
-  DARK_MAP_PAINT_OVERRIDES,
   DEFAULT_OPENFREEMAP_BOUNDS,
   DEFAULT_OPENFREEMAP_FIT_PADDING,
+  getMapPaintOverrides,
   getOpenFreeMapStyleUrl,
   gpsPointsToGeoJson,
+  isSubGlobalBounds,
   normalizeMapLibreBounds,
+  toMapLibreFitBounds,
 } from '../lib/gpsMapUtils';
 import type { ResolvedTheme } from '../types/photo';
 
@@ -36,25 +38,31 @@ export interface OpenFreeMapHandle {
 
 export interface OpenFreeMapGpsViewProps {
   points: GpsPointRow[];
+  pointsReady?: boolean;
   theme: ResolvedTheme;
   height: number;
   isFullscreen: boolean;
   loading: boolean;
+  initialBounds?: GpsViewportBounds;
   onViewportChange: (info: { zoom: number; bounds: GpsViewportBounds }) => void;
   onCountryClick: (country: string) => void;
   onFallback: (reason: 'webgl' | 'network') => void;
+  onVisualReady?: () => void;
   onReady?: (handle: OpenFreeMapHandle | null) => void;
 }
 
 export function OpenFreeMapGpsView({
   points,
+  pointsReady = true,
   theme,
   height,
   isFullscreen,
   loading,
+  initialBounds,
   onViewportChange,
   onCountryClick,
   onFallback,
+  onVisualReady,
   onReady,
 }: OpenFreeMapGpsViewProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -64,11 +72,21 @@ export function OpenFreeMapGpsView({
   const loadedStyleUrlRef = useRef<string | null>(null);
   const hasLoadedStyleRef = useRef(false);
   const hasBasemapTileRef = useRef(false);
+  const basemapReadyRef = useRef(false);
+  const gpsSourceReadyRef = useRef(false);
+  const appliedPointsRef = useRef<GpsPointRow[] | null>(null);
   const fallbackFiredRef = useRef(false);
+  const visualReadyFiredRef = useRef(false);
   const disposedRef = useRef(false);
+  const tryFireVisualReadyRef = useRef<() => void>(() => {});
+
+  const initialBoundsRef = useRef(initialBounds);
+  initialBoundsRef.current = initialBounds;
 
   const pointsRef = useRef(points);
   pointsRef.current = points;
+  const pointsReadyRef = useRef(pointsReady);
+  pointsReadyRef.current = pointsReady;
   const themeRef = useRef(theme);
   themeRef.current = theme;
   const onViewportChangeRef = useRef(onViewportChange);
@@ -77,15 +95,66 @@ export function OpenFreeMapGpsView({
   onCountryClickRef.current = onCountryClick;
   const onFallbackRef = useRef(onFallback);
   onFallbackRef.current = onFallback;
+  const onVisualReadyRef = useRef(onVisualReady);
+  onVisualReadyRef.current = onVisualReady;
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
 
   useEffect(() => {
     disposedRef.current = false;
     fallbackFiredRef.current = false;
+    visualReadyFiredRef.current = false;
     hasLoadedStyleRef.current = false;
     hasBasemapTileRef.current = false;
+    basemapReadyRef.current = false;
+    gpsSourceReadyRef.current = false;
+    appliedPointsRef.current = null;
     hoveredIdRef.current = null;
+
+    let styleReadyTimerId: number | null = null;
+    let mountReadyTimerId: number | null = null;
+    let visualReadyRafId: number | null = null;
+
+    const clearVisualReadyTimers = () => {
+      if (styleReadyTimerId !== null) {
+        window.clearTimeout(styleReadyTimerId);
+        styleReadyTimerId = null;
+      }
+      if (mountReadyTimerId !== null) {
+        window.clearTimeout(mountReadyTimerId);
+        mountReadyTimerId = null;
+      }
+      if (visualReadyRafId !== null) {
+        cancelAnimationFrame(visualReadyRafId);
+        visualReadyRafId = null;
+      }
+    };
+
+    const fireVisualReady = () => {
+      if (disposedRef.current || visualReadyFiredRef.current) return;
+      visualReadyFiredRef.current = true;
+      clearVisualReadyTimers();
+      onVisualReadyRef.current?.();
+    };
+
+    const tryFireVisualReady = () => {
+      if (
+        disposedRef.current ||
+        visualReadyFiredRef.current ||
+        !hasLoadedStyleRef.current ||
+        !basemapReadyRef.current ||
+        !gpsSourceReadyRef.current ||
+        !pointsReadyRef.current
+      ) {
+        return;
+      }
+      if (visualReadyRafId !== null) return;
+      visualReadyRafId = requestAnimationFrame(() => {
+        visualReadyRafId = null;
+        fireVisualReady();
+      });
+    };
+    tryFireVisualReadyRef.current = tryFireVisualReady;
 
     const el = hostRef.current;
     if (!el) return;
@@ -100,12 +169,15 @@ export function OpenFreeMapGpsView({
     loadedStyleUrlRef.current = initialStyleUrl;
 
     let map: MapLibreMap;
+    const hasInitialSubGlobal = isSubGlobalBounds(initialBoundsRef.current);
     try {
       map = new MapLibreMap({
         container: el,
         style: initialStyleUrl,
-        bounds: DEFAULT_OPENFREEMAP_BOUNDS,
-        fitBoundsOptions: { padding: DEFAULT_OPENFREEMAP_FIT_PADDING },
+        bounds: toMapLibreFitBounds(initialBoundsRef.current),
+        fitBoundsOptions: {
+          padding: hasInitialSubGlobal ? 0 : DEFAULT_OPENFREEMAP_FIT_PADDING,
+        },
         minZoom: 0,
         maxZoom: 18,
         dragRotate: false,
@@ -162,28 +234,31 @@ export function OpenFreeMapGpsView({
       hoveredIdRef.current = null;
       popup.remove();
 
-      if (themeRef.current === 'dark') {
-        applyBasemapPaintOverrides(
-          {
-            getLayer: (id) => map.getLayer(id),
-            setPaintProperty: (layerId, prop, value) =>
-              map.setPaintProperty(layerId, prop, value as never),
-          },
-          DARK_MAP_PAINT_OVERRIDES
-        );
-      }
+      applyBasemapPaintOverrides(
+        {
+          getLayer: (id) => map.getLayer(id),
+          setPaintProperty: (layerId, prop, value) =>
+            map.setPaintProperty(layerId, prop, value as never),
+        },
+        getMapPaintOverrides(themeRef.current)
+      );
 
       const tc = getThemeColors(themeRef.current);
-      const geoJson = gpsPointsToGeoJson(pointsRef.current);
+      const initialPoints = pointsReadyRef.current ? pointsRef.current : null;
+      const geoJson = initialPoints
+        ? gpsPointsToGeoJson(initialPoints)
+        : ({ type: 'FeatureCollection', features: [] } as const);
+      appliedPointsRef.current = initialPoints;
+      gpsSourceReadyRef.current = initialPoints !== null && initialPoints.length === 0;
       const existingSource = map.getSource(GPS_SOURCE_ID);
 
       if (!existingSource) {
         map.addSource(GPS_SOURCE_ID, {
           type: 'geojson',
-          data: geoJson,
+          data: geoJson as unknown as GeoJSON.FeatureCollection,
         });
       } else {
-        (existingSource as GeoJSONSource).setData(geoJson);
+        (existingSource as GeoJSONSource).setData(geoJson as unknown as GeoJSON.FeatureCollection);
       }
 
       if (!map.getLayer(GPS_LAYER_ID)) {
@@ -225,11 +300,37 @@ export function OpenFreeMapGpsView({
       }
 
       emitViewport(map);
+      if (styleReadyTimerId === null && !visualReadyFiredRef.current) {
+        styleReadyTimerId = window.setTimeout(() => {
+          basemapReadyRef.current = true;
+          tryFireVisualReady();
+        }, 650);
+      }
+      tryFireVisualReady();
     });
 
+    map.once('idle', () => {
+      basemapReadyRef.current = true;
+      if (pointsReadyRef.current && appliedPointsRef.current === pointsRef.current) {
+        gpsSourceReadyRef.current = true;
+      }
+      tryFireVisualReady();
+    });
+
+    mountReadyTimerId = window.setTimeout(fireVisualReady, 1300);
+
     map.on('sourcedata', (ev: MapSourceDataEvent) => {
+      if (ev.sourceId === GPS_SOURCE_ID && ev.isSourceLoaded) {
+        if (pointsReadyRef.current && appliedPointsRef.current === pointsRef.current) {
+          gpsSourceReadyRef.current = true;
+          tryFireVisualReady();
+        }
+        return;
+      }
       if (ev.sourceId !== GPS_SOURCE_ID && ev.isSourceLoaded) {
         hasBasemapTileRef.current = true;
+        basemapReadyRef.current = true;
+        tryFireVisualReady();
       }
     });
 
@@ -416,6 +517,7 @@ export function OpenFreeMapGpsView({
 
     return () => {
       disposedRef.current = true;
+      clearVisualReadyTimers();
       if (resizeRafId !== null) {
         cancelAnimationFrame(resizeRafId);
         resizeRafId = null;
@@ -424,6 +526,8 @@ export function OpenFreeMapGpsView({
       popup.remove();
       popupRef.current = null;
       hoveredIdRef.current = null;
+      appliedPointsRef.current = null;
+      tryFireVisualReadyRef.current = () => {};
       onReadyRef.current?.(null);
       mapRef.current = null;
       loadedStyleUrlRef.current = null;
@@ -433,9 +537,13 @@ export function OpenFreeMapGpsView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || disposedRef.current) return;
+    if (!map || disposedRef.current || !pointsReady) return;
     const src = map.getSource(GPS_SOURCE_ID);
     if (!src) return;
+    if (appliedPointsRef.current === points) {
+      tryFireVisualReadyRef.current();
+      return;
+    }
     if (hoveredIdRef.current !== null) {
       map.setFeatureState(
         { source: GPS_SOURCE_ID, id: hoveredIdRef.current },
@@ -444,8 +552,13 @@ export function OpenFreeMapGpsView({
       hoveredIdRef.current = null;
     }
     popupRef.current?.remove();
+    appliedPointsRef.current = points;
+    gpsSourceReadyRef.current = points.length === 0;
     (src as GeoJSONSource).setData(gpsPointsToGeoJson(points));
-  }, [points]);
+    if (points.length === 0) {
+      tryFireVisualReadyRef.current();
+    }
+  }, [points, pointsReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -473,7 +586,7 @@ export function OpenFreeMapGpsView({
       ref={hostRef}
       className="gps-map-host"
       style={{
-        blockSize: isFullscreen ? undefined : height,
+        blockSize: isFullscreen || height === 0 ? '100%' : height,
         opacity: loading ? 0.55 : 1,
       }}
       role="region"

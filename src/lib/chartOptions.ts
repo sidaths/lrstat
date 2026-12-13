@@ -14,6 +14,12 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { loadWorldGeoJson } from './geoLookup';
+import {
+  DEFAULT_ECHARTS_WORLD_ZOOM,
+  ECHARTS_MERCATOR_WORLD_BOUNDS,
+  ECHARTS_MERCATOR_WORLD_CENTER,
+  projectWorldGeoJsonToMercator,
+} from './gpsMapUtils';
 import type { ColorScaleMode, DimensionKey, ExplorerChartConfig } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
@@ -132,6 +138,7 @@ export interface ChartThemeColors {
   heatmapBorder: string;
   heatmapEmphasisShadow: string;
   mapArea: string;
+  mapOcean: string;
   mapBorder: string;
   mapVisualRange: string[];
   mapEmphasisArea: string;
@@ -161,7 +168,11 @@ export async function ensureWorldMapRegistered(): Promise<void> {
   if (!worldMapPromise) {
     worldMapPromise = loadWorldGeoJson()
       .then((geo) => {
-        echarts.registerMap('world', geo as unknown as Parameters<typeof echarts.registerMap>[1]);
+        const mercatorGeo = projectWorldGeoJsonToMercator(geo);
+        echarts.registerMap(
+          'world',
+          mercatorGeo as unknown as Parameters<typeof echarts.registerMap>[1]
+        );
         worldMapRegistered = true;
       })
       .catch((err) => {
@@ -191,6 +202,7 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         heatmapBorder: '#151922',
         heatmapEmphasisShadow: 'rgba(0, 0, 0, 0.5)',
         mapArea: '#1e2433',
+        mapOcean: '#151922',
         mapBorder: '#343f5a',
         mapVisualRange: ['#1d334d', '#1d4d5e', '#217475', '#c49a2a', '#f0701e', '#f43f3f'],
         mapEmphasisArea: '#fbbf24',
@@ -224,6 +236,7 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         heatmapBorder: '#ffffff',
         heatmapEmphasisShadow: 'rgba(15, 23, 42, 0.22)',
         mapArea: '#e8edf3',
+        mapOcean: '#ffffff',
         mapBorder: '#a3b1c2',
         mapVisualRange: ['#d2e3ef', '#aed2d7', '#b8d19e', '#f0c465', '#e6732e', '#bd2a3e'],
         mapEmphasisArea: '#5aa7d4',
@@ -1703,6 +1716,7 @@ export function buildSeriesOption(
       rawValue: d.rawValue,
     }));
     return {
+      backgroundColor: tc.mapOcean,
       tooltip: {
         trigger: 'item',
         backgroundColor: tc.tooltipBg,
@@ -1747,6 +1761,11 @@ export function buildSeriesOption(
           type: 'map',
           map: 'world',
           roam: true,
+          aspectScale: 1,
+          boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
+          center: ECHARTS_MERCATOR_WORLD_CENTER,
+          zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
+          scaleLimit: { min: 1, max: 200 },
           emphasis: {
             label: {
               show: true,

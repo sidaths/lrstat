@@ -140,12 +140,14 @@ describe('chartOptions theming', () => {
     const dark = getThemeColors('dark');
 
     const mapOpt = buildSeriesOption({ chartType: 'world_map', metric: 'count' }, rows, 'light') as {
+      backgroundColor: string;
       visualMap: { inRange: { color: string[] }; outOfRange: { color: string[] } };
       series: Array<{
         itemStyle: { areaColor: string; borderColor: string };
         emphasis: { label: { color: string }; itemStyle: { areaColor: string } };
       }>;
     };
+    expect(mapOpt.backgroundColor).toBe(light.mapOcean);
     expect(mapOpt.visualMap.inRange.color).toEqual(light.mapVisualRange);
     expect(mapOpt.visualMap.inRange.color).not.toContain('#1e293b');
     expect(mapOpt.visualMap.outOfRange.color).toEqual([light.mapArea]);
