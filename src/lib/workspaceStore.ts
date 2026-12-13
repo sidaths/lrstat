@@ -2,7 +2,7 @@ import type { SavedChart, WorkspaceConfig } from '../types/photo';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 
-export const WORKSPACE_VERSION = 3;
+export const WORKSPACE_VERSION = 4;
 
 export function createDefaultSavedCharts(): SavedChart[] {
   return [

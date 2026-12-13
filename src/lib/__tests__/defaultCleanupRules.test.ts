@@ -3,6 +3,7 @@ import {
   applyBrandLookup,
   applyCropFactorOverride,
   applyFieldCleanup,
+  applyRegexList,
   createDefaultCleanupRules,
   normalizeCleanupRules,
   parseCropFactorValue,
@@ -11,10 +12,22 @@ import {
 describe('defaultCleanupRules', () => {
   const rules = createDefaultCleanupRules();
 
-  it('normalizes non-DB camera names like FC7303 and iPhone18,2 cleanly', () => {
+  it('normalizes non-DB camera names and applies default Sony Alpha post-regex', () => {
     expect(applyFieldCleanup('FC7303', rules.camera)).toBe('DJI Mini 2');
     expect(applyFieldCleanup('iPhone18,2', rules.camera)).toBe('iPhone 17 Pro Max');
     expect(applyFieldCleanup('ILCE-1M2', rules.camera)).toBe('ILCE-1M2');
+    expect(applyRegexList('Sony Alpha 7R IV', rules.camera.postRegexes)).toBe('Sony α7R IV');
+    expect(applyRegexList('Sony Alpha 1 II', rules.camera.postRegexes)).toBe('Sony α1 II');
+    expect(applyRegexList('Sony Alpha 5100', rules.camera.postRegexes)).toBe('Sony α5100');
+    expect(applyRegexList('Sony RX100 IV', rules.camera.postRegexes)).toBe('Sony RX100 IV');
+
+    const stagedRules = {
+      regexes: [{ id: 'pre', pattern: '^RAW_', replacement: '', enabled: true }],
+      aliases: [{ id: 'mid', from: 'BODY1', to: 'Sony Alpha 9', enabled: true }],
+      postRegexes: [{ id: 'post', pattern: '^Sony Alpha\\s+', replacement: 'Sony α', enabled: true }],
+    };
+    expect(applyFieldCleanup('RAW_BODY1', stagedRules)).toBe('Sony α9');
+    expect(applyFieldCleanup('Sony Alpha 7C', stagedRules)).toBe('Sony α7C');
   });
 
   it('normalizes lens names including Leica prefix/casing, DJI Mini 3 Pro, and RX100', () => {
@@ -127,6 +140,8 @@ describe('defaultCleanupRules', () => {
     expect(normalized.cameraBrand.regexes.length).toBeGreaterThan(0);
     expect(normalized.lensBrand.regexes.length).toBeGreaterThan(0);
     expect(normalized.cropFactor).toEqual({ aliases: [], regexes: [] });
+    expect(normalized.camera.postRegexes?.length).toBeGreaterThan(0);
+    expect(normalized.lens.postRegexes).toEqual([]);
   });
 
   it('parses and applies crop factor overrides for exact and regex rules', () => {

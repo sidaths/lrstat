@@ -10,10 +10,10 @@ import type { CleanupRules } from '../types/photo';
 
 type CleanupField =
   | 'camera'
-  | 'cameraBrand'
-  | 'cropFactor'
   | 'lens'
+  | 'cameraBrand'
   | 'lensBrand'
+  | 'cropFactor'
   | 'country';
 
 const FIELD_META: Record<
@@ -74,6 +74,8 @@ export function CleanupManagerView({
   const [search, setSearch] = useState('');
   const [rxPattern, setRxPattern] = useState('');
   const [rxReplace, setRxReplace] = useState('');
+  const [postRxPattern, setPostRxPattern] = useState('');
+  const [postRxReplace, setPostRxReplace] = useState('');
   const [aliasFrom, setAliasFrom] = useState('');
   const [aliasTo, setAliasTo] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -83,6 +85,8 @@ export function CleanupManagerView({
   const isBrandField = field === 'cameraBrand' || field === 'lensBrand';
   const isCropField = field === 'cropFactor';
   const isMappingFirst = isBrandField || isCropField;
+  const hasPostRegexes = field === 'camera' || field === 'lens';
+  const postRegexes = fieldRules.postRegexes ?? [];
   const meta = FIELD_META[field];
 
   const handleSelectField = (nextField: CleanupField) => {
@@ -90,6 +94,8 @@ export function CleanupManagerView({
     setSearch('');
     setRxPattern('');
     setRxReplace('');
+    setPostRxPattern('');
+    setPostRxReplace('');
     setAliasFrom('');
     setAliasTo('');
     setValidationError(null);
@@ -154,6 +160,26 @@ export function CleanupManagerView({
     });
     setRxPattern('');
     setRxReplace('');
+  };
+
+  const handleAddPostRegex = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!postRxPattern.trim()) return;
+    setValidationError(null);
+    await updateField({
+      ...fieldRules,
+      postRegexes: [
+        ...postRegexes,
+        {
+          id: `${field}-post-rx-${Date.now()}`,
+          pattern: postRxPattern,
+          replacement: postRxReplace,
+          enabled: true,
+        },
+      ],
+    });
+    setPostRxPattern('');
+    setPostRxReplace('');
   };
 
   const handleAddAlias = async (e: React.FormEvent) => {
@@ -389,7 +415,7 @@ export function CleanupManagerView({
         </button>
       </form>
 
-      <div className="table-wrap" style={{ maxBlockSize: 360 }}>
+      <div className="table-wrap" style={{ maxBlockSize: hasPostRegexes ? 280 : 360 }}>
         <table className="data-table">
           <thead>
             <tr>
@@ -444,6 +470,120 @@ export function CleanupManagerView({
     </div>
   );
 
+  const postRegexSection = (
+    <div key="post-regex-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="card-header" style={{ marginBlockStart: 8 }}>
+        <div>
+          <h3 className="card-title">
+            Post-Cleanup Regex Rules ({postRegexes.length})
+          </h3>
+          <p className="card-subtitle">
+            {field === 'camera'
+              ? 'Applied last to cleaned values (after aliases and bundled camera DB names).'
+              : 'Applied last to cleaned values (after exact aliases).'}
+          </p>
+        </div>
+      </div>
+
+      <form
+        onSubmit={(e) => void handleAddPostRegex(e)}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
+      >
+        <input
+          className="input"
+          type="text"
+          placeholder={
+            field === 'camera'
+              ? 'Regex pattern (e.g. ^Sony Alpha\\s+)'
+              : 'Regex pattern (e.g. \\s+USM$)'
+          }
+          value={postRxPattern}
+          onChange={(e) => setPostRxPattern(e.target.value)}
+          style={{ flex: '1 1 160px' }}
+        />
+        <input
+          className="input"
+          type="text"
+          placeholder={
+            field === 'camera'
+              ? 'Replacement (e.g. Sony α)'
+              : 'Replacement (empty to strip)'
+          }
+          value={postRxReplace}
+          onChange={(e) => setPostRxReplace(e.target.value)}
+          style={{ flex: '1 1 140px' }}
+        />
+        <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
+          <Plus size={14} aria-hidden="true" />
+          <span>Add Post-Regex</span>
+        </button>
+      </form>
+
+      <div className="table-wrap" style={{ maxBlockSize: 200 }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>On</th>
+              <th>Pattern</th>
+              <th>Replacement</th>
+              <th className="num">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {postRegexes.length === 0 ? (
+              <tr>
+                <td colSpan={4} style={{ color: 'var(--text-muted)' }}>
+                  No post-cleanup regex rules for {meta.tabLabel.toLowerCase()}.
+                </td>
+              </tr>
+            ) : (
+              postRegexes.map((rx) => (
+                <tr key={rx.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      checked={rx.enabled}
+                      aria-label={`Toggle post-regex ${rx.pattern}`}
+                      onChange={() =>
+                        void updateField({
+                          ...fieldRules,
+                          postRegexes: postRegexes.map((x) =>
+                            x.id === rx.id ? { ...x, enabled: !x.enabled } : x
+                          ),
+                        })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <code>{rx.pattern}</code>
+                  </td>
+                  <td>
+                    <code>{rx.replacement || '""'}</code>
+                  </td>
+                  <td className="num">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Delete post-regex ${rx.pattern}`}
+                      onClick={() =>
+                        void updateField({
+                          ...fieldRules,
+                          postRegexes: postRegexes.filter((x) => x.id !== rx.id),
+                        })
+                      }
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <section className="card">
@@ -461,10 +601,10 @@ export function CleanupManagerView({
               {(
                 [
                   'camera',
-                  'cameraBrand',
-                  'cropFactor',
                   'lens',
+                  'cameraBrand',
                   'lensBrand',
+                  'cropFactor',
                   'country',
                 ] as CleanupField[]
               ).map((f) => (
@@ -499,14 +639,20 @@ export function CleanupManagerView({
               ? `Exact Crop Factor Overrides (${fieldRules.aliases.length})`
               : isBrandField
                 ? `Exact Brand Mappings (${fieldRules.aliases.length})`
-                : `Regex Rules (${fieldRules.regexes.length})`
+                : hasPostRegexes
+                  ? `Pre-Cleanup Regex Rules (${fieldRules.regexes.length})`
+                  : `Regex Rules (${fieldRules.regexes.length})`
           }
           subtitle={
             isCropField
               ? 'Checked before the bundled sensor database (overrides lensfun/LSC/AliceVision values).'
               : isBrandField
                 ? 'Checked first against the cleaned model name (overrides fallback patterns).'
-                : 'Applied first in order to raw values.'
+                : hasPostRegexes
+                  ? field === 'camera'
+                    ? 'Applied first to raw values before aliases and camera DB lookup.'
+                    : 'Applied first to raw values before exact aliases.'
+                  : 'Applied first in order to raw values.'
           }
         >
           {isMappingFirst ? (
@@ -518,6 +664,7 @@ export function CleanupManagerView({
             <>
               {regexSection}
               {aliasSection}
+              {hasPostRegexes && postRegexSection}
             </>
           )}
         </PanelCard>

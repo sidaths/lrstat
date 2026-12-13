@@ -23,6 +23,16 @@ describe('sqlQueryBuilder', () => {
     expect(sql).toContain('AS lens_brand');
     expect(sql).toContain('regexp_replace');
     expect(sql).toContain('regexp_matches');
+    expect(sql).toContain('cam_mid AS');
+    expect(sql).toContain('lens_mid AS');
+    expect(sql).toContain("regexp_replace(mid_camera, '^Sony Alpha\\s+', 'Sony α', 'g')");
+
+    const customRules = createDefaultCleanupRules();
+    customRules.lens.postRegexes = [
+      { id: 'lens-post-1', pattern: '\\s+USM$', replacement: '', enabled: true },
+    ];
+    const lensPostSql = buildCleanupViewSql(customRules);
+    expect(lensPostSql).toContain("regexp_replace(mid_lens, '\\s+USM$', '', 'g')");
   });
 
   it('builds safe WHERE clauses from global filters', () => {

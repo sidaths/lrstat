@@ -6,6 +6,7 @@ import type {
   FieldCleanupRules,
   GlobalFilters,
   MetricKey,
+  RegexRule,
 } from '../types/photo';
 import {
   APERTURE_BUCKET_ORDER,
@@ -105,13 +106,24 @@ export function createDefaultFilters(): GlobalFilters {
   };
 }
 
-function buildRegexChainSql(colExpr: string, rules?: FieldCleanupRules): string {
-  let expr = `COALESCE(NULLIF(TRIM(${colExpr}), ''), 'Unknown')`;
-  for (const rx of rules?.regexes ?? []) {
-    if (!rx.enabled || !rx.pattern) continue;
+function buildRegexListSql(
+  colExpr: string,
+  regexes?: readonly RegexRule[],
+  normalizeInput = true
+): string {
+  const enabled = (regexes ?? []).filter((rx) => rx.enabled && rx.pattern);
+  if (!normalizeInput && enabled.length === 0) {
+    return colExpr;
+  }
+  let expr = normalizeInput
+    ? `COALESCE(NULLIF(TRIM(${colExpr}), ''), 'Unknown')`
+    : colExpr;
+  for (const rx of enabled) {
     expr = `regexp_replace(${expr}, ${sqlQuote(rx.pattern)}, ${sqlQuote(rx.replacement)}, 'g')`;
   }
-  return expr;
+  return enabled.length > 0
+    ? `COALESCE(NULLIF(TRIM(${expr}), ''), 'Unknown')`
+    : expr;
 }
 
 function buildBrandCaseSql(cleanedCol: string, rules?: FieldCleanupRules): string {
@@ -191,9 +203,11 @@ export function buildCleanupViewSql(
   rules: CleanupRules,
   options?: { hasNativeFocal35?: boolean }
 ): string {
-  const camRxExpr = buildRegexChainSql('camera_raw', rules.camera);
-  const lensRxExpr = buildRegexChainSql('lens_raw', rules.lens);
-  const ctryRxExpr = buildRegexChainSql('country_raw', rules.country);
+  const camRxExpr = buildRegexListSql('camera_raw', rules.camera.regexes);
+  const camPostRxExpr = buildRegexListSql('mid_camera', rules.camera.postRegexes, false);
+  const lensRxExpr = buildRegexListSql('lens_raw', rules.lens.regexes);
+  const lensPostRxExpr = buildRegexListSql('mid_lens', rules.lens.postRegexes, false);
+  const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   const camBrandCase = buildBrandCaseSql('cm.camera', rules.cameraBrand);
   const lensBrandCase = buildBrandCaseSql('lm.lens', rules.lensBrand);
   const computedFocal35Expr =
@@ -213,7 +227,7 @@ WITH
   cam_rx AS (
     SELECT camera_raw, ${camRxExpr} AS rx_val FROM distinct_cam
   ),
-  cam_clean AS (
+  cam_mid AS (
     SELECT
       c.camera_raw,
       CASE
@@ -221,12 +235,18 @@ WITH
         WHEN c.rx_val != COALESCE(NULLIF(TRIM(c.camera_raw), ''), 'Unknown')
           THEN COALESCE(NULLIF(TRIM(c.rx_val), ''), 'Unknown')
         ELSE COALESCE(cm_db.db_name, NULLIF(TRIM(c.rx_val), ''), 'Unknown')
-      END AS camera
+      END AS mid_camera
     FROM cam_rx c
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_camera GROUP BY from_val
     ) a ON a.from_val = c.rx_val
     LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM c.camera_raw
+  ),
+  cam_clean AS (
+    SELECT
+      camera_raw,
+      ${camPostRxExpr} AS camera
+    FROM cam_mid
   ),
   cam_map AS (
     SELECT
@@ -248,14 +268,20 @@ WITH
   lens_rx AS (
     SELECT lens_raw, ${lensRxExpr} AS rx_val FROM distinct_lens
   ),
-  lens_clean AS (
+  lens_mid AS (
     SELECT
       l.lens_raw,
-      COALESCE(a.to_val, NULLIF(TRIM(l.rx_val), ''), 'Unknown') AS lens
+      COALESCE(a.to_val, NULLIF(TRIM(l.rx_val), ''), 'Unknown') AS mid_lens
     FROM lens_rx l
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_lens GROUP BY from_val
     ) a ON a.from_val = l.rx_val
+  ),
+  lens_clean AS (
+    SELECT
+      lens_raw,
+      ${lensPostRxExpr} AS lens
+    FROM lens_mid
   ),
   lens_map AS (
     SELECT

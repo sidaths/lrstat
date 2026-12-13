@@ -1,4 +1,4 @@
-import type { CleanupRules, FieldCleanupRules } from '../types/photo';
+import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
 
 /**
  * Default EXIF, brand, and location cleanup rules ported from Data/proc_lr_db.py
@@ -11,6 +11,14 @@ export function createDefaultCleanupRules(): CleanupRules {
       aliases: [
         { id: 'cam-8', from: 'FC7303', to: 'DJI Mini 2', enabled: true },
         { id: 'cam-20', from: 'iPhone18,2', to: 'iPhone 17 Pro Max', enabled: true },
+      ],
+      postRegexes: [
+        {
+          id: 'cam-post-rx-1',
+          pattern: '^Sony Alpha\\s+',
+          replacement: 'Sony α',
+          enabled: true,
+        },
       ],
     },
     lens: {
@@ -54,6 +62,7 @@ export function createDefaultCleanupRules(): CleanupRules {
         { id: 'lens-31', from: '10.4-37.1 mm f/1.8-4.9', to: '28-100mm F1.8-4.9', enabled: true },
         { id: 'lens-32', from: '8.8-25.7 mm f/1.8-2.8', to: '24-70mm F1.8-2.8', enabled: true },
       ],
+      postRegexes: [],
     },
     country: {
       regexes: [],
@@ -127,8 +136,13 @@ function mergeFieldRules(
     return {
       regexes: defaults.regexes.map((r) => ({ ...r })),
       aliases: defaults.aliases.map((a) => ({ ...a })),
+      ...(defaults.postRegexes
+        ? { postRegexes: defaults.postRegexes.map((r) => ({ ...r })) }
+        : {}),
     };
   }
+  const hasPost =
+    Array.isArray(existing.postRegexes) || Array.isArray(defaults.postRegexes);
   return {
     regexes: Array.isArray(existing.regexes)
       ? existing.regexes.map((r) => ({ ...r }))
@@ -136,6 +150,13 @@ function mergeFieldRules(
     aliases: Array.isArray(existing.aliases)
       ? existing.aliases.map((a) => ({ ...a }))
       : defaults.aliases.map((a) => ({ ...a })),
+    ...(hasPost
+      ? {
+          postRegexes: Array.isArray(existing.postRegexes)
+            ? existing.postRegexes.map((r) => ({ ...r }))
+            : (defaults.postRegexes ?? []).map((r) => ({ ...r })),
+        }
+      : {}),
   };
 }
 
@@ -156,16 +177,13 @@ export function normalizeCleanupRules(raw?: Partial<CleanupRules>): CleanupRules
   };
 }
 
-/**
- * Pure JS reference implementation matching the DuckDB SQL cleanup pipeline:
- * 1) Apply enabled regexes in order, 2) Match exact alias map.
- */
-export function applyFieldCleanup(rawValue: string, rules: FieldCleanupRules): string {
+/** Applies an ordered list of global regex replacements to a trimmed string. */
+export function applyRegexList(rawValue: string, regexes?: readonly RegexRule[]): string {
   if (!rawValue) return 'Unknown';
   let value = rawValue.trim();
   if (!value) return 'Unknown';
 
-  for (const rx of rules.regexes) {
+  for (const rx of regexes ?? []) {
     if (!rx.enabled || !rx.pattern) continue;
     try {
       value = value.replace(new RegExp(rx.pattern, 'g'), rx.replacement);
@@ -174,13 +192,34 @@ export function applyFieldCleanup(rawValue: string, rules: FieldCleanupRules): s
     }
   }
 
-  for (const alias of rules.aliases) {
+  return value.trim() || 'Unknown';
+}
+
+/** Returns the target string for the first enabled exact alias match, or `null`. */
+export function applyExactAlias(
+  value: string,
+  aliases?: readonly AliasRule[]
+): string | null {
+  for (const alias of aliases ?? []) {
     if (alias.enabled && value === alias.from) {
       return alias.to;
     }
   }
+  return null;
+}
 
-  return value || 'Unknown';
+/**
+ * Pure JS reference implementation matching the DuckDB SQL cleanup pipeline:
+ * 1) Apply enabled pre-regexes in order,
+ * 2) Match exact alias map,
+ * 3) Apply enabled post-regexes in order.
+ */
+export function applyFieldCleanup(rawValue: string, rules: FieldCleanupRules): string {
+  const preCleaned = applyRegexList(rawValue, rules.regexes);
+  if (preCleaned === 'Unknown' && !rawValue?.trim()) return 'Unknown';
+  const aliased = applyExactAlias(preCleaned, rules.aliases);
+  const mid = aliased ?? preCleaned;
+  return applyRegexList(mid, rules.postRegexes);
 }
 
 /**

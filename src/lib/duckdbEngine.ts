@@ -27,7 +27,8 @@ import { perfMonitor } from './perfMonitor';
 import {
   applyBrandLookup,
   applyCropFactorOverride,
-  applyFieldCleanup,
+  applyExactAlias,
+  applyRegexList,
 } from './defaultCleanupRules';
 import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
@@ -538,16 +539,20 @@ class DuckDbEngine {
       for (const row of distinctCameras) {
         const rawCam = String(row.camera_raw ?? '');
         if (!rawCam || rawCam === 'Unknown') continue;
-        const userCleaned = applyFieldCleanup(rawCam, rules.camera);
-        const userRenamed = userCleaned !== (rawCam.trim() || 'Unknown');
+        const userPre = applyRegexList(rawCam, rules.camera.regexes);
+        const userAlias = applyExactAlias(userPre, rules.camera.aliases);
+        const userRenamed =
+          userAlias !== null || userPre !== (rawCam.trim() || 'Unknown');
+        const userCleaned = userAlias ?? userPre;
         const meta = lookupCameraMetadata(
           sensorDb,
           rawCam,
           userRenamed ? userCleaned : undefined
         );
-        const resolvedName = userRenamed
+        const midName = userRenamed
           ? userCleaned
           : (meta?.displayName ?? userCleaned);
+        const resolvedName = applyRegexList(midName, rules.camera.postRegexes);
         const overrideBrand = applyBrandLookup(resolvedName, rules.cameraBrand);
         const isSmartphone = !meta && /^(iPhone|iPad)/i.test(resolvedName);
         const cameraType = meta?.type ?? (isSmartphone ? 'Smartphone' : null);

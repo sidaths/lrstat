@@ -112,6 +112,7 @@ export interface AliasRule {
 export interface FieldCleanupRules {
   regexes: RegexRule[];
   aliases: AliasRule[];
+  postRegexes?: RegexRule[];
 }
 
 export interface CleanupRules {
