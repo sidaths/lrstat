@@ -420,8 +420,8 @@
 }
 
 .filter-controls {
-  --filter-cols: 7;
-  --filter-col-gap: 12px;
+  --filter-cols: 8;
+  --filter-col-gap: 10px;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -436,15 +436,18 @@
   min-inline-size: 0;
 }
 
-@container (max-width: 1160px) {
+@container (max-width: 1180px) {
   .filter-controls {
     --filter-cols: 4;
+    --filter-col-gap: 12px;
   }
 }
 
-@container (max-width: 739px) {
+@container (max-width: 680px) {
   .filter-controls {
-    --filter-cols: 3;
+    --filter-cols: 2;
+    --filter-col-gap: 10px;
+    row-gap: 8px;
   }
 }
 
@@ -463,15 +466,7 @@
   }
 }
 
-@container (max-width: 520px) {
-  .filter-controls {
-    --filter-cols: 2;
-    --filter-col-gap: 10px;
-    row-gap: 8px;
-  }
-}
-
-@container (max-width: 280px) {
+@container (max-width: 300px) {
   .filter-controls {
     --filter-cols: 1;
   }
@@ -578,6 +573,14 @@
 .filter-controls .sfd-box {
   inline-size: 100%;
   max-inline-size: none;
+}
+
+.filter-controls .sfd-trigger {
+  padding: 6px 6px 6px 9px;
+}
+
+.filter-controls .sfd-chevron {
+  padding: 6px 7px 6px 2px;
 }
 
 .filter-reset-btn {
