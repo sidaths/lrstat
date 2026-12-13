@@ -1364,6 +1364,19 @@
   line-height: 1.2;
 }
 
+.card-header .segmented button.map-viewport-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.card-header .segmented button.map-viewport-filter-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  box-shadow: none;
+}
+
 @container (max-width: 540px) {
   .card-header.has-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1468,7 +1481,7 @@
   min-block-size: 300px;
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1476,6 +1489,59 @@
   flex: 1;
   min-block-size: 0;
   block-size: auto !important;
+}
+
+.gps-map-stage {
+  position: relative;
+  inline-size: 100%;
+  min-block-size: 300px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.card.is-fullscreen .gps-map-stage {
+  flex: 1;
+  min-block-size: 0;
+  block-size: auto !important;
+}
+
+.gps-map-stage-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 180ms ease-out;
+}
+
+.gps-map-stage-layer.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.gps-map-stage-layer.is-outgoing {
+  opacity: 1;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.gps-map-stage-layer .chart-host,
+.gps-map-stage-layer .gps-map-host {
+  block-size: 100% !important;
+  inline-size: 100%;
+}
+
+.gps-map-stage-layer .gps-map-host,
+.gps-map-stage-layer.is-echarts-map {
+  border: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gps-map-stage-layer {
+    transition-duration: 0.01ms;
+  }
 }
 
 .gps-map-loading {
@@ -1550,7 +1616,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .gps-map-host {
-    background: #111621;
+    background: #151922;
   }
 
   :root:not([data-theme='light']) .gps-map-host .maplibregl-ctrl-attrib-button {
@@ -1559,7 +1625,7 @@
 }
 
 :root[data-theme='dark'] .gps-map-host {
-  background: #111621;
+  background: #151922;
 }
 
 :root[data-theme='dark'] .gps-map-host .maplibregl-ctrl-attrib-button {
