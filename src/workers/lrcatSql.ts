@@ -76,6 +76,7 @@ export interface DevelopColumnAvailability {
   hasDngIsPano: boolean;
   hasDevelopAdditionalTable: boolean;
   hasEnhanceCol: boolean;
+  focalLength35mmCol?: string | null;
 }
 
 /**
@@ -134,6 +135,10 @@ export function buildMainPhotoQuery(devCols: DevelopColumnAvailability): string 
       ? 'dam.hasEnhance'
       : 'NULL AS hasEnhance';
 
+  const fl35Select = devCols.focalLength35mmCol
+    ? `e.${devCols.focalLength35mmCol} AS focalLength35mm`
+    : 'NULL AS focalLength35mm';
+
   const devJoin = devCols.hasTable
     ? 'LEFT JOIN Adobe_imageDevelopSettings d\n  ON d.id_local = i.developSettingsIDCache'
     : '';
@@ -175,7 +180,8 @@ SELECT
   ${devSelect},
   ${dngSelect},
   ${enhanceSelect},
-  f.baseName
+  f.baseName,
+  ${fl35Select}
 FROM Adobe_images i
 LEFT JOIN AgLibraryFile f ON f.id_local = i.rootFile
 LEFT JOIN AgHarvestedExifMetadata e ON e.image = i.id_local
@@ -200,6 +206,7 @@ export interface NormalizedPhotoRow {
   lens_raw: string;
   focal_length: number | null;
   focal_length_bucket: string;
+  focal_length_35mm_raw: number | null;
   aperture: number | null;
   aperture_bucket: string;
   shutter_seconds: number | null;
@@ -311,6 +318,9 @@ export function normalizeCatalogRow(
 
   const focalRaw = asNum(row[13]);
   const focalLength = focalRaw !== null && focalRaw > 0 ? Math.round(focalRaw * 10) / 10 : null;
+  const focal35Raw = asNum(row[45]);
+  const focalLength35mmRaw =
+    focal35Raw !== null && focal35Raw > 0 ? Math.round(focal35Raw * 10) / 10 : null;
   const aperture = decodeApexAperture(asNum(row[14]));
   const shutterSeconds = decodeApexShutter(asNum(row[15]));
   const isoRaw = asNum(row[16]);
@@ -421,6 +431,7 @@ export function normalizeCatalogRow(
     lens_raw: lensRaw,
     focal_length: focalLength,
     focal_length_bucket: bucketFocalLength(focalLength),
+    focal_length_35mm_raw: focalLength35mmRaw,
     aperture,
     aperture_bucket: bucketAperture(aperture),
     shutter_seconds: shutterSeconds,

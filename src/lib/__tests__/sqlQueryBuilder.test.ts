@@ -325,4 +325,68 @@ describe('sqlQueryBuilder', () => {
     expect(pctSingle).toContain('prev_cum < total_cnt * 0.8500');
     expect(pctSingle).toContain('LIMIT 50');
   });
+
+  it('derives focal_length_35mm and focal_length_35mm_bucket and supports filtering/querying them', () => {
+    const rules = createDefaultCleanupRules();
+    const viewSql = buildCleanupViewSql(rules);
+    expect(viewSql).toContain('LEFT JOIN camera_crop_factor ccf');
+    expect(viewSql).toContain('ccf.crop_factor AS sensor_crop_factor');
+    expect(viewSql).toContain('ROUND(p.focal_length * ccf.crop_factor, 1)');
+    expect(viewSql).toContain('AS focal_length_35mm');
+    expect(viewSql).toContain('AS focal_length_35mm_bucket');
+    expect(viewSql).not.toContain('p.focal_length_35mm_raw');
+
+    const nativeViewSql = buildCleanupViewSql(rules, { hasNativeFocal35: true });
+    expect(nativeViewSql).toContain('p.focal_length_35mm_raw');
+    expect(nativeViewSql).toContain('COALESCE(');
+
+    const filters = createDefaultFilters();
+    filters.focalLength35mmBucket = '25–34 mm';
+    filters.focalLengthBucket = '15–24 mm';
+    const where = buildWhereClause(filters);
+    expect(where).toContain("focal_length_35mm_bucket = '25–34 mm'");
+    expect(where).toContain("focal_length_bucket = '15–24 mm'");
+
+    const single35 = buildExplorerQuery(
+      {
+        chartType: 'bar',
+        xDim: 'focal_length_35mm_bucket',
+        yDim: 'aperture_bucket',
+        breakdownDim: 'none',
+        metric: 'avg_focal_length_35mm',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(single35).toContain('focal_length_35mm_bucket AS x_val');
+    expect(single35).toContain('ROUND(AVG(focal_length_35mm), 1)');
+    expect(single35).toContain("focal_length_35mm_bucket != 'Unknown'");
+
+    const stacked35 = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'camera_brand',
+        yDim: 'aperture_bucket',
+        breakdownDim: 'focal_length_35mm_bucket',
+        metric: 'avg_focal_length_35mm',
+        topN: 8,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(stacked35).toContain('focal_length_35mm,');
+    expect(stacked35).toContain('ROUND(AVG(focal_length_35mm), 1)');
+
+    const heatmap35 = buildHeatmapQuery(
+      'focal_length_35mm_bucket',
+      'aperture_bucket',
+      'count',
+      createDefaultFilters()
+    );
+    expect(heatmap35).toContain('focal_length_35mm_bucket AS x_val');
+    expect(heatmap35).toContain("focal_length_35mm_bucket != 'Unknown'");
+  });
 });

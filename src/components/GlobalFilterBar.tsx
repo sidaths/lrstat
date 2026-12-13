@@ -676,9 +676,15 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
   // Chart-only cross-filter chips
   const crossFilterChips: { label: string; clear: () => void }[] = [];
+  if (filters.focalLength35mmBucket) {
+    crossFilterChips.push({
+      label: `Focal (35mm): ${filters.focalLength35mmBucket}`,
+      clear: () => patch({ focalLength35mmBucket: null }),
+    });
+  }
   if (filters.focalLengthBucket) {
     crossFilterChips.push({
-      label: `Focal: ${filters.focalLengthBucket}`,
+      label: `Focal (Actual): ${filters.focalLengthBucket}`,
       clear: () => patch({ focalLengthBucket: null }),
     });
   }

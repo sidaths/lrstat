@@ -24,6 +24,8 @@ import {
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { perfMonitor } from './perfMonitor';
+import { applyBrandLookup, applyFieldCleanup } from './defaultCleanupRules';
+import { loadCameraSensorDb, lookupCropFactor } from './cameraSensors';
 
 export interface SummaryKpis {
   totalShots: number;
@@ -121,6 +123,7 @@ export interface ParameterAverageRow {
   avg_aperture: number | null;
   avg_iso: number | null;
   avg_focal_length: number | null;
+  avg_focal_length_35mm: number | null;
 }
 
 export interface RawAuditRow {
@@ -455,6 +458,7 @@ class DuckDbEngine {
   async clear(): Promise<void> {
     if (this.conn) {
       await this.conn.query('DROP TABLE IF EXISTS photos_clean');
+      await this.conn.query('DROP TABLE IF EXISTS camera_crop_factor');
       await this.conn.query('DROP TABLE IF EXISTS photos_raw');
     }
     this.hasData = false;
@@ -494,7 +498,44 @@ class DuckDbEngine {
       await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
-      await conn.query(buildCleanupViewSql(rules));
+      const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
+        loadCameraSensorDb(),
+        this.runRows<{ column_name: string }>(
+          'DESCRIBE photos_raw',
+          'describe:photos_raw'
+        ).catch(() => [] as { column_name: string }[]),
+        this.runRows<{ camera_raw: string }>(
+          'SELECT DISTINCT camera_raw FROM photos_raw WHERE camera_raw IS NOT NULL',
+          'distinct:camera_raw'
+        ),
+      ]);
+
+      const hasNativeFocal35 = schemaRows.some(
+        (r) => r.column_name === 'focal_length_35mm_raw'
+      );
+
+      await conn.query(
+        'CREATE OR REPLACE TABLE camera_crop_factor (camera_raw VARCHAR, crop_factor DOUBLE)'
+      );
+
+      const cropRows: string[] = [];
+      for (const row of distinctCameras) {
+        const rawCam = String(row.camera_raw ?? '');
+        if (!rawCam || rawCam === 'Unknown') continue;
+        const cleaned = applyFieldCleanup(rawCam, rules.camera);
+        const brand = applyBrandLookup(cleaned, rules.cameraBrand);
+        const cropFactor = lookupCropFactor(sensorDb, rawCam, cleaned, brand);
+        if (cropFactor !== null && Number.isFinite(cropFactor) && cropFactor > 0) {
+          cropRows.push(`(${sqlQuote(rawCam)}, ${cropFactor})`);
+        }
+      }
+      if (cropRows.length > 0) {
+        await conn.query(
+          `INSERT INTO camera_crop_factor VALUES ${cropRows.join(', ')}`
+        );
+      }
+
+      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35 }));
     });
   }
 
@@ -825,7 +866,8 @@ class DuckDbEngine {
         COUNT(*) AS photos,
         ROUND(AVG(aperture), 2) AS avg_aperture,
         ROUND(AVG(iso), 0) AS avg_iso,
-        ROUND(AVG(focal_length), 1) AS avg_focal_length
+        ROUND(AVG(focal_length), 1) AS avg_focal_length,
+        ROUND(AVG(focal_length_35mm), 1) AS avg_focal_length_35mm
       FROM photos_clean
       ${cond}
       GROUP BY year
@@ -839,6 +881,8 @@ class DuckDbEngine {
       avg_aperture: r.avg_aperture !== null ? Number(r.avg_aperture) : null,
       avg_iso: r.avg_iso !== null ? Number(r.avg_iso) : null,
       avg_focal_length: r.avg_focal_length !== null ? Number(r.avg_focal_length) : null,
+      avg_focal_length_35mm:
+        r.avg_focal_length_35mm !== null ? Number(r.avg_focal_length_35mm) : null,
     }));
   }
 

@@ -25,13 +25,13 @@ export function createDefaultSavedCharts(): SavedChart[] {
     },
     {
       id: 'preset-focal-buckets',
-      title: 'Focal Length Distribution',
+      title: 'Focal Length (35mm) Distribution',
       width: 'half',
       height: 'half',
       createdAt: new Date().toISOString(),
       config: {
         chartType: 'bar',
-        xDim: 'focal_length_bucket',
+        xDim: 'focal_length_35mm_bucket',
         yDim: 'aperture_bucket',
         breakdownDim: 'none',
         metric: 'count',

@@ -88,6 +88,7 @@ export function createDefaultFilters(): GlobalFilters {
     excludeInvalidDates: true,
     excludeVirtualCopies: true,
     focalLengthBucket: null,
+    focalLength35mmBucket: null,
     apertureBucket: null,
     isoBucket: null,
     shutterBucket: null,
@@ -118,16 +119,45 @@ function buildBrandCaseSql(cleanedCol: string, rules?: FieldCleanupRules): strin
 }
 
 /**
+ * Builds a DuckDB CASE expression that maps a focal length (mm) expression into
+ * the canonical 11 buckets from FOCAL_LENGTH_BUCKET_ORDER.
+ */
+export function buildFocalLengthBucketSql(colExpr: string): string {
+  return `CASE
+    WHEN ${colExpr} IS NULL OR ${colExpr} <= 0 THEN 'Unknown'
+    WHEN ROUND(${colExpr}) <= 14 THEN '0–14 mm'
+    WHEN ROUND(${colExpr}) <= 24 THEN '15–24 mm'
+    WHEN ROUND(${colExpr}) <= 34 THEN '25–34 mm'
+    WHEN ROUND(${colExpr}) <= 49 THEN '35–49 mm'
+    WHEN ROUND(${colExpr}) <= 69 THEN '50–69 mm'
+    WHEN ROUND(${colExpr}) <= 99 THEN '70–99 mm'
+    WHEN ROUND(${colExpr}) <= 150 THEN '100–150 mm'
+    WHEN ROUND(${colExpr}) <= 200 THEN '151–200 mm'
+    WHEN ROUND(${colExpr}) <= 300 THEN '201–300 mm'
+    WHEN ROUND(${colExpr}) <= 400 THEN '301–400 mm'
+    ELSE '400+ mm'
+  END`;
+}
+
+/**
  * Builds SQL that materializes `photos_clean` as a DuckDB table using
  * distinct-value lookup CTEs so regexes and alias joins evaluate once per
  * unique raw string instead of per photo row on every query.
  */
-export function buildCleanupViewSql(rules: CleanupRules): string {
+export function buildCleanupViewSql(
+  rules: CleanupRules,
+  options?: { hasNativeFocal35?: boolean }
+): string {
   const camRxExpr = buildRegexChainSql('camera_raw', rules.camera);
   const lensRxExpr = buildRegexChainSql('lens_raw', rules.lens);
   const ctryRxExpr = buildRegexChainSql('country_raw', rules.country);
   const camBrandCase = buildBrandCaseSql('cm.camera', rules.cameraBrand);
   const lensBrandCase = buildBrandCaseSql('lm.lens', rules.lensBrand);
+  const computedFocal35Expr =
+    'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND ccf.crop_factor IS NOT NULL AND ccf.crop_factor > 0 THEN ROUND(p.focal_length * ccf.crop_factor, 1) ELSE NULL END';
+  const focal35Expr = options?.hasNativeFocal35
+    ? `COALESCE(CASE WHEN p.focal_length_35mm_raw IS NOT NULL AND p.focal_length_35mm_raw > 0 THEN ROUND(p.focal_length_35mm_raw, 1) END, ${computedFocal35Expr})`
+    : computedFocal35Expr;
 
   return `
 CREATE OR REPLACE TABLE photos_clean AS
@@ -202,7 +232,8 @@ WITH
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
-  )
+  ),
+  enriched AS (
 SELECT
   p.*,
   cm.camera,
@@ -210,6 +241,8 @@ SELECT
   ctm.country,
   cm.camera_brand,
   lm.lens_brand,
+  ccf.crop_factor AS sensor_crop_factor,
+  ${focal35Expr} AS focal_length_35mm,
   CASE
     WHEN p.pick = 1 THEN 'Picked'
     WHEN p.pick = -1 THEN 'Rejected'
@@ -255,7 +288,12 @@ FROM photos_raw p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
 LEFT JOIN lens_map lm ON lm.lens_raw IS NOT DISTINCT FROM p.lens_raw
 LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
-`.trim();
+LEFT JOIN camera_crop_factor ccf ON ccf.camera_raw IS NOT DISTINCT FROM p.camera_raw
+  )
+SELECT
+  *,
+  ${buildFocalLengthBucketSql('focal_length_35mm')} AS focal_length_35mm_bucket
+FROM enriched`.trim();
 }
 
 export function buildWhereClause(filters: GlobalFilters): string {
@@ -353,6 +391,9 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
   if (filters.focalLengthBucket) {
     clauses.push(`focal_length_bucket = ${sqlQuote(filters.focalLengthBucket)}`);
+  }
+  if (filters.focalLength35mmBucket) {
+    clauses.push(`focal_length_35mm_bucket = ${sqlQuote(filters.focalLength35mmBucket)}`);
   }
   if (filters.apertureBucket) {
     clauses.push(`aperture_bucket = ${sqlQuote(filters.apertureBucket)}`);
@@ -465,6 +506,12 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: 'focal_length_bucket',
         orderExpr: buildBucketSortCase(alias, FOCAL_LENGTH_BUCKET_ORDER),
         unknownFilterExpr: "focal_length_bucket != 'Unknown'",
+      };
+    case 'focal_length_35mm_bucket':
+      return {
+        selectExpr: 'focal_length_35mm_bucket',
+        orderExpr: buildBucketSortCase(alias, FOCAL_LENGTH_BUCKET_ORDER),
+        unknownFilterExpr: "focal_length_35mm_bucket != 'Unknown'",
       };
     case 'aperture_bucket':
       return {
@@ -634,6 +681,8 @@ export function getMetricSql(metric: MetricKey): string {
       return 'ROUND(MEDIAN(iso), 1)';
     case 'avg_focal_length':
       return 'ROUND(AVG(focal_length), 1)';
+    case 'avg_focal_length_35mm':
+      return 'ROUND(AVG(focal_length_35mm), 1)';
     case 'avg_aperture':
       return 'ROUND(AVG(aperture), 2)';
     case 'distinct_days':
@@ -846,6 +895,7 @@ WITH base AS (
     ${bSpec.selectExpr} AS b_raw,
     iso,
     focal_length,
+    focal_length_35mm,
     aperture,
     megapixels,
     pick,
@@ -863,6 +913,7 @@ bucketed AS (
     CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val,
     iso,
     focal_length,
+    focal_length_35mm,
     aperture,
     megapixels,
     pick,

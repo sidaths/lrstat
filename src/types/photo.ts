@@ -18,6 +18,10 @@ export interface PhotoRecord {
 
   focal_length: number | null;
   focal_length_bucket: string;
+  focal_length_35mm_raw?: number | null;
+  sensor_crop_factor?: number | null;
+  focal_length_35mm?: number | null;
+  focal_length_35mm_bucket?: string;
   aperture: number | null;
   aperture_bucket: string;
   shutter_seconds: number | null;
@@ -173,6 +177,7 @@ export interface GlobalFilters {
   excludeInvalidDates: boolean;
   excludeVirtualCopies: boolean;
   focalLengthBucket: string | null;
+  focalLength35mmBucket: string | null;
   apertureBucket: string | null;
   isoBucket: string | null;
   shutterBucket: string | null;
@@ -207,6 +212,7 @@ export type DimensionKey =
   | 'lens'
   | 'lens_brand'
   | 'focal_length_bucket'
+  | 'focal_length_35mm_bucket'
   | 'aperture_bucket'
   | 'shutter_bucket'
   | 'iso_bucket'
@@ -241,6 +247,7 @@ export type MetricKey =
   | 'avg_iso'
   | 'median_iso'
   | 'avg_focal_length'
+  | 'avg_focal_length_35mm'
   | 'avg_aperture'
   | 'distinct_days'
   | 'total_megapixels';

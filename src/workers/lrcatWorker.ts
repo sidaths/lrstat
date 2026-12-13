@@ -95,6 +95,7 @@ async function getDevelopColumns(
     db,
     'AgDevelopAdditionalMetadata'
   );
+  const hasExifTable = await tableExists(sqlite3, db, 'AgHarvestedExifMetadata');
 
   const devNames = new Set<string>();
   if (hasTable) {
@@ -113,6 +114,17 @@ async function getDevelopColumns(
     const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgDevelopAdditionalMetadata)');
     for (const r of cols) damNames.add(String(r[1]));
   }
+
+  const exifNames = new Set<string>();
+  if (hasExifTable) {
+    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgHarvestedExifMetadata)');
+    for (const r of cols) exifNames.add(String(r[1]));
+  }
+  const focalLength35mmCol = exifNames.has('focalLengthIn35mmFilm')
+    ? 'focalLengthIn35mmFilm'
+    : exifNames.has('focalLength35mm')
+      ? 'focalLength35mm'
+      : null;
 
   return {
     hasTable,
@@ -136,6 +148,7 @@ async function getDevelopColumns(
     hasDngIsPano: dngNames.has('isPano'),
     hasDevelopAdditionalTable,
     hasEnhanceCol: damNames.has('hasEnhance'),
+    focalLength35mmCol,
   };
 }
 
@@ -274,6 +287,7 @@ function createPhotoArrowAccumulator(): {
   const bLensRaw = utf8Nullable();
   const bFocalLength = floatNullable();
   const bFocalBucket = utf8Nullable();
+  const bFocalLength35mmRaw = floatNullable();
   const bAperture = floatNullable();
   const bApertureBucket = utf8Nullable();
   const bShutterSeconds = floatNullable();
@@ -350,6 +364,7 @@ function createPhotoArrowAccumulator(): {
       bLensRaw.append(r.lens_raw);
       bFocalLength.append(r.focal_length);
       bFocalBucket.append(r.focal_length_bucket);
+      bFocalLength35mmRaw.append(r.focal_length_35mm_raw);
       bAperture.append(r.aperture);
       bApertureBucket.append(r.aperture_bucket);
       bShutterSeconds.append(r.shutter_seconds);
@@ -426,6 +441,7 @@ function createPhotoArrowAccumulator(): {
         lens_raw: bLensRaw.finish().toVector(),
         focal_length: bFocalLength.finish().toVector(),
         focal_length_bucket: bFocalBucket.finish().toVector(),
+        focal_length_35mm_raw: bFocalLength35mmRaw.finish().toVector(),
         aperture: bAperture.finish().toVector(),
         aperture_bucket: bApertureBucket.finish().toVector(),
         shutter_seconds: bShutterSeconds.finish().toVector(),

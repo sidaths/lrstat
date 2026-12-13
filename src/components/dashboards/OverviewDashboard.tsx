@@ -423,7 +423,7 @@ export function OverviewDashboard({
         <PanelCard
           className="col-12"
           title="Parameter Averages by Year"
-          subtitle="Annual photo count with average aperture, ISO, and focal length"
+          subtitle="Annual photo count with average aperture, ISO, and 35mm-equivalent focal length"
         >
           {paramRows.length === 0 && !loading ? (
             <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -438,7 +438,7 @@ export function OverviewDashboard({
                     <th className="num">Photos</th>
                     <th className="num">Avg Aperture</th>
                     <th className="num">Avg ISO</th>
-                    <th className="num">Avg Focal Length</th>
+                    <th className="num">Avg Focal Length (35mm)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -452,10 +452,19 @@ export function OverviewDashboard({
                       <td className="num">
                         {row.avg_iso !== null ? Math.round(row.avg_iso).toLocaleString() : '—'}
                       </td>
-                      <td className="num">
-                        {row.avg_focal_length !== null
-                          ? `${row.avg_focal_length.toFixed(1)} mm`
-                          : '—'}
+                      <td
+                        className="num"
+                        title={
+                          row.avg_focal_length !== null
+                            ? `Actual (unscaled): ${row.avg_focal_length.toFixed(1)} mm`
+                            : undefined
+                        }
+                      >
+                        {row.avg_focal_length_35mm !== null
+                          ? `${row.avg_focal_length_35mm.toFixed(1)} mm`
+                          : row.avg_focal_length !== null
+                            ? `${row.avg_focal_length.toFixed(1)} mm`
+                            : '—'}
                       </td>
                     </tr>
                   ))}

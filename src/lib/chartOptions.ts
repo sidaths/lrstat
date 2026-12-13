@@ -635,6 +635,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   camera_brand: ['camera brand', 'camera brands'],
   lens: ['lens', 'lenses'],
   lens_brand: ['lens brand', 'lens brands'],
+  focal_length_35mm_bucket: ['focal length (35mm) bucket', 'focal length (35mm) buckets'],
   focal_length_bucket: ['focal length bucket', 'focal length buckets'],
   aperture_bucket: ['aperture bucket', 'aperture buckets'],
   shutter_bucket: ['shutter speed bucket', 'shutter speed buckets'],
