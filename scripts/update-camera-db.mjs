@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * Fetches upstream open-source camera sensor databases (Lensfun, LeaveStyleCode
- * CameraDatabase, AliceVision SensorDB), extracts crop factors in priority order,
- * and writes a compact pruned lookup JSON to public/camera-sensors.json (and dist/
- * if present or --sync-dist is set).
+ * CameraDatabase, AliceVision SensorDB), extracts crop factors, canonical brand
+ * and model display names, lens mounts, and camera types in priority order, and
+ * writes a compact interned v2 lookup JSON to public/camera-sensors.json (and
+ * dist/ if present or --sync-dist is set).
  *
  * Usage:
  *   node scripts/update-camera-db.mjs [--no-sync-dist]
@@ -27,6 +28,81 @@ const LSC_JSON_URL =
   'https://raw.githubusercontent.com/leavestylecode/CameraDatabase/main/data/camera_data.json';
 const ALICEVISION_DB_URL =
   'https://raw.githubusercontent.com/alicevision/sensordb/develop/cameraSensors.db';
+
+const MOUNT_NORMALIZE = {
+  'Micro 4/3 System': 'Micro 4/3',
+  '4/3 System': 'Four Thirds',
+  'Nikon F AF': 'Nikon F',
+  'Nikon F AI': 'Nikon F',
+  'Nikon F AI-S': 'Nikon F',
+  'Pentax KAF2': 'Pentax K',
+  'Pentax KAF3': 'Pentax K',
+  'Pentax KAF4': 'Pentax K',
+  'Pentax KAF': 'Pentax K',
+  'Pentax KA': 'Pentax K',
+  'Sony Alpha': 'Sony A',
+  'Minolta AF': 'Sony A / Minolta AF',
+};
+
+const CAT_TO_TYPE = {
+  slr: 'DSLR',
+  mil: 'Mirrorless',
+  om: 'Mirrorless',
+  rf: 'Rangefinder',
+  compact: 'Compact',
+  actioncams: 'Drone / Action',
+  '6x6': 'Medium Format',
+};
+
+const KNOWN_BRAND_CASE = {
+  canon: 'Canon',
+  nikon: 'Nikon',
+  sony: 'Sony',
+  leica: 'Leica',
+  fujifilm: 'Fujifilm',
+  fuji: 'Fujifilm',
+  dji: 'DJI',
+  hasselblad: 'Hasselblad',
+  olympus: 'Olympus',
+  'om digital solutions': 'OM System',
+  'om system': 'OM System',
+  panasonic: 'Panasonic',
+  pentax: 'Pentax',
+  ricoh: 'Ricoh',
+  sigma: 'Sigma',
+  samsung: 'Samsung',
+  gopro: 'GoPro',
+  apple: 'Apple',
+  kodak: 'Kodak',
+  casio: 'Casio',
+  minolta: 'Minolta',
+  'konica minolta': 'Konica Minolta',
+  'phase one': 'Phase One',
+  mamiya: 'Mamiya',
+  epson: 'Epson',
+  hp: 'HP',
+  sanyo: 'Sanyo',
+  toshiba: 'Toshiba',
+  lg: 'LG',
+  htc: 'HTC',
+  huawei: 'Huawei',
+  xiaomi: 'Xiaomi',
+  google: 'Google',
+  motorola: 'Motorola',
+  nokia: 'Nokia',
+  oneplus: 'OnePlus',
+  asus: 'Asus',
+  acer: 'Acer',
+  benq: 'BenQ',
+  polaroid: 'Polaroid',
+  rollei: 'Rollei',
+  yashica: 'Yashica',
+  zeiss: 'Zeiss',
+  insta360: 'Insta360',
+  parrot: 'Parrot',
+  autel: 'Autel',
+  skydio: 'Skydio',
+};
 
 export function normalizeCameraKey(name) {
   return String(name ?? '')
@@ -68,7 +144,6 @@ function extractTarFiles(tarBuf, namePredicate) {
 
   while (offset + 512 <= tarBuf.length) {
     const header = tarBuf.subarray(offset, offset + 512);
-    // Two zero blocks signal end of archive
     let allZero = true;
     for (let i = 0; i < 512; i++) {
       if (header[i] !== 0) {
@@ -111,7 +186,7 @@ function extractTarFiles(tarBuf, namePredicate) {
 
 async function fetchBuffer(url, label) {
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'ShotStats-CameraDB-Updater/1.0' },
+    headers: { 'User-Agent': 'ShotStats-CameraDB-Updater/2.0' },
   });
   if (!res.ok) {
     throw new Error(`Failed to fetch ${label} (${url}): HTTP ${res.status} ${res.statusText}`);
@@ -123,37 +198,106 @@ async function fetchBuffer(url, label) {
   return Buffer.from(ab);
 }
 
-function addCameraKey(cameras, rawName, cropFactor, counter) {
-  const key = normalizeCameraKey(rawName);
-  if (!key || key.length < 4) return;
-  if (!Number.isFinite(cropFactor) || cropFactor <= 0.1 || cropFactor > 30) return;
-  if (Object.hasOwn(cameras, key)) return;
-  cameras[key] = Math.round(cropFactor * 1000) / 1000;
-  counter.count += 1;
+function cleanBrand(rawBrand) {
+  const stripped = String(rawBrand ?? '')
+    .trim()
+    .replace(
+      /\s+(corporation|corp\.?|inc\.?|co\.?,?\s*ltd\.?|imaging|optical|camera|ag|gmbh)$/i,
+      ''
+    )
+    .trim();
+  if (!stripped) return null;
+  const lo = stripped.toLowerCase();
+  if (Object.hasOwn(KNOWN_BRAND_CASE, lo)) return KNOWN_BRAND_CASE[lo];
+  if (lo.includes('nikon')) return 'Nikon';
+  if (lo.includes('canon')) return 'Canon';
+  if (lo.includes('sony')) return 'Sony';
+  if (lo.includes('fuji')) return 'Fujifilm';
+  if (lo.includes('olympus')) return 'Olympus';
+  if (lo.includes('panasonic')) return 'Panasonic';
+  if (lo.includes('ricoh')) return 'Ricoh';
+  if (lo.includes('pentax')) return 'Pentax';
+  if (lo.includes('leica')) return 'Leica';
+  if (lo.includes('hasselblad')) return 'Hasselblad';
+  if (lo.includes('dji')) return 'DJI';
+  if (lo.includes('gopro')) return 'GoPro';
+  if (lo.includes('samsung')) return 'Samsung';
+  if (lo.includes('kodak')) return 'Kodak';
+  return stripped;
 }
 
-function addModelWithBrand(cameras, brand, model, cropFactor, counter) {
-  const cleanBrand = String(brand ?? '').trim();
-  const cleanModel = String(model ?? '').trim();
-  if (!cleanModel) return;
+function cleanMount(rawMount, cat) {
+  if (cat === 'compact' || cat === 'actioncams') return 'Fixed Lens';
+  const trimmed = String(rawMount ?? '').trim();
+  if (!trimmed || trimmed === 'Generic') return null;
+  if (Object.hasOwn(MOUNT_NORMALIZE, trimmed)) return MOUNT_NORMALIZE[trimmed];
+  // Lensfun internal fixed-lens mount identifiers start with a lowercase letter
+  if (/^[a-z]/.test(trimmed)) return 'Fixed Lens';
+  return trimmed;
+}
 
-  addCameraKey(cameras, cleanModel, cropFactor, counter);
+function buildDisplayName(brand, model) {
+  const m = String(model ?? '').trim();
+  if (!m) return null;
+  if (!brand) return m;
+  const lowerM = m.toLowerCase();
+  const lowerB = brand.toLowerCase();
+  if (lowerM.startsWith(`${lowerB} `)) {
+    return `${brand}${m.slice(brand.length)}`;
+  }
+  if (normalizeCameraKey(m).startsWith(normalizeCameraKey(brand))) {
+    return m;
+  }
+  return `${brand} ${m}`;
+}
 
-  if (cleanBrand) {
-    const normBrand = normalizeCameraKey(cleanBrand);
-    const normModel = normalizeCameraKey(cleanModel);
-    if (normBrand && !normModel.startsWith(normBrand)) {
-      addCameraKey(cameras, `${cleanBrand} ${cleanModel}`, cropFactor, counter);
-    } else if (cleanModel.toLowerCase().startsWith(`${cleanBrand.toLowerCase()} `)) {
-      const stripped = cleanModel.slice(cleanBrand.length + 1).trim();
-      if (stripped) {
-        addCameraKey(cameras, stripped, cropFactor, counter);
-      }
+function createInternTable() {
+  const list = [];
+  const idxMap = new Map();
+  return {
+    list,
+    intern(val) {
+      if (!val) return null;
+      const existing = idxMap.get(val);
+      if (existing !== undefined) return existing;
+      const idx = list.length;
+      list.push(val);
+      idxMap.set(val, idx);
+      return idx;
+    },
+  };
+}
+
+function addKeysForRecord(cameras, keys, recordIdx) {
+  let added = 0;
+  for (const rawKey of keys) {
+    const key = normalizeCameraKey(rawKey);
+    if (!key || key.length < 4) continue;
+    if (Object.hasOwn(cameras, key)) continue;
+    cameras[key] = recordIdx;
+    added += 1;
+  }
+  return added;
+}
+
+function parseTagValues(block, tag) {
+  const all = [];
+  const en = [];
+  const re = new RegExp(`<${tag}\\b([^>]*)>([\\s\\S]*?)<\\/${tag}>`, 'gi');
+  let m;
+  while ((m = re.exec(block)) !== null) {
+    const attrs = m[1] ?? '';
+    const text = unescapeXml(m[2].trim());
+    if (!text) continue;
+    all.push(text);
+    if (/\blang\s*=\s*["']en["']/i.test(attrs)) {
+      en.push(text);
     }
   }
+  return { all, en };
 }
 
-function parseLensfun(tarGzBuf, cameras) {
+function parseLensfun(tarGzBuf, store) {
   const tarBuf = zlib.gunzipSync(tarGzBuf);
   const xmlFiles = extractTarFiles(
     tarBuf,
@@ -163,49 +307,67 @@ function parseLensfun(tarGzBuf, cameras) {
     throw new Error('No data/db/*.xml files found in Lensfun archive');
   }
 
-  const counter = { count: 0 };
+  let addedKeys = 0;
   let cameraElements = 0;
-
   const cameraRe = /<camera\b[^>]*>([\s\S]*?)<\/camera>/gi;
-  const tagText = (block, tag) => {
-    const results = [];
-    const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'gi');
-    let m;
-    while ((m = re.exec(block)) !== null) {
-      const text = unescapeXml(m[1].trim());
-      if (text) results.push(text);
-    }
-    return results;
-  };
 
   for (const file of xmlFiles) {
+    const baseName = file.name.split('/').pop() ?? '';
+    const cat = baseName.split('-')[0].replace(/\.xml$/i, '').toLowerCase();
+
     let m;
     cameraRe.lastIndex = 0;
     while ((m = cameraRe.exec(file.content)) !== null) {
       const block = m[1];
-      const cfTexts = tagText(block, 'cropfactor');
-      if (cfTexts.length === 0) continue;
-      const cf = Number.parseFloat(cfTexts[0]);
+      const cfInfo = parseTagValues(block, 'cropfactor');
+      if (cfInfo.all.length === 0) continue;
+      const cf = Number.parseFloat(cfInfo.all[0]);
       if (!Number.isFinite(cf) || cf <= 0.1 || cf > 30) continue;
 
-      const makers = tagText(block, 'maker');
-      const models = tagText(block, 'model');
-      if (models.length === 0) continue;
+      const makers = parseTagValues(block, 'maker');
+      const models = parseTagValues(block, 'model');
+      if (models.all.length === 0) continue;
+
+      const mountInfo = parseTagValues(block, 'mount');
+      const rawMount = mountInfo.all[0] ?? '';
 
       cameraElements += 1;
-      for (const mod of models) {
-        addCameraKey(cameras, mod, cf, counter);
+      const primaryMaker = makers.en[0] ?? makers.all[0] ?? '';
+      const primaryModel = models.en[0] ?? models.all[0] ?? '';
+      const brand = cleanBrand(primaryMaker);
+      const displayName = buildDisplayName(brand, primaryModel);
+      const camType = CAT_TO_TYPE[cat] ?? null;
+      const mount = cleanMount(rawMount, cat);
 
-        // Extract DJI-style EXIF tokens such as "Mavic Pro FC220" -> "FC220"
+      const keys = [];
+      for (const mod of models.all) {
+        keys.push(mod);
         const fcMatch = /\b(FC\d{3,4}[A-Z]?)\b/.exec(mod);
         if (fcMatch) {
-          addCameraKey(cameras, fcMatch[1], cf, counter);
+          keys.push(fcMatch[1]);
         }
-
-        for (const mk of makers) {
-          addModelWithBrand(cameras, mk, mod, cf, counter);
+        for (const mk of makers.all) {
+          const normMk = normalizeCameraKey(mk);
+          const normMod = normalizeCameraKey(mod);
+          if (normMk && !normMod.startsWith(normMk)) {
+            keys.push(`${mk} ${mod}`);
+          } else if (mod.toLowerCase().startsWith(`${mk.toLowerCase()} `)) {
+            const stripped = mod.slice(mk.length + 1).trim();
+            if (stripped) keys.push(stripped);
+          }
         }
       }
+
+      addedKeys += store.addRecord(
+        {
+          cropFactor: Math.round(cf * 1000) / 1000,
+          brand,
+          mount,
+          type: camType,
+          displayName,
+        },
+        keys
+      );
     }
   }
 
@@ -215,16 +377,16 @@ function parseLensfun(tarGzBuf, cameras) {
     );
   }
 
-  return { xmlFiles: xmlFiles.length, cameraElements, addedKeys: counter.count };
+  return { xmlFiles: xmlFiles.length, cameraElements, addedKeys };
 }
 
-function parseLeaveStyleCode(jsonBuf, cameras) {
+function parseLeaveStyleCode(jsonBuf, store) {
   const data = JSON.parse(jsonBuf.toString('utf8'));
   if (!Array.isArray(data) || data.length === 0) {
     throw new Error('Unexpected LeaveStyleCode CameraDatabase payload');
   }
 
-  const counter = { count: 0 };
+  let addedKeys = 0;
   for (const item of data) {
     if (!item || typeof item !== 'object') continue;
     const cfRaw = item['Crop factor'];
@@ -232,12 +394,17 @@ function parseLeaveStyleCode(jsonBuf, cameras) {
     const cf = Number.parseFloat(String(cfRaw).trim());
     if (!Number.isFinite(cf) || cf <= 0.1 || cf > 30) continue;
 
-    const brand = String(item.Brand ?? '').trim();
+    const brand = cleanBrand(item.Brand);
     const model = String(item.Model ?? '').trim();
-    const akaRaw = String(item['Also known as'] ?? '').trim();
+    if (!model) continue;
 
-    const names = [];
-    if (model) names.push(model);
+    const hasFixedOptics = Boolean(item['Optical zoom']) || Boolean(item['Focal length (35mm equiv.)']);
+    const camType = hasFixedOptics ? 'Compact' : null;
+    const mount = hasFixedOptics ? 'Fixed Lens' : null;
+    const displayName = buildDisplayName(brand, model);
+
+    const akaRaw = String(item['Also known as'] ?? '').trim();
+    const names = [model];
     if (akaRaw && akaRaw.toLowerCase() !== 'none') {
       for (const part of akaRaw.split(/[,;/]/)) {
         const cleaned = part.replace(/\([^)]*\)/g, '').trim();
@@ -245,18 +412,33 @@ function parseLeaveStyleCode(jsonBuf, cameras) {
       }
     }
 
-    for (const name of names) {
-      addModelWithBrand(cameras, brand, name, cf, counter);
+    const keys = [];
+    for (const n of names) {
+      keys.push(n);
+      if (brand && !normalizeCameraKey(n).startsWith(normalizeCameraKey(brand))) {
+        keys.push(`${brand} ${n}`);
+      }
     }
+
+    addedKeys += store.addRecord(
+      {
+        cropFactor: Math.round(cf * 1000) / 1000,
+        brand,
+        mount,
+        type: camType,
+        displayName,
+      },
+      keys
+    );
   }
 
-  return { totalRows: data.length, addedKeys: counter.count };
+  return { totalRows: data.length, addedKeys };
 }
 
-function parseAliceVision(dbBuf, cameras) {
+function parseAliceVision(dbBuf, store) {
   const text = dbBuf.toString('utf8');
   const lines = text.split(/\r?\n/);
-  const counter = { count: 0 };
+  let addedKeys = 0;
   let parsedRows = 0;
 
   for (const rawLine of lines) {
@@ -265,25 +447,39 @@ function parseAliceVision(dbBuf, cameras) {
     const parts = line.split(';');
     if (parts.length < 3) continue;
 
-    const brand = parts[0].trim();
+    const rawBrand = parts[0].trim();
     const model = parts[1].trim();
     const w = Number.parseFloat(parts[2].trim());
-    if (!Number.isFinite(w) || w <= 0.5 || w > 120) continue;
+    if (!Number.isFinite(w) || w <= 0.5 || w > 120 || !model) continue;
 
     parsedRows += 1;
-    // Convert sensor width (mm) -> diagonal crop factor:
-    // 3:2 sensors (FF ~36mm, APS-C 20.5-28.7mm, 1" 12.8-13.6mm) => 36 / w
-    // 4:3 sensors (Medium Format >37.5mm, M4/3, small compacts/drones/phones <12.8mm) => 34.613 / w
     const is3to2 = (w >= 20.5 && w <= 37.5) || (w >= 12.8 && w <= 13.6);
     const cf = is3to2 ? 36.0 / w : 34.613 / w;
-    addModelWithBrand(cameras, brand, model, cf, counter);
+    const brand = cleanBrand(rawBrand);
+    const isDjiFc = brand === 'DJI' && /^FC\d/i.test(model);
+
+    const keys = [model];
+    if (brand && !normalizeCameraKey(model).startsWith(normalizeCameraKey(brand))) {
+      keys.push(`${brand} ${model}`);
+    }
+
+    addedKeys += store.addRecord(
+      {
+        cropFactor: Math.round(cf * 1000) / 1000,
+        brand,
+        mount: isDjiFc ? 'Fixed Lens' : null,
+        type: isDjiFc ? 'Drone / Action' : null,
+        displayName: null,
+      },
+      keys
+    );
   }
 
   if (parsedRows < 1000) {
     throw new Error(`Expected >1000 AliceVision entries, parsed only ${parsedRows}`);
   }
 
-  return { parsedRows, addedKeys: counter.count };
+  return { parsedRows, addedKeys };
 }
 
 async function main() {
@@ -296,19 +492,40 @@ async function main() {
     fetchBuffer(ALICEVISION_DB_URL, 'alicevision/sensordb'),
   ]);
 
+  const brandsTbl = createInternTable();
+  const mountsTbl = createInternTable();
+  const typesTbl = createInternTable();
+  const records = [];
   const cameras = Object.create(null);
 
-  const lfStats = parseLensfun(lensfunBuf, cameras);
+  const store = {
+    addRecord(meta, keys) {
+      const recordIdx = records.length;
+      const added = addKeysForRecord(cameras, keys, recordIdx);
+      if (added > 0) {
+        records.push([
+          meta.cropFactor,
+          brandsTbl.intern(meta.brand),
+          mountsTbl.intern(meta.mount),
+          typesTbl.intern(meta.type),
+          meta.displayName ?? null,
+        ]);
+      }
+      return added;
+    },
+  };
+
+  const lfStats = parseLensfun(lensfunBuf, store);
   console.log(
     `Lensfun: ${lfStats.xmlFiles} XML files, ${lfStats.cameraElements} camera defs -> +${lfStats.addedKeys} keys`
   );
 
-  const lscStats = parseLeaveStyleCode(lscBuf, cameras);
+  const lscStats = parseLeaveStyleCode(lscBuf, store);
   console.log(
     `LeaveStyleCode: ${lscStats.totalRows} rows -> +${lscStats.addedKeys} keys`
   );
 
-  const avStats = parseAliceVision(aliceBuf, cameras);
+  const avStats = parseAliceVision(aliceBuf, store);
   console.log(
     `AliceVision: ${avStats.parsedRows} rows -> +${avStats.addedKeys} keys`
   );
@@ -320,7 +537,7 @@ async function main() {
 
   const totalKeys = Object.keys(sortedCameras).length;
   const payload = {
-    version: 1,
+    version: 2,
     generatedAt: new Date().toISOString(),
     sources: [
       {
@@ -342,6 +559,10 @@ async function main() {
         entries: avStats.addedKeys,
       },
     ],
+    brands: brandsTbl.list,
+    mounts: mountsTbl.list,
+    types: typesTbl.list,
+    records,
     cameras: sortedCameras,
   };
 
@@ -358,7 +579,7 @@ async function main() {
   }
 
   console.log(
-    `Total keys: ${totalKeys} (${(Buffer.byteLength(jsonStr, 'utf8') / 1024).toFixed(1)} KB raw, ${(gzBytes / 1024).toFixed(1)} KB gzip)`
+    `Total: ${records.length} records, ${totalKeys} keys, ${brandsTbl.list.length} brands, ${mountsTbl.list.length} mounts, ${typesTbl.list.length} types (${(Buffer.byteLength(jsonStr, 'utf8') / 1024).toFixed(1)} KB raw, ${(gzBytes / 1024).toFixed(1)} KB gzip)`
   );
   for (const out of written) {
     console.log(`Wrote ${out}`);

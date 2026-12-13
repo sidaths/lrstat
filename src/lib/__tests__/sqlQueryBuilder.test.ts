@@ -329,10 +329,16 @@ describe('sqlQueryBuilder', () => {
   it('derives focal_length_35mm and focal_length_35mm_bucket and supports filtering/querying them', () => {
     const rules = createDefaultCleanupRules();
     const viewSql = buildCleanupViewSql(rules);
-    expect(viewSql).toContain('LEFT JOIN camera_crop_factor ccf');
-    expect(viewSql).toContain('ccf.crop_factor AS sensor_crop_factor');
-    expect(viewSql).toContain("COALESCE(ccf.crop_factor_source, 'unmatched') AS sensor_crop_factor_source");
-    expect(viewSql).toContain('ROUND(p.focal_length * ccf.crop_factor, 1)');
+    expect(viewSql).toContain('LEFT JOIN camera_metadata cm_db');
+    expect(viewSql).toContain('cm_db.crop_factor AS sensor_crop_factor');
+    expect(viewSql).toContain("COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source");
+    expect(viewSql).toContain("COALESCE(cm_db.camera_mount, 'Unknown') AS camera_mount");
+    expect(viewSql).toContain("COALESCE(cm_db.camera_type, 'Unknown') AS camera_type");
+    expect(viewSql).toContain('AS aperture_35mm');
+    expect(viewSql).toContain('AS aperture_35mm_bucket');
+    expect(viewSql).toContain('AS sensor_format');
+    expect(viewSql).toContain('ROUND(p.focal_length * cm_db.crop_factor, 1)');
+    expect(viewSql).toContain('ROUND(p.aperture * cm_db.crop_factor, 2)');
     expect(viewSql).toContain('AS focal_length_35mm');
     expect(viewSql).toContain('AS focal_length_35mm_bucket');
     expect(viewSql).not.toContain('p.focal_length_35mm_raw');
@@ -344,9 +350,19 @@ describe('sqlQueryBuilder', () => {
     const filters = createDefaultFilters();
     filters.focalLength35mmBucket = '25–34 mm';
     filters.focalLengthBucket = '15–24 mm';
+    filters.sensorFormats = ['Full Frame', 'APS-C'];
+    filters.cameraTypes = ['Mirrorless'];
+    filters.cameraMounts = ['Sony E'];
     const where = buildWhereClause(filters);
     expect(where).toContain("focal_length_35mm_bucket = '25–34 mm'");
     expect(where).toContain("focal_length_bucket = '15–24 mm'");
+    expect(where).toContain("sensor_format IN ('Full Frame', 'APS-C')");
+    expect(where).toContain("camera_type IN ('Mirrorless')");
+    expect(where).toContain("camera_mount IN ('Sony E')");
+
+    const emptySpecs = createDefaultFilters();
+    emptySpecs.sensorFormatsMatchNone = true;
+    expect(buildWhereClause(emptySpecs)).toContain('1 = 0');
 
     const single35 = buildExplorerQuery(
       {
@@ -448,5 +464,39 @@ describe('sqlQueryBuilder', () => {
       "printf('%.1f×', ROUND(sensor_crop_factor, 1)) ELSE 'Unknown' END AS x_val"
     );
     expect(cropHeatmap).toContain('focal_length_35mm_bucket AS y_val');
+
+    const formatQuery = buildExplorerQuery(
+      {
+        chartType: 'hbar',
+        xDim: 'sensor_format',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'avg_aperture_35mm',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(formatQuery).toContain('sensor_format AS x_val');
+    expect(formatQuery).toContain('ROUND(AVG(aperture_35mm), 2)');
+    expect(formatQuery).toContain("sensor_format != 'Unknown'");
+
+    const mountBreakdown = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'camera_mount',
+        metric: 'avg_aperture_35mm',
+        topN: 8,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(mountBreakdown).toContain('camera_mount AS b_raw');
+    expect(mountBreakdown).toContain('aperture_35mm,');
+    expect(mountBreakdown).toContain('ROUND(AVG(aperture_35mm), 2)');
   });
 });

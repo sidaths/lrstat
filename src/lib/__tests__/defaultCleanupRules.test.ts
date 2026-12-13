@@ -11,14 +11,10 @@ import {
 describe('defaultCleanupRules', () => {
   const rules = createDefaultCleanupRules();
 
-  it('normalizes camera names including iPhone18,2 while keeping X2D II 100C', () => {
-    expect(applyFieldCleanup('ILCE-1M2', rules.camera)).toBe('Sony a1 Mark 2');
+  it('normalizes non-DB camera names like FC7303 and iPhone18,2 cleanly', () => {
     expect(applyFieldCleanup('FC7303', rules.camera)).toBe('DJI Mini 2');
-    expect(applyFieldCleanup('NIKON Z6_3', rules.camera)).toBe('Nikon Z6 III');
-    expect(applyFieldCleanup('LEICA Q3', rules.camera)).toBe('Leica Q3');
-    expect(applyFieldCleanup('Canon EOS 350D DIGITAL', rules.camera)).toBe('Canon EOS 350D');
     expect(applyFieldCleanup('iPhone18,2', rules.camera)).toBe('iPhone 17 Pro Max');
-    expect(applyFieldCleanup('X2D II 100C', rules.camera)).toBe('X2D II 100C');
+    expect(applyFieldCleanup('ILCE-1M2', rules.camera)).toBe('ILCE-1M2');
   });
 
   it('normalizes lens names including Leica prefix/casing, DJI Mini 3 Pro, and RX100', () => {
@@ -51,21 +47,10 @@ describe('defaultCleanupRules', () => {
     expect(applyFieldCleanup('', rules.country)).toBe('Unknown');
   });
 
-  it('maps every camera body to its expected brand', () => {
-    const cases: [string, string][] = [
-      ['Canon EOS 5D Mark II', 'Canon'],
-      ['Sony a1 Mark 2', 'Sony'],
-      ['Leica Q3 43', 'Leica'],
-      ['Nikon Z6 III', 'Nikon'],
-      ['DJI Mini 3 Pro', 'DJI'],
-      ['X2D II 100C', 'Hasselblad'],
-      ['iPhone 17 Pro Max', 'Apple'],
-      ['FinePix F610', 'Fujifilm'],
-      ['Unknown', 'Unknown'],
-    ];
-    for (const [camera, brand] of cases) {
-      expect(applyBrandLookup(camera, rules.cameraBrand)).toBe(brand);
-    }
+  it('maps Apple smartphone names via regex fallback while leaving DB brands to camera_metadata', () => {
+    expect(applyBrandLookup('iPhone 17 Pro Max', rules.cameraBrand)).toBe('Apple');
+    expect(applyBrandLookup('Canon EOS 5D Mark II', rules.cameraBrand)).toBe('Unknown');
+    expect(applyBrandLookup('Unknown', rules.cameraBrand)).toBe('Unknown');
   });
 
   it('maps lenses to expected brands including user overrides and unchipped unknowns', () => {
@@ -123,27 +108,25 @@ describe('defaultCleanupRules', () => {
     }
   });
 
-  it('migrates v1 rules without losing user customizations while adding new defaults and brands', () => {
-    const v1Partial = {
+  it('fills missing CleanupRules fields with defaults while preserving provided rules', () => {
+    const partial = {
       camera: {
-        regexes: [{ id: 'cam-rx-1', pattern: 'NIKON', replacement: 'Nikon', enabled: false }],
+        regexes: [{ id: 'custom-rx', pattern: '^CUSTOM\\s+', replacement: 'Custom ', enabled: true }],
         aliases: [{ id: 'custom-cam', from: 'MyCam', to: 'Custom Cam', enabled: true }],
       },
       lens: {
-        regexes: [{ id: 'lens-rx-1', pattern: '@\\d+(\\.\\d+)?$', replacement: '', enabled: true }],
-        aliases: [],
+        regexes: [],
+        aliases: [{ id: 'custom-lens', from: 'OldLens', to: 'NewLens', enabled: true }],
       },
       country: { regexes: [], aliases: [] },
     };
-    const migrated = normalizeCleanupRules(v1Partial, true);
-    expect(migrated.camera.regexes[0].enabled).toBe(false);
-    expect(migrated.camera.aliases.some((a) => a.id === 'custom-cam')).toBe(true);
-    expect(migrated.camera.aliases.some((a) => a.from === 'iPhone18,2')).toBe(true);
-    expect(migrated.lens.regexes.some((r) => r.pattern === '^Leica\\s+')).toBe(true);
-    expect(migrated.lens.aliases.some((a) => a.from === '6.7 mm f/1.7')).toBe(true);
-    expect(migrated.cameraBrand.aliases.length).toBeGreaterThan(0);
-    expect(migrated.lensBrand.regexes.length).toBeGreaterThan(0);
-    expect(migrated.cropFactor).toEqual({ aliases: [], regexes: [] });
+    const normalized = normalizeCleanupRules(partial);
+    expect(normalized.camera.regexes.map((r) => r.id)).toEqual(['custom-rx']);
+    expect(normalized.camera.aliases.map((a) => a.id)).toEqual(['custom-cam']);
+    expect(normalized.lens.aliases.map((a) => a.id)).toEqual(['custom-lens']);
+    expect(normalized.cameraBrand.regexes.length).toBeGreaterThan(0);
+    expect(normalized.lensBrand.regexes.length).toBeGreaterThan(0);
+    expect(normalized.cropFactor).toEqual({ aliases: [], regexes: [] });
   });
 
   it('parses and applies crop factor overrides for exact and regex rules', () => {

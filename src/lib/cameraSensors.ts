@@ -5,11 +5,40 @@ export interface CameraSensorSource {
   entries: number;
 }
 
-export interface CameraSensorDb {
-  version: number;
+export type CameraSensorRecord = [
+  cropFactor: number,
+  brandIdx: number | null,
+  mountIdx: number | null,
+  typeIdx: number | null,
+  displayName: string | null,
+];
+
+export interface CameraSensorDbV1 {
+  version: 1;
   generatedAt: string;
   sources: CameraSensorSource[];
   cameras: Record<string, number>;
+}
+
+export interface CameraSensorDbV2 {
+  version: 2;
+  generatedAt: string;
+  sources: CameraSensorSource[];
+  brands: string[];
+  mounts: string[];
+  types: string[];
+  records: CameraSensorRecord[];
+  cameras: Record<string, number>;
+}
+
+export type CameraSensorDb = CameraSensorDbV1 | CameraSensorDbV2;
+
+export interface CameraMetadata {
+  cropFactor: number;
+  brand: string | null;
+  mount: string | null;
+  type: string | null;
+  displayName: string | null;
 }
 
 const ARABIC_TO_ROMAN: Record<string, string> = {
@@ -60,16 +89,51 @@ function expandNormalizedVariants(norm: string): string[] {
   return Array.from(out);
 }
 
+function resolveKeyRecord(db: CameraSensorDb, key: string): CameraMetadata | null {
+  if (!Object.prototype.hasOwnProperty.call(db.cameras, key)) return null;
+  const val = db.cameras[key];
+  if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+
+  if (db.version === 2 && Array.isArray(db.records)) {
+    const rec = db.records[val];
+    if (!Array.isArray(rec)) return null;
+    const cf = rec[0];
+    if (typeof cf !== 'number' || !Number.isFinite(cf) || cf <= 0) return null;
+    const brandIdx = rec[1];
+    const mountIdx = rec[2];
+    const typeIdx = rec[3];
+    const displayName = typeof rec[4] === 'string' && rec[4] ? rec[4] : null;
+    return {
+      cropFactor: cf,
+      brand: brandIdx !== null && brandIdx !== undefined ? (db.brands?.[brandIdx] ?? null) : null,
+      mount: mountIdx !== null && mountIdx !== undefined ? (db.mounts?.[mountIdx] ?? null) : null,
+      type: typeIdx !== null && typeIdx !== undefined ? (db.types?.[typeIdx] ?? null) : null,
+      displayName,
+    };
+  }
+
+  if (val > 0) {
+    return {
+      cropFactor: val,
+      brand: null,
+      mount: null,
+      type: null,
+      displayName: null,
+    };
+  }
+  return null;
+}
+
 /**
- * Resolves a camera body's sensor crop factor (relative to 35mm full-frame)
- * against the pruned camera sensor database using raw, cleaned, and brand-prefixed variants.
+ * Resolves a camera body's metadata (crop factor, canonical brand, lens mount,
+ * camera type, and English display name) against the bundled camera sensor DB.
  */
-export function lookupCropFactor(
+export function lookupCameraMetadata(
   db: CameraSensorDb | null,
   cameraRaw: string,
   cameraClean?: string,
   cameraBrand?: string
-): number | null {
+): CameraMetadata | null {
   if (!db || !db.cameras) return null;
 
   const candidates: string[] = [];
@@ -95,14 +159,25 @@ export function lookupCropFactor(
   for (const candidate of candidates) {
     const norm = normalizeCameraKey(candidate);
     for (const variant of expandNormalizedVariants(norm)) {
-      const cf = db.cameras[variant];
-      if (typeof cf === 'number' && Number.isFinite(cf) && cf > 0) {
-        return cf;
-      }
+      const meta = resolveKeyRecord(db, variant);
+      if (meta) return meta;
     }
   }
 
   return null;
+}
+
+/**
+ * Resolves a camera body's sensor crop factor (relative to 35mm full-frame)
+ * against the pruned camera sensor database using raw, cleaned, and brand-prefixed variants.
+ */
+export function lookupCropFactor(
+  db: CameraSensorDb | null,
+  cameraRaw: string,
+  cameraClean?: string,
+  cameraBrand?: string
+): number | null {
+  return lookupCameraMetadata(db, cameraRaw, cameraClean, cameraBrand)?.cropFactor ?? null;
 }
 
 let cachedDbPromise: Promise<CameraSensorDb | null> | null = null;
@@ -114,7 +189,7 @@ function resolveDbUrl(): string {
       ? String((import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL)
       : '/';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  return `${normalizedBase}camera-sensors.json`;
+  return `${normalizedBase}camera-sensors.json?v=2`;
 }
 
 /**

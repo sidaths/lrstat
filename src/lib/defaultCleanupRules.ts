@@ -1,4 +1,4 @@
-import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
+import type { CleanupRules, FieldCleanupRules } from '../types/photo';
 
 /**
  * Default EXIF, brand, and location cleanup rules ported from Data/proc_lr_db.py
@@ -7,30 +7,9 @@ import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../t
 export function createDefaultCleanupRules(): CleanupRules {
   return {
     camera: {
-      regexes: [
-        { id: 'cam-rx-1', pattern: 'NIKON', replacement: 'Nikon', enabled: true },
-        { id: 'cam-rx-2', pattern: 'LEICA', replacement: 'Leica', enabled: true },
-      ],
+      regexes: [],
       aliases: [
-        { id: 'cam-1', from: 'Canon EOS 350D DIGITAL', to: 'Canon EOS 350D', enabled: true },
-        { id: 'cam-2', from: 'Canon EOS 400D DIGITAL', to: 'Canon EOS 400D', enabled: true },
-        { id: 'cam-3', from: 'DSC-RX100', to: 'Sony RX100', enabled: true },
-        { id: 'cam-4', from: 'DSC-RX100M4', to: 'Sony RX100 Mark 4', enabled: true },
-        { id: 'cam-5', from: 'DSC-RX1RM2', to: 'Sony RX1R Mark 2', enabled: true },
-        { id: 'cam-6', from: 'EOS 60D', to: 'Canon EOS 60D', enabled: true },
-        { id: 'cam-7', from: 'FC220', to: 'DJI Mavic Pro', enabled: true },
         { id: 'cam-8', from: 'FC7303', to: 'DJI Mini 2', enabled: true },
-        { id: 'cam-9', from: 'FC3582', to: 'DJI Mini 3 Pro', enabled: true },
-        { id: 'cam-10', from: 'ILCE-1', to: 'Sony a1', enabled: true },
-        { id: 'cam-11', from: 'ILCE-1M2', to: 'Sony a1 Mark 2', enabled: true },
-        { id: 'cam-12', from: 'ILCE-5100', to: 'Sony a5100', enabled: true },
-        { id: 'cam-13', from: 'ILCE-7CR', to: 'Sony a7CR', enabled: true },
-        { id: 'cam-14', from: 'ILCE-7R', to: 'Sony a7R', enabled: true },
-        { id: 'cam-15', from: 'ILCE-7RM2', to: 'Sony a7R Mark 2', enabled: true },
-        { id: 'cam-16', from: 'ILCE-7RM4', to: 'Sony a7R Mark 4', enabled: true },
-        { id: 'cam-17', from: 'ILCE-7RM5', to: 'Sony a7R Mark 5', enabled: true },
-        { id: 'cam-18', from: 'ILCE-7RM6', to: 'Sony a7R Mark 6', enabled: true },
-        { id: 'cam-19', from: 'Nikon Z6_3', to: 'Nikon Z6 III', enabled: true },
         { id: 'cam-20', from: 'iPhone18,2', to: 'iPhone 17 Pro Max', enabled: true },
       ],
     },
@@ -84,19 +63,9 @@ export function createDefaultCleanupRules(): CleanupRules {
       ],
     },
     cameraBrand: {
-      aliases: [
-        { id: 'cam-brand-1', from: 'X2D II 100C', to: 'Hasselblad', enabled: true },
-        { id: 'cam-brand-2', from: 'FinePix F610', to: 'Fujifilm', enabled: true },
-      ],
+      aliases: [],
       regexes: [
-        { id: 'cam-brand-rx-1', pattern: '^Canon\\b', replacement: 'Canon', enabled: true },
-        { id: 'cam-brand-rx-2', pattern: '^Sony\\b', replacement: 'Sony', enabled: true },
-        { id: 'cam-brand-rx-3', pattern: '^Nikon\\b', replacement: 'Nikon', enabled: true },
-        { id: 'cam-brand-rx-4', pattern: '^Leica\\b', replacement: 'Leica', enabled: true },
-        { id: 'cam-brand-rx-5', pattern: '^DJI\\b', replacement: 'DJI', enabled: true },
-        { id: 'cam-brand-rx-6', pattern: '^Hasselblad\\b|^X[12]D\\b', replacement: 'Hasselblad', enabled: true },
         { id: 'cam-brand-rx-7', pattern: '^Apple\\b|^iPhone|^iPad', replacement: 'Apple', enabled: true },
-        { id: 'cam-brand-rx-8', pattern: '^Fujifilm\\b|^FinePix\\b|^GFX\\d', replacement: 'Fujifilm', enabled: true },
       ],
     },
     lensBrand: {
@@ -152,8 +121,7 @@ export function createDefaultCleanupRules(): CleanupRules {
 
 function mergeFieldRules(
   existing: Partial<FieldCleanupRules> | undefined,
-  defaults: FieldCleanupRules,
-  appendNewDefaults: boolean
+  defaults: FieldCleanupRules
 ): FieldCleanupRules {
   if (!existing) {
     return {
@@ -161,53 +129,30 @@ function mergeFieldRules(
       aliases: defaults.aliases.map((a) => ({ ...a })),
     };
   }
-  const regexes: RegexRule[] = Array.isArray(existing.regexes)
-    ? existing.regexes.map((r) => ({ ...r }))
-    : defaults.regexes.map((r) => ({ ...r }));
-  const aliases: AliasRule[] = Array.isArray(existing.aliases)
-    ? existing.aliases.map((a) => ({ ...a }))
-    : defaults.aliases.map((a) => ({ ...a }));
-
-  if (appendNewDefaults) {
-    const existingRxIds = new Set(regexes.map((r) => r.id));
-    const existingRxPatterns = new Set(regexes.map((r) => r.pattern));
-    for (const r of defaults.regexes) {
-      if (!existingRxIds.has(r.id) && !existingRxPatterns.has(r.pattern)) {
-        regexes.push({ ...r });
-      }
-    }
-
-    const existingAliasIds = new Set(aliases.map((a) => a.id));
-    const existingAliasFroms = new Set(aliases.map((a) => a.from));
-    for (const a of defaults.aliases) {
-      if (!existingAliasIds.has(a.id) && !existingAliasFroms.has(a.from)) {
-        aliases.push({ ...a });
-      }
-    }
-  }
-
-  return { regexes, aliases };
+  return {
+    regexes: Array.isArray(existing.regexes)
+      ? existing.regexes.map((r) => ({ ...r }))
+      : defaults.regexes.map((r) => ({ ...r })),
+    aliases: Array.isArray(existing.aliases)
+      ? existing.aliases.map((a) => ({ ...a }))
+      : defaults.aliases.map((a) => ({ ...a })),
+  };
 }
 
 /**
  * Ensures loaded/imported cleanup rules have all expected fields (including
- * cameraBrand and lensBrand) and migrates v1 workspaces by appending new
- * default camera/lens rules without overwriting existing user rules.
+ * cameraBrand, lensBrand, and cropFactor) by filling missing fields from defaults.
  */
-export function normalizeCleanupRules(
-  raw?: Partial<CleanupRules>,
-  migrateFromV1 = false
-): CleanupRules {
+export function normalizeCleanupRules(raw?: Partial<CleanupRules>): CleanupRules {
   const defaults = createDefaultCleanupRules();
   if (!raw) return defaults;
-  const shouldMigrateDefaults = migrateFromV1 || !raw.cameraBrand || !raw.lensBrand;
   return {
-    camera: mergeFieldRules(raw.camera, defaults.camera, shouldMigrateDefaults),
-    lens: mergeFieldRules(raw.lens, defaults.lens, shouldMigrateDefaults),
-    country: mergeFieldRules(raw.country, defaults.country, false),
-    cameraBrand: mergeFieldRules(raw.cameraBrand, defaults.cameraBrand, false),
-    lensBrand: mergeFieldRules(raw.lensBrand, defaults.lensBrand, false),
-    cropFactor: mergeFieldRules(raw.cropFactor, defaults.cropFactor, false),
+    camera: mergeFieldRules(raw.camera, defaults.camera),
+    lens: mergeFieldRules(raw.lens, defaults.lens),
+    country: mergeFieldRules(raw.country, defaults.country),
+    cameraBrand: mergeFieldRules(raw.cameraBrand, defaults.cameraBrand),
+    lensBrand: mergeFieldRules(raw.lensBrand, defaults.lensBrand),
+    cropFactor: mergeFieldRules(raw.cropFactor, defaults.cropFactor),
   };
 }
 

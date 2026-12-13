@@ -22,8 +22,13 @@ export interface PhotoRecord {
   sensor_crop_factor?: number | null;
   focal_length_35mm?: number | null;
   focal_length_35mm_bucket?: string;
+  sensor_format?: string;
+  camera_type?: string;
+  camera_mount?: string;
   aperture: number | null;
   aperture_bucket: string;
+  aperture_35mm?: number | null;
+  aperture_35mm_bucket?: string;
   shutter_seconds: number | null;
   shutter_label: string;
   shutter_bucket: string;
@@ -151,6 +156,12 @@ export interface GlobalFilters {
   cameras: string[];
   camerasMatchNone: boolean;
   cameraBrands: string[];
+  sensorFormats: string[];
+  sensorFormatsMatchNone: boolean;
+  cameraTypes: string[];
+  cameraTypesMatchNone: boolean;
+  cameraMounts: string[];
+  cameraMountsMatchNone: boolean;
   lenses: string[];
   lensesMatchNone: boolean;
   lensBrands: string[];
@@ -210,12 +221,16 @@ export type DimensionKey =
   | 'hour'
   | 'camera'
   | 'camera_brand'
+  | 'sensor_format'
+  | 'camera_type'
+  | 'camera_mount'
   | 'crop_factor'
   | 'lens'
   | 'lens_brand'
   | 'focal_length_bucket'
   | 'focal_length_35mm_bucket'
   | 'aperture_bucket'
+  | 'aperture_35mm_bucket'
   | 'shutter_bucket'
   | 'iso_bucket'
   | 'country'
@@ -251,6 +266,7 @@ export type MetricKey =
   | 'avg_focal_length'
   | 'avg_focal_length_35mm'
   | 'avg_aperture'
+  | 'avg_aperture_35mm'
   | 'avg_crop_factor'
   | 'distinct_days'
   | 'total_megapixels';

@@ -11,6 +11,7 @@ import {
   APERTURE_BUCKET_ORDER,
   FOCAL_LENGTH_BUCKET_ORDER,
   ISO_BUCKET_ORDER,
+  SENSOR_FORMAT_ORDER,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 
@@ -61,6 +62,12 @@ export function createDefaultFilters(): GlobalFilters {
     cameras: [],
     camerasMatchNone: false,
     cameraBrands: [],
+    sensorFormats: [],
+    sensorFormatsMatchNone: false,
+    cameraTypes: [],
+    cameraTypesMatchNone: false,
+    cameraMounts: [],
+    cameraMountsMatchNone: false,
     lenses: [],
     lensesMatchNone: false,
     lensBrands: [],
@@ -140,6 +147,42 @@ export function buildFocalLengthBucketSql(colExpr: string): string {
 }
 
 /**
+ * Builds a DuckDB CASE expression that maps an aperture (f-stop) expression
+ * into the canonical buckets from APERTURE_BUCKET_ORDER.
+ */
+export function buildApertureBucketSql(colExpr: string): string {
+  return `CASE
+    WHEN ${colExpr} IS NULL OR ${colExpr} <= 0 THEN 'Unknown'
+    WHEN ${colExpr} <= 1.55 THEN '<=f/1.4'
+    WHEN ${colExpr} <= 2.1 THEN 'f/1.8–2.0'
+    WHEN ${colExpr} <= 3.0 THEN 'f/2.2–2.8'
+    WHEN ${colExpr} <= 4.2 THEN 'f/3.2–4.0'
+    WHEN ${colExpr} <= 5.9 THEN 'f/4.5–5.6'
+    WHEN ${colExpr} <= 8.5 THEN 'f/6.3–8.0'
+    WHEN ${colExpr} <= 12.0 THEN 'f/9–11'
+    WHEN ${colExpr} <= 17.0 THEN 'f/13–16'
+    ELSE 'f/18+'
+  END`;
+}
+
+/**
+ * Builds a DuckDB CASE expression that classifies sensor_crop_factor into
+ * standard format buckets from SENSOR_FORMAT_ORDER.
+ */
+export function buildSensorFormatSql(colExpr: string): string {
+  return `CASE
+    WHEN ${colExpr} IS NULL OR ${colExpr} <= 0 THEN 'Unknown'
+    WHEN ${colExpr} < 0.9 THEN 'Medium Format'
+    WHEN ${colExpr} <= 1.15 THEN 'Full Frame'
+    WHEN ${colExpr} <= 1.4 THEN 'APS-H'
+    WHEN ${colExpr} <= 1.75 THEN 'APS-C'
+    WHEN ${colExpr} <= 2.2 THEN 'Micro Four Thirds'
+    WHEN ${colExpr} <= 3.1 THEN '1-inch'
+    ELSE 'Compact / Small'
+  END`;
+}
+
+/**
  * Builds SQL that materializes `photos_clean` as a DuckDB table using
  * distinct-value lookup CTEs so regexes and alias joins evaluate once per
  * unique raw string instead of per photo row on every query.
@@ -154,10 +197,12 @@ export function buildCleanupViewSql(
   const camBrandCase = buildBrandCaseSql('cm.camera', rules.cameraBrand);
   const lensBrandCase = buildBrandCaseSql('lm.lens', rules.lensBrand);
   const computedFocal35Expr =
-    'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND ccf.crop_factor IS NOT NULL AND ccf.crop_factor > 0 THEN ROUND(p.focal_length * ccf.crop_factor, 1) ELSE NULL END';
+    'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.focal_length * cm_db.crop_factor, 1) ELSE NULL END';
   const focal35Expr = options?.hasNativeFocal35
     ? `COALESCE(CASE WHEN p.focal_length_35mm_raw IS NOT NULL AND p.focal_length_35mm_raw > 0 THEN ROUND(p.focal_length_35mm_raw, 1) END, ${computedFocal35Expr})`
     : computedFocal35Expr;
+  const aperture35Expr =
+    'CASE WHEN p.aperture IS NOT NULL AND p.aperture > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.aperture * cm_db.crop_factor, 2) ELSE NULL END';
 
   return `
 CREATE OR REPLACE TABLE photos_clean AS
@@ -171,11 +216,17 @@ WITH
   cam_clean AS (
     SELECT
       c.camera_raw,
-      COALESCE(a.to_val, NULLIF(TRIM(c.rx_val), ''), 'Unknown') AS camera
+      CASE
+        WHEN a.to_val IS NOT NULL THEN a.to_val
+        WHEN c.rx_val != COALESCE(NULLIF(TRIM(c.camera_raw), ''), 'Unknown')
+          THEN COALESCE(NULLIF(TRIM(c.rx_val), ''), 'Unknown')
+        ELSE COALESCE(cm_db.db_name, NULLIF(TRIM(c.rx_val), ''), 'Unknown')
+      END AS camera
     FROM cam_rx c
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_camera GROUP BY from_val
     ) a ON a.from_val = c.rx_val
+    LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM c.camera_raw
   ),
   cam_map AS (
     SELECT
@@ -183,12 +234,13 @@ WITH
       cm.camera,
       CASE
         WHEN cm.camera = 'Unknown' THEN 'Unknown'
-        ELSE COALESCE(ab.to_val, ${camBrandCase})
+        ELSE COALESCE(ab.to_val, NULLIF(${camBrandCase}, 'Unknown'), cm_db.db_brand, 'Unknown')
       END AS camera_brand
     FROM cam_clean cm
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_camera_brand GROUP BY from_val
     ) ab ON ab.from_val = cm.camera
+    LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM cm.camera_raw
   ),
   distinct_lens AS (
     SELECT DISTINCT lens_raw FROM photos_raw
@@ -241,9 +293,12 @@ SELECT
   ctm.country,
   cm.camera_brand,
   lm.lens_brand,
-  ccf.crop_factor AS sensor_crop_factor,
-  COALESCE(ccf.crop_factor_source, 'unmatched') AS sensor_crop_factor_source,
+  cm_db.crop_factor AS sensor_crop_factor,
+  COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source,
+  COALESCE(cm_db.camera_mount, 'Unknown') AS camera_mount,
+  COALESCE(cm_db.camera_type, 'Unknown') AS camera_type,
   ${focal35Expr} AS focal_length_35mm,
+  ${aperture35Expr} AS aperture_35mm,
   CASE
     WHEN p.pick = 1 THEN 'Picked'
     WHEN p.pick = -1 THEN 'Rejected'
@@ -289,11 +344,13 @@ FROM photos_raw p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
 LEFT JOIN lens_map lm ON lm.lens_raw IS NOT DISTINCT FROM p.lens_raw
 LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
-LEFT JOIN camera_crop_factor ccf ON ccf.camera_raw IS NOT DISTINCT FROM p.camera_raw
+LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM p.camera_raw
   )
 SELECT
   *,
-  ${buildFocalLengthBucketSql('focal_length_35mm')} AS focal_length_35mm_bucket
+  ${buildFocalLengthBucketSql('focal_length_35mm')} AS focal_length_35mm_bucket,
+  ${buildApertureBucketSql('aperture_35mm')} AS aperture_35mm_bucket,
+  ${buildSensorFormatSql('sensor_crop_factor')} AS sensor_format
 FROM enriched`.trim();
 }
 
@@ -319,6 +376,9 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
   if (
     filters.camerasMatchNone ||
+    filters.sensorFormatsMatchNone ||
+    filters.cameraTypesMatchNone ||
+    filters.cameraMountsMatchNone ||
     filters.lensesMatchNone ||
     filters.countriesMatchNone ||
     filters.fileFormatsMatchNone ||
@@ -334,6 +394,15 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
   if (filters.cameraBrands.length > 0) {
     clauses.push(`camera_brand IN (${filters.cameraBrands.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.sensorFormats.length > 0) {
+    clauses.push(`sensor_format IN (${filters.sensorFormats.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.cameraTypes.length > 0) {
+    clauses.push(`camera_type IN (${filters.cameraTypes.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.cameraMounts.length > 0) {
+    clauses.push(`camera_mount IN (${filters.cameraMounts.map(sqlQuote).join(', ')})`);
   }
   if (filters.lenses.length > 0) {
     clauses.push(`lens IN (${filters.lenses.map(sqlQuote).join(', ')})`);
@@ -490,6 +559,24 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "camera_brand != 'Unknown'",
       };
+    case 'sensor_format':
+      return {
+        selectExpr: 'sensor_format',
+        orderExpr: buildBucketSortCase(alias, SENSOR_FORMAT_ORDER),
+        unknownFilterExpr: "sensor_format != 'Unknown'",
+      };
+    case 'camera_type':
+      return {
+        selectExpr: 'camera_type',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "camera_type != 'Unknown'",
+      };
+    case 'camera_mount':
+      return {
+        selectExpr: 'camera_mount',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "camera_mount != 'Unknown'",
+      };
     case 'crop_factor':
       return {
         selectExpr:
@@ -526,6 +613,12 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: 'aperture_bucket',
         orderExpr: buildBucketSortCase(alias, APERTURE_BUCKET_ORDER),
         unknownFilterExpr: "aperture_bucket != 'Unknown'",
+      };
+    case 'aperture_35mm_bucket':
+      return {
+        selectExpr: 'aperture_35mm_bucket',
+        orderExpr: buildBucketSortCase(alias, APERTURE_BUCKET_ORDER),
+        unknownFilterExpr: "aperture_35mm_bucket != 'Unknown'",
       };
     case 'shutter_bucket':
       return {
@@ -693,6 +786,8 @@ export function getMetricSql(metric: MetricKey): string {
       return 'ROUND(AVG(focal_length_35mm), 1)';
     case 'avg_aperture':
       return 'ROUND(AVG(aperture), 2)';
+    case 'avg_aperture_35mm':
+      return 'ROUND(AVG(aperture_35mm), 2)';
     case 'avg_crop_factor':
       return 'ROUND(AVG(sensor_crop_factor), 2)';
     case 'distinct_days':
@@ -761,6 +856,8 @@ export function buildExplorerQuery(
       config.xDim === 'day_of_week' ||
       config.xDim === 'hour' ||
       config.xDim === 'crop_factor' ||
+      config.xDim === 'sensor_format' ||
+      config.xDim === 'camera_type' ||
       config.xDim.endsWith('_bucket');
     const limitSql =
       config.chartType === 'world_map' || config.chartType === 'table'
@@ -908,6 +1005,7 @@ WITH base AS (
     focal_length,
     focal_length_35mm,
     aperture,
+    aperture_35mm,
     sensor_crop_factor,
     megapixels,
     pick,
@@ -927,6 +1025,7 @@ bucketed AS (
     focal_length,
     focal_length_35mm,
     aperture,
+    aperture_35mm,
     sensor_crop_factor,
     megapixels,
     pick,

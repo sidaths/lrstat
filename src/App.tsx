@@ -7,7 +7,10 @@ import { ImportDialog } from './components/ImportDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
-import { normalizeCleanupRules } from './lib/defaultCleanupRules';
+import {
+  createDefaultCleanupRules,
+  normalizeCleanupRules,
+} from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
 
@@ -45,7 +48,12 @@ import {
   subscribeSystemTheme,
   WORKSPACE_STORAGE_KEY,
 } from './lib/theme';
-import { exportWorkspaceJson, loadWorkspace, saveWorkspace } from './lib/workspaceStore';
+import {
+  exportWorkspaceJson,
+  loadWorkspace,
+  saveWorkspace,
+  WORKSPACE_VERSION,
+} from './lib/workspaceStore';
 import type {
   EmbeddedSnapshotMetadata,
   ExplorerChartConfig,
@@ -365,9 +373,10 @@ export function App() {
       const next: WorkspaceConfig = {
         ...workspace,
         theme: parseThemePreference(parsed.theme, workspace.theme),
-        cleanupRules: parsed.cleanupRules
-          ? normalizeCleanupRules(parsed.cleanupRules, (parsed.version ?? 1) < 2)
-          : workspace.cleanupRules,
+        cleanupRules:
+          parsed.cleanupRules && (parsed.version ?? 0) >= WORKSPACE_VERSION
+            ? normalizeCleanupRules(parsed.cleanupRules)
+            : createDefaultCleanupRules(),
         savedCharts: Array.isArray(parsed.savedCharts)
           ? parsed.savedCharts
           : workspace.savedCharts,

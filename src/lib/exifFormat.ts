@@ -28,6 +28,31 @@ export const APERTURE_BUCKET_ORDER = [
   'Unknown',
 ] as const;
 
+export const SENSOR_FORMAT_ORDER = [
+  'Medium Format',
+  'Full Frame',
+  'APS-H',
+  'APS-C',
+  'Micro Four Thirds',
+  '1-inch',
+  'Compact / Small',
+  'Unknown',
+] as const;
+
+/** Classifies a 35mm-relative sensor crop factor into a standard format bucket. */
+export function classifySensorFormat(cropFactor: number | null | undefined): string {
+  if (cropFactor === null || cropFactor === undefined || !Number.isFinite(cropFactor) || cropFactor <= 0) {
+    return 'Unknown';
+  }
+  if (cropFactor < 0.9) return 'Medium Format';
+  if (cropFactor <= 1.15) return 'Full Frame';
+  if (cropFactor <= 1.4) return 'APS-H';
+  if (cropFactor <= 1.75) return 'APS-C';
+  if (cropFactor <= 2.2) return 'Micro Four Thirds';
+  if (cropFactor <= 3.1) return '1-inch';
+  return 'Compact / Small';
+}
+
 export const SHUTTER_BUCKET_ORDER = [
   '<=1/2000s',
   '1/1000–1/500s',
