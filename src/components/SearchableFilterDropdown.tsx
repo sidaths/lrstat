@@ -1,3 +1,4 @@
+import { coveredByBrand } from '../lib/gearBrands';
 import {
   useCallback,
   useEffect,
@@ -394,8 +395,8 @@ export function SearchableFilterDropdown({
         <div className="sfd-option-list">
           {filteredOptions.map((opt) => {
             const isExcluded = excluded.has(opt.value);
-            const viaBrand = !isExcluded && !selected.has(opt.value) &&
-              opt.brands?.some(brand => brands.has(brand));
+            const covered = sec.modelBrands && coveredByBrand(opt.value, brands, sec.modelBrands);
+            const viaBrand = covered && !isExcluded;
 
             return (
               <div
@@ -405,8 +406,8 @@ export function SearchableFilterDropdown({
                 <label className="sfd-option">
                   <input
                     type="checkbox"
-                    disabled={opt.disabled}
-                    checked={selected.has(opt.value)}
+                    disabled={opt.disabled || covered}
+                    checked={viaBrand || selected.has(opt.value)}
                     onChange={() =>
                       setDraft((prev) => toggleCheckboxOption(sections, prev, sec.id, opt.value))
                     }

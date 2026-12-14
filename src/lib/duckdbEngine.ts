@@ -43,6 +43,7 @@ import {
 } from './defaultCleanupRules';
 import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
+import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
 import { groupLensReview, resolveLenses, type LensContext, type LensBodyGroup } from './lensReview';
 
@@ -315,6 +316,8 @@ export class DuckDbEngine {
 
   private initPromise: Promise<void> | null = null;
   private hasData = false;
+  private brandIndex = indexGearBrands([]);
+  get gearBrands() { return this.brandIndex; }
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
@@ -436,6 +439,7 @@ export class DuckDbEngine {
       this.clear();
       this.session = candidate.session;
       this.hasData = candidate.hasData;
+      this.brandIndex = candidate.brandIndex;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
       return result;
     } catch (error) {
@@ -572,6 +576,7 @@ export class DuckDbEngine {
     const retired = this.session;
     this.session = null;
     this.hasData = false;
+    this.brandIndex = indexGearBrands([]);
     this.lastEmbeddedMetadata = null;
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
@@ -590,8 +595,16 @@ export class DuckDbEngine {
     await conn.query('BEGIN TRANSACTION');
     try {
       await this.materializeCleanup(rules, decisions);
+      // Facets omit some dates and copies. A model can also belong to
+      // another brand on those rows. Publish the full index only on success.
+      const brands = indexGearBrands(await this.runRows<GearBrandRow>(`
+        SELECT DISTINCT 'cameras' AS kind, camera AS model, camera_brand AS brand FROM photos_clean
+        UNION ALL
+        SELECT DISTINCT 'lenses', lens, lens_brand FROM photos_clean
+      `, 'gear:brands'));
       persist?.();
       await conn.query('COMMIT');
+      this.brandIndex = brands;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;

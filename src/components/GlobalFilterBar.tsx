@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { X } from 'lucide-react';
+import type { ModelBrands } from '../lib/gearBrands';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import {
   gearSelection,
@@ -37,6 +38,7 @@ function gearPicker(
   gear: 'camera' | 'lens',
   brandOptions: FilterOptions['cameraBrands'],
   modelOptions: FilterOptions['cameras'],
+  modelBrands: ModelBrands,
   brands: string[],
   models: string[],
   excluded: string[],
@@ -49,7 +51,7 @@ function gearPicker(
       options: brandOptions.map(b => ({ ...b, label: b.value })),
     },
     {
-      id: 'models', kind: 'checkbox', gear: 'model', label,
+      id: 'models', kind: 'checkbox', gear: 'model', label, modelBrands,
       options: modelOptions.map(m => ({ ...m, label: m.value })),
     },
   ];
@@ -229,16 +231,17 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   ]);
 
   // 3. A brand follows new catalog members. An explicit model list stays fixed.
+  const { gearBrands } = duckdbEngine;
   const camera = useMemo(() => gearPicker(
-    'camera', options.cameraBrands, options.cameras, filters.cameraBrands,
+    'camera', options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
     filters.cameras, filters.excludedCameras, filters.camerasMatchNone
-  ), [options.cameraBrands, options.cameras, filters.cameraBrands,
+  ), [options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
     filters.cameras, filters.excludedCameras, filters.camerasMatchNone]);
 
   const lens = useMemo(() => gearPicker(
-    'lens', options.lensBrands, options.lenses, filters.lensBrands,
+    'lens', options.lensBrands, options.lenses, gearBrands.lenses, filters.lensBrands,
     filters.lenses, filters.excludedLenses, filters.lensesMatchNone
-  ), [options.lensBrands, options.lenses, filters.lensBrands,
+  ), [options.lensBrands, options.lenses, gearBrands.lenses, filters.lensBrands,
     filters.lenses, filters.excludedLenses, filters.lensesMatchNone]);
 
   const applyCameraDraft = (draft: FilterDropdownValue): GlobalFilters => {

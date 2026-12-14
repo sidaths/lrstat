@@ -31,6 +31,10 @@ const GEAR_SECTIONS: FilterSectionConfig[] = [
     kind: 'checkbox',
     label: 'Models',
     gear: 'model',
+    modelBrands: new Map([
+      ['Sony A7 IV', ['Sony']], ['Sony A7R V', ['Sony']], ['Canon R5', ['Canon']],
+      ['Shared', ['Sony', 'Canon']],
+    ]),
     options: [
       { value: 'Sony A7 IV', label: 'Sony A7 IV', count: 120, brands: ['Sony'] },
       { value: 'Sony A7R V', label: 'Sony A7R V', count: 80, brands: ['Sony'] },
@@ -105,6 +109,34 @@ describe('filterDropdownState', () => {
     expect(gearSelection(val)).toMatchObject({
       brands: [], models: ['Sony A7 IV', 'Sony A7R V'], matchNone: false,
     });
+  });
+
+  it('absorbs covered models in both selection orders and keeps exclusions', () => {
+    let val = createDefaultDropdownValue(GEAR_SECTIONS);
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Sony A7 IV', 'Canon R5'], 'select');
+    val = toggleModelExclusion(val, 'Sony A7R V');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val)).toEqual({
+      brands: ['Sony'], models: ['Canon R5'], excluded: ['Sony A7R V'], matchNone: false,
+    });
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Sony A7 IV', 'Sony A7R V'], 'select');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val)).toEqual({
+      brands: [], models: ['Canon R5'], excluded: ['Sony A7R V'], matchNone: false,
+    });
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'brands', ['Canon'], 'select');
+    expect(gearSelection(val).models).toEqual([]);
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Canon');
+    expect(gearSelection(val).matchNone).toBe(true);
+  });
+
+  it('keeps stale and shared names until all their brands are covered', () => {
+    let val = createDefaultDropdownValue(GEAR_SECTIONS);
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Shared', 'Canon renamed'], 'select');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Canon');
+    expect(gearSelection(val).models).toEqual(['Shared', 'Canon renamed']);
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val).models).toEqual(['Canon renamed']);
   });
 
   it('subtracts from all or a brand and clears both sections on only', () => {

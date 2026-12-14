@@ -257,3 +257,49 @@ test('long links remain selectable even when clipboard access is blocked', async
     return el.value.slice(el.selectionStart, el.selectionEnd);
   }), origin + '/' + path);
 });
+
+test('an explicit camera brand absorbs covered bodies in the picker and on history traversal', async t => {
+  const path = '#/overview?sample=1&cam=Canon+EOS+5D+Mark+IV,Nikon+Z+7';
+  const compact = '#/overview?sample=1&cam=Nikon+Z+7&cbrand=Canon';
+  const page = await start(t, path);
+  await total(page, '1,129');
+  const trigger = page.locator('[data-filter-id="camera"] .sfd-trigger');
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  await trigger.click();
+  const canon = picker.getByRole('checkbox', { name: /^Canon \d/ });
+  const body = picker.getByRole('checkbox', { name: /^Canon EOS 5D/ });
+  await canon.check();
+  assert.equal(await body.isDisabled(), true);
+  assert.equal(await body.isChecked(), true);
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), compact);
+  await trigger.click();
+  await canon.uncheck();
+  assert.equal(await body.isChecked(), false);
+  await button(page, 'Apply').click();
+  await total(page, '446');
+  assert.equal(hash(page), '#/overview?sample=1&cam=Nikon+Z+7');
+  await page.goBack();
+  await total(page, '1,129');
+  assert.equal(hash(page), compact);
+  await page.goBack();
+  assert.equal(hash(page), path);
+  await page.goForward();
+  assert.equal(hash(page), compact);
+});
+
+test('pasted links compact both kinds of gear without adding history or losing missing names', async t => {
+  const raw = 'cam=Canon+EOS+5D+Mark+IV,Canon+Missing&cbrand=Canon&lens=EF+50mm+f%2F1.2L+USM,FE+35mm+F1.4+ZA&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA';
+  const compact = 'cam=Canon+Missing&cbrand=Canon&lens=EF+50mm+f%2F1.2L+USM&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA';
+  const page = await start(t, '#/cleanup?sample=1&' + raw);
+  await active(page, 'Cleanup Rules');
+  assert.equal(hash(page), '#/cleanup?sample=1&' + compact);
+  await page.evaluate(query => { location.hash = '#/gear?sample=1&' + query; }, raw);
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?sample=1&' + compact);
+  await page.goBack();
+  await active(page, 'Cleanup Rules');
+  await page.goForward();
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?sample=1&' + compact);
+});

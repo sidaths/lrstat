@@ -80,7 +80,9 @@ interface Catalog {
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(() => loadWorkspace());
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
-  const { state: navigation, navigate, bindCatalog, notice, dismissNotice, tabHref } = useNavigationState();
+  const {
+    state: navigation, navigate, bindCatalog, refreshGear, notice, dismissNotice, tabHref,
+  } = useNavigationState(duckdbEngine);
   const { tab: activeTab, filters } = navigation;
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const metadata = catalog?.metadata ?? null;
@@ -453,6 +455,7 @@ export function App() {
         saved = true;
       });
       setWorkspace(next);
+      refreshGear();
       setFilterOptions(EMPTY_OPTIONS);
       setCleanupVersion(v => v + 1);
     } catch (error) {

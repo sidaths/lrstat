@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { compactGearFilters, type GearBrands } from './gearBrands';
 import {
   createNavigation, filterKey, formatHash, parseUrlState, TAB_TITLES, type ActiveTab, type NavigationState,
 } from './urlState';
@@ -34,25 +35,40 @@ type Patch = Partial<NavigationState> | ((state: NavigationState) => Partial<Nav
 const INVALID_LINK = 'Some link settings were invalid or unsupported. Check the filters and chart before using these results.';
 const CHANGED_CATALOG = 'This history entry used a different catalog. Its filters now apply to the current catalog.';
 
-export function useNavigationState() {
+export function useNavigationState(source: { readonly gearBrands: GearBrands }) {
   const [{ state: initial, warning }] = useState(() => parseUrlState(location.hash));
   const [state, setState] = useState(initial);
   const [notice, setNotice] = useState(warning ? INVALID_LINK : '');
   const current = useRef(initial);
   const catalog = useRef('');
 
+  // The catalog can change after boot. Resolve membership against its
+  // committed cleanup rules before generating any links or history entries.
+  const compact = useCallback((next: NavigationState) => {
+    const filters = compactGearFilters(next.filters, source.gearBrands);
+    return filters === next.filters ? next : { ...next, filters };
+  }, [source]);
+
+  function refreshGear() {
+    const next = compact(current.current);
+    if (next === current.current) return;
+    history.replaceState(history.state, '', href(next));
+    current.current = next;
+    setState(next);
+  }
+
   // Keep writes outside React updaters. Updates in one event see the last
   // committed action, even when the corresponding render is still pending.
   const navigate = useCallback((change: Patch) => {
     const prev = current.current;
-    const next = { ...prev, ...(typeof change === 'function' ? change(prev) : change) };
+    const next = compact({ ...prev, ...(typeof change === 'function' ? change(prev) : change) });
     const url = href(next);
     if (url === location.href) return;
     history.pushState({ lrstat: catalog.current }, '', url);
     current.current = next;
     setState(next);
     setNotice('');
-  }, []);
+  }, [compact]);
 
   // Called only after the worker and cache have been published. The fingerprint
   // can identify a stale history entry locally but never belongs in a URL.
@@ -62,13 +78,13 @@ export function useNavigationState() {
     }
     const next = action === 'replace' || action === 'clear'
       ? createNavigation()
-      : { ...current.current, sample: action === 'sample' };
+      : compact({ ...current.current, sample: action === 'sample' });
     if (action === 'replace' || action === 'clear') setNotice('');
     catalog.current = id;
     history.replaceState({ lrstat: id }, '', href(next));
     current.current = next;
     setState(next);
-  }, []);
+  }, [compact]);
 
   useEffect(() => {
     document.title = TAB_TITLES[state.tab] + ' — LRStat';
@@ -93,7 +109,7 @@ export function useNavigationState() {
         return;
       }
       setNotice(incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
-      const next = restore(current.current, incoming.state);
+      const next = restore(current.current, compact(incoming.state));
       current.current = next;
       setState(next);
       const canonical = href(next);
@@ -107,10 +123,10 @@ export function useNavigationState() {
       window.removeEventListener('popstate', readLocation);
       window.removeEventListener('hashchange', readLocation);
     };
-  }, []);
+  }, [compact]);
 
   return {
-    state, navigate, bindCatalog, notice, dismissNotice: () => setNotice(''),
+    state, navigate, bindCatalog, refreshGear, notice, dismissNotice: () => setNotice(''),
     tabHref: (tab: ActiveTab) => href({ ...state, tab }),
   };
 }

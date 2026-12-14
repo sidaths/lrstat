@@ -1,3 +1,5 @@
+import { uncoveredModels, type ModelBrands } from './gearBrands';
+
 export interface FilterOptionItem {
   value: string;
   label: string;
@@ -24,6 +26,7 @@ export interface CheckboxSectionConfig {
   options: FilterOptionItem[];
   clearsRadioSectionIds?: string[];
   gear?: 'brand' | 'model';
+  modelBrands?: ModelBrands;
   showBulkActions?: boolean;
 }
 
@@ -299,6 +302,18 @@ export function bulkUpdateShown(
     mode: 'custom',
     selected: dedupeInOrder(nextSet, sec.options),
   };
+  // Absorb models in the draft immediately so unticking a brand in
+  // this same interaction cannot bring individual selections back.
+  if (sec.gear && action === 'select') {
+    const models = next.models;
+    const brands = next.brands;
+    const modelSection = sections.find(s => s.kind === 'checkbox' && s.gear === 'model');
+    if (models?.kind === 'checkbox' && brands?.kind === 'checkbox' &&
+        modelSection?.kind === 'checkbox' && modelSection.modelBrands) {
+      const selected = uncoveredModels(models.selected, brands.selected, modelSection.modelBrands);
+      if (selected !== models.selected) next.models = { ...models, selected };
+    }
+  }
   clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
   return next;
 }
