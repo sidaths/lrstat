@@ -23,12 +23,13 @@ after(async () => {
 });
 
 async function openApp(t) {
-  const page = await browser.newPage({ serviceWorkers: 'block' });
-  t.after(() => page.close());
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
-  await page.route('**/*', route =>
+  await context.route('**/*', route =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
   );
   await page.goto(origin);
@@ -87,4 +88,157 @@ test('a failed save leaves the live database, download and subsequent boot on A'
   await checkCatalog(page, b, 7);
   await page.reload();
   await checkCatalog(page, b, 7);
+});
+
+const readWorkspace = page => page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')));
+async function importWorkspace(page, rules, theme) {
+  await page.locator('input[accept*=".json"]').setInputFiles({
+    name: 'workspace.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ version: 4, cleanupRules: rules, theme })),
+  });
+}
+
+test('a workspace imported on the welcome screen must pass DuckDB validation', async t => {
+  const page = await openApp(t);
+  const previous = await readWorkspace(page);
+  const rules = structuredClone(previous.cleanupRules);
+  // Valid in JavaScript but unsupported by DuckDB. No photos are loaded.
+  rules.camera.regexes.push({ id: 'bad', pattern: '(?=Canon)', replacement: 'X', enabled: true });
+  const dialog = page.waitForEvent('dialog', { timeout: 8000 });
+  await importWorkspace(page, rules);
+  const error = await dialog;
+  assert.match(error.message(), /camera/i);
+  assert.match(error.message(), /regex|pattern|expression/i);
+  await error.accept();
+  await page.reload();
+  await page.locator('.welcome-actions').waitFor();
+  assert.deepEqual(await readWorkspace(page), previous);
+});
+
+test('an incomplete import or a theme notification in another tab cannot reset rules', async t => {
+  const page = await openApp(t);
+  const other = await page.context().newPage();
+  await other.goto(origin);
+  await other.locator('.welcome-actions').waitFor();
+  const rules = (await readWorkspace(page)).cleanupRules;
+  rules.camera.regexes.push({ id: 'valid', pattern: '^Canon.*', replacement: 'Custom', enabled: true });
+  await importWorkspace(page, rules, 'dark');
+  await other.locator('html[data-theme="dark"]').waitFor();
+  await page.reload();
+  await page.locator('.welcome-actions').waitFor();
+  const saved = await readWorkspace(page);
+  assert.deepEqual(saved.cleanupRules.camera.regexes, rules.camera.regexes);
+  const dialog = page.waitForEvent('dialog', { timeout: 8000 });
+  await importWorkspace(page, {});
+  const error = await dialog;
+  assert.match(error.message(), /camera|incomplete/i);
+  await error.accept();
+  assert.deepEqual(await readWorkspace(page), saved);
+});
+
+test('sample actions cannot retire the worker during a pending cleanup edit', async t => {
+  const page = await openApp(t);
+  await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
+  await page.getByRole('button', { name: 'Cleanup Rules', exact: true }).click();
+  await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const apply = db.applyCleanupRules.bind(db);
+    db.applyCleanupRules = async (...args) => {
+      await new Promise(resolve => { window.continueEdit = resolve; });
+      return apply(...args);
+    };
+  });
+  await page.getByPlaceholder(/^Regex pattern/).first().fill('^Canon.*');
+  await page.getByPlaceholder('Replacement (empty to strip)').first().fill('Working camera');
+  await page.getByRole('button', { name: 'Add Regex', exact: true }).click();
+  await page.waitForFunction(() => !!window.continueEdit);
+  const actions = page.locator('.sample-banner-actions button');
+  assert.deepEqual(await actions.evaluateAll(buttons =>
+    buttons.map(b => b.disabled || !!b.closest('[inert]'))), [true, true]);
+  await page.evaluate(() => window.continueEdit());
+  await page.getByText('Working camera', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: 'Exit Sample' }).click();
+  await page.locator('.welcome-actions').waitFor();
+});
+
+test('a bad pattern or failed workspace write keeps the last good rules and rows', async t => {
+  const page = await openApp(t);
+  const a = snapshot('A.lrstat', 3);
+  await selectFile(page, a);
+  await checkCatalog(page, a, 3);
+  await page.getByRole('button', { name: 'Cleanup Rules', exact: true }).click();
+  const pattern = page.getByPlaceholder(/^Regex pattern/).first();
+  const replacement = page.getByPlaceholder('Replacement (empty to strip)').first();
+  const add = page.getByRole('button', { name: 'Add Regex', exact: true });
+  const error = page.getByRole('alert');
+  const cameras = () => page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    return (await duckdbEngine.queryFilterOptions()).cameras.map(r => r.value);
+  });
+  await pattern.fill('^Canon.*');
+  await replacement.fill('Working camera');
+  await add.click();
+  await page.getByText('Working camera', { exact: true }).first().waitFor();
+  assert.ok((await cameras()).includes('Working camera'));
+  const good = await readWorkspace(page);
+  await pattern.fill('[');
+  await add.click();
+  await error.filter({ hasText: /camera/i }).waitFor({ timeout: 6000 });
+  assert.equal(await pattern.inputValue(), '[');
+  assert.deepEqual(await readWorkspace(page), good);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await pattern.fill('^Fujifilm.*');
+  await replacement.fill('Unsaved camera');
+  await add.click();
+  await error.filter({ hasText: /storage/i }).waitFor({ timeout: 6000 });
+  assert.ok(!(await cameras()).includes('Unsaved camera'));
+  assert.deepEqual(await readWorkspace(page), good);
+  await page.reload();
+  await checkCatalog(page, a, 3);
+  assert.ok((await cameras()).includes('Working camera'));
+  assert.deepEqual(await readWorkspace(page), good);
+});
+
+test('a workspace change refreshes Overview, filter choices and CSV despite late results', async t => {
+  const page = await openApp(t);
+  await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const pending = new Promise(resolve => { window.releaseOld = resolve; });
+    window.held = new Set();
+    for (const name of ['querySummaryKpis', 'queryFilterOptions']) {
+      const query = db[name].bind(db);
+      db[name] = async (...args) => {
+        const result = await query(...args);
+        const count = result.camerasCount ?? result.cameras.length;
+        if (count === 3) {
+          window.held.add(name);
+          await pending;
+        }
+        return result;
+      };
+    }
+  });
+  await selectFile(page, snapshot('A.lrstat', 3));
+  await page.waitForFunction(() => window.held.size === 2);
+  const rules = (await readWorkspace(page)).cleanupRules;
+  rules.camera.regexes.push({ id: 'one', pattern: '^.+$', replacement: 'One model', enabled: true });
+  await importWorkspace(page, rules);
+  const models = page.locator('.kpi-card').filter({ hasText: 'Camera Models' }).locator('.kpi-value');
+  await models.filter({ hasText: /^1$/ }).waitFor();
+  await page.evaluate(() => window.releaseOld());
+  await page.locator('[data-filter-id="camera"] .sfd-trigger').click();
+  const choices = page.getByRole('dialog');
+  await choices.getByText('One model', { exact: true }).waitFor();
+  assert.equal(await models.innerText(), '1');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Chart Explorer', exact: true }).click();
+  await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  const lines = csv.trim().split(/\r?\n/).slice(1);
+  assert.ok(lines.length && lines.every(line => line.includes('"One model"')));
+  assert.equal(lines.reduce((n, line) => n + Number(line.split(',').at(-1)), 0), 3);
 });
