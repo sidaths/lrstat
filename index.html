@@ -16,14 +16,22 @@
       property="og:description"
       content="100% client-side analytics for Adobe Lightroom Classic (.lrcat) catalogs. Explore camera gear, lenses, travel maps, culling rates, and Develop & AI edits privately in your browser."
     />
-    <meta property="og:url" content="https://lrstat.web.app/" />
-    <meta property="og:image" content="https://lrstat.web.app/icon-512.png" />
-    <link rel="canonical" href="https://lrstat.web.app/" />
+    <meta property="og:url" content="https://lrstat.com/" />
+    <meta property="og:image" content="https://lrstat.com/icon-512.png" />
+    <link rel="canonical" href="https://lrstat.com/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
+    <script>
+      if (
+        location.hostname === 'lrstat.web.app' ||
+        location.hostname === 'lrstat.firebaseapp.com'
+      ) {
+        location.replace('https://lrstat.com' + location.pathname + location.search + location.hash);
+      }
+    </script>
     <script>
       try {
         var raw = localStorage.getItem('lrstat.workspace.v1');

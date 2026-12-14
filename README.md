@@ -83,7 +83,7 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 ├── AGENTS.md                 # Developer & agent architecture/commit guidelines
 ├── index.html                # App entry & pre-paint theme initialization
 ├── vite.config.ts
-├── firebase.json             # Firebase Hosting config (lrstat.web.app)
+├── firebase.json             # Firebase Hosting config (lrstat.com)
 ├── .firebaserc               # Firebase project alias
 ├── public/
 │   └── camera-sensors.json   # Pruned offline v2 camera metadata & crop-factor lookup database
@@ -104,7 +104,7 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 
 ## Hosting (Firebase Hosting)
 
-LRStat is configured for public, no-login static hosting on **Firebase Hosting** at `https://lrstat.web.app` via `firebase.json` and `.firebaserc`.
+LRStat is configured for public, no-login static hosting on **Firebase Hosting** at `https://lrstat.com` via `firebase.json` and `.firebaserc`.
 
 ```bash
 npm run deploy:hosting
