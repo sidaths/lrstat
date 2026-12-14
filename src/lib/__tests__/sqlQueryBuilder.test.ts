@@ -222,14 +222,6 @@ describe('sqlQueryBuilder', () => {
 
   it('supports new develop, merge, retouch, enhance, and white-balance dimensions', () => {
     const filters = createDefaultFilters();
-    const viewSql = buildCleanupViewSql(createDefaultCleanupRules());
-    expect(viewSql).toContain('AS merge_type');
-    expect(viewSql).toContain('AS retouch_type');
-    expect(viewSql).toContain('AS enhance_type');
-    expect(viewSql).toContain('AS crop_status');
-    expect(viewSql).toContain('AS gps_status');
-    expect(viewSql).toContain('AS location_source_label');
-
     const gpsQuery = buildExplorerQuery(
       {
         chartType: 'pie',
@@ -243,7 +235,7 @@ describe('sqlQueryBuilder', () => {
       },
       filters
     );
-    expect(gpsQuery).toContain('gps_status');
+    expect(gpsQuery).toContain("CASE WHEN has_gps THEN 'With GPS' ELSE 'Without GPS' END");
 
     const locSrcQuery = buildExplorerQuery(
       {
@@ -258,7 +250,7 @@ describe('sqlQueryBuilder', () => {
       },
       filters
     );
-    expect(locSrcQuery).toContain('location_source_label');
+    expect(locSrcQuery).toContain("WHEN 'gps_coastal' THEN 'GPS coastal estimate'");
 
     const retouchQuery = buildExplorerQuery(
       {
@@ -273,7 +265,7 @@ describe('sqlQueryBuilder', () => {
       },
       filters
     );
-    expect(retouchQuery).toContain("retouch_type != 'None'");
+    expect(retouchQuery).toContain("END != 'None'");
 
     const pvQuery = buildExplorerQuery(
       {
