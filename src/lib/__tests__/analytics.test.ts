@@ -1,0 +1,94 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import { createDefaultCleanupRules } from '../defaultCleanupRules';
+import type { DuckDbEngine } from '../duckdbEngine';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+import { openAnalyticsCatalog } from './analyticsHarness';
+import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
+
+const annual: ExplorerChartConfig = {
+  chartType: 'bar', xDim: 'year', yDim: 'month', breakdownDim: 'none',
+  metric: 'count', topN: 10, sortOrder: 'dim_asc', hideUnknown: false,
+};
+
+describe('analytics on a small catalog', () => {
+  let engine: DuckDbEngine;
+  const defaults = createDefaultFilters();
+
+  beforeAll(async () => {
+    const encoder = createPhotoArrowAccumulator();
+    for (const row of createAnalyticsCatalog()) encoder.append(row);
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it('counts picks and high ratings once and ignores absent ISO values in medians', async () => {
+    expect(await engine.querySummaryKpis(defaults)).toEqual({
+      totalShots: 11, keeperCount: 6, keeperRate: 54.5,
+      camerasCount: 2, lensesCount: 2, countriesCount: 0, shootingDays: 11,
+      medianIso: 350, editedPct: 0, minYear: 2022, maxYear: 2024,
+    });
+    const rows = await engine.queryExplorer(annual, defaults);
+    expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
+      ['2022', 5, 5], ['2023', 4, 4], ['2024', 2, 2],
+    ]);
+  });
+
+  it.each<[Partial<GlobalFilters>, number]>([
+    [{ media: 'all', excludeInvalidDates: false, excludeVirtualCopies: false }, 17],
+    [{ media: 'all' }, 12],
+    [{ media: 'videos' }, 1],
+    [{ excludeVirtualCopies: false }, 13],
+    [{ excludeInvalidDates: false }, 12],
+    [{ yearFrom: 2022, yearTo: 2023, cameras: ['Nikon Z 6'] }, 4],
+    [{ ratings: [3, 4], picks: ['picked', 'unflagged'] }, 4],
+    [{ keyword: 'Travel' }, 4],
+    [{ collection: 'Portfolio' }, 4],
+    [{ keyword: 'Travel', collection: 'Portfolio' }, 2],
+    [{ camerasMatchNone: true }, 0],
+  ])('agrees across preview, Overview, Develop and Travel for %j', async (changes, total) => {
+    const filters = { ...defaults, ...changes };
+    expect(await engine.queryFilterCount(filters)).toBe(total);
+    expect((await engine.querySummaryKpis(filters)).totalShots).toBe(total);
+    expect((await engine.queryDevelopStats(filters)).total).toBe(total);
+    expect((await engine.queryLocationStats(filters)).total).toBe(total);
+  });
+
+  it('omits only the facet being counted and keeps the full year range available', async () => {
+    const options = await engine.queryFilterOptions({
+      ...defaults, cameras: ['Canon EOS R5'], yearTo: 2022, ratings: [5],
+    });
+    expect(options.years).toEqual([2022, 2023, 2024]);
+    expect(options.cameras.map(c => [c.value, c.count])).toEqual([
+      ['Canon EOS R5', 1], ['Nikon Z 6', 0],
+    ]);
+    expect(options.ratingCounts).toEqual({ 0: 0, 1: 0, 2: 1, 3: 0, 4: 1, 5: 1 });
+    expect(options.pickCounts).toEqual({ picked: 1, unflagged: 0, rejected: 0 });
+  });
+
+  it('lets an empty selection recover via its own facet', async () => {
+    const options = await engine.queryFilterOptions({ ...defaults, camerasMatchNone: true });
+    expect(options.cameras.map(c => c.count)).toEqual([6, 5]);
+    expect(options.mediaCounts.all).toBe(0);
+    expect(options.editCounts.all).toBe(0);
+  });
+
+  it('reapplies user aliases and crop factors while preserving native 35 mm EXIF', async () => {
+    const rules = createDefaultCleanupRules();
+    rules.camera.aliases.push({ id: 'z6', from: 'NIKON Z 6', to: 'My Nikon', enabled: true });
+    rules.cropFactor.aliases.push({ id: 'crop', from: 'My Nikon', to: '2', enabled: true });
+    try {
+      await engine.applyCleanupRules(rules);
+      const rows = await engine.queryExplorer(
+        { ...annual, metric: 'avg_focal_length_35mm' },
+        { ...defaults, yearTo: 2022, cameras: ['My Nikon'] }
+      );
+      // Row 2 has native 55 mm. Row 4 uses 35 mm × the override of 2.
+      expect(rows).toMatchObject([{ row_count: 2, metric_val: 62.5 }]);
+    } finally {
+      await engine.applyCleanupRules(createDefaultCleanupRules());
+    }
+  });
+});
