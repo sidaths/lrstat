@@ -102,8 +102,8 @@ function exportMap(
 }
 
 // setStyle clears the old tiles before the replacement can draw. Keep one
-// still frame over the gap, but never let it follow a pan or a slow request.
-function holdMapFrame(map: MapLibreMap) {
+// still frame over the gap, but never let it follow a pan.
+function holdMapFrame(map: MapLibreMap, target: 'local' | 'streets') {
   if (map.isMoving() || !(map.getLayer(COUNTRY_LAYER) || map.getLayer(GPS_LAYER))) return;
   const source = map.getCanvas();
   const frame = document.createElement('canvas');
@@ -132,7 +132,9 @@ function holdMapFrame(map: MapLibreMap) {
     frame.remove();
     frame.width = 0;
   };
-  const timer = window.setTimeout(release, 500);
+  // A slow CPU can take over a second to draw the local map. Street tiles
+  // depend on the network, so show partial progress there much sooner.
+  const timer = window.setTimeout(release, target === 'local' ? 2000 : 500);
   map.on('render', onRender);
   map.once('movestart', release);
   return release;
@@ -370,7 +372,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
         if (cancelled) return;
         style = localMapStyle(theme);
       }
-      releaseFrame = holdMapFrame(map);
+      releaseFrame = holdMapFrame(map, remote ? 'streets' : 'local');
       map.once('error', onError);
       map.once('style.load', onLoad);
       map.setStyle(style, { diff: false });

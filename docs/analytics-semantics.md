@@ -354,8 +354,15 @@ space for both button labels so **Filtered** keeps the same footprint.
 Switching to Clusters can show the points on the local atlas before
 the street style arrives. MapLibre clears the canvas while replacing
 the style, so the points can blink out even when the camera stays put.
-Keep the last frame until the new style draws. Drop it on movement or
-after 500 ms so a slow tile request cannot leave a stale map in place.
+Keep the last frame until the new style draws, including when the
+viewport contains only ocean. Drop it immediately on movement or another
+style change. For streets, allow partial progress after 500 ms since the
+network can stall. For local tiles, give a slow processor up to two
+seconds. This is a safety limit. A fast switch releases on the first
+ready render. With a 900 ms delay injected into local tile requests,
+the old limit exposed 450 ms of blank map. The new limit covered the
+entire change. A 2.3 s stall still released the frame at two seconds.
+
 Query the current grid on entry without the pan delay, since the user
 may have zoomed in Countries since their last visit to Clusters.
 
@@ -370,6 +377,11 @@ Preserve the full applied location filter until the user changes it.
   Repeat at phone width and watch the top edge of the map while the
   loading label comes and goes. Pan during a slow load to check that
   the map responds immediately.
+- To exercise a slow return from streets to Countries, delay the tile
+  worker's replies by 900 ms after Clusters has drawn. The old frame
+  should stay visible until the first coloured country draws. Repeat
+  with a pan halfway through and check that the still disappears on
+  movement. Rapidly toggle modes and check for leftover still frames.
 - With four photos near Nadi and three near Apia, centre the map on 180°
   and apply **Filter view**. Going offline, switching modes and reconnecting
   should retain the same bounds and seven selected photos. With both
