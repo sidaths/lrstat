@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import type { LensDecision } from '../lensProfiles';
+import { resolveLenses } from '../lensReview';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
@@ -12,6 +13,29 @@ const named = 'TAMRON SP 24-70mm F2.8 Di VC USD A007N';
 const decision: LensDecision = {
   id: 'choice', cameraRaw: 'NIKON D800', lensRaw: raw, enabled: true, brand: 'Brand A',
 };
+
+it('does not turn a manufacturer and bare focal length into a confirmed model', () => {
+  const [lens] = resolveLenses([{
+    cameraRaw: 'Body', lensRaw: 'Sony 50mm', model: 'Sony 50mm', brand: 'Sony', decisionId: null,
+  }], createDefaultCleanupRules(), []);
+  expect(lens).toMatchObject({ brandSource: 'confirmed', modelSource: 'unresolved' });
+});
+
+it('applies a global brand mapping entered against the displayed built-in model', () => {
+  const context = { cameraRaw: 'DSC-RX100', lensRaw: '28-100mm F1.8-4.9', model: '28-100mm F1.8-4.9',
+    brand: null, decisionId: null };
+  const rules = createDefaultCleanupRules();
+  const [original] = resolveLenses([context], rules, []);
+  rules.lensBrand.aliases.push({ id: 'brand', from: original.model, to: 'My brand', enabled: true });
+  expect(resolveLenses([context], rules, [])[0]).toMatchObject({
+    brand: 'My brand', brandSource: 'saved', modelSource: 'inferred',
+  });
+  // An earlier rule keyed by the original text takes precedence over
+  // speculative changes to that text, including a new fixed-camera lookup.
+  expect(resolveLenses([{ ...context, brand: 'Sony' }], rules, [])[0]).toMatchObject({
+    model: context.lensRaw, modelSource: 'unresolved', brand: 'Sony', brandSource: 'saved',
+  });
+});
 
 // Keep camera serials synthetic. The date interval includes both endpoints.
 async function fixture() {
@@ -112,5 +136,35 @@ it('uses evidence without promoting guesses or rejecting adapted lenses', async 
     expect(builtIn.every(r => r.brandSource === 'inferred' && r.brand === 'Zeiss')).toBe(true);
     expect(rows.find(r => r.cameraRaw === 'ILCE-7RM2' && r.lensRaw.startsWith('28-'))?.brand).toBe('Unknown');
     expect(await engine.queryLensCoverage(defaults)).toMatchObject({ total: 13, unknown: 7, inferred: 2 });
+  } finally { close(); }
+});
+
+it('never changes filter values for an assignment without any matching photos', async () => {
+  const { engine, close } = await fixture();
+  try {
+    const future = { ...decision, from: '2099-01-01' };
+    const before = (await engine.queryFilterOptions(defaults)).lenses;
+    expect(await engine.previewLensDecisions([future])).toEqual([0]);
+    await engine.applyCleanupRules(createDefaultCleanupRules(), [future]);
+    expect((await engine.queryFilterOptions(defaults)).lenses).toEqual(before);
+  } finally { close(); }
+});
+
+it('keeps direct evidence for the other field when only the model or brand is assigned', async () => {
+  const { engine, close } = await fixture();
+  try {
+    const rules = createDefaultCleanupRules();
+    rules.lensBrand.aliases.push({ from: named, to: 'Studio', enabled: true, id: 'studio' });
+    const signature = 'E 150-500mm F5-6.7 A057';
+    await engine.applyCleanupRules(rules, [{
+      id: 'same', cameraRaw: 'ILCE-7RM2', lensRaw: signature, model: signature, enabled: true,
+    }]);
+    const rows = await engine.queryLensReview();
+    expect(rows.find(r => r.lensRaw === signature)).toMatchObject({
+      modelSource: 'assigned', brand: 'Tamron', brandSource: 'confirmed',
+    });
+    expect(rows.find(r => r.lensRaw === named)).toMatchObject({
+      modelSource: 'confirmed', brand: 'Studio', brandSource: 'saved',
+    });
   } finally { close(); }
 });
