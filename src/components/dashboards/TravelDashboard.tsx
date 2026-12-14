@@ -40,6 +40,7 @@ import {
   unprojectMercatorY,
 } from '../../lib/gpsMapUtils';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import { DEFAULT_TRAVEL, type TravelState } from '../../lib/urlState';
 import { EChartCard } from '../EChart';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from '../PanelCard';
 import { ResetArrowIcon } from '../SearchableFilterDropdown';
@@ -49,7 +50,15 @@ import { useClusterBasemap } from '../useClusterBasemap';
 import type { WorldMapHandle } from '../WorldMapView';
 import type { DashboardProps } from './types';
 
-type WorldMapMode = 'choropleth' | 'gps';
+interface TravelDashboardProps extends DashboardProps {
+  travel?: TravelState;
+  onTravelChange?: (patch: Partial<TravelState>) => void;
+}
+
+function sameCamera(a: TravelState['bounds'] | undefined, b: TravelState['bounds']) {
+  return a === b || boundsNearlyEqual(a, b, 0);
+}
+
 interface MapView {
   zoom: number;
   minZoom?: number;
@@ -185,8 +194,14 @@ export function TravelDashboard({
   theme,
   onCrossFilter,
   onOpenInExplorer,
-}: DashboardProps) {
-  const [mapMode, setMapMode] = useState<WorldMapMode>('choropleth');
+  travel,
+  onTravelChange,
+}: TravelDashboardProps) {
+  const [localTravel, setLocalTravel] = useState(DEFAULT_TRAVEL);
+  const { mode: mapMode, bounds: target, gpsYearMode, breakdownMode } = travel ?? localTravel;
+  const changeTravel = onTravelChange ?? ((patch: Partial<TravelState>) => {
+    setLocalTravel(prev => ({ ...prev, ...patch }));
+  });
   const [useCanvas, setUseCanvas] = useState(false);
   const [view, setView] = useState<MapView>({ zoom: DEFAULT_MAPLIBRE_ZOOM });
   const { bounds: activeMapBounds, zoom: gpsZoom } = view;
@@ -215,15 +230,61 @@ export function TravelDashboard({
   const [yearCountryRows, setYearCountryRows] = useState<ExplorerRow[]>([]);
   const [shootRows, setShootRows] = useState<ExplorerRow[]>([]);
   const [locStats, setLocStats] = useState<LocationStats>(EMPTY_LOCATION_STATS);
-  const [gpsYearMode, setGpsYearMode] = useState<'stacked_bar' | 'stacked_bar_100'>(
-    'stacked_bar_100'
-  );
   const [gpsYearRows, setGpsYearRows] = useState<ExplorerRow[]>([]);
-  const [breakdownMode, setBreakdownMode] = useState<'gps' | 'source'>('gps');
   const [gpsBreakdownRows, setGpsBreakdownRows] = useState<ExplorerRow[]>([]);
   const [locSourceRows, setLocSourceRows] = useState<ExplorerRow[]>([]);
   const [mapLoading, setMapLoading] = useState(true);
   const [chartsLoading, setChartsLoading] = useState(true);
+
+  // The last committed camera can differ from both the measured viewport
+  // (resize, renderer limits) and the independently applied location filter.
+  const committed = useRef<TravelState['bounds'] | undefined>(null);
+  const [restoreRevision, setRestoreRevision] = useState(0);
+  const pending = useRef<{ timer?: number; commit: () => void } | null>(null);
+  const dragging = useRef(false);
+  const discardPending = () => {
+    window.clearTimeout(pending.current?.timer);
+    pending.current = null;
+  };
+  const recordCamera = (bounds: GpsViewportBounds) => {
+    discardPending();
+    const next = isSubGlobalBounds(bounds) ? bounds : null;
+    if (sameCamera(committed.current, next)) return;
+    committed.current = next;
+    changeTravel({ bounds: next });
+  };
+  const switchMode = (mode: TravelState['mode']) => {
+    if (mapMode === mode) return;
+    // Finish the last wheel gesture before replacing the fallback chart.
+    pending.current?.commit();
+    changeTravel({ mode });
+  };
+
+  useEffect(() => {
+    const release = () => {
+      if (dragging.current) pending.current?.commit();
+      dragging.current = false;
+    };
+    const traverse = () => {
+      dragging.current = false;
+      if (!mapRef.current?.cancelMotion() && !pending.current) return;
+      discardPending();
+      // Even if only a chart setting changed, undo the uncommitted pan.
+      committed.current = undefined;
+      setRestoreRevision(n => n + 1);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('popstate', traverse);
+    window.addEventListener('hashchange', traverse);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('popstate', traverse);
+      window.removeEventListener('hashchange', traverse);
+      discardPending();
+    };
+  }, []);
 
   const handleMapFallback = (reason: 'webgl' | 'network') => {
     if (reason === 'network') {
@@ -233,11 +294,10 @@ export function TravelDashboard({
     // Only a renderer failure requires a camera conversion. The local
     // MapLibre style uses exactly the same wrapped viewport as the street map.
     const stage = mapStageRef.current;
-    const fit = activeMapBounds && isSubGlobalBounds(activeMapBounds)
-      ? computeEChartsGeoViewFromBounds(
-          activeMapBounds, stage?.clientWidth || 900, stage?.clientHeight || 450
-        )
-      : null;
+    const fit = computeEChartsGeoViewFromBounds(
+      activeMapBounds ?? target, stage?.clientWidth || 900, stage?.clientHeight || 450
+    );
+    committed.current = target;
     // A fitted camera can expose more than the old rectangle. Only the
     // mounted fallback can report the bounds to count or apply.
     setView(fit ?? { zoom: DEFAULT_ECHARTS_WORLD_ZOOM });
@@ -245,7 +305,8 @@ export function TravelDashboard({
     setUseCanvas(true);
   };
 
-  const handleViewport = (next: MapView) => {
+  const handleViewport = (next: MapView, userAction = false) => {
+    if (userAction && next.bounds) recordCamera(next.bounds);
     setView(previous => {
       // Panning inside the blank margins of a wide ECharts map changes
       // the centre even when both longitude edges are still clipped.
@@ -423,17 +484,49 @@ export function TravelDashboard({
       Math.max(canvasMinZoom, Math.min(180, Math.round(view.zoom * factor * 100) / 100));
     const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : { zoom };
     chart.setOption(mapMode === 'gps' ? { geo: patch } : { series: [patch] });
-    readFallbackView();
+    const live = readFallbackView();
+    if (live?.bounds) recordCamera(live.bounds);
   };
 
-  const readFallbackView = () => {
+  const readFallbackView = (source?: 'roam' | 'resize' | 'render') => {
+    if (source === 'render' && !sameCamera(committed.current, target)) {
+      const chart = chartRef.current;
+      // The atlas loads asynchronously. Retry when ECharts applies its option.
+      if (!chart?.getOption()?.series) return;
+      const patch = computeEChartsGeoViewFromBounds(target, chart.getWidth(), chart.getHeight())
+        ?? { zoom: DEFAULT_ECHARTS_WORLD_ZOOM, center: ECHARTS_MERCATOR_WORLD_CENTER };
+      chart.setOption(mapMode === 'gps' ? { geo: patch } : { series: [patch] });
+      committed.current = target;
+    }
     const live = readEChartsMapView(chartRef.current,
       mapMode === 'gps' ? { geoIndex: 0 } : { seriesIndex: 0 });
     if (live?.bounds) handleViewport(live);
+    if (source === 'roam' && live?.bounds) {
+      // Dragging emits many georoam events. Wait for release, or the end
+      // of a wheel burst. A passive resize must never replace this sample.
+      discardPending();
+      const bounds = live.bounds;
+      const commit = () => recordCamera(bounds);
+      pending.current = { commit, timer: dragging.current ? undefined : window.setTimeout(commit, 200) };
+    }
     return live;
   };
 
+  const restoreCamera = () => {
+    if (sameCamera(committed.current, target)) return;
+    discardPending();
+    if (useCanvas) {
+      readFallbackView('render');
+    } else if (mapRef.current) {
+      mapRef.current.restoreView(target);
+      committed.current = target;
+    }
+  };
+  useEffect(restoreCamera, [target, useCanvas, mapMode, restoreRevision]);
+
   const applyViewport = (requested: GpsViewportBounds | null) => {
+    // Back should remove the filter before undoing the preceding wheel gesture.
+    pending.current?.commit();
     if (requested === null) {
       onCrossFilter({ locationBounds: null });
       return;
@@ -672,14 +765,14 @@ export function TravelDashboard({
         <button
           type="button"
           aria-pressed={mapMode === 'choropleth'}
-          onClick={() => setMapMode('choropleth')}
+          onClick={() => switchMode('choropleth')}
         >
           Countries
         </button>
         <button
           type="button"
           aria-pressed={mapMode === 'gps'}
-          onClick={() => setMapMode('gps')}
+          onClick={() => switchMode('gps')}
         >
           Clusters
         </button>
@@ -792,6 +885,7 @@ export function TravelDashboard({
         />
         <div
           ref={mapStageRef}
+          onPointerDownCapture={() => { dragging.current = useCanvas; }}
           className="gps-map-stage"
           style={{ blockSize: worldCardFullscreen.isFullscreen ? undefined : 450 }}
         >
@@ -822,7 +916,13 @@ export function TravelDashboard({
                 onViewportChange={handleViewport}
                 onCountryClick={handleCountryClick}
                 onFallback={handleMapFallback}
-                onReady={handle => { mapRef.current = handle; }}
+                onReady={handle => {
+                  mapRef.current = handle;
+                  if (handle) {
+                    committed.current = null;
+                    restoreCamera();
+                  }
+                }}
               />
             </Suspense>
           )}
@@ -840,14 +940,14 @@ export function TravelDashboard({
             <button
               type="button"
               aria-pressed={gpsYearMode === 'stacked_bar'}
-              onClick={() => setGpsYearMode('stacked_bar')}
+              onClick={() => changeTravel({ gpsYearMode: 'stacked_bar' })}
             >
               Count
             </button>
             <button
               type="button"
               aria-pressed={gpsYearMode === 'stacked_bar_100'}
-              onClick={() => setGpsYearMode('stacked_bar_100')}
+              onClick={() => changeTravel({ gpsYearMode: 'stacked_bar_100' })}
             >
               100%
             </button>
@@ -877,14 +977,14 @@ export function TravelDashboard({
             <button
               type="button"
               aria-pressed={breakdownMode === 'gps'}
-              onClick={() => setBreakdownMode('gps')}
+              onClick={() => changeTravel({ breakdownMode: 'gps' })}
             >
               GPS Data
             </button>
             <button
               type="button"
               aria-pressed={breakdownMode === 'source'}
-              onClick={() => setBreakdownMode('source')}
+              onClick={() => changeTravel({ breakdownMode: 'source' })}
             >
               Location Names
             </button>

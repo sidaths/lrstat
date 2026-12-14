@@ -57,7 +57,7 @@ async function openMap(t, canvas, query = '') {
 for (const renderer of ['MapLibre', 'ECharts']) {
   test(`${renderer} restores Travel history without recording layout changes`, async t => {
     const canvas = renderer === 'ECharts';
-    const { page, errors, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark');
+    const { page, errors, stage, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark');
     const changes = () => page.evaluate(() => window.travelChanges);
     const pressed = name => button(name).getAttribute('aria-pressed');
     assert.equal(await pressed('Clusters'), 'true');
@@ -94,6 +94,51 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     await page.waitForFunction(() => history.state.bounds !== null);
     assert.equal(await selection(), applied);
     assert.equal((await changes()).length, 3);
+
+    // A drag can span many move events. The destination is one history
+    // entry, while the selection remains the pre-drag rectangle.
+    await stage.scrollIntoViewIfNeeded();
+    const rect = await stage.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width * 0.65, rect.y + rect.height / 2, { steps: 8 });
+    assert.equal((await changes()).length, 3);
+    await page.mouse.up();
+    await page.waitForFunction(() => window.travelChanges.length >= 4);
+    await page.goBack();
+    assert.deepEqual(await page.evaluate(() => history.state.bounds), zoomed);
+    assert.equal(await selection(), applied);
+
+    if (canvas) {
+      // Traverse before the wheel debounce can commit. A stale timer
+      // would overwrite the new camera and remove Forward.
+      await page.evaluate(() => {
+        window.getChart().dispatchAction({
+          type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: 30, dy: 0,
+        });
+        history.back();
+      });
+      await page.waitForFunction(() => history.state.bounds === null);
+      // The count query settles after the wheel timer would have run.
+      await page.waitForFunction(() =>
+        window.getChart().getOption().geo[0].zoom < 1.2 &&
+        document.querySelector('.world-map-card .card-subtitle').textContent.includes(' in view')
+      );
+      await page.goForward();
+      assert.deepEqual(await page.evaluate(() => history.state.bounds), zoomed);
+    }
+    assert.equal((await changes()).length, 4);
+    if (canvas) {
+      // Applying a filter within a wheel burst must record the camera first.
+      const count = await page.evaluate(() => {
+        window.getChart().dispatchAction({
+          type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: 40, dy: 0,
+        });
+        document.querySelector('.map-viewport-filter-btn').click();
+        return window.travelChanges.length;
+      });
+      assert.equal(count, 5);
+    }
     assert.deepEqual(errors, []);
   });
 

@@ -4,6 +4,7 @@ import {
   addProtocol,
   setWorkerUrl,
   type MapMouseEvent,
+  type MapMovementEvent,
   type StyleSpecification,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -44,6 +45,8 @@ export interface WorldMapHandle {
   zoomIn: () => void;
   zoomOut: () => void;
   resetView: () => void;
+  restoreView: (bounds: GpsViewportBounds | null) => void;
+  cancelMotion: () => boolean;
   readViewport: () => WorldMapViewport;
   exportPng: () => Promise<string | null>;
 }
@@ -69,7 +72,7 @@ interface WorldMapViewProps {
   height: number;
   isFullscreen: boolean;
   loading: boolean;
-  onViewportChange?: (info: WorldMapViewport) => void;
+  onViewportChange?: (info: WorldMapViewport, userAction: boolean) => void;
   onCountryClick?: (country: string) => void;
   onFallback: (reason: 'webgl' | 'network') => void;
   onReady?: (handle: WorldMapHandle | null) => void;
@@ -169,6 +172,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
   const range = selection && selection.data === countries ? selection.range : FULL_RANGE;
   const hostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const stopping = useRef(false);
   const syncRef = useRef<(() => void) | null>(null);
   const legendHover = useRef<[number, number] | null>(null);
   const handleLegendHover = useCallback((next: [number, number] | null) => {
@@ -322,12 +326,35 @@ export default function WorldMapView(props: WorldMapViewProps) {
       if (name && name !== 'Unknown') latest.current.props.onCountryClick?.(name);
     });
 
+    const cancelMotion = () => {
+      if (!map.isMoving()) return false;
+      // stop() can deliver the interrupted animation's tagged moveend.
+      stopping.current = true;
+      try {
+        map.stop();
+      } finally {
+        stopping.current = false;
+      }
+      return true;
+    };
+    const control = { travelControl: true };
     latest.current.props.onReady?.({
-      zoomIn: () => map.zoomIn({ duration: 220 }),
-      zoomOut: () => map.zoomOut({ duration: 220 }),
+      zoomIn: () => map.zoomIn({ duration: 220 }, control),
+      zoomOut: () => map.zoomOut({ duration: 220 }, control),
       resetView: () => map.fitBounds(DEFAULT_MAPLIBRE_BOUNDS, {
         padding: DEFAULT_MAPLIBRE_FIT_PADDING, linear: true, duration: 260, bearing: 0, pitch: 0,
-      }),
+      }, control),
+      cancelMotion,
+      restoreView: bounds => {
+        cancelMotion();
+        // West > east is the short trip across the date line. MapLibre
+        // adjusts that pair, so don't reorder the longitude edges.
+        map.fitBounds(
+          bounds ? [[bounds.minLon, bounds.minLat], [bounds.maxLon, bounds.maxLat]]
+            : DEFAULT_MAPLIBRE_BOUNDS,
+          { padding: bounds ? 0 : DEFAULT_MAPLIBRE_FIT_PADDING, animate: false }
+        );
+      },
       readViewport: () => {
         // Filter view can run before MapLibre's resize observer.
         const canvas = map.getCanvas();
@@ -351,7 +378,10 @@ export default function WorldMapView(props: WorldMapViewProps) {
     const map = mapRef.current;
     if (!map) return;
     applyWorldMapZoomLimit(map, countryMode);
-    const emitViewport = () => latest.current.props.onViewportChange?.(readViewport(map));
+    const emitViewport = (event?: MapMovementEvent & { travelControl?: boolean }) => {
+      const userAction = !stopping.current && !!(event?.originalEvent || event?.travelControl);
+      latest.current.props.onViewportChange?.(readViewport(map), userAction);
+    };
     map.on('moveend', emitViewport);
     emitViewport();
     return () => { map.off('moveend', emitViewport); };

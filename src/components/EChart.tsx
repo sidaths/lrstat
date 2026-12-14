@@ -61,7 +61,7 @@ export interface EChartCardProps {
   fullscreen?: { isFullscreen: boolean; toggleFullscreen: () => void };
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
   onChartReady?: (chart: ECharts | null) => void;
-  onMapViewChange?: () => void;
+  onMapViewChange?: (source: 'roam' | 'resize' | 'render') => void;
   onOpenInExplorer?: () => void;
   openInExplorerDisabledReason?: string;
 }
@@ -359,7 +359,7 @@ export function EChartCard({
       }
     });
 
-    chart.on('georoam', () => mapViewChangeRef.current?.());
+    chart.on('georoam', () => mapViewChangeRef.current?.('roam'));
 
     let resizeRafId: number | null = null;
     const ro = new ResizeObserver(() => {
@@ -371,7 +371,7 @@ export function EChartCard({
         const h = el.clientHeight;
         if (w <= 0 || h <= 0) return;
         chart.resize();
-        if (hasAppliedOptionRef.current) mapViewChangeRef.current?.();
+        if (hasAppliedOptionRef.current) mapViewChangeRef.current?.('resize');
         if (Math.abs(w - hostWidthRef.current) >= 24) {
           if (optionRef.current.legend) {
             hostWidthRef.current = w;
@@ -468,7 +468,7 @@ export function EChartCard({
     if (!mapViewChangeRef.current) return;
     let renderedRafId: number | null = requestAnimationFrame(() => {
       renderedRafId = null;
-      mapViewChangeRef.current?.();
+      mapViewChangeRef.current?.('render');
     });
     return () => {
       if (renderedRafId !== null) {
