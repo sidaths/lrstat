@@ -56,11 +56,18 @@ for (const variant of ['eh', 'mvp']) {
       await count.or(error).first().waitFor();
       assert.deepEqual(blocked, []);
       assert.deepEqual(await error.allTextContents(), []);
-      assert.ok([...paths].some(path => path.includes(`duckdb-${variant}-`) && path.endsWith('.wasm')));
-      assert.ok(paths.has(`/assets/duckdb/v1.4.3/wasm_${variant}/parquet.duckdb_extension.wasm`));
+      assert.ok([...paths].some(path => path.includes('/vendor-duckdb-')));
+      for (const engine of ['eh', 'mvp']) {
+        const selected = engine === variant;
+        assert.equal([...paths].some(path => path.includes(`duckdb-browser-${engine}.worker-`)), selected);
+        assert.equal([...paths].some(path => path.includes(`duckdb-${engine}-`) && path.endsWith('.wasm')), selected);
+        assert.equal(paths.has(`/assets/duckdb/v1.4.3/wasm_${engine}/parquet.duckdb_extension.wasm`), selected);
+      }
     };
 
     await page.goto(origin);
+    await button('Try Sample Catalog').waitFor();
+    assert.deepEqual([...paths].filter(path => path.includes('duckdb')), []);
     await button('Try Sample Catalog').click();
     await checkOverview();
     const downloading = page.waitForEvent('download');
@@ -80,6 +87,23 @@ for (const variant of ['eh', 'mvp']) {
     await checkOverview();
   });
 }
+
+test('a failed wrapper request can be retried before starting any worker', async t => {
+  const { page, count, button, blocked } = await localPage(t);
+  await page.goto(origin);
+  const start = button('Try Sample Catalog');
+  // The browser can fetch the wrapper both as a preload and through the
+  // module graph. Block it for the whole attempt, then restore the route.
+  const wrapper = `${origin}/assets/vendor-duckdb-*.js`;
+  await page.route(wrapper, route => route.abort());
+  await start.click();
+  await page.getByRole('alert').filter({ hasText: /database code/ }).waitFor();
+  assert.ok(!page.workers().some(w => w.url().includes('duckdb-browser-')));
+  await page.unroute(wrapper);
+  await start.click();
+  await count.first().waitFor();
+  assert.deepEqual(blocked, []);
+});
 
 test('a failed Parquet request releases the worker and allows retry without reloading', async t => {
   const { page, count, button, blocked } = await localPage(t);
