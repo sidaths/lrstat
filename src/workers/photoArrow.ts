@@ -1,4 +1,5 @@
 import {
+  Binary,
   Bool,
   type Builder,
   Field,
@@ -17,7 +18,7 @@ import { photoSchema, type NormalizedPhotoRow } from './photoSchema';
 // those maps while retaining one transferable IPC stream for DuckDB.
 const BATCH_SIZE = 4096;
 
-const text = () => makeBuilder({ type: new Utf8(), nullValues: [null] });
+const text = () => makeBuilder({ type: new Binary(), nullValues: [null] });
 const int = () => makeBuilder({ type: new Int32(), nullValues: [null] });
 const builders = {
   id: () => makeBuilder({ type: new Int64() }),
@@ -37,8 +38,28 @@ export function createPhotoArrowAccumulator() {
   const columns: Builder[] = names.map(name => builders[photoSchema[name]]());
   const writer = new RecordBatchStreamWriter();
 
+  // Camera names, lens names and bucket labels recur across many photos.
+  // Keep their UTF-8 bytes only until this batch is written.
+  const textEncoder = new TextEncoder();
+  const encoded = new Map<string, Uint8Array>();
+
+  function encodeText(value: string) {
+    let result = encoded.get(value);
+    if (!result) {
+      result = textEncoder.encode(value);
+      encoded.set(value, result);
+    }
+    return result;
+  }
+
   function flushBatch() {
-    const data = names.map((name, i) => [name, columns[i].flush()]);
+    const data = names.map((name, i) => {
+      const column = columns[i].flush();
+      // Arrow Binary takes pre-encoded bytes. Utf8 has the same layout,
+      // so expose those buffers as text without copying or decoding.
+      return [name, column.type instanceof Binary ? column.clone(new Utf8()) : column];
+    });
+    encoded.clear();
     writer.write(new RecordBatch(Object.fromEntries(data)));
   }
 
@@ -54,7 +75,8 @@ export function createPhotoArrowAccumulator() {
       if (columns[0].length === BATCH_SIZE) flushBatch();
       for (let i = 0; i < columns.length; i++) {
         const name = names[i];
-        columns[i].append(name === 'id' ? BigInt(row.id) : row[name]);
+        const value = name === 'id' ? BigInt(row.id) : row[name];
+        columns[i].append(typeof value === 'string' ? encodeText(value) : value);
       }
     },
     finish(): Uint8Array {
