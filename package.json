@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:viewport": "node --test scripts/test-map-viewport.mjs",
+    "test:offline": "node --test scripts/test-offline.mjs",
     "bench:analytics": "vite-node src/benchmarks/analytics.ts",
     "test:watch": "vitest",
     "generate:sample": "node scripts/generate-sample-catalog.mjs",
