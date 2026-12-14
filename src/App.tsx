@@ -307,11 +307,12 @@ export function App() {
         catalogDbVersion: result.catalogDbVersion,
       };
 
-      const pqBytes = await duckdbEngine.loadFromArrowIPC(
+      await duckdbEngine.loadFromArrowIPC(
         new Uint8Array(result.ipcBuffer),
         workspace.cleanupRules,
         embeddedMeta
       );
+      const pqBytes = await duckdbEngine.exportCurrentParquet();
 
       const meta: SnapshotMetadata = {
         schemaVersion: 2,

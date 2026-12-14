@@ -242,9 +242,17 @@ export type ParquetLoadStage =
   | 'applying_rules'
   | 'finalizing';
 
-class DuckDbEngine {
-  private db: duckdb.AsyncDuckDB | null = null;
-  private conn: duckdb.AsyncDuckDBConnection | null = null;
+interface EngineSession {
+  db: Pick<duckdb.AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'>;
+  conn: Pick<duckdb.AsyncDuckDBConnection, 'query' | 'insertArrowFromIPCStream'>;
+}
+
+export class DuckDbEngine {
+  constructor(
+    private session: EngineSession | null = null,
+    private readonly getSensorDb = loadCameraSensorDb
+  ) {}
+
   private initPromise: Promise<void> | null = null;
   private hasData = false;
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
@@ -273,7 +281,7 @@ class DuckDbEngine {
   }
 
   async init(): Promise<void> {
-    if (this.db && this.conn) return;
+    if (this.session) return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = perfMonitor.measureAsync('duckdb', 'duckdb:init', async () => {
@@ -293,22 +301,18 @@ class DuckDbEngine {
       const conn = await perfMonitor.measureAsync('duckdb', 'duckdb:connect', () =>
         db.connect()
       );
-      this.db = db;
-      this.conn = conn;
+      this.session = { db, conn };
     });
 
     return this.initPromise;
   }
 
-  private async ensureConn(): Promise<{
-    db: duckdb.AsyncDuckDB;
-    conn: duckdb.AsyncDuckDBConnection;
-  }> {
+  private async ensureConn(): Promise<EngineSession> {
     await this.init();
-    if (!this.db || !this.conn) {
+    if (!this.session) {
       throw new Error('DuckDB failed to initialize');
     }
-    return { db: this.db, conn: this.conn };
+    return this.session;
   }
 
   private async runRows<T = Record<string, unknown>>(
@@ -344,16 +348,13 @@ class DuckDbEngine {
     }
   }
 
-  /**
-   * Loads Arrow IPC bytes emitted by the SQLite ingestion worker into `photos_raw`,
-   * exports a ZSTD-compressed `.parquet` snapshot buffer, and applies cleanup rules.
-   */
+  /** Loads the ingestion worker's Arrow stream and materializes the cleaned catalog. */
   async loadFromArrowIPC(
     ipcBytes: Uint8Array,
     rules: CleanupRules,
     embeddedMeta?: EmbeddedSnapshotMetadata
-  ): Promise<Uint8Array> {
-    const { db, conn } = await this.ensureConn();
+  ): Promise<void> {
+    const { conn } = await this.ensureConn();
     await conn.query('DROP TABLE IF EXISTS photos_raw');
     await conn.insertArrowFromIPCStream(ipcBytes, {
       name: 'photos_raw',
@@ -362,15 +363,6 @@ class DuckDbEngine {
     this.hasData = true;
     this.lastEmbeddedMetadata = embeddedMeta ?? null;
     await this.applyCleanupRules(rules);
-
-    const copyOpts = this.buildParquetCopyOptions(embeddedMeta);
-    const tempFile = this.nextVirtualParquetName('lrstat_write');
-    try {
-      await conn.query(`COPY photos_raw TO '${tempFile}' (${copyOpts})`);
-      return await db.copyFileToBuffer(tempFile);
-    } finally {
-      await db.dropFile(tempFile).catch(() => {});
-    }
   }
 
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
@@ -480,11 +472,12 @@ class DuckDbEngine {
 
   /** Clears in-memory DuckDB tables/views without initializing if unused. */
   async clear(): Promise<void> {
-    if (this.conn) {
-      await this.conn.query('DROP TABLE IF EXISTS photos_clean');
-      await this.conn.query('DROP TABLE IF EXISTS camera_metadata');
-      await this.conn.query('DROP TABLE IF EXISTS camera_crop_factor');
-      await this.conn.query('DROP TABLE IF EXISTS photos_raw');
+    if (this.session) {
+      const { conn } = this.session;
+      await conn.query('DROP TABLE IF EXISTS photos_clean');
+      await conn.query('DROP TABLE IF EXISTS camera_metadata');
+      await conn.query('DROP TABLE IF EXISTS camera_crop_factor');
+      await conn.query('DROP TABLE IF EXISTS photos_raw');
     }
     this.hasData = false;
     this.lastEmbeddedMetadata = null;
@@ -524,7 +517,7 @@ class DuckDbEngine {
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
       const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
-        loadCameraSensorDb(),
+        this.getSensorDb(),
         this.runRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
