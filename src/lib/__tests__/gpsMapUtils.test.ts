@@ -116,7 +116,7 @@ describe('gpsMapUtils', () => {
       maxLon: 100,
     });
 
-    // Zoomed-out globe spanning >359 deg
+    // Zoomed-out globe spanning more than one world.
     expect(normalizeMapLibreBounds(-240, -70, 240, 80)).toEqual({
       minLat: -70,
       maxLat: 80,
@@ -128,8 +128,15 @@ describe('gpsMapUtils', () => {
     expect(normalizeMapLibreBounds(160, -20, 210, 40)).toEqual({
       minLat: -20,
       maxLat: 40,
-      minLon: -180,
-      maxLon: 180,
+      minLon: 160,
+      maxLon: -150,
+    });
+    expect(normalizeMapLibreBounds(-200, -20, -150, 40)).toEqual(
+      normalizeMapLibreBounds(160, -20, -150, 40)
+    );
+    expect(normalizeMapLibreBounds(-179.75, -20, 179.75, 40)).toMatchObject({
+      minLon: -179.75,
+      maxLon: 179.75,
     });
   });
 
@@ -144,6 +151,24 @@ describe('gpsMapUtils', () => {
     expect(boundsContained(undefined, padded)).toBe(false);
     expect(boundsContained({ minLat: 10, maxLat: 20, minLon: -10, maxLon: 10 }, padded)).toBe(true);
     expect(boundsContained({ minLat: 0, maxLat: 20, minLon: -10, maxLon: 10 }, padded)).toBe(false);
+  });
+
+  it('pads, contains and fits the short longitude arc through the antimeridian', () => {
+    const bounds = { minLat: -10, maxLat: 10, minLon: 170, maxLon: -170 };
+    const padded = padBounds(bounds, 0.5);
+    expect(padded).toEqual({ minLat: -20, maxLat: 20, minLon: 160, maxLon: -160 });
+    expect(padBounds({ ...bounds, minLon: 150, maxLon: 175 })).toMatchObject({
+      minLon: 137.5,
+      maxLon: -172.5,
+    });
+    expect(boundsContained(bounds, padded)).toBe(true);
+    expect(boundsContained({ ...bounds, minLon: -179, maxLon: -165 }, padded)).toBe(true);
+    expect(boundsContained({ ...bounds, minLon: -170, maxLon: 170 }, padded)).toBe(false);
+    expect(isSubGlobalBounds(bounds)).toBe(true);
+    expect(toMapLibreFitBounds(bounds)).toEqual([[170, -10], [190, 10]]);
+    // The offline chart has one world copy. Carry the wider visible side (west on ties).
+    expect(computeEChartsGeoViewFromBounds(bounds, 900, 450)?.center[0]).toBe(175);
+    expect(computeEChartsGeoViewFromBounds({ ...bounds, maxLon: -160 }, 900, 450)?.center[0]).toBe(-170);
   });
 
   it('probes OpenFreeMap style reachability and offline/network failure modes', async () => {

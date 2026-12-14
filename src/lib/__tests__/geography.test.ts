@@ -1,0 +1,117 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { GpsViewportBounds } from '../../types/photo';
+import { normalizeCatalogRow, type CatalogLookups } from '../../workers/lrcatSql';
+import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import type { DuckDbEngine } from '../duckdbEngine';
+import { lookupCountryByCoords, preloadCountryLookup } from '../geoLookup';
+import { padBounds } from '../gpsMapUtils';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+import { openAnalyticsCatalog } from './analyticsHarness';
+
+const lookups: CatalogLookups = {
+  cameras: new Map(), cameraSNs: new Map(), lenses: new Map(),
+  countries: new Map([[1, 'Fiji']]), isoCountryCodes: new Map(), states: new Map(),
+  cities: new Map(), subLocations: new Map(), folders: new Map(), rootFolders: new Map(),
+  keywordsByImage: new Map(), collectionsByImage: new Map(), faceCountsByImage: new Map(),
+  videoDurationsByImage: new Map(),
+};
+
+function photo(id: number, lat: number | null, lon: number | null, {
+  flag = true, offline = false, country = null as number | null,
+} = {}) {
+  const row: unknown[] = [id, '2024-06-15T10:00:00', 'RAW', 3, 0];
+  row[18] = Number(flag);
+  row[19] = lat;
+  row[20] = lon;
+  row[21] = country;
+  return normalizeCatalogRow(row, lookups, offline);
+}
+
+describe('GPS analytics across the antimeridian', () => {
+  const defaults = createDefaultFilters();
+  const wrapped: GpsViewportBounds = { minLat: -20, maxLat: 20, minLon: 170, maxLon: -170 };
+  let engine: DuckDbEngine;
+
+  beforeAll(async () => {
+    await preloadCountryLookup();
+    const encoder = createPhotoArrowAccumulator();
+    [
+      photo(1, -20, 170), // South and west edges
+      photo(2, 20, -170), // North and east edges
+      photo(3, -17.75, 178.45, { offline: true }), // Inferred from land in Fiji
+      photo(4, -16, 180), // Both encodings of the antimeridian are valid
+      photo(5, -16, -180, { country: 1 }),
+      photo(6, 0, 169),
+      photo(7, 0, -169),
+      photo(8, 21, -175),
+      photo(9, null, 179, { country: 1 }),
+      photo(10, 0, 0, { flag: false }), // Lightroom's absent-GPS placeholder
+      photo(11, 0, 0), // Explicitly recorded GPS at the same coordinate
+      { ...photo(12, 0, 181), lat: 0, lon: 181, has_gps: true }, // Older saved entry
+    ].forEach(row => encoder.append(row));
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it('agrees between the map viewport, applied filter and dashboard at both inclusive edges', async () => {
+    const filters = { ...defaults, locationBounds: wrapped };
+    const map = await engine.queryGpsPoints(defaults, { bounds: wrapped, gridStepDeg: 0.1 });
+    expect(map.totalPhotosInView).toBe(5);
+    expect(map.points.map(point => Math.round(point.lon)).sort((a, b) => a - b))
+      .toEqual([-180, -170, 170, 178, 180]);
+    expect(await engine.queryFilterCount(filters)).toBe(5);
+    expect((await engine.querySummaryKpis(filters)).totalShots).toBe(5);
+    expect(await engine.queryLocationStats(filters)).toMatchObject({ total: 5, withGps: 5, withoutGps: 0 });
+    expect((await engine.queryGpsPoints(filters)).totalPhotosInView).toBe(5);
+    expect((await engine.queryGpsPoints(filters, {
+      bounds: { ...wrapped, minLon: -178, maxLon: -160 },
+    })).totalPhotosInView).toBe(1);
+  });
+
+  it('matches either stored date-line longitude when it lies on a viewport edge', async () => {
+    for (const bounds of [
+      { ...wrapped, minLon: 179, maxLon: 180 },
+      { ...wrapped, minLon: -180, maxLon: -179 },
+    ]) {
+      expect((await engine.queryGpsPoints(defaults, { bounds })).totalPhotosInView).toBe(2);
+      expect(await engine.queryFilterCount({ ...defaults, locationBounds: bounds })).toBe(2);
+    }
+  });
+
+  it('counts precise viewport membership when clusters are loaded for a padded area', async () => {
+    const viewport = { ...wrapped, minLat: -16, maxLat: 20, minLon: 175, maxLon: -170 };
+    const options = { bounds: padBounds(viewport), countBounds: viewport };
+    const result = await engine.queryGpsPoints(defaults, options);
+    expect(result.points.reduce((total, point) => total + point.cnt, 0)).toBeGreaterThan(3);
+    expect(result.totalPhotosInView).toBe(3);
+  });
+
+  it('distinguishes mappable coordinates from Lightroom location names and GPS placeholders', async () => {
+    expect((await engine.queryGpsPoints(defaults)).totalPhotosInView).toBe(9);
+    expect(await engine.queryLocationStats(defaults)).toMatchObject({
+      total: 12, withGps: 9, withoutGps: 3, lightroomLocations: 2, offlineGpsFilled: 1,
+    });
+    const withoutGps = { ...defaults, gps: 'without_gps' as const };
+    expect(await engine.queryFilterCount(withoutGps)).toBe(3);
+    expect((await engine.queryGpsPoints(withoutGps)).points).toEqual([]);
+    expect(await engine.queryFilterCount({ ...withoutGps, locationBounds: wrapped })).toBe(0);
+    expect(await engine.queryFilterCount({ ...defaults, locationBounds: wrapped, includeOfflineGps: false })).toBe(4);
+  });
+
+  it('infers names from local land or nearby coast and leaves open ocean unnamed', () => {
+    expect(lookupCountryByCoords(-17.75, 178.45)).toBe('Fiji');
+    expect(lookupCountryByCoords(-16.82, -179.99)).toBe('Fiji');
+    expect(lookupCountryByCoords(50.75, -0.14)).toBe('United Kingdom');
+    expect(lookupCountryByCoords(0, 179)).toBeNull();
+    expect(photo(20, -17.75, 178.45, { offline: false })).toMatchObject({
+      has_gps: true, country_raw: 'Unknown', location_source: 'none',
+    });
+    expect(photo(21, -17.75, 178.45, { country: 1, offline: true })).toMatchObject({
+      country_raw: 'Fiji', location_source: 'lightroom',
+    });
+    expect(photo(22, 0, 181, { offline: true })).toMatchObject({
+      has_gps: false, lat: null, lon: null, location_source: 'none',
+    });
+  });
+});
