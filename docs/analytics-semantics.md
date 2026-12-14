@@ -156,6 +156,16 @@ contributes. Divide within-X percentages by the total memberships so the
 shares sum to 100% before rounding. This also applies when several labels
 have been grouped into `Other`.
 
+### Median populations
+
+Rank breakdown series once by the same rules for the chart and its median
+query. Apply the global filters and Hide Unknown before ranking. With
+Unknown visible, an entry missing ISO still contributes to its camera's
+volume. Drop the missing measurement only when computing the median.
+Removing the entry earlier can move a different camera into `Other` and
+give the median of an entirely different set of photos. This applies to
+dates, clocks and EXIF values under both Top N and Top Percentile.
+
 ## Explorer compatibility
 
 [Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on

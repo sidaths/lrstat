@@ -944,12 +944,14 @@ function buildFromWithUnnest(
   return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
 }
 
-function buildTopSeriesCtesSql(
-  topMode: 'count' | 'percentile',
-  topN: number,
-  topFraction: string
-): string {
-  return topMode === 'percentile'
+function topFractionSql(config: ExplorerChartConfig): string {
+  const pct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
+  return (pct / 100).toFixed(4);
+}
+
+function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
+  const topN = Math.max(2, Math.min(50, config.topN));
+  return config.topMode === 'percentile'
     ? `series_counts AS (
   SELECT b_raw, COUNT(*) AS cnt
   FROM base
@@ -972,7 +974,7 @@ series_ranked AS (
 top_series AS (
   SELECT b_raw
   FROM series_ranked
-  WHERE prev_cum < total_cnt * ${topFraction}
+  WHERE prev_cum < total_cnt * ${topFractionSql(config)}
   ORDER BY cnt DESC, b_raw ASC
   LIMIT 50
 )`
@@ -982,6 +984,35 @@ top_series AS (
   GROUP BY b_raw
   ORDER BY COUNT(*) DESC, b_raw ASC
   LIMIT ${topN}
+)`;
+}
+
+// The visible series and their exact medians must use identical filters,
+// ranking and Other membership. Only the projected values differ.
+function buildBreakdownCtes(
+  config: ExplorerChartConfig,
+  whereSql: string,
+  xSpec: DimensionSpec,
+  bSpec: DimensionSpec,
+  columns: string
+): string {
+  const conditions = config.hideUnknown
+    ? [xSpec.unknownFilterExpr, bSpec.unknownFilterExpr].filter((expr): expr is string => !!expr)
+    : [];
+  const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions);
+  return `
+WITH base AS (
+  SELECT
+    ${bSpec.selectExpr} AS b_raw,
+    ${columns}
+  ${fromSql}
+),
+${buildTopSeriesCtesSql(config)},
+bucketed AS (
+  SELECT
+    * EXCLUDE (b_raw),
+    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val
+  FROM base
 )`;
 }
 
@@ -1014,17 +1045,10 @@ export function buildExplorerQuery(
   const sortOrder = isCumulative && config.sortOrder !== 'dim_desc' ? 'dim_asc' : config.sortOrder;
   const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
   const sortDirection = sortOrder === 'metric_desc' || sortOrder === 'dim_desc' ? 'DESC' : 'ASC';
-  const topMode = config.topMode === 'percentile' ? 'percentile' : 'count';
-  const topPct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
-  const topFraction = (topPct / 100).toFixed(4);
-
-  const extraConds: string[] = [];
-  if (config.hideUnknown && xSpec.unknownFilterExpr) {
-    extraConds.push(xSpec.unknownFilterExpr);
-  }
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
-    const fromSql = buildFromWithUnnest(whereSql, [xSpec], extraConds);
+    const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
+    const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
     const rankCategories = !isCumulative && explorerLimitTarget(config) === 'categories';
     let limitSql = '';
     if (rankCategories) {
@@ -1040,7 +1064,7 @@ export function buildExplorerQuery(
 
     // Both limits describe a subset of the same filtered population. The
     // percentile query has already removed categories by the final SELECT.
-    const usePercentile = topMode === 'percentile' && rankCategories;
+    const usePercentile = config.topMode === 'percentile' && rankCategories;
     const totalCount = usePercentile ? 'total_cnt' : 'SUM(row_count) OVER ()';
     const metricSelectExpr =
       config.metric === 'pct'
@@ -1078,7 +1102,7 @@ ranked AS (
 filtered AS (
   SELECT x_val, metric_val, row_count, total_cnt
   FROM ranked
-  WHERE prev_cum < total_cnt * ${topFraction}
+  WHERE prev_cum < total_cnt * ${topFractionSql(config)}
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
 )
@@ -1114,26 +1138,15 @@ ${limitSql}
 
   // Breakdown query: keep Top N (or percentile) series globally and collapse rest into 'Other'
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
-  if (config.hideUnknown && bSpec.unknownFilterExpr) {
-    extraConds.push(bSpec.unknownFilterExpr);
-  }
-  const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], extraConds);
-  const topN = Math.max(2, Math.min(50, config.topN));
-
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
   const aggregateSortMetric = sortByMetric && config.metric !== 'count' && config.metric !== 'pct';
   const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
   const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
-  const topSeriesCtes = buildTopSeriesCtesSql(topMode, topN, topFraction);
   const rankUniqueEntries = bSpec.unnestColumn !== undefined && !isCumulative &&
     (sortByMetric || !isCalendarAxis(config.xDim));
 
-  const breakdownCtes = `
-WITH base AS (
-  SELECT
-    ${xSpec.selectExpr} AS x_val,
-    ${bSpec.selectExpr} AS b_raw,
+  const breakdownCtes = buildBreakdownCtes(config, whereSql, xSpec, bSpec, `${xSpec.selectExpr} AS x_val,
     ${rankUniqueEntries ? 'id,\n    ' : ''}iso,
     focal_length,
     focal_length_35mm,
@@ -1146,16 +1159,7 @@ WITH base AS (
     date_valid,
     year,
     month,
-    day
-  ${fromSql}
-),
-${topSeriesCtes},
-bucketed AS (
-  SELECT
-    * EXCLUDE (b_raw),
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val
-  FROM base
-)`;
+    day`);
 
   if (isCumulative) {
     return `
@@ -1220,8 +1224,6 @@ const DATE_MEDIAN_FILTER = 'year IS NOT NULL AND month IS NOT NULL AND day IS NO
 const EXACT_MEDIAN_SPECS: Partial<
   Record<DimensionKey, { expr: string; filterExpr?: string }>
 > = {
-  // MEDIAN ignores missing clocks. Keep those rows in the series ranking
-  // when Unknown is visible, as the main breakdown query does.
   hour: { expr: 'capture_seconds' },
   year: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
   year_month: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
@@ -1280,47 +1282,20 @@ export function buildAreaExactMedianQuery(
 
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
-  const specs: DimensionSpec[] = [xSpec];
-  const extraConds: string[] = spec.filterExpr ? [spec.filterExpr] : [];
-  if (
-    config.hideUnknown &&
-    xSpec.unknownFilterExpr &&
-    xSpec.unknownFilterExpr !== spec.filterExpr
-  ) {
-    extraConds.push(xSpec.unknownFilterExpr);
-  }
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
-    const fromSql = buildFromWithUnnest(whereSql, specs, extraConds);
+    const conditions = spec.filterExpr ? [spec.filterExpr] : [];
+    if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
+    const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
     return `SELECT MEDIAN(${spec.expr}) AS x_median ${fromSql}`.trim();
   }
 
+  // Null out invalid observations without dropping their rows from the
+  // series counts. MEDIAN skips NULL and returns NULL for an empty sample.
+  const value = spec.filterExpr ? `CASE WHEN ${spec.filterExpr} THEN ${spec.expr} END` : spec.expr;
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
-  specs.push(bSpec);
-  if (config.hideUnknown && bSpec.unknownFilterExpr) {
-    extraConds.push(bSpec.unknownFilterExpr);
-  }
-  const fromSql = buildFromWithUnnest(whereSql, specs, extraConds);
-  const topN = Math.max(2, Math.min(50, config.topN));
-  const topMode = config.topMode === 'percentile' ? 'percentile' : 'count';
-  const topPct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
-  const topFraction = (topPct / 100).toFixed(4);
-  const topSeriesCtes = buildTopSeriesCtesSql(topMode, topN, topFraction);
-
   return `
-WITH base AS (
-  SELECT
-    ${bSpec.selectExpr} AS b_raw,
-    ${spec.expr} AS median_val
-  ${fromSql}
-),
-${topSeriesCtes},
-bucketed AS (
-  SELECT
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val,
-    median_val
-  FROM base
-)
+${buildBreakdownCtes(config, whereSql, xSpec, bSpec, `${value} AS median_val`)}
 SELECT
   series_val,
   MEDIAN(median_val) AS x_median

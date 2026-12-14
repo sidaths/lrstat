@@ -637,7 +637,7 @@ describe('sqlQueryBuilder', () => {
       filters
     );
     expect(lineFocalSql).toContain('WITH base AS (');
-    expect(lineFocalSql).toContain('focal_length_35mm AS median_val');
+    expect(lineFocalSql).toContain('THEN focal_length_35mm END AS median_val');
     expect(lineFocalSql).toContain('MEDIAN(median_val) AS x_median');
     expect(lineFocalSql).toContain('GROUP BY series_val');
 

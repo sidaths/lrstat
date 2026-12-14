@@ -990,7 +990,9 @@ export class DuckDbEngine {
         series_val: seriesVal,
         metric_val: r.metric_val === null ? null : Number(r.metric_val),
         row_count: Number(r.row_count ?? 0),
-        ...(rowMedian !== undefined ? { x_median: rowMedian } : {}),
+        // Null means the series has no measured values. Omission means the
+        // query did not request an exact median.
+        ...(medianSql ? { x_median: rowMedian ?? null } : {}),
       };
     });
   }
