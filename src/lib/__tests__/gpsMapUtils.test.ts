@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SVGRenderer } from 'echarts/renderers';
 import { echarts } from '../echartsCore';
+import { buildCountryMapData, buildCountryMapOption } from '../chartOptions';
 import { clearZRenderHoverTarget } from '../../components/EChart';
 
 echarts.use([SVGRenderer]);
 import {
   applyBasemapPaintOverrides,
+  applyWorldMapZoomLimit,
   boundsContained,
   boundsNearlyEqual,
   computeEChartsGeoViewFromBounds,
@@ -13,6 +15,7 @@ import {
   DARK_MAP_PAINT_OVERRIDES,
   DEFAULT_ECHARTS_WORLD_ZOOM,
   DEFAULT_MAPLIBRE_BOUNDS,
+  DEFAULT_MAPLIBRE_FIT_PADDING,
   DEFAULT_MAPLIBRE_ZOOM,
   ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
@@ -51,6 +54,33 @@ describe('gpsMapUtils', () => {
     expect(worldMapInset(1200, 2)).toBe(0);
     expect(worldMapInset(480, 0)).toBe(0);
     expect(1200 - 2 * worldMapInset(1200, 0.5)).toBeCloseTo(512 * Math.SQRT2);
+  });
+
+  it('tracks the live reset zoom on country maps and releases it for clusters', () => {
+    const map = {
+      cameraForBounds: vi.fn(),
+      getMinZoom: vi.fn(() => -2),
+      setMinZoom: vi.fn(),
+    };
+    map.cameraForBounds.mockReturnValue({ zoom: 1.25 });
+    applyWorldMapZoomLimit(map, true);
+    expect(map.cameraForBounds).toHaveBeenCalledWith(DEFAULT_MAPLIBRE_BOUNDS, {
+      padding: DEFAULT_MAPLIBRE_FIT_PADDING,
+    });
+    expect(map.setMinZoom).toHaveBeenLastCalledWith(1.25);
+
+    // Leaving fullscreen can shrink the fitted world below the old limit.
+    map.getMinZoom.mockReturnValue(1.25);
+    map.cameraForBounds.mockReturnValue({ zoom: 0.35 });
+    applyWorldMapZoomLimit(map, true);
+    expect(map.setMinZoom).toHaveBeenLastCalledWith(0.35);
+    map.getMinZoom.mockReturnValue(0.35);
+    applyWorldMapZoomLimit(map, true);
+    map.cameraForBounds.mockReturnValue(undefined);
+    applyWorldMapZoomLimit(map, true);
+    expect(map.setMinZoom).toHaveBeenCalledTimes(2);
+    applyWorldMapZoomLimit(map, false);
+    expect(map.setMinZoom).toHaveBeenLastCalledWith(-2);
   });
 
   it('fits the projected land extent and recognizes both limits on the world overview', () => {
@@ -443,6 +473,11 @@ describe('gpsMapUtils', () => {
     });
     echarts.registerMap('test_mercator_roundtrip', testGeo as never);
 
+    const data = buildCountryMapData({ chartType: 'world_map', metric: 'count' }, [], 'light');
+    const { series } = buildCountryMapOption(data, 'light');
+    if (!Array.isArray(series)) throw new Error('Expected a country map series');
+    const world = { ...series[0], map: 'test_mercator_roundtrip' };
+
     const desktopChart = echarts.init(null, null, {
       renderer: 'svg',
       ssr: true,
@@ -450,21 +485,11 @@ describe('gpsMapUtils', () => {
       height: 450,
     });
     try {
-      desktopChart.setOption({
-        series: [
-          {
-            type: 'map',
-            map: 'test_mercator_roundtrip',
-            roam: true,
-            aspectScale: 1,
-            boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
-            center: ECHARTS_MERCATOR_WORLD_CENTER,
-            zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
-            scaleLimit: { min: 1, max: 200 },
-            data: [],
-          },
-        ],
+      desktopChart.setOption({ series: [world] });
+      desktopChart.dispatchAction({
+        type: 'geoRoam', seriesIndex: 0, zoom: 0.5, originX: 450, originY: 225,
       });
+      expect(desktopChart.getOption().series).toMatchObject([{ zoom: DEFAULT_ECHARTS_WORLD_ZOOM }]);
 
       const greenlandTopPx = desktopChart.convertToPixel(
         { seriesIndex: 0 },
@@ -498,21 +523,7 @@ describe('gpsMapUtils', () => {
     ] as const) {
       const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width, height });
       try {
-        chart.setOption({
-          series: [
-            {
-              type: 'map',
-              map: 'test_mercator_roundtrip',
-              roam: true,
-              aspectScale: 1,
-              boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
-              center: ECHARTS_MERCATOR_WORLD_CENTER,
-              zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
-              scaleLimit: { min: 1, max: 200 },
-              data: [],
-            },
-          ],
-        });
+        chart.setOption({ series: [world] });
 
         let currentBounds = { minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 };
         // Fit once to initialize container aspect bounds

@@ -1,4 +1,4 @@
-import type { StyleSpecification } from 'maplibre-gl';
+import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { GpsPointRow, GpsViewportBounds } from './duckdbEngine';
 import type { CountryFeature, WorldGeoJson } from './geoLookup';
 import type { ResolvedTheme } from '../types/photo';
@@ -14,10 +14,26 @@ export const DEFAULT_MAPLIBRE_BOUNDS: [[number, number], [number, number]] = [
   [179, 83.8],
 ];
 export const DEFAULT_MAPLIBRE_FIT_PADDING = 12;
+export const MAPLIBRE_MIN_ZOOM = -2;
 export const MAPLIBRE_TILE_SIZE = 512;
 export const MERCATOR_MAX_LAT = 85;
 export const ECHARTS_DEFAULT_BOX_FIT = 0.8;
 export const DEFAULT_ECHARTS_WORLD_ZOOM = 1.18;
+
+// Reset fits both axes, so on a short card the height decides the zoom.
+// Ask the camera for that fit even when an earlier, larger panel set a
+// higher minimum. Only Countries needs the limit on the shared camera.
+export function applyWorldMapZoomLimit(
+  map: Pick<MapLibreMap, 'cameraForBounds' | 'getMinZoom' | 'setMinZoom'>,
+  countryMode: boolean
+): void {
+  const zoom = countryMode
+    ? map.cameraForBounds(DEFAULT_MAPLIBRE_BOUNDS, { padding: DEFAULT_MAPLIBRE_FIT_PADDING })?.zoom
+    : MAPLIBRE_MIN_ZOOM;
+  if (zoom === undefined || !Number.isFinite(zoom)) return;
+  const min = Math.max(MAPLIBRE_MIN_ZOOM, zoom);
+  if (Math.abs(map.getMinZoom() - min) > 1e-8) map.setMinZoom(min);
+}
 
 // Keep the centre longitude free to pan across the date line, even at
 // world scale. Disabling world copies would also constrain the camera.

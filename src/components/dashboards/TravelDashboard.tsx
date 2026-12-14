@@ -52,6 +52,7 @@ import type { DashboardProps } from './types';
 type WorldMapMode = 'choropleth' | 'gps';
 interface MapView {
   zoom: number;
+  minZoom?: number;
   bounds?: GpsViewportBounds;
   center?: [number, number]; // Only ECharts needs a projected centre for remounts.
 }
@@ -234,7 +235,7 @@ export function TravelDashboard({
   };
 
   const handleViewport = (next: MapView) => {
-    setView(previous => previous.zoom === next.zoom &&
+    setView(previous => previous.zoom === next.zoom && previous.minZoom === next.minZoom &&
       boundsNearlyEqual(previous.bounds, next.bounds, 1e-8) ? previous : next);
   };
 
@@ -382,6 +383,8 @@ export function TravelDashboard({
     a.click();
   };
 
+  const canvasMinZoom = mapMode === 'choropleth' ? DEFAULT_ECHARTS_WORLD_ZOOM : 1;
+  const minZoom = useCanvas ? canvasMinZoom : view.minZoom;
   const adjustMapZoom = (factor: number | 'reset') => {
     if (!useCanvas) {
       const handle = mapRef.current;
@@ -394,7 +397,7 @@ export function TravelDashboard({
     if (!chart) return;
     const reset = factor === 'reset';
     const zoom = reset ? DEFAULT_ECHARTS_WORLD_ZOOM :
-      Math.max(1, Math.min(180, Math.round(view.zoom * factor * 100) / 100));
+      Math.max(canvasMinZoom, Math.min(180, Math.round(view.zoom * factor * 100) / 100));
     const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : { zoom };
     chart.setOption(mapMode === 'gps' ? { geo: patch } : { series: [patch] });
     readFallbackView();
@@ -427,7 +430,7 @@ export function TravelDashboard({
     if (mapMode === 'choropleth') {
       const base = buildCountryMapOption(countryData, theme);
       if (Array.isArray(base.series)) {
-        Object.assign(base.series[0], { center, zoom });
+        Object.assign(base.series[0], { center, zoom: Math.max(DEFAULT_ECHARTS_WORLD_ZOOM, zoom) });
       }
       return base;
     }
@@ -635,6 +638,7 @@ export function TravelDashboard({
           type="button"
           aria-label="Zoom out map"
           title="Zoom out"
+          disabled={mapMode === 'choropleth' && (minZoom === undefined || view.zoom <= minZoom + 1e-8)}
           onClick={() => adjustMapZoom(0.5)}
         >
           <Minus size={13} aria-hidden="true" />

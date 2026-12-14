@@ -1655,7 +1655,7 @@ export function buildCountryMapOption(
         boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
         center: ECHARTS_MERCATOR_WORLD_CENTER,
         zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
-        scaleLimit: { min: 1, max: 200 },
+        scaleLimit: { min: DEFAULT_ECHARTS_WORLD_ZOOM, max: 200 },
         emphasis: {
           label: {
             show: true,

@@ -249,7 +249,8 @@ points, counts and readiness.
 
 Countries groups the current population by its cleaned country name,
 including Lightroom labels on photos without GPS. Clusters requires GPS.
-Switching views preserves the camera and any explicit location filter.
+Switching views preserves the camera within the new mode's zoom range
+and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
 Use the same normalized Natural Earth 1:50 million atlas for every country
@@ -270,6 +271,13 @@ disconnect or retry changes only the style. Keep the same GPS grid and
 bounds, and apply the latest points when a new style finishes loading.
 Clip wide maps and PNG exports to one world centred on the camera. This
 keeps the date line navigable without showing a second set of continents.
+
+In Countries, stop zooming out at the scale **Reset zoom** chooses for
+the current panel. Use the same bounds and padding for both. A short,
+wide card needs side margins to keep Greenland and Cape Horn visible.
+Zooming out further only adds empty space. Recalculate the minimum on
+resize and release it in Clusters. Reaching the minimum still allows
+panning across the date line. Reset also restores the original centre.
 
 The display atlas omits Antarctica. Centre the overview on the midpoint
 of the projected land bounds. A square Mercator canvas forces MapLibre
@@ -301,6 +309,9 @@ Preserve the full applied location filter until the user changes it.
   without moving either handle or changing any filter.
 - Test a phone-sized map and a wide desktop card at reset. Block WebGL
   separately from blocking tile requests to exercise both fallback paths.
+  In Countries, try zooming out past reset with the wheel and keyboard.
+  The minus button should be disabled until you zoom in. Repeat after
+  leaving fullscreen and switching back from a wider Clusters view.
 - Enter and exit fullscreen on Travel's World Photo Coverage in both modes,
   including on a short landscape screen. Check the rendered countries and
   clusters after resizing. Travel nests the map inside a stage, so the

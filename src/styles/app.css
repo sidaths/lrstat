@@ -364,7 +364,8 @@
   border-color: var(--accent);
 }
 
-.btn:disabled {
+.btn:disabled,
+.segmented button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

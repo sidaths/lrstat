@@ -12,9 +12,11 @@ import type { GpsPointRow, GpsViewportBounds } from '../lib/duckdbEngine';
 import { loadWorldGeoJson, type WorldGeoJson } from '../lib/geoLookup';
 import {
   applyBasemapPaintOverrides,
+  applyWorldMapZoomLimit,
   DEFAULT_MAPLIBRE_BOUNDS,
   DEFAULT_MAPLIBRE_FIT_PADDING,
   getMapPaintOverrides,
+  MAPLIBRE_MIN_ZOOM,
   normalizeMapLibreBounds,
   WORLD_MAP_HEIGHT_RATIO,
   worldMapInset,
@@ -47,7 +49,7 @@ interface WorldMapViewProps {
   height: number;
   isFullscreen: boolean;
   loading: boolean;
-  onViewportChange?: (info: { zoom: number; bounds: GpsViewportBounds }) => void;
+  onViewportChange?: (info: { zoom: number; minZoom: number; bounds: GpsViewportBounds }) => void;
   onCountryClick?: (country: string) => void;
   onFallback: (reason: 'webgl' | 'network') => void;
   onReady?: (handle: WorldMapHandle | null) => void;
@@ -97,6 +99,7 @@ function exportMap(
 
 export default function WorldMapView(props: WorldMapViewProps) {
   const { countries, theme, height, isFullscreen, loading, points } = props;
+  const countryMode = !!countries;
   const remote = countries ? undefined : props.clusterStyle;
   // The same normalized range means different raw values after filtering
   // or switching metric. Start a fresh legend when the data changes.
@@ -131,7 +134,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
         container,
         bounds: DEFAULT_MAPLIBRE_BOUNDS,
         fitBoundsOptions: { padding: DEFAULT_MAPLIBRE_FIT_PADDING },
-        minZoom: -2,
+        minZoom: MAPLIBRE_MIN_ZOOM,
         maxZoom: 18,
         dragRotate: false,
         pitchWithRotate: false,
@@ -158,10 +161,13 @@ export default function WorldMapView(props: WorldMapViewProps) {
       container.style.setProperty('--map-height', overview ? overviewHeight : `${limit}px`);
     });
     map.on('resize', () => {
-      // Resize constrains the camera before moveend. Refit only a world
-      // overview and keep the user's horizontal pan across the date line.
-      if (overview && container.clientWidth > fitPadding && container.clientHeight > fitPadding) {
-        const lng = map.getCenter().lng;
+      if (container.clientWidth <= fitPadding || container.clientHeight <= fitPadding) return;
+      // Raising the minimum can fire zoomend synchronously. Preserve the
+      // previous overview and longitude before applying the new limit.
+      const refit = overview;
+      const lng = map.getCenter().lng;
+      applyWorldMapZoomLimit(map, !!latest.current.props.countries);
+      if (refit) {
         const [[west, south], [east, north]] = DEFAULT_MAPLIBRE_BOUNDS;
         map.fitBounds([[lng + west, south], [lng + east, north]], {
           padding: DEFAULT_MAPLIBRE_FIT_PADDING, animate: false,
@@ -171,15 +177,6 @@ export default function WorldMapView(props: WorldMapViewProps) {
     });
     clipWorld();
     map.on('webglcontextlost', () => latest.current.props.onFallback('webgl'));
-    const emitViewport = () => {
-      const b = map.getBounds();
-      latest.current.props.onViewportChange?.({
-        zoom: map.getZoom(),
-        bounds: normalizeMapLibreBounds(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()),
-      });
-    };
-    map.on('moveend', emitViewport);
-    emitViewport();
 
     // Position tooltips in screen pixels like ECharts. A geographic popup
     // anchors to a world copy and adds a pointer even for simple hover text.
@@ -269,6 +266,23 @@ export default function WorldMapView(props: WorldMapViewProps) {
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    applyWorldMapZoomLimit(map, countryMode);
+    const emitViewport = () => {
+      const b = map.getBounds();
+      latest.current.props.onViewportChange?.({
+        zoom: map.getZoom(),
+        minZoom: map.getMinZoom(),
+        bounds: normalizeMapLibreBounds(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()),
+      });
+    };
+    map.on('moveend', emitViewport);
+    emitViewport();
+    return () => { map.off('moveend', emitViewport); };
+  }, [countryMode]);
 
   useEffect(() => {
     const map = mapRef.current;
