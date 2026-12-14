@@ -1,0 +1,147 @@
+import { expect, it } from 'vitest';
+import { createNavigation, formatHash, parseUrlState } from '../urlState';
+import { configureExplorer } from '../explorerRules';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+
+function roundTrip(hash: string) {
+  const { state, warning } = parseUrlState(hash);
+  expect(warning).toBe(false);
+  expect(formatHash(state)).toBe(hash);
+  return state;
+}
+
+it('uses only fragments and keeps the default overview clean', () => {
+  expect(roundTrip('')).toEqual(createNavigation());
+  expect(roundTrip('#/gear').tab).toBe('gear');
+  expect(roundTrip('#/overview?sample=1').sample).toBe(true);
+  expect(formatHash(parseUrlState('#gear?country=Japan&country=Iceland,Japan').state))
+    .toBe('#/gear?country=Iceland,Japan');
+});
+
+it('encodes punctuation inside list atoms and preserves personal labels exactly', () => {
+  const state = createNavigation();
+  const lens = 'RF 50mm, v2 + 1/2 & #=100% 🇮🇸';
+  Object.assign(state.filters, {
+    lenses: [lens], cameraBrands: ['One', 'Two'], shootName: 'A+B, C?',
+    collection: 'a=b', keyword: '夜 %2C', excludedCameras: ["A's"], excludedLenses: ['v3'],
+  });
+  const hash = formatHash(state);
+  expect(hash).toContain('RF+50mm%2C+v2+%2B+1%2F2+%26+%23%3D100%25');
+  expect(hash).toContain('lens.exclude=v3');
+  expect(new URL('https://lrstat.com/' + hash).hash).toBe(hash);
+  expect(roundTrip(hash)).toEqual(state);
+});
+
+it('retains population switches, mixed gear, chips, selections and explicit none', () => {
+  const state = createNavigation();
+  Object.assign(state.filters, {
+    yearFrom: 1948, yearTo: 2025, cameras: ['X'], cameraBrands: ['Y'],
+    lenses: ['Z'], lensBrands: ['W'], cameraMounts: ['mount'], sensorFormats: ['M'],
+    cameraTypes: ['DSLR'], countries: ['Japan'], fileFormats: ['RAW'], media: 'videos',
+    ratings: [3, 5], picks: ['picked', 'rejected'], gps: 'with_gps', colorLabels: ['Red'],
+    editStatus: 'edited', editFeatures: ['bw', 'masks'], onlyHdr: true, onlyBw: true,
+    includeOfflineGps: false, includeSuspectedClockResets: true, excludeVirtualCopies: false,
+    focalLengthBucket: '50 mm', focalLength35mmBucket: '75 mm', apertureBucket: 'f/4',
+    isoBucket: '100', shutterBucket: '1/250',
+  });
+  expect(roundTrip(formatHash(state)).filters).toEqual(state.filters);
+  for (const key of Object.keys(createDefaultFilters()).filter(k => k.endsWith('MatchNone'))) {
+    const empty = { ...state, filters: { ...createDefaultFilters(), [key]: true } };
+    expect(roundTrip(formatHash(empty))).toEqual(empty);
+  }
+  expect(roundTrip('#/gear?invdate=1').filters.excludeInvalidDates).toBe(false);
+  expect(roundTrip('#/gear?r=4-').filters.minRating).toBe(4);
+  expect(roundTrip('#/gear?r=4').filters.ratings).toEqual([4]);
+  expect(roundTrip('#/gear?pick=picked').filters.pick).toBe('picked');
+});
+
+it.each(['1948', '1948-', '-2024', '1948-2024'])('restores year range %s', year => {
+  roundTrip('#/gear?y=' + year);
+});
+
+it('never widens the date-line filter to the visible map or rounds boundary values', () => {
+  const hash = '#/travel?bbox=-10.1234567890123,20,170,-170&v.map=gps&v.view=-25,25,165,-165';
+  const { filters, travel } = roundTrip(hash);
+  expect(filters.locationBounds).toEqual({
+    minLat: -10.1234567890123, maxLat: 20, minLon: 170, maxLon: -170,
+  });
+  expect(travel.bounds?.minLon).toBe(165);
+});
+
+it.each([
+  '#/missing', '#/gear?y=2024-2023', '#/travel?bbox=1,1,0,1',
+  '#/travel?v.view=0,1,190,0', '#/gear?r=6', '#/gear?feat=madeup',
+  '#/gear?kw=%XX', '#/gear?media=bad', '#/gear?none=__proto__',
+  '#/cleanup?v.field=constructor', '#/gear?unknown=1', '#/gear?cam=%00',
+  '#/explorer?e.top=51', '#/explorer?e.top=1', '#/explorer?e.m=not_a_metric', '#/explorer?e.top=150p', '#/gear?y=0',
+])('reports dropped criteria on %s', hash => {
+  const parsed = parseUrlState(hash);
+  expect(parsed.warning).toBe(true);
+  expect(parsed.state.filters).toEqual(createDefaultFilters());
+  roundTrip(formatHash(parsed.state));
+});
+
+it('preserves a valid sibling when a parameter is corrupt', () => {
+  const parsed = parseUrlState('#/gear?cam=incomplete%&country=Japan');
+  expect(parsed.warning).toBe(true);
+  expect(formatHash(parsed.state)).toBe('#/gear?country=Japan');
+});
+
+it('handles active chart settings and never includes inactive state in a link', () => {
+  const state = createNavigation();
+  state.tab = 'explorer';
+  state.explorer = configureExplorer({
+    ...state.explorer, chartType: 'heatmap', xDim: 'hour', yDim: 'day_of_week',
+    metric: 'pick_rate', hideUnknown: false, colorScale: 'linear',
+  });
+  state.cleanup = 'lens';
+  const hash = formatHash(state);
+  expect(hash).not.toContain('v.field');
+  expect(roundTrip(hash).explorer).toEqual(state.explorer);
+  expect(roundTrip('#/explorer?e.top=85p').explorer).toMatchObject({
+    topMode: 'percentile', topPercentile: 85,
+  });
+  expect(formatHash({ ...state, tab: 'cleanup' })).toBe('#/cleanup?v.field=lens');
+  expect(roundTrip('#/cleanup?v.field=crop').cleanup).toBe('cropFactor');
+});
+
+it('distinguishes dashboard measures from temporary UI controls', () => {
+  const s = createNavigation();
+  s.cameraRate = 'rated_3_plus_rate';
+  s.timelineMode = 'stacked_bar';
+  s.yearCameraMode = 'stacked_bar_100';
+  s.travel.breakdownMode = 'source';
+  s.travel.gpsYearMode = 'stacked_bar';
+  for (const tab of ['culling', 'develop', 'overview', 'travel'] as const) {
+    const hash = formatHash({ ...s, tab });
+    expect(hash).toContain('v.');
+    roundTrip(hash);
+  }
+});
+
+it('keeps match-none visible instead of restoring contradictory inclusions', () => {
+  const result = parseUrlState('#/gear?none=cam,r,pick&cam=A&cbrand=B&r=3-&pick=picked');
+  expect(result.warning).toBe(true);
+  expect(formatHash(result.state)).toBe('#/gear?none=cam,pick,r');
+  expect(result.state.filters).toMatchObject({ camerasMatchNone: true, picksMatchNone: true });
+});
+
+it('omits exhaustive ratings and flags but preserves explicitly enumerated models', () => {
+  const result = parseUrlState('#/gear?pick=unflagged,picked,rejected&r=0,1,2,3,4,5&cam=B,A');
+  expect(result.warning).toBe(false);
+  expect(formatHash(result.state)).toBe('#/gear?cam=A,B');
+});
+
+it('round trips large explicit selections without truncation or automatic brand promotion', () => {
+  const state = createNavigation();
+  state.filters.lenses = Array.from({ length: 160 }, (_, i) => 'Model ' + i + ', 24-70mm f/2.8').sort();
+  const hash = formatHash(state);
+  expect(hash.length).toBeGreaterThan(4000);
+  expect(roundTrip(hash)).toEqual(state);
+});
+
+it('keeps category Top 1 and ignores inactive limits in map links', () => {
+  roundTrip('#/explorer?e.type=hbar&e.x=lens&e.by=none&e.top=1');
+  const map = parseUrlState('#/explorer?e.type=world_map&e.top=200').state;
+  expect(formatHash(map)).toBe('#/explorer?e.type=world_map&e.x=country');
+});
