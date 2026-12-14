@@ -2,7 +2,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import { describe, expect, it, vi } from 'vitest';
 import { buildCountryMapData, getThemeColors } from '../chartOptions';
 import { gpsPointsToGeoJson } from '../gpsMapUtils';
-import { loadWorldGeoJson, type CountryFeature, type WorldGeoJson } from '../geoLookup';
+import { COUNTRY_TILE_LAYER, WORLD_TILE_URL } from '../worldMapProtocol';
 import {
   COUNTRY_LAYER,
   COUNTRY_SOURCE,
@@ -21,13 +21,11 @@ it('keeps hover text clear of the cursor and inside narrow maps', () => {
 });
 
 describe('localMapStyle', () => {
-  it.each(['light', 'dark'] as const)('uses only the bundled 10m atlas in %s mode', async (theme) => {
-    const atlas = await loadWorldGeoJson();
-    const style = localMapStyle(atlas, theme);
+  it.each(['light', 'dark'] as const)('uses only the bundled 10m atlas in %s mode', (theme) => {
+    const style = localMapStyle(theme);
     const source = style.sources[COUNTRY_SOURCE];
     expect(Object.keys(style.sources)).toEqual([COUNTRY_SOURCE]);
-    expect(source).toMatchObject({ type: 'geojson', generateId: true });
-    expect(source.type === 'geojson' && source.data).toBe(atlas);
+    expect(source).toEqual({ type: 'vector', tiles: [WORLD_TILE_URL], maxzoom: 18 });
     expect(style.glyphs).toBeUndefined();
     expect(style.sprite).toBeUndefined();
     const colors = getThemeColors(theme);
@@ -37,30 +35,16 @@ describe('localMapStyle', () => {
     expect(style.layers.find(layer => layer.id === COUNTRY_LAYER)).toMatchObject({
       type: 'fill',
       source: COUNTRY_SOURCE,
+      'source-layer': COUNTRY_TILE_LAYER,
       paint: { 'fill-outline-color': colors.mapBorder },
     });
   });
 });
 
-function country(name: string, id?: string): CountryFeature {
-  return {
-    type: 'Feature',
-    id,
-    properties: { name },
-    geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [0, 1], [0, 0]]] },
-  };
-}
-
 describe('countryColors', () => {
-  // MapLibre generates IDs from feature order. The atlas and query can
-  // have different orders, repeated identifiers and unmatched names.
-  const atlas: WorldGeoJson = {
-    type: 'FeatureCollection',
-    features: [
-      country('Italy', '77'), country('Japan', '77'), country('France'),
-      country('Spain'), country('Portugal'), country('Japan'),
-    ],
-  };
+  // The tile worker generates IDs from feature order. Multiple shapes with
+  // the same name share a measurement even if the query has another order.
+  const names = ['Italy', 'Japan', 'France', 'Spain', 'Portugal', 'Japan'];
   const data = buildCountryMapData(
     { chartType: 'world_map', metric: 'keeper_rate', colorScale: 'linear' },
     [
@@ -75,27 +59,27 @@ describe('countryColors', () => {
   const [france, japan, italy] = data.entries;
 
   it('colours every matching geometry, including measured zeroes, and skips missing data', () => {
-    expect(countryColors(atlas, data, [0, 1])).toEqual(new Map([
+    expect(countryColors(names, data, [0, 1])).toEqual(new Map([
       [0, italy.color], [1, japan.color], [2, france.color], [5, japan.color],
     ]));
   });
 
   it('includes both ends of the normalized legend range without recolouring the selection', () => {
-    expect(countryColors(atlas, data, [0.25, 0.25])).toEqual(new Map([
+    expect(countryColors(names, data, [0.25, 0.25])).toEqual(new Map([
       [1, japan.color], [5, japan.color],
     ]));
-    expect(countryColors(atlas, data, [0.26, 0.99]).size).toBe(0);
+    expect(countryColors(names, data, [0.26, 0.99]).size).toBe(0);
   });
 
   it('leaves no country fills active when the same map switches to GPS clusters', () => {
-    expect(countryColors(atlas, undefined, [0, 1]).size).toBe(0);
+    expect(countryColors(names, undefined, [0, 1]).size).toBe(0);
   });
 
   it('temporarily highlights only visible legend matches and restores their original colours', () => {
     const map = { setFeatureState: vi.fn(), removeFeatureState: vi.fn() };
-    const update = createOverlayUpdater(map as unknown as MapLibreMap, 'dark', atlas);
+    const update = createOverlayUpdater(map as unknown as MapLibreMap, 'dark', names);
     const highlighted = { color: getThemeColors('dark').mapEmphasisArea };
-    const target = (id: number) => ({ source: COUNTRY_SOURCE, id });
+    const target = (id: number) => ({ source: COUNTRY_SOURCE, sourceLayer: COUNTRY_TILE_LAYER, id });
     const rows = { countries: data };
     update(rows, [0, 0.25]);
     map.setFeatureState.mockClear();
@@ -126,7 +110,7 @@ describe('countryColors', () => {
       addSource: vi.fn(), addLayer: vi.fn(), removeLayer: vi.fn(), removeSource: vi.fn(),
       setFeatureState: vi.fn(), removeFeatureState: vi.fn(),
     };
-    const update = createOverlayUpdater(map as unknown as MapLibreMap, 'light', atlas);
+    const update = createOverlayUpdater(map as unknown as MapLibreMap, 'light', names);
     const points = [
       { lat: -17.78, lon: 177.44, cnt: 4, country: 'Fiji', city: 'Nadi' },
       { lat: -13.83, lon: -171.75, cnt: 3, country: 'Samoa', city: 'Apia' },
@@ -134,7 +118,7 @@ describe('countryColors', () => {
     update({ countries: data }, [0, 1]);
     update({ countries: data }, [0.25, 1]);
     expect(map.setFeatureState).toHaveBeenCalledTimes(4);
-    expect(map.removeFeatureState).toHaveBeenCalledWith({ source: COUNTRY_SOURCE, id: 0 }, 'color');
+    expect(map.removeFeatureState).toHaveBeenCalledWith({ source: COUNTRY_SOURCE, sourceLayer: COUNTRY_TILE_LAYER, id: 0 }, 'color');
     update({ points }, [0, 1]);
     expect(map.removeFeatureState).toHaveBeenCalledTimes(4);
     expect(map.addSource).toHaveBeenCalledWith(GPS_SOURCE, {

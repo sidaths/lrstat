@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Map as MapLibreMap,
+  addProtocol,
   setWorkerUrl,
   type MapMouseEvent,
   type StyleSpecification,
@@ -9,7 +10,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { getThemeColors, mapTooltipStyle, type CountryMapData } from '../lib/chartOptions';
 import type { GpsPointRow, GpsViewportBounds } from '../lib/duckdbEngine';
-import { loadWorldGeoJson, type WorldGeoJson } from '../lib/geoLookup';
+import { loadCountryNames, loadCountryTile } from '../lib/worldMapClient';
+import { WORLD_TILE_PROTOCOL } from '../lib/worldMapProtocol';
 import {
   applyBasemapPaintOverrides,
   applyWorldMapZoomLimit,
@@ -30,6 +32,7 @@ import type { ResolvedTheme } from '../types/photo';
 import { CountryMapLegend, drawCountryLegend } from './CountryMapLegend';
 
 setWorkerUrl(maplibreWorkerUrl);
+addProtocol(WORLD_TILE_PROTOCOL, loadCountryTile);
 
 export interface WorldMapHandle {
   zoomIn: () => void;
@@ -237,7 +240,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
     container.appendChild(tooltip);
     let tooltipWidth = 0;
     let tooltipHeight = 0;
-    let hovered: { source: string; id: string | number } | undefined;
+    let hovered: { source: string; sourceLayer?: string; id: string | number } | undefined;
     const clearHover = () => {
       if (hovered && map.getSource(hovered.source)) map.setFeatureState(hovered, { hover: false });
       hovered = undefined;
@@ -258,7 +261,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
       }
       if (hovered?.id !== feature.id || hovered.source !== feature.source) {
         clearHover();
-        hovered = { source: feature.source, id: feature.id };
+        hovered = { source: feature.source, sourceLayer: feature.sourceLayer, id: feature.id };
         map.setFeatureState(hovered, { hover: true });
         const { countries, onCountryClick, theme } = latest.current.props;
         const { name, country, city, cnt } = feature.properties;
@@ -341,7 +344,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
     let cancelled = false;
     clearHoverRef.current?.();
     let releaseFrame: (() => void) | undefined;
-    let atlas: WorldGeoJson | undefined;
+    let names: string[] | undefined;
     const onError = () => {
       // A failed tile or style should cost us only the street detail.
       if (!cancelled) latest.current.props.onFallback(remote ? 'network' : 'webgl');
@@ -353,7 +356,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
           setPaintProperty: (id, prop, value) => map.setPaintProperty(id, prop, value as never),
         }, getMapPaintOverrides(theme));
       }
-      const update = createOverlayUpdater(map, theme, atlas);
+      const update = createOverlayUpdater(map, theme, names);
       syncRef.current = () => {
         clearHoverRef.current?.();
         update(latest.current.props, latest.current.range, legendHover.current);
@@ -363,9 +366,9 @@ export default function WorldMapView(props: WorldMapViewProps) {
     const loadStyle = async () => {
       let style = remote;
       if (!style) {
-        atlas = await loadWorldGeoJson();
+        names = await loadCountryNames();
         if (cancelled) return;
-        style = localMapStyle(atlas, theme);
+        style = localMapStyle(theme);
       }
       releaseFrame = holdMapFrame(map);
       map.once('error', onError);

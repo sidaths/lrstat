@@ -3,7 +3,8 @@ import type { GpsViewportBounds } from '../../types/photo';
 import { normalizeCatalogRow, type CatalogLookups } from '../../workers/lrcatSql';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { lookupCountryByCoords, preloadCountryLookup } from '../geoLookup';
+import { lookupCountryByCoords } from '../geoLookup';
+import { preloadTestCountryLookup } from './atlasFixture';
 import { clipEChartsViewportBounds, padBounds } from '../gpsMapUtils';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -33,7 +34,7 @@ describe('GPS analytics across the antimeridian', () => {
   let engine: DuckDbEngine;
 
   beforeAll(async () => {
-    await preloadCountryLookup();
+    await preloadTestCountryLookup();
     const encoder = createPhotoArrowAccumulator();
     [
       photo(1, -20, 170), // South and west edges

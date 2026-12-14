@@ -268,7 +268,47 @@ over six cold-cache runs. The page's JavaScript heap grew from 23 to 58 MiB.
 Both atlases maintained about 60 renders per second while panning, even
 with an 8× page CPU slowdown in a phone-sized viewport. The larger atlas
 blocked the page for up to about a second during setup in that test.
-Workers and GPU ran at host speed. Optimize setup and style changes first.
+Workers and GPU ran at host speed.
+
+### Preparing the local map
+
+Passing GeoJSON to MapLibre for each style change copied the whole world
+to its worker each time. A URL alone also costs a full copy because
+MapLibre 6.22 returns the parsed data to the page in `GeoJSONWorkerSource`.
+Instead, one dedicated worker per page reads the bundled TopoJSON on first
+use and builds a reusable index with MapLibre's own tiler and settings.
+The page receives the ordered country names and transfers requested
+vector tiles through the local `lrstat-atlas` protocol. No tile server is
+needed. Include the source layer in country feature state so colours
+and hover work on both sides of a tile boundary.
+
+The atlas file is cacheable across ingestion, WebGL and ECharts. Each
+consumer builds only what it needs. The country lookup index stays in
+the ingestion worker. ECharts still keeps full polygons on the page
+when its maps are used.
+
+For a repeatable comparison, restore the 185k-item snapshot in Chrome,
+open Travel from Overview, revisit it, then switch from Clusters back
+to Countries. Time each action to the first rendered country with a
+data colour. Use a local street style to remove network variance.
+These are medians of three runs per build at 390 × 844 CSS pixels,
+2× pixel density and 8× page CPU slowdown on the same M4 Pro.
+
+| Measurement | 1:10m GeoJSON | 1:10m local tiles |
+| --- | ---: | ---: |
+| First visit | 2,288 ms | 1,052 ms |
+| Revisit | 1,369 ms | 414 ms |
+| Clusters to Countries | 1,039 ms | 105 ms |
+| Longest page task on first visit | 936 ms | 137 ms |
+| 95th percentile pan frame interval | 19 ms | 18 ms |
+| Page JS heap after collection | 59.9 MiB | 16.6 MiB |
+
+The heap row excludes workers and GPU memory. In a separate overview
+check, the new tile worker held about 3 MiB of heap and 25 MiB of
+backing storage. The slowdown applies to the page alone, so actual
+phones may take longer to prepare tiles.
+
+### Country colours and navigation
 
 Both renderers use the same adaptive or linear scale. Keep the unscaled
 value for tooltips. A measured zero is distinct from missing data. The

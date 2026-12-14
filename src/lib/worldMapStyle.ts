@@ -4,7 +4,7 @@ import type {
 import { getThemeColors, type CountryMapData } from './chartOptions';
 import type { GpsPointRow } from './duckdbEngine';
 import { gpsPointsToGeoJson } from './gpsMapUtils';
-import type { WorldGeoJson } from './geoLookup';
+import { COUNTRY_TILE_LAYER, WORLD_TILE_MAX_ZOOM, WORLD_TILE_URL } from './worldMapProtocol';
 import type { ResolvedTheme } from '../types/photo';
 
 export const COUNTRY_SOURCE = 'lrstat-countries';
@@ -19,17 +19,15 @@ export function tooltipOffset(pointer: number, size: number, available: number):
   return Math.max(0, Math.round(offset));
 }
 
-export function localMapStyle(atlas: WorldGeoJson, theme: ResolvedTheme): StyleSpecification {
+export function localMapStyle(theme: ResolvedTheme): StyleSpecification {
   const tc = getThemeColors(theme);
   return {
     version: 8,
     sources: {
       [COUNTRY_SOURCE]: {
-        type: 'geojson',
-        data: atlas as GeoJSON.FeatureCollection,
-        // Atlas IDs can be absent or shared. Feature state belongs to a
-        // geometry in this immutable collection, including all world copies.
-        generateId: true,
+        type: 'vector',
+        tiles: [WORLD_TILE_URL],
+        maxzoom: WORLD_TILE_MAX_ZOOM,
       },
     },
     layers: [
@@ -38,6 +36,7 @@ export function localMapStyle(atlas: WorldGeoJson, theme: ResolvedTheme): StyleS
         id: COUNTRY_LAYER,
         type: 'fill',
         source: COUNTRY_SOURCE,
+        'source-layer': COUNTRY_TILE_LAYER,
         paint: {
           'fill-color': [
             'case',
@@ -52,10 +51,9 @@ export function localMapStyle(atlas: WorldGeoJson, theme: ResolvedTheme): StyleS
   };
 }
 
-// Only change paint on a filter/legend update. Replacing the atlas would
-// force MapLibre to tile every polygon again on each slider movement.
+// Keep visible tiles in place while the user changes the legend or filters.
 export function countryColors(
-  atlas: WorldGeoJson,
+  names: readonly string[],
   data: CountryMapData | undefined,
   [min, max]: [number, number],
   highlight?: { range: [number, number]; color: string }
@@ -63,8 +61,8 @@ export function countryColors(
   const colors = new Map<number, string>();
   if (!data) return colors;
   const byName = new Map(data.entries.map(entry => [entry.name, entry]));
-  atlas.features.forEach(({ properties }, id) => {
-    const entry = byName.get(properties.name);
+  names.forEach((name, id) => {
+    const entry = byName.get(name);
     if (!entry || entry.value < min || entry.value > max) return;
     // Change the fill only. Direct country hover still takes precedence in the style.
     const active = highlight && entry.value >= highlight.range[0] && entry.value <= highlight.range[1];
@@ -97,8 +95,9 @@ function gpsCircleLayer(theme: ResolvedTheme): CircleLayerSpecification {
 
 // Each loaded style has its own sources and feature state. Discard this
 // cache on style replacement, while keeping it for filter and legend changes.
-export function createOverlayUpdater(map: MapLibreMap, theme: ResolvedTheme, atlas?: WorldGeoJson) {
+export function createOverlayUpdater(map: MapLibreMap, theme: ResolvedTheme, names?: readonly string[]) {
   const { mapEmphasisArea } = getThemeColors(theme);
+  const country = (id: number) => ({ source: COUNTRY_SOURCE, sourceLayer: COUNTRY_TILE_LAYER, id });
   let colors = new Map<number, string>();
   let lastPoints: GpsPointRow[] | undefined;
   return (
@@ -106,14 +105,14 @@ export function createOverlayUpdater(map: MapLibreMap, theme: ResolvedTheme, atl
     range: [number, number],
     legendHover: [number, number] | null = null
   ) => {
-    if (atlas) {
+    if (names) {
       const highlight = legendHover ? { range: legendHover, color: mapEmphasisArea } : undefined;
-      const next = countryColors(atlas, countries, range, highlight);
+      const next = countryColors(names, countries, range, highlight);
       for (const id of colors.keys()) {
-        if (!next.has(id)) map.removeFeatureState({ source: COUNTRY_SOURCE, id }, 'color');
+        if (!next.has(id)) map.removeFeatureState(country(id), 'color');
       }
       for (const [id, color] of next) {
-        if (color !== colors.get(id)) map.setFeatureState({ source: COUNTRY_SOURCE, id }, { color });
+        if (color !== colors.get(id)) map.setFeatureState(country(id), { color });
       }
       colors = next;
     }
