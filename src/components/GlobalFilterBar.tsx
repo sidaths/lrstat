@@ -683,7 +683,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         clearedValue: 'all',
         alternativeToSectionIds: ['features'],
         options: [
-          { value: 'all', label: 'All photos', count: options.editCounts.all },
+          { value: 'all', label: 'All items', count: options.editCounts.all },
           { value: 'edited', label: 'Edited', count: options.editCounts.edited },
           {
             value: 'unedited',

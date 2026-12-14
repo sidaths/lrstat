@@ -289,7 +289,9 @@ export function OverviewDashboard({
 
       <section className="kpi-grid" aria-label="Catalog Summary KPIs">
         <article className="kpi-card">
-          <span className="kpi-label">Total Shots</span>
+          <span className="kpi-label">
+            {filters.media === 'photos' ? 'Total Shots' : filters.media === 'videos' ? 'Total Videos' : 'Total Items'}
+          </span>
           <span className="kpi-value">{kpis.totalShots.toLocaleString()}</span>
           <span className="kpi-sub">{yearSpanLabel}</span>
         </article>
@@ -323,7 +325,7 @@ export function OverviewDashboard({
           <span className="kpi-value">
             {kpis.medianIso !== null ? kpis.medianIso.toLocaleString() : '—'}
           </span>
-          <span className="kpi-sub">catalog median</span>
+          <span className="kpi-sub">matching filters</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Edited %</span>
@@ -542,7 +544,7 @@ export function OverviewDashboard({
                 <dd className="catalog-info-sub">
                   {metadata.withoutGpsCount.toLocaleString()} without (
                   {metadata.totalRows > 0
-                    ? ((metadata.withGpsCount / metadata.totalRows) * 100).toFixed(1)
+                    ? ((metadata.withoutGpsCount / metadata.totalRows) * 100).toFixed(1)
                     : '0.0'}
                   %)
                 </dd>
