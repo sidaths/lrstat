@@ -1,0 +1,85 @@
+# Analytics definitions and verification
+
+Use these rules when changing the SQL, filters, dashboard labels or sample.
+A single catalog can legitimately have several totals. Each number should make
+clear which entries it describes.
+
+## Counting entries
+
+| Question | Population | Bundled sample |
+| --- | --- | ---: |
+| How many entries were imported? | All original and virtual photo and video rows, including invalid dates | 3,600 |
+| How many entries are photos? | All photo rows, including copies | 3,468 |
+| How many are videos? | All video rows | 132 |
+| How many match Photos + Videos by default? | Dated originals of either kind | 3,547 |
+| How many shots are in the default view? | Dated original photos | 3,415 |
+| How many matching photo entries are copies? | Dated virtual photos divided by all dated photo entries | 53 / 3,468 (1.5%) |
+
+- The header and catalog information describe the whole snapshot. Filter
+  changes leave those numbers alone. GPS presence and the source of location
+  names are separate attributes. The percentage labelled “without GPS” uses
+  entries without coordinates divided by all catalog entries.
+- The filter preview counts the proposed selection. After Apply, its total
+  should agree with Overview, Culling, Develop and Travel for the same filters.
+  The default view uses the stored date validity flag, excludes copies and
+  selects photos. A video is one entry regardless of its duration.
+- Virtual copies can have their own ratings, labels and edits. Count each copy
+  using its own metadata and all active filters except the copy exclusion.
+  The percentage answers “what fraction of these matching entries are copies?”
+  A copy can match even if its original does not. Include each matching original
+  and copy once in the denominator, even when copies are already visible.
+  Other Develop statistics and face counts keep the ordinary filtered total.
+- A keeper is picked **or** rated at least three stars. An entry satisfying
+  both contributes once. The current definition gives a high rating the same
+  effect regardless of flag. The rate uses all matching entries.
+- Counts of distinct cameras, lenses and countries exclude `Unknown`.
+  Shooting days use distinct valid capture dates. The ISO median uses the
+  recorded values, skipping missing ISO. An empty selection has zero entries
+  and no ISO median.
+
+## Filter options
+
+Each facet shows counts with its own selection removed and the other filters
+retained. This keeps alternative values selectable, even after choosing none.
+Camera and brand form one facet, as do lens and lens brand. A single-value
+facet such as Media can therefore show more items in total than the selected
+view. Year choices span the available years independently of the selected
+range.
+
+The option list and its `totalCount` start with the date and copy exclusions
+alone. Applying media or gear criteria to that list would hide alternatives.
+For example, the sample has 3,547 dated originals, of which 3,415 are photos.
+When the copy exclusion is lifted those counts become 3,600 and 3,468.
+
+## How to verify changes
+
+Run `npm test` after installing dependencies. The integration tests execute
+production cleanup and queries in the Node binding of DuckDB-WASM with
+extension downloads disabled.
+
+- [The small catalog](../src/lib/__tests__/fixtures/analyticsCatalog.ts) goes
+  through the Lightroom row normalizer and worker Arrow encoder. Its 17 rows
+  include 11 dated original photos, two dated photo copies, a video and its
+  copy, and an undated photo and copy. The small counts can be checked by hand.
+- [Sample tests](../src/lib/__tests__/sampleAnalytics.test.ts) open the actual
+  `public/sample.lrstat`. A development-only Parquet decoder supplies Arrow
+  because the Node bundle lacks an offline Parquet extension. This checks the
+  data in the published file and its query results. Browser worker startup,
+  SQLite file reads, DuckDB Parquet import/export and persistence need separate
+  checks. When regenerating the sample, explain intentional changes to expected
+  results in the same change.
+
+## Local performance baseline
+
+Run `npm run bench:analytics` for the sample or
+`npm run bench:analytics -- /path/to/catalog.lrstat` for a local snapshot.
+The script reads the file locally and prints aggregate counts and timings.
+Keep personal snapshots outside the repository.
+
+Compare the same file and Node version on the same machine. Check the totals
+first. A faster timeline that omitted months would be a regression. The camera
+timeline includes unknown cameras so its represented rows can be checked
+against the default photo count. Cleanup is measured separately from queries.
+Each operation runs once to warm up, then five times to report a median and
+range. These are observations for local comparisons. They exclude initial
+file decoding, browser rendering and storage, and have no CI timing threshold.
