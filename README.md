@@ -74,6 +74,7 @@ compare query timings.
 | `npm run build` | Run TypeScript type-checking (`tsc --noEmit`) and build `dist/` |
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
+| `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |
 | `npm run bench:analytics` | Time local queries on the sample or pass `-- path/to/catalog.lrstat` |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |
