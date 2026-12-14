@@ -52,7 +52,7 @@ function createMockIndexedDb() {
       },
     }),
   });
-  return faults;
+  return Object.assign(faults, { records });
 }
 
 function createMockOpfs(options?: { streamingBinary?: boolean }) {
@@ -203,6 +203,13 @@ describe('LocalOpfsStore', () => {
   };
   const reopen = () => new LocalOpfsStore().loadSnapshot();
 
+  it('replaces a damaged index without reporting a failure after commit', async () => {
+    vi.stubGlobal('navigator', { storage: {} });
+    idb.records.set('active', 'damaged');
+    await new LocalOpfsStore().saveSnapshot(b.bytes, b.metadata);
+    expect(await reopen()).toEqual(b);
+  });
+
   it.each(['close', 'metadata'] as const)(
     'restores all of B even if OPFS rejects a %s operation',
     async fault => {
@@ -288,6 +295,7 @@ describe('LocalOpfsStore', () => {
     vi.stubGlobal('navigator', { storage: { getDirectory: async () => root }, locks: { request } });
     const store = new LocalOpfsStore();
     files.set('unrelated.parquet', b.bytes);
+    files.set('lrstat_snapshot_backup.parquet', a.bytes);
     files.set('lrstat_snapshot.parquet', a.bytes);
     files.set('lrstat_snapshot.meta.json', JSON.stringify(a.metadata));
     await store.saveSnapshot(a.bytes, a.metadata);
@@ -295,7 +303,7 @@ describe('LocalOpfsStore', () => {
     await store.saveSnapshot(b.bytes, b.metadata);
     faults.remove = false;
     await store.clearSnapshot();
-    expect([...files.keys()]).toEqual(['unrelated.parquet']);
+    expect([...files.keys()]).toEqual(['unrelated.parquet', 'lrstat_snapshot_backup.parquet']);
     expect(await reopen()).toBeNull();
   });
 

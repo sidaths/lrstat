@@ -18,10 +18,16 @@ export interface SnapshotStore {
   clearSnapshot(): Promise<void>;
 }
 
-const OPFS_PARQUET_NAME = 'lrstat_snapshot.parquet';
-const OPFS_META_NAME = 'lrstat_snapshot.meta.json';
 const IDB_NAME = 'lrstat-db';
 const IDB_STORE = 'snapshots';
+const ACTIVE = 'active';
+const GENERATED_FILE = /^lrstat_snapshot_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.parquet$/;
+const LEGACY_FILES = ['lrstat_snapshot.parquet', 'lrstat_snapshot.meta.json'];
+
+type CacheEntry = { metadata: SnapshotMetadata } & (
+  | { generation: string }
+  | { bytes: ArrayBuffer }
+);
 
 function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -34,178 +40,203 @@ function openIdb(): Promise<IDBDatabase> {
   });
 }
 
-async function idbGet<T>(key: string): Promise<T | null> {
+// One transaction owns the choice of backend as well as the metadata.
+// Always read the displaced entry inside that transaction so a competing
+// writer can never cause us to delete a newer file. Null means clear.
+async function activeEntry(next?: CacheEntry | null): Promise<CacheEntry | undefined> {
   const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readonly');
-    const req = tx.objectStore(IDB_STORE).get(key);
-    req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      // The old file may be unlinked as soon as oncomplete fires.
+      const tx = next === undefined
+        ? db.transaction(IDB_STORE, 'readonly')
+        : db.transaction(IDB_STORE, 'readwrite', { durability: 'strict' });
+      const store = tx.objectStore(IDB_STORE);
+      const current = store.get(ACTIVE);
+      tx.onabort = () => reject(tx.error ?? new Error('Snapshot transaction aborted.'));
+      tx.oncomplete = () => resolve(current.result);
+      if (next === undefined) return;
+
+      // Never fall back to the old, independently written cache.
+      store.delete('latest');
+      if (next) store.put(next, ACTIVE);
+      else store.delete(ACTIVE);
+    });
+  } finally {
+    db.close();
+  }
 }
 
-async function idbSet(key: string, val: unknown): Promise<void> {
-  const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite');
-    tx.objectStore(IDB_STORE).put(val, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+async function withSnapshotLock<T>(action: () => Promise<T>): Promise<T> {
+  // Serialize staging and orphan collection across tabs where supported.
+  return typeof navigator !== 'undefined' && navigator.locks
+    ? navigator.locks.request('lrstat-snapshot', action)
+    : action();
 }
 
-async function idbDelete(key: string): Promise<void> {
-  const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite');
-    tx.objectStore(IDB_STORE).delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+async function getDirectory(): Promise<FileSystemDirectoryHandle | undefined> {
+  try {
+    return await navigator.storage.getDirectory();
+  } catch {
+    return undefined;
+  }
+}
+
+function filename(generation: string) {
+  return `lrstat_snapshot_${generation}.parquet`;
+}
+
+async function discardFile(root: FileSystemDirectoryHandle | undefined, name: string) {
+  if (!GENERATED_FILE.test(name) && !LEGACY_FILES.includes(name)) return;
+  try {
+    await root?.removeEntry(name);
+  } catch {
+    // A failed unlink cannot roll back a committed replacement.
+  }
+}
+
+async function discardPrevious(root: FileSystemDirectoryHandle | undefined, old: unknown) {
+  // A corrupt previous record must not make a completed commit appear to fail.
+  if (old && typeof old === 'object' && 'generation' in old && typeof old.generation === 'string') {
+    await discardFile(root, filename(old.generation));
+  }
+}
+
+async function stageFile(
+  root: FileSystemDirectoryHandle | undefined, bytes: Uint8Array
+): Promise<string | undefined> {
+  if (!root || !crypto.randomUUID) return undefined;
+  const generation = crypto.randomUUID();
+  const name = filename(generation);
+  let writer: FileSystemWritableFileStream | undefined;
+  try {
+    const handle = await root.getFileHandle(name, { create: true });
+    writer = await handle.createWritable();
+    await writer.write(bytes as BufferSource);
+    await writer.close();
+    const { size } = await handle.getFile();
+    if (size !== undefined && size !== bytes.byteLength) throw new Error('Incomplete OPFS snapshot.');
+    return generation;
+  } catch {
+    await writer?.abort().catch(() => {});
+    await discardFile(root, name);
+    return undefined;
+  }
+}
+
+function validateMetadata(metadata: SnapshotMetadata, byteLength: number) {
+  if (!byteLength || metadata.parquetBytes !== byteLength ||
+      metadata.totalRows !== metadata.photoCount + metadata.videoCount) {
+    throw new Error('The snapshot size or counts do not match its metadata.');
+  }
+}
+
+async function getFile(generation: string): Promise<File> {
+  const root = await navigator.storage.getDirectory();
+  const handle = await root.getFileHandle(filename(generation));
+  return handle.getFile();
+}
+
+async function readSnapshot(
+  entry: CacheEntry, onProgress?: (ev: SnapshotLoadProgress) => void
+): Promise<StoredSnapshot> {
+  const { metadata } = entry;
+  const payload = 'bytes' in entry ? entry.bytes : await getFile(entry.generation);
+  const bytesTotal = payload instanceof ArrayBuffer ? payload.byteLength : payload.size;
+  if (bytesTotal !== undefined) validateMetadata(metadata, bytesTotal);
+  onProgress?.({ phase: 'found', metadata, bytesTotal });
+
+  let bytes: Uint8Array;
+  if (!(payload instanceof ArrayBuffer) && typeof payload.stream === 'function' && bytesTotal !== undefined) {
+    bytes = new Uint8Array(bytesTotal);
+    const reader = payload.stream().getReader();
+    let bytesLoaded = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes.set(value, bytesLoaded);
+        bytesLoaded += value.byteLength;
+        onProgress?.({ phase: 'reading', metadata, bytesLoaded, bytesTotal });
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    validateMetadata(metadata, bytesLoaded);
+  } else {
+    bytes = new Uint8Array(payload instanceof ArrayBuffer ? payload : await payload.arrayBuffer());
+    validateMetadata(metadata, bytes.byteLength);
+    onProgress?.({ phase: 'reading', metadata, bytesLoaded: bytes.byteLength, bytesTotal: bytes.byteLength });
+  }
+  return { bytes, metadata };
+}
+
+async function requestPersistentStorage() {
+  try {
+    await navigator.storage.persist?.();
+  } catch {
+    // Persistence permission has no bearing on the completed save.
+  }
 }
 
 /**
- * Persists the compact Parquet snapshot in the browser's Origin Private File System (OPFS),
- * falling back to IndexedDB if OPFS is unavailable.
+ * OPFS holds immutable Parquet payloads. If staging fails, IndexedDB can
+ * store the bytes inline. Both paths need the same IndexedDB commit point.
  */
 export class LocalOpfsStore implements SnapshotStore {
-  private async hasOpfs(): Promise<boolean> {
-    return typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory;
-  }
-
   async loadSnapshot(
     onProgress?: (ev: SnapshotLoadProgress) => void
   ): Promise<StoredSnapshot | null> {
     onProgress?.({ phase: 'searching' });
-
-    try {
-      if (await this.hasOpfs()) {
-        const root = await navigator.storage.getDirectory();
-        const dataHandle = await root.getFileHandle(OPFS_PARQUET_NAME);
-        const metaHandle = await root.getFileHandle(OPFS_META_NAME);
-        const [dataFile, metaFile] = await Promise.all([
-          dataHandle.getFile(),
-          metaHandle.getFile(),
-        ]);
-        const metaText = await metaFile.text();
-        const metadata = JSON.parse(metaText) as SnapshotMetadata;
-        const reportedSize = typeof dataFile.size === 'number' ? dataFile.size : undefined;
-        onProgress?.({ phase: 'found', metadata, bytesTotal: reportedSize });
-
-        let bytes: Uint8Array;
-        if (typeof dataFile.stream === 'function' && reportedSize !== undefined && reportedSize > 0) {
-          const reader = dataFile.stream().getReader();
-          const chunks: Uint8Array[] = [];
-          let bytesLoaded = 0;
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) {
-                chunks.push(value);
-                bytesLoaded += value.byteLength;
-                onProgress?.({
-                  phase: 'reading',
-                  metadata,
-                  bytesLoaded,
-                  bytesTotal: reportedSize,
-                });
-              }
-            }
-          } finally {
-            reader.releaseLock();
-          }
-          bytes = new Uint8Array(bytesLoaded);
-          let offset = 0;
-          for (const chunk of chunks) {
-            bytes.set(chunk, offset);
-            offset += chunk.byteLength;
-          }
-        } else {
-          const buf = await dataFile.arrayBuffer();
-          bytes = new Uint8Array(buf);
-          onProgress?.({
-            phase: 'reading',
-            metadata,
-            bytesLoaded: bytes.byteLength,
-            bytesTotal: bytes.byteLength,
-          });
-        }
-
-        return { bytes, metadata };
+    return withSnapshotLock(async () => {
+      try {
+        const entry = await activeEntry();
+        return entry ? await readSnapshot(entry, onProgress) : null;
+      } catch {
+        // An unavailable or damaged active entry is a cache miss. Probing
+        // another backend here could resurrect a superseded catalogue.
+        return null;
       }
-    } catch {
-      // Not cached in OPFS yet or blocked; try IndexedDB fallback
-    }
-
-    try {
-      const cached = await idbGet<{ bytes: ArrayBuffer; metadata: SnapshotMetadata }>('latest');
-      if (!cached) return null;
-      const bytes = new Uint8Array(cached.bytes);
-      onProgress?.({
-        phase: 'found',
-        metadata: cached.metadata,
-        bytesTotal: cached.bytes.byteLength,
-      });
-      onProgress?.({
-        phase: 'reading',
-        metadata: cached.metadata,
-        bytesLoaded: cached.bytes.byteLength,
-        bytesTotal: cached.bytes.byteLength,
-      });
-      return {
-        bytes,
-        metadata: cached.metadata,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  private requestPersistentStorage(): void {
-    if (typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function') {
-      void navigator.storage.persist().catch(() => {});
-    }
+    });
   }
 
   async saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata): Promise<void> {
-    try {
-      if (await this.hasOpfs()) {
-        const root = await navigator.storage.getDirectory();
-        const dataHandle = await root.getFileHandle(OPFS_PARQUET_NAME, { create: true });
-        const dataWritable = await dataHandle.createWritable();
-        await dataWritable.write(bytes as unknown as BufferSource);
-        await dataWritable.close();
-
-        const metaHandle = await root.getFileHandle(OPFS_META_NAME, { create: true });
-        const metaWritable = await metaHandle.createWritable();
-        await metaWritable.write(JSON.stringify(metadata));
-        await metaWritable.close();
-        this.requestPersistentStorage();
-        return;
+    validateMetadata(metadata, bytes.byteLength);
+    await withSnapshotLock(async () => {
+      const root = await getDirectory();
+      const generation = await stageFile(root, bytes);
+      let old: CacheEntry | undefined;
+      try {
+        old = await activeEntry(generation
+          ? { metadata, generation }
+          : { metadata, bytes: bytes.slice().buffer });
+      } catch (cause) {
+        if (generation) await discardFile(root, filename(generation));
+        throw new Error('Could not save the snapshot. Check browser storage access and available space.', { cause });
       }
-    } catch {
-      // Fall through to IndexedDB
-    }
-
-    await idbSet('latest', {
-      bytes: bytes.slice().buffer,
-      metadata,
+      await discardPrevious(root, old);
+      void requestPersistentStorage();
     });
-    this.requestPersistentStorage();
   }
 
   async clearSnapshot(): Promise<void> {
-    try {
-      if (await this.hasOpfs()) {
-        const root = await navigator.storage.getDirectory();
-        await root.removeEntry(OPFS_PARQUET_NAME).catch(() => {});
-        await root.removeEntry(OPFS_META_NAME).catch(() => {});
+    await withSnapshotLock(async () => {
+      const old = await activeEntry(null);
+      const root = await getDirectory();
+      if (!root) return;
+      await discardPrevious(root, old);
+      for (const name of LEGACY_FILES) await discardFile(root, name);
+      // Without an exclusive lock, another tab might be staging a file.
+      if (!navigator.locks) return;
+      try {
+        const directory = root as FileSystemDirectoryHandle & { keys(): AsyncIterable<string> };
+        for await (const name of directory.keys()) {
+          if (GENERATED_FILE.test(name)) await discardFile(root, name);
+        }
+      } catch {
+        // The active entry is already gone, even if enumeration fails.
       }
-    } catch {
-      // ignore
-    }
-    await idbDelete('latest').catch(() => {});
+    });
   }
 }
 
