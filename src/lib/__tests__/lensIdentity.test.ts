@@ -125,7 +125,10 @@ it('uses evidence without promoting guesses or rejecting adapted lenses', async 
     expect(rows.reduce((n, r) => n + r.count, 0)).toBe(14);
     expect(rows.find(r => r.lensRaw === raw && r.cameraRaw === 'NIKON D800')).toMatchObject({
       brandSource: 'unresolved', modelSource: 'unresolved',
-      suggestions: [{ model: named, brand: 'Tamron', count: 1 }],
+      suggestions: [{
+        model: named, brand: 'Tamron', count: 1, body: 'B1',
+        firstDate: '2022-03-01', lastDate: '2022-03-01',
+      }],
     });
     expect(rows.find(r => r.cameraRaw === 'NIKON D700')?.suggestions).toEqual([]);
     expect(rows.find(r => r.lensRaw.startsWith('EF100'))).toMatchObject({ brand: 'Canon', mount: 'Sony E' });

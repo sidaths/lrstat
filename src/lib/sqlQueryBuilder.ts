@@ -1,3 +1,4 @@
+import type { LensDecision } from './lensProfiles';
 import type {
   CleanupRules,
   DimensionKey,
@@ -145,15 +146,15 @@ function buildRegexListSql(
     : expr;
 }
 
-function buildBrandCaseSql(cleanedCol: string, rules?: FieldCleanupRules): string {
+function buildBrandCaseSql(cleanedCol: string, rules?: FieldCleanupRules, fallback = "'Unknown'"): string {
   const enabledRegexes = (rules?.regexes ?? []).filter((rx) => rx.enabled && rx.pattern);
-  if (enabledRegexes.length === 0) return `'Unknown'`;
+  if (enabledRegexes.length === 0) return fallback;
   return `CASE ${enabledRegexes
     .map(
       (rx) =>
         `WHEN regexp_matches(${cleanedCol}, ${sqlQuote(rx.pattern)}, 'i') THEN ${sqlQuote(rx.replacement.trim() || 'Unknown')}`
     )
-    .join(' ')} ELSE 'Unknown' END`;
+    .join(' ')} ELSE ${fallback} END`;
 }
 
 /**
@@ -223,6 +224,94 @@ function buildShutterBucketSql(colExpr: string): string {
   END`;
 }
 
+// Date-limited lens decisions must use the same validated capture date
+// when enumerating distinct contexts, applying them and previewing counts.
+function validatedCaptureSql() {
+  return `
+  capture_parts AS (
+    SELECT *, regexp_extract(TRIM(capture_time), ${sqlQuote(CAPTURE_TIME_PATTERN)}, ['date_text', 'clock']) AS capture_parts
+    FROM photos_raw
+  ),
+  parsed_capture AS (
+    SELECT * EXCLUDE (capture_parts),
+      TRY_CAST(capture_parts.date_text AS DATE) AS parsed_date,
+      3600 * TRY_CAST(split_part(capture_parts.clock, ':', 1) AS INTEGER)
+        + 60 * TRY_CAST(split_part(capture_parts.clock, ':', 2) AS INTEGER)
+        + COALESCE(TRY_CAST(split_part(capture_parts.clock, ':', 3) AS DOUBLE), 0) AS clock_seconds
+    FROM capture_parts
+  ),
+  validated_capture AS (
+    SELECT * EXCLUDE (parsed_date),
+      CASE WHEN YEAR(parsed_date) BETWEEN 1 AND ${CAPTURE_MAX_YEAR}
+        AND NOT (parsed_date = DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)} AND clock_seconds IS NOT DISTINCT FROM 0)
+        THEN parsed_date
+      END AS capture_date
+    FROM parsed_capture
+  )`;
+}
+
+// Run the user's regexes in DuckDB once per spelling. The resolver also
+// needs the camera, so expand the result to observed pairs only.
+export function buildLensContextSql(rules: CleanupRules, decisions: readonly LensDecision[] = []): string {
+  const choices = decisions.filter(d => d.enabled);
+  const observed = choices.length
+    ? `WITH ${validatedCaptureSql()}
+       SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
+         COALESCE(lens_raw, '') AS lens_raw, scope.choice_id
+       FROM validated_capture p LEFT ${buildLensScopeJoin(choices, 'p.capture_date')}`
+    : `SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
+         COALESCE(lens_raw, '') AS lens_raw, NULL::VARCHAR AS choice_id FROM photos_raw`;
+  const lensRxExpr = buildRegexListSql('lens_raw', rules.lens.regexes);
+  const lensPostRxExpr = buildRegexListSql('mid_lens', rules.lens.postRegexes, false);
+  const brand = buildBrandCaseSql('lm.lens', rules.lensBrand, 'NULL');
+  return `WITH
+  distinct_lens AS (
+    SELECT DISTINCT COALESCE(lens_raw, '') AS lens_raw FROM photos_raw
+  ),
+  lens_rx AS (
+    SELECT lens_raw, ${lensRxExpr} AS rx_val FROM distinct_lens
+  ),
+  lens_mid AS (
+    SELECT
+      l.lens_raw,
+      COALESCE(a.to_val, NULLIF(TRIM(l.rx_val), ''), 'Unknown') AS mid_lens
+    FROM lens_rx l
+    LEFT JOIN (
+      SELECT from_val, FIRST(to_val) AS to_val FROM alias_lens GROUP BY from_val
+    ) a ON a.from_val = l.rx_val
+  ),
+  lens_clean AS (
+    SELECT
+      lens_raw,
+      ${lensPostRxExpr} AS lens
+    FROM lens_mid
+  )
+SELECT
+  p.camera_raw AS "cameraRaw",
+  p.lens_raw AS "lensRaw",
+  p.choice_id AS "decisionId",
+  lm.lens AS model,
+  COALESCE(ab.to_val, ${brand}) AS brand
+FROM (${observed}) p
+JOIN lens_clean lm ON lm.lens_raw = p.lens_raw
+LEFT JOIN alias_lens_brand ab ON ab.from_val = lm.lens`;
+}
+
+// Preview and materialization must agree on missing serials, invalid
+// dates and inclusive bounds. Only the preview may contain overlaps.
+export function buildLensScopeJoin(choices: readonly LensDecision[], date: string): string {
+  const optional = (s?: string) => s ? sqlQuote(s) : 'NULL';
+  const values = choices.map((d, i) =>
+    `(${i}, ${sqlQuote(d.id)}, ${sqlQuote(d.cameraRaw)}, ${sqlQuote(d.lensRaw)}, ` +
+    `${optional(d.body)}::VARCHAR, ${optional(d.from)}::DATE, ${optional(d.to)}::DATE)`
+  );
+  return `JOIN (VALUES ${values.join(', ')}) AS scope(idx, choice_id, camera, raw_lens, body, first_day, last_day)
+    ON p.camera_raw = scope.camera AND p.lens_raw = scope.raw_lens
+    AND (scope.body IS NULL OR p.camera_sn = scope.body)
+    AND (scope.first_day IS NULL OR ${date} >= scope.first_day)
+    AND (scope.last_day IS NULL OR ${date} <= scope.last_day)`;
+}
+
 /**
  * Builds SQL that materializes `photos_clean` as a DuckDB table using
  * distinct-value lookup CTEs so regexes and alias joins evaluate once per
@@ -230,15 +319,13 @@ function buildShutterBucketSql(colExpr: string): string {
  */
 export function buildCleanupViewSql(
   rules: CleanupRules,
-  options?: { hasNativeFocal35?: boolean }
+  options?: { hasNativeFocal35?: boolean; decisions?: readonly LensDecision[] }
 ): string {
+  const choices = options?.decisions?.filter(d => d.enabled) ?? [];
   const camRxExpr = buildRegexListSql('camera_raw', rules.camera.regexes);
   const camPostRxExpr = buildRegexListSql('mid_camera', rules.camera.postRegexes, false);
-  const lensRxExpr = buildRegexListSql('lens_raw', rules.lens.regexes);
-  const lensPostRxExpr = buildRegexListSql('mid_lens', rules.lens.postRegexes, false);
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   const camBrandCase = buildBrandCaseSql('cm.camera', rules.cameraBrand);
-  const lensBrandCase = buildBrandCaseSql('lm.lens', rules.lensBrand);
   const computedFocal35Expr =
     'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.focal_length * cm_db.crop_factor, 1) ELSE NULL END';
   const nativeFocal35 = options?.hasNativeFocal35
@@ -291,40 +378,6 @@ WITH
     ) ab ON ab.from_val = cm.camera
     LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM cm.camera_raw
   ),
-  distinct_lens AS (
-    SELECT DISTINCT lens_raw FROM photos_raw
-  ),
-  lens_rx AS (
-    SELECT lens_raw, ${lensRxExpr} AS rx_val FROM distinct_lens
-  ),
-  lens_mid AS (
-    SELECT
-      l.lens_raw,
-      COALESCE(a.to_val, NULLIF(TRIM(l.rx_val), ''), 'Unknown') AS mid_lens
-    FROM lens_rx l
-    LEFT JOIN (
-      SELECT from_val, FIRST(to_val) AS to_val FROM alias_lens GROUP BY from_val
-    ) a ON a.from_val = l.rx_val
-  ),
-  lens_clean AS (
-    SELECT
-      lens_raw,
-      ${lensPostRxExpr} AS lens
-    FROM lens_mid
-  ),
-  lens_map AS (
-    SELECT
-      lm.lens_raw,
-      lm.lens,
-      CASE
-        WHEN lm.lens = 'Unknown' THEN 'Unknown'
-        ELSE COALESCE(ab.to_val, ${lensBrandCase})
-      END AS lens_brand
-    FROM lens_clean lm
-    LEFT JOIN (
-      SELECT from_val, FIRST(to_val) AS to_val FROM alias_lens_brand GROUP BY from_val
-    ) ab ON ab.from_val = lm.lens
-  ),
   distinct_ctry AS (
     SELECT DISTINCT country_raw FROM photos_raw
   ),
@@ -340,29 +393,10 @@ WITH
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
   ),
-  capture_parts AS (
-    SELECT *, regexp_extract(TRIM(capture_time), ${sqlQuote(CAPTURE_TIME_PATTERN)}, ['date_text', 'clock']) AS capture_parts
-    FROM photos_raw
-  ),
-  parsed_capture AS (
-    SELECT * EXCLUDE (capture_parts),
-      TRY_CAST(capture_parts.date_text AS DATE) AS parsed_date,
-      3600 * TRY_CAST(split_part(capture_parts.clock, ':', 1) AS INTEGER)
-        + 60 * TRY_CAST(split_part(capture_parts.clock, ':', 2) AS INTEGER)
-        + COALESCE(TRY_CAST(split_part(capture_parts.clock, ':', 3) AS DOUBLE), 0) AS clock_seconds
-    FROM capture_parts
-  ),
-  validated_capture AS (
-    SELECT * EXCLUDE (parsed_date),
-      CASE WHEN YEAR(parsed_date) BETWEEN 1 AND ${CAPTURE_MAX_YEAR}
-        AND NOT (parsed_date = DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)} AND clock_seconds IS NOT DISTINCT FROM 0)
-        THEN parsed_date
-      END AS capture_date
-    FROM parsed_capture
-  ),
+  ${validatedCaptureSql()},
   enriched AS (
 SELECT
-  p.* EXCLUDE (capture_date, clock_seconds) REPLACE (
+  p.* EXCLUDE (clock_seconds) REPLACE (
     ${buildGpsPresenceSql('p.')} AS has_gps,
     p.capture_date IS NOT NULL AS date_valid,
     YEAR(p.capture_date)::INTEGER AS year,
@@ -377,6 +411,11 @@ SELECT
     AS suspected_clock_reset,
   cm.camera,
   lm.lens,
+  lm.model AS lens_model,
+  lm.model_source AS lens_model_source,
+  lm.brand_source AS lens_brand_source,
+  lm.reason AS lens_reason,
+  lm.decision_id AS lens_decision_id,
   ctm.country,
   cm.camera_brand,
   lm.lens_brand,
@@ -434,7 +473,10 @@ SELECT
   END AS location_source_label
 FROM validated_capture p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
-LEFT JOIN lens_map lm ON lm.lens_raw IS NOT DISTINCT FROM p.lens_raw
+${choices.length ? 'LEFT ' + buildLensScopeJoin(choices, 'p.capture_date') : ''}
+LEFT JOIN lens_map lm ON lm.lens_raw = COALESCE(p.lens_raw, '')
+  AND lm.camera_raw = COALESCE(p.camera_raw, '')
+  AND lm.decision_id IS NOT DISTINCT FROM ${choices.length ? 'scope.choice_id' : 'NULL'}
 LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
 LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM p.camera_raw
   )
