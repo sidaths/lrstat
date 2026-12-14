@@ -227,8 +227,3 @@ export function loadCameraSensorDb(): Promise<CameraSensorDb | null> {
 
   return cachedDbPromise;
 }
-
-/** Clears the memoized sensor DB promise (intended for unit tests). */
-export function resetCameraSensorDbCache(): void {
-  cachedDbPromise = null;
-}
