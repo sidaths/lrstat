@@ -301,9 +301,9 @@ export function OverviewDashboard({
           <span className="kpi-sub">{kpis.keeperRate.toFixed(1)}% keeper rate</span>
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">Cameras</span>
+          <span className="kpi-label">Camera Models</span>
           <span className="kpi-value">{kpis.camerasCount.toLocaleString()}</span>
-          <span className="kpi-sub">distinct bodies</span>
+          <span className="kpi-sub">excludes unknowns</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Lenses</span>
@@ -337,8 +337,8 @@ export function OverviewDashboard({
       <div className="dashboard-grid">
         <EChartCard
           className="col-12"
-          title="Shots per Year by Camera"
-          subtitle="Top 10 camera bodies by volume; click a bar to filter by year"
+          title="Shots per Year by Camera Model"
+          subtitle="Top 10 camera models by volume · click a bar to filter by year"
           option={yearCameraOption}
           height={350}
           loading={loading}

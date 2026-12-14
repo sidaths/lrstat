@@ -48,21 +48,20 @@ function buildBrandMembersMap(
 }
 
 function summarizeGroupedGear(
-  defaultLabel: string,
-  emptyLabel: string,
-  pluralNoun: string,
+  gear: 'camera' | 'lens',
   selectedItems: readonly string[],
   matchNone: boolean,
   selectedBrands: readonly string[],
   brandMembers: Record<string, string[]>
 ): string {
-  if (matchNone) return emptyLabel;
+  const pluralNoun = gear === 'camera' ? 'camera models' : 'lenses';
+  if (matchNone) return `No ${pluralNoun} (0)`;
   if (selectedBrands.length > 0 && selectedItems.length === 0) {
     return selectedBrands.length === 1
       ? selectedBrands[0]
-      : `${selectedBrands.length} ${pluralNoun} brands`;
+      : `${selectedBrands.length} ${gear} brands`;
   }
-  if (selectedItems.length === 0) return defaultLabel;
+  if (selectedItems.length === 0) return `All ${pluralNoun}`;
   if (selectedItems.length === 1) return selectedItems[0];
 
   const selectedSet = new Set(selectedItems);
@@ -300,9 +299,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   const cameraSummary = useMemo(
     () =>
       summarizeGroupedGear(
-        'All cameras',
-        'No cameras (0)',
-        'cameras',
+        'camera',
         filters.cameras,
         filters.camerasMatchNone,
         filters.cameraBrands,
@@ -371,9 +368,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   const lensSummary = useMemo(
     () =>
       summarizeGroupedGear(
-        'All lenses',
-        'No lenses (0)',
-        'lenses',
+        'lens',
         filters.lenses,
         filters.lensesMatchNone,
         filters.lensBrands,
@@ -887,7 +882,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   const hasAnyActiveFilter =
     yearSummary !== 'All years' ||
     cameraSpecsSummary !== 'All specs' ||
-    cameraSummary !== 'All cameras' ||
+    cameraSummary !== 'All camera models' ||
     lensSummary !== 'All lenses' ||
     locationSummary !== 'All locations' ||
     ratingSummary !== 'All ratings' ||
@@ -928,13 +923,13 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
         <SearchableFilterDropdown
           id="camera"
-          label="Cameras"
-          headerLabel="Cameras"
-          defaultSummary="All cameras"
+          label="Camera Models"
+          headerLabel="Camera Models"
+          defaultSummary="All camera models"
           summary={cameraSummary}
           sections={cameraSections}
           value={cameraValue}
-          searchPlaceholder="Search brands or cameras..."
+          searchPlaceholder="Search camera brands or models..."
           onApply={(d) => onChange(applyCameraDraft(d))}
           getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraDraft(d))}
         />

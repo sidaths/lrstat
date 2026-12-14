@@ -56,7 +56,7 @@ const WELCOME_FEATURES: WelcomeFeature[] = [
     tone: 'amber',
     title: 'Gear & Optical Sweet Spots',
     description:
-      'Compare cameras, lenses, 35mm-equivalent focal lengths, apertures, shutter speeds, and ISO trends across your archive.',
+      'Compare camera models, lenses, 35mm-equivalent focal lengths, apertures, shutter speeds, and ISO trends across your archive.',
     icon: <Camera size={18} aria-hidden="true" />,
   },
   {
@@ -89,7 +89,7 @@ const WELCOME_FEATURES: WelcomeFeature[] = [
     title: 'Data Cleanup & Custom Rules',
     description: (
       <>
-        Normalize camera names, lenses, brands, crop factors, and countries live with custom regex
+        Normalize camera models, lenses, brands, crop factors, and countries live with custom regex
         and alias rules — without re-importing your <code>.lrcat</code>.
       </>
     ),

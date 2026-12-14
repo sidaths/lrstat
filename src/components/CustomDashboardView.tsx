@@ -46,7 +46,7 @@ const DIMENSION_LABELS: Record<DimensionKey, string> = {
   month: 'Month',
   day_of_week: 'Day of Week',
   hour: 'Hour',
-  camera: 'Camera',
+  camera: 'Camera Model',
   camera_brand: 'Camera Brand',
   sensor_format: 'Sensor Format',
   camera_type: 'Camera Type',

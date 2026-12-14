@@ -32,7 +32,9 @@ clear which entries it describes.
 - A keeper is picked **or** rated at least three stars. An entry satisfying
   both contributes once. The current definition gives a high rating the same
   effect regardless of flag. The rate uses all matching entries.
-- Counts of distinct cameras, lenses and countries exclude `Unknown`.
+- Count distinct cleaned camera models, lenses and countries, excluding
+  `Unknown`. Two cameras with different serial numbers but the same model
+  count once and belong to the same group in charts and filters.
   Shooting days use distinct valid capture dates. The ISO median uses the
   recorded values, skipping missing ISO. An empty selection has zero entries
   and no ISO median.

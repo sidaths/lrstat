@@ -23,21 +23,21 @@ const FIELD_META: Record<
   { tabLabel: string; searchLabel: string; auditInputCol: string; auditOutputCol: string }
 > = {
   camera: {
-    tabLabel: 'Cameras',
-    searchLabel: 'camera',
+    tabLabel: 'Camera Models',
+    searchLabel: 'camera model',
     auditInputCol: 'Raw Value',
     auditOutputCol: 'Cleaned Value',
   },
   cameraBrand: {
-    tabLabel: 'Body Brands',
-    searchLabel: 'cleaned camera',
-    auditInputCol: 'Cleaned Camera',
+    tabLabel: 'Camera Brands',
+    searchLabel: 'cleaned camera model',
+    auditInputCol: 'Cleaned Camera Model',
     auditOutputCol: 'Brand',
   },
   cropFactor: {
     tabLabel: 'Crop Factors',
-    searchLabel: 'cleaned camera',
-    auditInputCol: 'Cleaned Camera',
+    searchLabel: 'cleaned camera model',
+    auditInputCol: 'Cleaned Camera Model',
     auditOutputCol: 'Crop Factor',
   },
   lens: {
@@ -242,7 +242,7 @@ export function CleanupManagerView({
             </h3>
             <p className="card-subtitle">
               {isCropField
-                ? 'Case-insensitive regexes checked if no exact override matches; unmatched bodies fall back to the bundled sensor database.'
+                ? 'Without an exact override, LRStat checks case-insensitive regexes, then the bundled sensor database for the camera model.'
                 : 'Case-insensitive regexes checked in order if no exact mapping matches; unmatched values default to Unknown.'}
             </p>
           </div>
@@ -384,7 +384,7 @@ export function CleanupManagerView({
           type="text"
           placeholder={
             isCropField
-              ? 'Cleaned camera name'
+              ? 'Cleaned camera model'
               : isBrandField
                 ? `${meta.auditInputCol} name`
                 : 'Raw / post-regex value'
@@ -696,12 +696,12 @@ export function CleanupManagerView({
           subtitle={
             isCropField ? (
               <>
-                Resolved crop factor for every camera body in your catalog (from overrides or
+                Resolved crop factor for every camera model in your catalog (from overrides or
                 bundled sensor database). Click “Override” to customize.
               </>
             ) : isBrandField ? (
               <>
-                Every cleaned {field === 'cameraBrand' ? 'camera body' : 'lens'} in your loaded
+                Every cleaned {field === 'cameraBrand' ? 'camera model' : 'lens'} in your loaded
                 catalog. Click “Map” to prefill a brand override.
               </>
             ) : (

@@ -251,11 +251,11 @@ export function CullingDashboard({
       <div className="dashboard-grid">
         <EChartCard
           className="col-6"
-          title="Keeper Rate (%) by Camera"
+          title="Keeper Rate (%) by Camera Model"
           subtitle="Picked or ≥ 3★ · click bar to filter"
           height={360}
           loading={loading}
-          emptyMessage={!loading && keeperCameraRows.length === 0 ? 'No camera data' : undefined}
+          emptyMessage={!loading && keeperCameraRows.length === 0 ? 'No camera model data' : undefined}
           option={keeperCameraOption}
           onPointClick={(p) =>
             onCrossFilter({

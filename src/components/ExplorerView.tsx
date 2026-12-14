@@ -93,9 +93,9 @@ const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
   },
   {
     id: 'camera',
-    label: 'Camera & Body',
+    label: 'Camera & Sensor',
     options: [
-      { value: 'camera', label: 'Camera', keywords: ['body', 'model'] },
+      { value: 'camera', label: 'Camera Model', keywords: ['body', 'model'] },
       { value: 'camera_brand', label: 'Camera Brand', keywords: ['make', 'manufacturer'] },
       { value: 'sensor_format', label: 'Sensor Format', keywords: ['full frame', 'aps-c', 'mft'] },
       { value: 'camera_type', label: 'Camera Type', keywords: ['mirrorless', 'dslr', 'phone'] },
@@ -291,7 +291,7 @@ function renderPresetIcon(chartType: ChartKind) {
 
 const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
   {
-    label: 'Cameras / Year (100%)',
+    label: 'Camera Models / Year (100%)',
     config: {
       chartType: 'stacked_bar_100',
       xDim: 'year',

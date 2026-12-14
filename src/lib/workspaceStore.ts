@@ -12,7 +12,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
   return [
     {
       id: 'preset-cam-year',
-      title: 'Shots per Year by Camera',
+      title: 'Shots per Year by Camera Model',
       width: 'full',
       height: 'half',
       createdAt: new Date().toISOString(),

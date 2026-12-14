@@ -310,14 +310,14 @@ export function GearDashboard({
   return (
     <div className="dashboard-grid">
       <EChartCard
-        title="Top Cameras"
-        subtitle="Top 15 camera bodies by photo count (click bar to filter)"
+        title="Top Camera Models"
+        subtitle="Top 15 camera models by photo count (click bar to filter)"
         className="col-6"
         height={360}
         option={camerasOption}
         loading={loading}
         emptyMessage={
-          !loading && data.cameras.length === 0 ? 'No matching camera data' : undefined
+          !loading && data.cameras.length === 0 ? 'No matching camera model data' : undefined
         }
         onPointClick={(p) => onCrossFilter({ cameras: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(TOP_CAMERAS_CONFIG)}
@@ -339,7 +339,7 @@ export function GearDashboard({
 
       <EChartCard
         title="Photos by Camera Brand"
-        subtitle="Camera body brands by photo count (click bar to filter)"
+        subtitle="Camera brands by photo count (click bar to filter)"
         className="col-6"
         height={300}
         option={cameraBrandsOption}

@@ -163,8 +163,8 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     return [
       {
         id: 'year-camera',
-        title: 'Shots per Year by Camera',
-        caption: 'Track how your camera bodies evolve across the years.',
+        title: 'Shots per Year by Camera Model',
+        caption: 'See which camera models you used each year.',
         option: buildSeriesOption(
           { chartType: 'stacked_bar', xDim: 'year', metric: 'count' },
           SAMPLE_YEAR_CAMERA_ROWS,
@@ -200,8 +200,8 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       },
       {
         id: 'focal-by-camera',
-        title: 'Focal Length (35mm) by Camera',
-        caption: 'Compare 35mm-equivalent reach across bodies with hover-revealed medians.',
+        title: 'Focal Length (35mm) by Camera Model',
+        caption: 'Compare reach across camera models. Hover to see each median.',
         option: buildSeriesOption(
           {
             chartType: 'line',

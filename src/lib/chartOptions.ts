@@ -760,7 +760,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   month: ['month', 'months'],
   day_of_week: ['day of week', 'days of week'],
   hour: ['hour', 'hours'],
-  camera: ['camera', 'cameras'],
+  camera: ['camera model', 'camera models'],
   camera_brand: ['camera brand', 'camera brands'],
   sensor_format: ['sensor format', 'sensor formats'],
   camera_type: ['camera type', 'camera types'],
