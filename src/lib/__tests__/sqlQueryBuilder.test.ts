@@ -154,7 +154,8 @@ describe('sqlQueryBuilder', () => {
       },
       filters
     );
-    expect(sql).toContain('CROSS JOIN UNNEST(keywords)');
+    expect(sql).toContain('UNNEST(keywords) AS kw_unnest');
+    expect(sql).not.toContain('CROSS JOIN UNNEST');
     expect(sql).toContain('LIMIT 15');
   });
 
@@ -635,7 +636,7 @@ describe('sqlQueryBuilder', () => {
     expect(focalWithKeywordBreakdown).toContain('top_series AS (');
     expect(focalWithKeywordBreakdown).toContain('MEDIAN(median_val) AS x_median');
     expect(focalWithKeywordBreakdown).toContain('GROUP BY series_val');
-    expect(focalWithKeywordBreakdown).toContain('CROSS JOIN UNNEST(keywords)');
+    expect(focalWithKeywordBreakdown).toContain('UNNEST(keywords) AS kw_unnest');
     expect(focalWithKeywordBreakdown).toContain("kw_unnest IS NOT NULL AND kw_unnest != ''");
 
     const lineFocalSql = buildAreaExactMedianQuery(

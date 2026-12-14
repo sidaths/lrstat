@@ -161,6 +161,27 @@ describe('Explorer sorting with multi-valued breakdowns', () => {
     }
   );
 
+  it('pairs every keyword with every collection after filtering the original photos', async () => {
+    // One eligible photo has four non-empty tags on each axis. The other
+    // four contribute only to Featured × Featured. Side-by-side UNNEST
+    // would zip the two lists and lose the off-diagonal pairs.
+    const cells = await engine.queryHeatmap('keyword', 'collection', 'count', filters);
+    expect(cells).toHaveLength(16);
+    expect(cells.reduce((total, c) => total + c.row_count, 0)).toBe(20);
+    expect(cells).toContainEqual({
+      x_val: 'Featured', y_val: 'Featured', metric_val: 5, row_count: 5,
+    });
+    expect(cells).toContainEqual({
+      x_val: 'Sunrise', y_val: 'Walk', metric_val: 1, row_count: 1,
+    });
+
+    // Reusing one dimension must expand it only once.
+    const same = await engine.queryHeatmap('keyword', 'keyword', 'count', filters);
+    expect(same).toHaveLength(4);
+    expect(same.every(c => c.x_val === c.y_val)).toBe(true);
+    expect(same.reduce((total, c) => total + c.row_count, 0)).toBe(8);
+  });
+
   it('sorts count and share by photos while preserving within-X membership percentages', async () => {
     const config: ExplorerChartConfig = {
       ...monthly, xDim: 'year', breakdownDim: 'keyword',
