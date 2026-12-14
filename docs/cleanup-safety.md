@@ -7,10 +7,12 @@ first also left a gap if the workspace write failed.
 
 ## A single edit
 
-1. `App.changeWorkspace` accepts one pending change at a time. Importing
+1. The [catalog session](maintenance.md) accepts one pending change at a time. Importing
    a workspace without a cleanup section keeps the current rules. A supplied
    section must contain the complete version 4 fields. Check its shape
-   before normalization can replace missing lists with defaults.
+   before normalization can replace missing lists with defaults. Reject
+   imports with damaged saved cards. When restoring local data, skip
+   unreadable cards and keep valid rules, profiles and neighboring cards.
 2. Check enabled patterns even on the welcome screen and when no current
    row matches. Country and lens post-cleanup patterns run in DuckDB.
    Crop factor overrides run in JavaScript. Camera and brand rules and
