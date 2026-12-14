@@ -381,7 +381,9 @@ SELECT
 FROM enriched`.trim();
 }
 
-export function buildWhereClause(filters: GlobalFilters): string {
+// Apply these exclusions before enumerating facet values. Media, year range
+// and other selections only affect each option's count.
+export function buildPopulationClauses(filters: GlobalFilters): string[] {
   const clauses: string[] = [];
 
   if (filters.excludeInvalidDates) {
@@ -390,6 +392,11 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.excludeVirtualCopies) {
     clauses.push('is_virtual_copy = FALSE');
   }
+  return clauses;
+}
+
+export function buildWhereClause(filters: GlobalFilters): string {
+  const clauses = buildPopulationClauses(filters);
   if (filters.media === 'photos') {
     clauses.push('is_video = FALSE');
   } else if (filters.media === 'videos') {

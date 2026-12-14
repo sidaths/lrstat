@@ -19,6 +19,7 @@ import {
   buildExplorerQuery,
   buildFacetCondition,
   buildHeatmapQuery,
+  buildPopulationClauses,
   buildWhereClause,
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
@@ -694,7 +695,7 @@ export class DuckDbEngine {
     }
 
     return perfMonitor.measureAsync('query', 'queryFilterOptions:total', async () => {
-      const baseScope = 'date_valid = TRUE AND is_virtual_copy = FALSE';
+      const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
       const cameraCond = buildFacetCondition(filters, {
         cameras: [],
         cameraBrands: [],
