@@ -79,6 +79,7 @@ export function createDefaultFilters(): GlobalFilters {
     yearFrom: null,
     yearTo: null,
     cameras: [],
+    excludedCameras: [],
     camerasMatchNone: false,
     cameraBrands: [],
     sensorFormats: [],
@@ -88,6 +89,7 @@ export function createDefaultFilters(): GlobalFilters {
     cameraMounts: [],
     cameraMountsMatchNone: false,
     lenses: [],
+    excludedLenses: [],
     lensesMatchNone: false,
     lensBrands: [],
     countries: [],
@@ -532,6 +534,22 @@ export function buildGpsBoundsClause(bounds: GpsViewportBounds): string {
   return `has_gps AND lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN ${minLat} AND ${maxLat} AND ${longitude}`;
 }
 
+// Brands and models are alternative ways to include a row in the same
+// picker. Exclusions apply to the union, or to the full set by default.
+function gearClauses(
+  column: 'camera' | 'lens',
+  models: string[],
+  brands: string[],
+  excluded: string[]
+): string[] {
+  const includes = [];
+  if (models.length) includes.push(`${column} IN (${models.map(sqlQuote).join(', ')})`);
+  if (brands.length) includes.push(`${column}_brand IN (${brands.map(sqlQuote).join(', ')})`);
+  const clauses = includes.length > 1 ? [`(${includes.join(' OR ')})`] : includes;
+  if (excluded.length) clauses.push(`${column} NOT IN (${excluded.map(sqlQuote).join(', ')})`);
+  return clauses;
+}
+
 export function buildWhereClause(filters: GlobalFilters): string {
   const clauses = buildPopulationClauses(filters);
   if (filters.media === 'photos') {
@@ -560,12 +578,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
   ) {
     clauses.push('1 = 0');
   }
-  if (filters.cameras.length > 0) {
-    clauses.push(`camera IN (${filters.cameras.map(sqlQuote).join(', ')})`);
-  }
-  if (filters.cameraBrands.length > 0) {
-    clauses.push(`camera_brand IN (${filters.cameraBrands.map(sqlQuote).join(', ')})`);
-  }
+  clauses.push(...gearClauses('camera', filters.cameras, filters.cameraBrands, filters.excludedCameras));
   if (filters.sensorFormats.length > 0) {
     clauses.push(`sensor_format IN (${filters.sensorFormats.map(sqlQuote).join(', ')})`);
   }
@@ -575,12 +588,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.cameraMounts.length > 0) {
     clauses.push(`camera_mount IN (${filters.cameraMounts.map(sqlQuote).join(', ')})`);
   }
-  if (filters.lenses.length > 0) {
-    clauses.push(`lens IN (${filters.lenses.map(sqlQuote).join(', ')})`);
-  }
-  if (filters.lensBrands.length > 0) {
-    clauses.push(`lens_brand IN (${filters.lensBrands.map(sqlQuote).join(', ')})`);
-  }
+  clauses.push(...gearClauses('lens', filters.lenses, filters.lensBrands, filters.excludedLenses));
   if (filters.countries.length > 0) {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
   }

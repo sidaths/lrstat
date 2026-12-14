@@ -793,6 +793,7 @@ export class DuckDbEngine {
           })})`;
       const cameraCond = buildFacetCondition(filters, {
         cameras: [],
+        excludedCameras: [],
         cameraBrands: [],
         camerasMatchNone: false,
       });
@@ -810,6 +811,7 @@ export class DuckDbEngine {
       });
       const lensCond = buildFacetCondition(filters, {
         lenses: [],
+        excludedLenses: [],
         lensBrands: [],
         lensesMatchNone: false,
       });

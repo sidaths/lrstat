@@ -165,6 +165,7 @@ export interface GlobalFilters {
   yearFrom: number | null;
   yearTo: number | null;
   cameras: string[];
+  excludedCameras: string[];
   camerasMatchNone: boolean;
   cameraBrands: string[];
   sensorFormats: string[];
@@ -174,6 +175,7 @@ export interface GlobalFilters {
   cameraMounts: string[];
   cameraMountsMatchNone: boolean;
   lenses: string[];
+  excludedLenses: string[];
   lensesMatchNone: boolean;
   lensBrands: string[];
   countries: string[];

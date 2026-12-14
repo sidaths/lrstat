@@ -74,8 +74,26 @@ it('isolates one brand per selection even for identical model labels in differen
     expect(a).toMatchObject({ count: 4 });
     expect(b).toMatchObject({ count: 1 });
     expect(a.value).not.toBe(b.value);
-    expect(await engine.queryFilterCount({ ...defaults, lenses: [a.value], lensBrands: ['Brand B'] })).toBe(0);
+    expect(await engine.queryFilterCount({ ...defaults, lenses: [a.value] })).toBe(4);
     expect(await engine.queryFilterCount({ ...defaults, lenses: [b.value] })).toBe(1);
+    const mixed = { ...defaults, lenses: [a.value], lensBrands: ['Brand B'] };
+    expect(await engine.queryFilterCount(mixed)).toBe(5);
+    expect(await engine.queryFilterCount({ ...mixed, excludedLenses: [b.value] })).toBe(4);
+    expect(await engine.queryFilterCount({ ...mixed, excludedLenses: [a.value] })).toBe(1);
+    expect(await engine.queryFilterCount({ ...mixed, lensesMatchNone: true })).toBe(0);
+    const d700 = facets.cameras.find(c => c.value.includes('D700'))!;
+    const d800 = facets.cameras.find(c => c.value.includes('D800'))!;
+    const restricted = {
+      ...mixed, cameraBrands: [d800.brand], excludedCameras: [d800.value],
+    };
+    expect(await engine.queryFilterCount(restricted)).toBe(1);
+    expect(await engine.queryFilterCount({ ...defaults, excludedLenses: [a.value] })).toBe(9);
+    // A facet must still offer its own excluded options, with the other gear
+    // predicate applied. This lets the picker restore individual exclusions.
+    const options = await engine.queryFilterOptions({ ...restricted, excludedLenses: [b.value] });
+    expect(options.cameras.find(c => c.value === d800.value)?.count).toBe(4);
+    expect(options.cameras.find(c => c.value === d700.value)?.count).toBe(0);
+    expect(options.lenses.find(l => l.value === b.value)?.count).toBe(1);
     expect(await engine.queryFilterCount(defaults)).toBe(13);
     const audit = await engine.queryRawValueAudit('lensBrand');
     expect(audit.filter(r => r.raw_value === raw).map(r => r.cleaned_value).sort()).toEqual(['Brand A', 'Brand B']);
