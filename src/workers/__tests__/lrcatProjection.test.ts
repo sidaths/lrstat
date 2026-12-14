@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, expect, it } from 'vitest';
 import * as SQLite from 'wa-sqlite';
 import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
-import { buildMainPhotoQuery, type DevelopColumnAvailability } from '../lrcatSql';
+import { buildMainPhotoQuery, type DevelopColumnAvailability } from '../lrcatProjection';
 
 const fixture = readFileSync('scripts/fixtures/ingestion.sql', 'utf8');
 let sqlite: ReturnType<typeof SQLite.Factory>;

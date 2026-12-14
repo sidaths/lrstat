@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { GpsViewportBounds } from '../../types/photo';
 import { normalizeCatalogRow, type CatalogLookups } from '../../workers/lrcatSql';
+import { catalogRow } from '../../workers/__tests__/catalogRow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { lookupCountryByCoords } from '../geoLookup';
@@ -20,11 +21,10 @@ const lookups: CatalogLookups = {
 function photo(id: number, lat: number | null, lon: number | null, {
   flag = true, offline = false, country = null as number | null,
 } = {}) {
-  const row: unknown[] = [id, '2024-06-15T10:00:00', 'RAW', 3, 0];
-  row[18] = Number(flag);
-  row[19] = lat;
-  row[20] = lon;
-  row[21] = country;
+  const row = catalogRow({
+    id_local: id, captureTime: '2024-06-15T10:00:00', fileFormat: 'RAW', rating: 3, pick: 0,
+    hasGPS: Number(flag), gpsLatitude: lat, gpsLongitude: lon, countryRef: country,
+  });
   return normalizeCatalogRow(row, lookups, offline);
 }
 
