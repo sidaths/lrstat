@@ -1423,13 +1423,30 @@
   line-height: 1.2;
 }
 
-.card-header .segmented button.map-viewport-filter-btn {
-  display: inline-flex;
+.map-controls {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
+}
+
+.map-controls .segmented button {
+  display: inline-grid;
+  place-items: center;
+  min-block-size: 26px;
   gap: 5px;
 }
 
-.card-header .segmented button.map-viewport-filter-btn.is-active {
+/* Reserve both label widths so applying a filter cannot wrap the toolbar. */
+.map-viewport-filter-btn span {
+  grid-area: 1 / 2;
+}
+
+.map-viewport-filter-btn span[aria-hidden='true'] {
+  visibility: hidden;
+}
+
+.map-controls .map-viewport-filter-btn[aria-pressed='true'] {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
@@ -1518,6 +1535,24 @@
   overflow: auto;
   overscroll-behavior: contain;
   container-type: normal;
+}
+
+/* The map's three control groups need their own row before the title
+   runs out of room. Keep this query active in fullscreen too. */
+.card.world-map-card {
+  container-type: inline-size;
+}
+
+@container (max-width: 680px) {
+  .world-map-card .card-header.has-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .world-map-card .card-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
+  }
 }
 
 /* Only direct children flex. Travel's nested map must fill its stage. */

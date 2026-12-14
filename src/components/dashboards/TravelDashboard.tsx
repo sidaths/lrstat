@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { ECharts, EChartsOption } from '../../lib/echartsCore';
-import { Camera, Compass, Filter, Minus, Plus } from 'lucide-react';
+import { Camera, Compass, Minus, Plus } from 'lucide-react';
 import {
   duckdbEngine,
   gridStepForZoom,
@@ -45,6 +45,7 @@ import { EChartCard } from '../EChart';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from '../PanelCard';
 import { ResetArrowIcon } from '../SearchableFilterDropdown';
 import { LazyWorldMapView } from '../LazyWorldMapView';
+import { MapViewportFilter } from '../MapViewportFilter';
 import { useClusterBasemap } from '../useClusterBasemap';
 import type { WorldMapHandle } from '../WorldMapView';
 import type { DashboardProps } from './types';
@@ -565,20 +566,6 @@ export function TravelDashboard({
   const pctOfTotal = (n: number) =>
     locStats.total > 0 ? ((n / locStats.total) * 100).toFixed(1) : '0.0';
 
-  const isSubGlobalView = isSubGlobalBounds(activeMapBounds);
-  const isCurrentViewportFiltered = boundsNearlyEqual(activeMapBounds, filters.locationBounds, 1e-6);
-  const showViewportFilterBtn = isSubGlobalView || isCurrentViewportFiltered;
-
-  const handleToggleViewportFilter = () => {
-    if (isCurrentViewportFiltered) {
-      onCrossFilter({ locationBounds: null });
-      return;
-    }
-    if (activeMapBounds && isSubGlobalView) {
-      onCrossFilter({ locationBounds: activeMapBounds });
-    }
-  };
-
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
       `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · click a country to filter`
@@ -601,30 +588,12 @@ export function TravelDashboard({
     );
 
   const worldHeaderRight = (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-      {showViewportFilterBtn && (
-        <div className="segmented" role="group" aria-label="Map viewport filter">
-          <button
-            type="button"
-            className={`map-viewport-filter-btn${isCurrentViewportFiltered ? ' is-active' : ''}`}
-            aria-pressed={isCurrentViewportFiltered}
-            title={
-              isCurrentViewportFiltered
-                ? 'Clear map viewport location filter'
-                : 'Filter catalog to items captured within this map view'
-            }
-            aria-label={
-              isCurrentViewportFiltered
-                ? 'Clear map viewport location filter'
-                : 'Filter catalog to items in current map view'
-            }
-            onClick={handleToggleViewportFilter}
-          >
-            <Filter size={13} aria-hidden="true" />
-            <span>{isCurrentViewportFiltered ? 'Filtered' : 'Filter view'}</span>
-          </button>
-        </div>
-      )}
+    <div className="map-controls">
+      <MapViewportFilter
+        bounds={activeMapBounds}
+        applied={filters.locationBounds}
+        onChange={locationBounds => onCrossFilter({ locationBounds })}
+      />
       <div className="segmented" role="group" aria-label="Map zoom controls">
         <button
           type="button"
@@ -727,7 +696,7 @@ export function TravelDashboard({
 
       <div className="dashboard-grid">
       <section
-        className={`card col-12 ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
+        className={`card col-12 world-map-card ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
       >
         <PanelHeader
           title="World Photo Coverage"

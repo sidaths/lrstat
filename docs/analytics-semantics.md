@@ -288,6 +288,12 @@ world on resize only at overview scale, keeping the chosen longitude.
 Regional views keep their zoom, so a larger panel can show more of the
 surrounding area. Resizing never reapplies a location filter.
 
+Keep **Filter view** in the toolbar when the camera shows the world.
+Removing it can change how the title and controls wrap, which moves the
+map and can resize the fullscreen viewport. Disable it until there is a
+region to apply or the current view matches the filter to clear. Reserve
+space for both button labels so **Filtered** keeps the same footprint.
+
 If WebGL is unavailable or its context is lost, ECharts has one fixed
 world copy. Clip blank margins and fit the wider strip of a wrapped view.
 Preserve the full applied location filter until the user changes it.
