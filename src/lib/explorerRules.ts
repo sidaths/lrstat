@@ -1,5 +1,10 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey } from '../types/photo';
 
+export const CULLING_RATE_LABELS = {
+  pick_rate: 'Pick Rate (%)',
+  rated_3_plus_rate: 'Rated 3★ or Higher (%)',
+} as const;
+
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'heatmap'].includes(chart);
 }
@@ -13,8 +18,12 @@ const cumulativeAxes = new Set<DimensionKey>([
 /** A stack or slice is meaningful only when its pieces can be added. */
 export function metricIssue(
   { chartType, xDim }: Pick<ExplorerChartConfig, 'chartType'> & { xDim?: DimensionKey },
-  metric: MetricKey
+  metric: MetricKey | 'keeper_rate'
 ): string | null {
+  // Local storage and imported workspace JSON can both contain this retired metric.
+  if (metric === 'keeper_rate') {
+    return 'Keeper Rate combined flags and stars. Choose Pick Rate or Rated 3★ or Higher in Explorer.';
+  }
   const additive = metric === 'count' || metric === 'total_megapixels';
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose Photo Count or Total Megapixels.';

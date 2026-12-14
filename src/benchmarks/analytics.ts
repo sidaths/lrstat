@@ -34,7 +34,7 @@ try {
   const months = new Set(timeline.map(row => row.x_val)).size;
   const represented = timeline.reduce((sum, row) => sum + row.row_count, 0);
   console.log(`Node ${process.version} · ${catalog} entries · ${summary.totalShots} default photos`);
-  console.log(`${summary.keeperCount} keepers · ${develop.virtualCopies} virtual copies`);
+  console.log(`${summary.pickedCount} picked · ${summary.rated3PlusCount} rated 3★ or higher · ${develop.virtualCopies} virtual copies`);
   console.log(`Camera model timeline · ${months} months · ${represented} photos represented`);
   console.log('One warm-up and five timed runs per operation');
   await measure('Reapply cleanup', () => engine.applyCleanupRules(rules));

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -22,8 +22,8 @@ import {
   packChartsIntoRows,
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
-import { chartIssue } from '../lib/explorerRules';
-import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
+import { CULLING_RATE_LABELS } from '../lib/explorerRules';
+import { useExplorerData } from './useExplorerData';
 import type {
   DimensionKey,
   ExplorerChartConfig,
@@ -88,7 +88,7 @@ const METRIC_LABELS: Record<MetricKey, string> = {
   count: 'Photo Count',
   pct: '% of Total',
   cumulative: 'Cumulative Count',
-  keeper_rate: 'Keeper Rate (%)',
+  ...CULLING_RATE_LABELS,
   avg_iso: 'Average ISO',
   median_iso: 'Median ISO',
   avg_focal_length_35mm: 'Avg Focal Length (35mm)',
@@ -129,61 +129,15 @@ function SavedChartCard({
   onDelete,
   onEditInExplorer,
 }: SavedChartCardProps) {
-  const [rows, setRows] = useState<ExplorerRow[]>([]);
-  const [heatCells, setHeatCells] = useState<HeatmapCell[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const { config } = chart;
-  const issue = chartIssue(config);
-
-  useEffect(() => {
-    if (issue) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    (async () => {
-      try {
-        if (config.chartType === 'heatmap') {
-          const cells = await duckdbEngine.queryHeatmap(
-            config.xDim,
-            config.yDim,
-            config.metric,
-            filters,
-            config.hideUnknown
-          );
-          if (!cancelled) {
-            setHeatCells(cells);
-            setRows([]);
-          }
-        } else {
-          const data = await duckdbEngine.queryExplorer(config, filters);
-          if (!cancelled) {
-            setRows(data);
-            setHeatCells([]);
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Query failed');
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [config, filters, issue]);
+  const { rows, heatCells, issue, loading } = useExplorerData(config, filters);
 
   const xLabel = DIMENSION_LABELS[config.xDim];
   const mLabel = METRIC_LABELS[config.metric];
   const bLabel =
     config.breakdownDim === 'none' ? null : DIMENSION_LABELS[config.breakdownDim];
 
-  const subtitle = `${mLabel} · ${formatChartDataSummary(config, rows, heatCells)}`;
+  const subtitle = issue ? undefined : `${mLabel} · ${formatChartDataSummary(config, rows, heatCells)}`;
 
   const isFullHeight = chart.height === 'full';
   const cardHeight = isFullHeight ? 700 : 340;
@@ -299,8 +253,8 @@ function SavedChartCard({
         }
       >
 
-        {error ? (
-          <div className="error-banner">{error}</div>
+        {issue ? (
+          <div className="error-banner">{issue}</div>
         ) : rows.length === 0 && !loading ? (
           <div
             style={{
@@ -353,8 +307,8 @@ function SavedChartCard({
       {...chartOptions}
       height={cardHeight}
       className={gridClass}
-      loading={!issue && loading}
-      emptyMessage={issue ?? error ?? (isEmpty && !loading ? 'No matching data' : undefined)}
+      loading={loading}
+      emptyMessage={issue ?? (isEmpty && !loading ? 'No matching data' : undefined)}
       headerRight={headerButtons}
       onOpenInExplorer={() => onEditInExplorer(config)}
     />

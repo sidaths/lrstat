@@ -5,7 +5,7 @@ import {
   type ExplorerRow,
   type HeatmapCell,
   type ParameterAverageRow,
-  type SummaryKpis,
+  EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
 import { buildHeatmapEChartOption, buildSeriesOption } from '../../lib/chartOptions';
 import {
@@ -34,20 +34,6 @@ const MONTH_LABELS = [
   'Nov',
   'Dec',
 ];
-
-const EMPTY_KPIS: SummaryKpis = {
-  totalShots: 0,
-  keeperCount: 0,
-  keeperRate: 0,
-  camerasCount: 0,
-  lensesCount: 0,
-  countriesCount: 0,
-  shootingDays: 0,
-  medianIso: null,
-  editedPct: 0,
-  minYear: null,
-  maxYear: null,
-};
 
 const YEAR_CAMERA_BASE: Omit<ExplorerChartConfig, 'chartType'> = {
   xDim: 'year',
@@ -121,7 +107,7 @@ export function OverviewDashboard({
   onCrossFilter,
   onOpenInExplorer,
 }: DashboardProps) {
-  const [kpis, setKpis] = useState<SummaryKpis>(EMPTY_KPIS);
+  const [kpis, setKpis] = useState(EMPTY_SUMMARY_KPIS);
   const [yearCameraMode, setYearCameraMode] = useState<'stacked_bar' | 'stacked_bar_100'>(
     'stacked_bar'
   );
@@ -296,9 +282,11 @@ export function OverviewDashboard({
           <span className="kpi-sub">{yearSpanLabel}</span>
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">Keepers</span>
-          <span className="kpi-value">{kpis.keeperCount.toLocaleString()}</span>
-          <span className="kpi-sub">{kpis.keeperRate.toFixed(1)}% keeper rate</span>
+          <span className="kpi-label">Picked</span>
+          <span className="kpi-value">{kpis.pickedCount.toLocaleString()}</span>
+          <span className="kpi-sub">
+            {kpis.totalShots ? `${formatPercentSigFigs(kpis.pickedCount, kpis.totalShots, 3)} pick rate` : 'No matching items'}
+          </span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Camera Models</span>

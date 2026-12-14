@@ -177,12 +177,12 @@ const CAMERAS = [
     height: 5304,
     fileFormat: 'ARW',
     lenses: [
-      { name: 'FE 24-70mm F2.8 GM', weight: 30, focals: [24, 28, 35, 50, 70], apertures: [2.8, 4, 5.6, 8, 11], keeperProb: 0.31 },
-      { name: 'FE 35mm F1.4 ZA', weight: 20, focals: [35], apertures: [1.4, 1.8, 2.0, 2.8, 4, 5.6], keeperProb: 0.44 },
-      { name: 'FE 70-200mm F2.8 GM OSS', weight: 16, focals: [70, 85, 105, 135, 165, 200], apertures: [2.8, 4, 5.6, 8], keeperProb: 0.36 },
-      { name: 'FE 16-35mm F2.8 GM', weight: 10, focals: [16, 20, 24, 28, 35], apertures: [2.8, 4, 5.6, 8, 11], keeperProb: 0.29 },
-      { name: 'Sigma 85mm F1.4 DG HSM Art', weight: 14, focals: [85], apertures: [1.4, 1.8, 2.0, 2.8, 4], keeperProb: 0.48 },
-      { name: 'Tamron 28-75mm F2.8 Di III RXD', weight: 10, focals: [28, 35, 50, 75], apertures: [2.8, 4, 5.6, 8], keeperProb: 0.27 },
+      { name: 'FE 24-70mm F2.8 GM', weight: 30, focals: [24, 28, 35, 50, 70], apertures: [2.8, 4, 5.6, 8, 11], highRatingProb: 0.31 },
+      { name: 'FE 35mm F1.4 ZA', weight: 20, focals: [35], apertures: [1.4, 1.8, 2.0, 2.8, 4, 5.6], highRatingProb: 0.44 },
+      { name: 'FE 70-200mm F2.8 GM OSS', weight: 16, focals: [70, 85, 105, 135, 165, 200], apertures: [2.8, 4, 5.6, 8], highRatingProb: 0.36 },
+      { name: 'FE 16-35mm F2.8 GM', weight: 10, focals: [16, 20, 24, 28, 35], apertures: [2.8, 4, 5.6, 8, 11], highRatingProb: 0.29 },
+      { name: 'Sigma 85mm F1.4 DG HSM Art', weight: 14, focals: [85], apertures: [1.4, 1.8, 2.0, 2.8, 4], highRatingProb: 0.48 },
+      { name: 'Tamron 28-75mm F2.8 Di III RXD', weight: 10, focals: [28, 35, 50, 75], apertures: [2.8, 4, 5.6, 8], highRatingProb: 0.27 },
     ],
   },
   {
@@ -194,11 +194,11 @@ const CAMERAS = [
     height: 4480,
     fileFormat: 'CR2',
     lenses: [
-      { name: 'EF 24-70mm f/2.8L II USM', weight: 32, focals: [24, 28, 35, 50, 70], apertures: [2.8, 4, 5.6, 8], keeperProb: 0.27 },
-      { name: 'EF 50mm f/1.2L USM', weight: 26, focals: [50], apertures: [1.2, 1.4, 2.0, 2.8, 4], keeperProb: 0.47 },
-      { name: 'EF 70-200mm f/2.8L IS II USM', weight: 20, focals: [70, 100, 135, 180, 200], apertures: [2.8, 4, 5.6, 8], keeperProb: 0.34 },
-      { name: 'EF 16-35mm f/2.8L III USM', weight: 12, focals: [16, 20, 24, 35], apertures: [2.8, 4, 8, 11], keeperProb: 0.28 },
-      { name: 'Tamron SP 15-30mm F2.8 Di VC USD', weight: 10, focals: [15, 20, 24, 30], apertures: [2.8, 4, 5.6, 8], keeperProb: 0.3 },
+      { name: 'EF 24-70mm f/2.8L II USM', weight: 32, focals: [24, 28, 35, 50, 70], apertures: [2.8, 4, 5.6, 8], highRatingProb: 0.27 },
+      { name: 'EF 50mm f/1.2L USM', weight: 26, focals: [50], apertures: [1.2, 1.4, 2.0, 2.8, 4], highRatingProb: 0.47 },
+      { name: 'EF 70-200mm f/2.8L IS II USM', weight: 20, focals: [70, 100, 135, 180, 200], apertures: [2.8, 4, 5.6, 8], highRatingProb: 0.34 },
+      { name: 'EF 16-35mm f/2.8L III USM', weight: 12, focals: [16, 20, 24, 35], apertures: [2.8, 4, 8, 11], highRatingProb: 0.28 },
+      { name: 'Tamron SP 15-30mm F2.8 Di VC USD', weight: 10, focals: [15, 20, 24, 30], apertures: [2.8, 4, 5.6, 8], highRatingProb: 0.3 },
     ],
   },
   {
@@ -210,10 +210,10 @@ const CAMERAS = [
     height: 5504,
     fileFormat: 'NEF',
     lenses: [
-      { name: 'Nikkor Z 24-70mm f/4 S', weight: 38, focals: [24, 35, 50, 70], apertures: [4, 5.6, 8, 11], keeperProb: 0.26 },
-      { name: 'Nikkor Z 85mm f/1.8 S', weight: 24, focals: [85], apertures: [1.8, 2.2, 2.8, 4], keeperProb: 0.42 },
-      { name: 'Nikkor Z 14-30mm f/4 S', weight: 20, focals: [14, 18, 24, 30], apertures: [4, 5.6, 8, 11], keeperProb: 0.33 },
-      { name: 'Sigma 35mm F1.4 DG HSM Art', weight: 18, focals: [35], apertures: [1.4, 2.0, 2.8, 4, 5.6], keeperProb: 0.35 },
+      { name: 'Nikkor Z 24-70mm f/4 S', weight: 38, focals: [24, 35, 50, 70], apertures: [4, 5.6, 8, 11], highRatingProb: 0.26 },
+      { name: 'Nikkor Z 85mm f/1.8 S', weight: 24, focals: [85], apertures: [1.8, 2.2, 2.8, 4], highRatingProb: 0.42 },
+      { name: 'Nikkor Z 14-30mm f/4 S', weight: 20, focals: [14, 18, 24, 30], apertures: [4, 5.6, 8, 11], highRatingProb: 0.33 },
+      { name: 'Sigma 35mm F1.4 DG HSM Art', weight: 18, focals: [35], apertures: [1.4, 2.0, 2.8, 4, 5.6], highRatingProb: 0.35 },
     ],
   },
   {
@@ -225,7 +225,7 @@ const CAMERAS = [
     height: 4000,
     fileFormat: 'RAF',
     lenses: [
-      { name: 'Fujinon 23mm f/2', weight: 100, focals: [23], apertures: [2.0, 2.8, 4, 5.6, 8], keeperProb: 0.39 },
+      { name: 'Fujinon 23mm f/2', weight: 100, focals: [23], apertures: [2.0, 2.8, 4, 5.6, 8], highRatingProb: 0.39 },
     ],
   },
   {
@@ -237,7 +237,7 @@ const CAMERAS = [
     height: 5584,
     fileFormat: 'DNG',
     lenses: [
-      { name: 'SUMMILUX 1:1.7/28 ASPH.', weight: 100, focals: [28], apertures: [1.7, 2.0, 2.8, 4, 5.6, 8], keeperProb: 0.45 },
+      { name: 'SUMMILUX 1:1.7/28 ASPH.', weight: 100, focals: [28], apertures: [1.7, 2.0, 2.8, 4, 5.6, 8], highRatingProb: 0.45 },
     ],
   },
   {
@@ -249,7 +249,7 @@ const CAMERAS = [
     height: 3648,
     fileFormat: 'DNG',
     lenses: [
-      { name: 'DJI Mavic 2 Pro (10.3mm f/2.8)', weight: 100, focals: [10.3], focal35Overrides: [28], apertures: [2.8, 4, 5.6, 8], keeperProb: 0.25 },
+      { name: 'DJI Mavic 2 Pro (10.3mm f/2.8)', weight: 100, focals: [10.3], focal35Overrides: [28], apertures: [2.8, 4, 5.6, 8], highRatingProb: 0.25 },
     ],
   },
   {
@@ -261,7 +261,7 @@ const CAMERAS = [
     height: 3024,
     fileFormat: 'HEIC',
     lenses: [
-      { name: 'iPhone XS back dual camera 4.25mm f/1.8', weight: 100, focals: [4.25, 6.0], focal35Overrides: [26, 52], apertures: [1.8, 2.4], keeperProb: 0.19 },
+      { name: 'iPhone XS back dual camera 4.25mm f/1.8', weight: 100, focals: [4.25, 6.0], focal35Overrides: [26, 52], apertures: [1.8, 2.4], highRatingProb: 0.19 },
     ],
   },
 ];
@@ -689,9 +689,10 @@ async function main() {
       const lon = hasGps ? Number((dest.lon + (rand() - 0.5) * 0.25).toFixed(5)) : null;
       const locSource = hasGps ? dest.source : 'none';
 
-      const isKeeper = rand() < lens.keeperProb;
-      const pick = isKeeper ? (rand() < 0.72 ? 1 : 0) : rand() < 0.08 ? -1 : 0;
-      const rating = isKeeper
+      // The sample simulates correlated choices. The chart reads only the pick flag.
+      const highRating = rand() < lens.highRatingProb;
+      const pick = highRating ? (rand() < 0.72 ? 1 : 0) : rand() < 0.08 ? -1 : 0;
+      const rating = highRating
         ? pick === 1
           ? rand() < 0.45
             ? 5
@@ -725,7 +726,7 @@ async function main() {
         const kw = KEYWORD_POOL[Math.floor(rand() * KEYWORD_POOL.length)];
         if (!keywords.includes(kw)) keywords.push(kw);
       }
-      const collections = isKeeper && rand() < 0.55 ? [COLLECTION_POOL[Math.floor(rand() * COLLECTION_POOL.length)]] : [];
+      const collections = highRating && rand() < 0.55 ? [COLLECTION_POOL[Math.floor(rand() * COLLECTION_POOL.length)]] : [];
 
       const row = {
         id: nextId++,
@@ -824,7 +825,7 @@ async function main() {
           apertureBucket: bucketAperture(aperture),
           shutterBucket: bucketShutter(shutterSeconds),
           isoBucket: bucketIso(iso),
-          isKeeper: pick === 1 || rating >= 3,
+          picked: pick === 1,
           isCropped,
           hasAiMasks,
           isHdrEdit: row.is_hdr,
@@ -922,9 +923,9 @@ async function main() {
     hourMap.set(p.hour, (hourMap.get(p.hour) ?? 0) + 1);
     captureSeconds.push(p.captureSeconds);
 
-    const ls = lensMap.get(p.lens) ?? { total: 0, keepers: 0 };
+    const ls = lensMap.get(p.lens) ?? { total: 0, picks: 0 };
     ls.total += 1;
-    if (p.isKeeper) ls.keepers += 1;
+    if (p.picked) ls.picks += 1;
     lensMap.set(p.lens, ls);
 
     if (p.lensBrand !== 'Unknown') {
@@ -1022,11 +1023,11 @@ async function main() {
       x_median: medianSeconds,
     }));
 
-  const topLensesKeeperRows = Array.from(lensMap.entries())
+  const topLensesPickRows = Array.from(lensMap.entries())
     .map(([lens, stats]) => ({
       x_val: lens,
       series_val: 'Total',
-      metric_val: Math.round((stats.keepers / stats.total) * 1000) / 10,
+      metric_val: Math.round((10000 * stats.picks) / stats.total) / 100,
       row_count: stats.total,
     }))
     .sort((a, b) => b.metric_val - a.metric_val)
@@ -1209,7 +1210,7 @@ export const SAMPLE_COUNTRY_ROWS: ExplorerRow[] = ${JSON.stringify(countryRows, 
 
 export const SAMPLE_HOUR_ROWS: ExplorerRow[] = ${JSON.stringify(hourRows, null, 2)};
 
-export const SAMPLE_TOP_LENSES_KEEPER_ROWS: ExplorerRow[] = ${JSON.stringify(topLensesKeeperRows, null, 2)};
+export const SAMPLE_TOP_LENSES_PICK_ROWS: ExplorerRow[] = ${JSON.stringify(topLensesPickRows, null, 2)};
 
 export const SAMPLE_LENS_BRAND_BY_LENS_ROWS: ExplorerRow[] = ${JSON.stringify(lensBrandByLensRows, null, 2)};
 

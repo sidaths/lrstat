@@ -895,14 +895,21 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
   }
 }
 
+// Use the same independent numerators in Overview, Culling and Explorer.
+export const CULLING_COUNTS_SQL = {
+  pick_rate: 'COUNT(*) FILTER (WHERE pick = 1)',
+  rated_3_plus_rate: 'COUNT(*) FILTER (WHERE rating >= 3)',
+};
+
 export function getMetricSql(metric: MetricKey): string {
   switch (metric) {
     case 'count':
     case 'pct':
     case 'cumulative':
       return 'CAST(COUNT(*) AS DOUBLE)';
-    case 'keeper_rate':
-      return 'ROUND(100.0 * AVG(CASE WHEN pick = 1 OR rating >= 3 THEN 1.0 ELSE 0.0 END), 2)';
+    case 'pick_rate':
+    case 'rated_3_plus_rate':
+      return `ROUND(100.0 * ${CULLING_COUNTS_SQL[metric]} / NULLIF(COUNT(*), 0), 2)`;
     case 'avg_iso':
       return 'ROUND(AVG(iso), 1)';
     case 'median_iso':

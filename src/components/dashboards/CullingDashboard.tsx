@@ -1,51 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatPercentSigFigs } from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
+import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
+import type { CULLING_RATE_LABELS } from '../../lib/explorerRules';
 import {
   duckdbEngine,
   type DevelopStats,
   type ExplorerRow,
-  type SummaryKpis,
+  EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
 import type { ExplorerChartConfig } from '../../types/photo';
 import type { DashboardProps } from './types';
-
-const EMPTY_KPIS: SummaryKpis = {
-  totalShots: 0,
-  keeperCount: 0,
-  keeperRate: 0,
-  camerasCount: 0,
-  lensesCount: 0,
-  countriesCount: 0,
-  shootingDays: 0,
-  medianIso: null,
-  editedPct: 0,
-  minYear: null,
-  maxYear: null,
-};
-
-const KEEPER_CAMERA_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'camera',
-  yDim: 'camera',
-  breakdownDim: 'none',
-  metric: 'keeper_rate',
-  topN: 15,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
-
-const KEEPER_LENS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'lens',
-  yDim: 'lens',
-  breakdownDim: 'none',
-  metric: 'keeper_rate',
-  topN: 15,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
 
 const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
   chartType: 'pie',
@@ -102,9 +68,45 @@ const TOP_COLLECTIONS_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
-function formatPct(part: number, total: number): string {
-  if (total <= 0) return '0.0%';
-  return `${((part / total) * 100).toFixed(1)}%`;
+function filteredShare(part: number, total: number): string {
+  const pct = formatPercentSigFigs(part, total, 3);
+  return pct ? `${pct} of filtered items` : 'No matching items';
+}
+
+type RateChartProps = Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
+  dimension: 'camera' | 'lens';
+  onSelect: (name: string) => void;
+};
+
+function CullingRateChart({ dimension, filters, theme, onOpenInExplorer, onSelect }: RateChartProps) {
+  const [metric, setMetric] = useState<keyof typeof CULLING_RATE_LABELS>('pick_rate');
+  const config = useMemo<ExplorerChartConfig>(() => ({
+    chartType: 'hbar', xDim: dimension, yDim: dimension, breakdownDim: 'none',
+    metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
+  }), [dimension, metric]);
+  const { rows, issue, loading } = useExplorerData(config, filters);
+  const option = useMemo(() => buildSeriesOption(config, rows, theme), [config, rows, theme]);
+  const label = dimension === 'camera' ? 'Camera Model' : 'Lens';
+  const picks = metric === 'pick_rate';
+  return (
+    <EChartCard
+      className="col-6"
+      title={`${picks ? 'Pick Rate' : 'Rated 3★ or Higher'} by ${label}`}
+      subtitle={picks ? 'Share flagged as picked, at any rating' : 'Share rated at least 3★, with any flag'}
+      height={360}
+      loading={loading}
+      emptyMessage={issue ?? (!loading && rows.length === 0 ? 'No matching data' : undefined)}
+      option={option}
+      headerRight={
+        <div className="segmented" role="group" aria-label={`${label} rate`}>
+          <button type="button" aria-pressed={picks} onClick={() => setMetric('pick_rate')}>Picks</button>
+          <button type="button" aria-pressed={!picks} onClick={() => setMetric('rated_3_plus_rate')}>3★+</button>
+        </div>
+      }
+      onPointClick={p => onSelect(p.name)}
+      onOpenInExplorer={() => onOpenInExplorer(config)}
+    />
+  );
 }
 
 export function CullingDashboard({
@@ -114,10 +116,8 @@ export function CullingDashboard({
   onOpenInExplorer,
 }: DashboardProps) {
   const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState<SummaryKpis>(EMPTY_KPIS);
+  const [kpis, setKpis] = useState(EMPTY_SUMMARY_KPIS);
   const [devStats, setDevStats] = useState<DevelopStats | null>(null);
-  const [keeperCameraRows, setKeeperCameraRows] = useState<ExplorerRow[]>([]);
-  const [keeperLensRows, setKeeperLensRows] = useState<ExplorerRow[]>([]);
   const [fileFormatRows, setFileFormatRows] = useState<ExplorerRow[]>([]);
   const [orientationRows, setOrientationRows] = useState<ExplorerRow[]>([]);
   const [colorLabelRows, setColorLabelRows] = useState<ExplorerRow[]>([]);
@@ -131,8 +131,6 @@ export function CullingDashboard({
     Promise.all([
       duckdbEngine.querySummaryKpis(filters),
       duckdbEngine.queryDevelopStats(filters),
-      duckdbEngine.queryExplorer(KEEPER_CAMERA_CONFIG, filters),
-      duckdbEngine.queryExplorer(KEEPER_LENS_CONFIG, filters),
       duckdbEngine.queryExplorer(FILE_FORMAT_CONFIG, filters),
       duckdbEngine.queryExplorer(ORIENTATION_CONFIG, filters),
       duckdbEngine.queryExplorer(COLOR_LABEL_CONFIG, filters),
@@ -143,8 +141,6 @@ export function CullingDashboard({
         ([
           summaryKpis,
           developStats,
-          camRows,
-          lensRows,
           fmtRows,
           orientRows,
           colorRows,
@@ -154,8 +150,6 @@ export function CullingDashboard({
           if (!active) return;
           setKpis(summaryKpis);
           setDevStats(developStats);
-          setKeeperCameraRows(camRows.slice(0, KEEPER_CAMERA_CONFIG.topN));
-          setKeeperLensRows(lensRows.slice(0, KEEPER_LENS_CONFIG.topN));
           setFileFormatRows(fmtRows.slice(0, FILE_FORMAT_CONFIG.topN));
           setOrientationRows(orientRows.slice(0, ORIENTATION_CONFIG.topN));
           setColorLabelRows(colorRows.slice(0, COLOR_LABEL_CONFIG.topN));
@@ -176,14 +170,6 @@ export function CullingDashboard({
     };
   }, [filters]);
 
-  const keeperCameraOption = useMemo(
-    () => buildSeriesOption(KEEPER_CAMERA_CONFIG, keeperCameraRows, theme),
-    [keeperCameraRows, theme]
-  );
-  const keeperLensOption = useMemo(
-    () => buildSeriesOption(KEEPER_LENS_CONFIG, keeperLensRows, theme),
-    [keeperLensRows, theme]
-  );
   const fileFormatOption = useMemo(
     () => buildSeriesOption(FILE_FORMAT_CONFIG, fileFormatRows, theme),
     [fileFormatRows, theme]
@@ -218,9 +204,14 @@ export function CullingDashboard({
       sub: 'matching filters',
     },
     {
-      label: 'Keepers',
-      value: kpis.keeperCount.toLocaleString(),
-      sub: `${kpis.keeperRate}% keeper rate`,
+      label: 'Picked',
+      value: kpis.pickedCount.toLocaleString(),
+      sub: filteredShare(kpis.pickedCount, kpis.totalShots),
+    },
+    {
+      label: 'Rated 3★ or Higher',
+      value: kpis.rated3PlusCount.toLocaleString(),
+      sub: filteredShare(kpis.rated3PlusCount, kpis.totalShots),
     },
     {
       label: 'Virtual Copies',
@@ -232,7 +223,7 @@ export function CullingDashboard({
     {
       label: 'Photos with Detected Faces',
       value: withFaces.toLocaleString(),
-      sub: `${formatPct(withFaces, filteredTotal)} of filtered`,
+      sub: filteredShare(withFaces, filteredTotal),
     },
   ];
 
@@ -249,38 +240,23 @@ export function CullingDashboard({
       </section>
 
       <div className="dashboard-grid">
-        <EChartCard
-          className="col-6"
-          title="Keeper Rate (%) by Camera Model"
-          subtitle="Picked or ≥ 3★ · click bar to filter"
-          height={360}
-          loading={loading}
-          emptyMessage={!loading && keeperCameraRows.length === 0 ? 'No camera model data' : undefined}
-          option={keeperCameraOption}
-          onPointClick={(p) =>
-            onCrossFilter({
-              cameras:
-                filters.cameras.length === 1 && filters.cameras[0] === p.name ? [] : [p.name],
-            })
-          }
-          onOpenInExplorer={() => onOpenInExplorer(KEEPER_CAMERA_CONFIG)}
+        <CullingRateChart
+          dimension="camera"
+          filters={filters}
+          theme={theme}
+          onOpenInExplorer={onOpenInExplorer}
+          onSelect={name => onCrossFilter({
+            cameras: filters.cameras.length === 1 && filters.cameras[0] === name ? [] : [name],
+          })}
         />
-
-        <EChartCard
-          className="col-6"
-          title="Keeper Rate (%) by Lens"
-          subtitle="Picked or ≥ 3★ · click bar to filter"
-          height={360}
-          loading={loading}
-          emptyMessage={!loading && keeperLensRows.length === 0 ? 'No lens data' : undefined}
-          option={keeperLensOption}
-          onPointClick={(p) =>
-            onCrossFilter({
-              lenses:
-                filters.lenses.length === 1 && filters.lenses[0] === p.name ? [] : [p.name],
-            })
-          }
-          onOpenInExplorer={() => onOpenInExplorer(KEEPER_LENS_CONFIG)}
+        <CullingRateChart
+          dimension="lens"
+          filters={filters}
+          theme={theme}
+          onOpenInExplorer={onOpenInExplorer}
+          onSelect={name => onCrossFilter({
+            lenses: filters.lenses.length === 1 && filters.lenses[0] === name ? [] : [name],
+          })}
         />
 
         <EChartCard

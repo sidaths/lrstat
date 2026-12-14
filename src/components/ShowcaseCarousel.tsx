@@ -21,7 +21,7 @@ import {
   SAMPLE_LENS_BRAND_BY_LENS_ROWS,
   SAMPLE_SENSOR_FORMAT_YEAR_ROWS,
   SAMPLE_SHUTTER_ISO_CELLS,
-  SAMPLE_TOP_LENSES_KEEPER_ROWS,
+  SAMPLE_TOP_LENSES_PICK_ROWS,
   SAMPLE_YEAR_CAMERA_ROWS,
 } from '../lib/sampleShowcaseData';
 import type { ResolvedTheme } from '../types/photo';
@@ -276,12 +276,12 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         ),
       },
       {
-        id: 'top-lenses-keeper',
-        title: 'Top Lenses by Keeper Rate',
-        caption: 'Compare which lenses deliver your highest-rated picks.',
+        id: 'top-lenses-picked',
+        title: 'Top Lenses by Pick Rate',
+        caption: 'See how often you flagged photos from each lens as picks.',
         option: buildSeriesOption(
-          { chartType: 'hbar', xDim: 'lens', metric: 'keeper_rate' },
-          SAMPLE_TOP_LENSES_KEEPER_ROWS,
+          { chartType: 'hbar', xDim: 'lens', metric: 'pick_rate' },
+          SAMPLE_TOP_LENSES_PICK_ROWS,
           theme
         ),
       },

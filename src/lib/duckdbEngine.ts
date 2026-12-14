@@ -24,6 +24,7 @@ import {
   buildPopulationClauses,
   buildWhereClause,
   createDefaultFilters,
+  CULLING_COUNTS_SQL,
   EDIT_FEATURE_DEFS,
   OFFLINE_GPS_SQL,
   sqlQuote,
@@ -41,8 +42,8 @@ import { SENSOR_FORMAT_ORDER } from './exifFormat';
 
 export interface SummaryKpis {
   totalShots: number;
-  keeperCount: number;
-  keeperRate: number;
+  pickedCount: number;
+  rated3PlusCount: number;
   camerasCount: number;
   lensesCount: number;
   countriesCount: number;
@@ -52,6 +53,20 @@ export interface SummaryKpis {
   minYear: number | null;
   maxYear: number | null;
 }
+
+export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
+  totalShots: 0,
+  pickedCount: 0,
+  rated3PlusCount: 0,
+  camerasCount: 0,
+  lensesCount: 0,
+  countriesCount: 0,
+  shootingDays: 0,
+  medianIso: null,
+  editedPct: 0,
+  minYear: null,
+  maxYear: null,
+};
 
 export interface BrandedFilterOption {
   value: string;
@@ -625,25 +640,12 @@ export class DuckDbEngine {
   }
 
   async querySummaryKpis(filters: GlobalFilters): Promise<SummaryKpis> {
-    if (!this.hasData) {
-      return {
-        totalShots: 0,
-        keeperCount: 0,
-        keeperRate: 0,
-        camerasCount: 0,
-        lensesCount: 0,
-        countriesCount: 0,
-        shootingDays: 0,
-        medianIso: null,
-        editedPct: 0,
-        minYear: null,
-        maxYear: null,
-      };
-    }
+    if (!this.hasData) return { ...EMPTY_SUMMARY_KPIS };
     const whereSql = buildWhereClause(filters);
     const rows = await this.runRows<{
       total_shots: number;
-      keeper_count: number;
+      picked_count: number;
+      rated_3_plus_count: number;
       cameras_count: number;
       lenses_count: number;
       countries_count: number;
@@ -655,7 +657,8 @@ export class DuckDbEngine {
     }>(`
       SELECT
         COUNT(*) AS total_shots,
-        SUM(CASE WHEN pick = 1 OR rating >= 3 THEN 1 ELSE 0 END) AS keeper_count,
+        ${CULLING_COUNTS_SQL.pick_rate} AS picked_count,
+        ${CULLING_COUNTS_SQL.rated_3_plus_rate} AS rated_3_plus_count,
         COUNT(DISTINCT NULLIF(camera, 'Unknown')) AS cameras_count,
         COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
         COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
@@ -671,12 +674,10 @@ export class DuckDbEngine {
     );
 
     const r = rows[0];
-    const total = Number(r?.total_shots ?? 0);
-    const keepers = Number(r?.keeper_count ?? 0);
     return {
-      totalShots: total,
-      keeperCount: keepers,
-      keeperRate: total > 0 ? Math.round((keepers / total) * 1000) / 10 : 0,
+      totalShots: Number(r?.total_shots ?? 0),
+      pickedCount: Number(r?.picked_count ?? 0),
+      rated3PlusCount: Number(r?.rated_3_plus_count ?? 0),
       camerasCount: Number(r?.cameras_count ?? 0),
       lensesCount: Number(r?.lenses_count ?? 0),
       countriesCount: Number(r?.countries_count ?? 0),

@@ -72,7 +72,7 @@ const WELCOME_FEATURES: WelcomeFeature[] = [
     tone: 'violet',
     title: 'Culling & AI Develop Insights',
     description:
-      'Measure keeper rates, star ratings, color labels, virtual copies, AI masks, Denoise, and HDR/Pano merge workflows.',
+      'Compare pick rates, star ratings, color labels, virtual copies, AI masks, Denoise, and HDR/Pano merge workflows.',
     icon: <Wand2 size={18} aria-hidden="true" />,
   },
   {

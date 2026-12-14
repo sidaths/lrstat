@@ -13,9 +13,9 @@ import { buildExplorerCardOptions, EChartCard } from './EChart';
 import { PanelCard } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { formatChartDataSummary } from '../lib/chartOptions';
-import { chartIssue, configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
+import { CULLING_RATE_LABELS, configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
-import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
+import { useExplorerData } from './useExplorerData';
 import {
   getPresetChartTone,
   type SelectOptionGroup,
@@ -198,7 +198,8 @@ const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     id: 'culling',
     label: 'Culling & Quality',
     options: [
-      { value: 'keeper_rate', label: 'Keeper Rate (%)', keywords: ['pick', 'selection', 'rate'] },
+      { value: 'pick_rate', label: CULLING_RATE_LABELS.pick_rate, keywords: ['flag', 'picked', 'selection'] },
+      { value: 'rated_3_plus_rate', label: CULLING_RATE_LABELS.rated_3_plus_rate, keywords: ['stars', 'rating', 'rate'] },
     ],
   },
   {
@@ -382,13 +383,13 @@ const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
     },
   },
   {
-    label: 'Keeper Rate by Lens',
+    label: 'Pick Rate by Lens',
     config: {
       chartType: 'hbar',
       xDim: 'lens',
       yDim: 'month',
       breakdownDim: 'none',
-      metric: 'keeper_rate',
+      metric: 'pick_rate',
       topN: 15,
       sortOrder: 'metric_desc',
       hideUnknown: true,
@@ -457,9 +458,6 @@ export function ExplorerView({
   onSaveChart,
 }: ExplorerViewProps) {
   const [config, setConfig] = useState<ExplorerChartConfig>(() => configureExplorer(seedConfig ?? DEFAULT_CONFIG));
-  const [rows, setRows] = useState<ExplorerRow[]>([]);
-  const [heatCells, setHeatCells] = useState<HeatmapResult[]>([]);
-  const [loading, setLoading] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
@@ -497,45 +495,7 @@ export function ExplorerView({
     ]
   );
 
-  const issue = chartIssue(queryConfig);
-  useEffect(() => {
-    if (issue) {
-      setLoading(false);
-      setRows([]);
-      setHeatCells([]);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    (async () => {
-      try {
-        if (queryConfig.chartType === 'heatmap') {
-          const cells = await duckdbEngine.queryHeatmap(
-            queryConfig.xDim,
-            queryConfig.yDim,
-            queryConfig.metric,
-            filters,
-            queryConfig.hideUnknown
-          );
-          if (!cancelled) {
-            setHeatCells(cells);
-            setRows([]);
-          }
-        } else {
-          const data = await duckdbEngine.queryExplorer(queryConfig, filters);
-          if (!cancelled) {
-            setRows(data);
-            setHeatCells([]);
-          }
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [queryConfig, filters, issue]);
+  const { rows, heatCells, issue, loading } = useExplorerData(queryConfig, filters);
 
   const limitTarget = config.metric === 'cumulative' && config.breakdownDim === 'none'
     ? null : explorerLimitTarget(config);
@@ -546,9 +506,15 @@ export function ExplorerView({
       return reason ? { ...option, disabled: true, description: reason } : option;
     }),
   }));
+  if (!METRIC_LABELS.has(config.metric)) {
+    metrics.unshift({
+      id: 'unavailable', label: 'Unavailable',
+      options: [{ value: config.metric, label: 'Choose a metric', disabled: true }],
+    });
+  }
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
-  const mLabel = METRIC_LABELS.get(config.metric) ?? config.metric;
+  const mLabel = METRIC_LABELS.get(config.metric) ?? 'Choose a metric';
   const bLabel =
     config.breakdownDim === 'none'
       ? null

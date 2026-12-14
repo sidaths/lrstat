@@ -29,9 +29,22 @@ clear which entries it describes.
   A copy can match even if its original does not. Include each matching original
   and copy once in the denominator, even when copies are already visible.
   Other Develop statistics and face counts keep the ordinary filtered total.
-- A keeper is picked **or** rated at least three stars. An entry satisfying
-  both contributes once. The current definition gives a high rating the same
-  effect regardless of flag. The rate uses all matching entries.
+- **Pick Rate** counts entries flagged Picked. **Rated 3★ or Higher**
+  counts entries with three, four or five stars. Each rate divides its own
+  count by all matching entries in the group, including unflagged, rejected
+  and unrated entries. Both filters still apply. An unrated pick contributes
+  only to the first numerator, a rejected five-star photo only to the second,
+  and a four-star pick to both. The rates overlap and need not sum to 100%.
+  Compare them independently in Culling or Explorer. A percentage for a group
+  cannot serve as the number of observations for a median.
+- The sample's default 3,415 photos include 817 picks and 1,129 rated at
+  least three stars. The welcome lens ranking uses pick flags alone. Saved
+  charts using the old combined `keeper_rate` ask for a new metric because
+  either interpretation would change the meaning of the saved chart.
+- Keep results tied to their chart configuration and filters. Switching
+  from pick rate to star rating changes the label immediately. Keep the
+  previous values out of the table and CSV until the new query succeeds.
+  On failure, surface the error and withhold the export.
 - Count distinct cleaned camera models, lenses and countries, excluding
   `Unknown`. Two cameras with different serial numbers but the same model
   count once and belong to the same group in charts and filters.
@@ -125,7 +138,7 @@ file decoding, browser rendering and storage, and have no CI timing threshold.
 An absent measurement has no numeric value. Explorer and Custom Board leave
 a chart gap, the table shows a dash and CSV leaves the metric empty. Counts
 still describe the contributing rows. A missing series in an observed period
-means zero entries, but it cannot establish an average, median or keeper rate.
+means zero entries, but it cannot establish an average, median or rate.
 
 Overview reports the source counts behind each annual 35mm average. Native
 EXIF takes precedence, even for a camera with a crop override. Otherwise
@@ -145,7 +158,7 @@ For example, counts 2, 0, 3 produce totals 2, 2, 5. Reversing the axis shows
 
 For a metric sort, compute the metric across the contributing rows of each
 X value. Averaging subgroup averages gives small groups too much weight.
-Median, distinct days and keeper rate also need the original observations.
+Median, distinct days and both culling rates also need the original observations.
 Missing values sort last. Breakdown percentages describe the mix within
 each X, so ordering X by share of the entire selection uses its volume.
 Series ranking remains independent of the display order.

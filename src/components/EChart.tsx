@@ -80,7 +80,7 @@ export function buildExplorerCardOptions(
   if (config.chartType === 'heatmap') {
     return {
       option: buildHeatmapEChartOption(
-        heatCells, theme, undefined, undefined, undefined, config.colorScale
+        heatCells, theme, undefined, undefined, undefined, config.colorScale, config.metric
       ),
     };
   }
