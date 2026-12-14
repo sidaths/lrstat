@@ -21,7 +21,7 @@ clear which entries it describes.
   entries without coordinates divided by all catalog entries.
 - The filter preview counts the proposed selection. After Apply, its total
   should agree with Overview, Culling, Develop and Travel for the same filters.
-  The default view uses the stored date validity flag, excludes copies and
+  The default view uses validated capture dates, excludes copies and
   selects photos. A video is one entry regardless of its duration.
 - Virtual copies can have their own ratings, labels and edits. Count each copy
   using its own metadata and all active filters except the copy exclusion.
@@ -167,3 +167,28 @@ the map dimension to Country. An unsupported metric remains visible with
 an explanation. Saving and exporting resume after a valid choice. An
 incompatible saved chart shows guidance and keeps its original settings
 until the user edits it.
+
+## Calendar dates and exposures
+
+Treat capture times as local camera readings. A timezone conversion would
+change the hour and sometimes the shooting day. Require a real Gregorian
+date and a valid clock if supplied. Retain historical scans before 1980.
+Reject the known 1904-01-01 clock reset at explicit midnight, year zero
+and years beyond next year. A date alone has no hour. A clock reading
+of midnight contributes zero seconds. The worker and DuckDB cleanup use
+the same format pattern. Cleanup derives dimensions again from the stored
+capture string so stale day and hour fields cannot disagree with medians.
+
+Shutter ranges include the longer endpoint. A nominal 1/2000 second
+exposure belongs in the first bucket. At six decimal places its APEX Tv
+value is 10.965784, which decodes to 0.000500000098656 seconds. A strict
+comparison would put it in the next bucket.
+
+Use half a unit in the last recorded decimal place (0.0000005 stops)
+as the rounding allowance. Since seconds equal `2^(-Tv)`, multiply each
+nominal upper limit by `2^0.0000005` plus a guard for floating-point error.
+Use these precomputed `SHUTTER_BUCKET_CUTOFFS` for comparisons in the worker
+and DuckDB. Keep the original seconds for medians and the nominal limits
+for chart scales. Grouping by the rounded display string would also move
+genuinely longer exposures. The sample generator uses exact durations.
+The sample test checks the landing heatmap against the query result.

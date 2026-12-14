@@ -11,6 +11,7 @@ import {
   FOCAL_LENGTH_BUCKET_ORDER,
   formatShutterLabel,
   ISO_BUCKET_ORDER,
+  SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
@@ -1023,14 +1024,11 @@ const APERTURE_BUCKET_RANGES: Record<string, readonly [number, number]> = {
   'f/13–16': [13, 16],
 };
 
-const SHUTTER_BUCKET_RANGES: Record<string, readonly [number, number]> = {
-  '1/1000–1/500s': [1 / 1000, 1 / 500],
-  '1/250–1/125s': [1 / 250, 1 / 125],
-  '1/60–1/30s': [1 / 60, 1 / 30],
-  '1/15–1/4s': [1 / 15, 1 / 4],
-  '0.5–1s': [0.5, 1],
-  '2–10s': [2, 10],
-};
+const SHUTTER_BUCKET_RANGES: Record<string, readonly [number, number]> = Object.fromEntries(
+  SHUTTER_BUCKET_LIMITS.slice(1).map(([label, upper], index) => [
+    label, [SHUTTER_BUCKET_LIMITS[index][1], upper],
+  ])
+);
 
 const ISO_BUCKET_RANGES: Record<string, readonly [number, number]> = {
   '125–200': [125, 200],

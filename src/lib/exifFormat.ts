@@ -53,14 +53,27 @@ export function classifySensorFormat(cropFactor: number | null | undefined): str
   return 'Compact / Small';
 }
 
+/** Nominal durations for the labels and chart scale. */
+export const SHUTTER_BUCKET_LIMITS = [
+  ['<=1/2000s', 1 / 2000],
+  ['>1/2000–1/500s', 1 / 500],
+  ['>1/500–1/125s', 1 / 125],
+  ['>1/125–1/30s', 1 / 30],
+  ['>1/30–1/4s', 1 / 4],
+  ['>1/4–1s', 1],
+  ['>1–10s', 10],
+] as const;
+
+// Rounding APEX Tv to six decimal places can lengthen 2^(-Tv) by up
+// to half a millionth of a stop. The epsilon term covers floating-point
+// error at that edge. Adjust only the comparison, never the measurement.
+const SHUTTER_LIMIT_FACTOR = 2 ** 0.5e-6 + 4 * Number.EPSILON;
+export const SHUTTER_BUCKET_CUTOFFS = SHUTTER_BUCKET_LIMITS.map(
+  ([label, seconds]) => [label, seconds * SHUTTER_LIMIT_FACTOR] as const
+);
+
 export const SHUTTER_BUCKET_ORDER = [
-  '<=1/2000s',
-  '1/1000–1/500s',
-  '1/250–1/125s',
-  '1/60–1/30s',
-  '1/15–1/4s',
-  '0.5–1s',
-  '2–10s',
+  ...SHUTTER_BUCKET_LIMITS.map(([label]) => label),
   '>10s',
   'Unknown',
 ] as const;
@@ -122,13 +135,9 @@ export function formatShutterLabel(seconds: number | null): string {
 
 export function bucketShutter(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return 'Unknown';
-  if (seconds <= 1 / 1500) return '<=1/2000s';
-  if (seconds <= 1 / 360) return '1/1000–1/500s';
-  if (seconds <= 1 / 90) return '1/250–1/125s';
-  if (seconds <= 1 / 22) return '1/60–1/30s';
-  if (seconds <= 0.35) return '1/15–1/4s';
-  if (seconds <= 1.5) return '0.5–1s';
-  if (seconds <= 10.5) return '2–10s';
+  for (const [label, maxSeconds] of SHUTTER_BUCKET_CUTOFFS) {
+    if (seconds <= maxSeconds) return label;
+  }
   return '>10s';
 }
 
@@ -178,72 +187,54 @@ export interface ParsedCaptureTime {
   dateValid: boolean;
 }
 
-const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/;
-const CURRENT_MAX_YEAR = new Date().getFullYear() + 1;
+// Use the same syntax in DuckDB to restore capture dimensions from snapshots.
+export const CAPTURE_TIME_PATTERN =
+  String.raw`^(\d{4}-\d{2}-\d{2})(?:[T ]((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?)`
+  + String.raw`(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$`;
+export const CAPTURE_CLOCK_SENTINEL_DATE = '1904-01-01';
+export const CAPTURE_MAX_YEAR = new Date().getFullYear() + 1;
+const CAPTURE_TIME_RE = new RegExp(CAPTURE_TIME_PATTERN);
+
 const DAY_OF_WEEK_CACHE_LIMIT = 50_000;
 const dayOfWeekCache = new Map<number, number>();
 
 export function parseCaptureTime(raw: string | null | undefined): ParsedCaptureTime {
-  if (!raw) {
-    return {
-      captureTime: null,
-      year: null,
-      month: null,
-      day: null,
-      hour: null,
-      dayOfWeek: null,
-      dateValid: false,
-    };
-  }
-  const trimmed = raw.trim();
-  const m = ISO_RE.exec(trimmed);
-  if (!m) {
-    return {
-      captureTime: raw,
-      year: null,
-      month: null,
-      day: null,
-      hour: null,
-      dayOfWeek: null,
-      dateValid: false,
-    };
-  }
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
-  const hour = m[4] !== undefined ? Number(m[4]) : null;
-  const dateValid =
-    year >= 1980 &&
-    year <= CURRENT_MAX_YEAR &&
-    month >= 1 &&
-    month <= 12 &&
-    day >= 1 &&
-    day <= 31;
+  const captureTime = raw?.trim() || null;
+  const invalid: ParsedCaptureTime = {
+    captureTime, year: null, month: null, day: null, hour: null, dayOfWeek: null, dateValid: false,
+  };
+  const m = captureTime && CAPTURE_TIME_RE.exec(captureTime);
+  if (!m) return invalid;
 
-  // Compute day of week in UTC from calendar Y/M/D (cached per unique date)
-  let dayOfWeek: number | null = null;
-  if (dateValid) {
-    const dateKey = year * 10000 + month * 100 + day;
-    const cachedDow = dayOfWeekCache.get(dateKey);
-    if (cachedDow !== undefined) {
-      dayOfWeek = cachedDow;
-    } else {
-      dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-      if (dayOfWeekCache.size >= DAY_OF_WEEK_CACHE_LIMIT) {
-        dayOfWeekCache.clear();
-      }
-      dayOfWeekCache.set(dateKey, dayOfWeek);
+  const [, dateText, clock] = m;
+  const year = Number(dateText.slice(0, 4));
+  const month = Number(dateText.slice(5, 7));
+  const day = Number(dateText.slice(8, 10));
+  if (year === 0 || year > CAPTURE_MAX_YEAR) return invalid;
+
+  if (dateText === CAPTURE_CLOCK_SENTINEL_DATE && clock && !/[1-9]/.test(clock)) {
+    return invalid;
+  }
+
+  // UTC preserves the date on the camera, including for captures with offsets.
+  const dateKey = year * 10000 + month * 100 + day;
+  let dayOfWeek = dayOfWeekCache.get(dateKey);
+  if (dayOfWeek === undefined) {
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+      return invalid;
     }
+    dayOfWeek = date.getUTCDay();
+    if (dayOfWeekCache.size >= DAY_OF_WEEK_CACHE_LIMIT) dayOfWeekCache.clear();
+    dayOfWeekCache.set(dateKey, dayOfWeek);
   }
 
   return {
-    captureTime: trimmed,
-    year: dateValid ? year : null,
-    month: dateValid ? month : null,
-    day: dateValid ? day : null,
-    hour: dateValid && hour !== null && hour >= 0 && hour <= 23 ? hour : null,
+    captureTime, year, month, day,
+    hour: clock ? Number(clock.slice(0, 2)) : null,
     dayOfWeek,
-    dateValid,
+    dateValid: true,
   };
 }
 

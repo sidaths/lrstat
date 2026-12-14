@@ -1017,9 +1017,9 @@ describe('chartOptions theming', () => {
     expect(apertureOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: f/2.8');
 
     const shutterRows: ExplorerRow[] = [
-      { x_val: '1/1000–1/500s', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 0.005 },
-      { x_val: '1/250–1/125s', series_val: 'Total', metric_val: 60, row_count: 60, x_median: 0.005 },
-      { x_val: '1/60–1/30s', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 0.005 },
+      { x_val: '>1/2000–1/500s', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 0.005 },
+      { x_val: '>1/500–1/125s', series_val: 'Total', metric_val: 60, row_count: 60, x_median: 0.005 },
+      { x_val: '>1/125–1/30s', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 0.005 },
     ];
     const shutterOpt = buildSeriesOption(
       { chartType: 'area', metric: 'count', xDim: 'shutter_bucket' },
@@ -1093,11 +1093,11 @@ describe('chartOptions theming', () => {
     expect(apertureInterp?.label).toBe('f/2.5');
 
     const shutterInterp = computeAreaMedian(
-      ['1/1000–1/500s', '1/250–1/125s', '1/60–1/30s'],
+      ['>1/2000–1/500s', '>1/500–1/125s', '>1/125–1/30s'],
       [25, 50, 25],
       'shutter_bucket'
     );
-    expect(shutterInterp?.label).toBe('1/177s');
+    expect(shutterInterp?.label).toBe('1/250s');
 
     const isoInterp = computeAreaMedian(
       ['125–200', '250–400', '500–800'],

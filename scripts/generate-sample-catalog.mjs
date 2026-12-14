@@ -96,13 +96,13 @@ function formatShutterLabel(seconds) {
 
 function bucketShutter(seconds) {
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return 'Unknown';
-  if (seconds <= 1 / 1500) return '<=1/2000s';
-  if (seconds <= 1 / 360) return '1/1000–1/500s';
-  if (seconds <= 1 / 90) return '1/250–1/125s';
-  if (seconds <= 1 / 22) return '1/60–1/30s';
-  if (seconds <= 0.35) return '1/15–1/4s';
-  if (seconds <= 1.5) return '0.5–1s';
-  if (seconds <= 10.5) return '2–10s';
+  if (seconds <= 1 / 2000) return '<=1/2000s';
+  if (seconds <= 1 / 500) return '>1/2000–1/500s';
+  if (seconds <= 1 / 125) return '>1/500–1/125s';
+  if (seconds <= 1 / 30) return '>1/125–1/30s';
+  if (seconds <= 1 / 4) return '>1/30–1/4s';
+  if (seconds <= 1) return '>1/4–1s';
+  if (seconds <= 10) return '>1–10s';
   return '>10s';
 }
 

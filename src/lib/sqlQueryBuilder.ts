@@ -10,9 +10,13 @@ import type {
 } from '../types/photo';
 import {
   APERTURE_BUCKET_ORDER,
+  CAPTURE_CLOCK_SENTINEL_DATE,
+  CAPTURE_MAX_YEAR,
+  CAPTURE_TIME_PATTERN,
   FOCAL_LENGTH_BUCKET_ORDER,
   ISO_BUCKET_ORDER,
   SENSOR_FORMAT_ORDER,
+  SHUTTER_BUCKET_CUTOFFS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 
@@ -195,6 +199,16 @@ export function buildSensorFormatSql(colExpr: string): string {
   END`;
 }
 
+function buildShutterBucketSql(colExpr: string): string {
+  return `CASE
+    WHEN ${colExpr} IS NULL OR NOT isfinite(${colExpr}) OR ${colExpr} <= 0 THEN 'Unknown'
+    ${SHUTTER_BUCKET_CUTOFFS.map(([label, maxSeconds]) =>
+      `WHEN ${colExpr} <= ${maxSeconds} THEN ${sqlQuote(label)}`
+    ).join('\n    ')}
+    ELSE '>10s'
+  END`;
+}
+
 /**
  * Builds SQL that materializes `photos_clean` as a DuckDB table using
  * distinct-value lookup CTEs so regexes and alias joins evaluate once per
@@ -312,9 +326,38 @@ WITH
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
   ),
+  capture_parts AS (
+    SELECT *, regexp_extract(TRIM(capture_time), ${sqlQuote(CAPTURE_TIME_PATTERN)}, ['date_text', 'clock']) AS capture_parts
+    FROM photos_raw
+  ),
+  parsed_capture AS (
+    SELECT * EXCLUDE (capture_parts),
+      TRY_CAST(capture_parts.date_text AS DATE) AS parsed_date,
+      3600 * TRY_CAST(split_part(capture_parts.clock, ':', 1) AS INTEGER)
+        + 60 * TRY_CAST(split_part(capture_parts.clock, ':', 2) AS INTEGER)
+        + COALESCE(TRY_CAST(split_part(capture_parts.clock, ':', 3) AS DOUBLE), 0) AS clock_seconds
+    FROM capture_parts
+  ),
+  validated_capture AS (
+    SELECT * EXCLUDE (parsed_date),
+      CASE WHEN YEAR(parsed_date) BETWEEN 1 AND ${CAPTURE_MAX_YEAR}
+        AND NOT (parsed_date = DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)} AND clock_seconds IS NOT DISTINCT FROM 0)
+        THEN parsed_date
+      END AS capture_date
+    FROM parsed_capture
+  ),
   enriched AS (
 SELECT
-  p.*,
+  p.* EXCLUDE (capture_date, clock_seconds) REPLACE (
+    p.capture_date IS NOT NULL AS date_valid,
+    YEAR(p.capture_date)::INTEGER AS year,
+    MONTH(p.capture_date)::INTEGER AS month,
+    DAY(p.capture_date)::INTEGER AS day,
+    CASE WHEN p.capture_date IS NOT NULL THEN FLOOR(p.clock_seconds / 3600)::INTEGER END AS hour,
+    DAYOFWEEK(p.capture_date)::INTEGER AS day_of_week,
+    ${buildShutterBucketSql('p.shutter_seconds')} AS shutter_bucket
+  ),
+  CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
   cm.camera,
   lm.lens,
   ctm.country,
@@ -371,7 +414,7 @@ SELECT
     WHEN 'offline_gps' THEN 'Filled by LRStat'
     ELSE 'No Location Name'
   END AS location_source_label
-FROM photos_raw p
+FROM validated_capture p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
 LEFT JOIN lens_map lm ON lm.lens_raw IS NOT DISTINCT FROM p.lens_raw
 LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
