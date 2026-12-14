@@ -330,8 +330,8 @@ export function normalizeCatalogRow(
   const lat = asNum(row[19]);
   const lon = asNum(row[20]);
   const hasGps =
-    Number(row[18] ?? 0) === 1 ||
-    (lat !== null && lon !== null && (Math.abs(lat) > 1e-6 || Math.abs(lon) > 1e-6));
+    lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 &&
+    (Number(row[18] ?? 0) === 1 || Math.abs(lat) > 1e-6 || Math.abs(lon) > 1e-6);
 
   const countryRef = asNum(row[21]);
   const isoCountryRef = asNum(row[22]);
@@ -441,8 +441,8 @@ export function normalizeCatalogRow(
     iso_bucket: bucketIso(iso),
     flash_fired: flashFired,
     has_gps: hasGps,
-    lat,
-    lon,
+    lat: hasGps ? lat : null,
+    lon: hasGps ? lon : null,
     country_raw: countryRaw,
     iso_country_code: isoCountryCode,
     state,

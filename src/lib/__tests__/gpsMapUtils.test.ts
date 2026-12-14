@@ -27,6 +27,7 @@ import {
   normalizeMapLibreBounds,
   OPENFREEMAP_STYLES,
   padBounds,
+  pointInGpsBounds,
   probeOpenFreeMapStyle,
   projectMercatorY,
   projectWorldGeoJsonToMercator,
@@ -161,6 +162,10 @@ describe('gpsMapUtils', () => {
       minLon: 137.5,
       maxLon: -172.5,
     });
+    expect(padBounds({ ...bounds, minLon: 150, maxLon: 175 }, 0.5, false)).toMatchObject({
+      minLon: 137.5,
+      maxLon: 180,
+    });
     expect(boundsContained(bounds, padded)).toBe(true);
     expect(boundsContained({ ...bounds, minLon: -179, maxLon: -165 }, padded)).toBe(true);
     expect(boundsContained({ ...bounds, minLon: -170, maxLon: 170 }, padded)).toBe(false);
@@ -169,6 +174,18 @@ describe('gpsMapUtils', () => {
     // The offline chart has one world copy. Carry the wider visible side (west on ties).
     expect(computeEChartsGeoViewFromBounds(bounds, 900, 450)?.center[0]).toBe(175);
     expect(computeEChartsGeoViewFromBounds({ ...bounds, maxLon: -160 }, 900, 450)?.center[0]).toBe(-170);
+  });
+
+  it('uses the same inclusive edges for visible cluster centres and viewport filters', () => {
+    const b = { minLat: -20, maxLat: 20, minLon: 170, maxLon: -170 };
+    expect(pointInGpsBounds(-20, 170, b)).toBe(true);
+    expect(pointInGpsBounds(20, -170, b)).toBe(true);
+    expect(pointInGpsBounds(0, 0, b)).toBe(false);
+    expect(pointInGpsBounds(21, 179, b)).toBe(false);
+    expect(pointInGpsBounds(0, -180, { ...b, maxLon: 180 })).toBe(true);
+    expect(pointInGpsBounds(0, 180, { ...b, minLon: -180 })).toBe(true);
+    expect(pointInGpsBounds(0, 180, { ...b, minLon: 180, maxLon: 180 })).toBe(false);
+    expect(boundsNearlyEqual(b, { ...b, minLon: -170, maxLon: 170 })).toBe(false);
   });
 
   it('probes OpenFreeMap style reachability and offline/network failure modes', async () => {

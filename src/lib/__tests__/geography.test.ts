@@ -4,7 +4,7 @@ import { normalizeCatalogRow, type CatalogLookups } from '../../workers/lrcatSql
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { lookupCountryByCoords, preloadCountryLookup } from '../geoLookup';
-import { padBounds } from '../gpsMapUtils';
+import { clipEChartsViewportBounds, padBounds } from '../gpsMapUtils';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 
@@ -79,12 +79,23 @@ describe('GPS analytics across the antimeridian', () => {
     }
   });
 
+  it('matches the offline map’s single visible world and excludes its blank margins', async () => {
+    const eastEdge = clipEChartsViewportBounds(170, -20, 210, 20);
+    const westEdge = clipEChartsViewportBounds(-210, -20, -170, 20);
+    const blank = clipEChartsViewportBounds(181, -20, 210, 20);
+    for (const [bounds, total] of [[eastEdge, 4], [westEdge, 3], [blank, 0]] as const) {
+      expect((await engine.queryGpsPoints(defaults, { bounds })).totalPhotosInView).toBe(total);
+      expect(await engine.queryFilterCount({ ...defaults, locationBounds: bounds })).toBe(total);
+    }
+  });
+
   it('counts precise viewport membership when clusters are loaded for a padded area', async () => {
     const viewport = { ...wrapped, minLat: -16, maxLat: 20, minLon: 175, maxLon: -170 };
     const options = { bounds: padBounds(viewport), countBounds: viewport };
     const result = await engine.queryGpsPoints(defaults, options);
     expect(result.points.reduce((total, point) => total + point.cnt, 0)).toBeGreaterThan(3);
     expect(result.totalPhotosInView).toBe(3);
+    expect(await engine.queryGpsPhotoCount(defaults, viewport)).toBe(3);
   });
 
   it('distinguishes mappable coordinates from Lightroom location names and GPS placeholders', async () => {

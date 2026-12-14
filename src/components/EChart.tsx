@@ -15,12 +15,13 @@ import {
 } from '../lib/chartOptions';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 import { perfMonitor } from '../lib/perfMonitor';
-import { unprojectMercatorY } from '../lib/gpsMapUtils';
+import { clipEChartsViewportBounds, unprojectMercatorY } from '../lib/gpsMapUtils';
+import type { GpsViewportBounds } from '../types/photo';
 
 export interface GeoRoamInfo {
   zoom: number;
   center: [number, number];
-  bounds: { minLat: number; maxLat: number; minLon: number; maxLon: number };
+  bounds: GpsViewportBounds;
 }
 
 /**
@@ -368,16 +369,10 @@ export function EChartCard({
 
       const isMercatorWorld = optionUsesWorldMap(optionRef.current);
       const bounds = valid
-        ? (() => {
-            const latA = isMercatorWorld ? unprojectMercatorY(tl[1]) : tl[1];
-            const latB = isMercatorWorld ? unprojectMercatorY(br[1]) : br[1];
-            return {
-              minLat: Math.max(-90, Math.min(latA, latB)),
-              maxLat: Math.min(90, Math.max(latA, latB)),
-              minLon: Math.max(-180, Math.min(tl[0], br[0])),
-              maxLon: Math.min(180, Math.max(tl[0], br[0])),
-            };
-          })()
+        ? clipEChartsViewportBounds(
+            tl[0], isMercatorWorld ? unprojectMercatorY(tl[1]) : tl[1],
+            br[0], isMercatorWorld ? unprojectMercatorY(br[1]) : br[1]
+          )
         : { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 };
 
       geoRoamRef.current({ zoom, center, bounds });

@@ -135,6 +135,7 @@ export type EditStatusFilter = 'all' | 'edited' | 'unedited';
 export interface GpsViewportBounds {
   minLat: number;
   maxLat: number;
+  // West and east edges in [-180, 180]. West > east crosses the antimeridian.
   minLon: number;
   maxLon: number;
 }

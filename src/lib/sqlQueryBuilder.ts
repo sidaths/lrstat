@@ -5,6 +5,7 @@ import type {
   ExplorerChartConfig,
   FieldCleanupRules,
   GlobalFilters,
+  GpsViewportBounds,
   MetricKey,
   RegexRule,
 } from '../types/photo';
@@ -349,6 +350,7 @@ WITH
   enriched AS (
 SELECT
   p.* EXCLUDE (capture_date, clock_seconds) REPLACE (
+    ${buildGpsPresenceSql('p.')} AS has_gps,
     p.capture_date IS NOT NULL AS date_valid,
     YEAR(p.capture_date)::INTEGER AS year,
     MONTH(p.capture_date)::INTEGER AS month,
@@ -408,7 +410,7 @@ SELECT
     ELSE 'None'
   END AS enhance_type,
   CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
-  CASE WHEN p.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
+  CASE WHEN ${buildGpsPresenceSql('p.')} THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
   CASE p.location_source
     WHEN 'lightroom' THEN 'Included in Lightroom'
     WHEN 'offline_gps' THEN 'Filled by LRStat'
@@ -440,6 +442,34 @@ export function buildPopulationClauses(filters: GlobalFilters): string[] {
     clauses.push('is_virtual_copy = FALSE');
   }
   return clauses;
+}
+
+export function buildGpsPresenceSql(prefix = ''): string {
+  return `COALESCE(${prefix}has_gps AND ${prefix}lat BETWEEN -90 AND 90 AND ${prefix}lon BETWEEN -180 AND 180, FALSE)`;
+}
+
+export function buildGpsBoundsClause(bounds: GpsViewportBounds): string {
+  if (![bounds.minLat, bounds.maxLat, bounds.minLon, bounds.maxLon].every(Number.isFinite)) {
+    return 'FALSE';
+  }
+  const minLat = Math.max(-90, Math.min(90, bounds.minLat));
+  const maxLat = Math.max(-90, Math.min(90, bounds.maxLat));
+  const minLon = Math.max(-180, Math.min(180, bounds.minLon));
+  const maxLon = Math.max(-180, Math.min(180, bounds.maxLon));
+  if (minLat >= maxLat || minLon === maxLon || (minLon === 180 && maxLon === -180)) {
+    return 'FALSE';
+  }
+
+  const minMaxLon = `lon BETWEEN ${minLon} AND ${maxLon}`;
+  let longitude = minMaxLon;
+  if (minLon > maxLon) {
+    longitude = `(lon >= ${minLon} OR lon <= ${maxLon})`;
+  } else if (minLon === -180 && maxLon !== 180) {
+    longitude = `(${minMaxLon} OR lon = 180)`;
+  } else if (maxLon === 180 && minLon !== -180) {
+    longitude = `(${minMaxLon} OR lon = -180)`;
+  }
+  return `has_gps AND lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN ${minLat} AND ${maxLat} AND ${longitude}`;
 }
 
 export function buildWhereClause(filters: GlobalFilters): string {
@@ -541,24 +571,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push(`location_source != 'offline_gps'`);
   }
   if (filters.locationBounds) {
-    const { minLat: rawMinLat, maxLat: rawMaxLat, minLon: rawMinLon, maxLon: rawMaxLon } =
-      filters.locationBounds;
-    if (
-      Number.isFinite(rawMinLat) &&
-      Number.isFinite(rawMaxLat) &&
-      Number.isFinite(rawMinLon) &&
-      Number.isFinite(rawMaxLon)
-    ) {
-      const minLat = Math.max(-90, Math.min(90, rawMinLat));
-      const maxLat = Math.max(-90, Math.min(90, rawMaxLat));
-      const minLon = Math.max(-180, Math.min(180, rawMinLon));
-      const maxLon = Math.max(-180, Math.min(180, rawMaxLon));
-      if (minLat < maxLat && minLon < maxLon) {
-        clauses.push(
-          `lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN ${minLat} AND ${maxLat} AND lon BETWEEN ${minLon} AND ${maxLon}`
-        );
-      }
-    }
+    clauses.push(buildGpsBoundsClause(filters.locationBounds));
   }
   if (filters.focalLengthBucket) {
     clauses.push(`focal_length_bucket = ${sqlQuote(filters.focalLengthBucket)}`);

@@ -313,17 +313,18 @@ export function gpsPointsToGeoJson(points: readonly GpsPointRow[]): GpsPointFeat
 }
 
 function wrapLongitude(lon: number): number {
-  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180;
-  if (wrapped === -180 && lon > 0) return 180;
-  return wrapped;
+  const remainder = lon % 360;
+  if (remainder < -180) return remainder + 360;
+  if (remainder > 180) return remainder - 360;
+  return remainder;
 }
 
-/**
- * Normalizes a MapLibre viewport bounding box into `[-90, 90]` latitude and
- * `[-180, 180]` longitude bounds suitable for DuckDB SQL `BETWEEN` filtering.
- * When the viewport spans the full globe or crosses the antimeridian, falls
- * back to `[-180, 180]` longitude so neither hemisphere is dropped.
- */
+function longitudeSpan(bounds: GpsViewportBounds): number {
+  const span = bounds.maxLon - bounds.minLon;
+  return span < 0 ? span + 360 : span;
+}
+
+// MapLibre may return an unwrapped viewport or a west/east pair across ±180°.
 export function normalizeMapLibreBounds(
   swLon: number,
   swLat: number,
@@ -335,28 +336,32 @@ export function normalizeMapLibreBounds(
   const minLat = Math.min(safeSwLat, safeNeLat);
   const maxLat = Math.max(safeSwLat, safeNeLat);
 
-  if (!Number.isFinite(swLon) || !Number.isFinite(neLon) || neLon - swLon >= 359) {
+  if (!Number.isFinite(swLon) || !Number.isFinite(neLon) || Math.abs(neLon - swLon) >= 360) {
     return { minLat, maxLat, minLon: -180, maxLon: 180 };
   }
 
   const wrappedWest = wrapLongitude(swLon);
   const wrappedEast = wrapLongitude(neLon);
-  if (wrappedWest <= wrappedEast) {
-    return { minLat, maxLat, minLon: wrappedWest, maxLon: wrappedEast };
-  }
-
-  return { minLat, maxLat, minLon: -180, maxLon: 180 };
+  const minLon = wrappedWest === 180 ? -180 : wrappedWest;
+  const maxLon = swLon === neLon ? minLon : wrappedEast === -180 ? 180 : wrappedEast;
+  return { minLat, maxLat, minLon, maxLon };
 }
 
-export function padBounds(bounds: GpsViewportBounds, marginFactor = 0.5): GpsViewportBounds {
-  const latSpan = Math.max(0.5, bounds.maxLat - bounds.minLat);
-  const lonSpan = Math.max(0.5, bounds.maxLon - bounds.minLon);
-  return {
-    minLat: Math.max(-90, bounds.minLat - latSpan * marginFactor),
-    maxLat: Math.min(90, bounds.maxLat + latSpan * marginFactor),
-    minLon: Math.max(-180, bounds.minLon - lonSpan * marginFactor),
-    maxLon: Math.min(180, bounds.maxLon + lonSpan * marginFactor),
-  };
+export function padBounds(
+  bounds: GpsViewportBounds, marginFactor = 0.5, wrap = true
+): GpsViewportBounds {
+  const latSpan = bounds.maxLat - bounds.minLat;
+  const lonSpan = longitudeSpan(bounds);
+  if (latSpan <= 0 || lonSpan <= 0 || marginFactor <= 0) return bounds;
+  const latMargin = Math.max(0.5, latSpan) * marginFactor;
+  const lonMargin = Math.max(0.5, lonSpan) * marginFactor;
+  const expand = wrap ? normalizeMapLibreBounds : clipEChartsViewportBounds;
+  return expand(
+    bounds.minLon - lonMargin,
+    bounds.minLat - latMargin,
+    bounds.minLon + lonSpan + lonMargin,
+    bounds.maxLat + latMargin
+  );
 }
 
 export function boundsContained(
@@ -365,11 +370,14 @@ export function boundsContained(
 ): boolean {
   if (!outer) return true;
   if (!inner) return false;
+  const outerSpan = longitudeSpan(outer);
+  const innerSpan = longitudeSpan(inner);
+  const westOffset = inner.minLon - outer.minLon;
+  const eastwardOffset = westOffset < 0 ? westOffset + 360 : westOffset;
   return (
     inner.minLat >= outer.minLat &&
     inner.maxLat <= outer.maxLat &&
-    inner.minLon >= outer.minLon &&
-    inner.maxLon <= outer.maxLon
+    (outerSpan === 360 || eastwardOffset + innerSpan <= outerSpan)
   );
 }
 
@@ -388,8 +396,9 @@ export function isSubGlobalBounds(bounds: GpsViewportBounds | null | undefined):
   ) {
     return false;
   }
-  if (minLat >= maxLat || minLon >= maxLon) return false;
-  return maxLon - minLon < 300 || maxLat - minLat < 115;
+  const lonSpan = longitudeSpan(bounds);
+  if (minLat >= maxLat || lonSpan <= 0) return false;
+  return lonSpan < 300 || maxLat - minLat < 115;
 }
 
 /**
@@ -404,9 +413,43 @@ export function boundsNearlyEqual(
   return (
     Math.abs(a.minLat - b.minLat) <= eps &&
     Math.abs(a.maxLat - b.maxLat) <= eps &&
-    Math.abs(a.minLon - b.minLon) <= eps &&
-    Math.abs(a.maxLon - b.maxLon) <= eps
+    Math.abs(wrapLongitude(a.minLon - b.minLon)) <= eps &&
+    Math.abs(wrapLongitude(a.maxLon - b.maxLon)) <= eps &&
+    Math.abs(longitudeSpan(a) - longitudeSpan(b)) <= 2 * eps
   );
+}
+
+export function pointInGpsBounds(lat: number, lon: number, bounds: GpsViewportBounds): boolean {
+  if (
+    lat < bounds.minLat || lat > bounds.maxLat ||
+    longitudeSpan(bounds) <= 0 || bounds.minLat >= bounds.maxLat
+  ) {
+    return false;
+  }
+  const inLongitudeRange = (value: number) => bounds.minLon > bounds.maxLon
+    ? value >= bounds.minLon || value <= bounds.maxLon
+    : value >= bounds.minLon && value <= bounds.maxLon;
+  return inLongitudeRange(lon) || (Math.abs(lon) === 180 && inLongitudeRange(-lon));
+}
+
+// ECharts draws one copy of the world, so blank space past its edge has no locations.
+export function clipEChartsViewportBounds(
+  west: number, south: number, east: number, north: number
+): GpsViewportBounds {
+  return {
+    minLat: Math.max(-90, Math.min(90, Math.min(south, north))),
+    maxLat: Math.max(-90, Math.min(90, Math.max(south, north))),
+    minLon: Math.max(-180, Math.min(180, Math.min(west, east))),
+    maxLon: Math.max(-180, Math.min(180, Math.max(west, east))),
+  };
+}
+
+// When carrying a wrapped online view to ECharts, fit its wider side.
+export function toEChartsGpsBounds(bounds: GpsViewportBounds): GpsViewportBounds {
+  if (bounds.minLon <= bounds.maxLon) return bounds;
+  return 180 - bounds.minLon >= bounds.maxLon + 180
+    ? { ...bounds, maxLon: 180 }
+    : { ...bounds, minLon: -180 };
 }
 
 function formatLatEdge(lat: number, decimals: number): string {
@@ -425,7 +468,7 @@ function formatLonEdge(lon: number, decimals: number): string {
  */
 export function formatBoundsShort(bounds: GpsViewportBounds): string {
   const latSpan = Math.abs(bounds.maxLat - bounds.minLat);
-  const lonSpan = Math.abs(bounds.maxLon - bounds.minLon);
+  const lonSpan = longitudeSpan(bounds);
   const decimals = Math.min(latSpan, lonSpan) < 2 ? 2 : 1;
   return `${formatLatEdge(bounds.minLat, decimals)}–${formatLatEdge(bounds.maxLat, decimals)}, ${formatLonEdge(bounds.minLon, decimals)}–${formatLonEdge(bounds.maxLon, decimals)}`;
 }
@@ -443,22 +486,15 @@ export function toMapLibreFitBounds(
   }
   let minLat = Math.max(-82, Math.min(82, bounds.minLat));
   let maxLat = Math.max(-82, Math.min(82, bounds.maxLat));
-  let minLon = Math.max(-179, Math.min(179, bounds.minLon));
-  let maxLon = Math.max(-179, Math.min(179, bounds.maxLon));
 
   if (minLat >= maxLat) {
     const mid = Math.max(-81.99, Math.min(81.99, (minLat + maxLat) / 2));
     minLat = mid - 0.005;
     maxLat = mid + 0.005;
   }
-  if (minLon >= maxLon) {
-    const mid = Math.max(-178.99, Math.min(178.99, (minLon + maxLon) / 2));
-    minLon = mid - 0.005;
-    maxLon = mid + 0.005;
-  }
   return [
-    [minLon, minLat],
-    [maxLon, maxLat],
+    [bounds.minLon, minLat],
+    [bounds.minLon + longitudeSpan(bounds), maxLat],
   ];
 }
 
@@ -528,14 +564,15 @@ export function computeEChartsGeoViewFromBounds(
     (viewAspect >= geoAspect ? worldHeight : worldHeight * (geoAspect / viewAspect)) /
     ECHARTS_DEFAULT_BOX_FIT;
 
-  const minY = projectMercatorY(bounds.minLat);
-  const maxY = projectMercatorY(bounds.maxLat);
+  const fit = toEChartsGpsBounds(bounds);
+  const minY = projectMercatorY(fit.minLat);
+  const maxY = projectMercatorY(fit.maxLat);
   const center: [number, number] = [
-    (bounds.minLon + bounds.maxLon) / 2,
+    (fit.minLon + fit.maxLon) / 2,
     (minY + maxY) / 2,
   ];
 
-  const zoomX = lonSpanAtZoom1 / Math.max(0.05, bounds.maxLon - bounds.minLon);
+  const zoomX = lonSpanAtZoom1 / Math.max(0.05, fit.maxLon - fit.minLon);
   const zoomY = mercYSpanAtZoom1 / Math.max(0.05, maxY - minY);
   const zoom = Math.max(1, Math.min(180, Number(Math.min(zoomX, zoomY).toFixed(4))));
   return { zoom, center };

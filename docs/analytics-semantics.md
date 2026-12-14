@@ -215,3 +215,29 @@ The bundled rules apply to new workspaces and explicit resets. A saved rule
 set contains both defaults and personal edits. Replacing it automatically
 could undo a deliberate identification. Review or disable individual old
 aliases in existing workspaces to keep any personal mappings.
+
+## Map selections and GPS coverage
+
+GPS coverage requires a complete coordinate pair within latitude ±90° and
+longitude ±180°. Keep explicit GPS at (0, 0). Ignore the unflagged zero
+placeholder. A location name can exist independently of GPS. Preserve
+Lightroom names and permit offline inference only when enabled. The local
+lookup can identify land and nearby coastlines. Open ocean can stay unnamed.
+
+Treat the two longitude fields as west and east edges. West greater than
+east crosses the date line. For example, 170°E through 170°W covers a
+20° strip that excludes Greenwich. Both edges are inclusive and ±180°
+represent the same meridian. An empty or invalid viewport matches nothing.
+Use the same SQL for GPS queries and the applied catalog filter.
+
+Cluster requests include a padded area for smooth panning. A cluster can
+straddle the viewport boundary and the query can cap the number of clusters.
+Count items from the underlying rows within the exact viewport, even on a
+cache hit. Use cluster centres only for the displayed cluster count. When
+the initial load and a pan overlap, only the newest request can publish
+points, counts and readiness.
+
+MapLibre can display adjacent copies of the world. The offline ECharts map
+has one copy. Clip blank margins and, when falling back from a wrapped
+viewport, fit the wider of the two visible strips. Preserve any applied
+catalog filter until the user changes it.
