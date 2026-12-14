@@ -952,19 +952,18 @@ function buildFromWithUnnest(
     }
   }
 
-  let from = 'FROM photos_clean';
   if (unnestCols.size > 0) {
-    const joins: string[] = [];
+    // A correlated CROSS JOIN forces DuckDB to pair each list with its
+    // source row again. Project each list in its own layer instead. Two
+    // UNNESTs in one SELECT would zip keywords and collections by position.
+    let source = `photos_clean ${whereSql}`;
     for (const [col, alias] of unnestCols.entries()) {
-      joins.push(`CROSS JOIN UNNEST(${col}) AS _u_${alias}(${alias})`);
+      source = `(SELECT *, UNNEST(${col}) AS ${alias} FROM ${source})`;
     }
-    from = `FROM (SELECT * FROM photos_clean ${whereSql}) _base ${joins.join(' ')}`;
-    if (extraConditions.length > 0) {
-      from += ` WHERE ${extraConditions.join(' AND ')}`;
-    }
-    return from;
+    return `FROM ${source}${extraConditions.length ? ` WHERE ${extraConditions.join(' AND ')}` : ''}`;
   }
 
+  const from = 'FROM photos_clean';
   const allConds: string[] = [];
   if (whereSql) {
     allConds.push(whereSql.replace(/^WHERE\s+/i, ''));
