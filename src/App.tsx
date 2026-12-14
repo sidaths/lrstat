@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FolderUp } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
+import { CacheBootPanel, type BootLoadState } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header, type ActiveTab } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
@@ -82,6 +83,11 @@ export function App() {
   const [ingestBusy, setIngestBusy] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
+  const [bootState, setBootState] = useState<BootLoadState>({
+    phase: 'searching',
+    percent: null,
+    statusMessage: 'Searching browser cache for saved snapshot...',
+  });
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
   const [cleanupVersion, setCleanupVersion] = useState(0);
   const cleanupApplySeqRef = useRef(0);
@@ -151,14 +157,54 @@ export function App() {
     (async () => {
       try {
         const cached = await perfMonitor.measureAsync('storage', 'boot:loadSnapshot', () =>
-          localSnapshotStore.loadSnapshot()
+          localSnapshotStore.loadSnapshot((ev) => {
+            if (cancelled) return;
+            if (ev.phase === 'searching') {
+              setBootState({
+                phase: 'searching',
+                percent: null,
+                statusMessage: 'Searching browser cache for saved snapshot...',
+              });
+            } else if (ev.phase === 'found') {
+              setBootState({
+                phase: 'found',
+                percent: 12,
+                statusMessage: 'Cached snapshot found',
+                metadata: ev.metadata,
+              });
+            } else if (ev.phase === 'reading') {
+              const ratio =
+                ev.bytesTotal && ev.bytesTotal > 0
+                  ? Math.min(1, (ev.bytesLoaded ?? 0) / ev.bytesTotal)
+                  : 1;
+              const percent = 15 + Math.round(ratio * 23);
+              setBootState({
+                phase: 'reading_cache',
+                percent,
+                statusMessage: 'Reading cached snapshot from browser...',
+                metadata: ev.metadata,
+              });
+            }
+          })
         );
         if (!cached || cancelled) return;
         if (cached.metadata.schemaVersion !== 2 || cached.bytes.byteLength === 0) {
           await localSnapshotStore.clearSnapshot();
           return;
         }
-        const loaded = await duckdbEngine.loadFromParquet(cached.bytes, workspace.cleanupRules);
+        const loaded = await duckdbEngine.loadFromParquet(
+          cached.bytes,
+          workspace.cleanupRules,
+          (stage, pct, message) => {
+            if (cancelled) return;
+            setBootState((prev) => ({
+              ...prev,
+              phase: stage,
+              percent: pct,
+              statusMessage: message,
+            }));
+          }
+        );
         if (cancelled) return;
         const emb = loaded.embeddedMetadata;
         const snapshotByteLength = cached.metadata.parquetBytes || cached.bytes.byteLength;
@@ -476,9 +522,7 @@ export function App() {
 
       <main className="app-main">
         {booting ? (
-          <div className="empty-hero">
-            <p>Checking browser cache for previous snapshot...</p>
-          </div>
+          <CacheBootPanel state={bootState} />
         ) : !metadata ? (
           <section className="empty-hero" aria-label="Welcome">
             <BrandLogo size={64} className="hero-logo" />

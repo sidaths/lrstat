@@ -236,6 +236,12 @@ export function gridStepForZoom(zoom: number): number {
   return 0.0005;
 }
 
+export type ParquetLoadStage =
+  | 'init_engine'
+  | 'reading_parquet'
+  | 'applying_rules'
+  | 'finalizing';
+
 class DuckDbEngine {
   private db: duckdb.AsyncDuckDB | null = null;
   private conn: duckdb.AsyncDuckDBConnection | null = null;
@@ -370,7 +376,8 @@ class DuckDbEngine {
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
   async loadFromParquet(
     parquetBytes: Uint8Array,
-    rules: CleanupRules
+    rules: CleanupRules,
+    onProgress?: (stage: ParquetLoadStage, percent: number, message: string) => void
   ): Promise<{
     totalRows: number;
     photoCount: number;
@@ -382,6 +389,7 @@ class DuckDbEngine {
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     return perfMonitor.measureAsync('duckdb', 'duckdb:loadFromParquet', async () => {
+      onProgress?.('init_engine', 45, 'Starting DuckDB-WASM analytics engine...');
       const { db, conn } = await this.ensureConn();
       const tempFile = this.nextVirtualParquetName('lrstat_read');
       await perfMonitor.measureAsync('duckdb', 'parquet:registerBuffer', () =>
@@ -390,6 +398,7 @@ class DuckDbEngine {
 
       let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
       try {
+        onProgress?.('reading_parquet', 65, 'Decompressing snapshot into memory...');
         await perfMonitor.measureAsync('duckdb', 'parquet:createPhotosRaw', () =>
           conn.query(
             `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
@@ -415,10 +424,12 @@ class DuckDbEngine {
 
       this.hasData = true;
       this.lastEmbeddedMetadata = embeddedMetadata;
+      onProgress?.('applying_rules', 82, 'Applying cleanup rules & camera sensor database...');
       await perfMonitor.measureAsync('duckdb', 'parquet:applyCleanupRules', () =>
         this.applyCleanupRules(rules)
       );
 
+      onProgress?.('finalizing', 94, 'Preparing catalog summary...');
       const counts = await perfMonitor.measureAsync('duckdb', 'parquet:countRaw', () =>
         this.runRows<{
           total_rows: number;
@@ -453,6 +464,7 @@ class DuckDbEngine {
         lightroom_location_count: 0,
         offline_gps_filled: 0,
       };
+      onProgress?.('finalizing', 100, 'Ready');
       return {
         totalRows: Number(c.total_rows ?? 0),
         photoCount: Number(c.photo_count ?? 0),

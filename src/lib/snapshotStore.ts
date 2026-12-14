@@ -5,8 +5,15 @@ export interface StoredSnapshot {
   metadata: SnapshotMetadata;
 }
 
+export interface SnapshotLoadProgress {
+  phase: 'searching' | 'found' | 'reading';
+  metadata?: SnapshotMetadata;
+  bytesLoaded?: number;
+  bytesTotal?: number;
+}
+
 export interface SnapshotStore {
-  loadSnapshot(): Promise<StoredSnapshot | null>;
+  loadSnapshot(onProgress?: (ev: SnapshotLoadProgress) => void): Promise<StoredSnapshot | null>;
   saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata): Promise<void>;
   clearSnapshot(): Promise<void>;
 }
@@ -66,7 +73,11 @@ export class LocalOpfsStore implements SnapshotStore {
     return typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory;
   }
 
-  async loadSnapshot(): Promise<StoredSnapshot | null> {
+  async loadSnapshot(
+    onProgress?: (ev: SnapshotLoadProgress) => void
+  ): Promise<StoredSnapshot | null> {
+    onProgress?.({ phase: 'searching' });
+
     try {
       if (await this.hasOpfs()) {
         const root = await navigator.storage.getDirectory();
@@ -76,14 +87,52 @@ export class LocalOpfsStore implements SnapshotStore {
           dataHandle.getFile(),
           metaHandle.getFile(),
         ]);
-        const [buf, metaText] = await Promise.all([
-          dataFile.arrayBuffer(),
-          metaFile.text(),
-        ]);
-        return {
-          bytes: new Uint8Array(buf),
-          metadata: JSON.parse(metaText) as SnapshotMetadata,
-        };
+        const metaText = await metaFile.text();
+        const metadata = JSON.parse(metaText) as SnapshotMetadata;
+        const reportedSize = typeof dataFile.size === 'number' ? dataFile.size : undefined;
+        onProgress?.({ phase: 'found', metadata, bytesTotal: reportedSize });
+
+        let bytes: Uint8Array;
+        if (typeof dataFile.stream === 'function' && reportedSize !== undefined && reportedSize > 0) {
+          const reader = dataFile.stream().getReader();
+          const chunks: Uint8Array[] = [];
+          let bytesLoaded = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                bytesLoaded += value.byteLength;
+                onProgress?.({
+                  phase: 'reading',
+                  metadata,
+                  bytesLoaded,
+                  bytesTotal: reportedSize,
+                });
+              }
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          bytes = new Uint8Array(bytesLoaded);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+        } else {
+          const buf = await dataFile.arrayBuffer();
+          bytes = new Uint8Array(buf);
+          onProgress?.({
+            phase: 'reading',
+            metadata,
+            bytesLoaded: bytes.byteLength,
+            bytesTotal: bytes.byteLength,
+          });
+        }
+
+        return { bytes, metadata };
       }
     } catch {
       // Not cached in OPFS yet or blocked; try IndexedDB fallback
@@ -92,8 +141,20 @@ export class LocalOpfsStore implements SnapshotStore {
     try {
       const cached = await idbGet<{ bytes: ArrayBuffer; metadata: SnapshotMetadata }>('latest');
       if (!cached) return null;
+      const bytes = new Uint8Array(cached.bytes);
+      onProgress?.({
+        phase: 'found',
+        metadata: cached.metadata,
+        bytesTotal: cached.bytes.byteLength,
+      });
+      onProgress?.({
+        phase: 'reading',
+        metadata: cached.metadata,
+        bytesLoaded: cached.bytes.byteLength,
+        bytesTotal: cached.bytes.byteLength,
+      });
       return {
-        bytes: new Uint8Array(cached.bytes),
+        bytes,
         metadata: cached.metadata,
       };
     } catch {
