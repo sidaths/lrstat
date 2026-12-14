@@ -1,10 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { tableFromIPC } from 'apache-arrow';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createAnalyticsCatalog } from '../../lib/__tests__/fixtures/analyticsCatalog';
 import { createPhotoArrowAccumulator } from '../photoArrow';
 
 const batchSize = 4096;
+
+it('encodes repeated text once while preserving distinct UTF-8 spellings', () => {
+  const [photo] = createAnalyticsCatalog();
+  const names = ['Été', 'Été', 'E\u0301te\u0301', ''];
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+  try {
+    const encoder = createPhotoArrowAccumulator();
+    names.forEach((city, id) => encoder.append({ ...photo, id, city }));
+    const table = tableFromIPC(encoder.finish());
+    expect(Array.from(table.getChild('city')!)).toEqual(names);
+    expect(encode.mock.calls.filter(([text]) => text === 'Été')).toHaveLength(1);
+  } finally {
+    encode.mockRestore();
+  }
+});
 
 it.each([0, batchSize])('writes one batch with its schema for %i rows', count => {
   const [photo] = createAnalyticsCatalog();
