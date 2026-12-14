@@ -354,6 +354,7 @@ export class DuckDbEngine {
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
+  private readonly lastFacets = new Map<string, { sql: string; rows: Promise<unknown[]> }>();
 
   private nextVirtualParquetName(prefix: string): string {
     this.virtualFileSeq += 1;
@@ -607,6 +608,7 @@ export class DuckDbEngine {
   /** Detach the entire session so a failed DROP cannot leave a partial catalog. */
   clear(): void {
     const retired = this.session;
+    this.lastFacets.clear();
     this.session = null;
     this.hasData = false;
     this.brandIndex = indexGearBrands([]);
@@ -641,6 +643,10 @@ export class DuckDbEngine {
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
+    } finally {
+      // Drop any options read before or during the transaction, including
+      // reads from a temporary set of rules that failed to persist.
+      this.lastFacets.clear();
     }
   }
 
@@ -844,6 +850,19 @@ export class DuckDbEngine {
     return Number(rows[0]?.cnt ?? 0);
   }
 
+  // Each menu omits its own selection. Compare the full SQL so new filter
+  // predicates automatically participate and retain just one result per menu.
+  private facetRows<T>(sql: string, label: string): Promise<T[]> {
+    const previous = this.lastFacets.get(label);
+    if (previous?.sql === sql) return previous.rows as Promise<T[]>;
+    const rows = this.runRows<T>(sql, label);
+    this.lastFacets.set(label, { sql, rows });
+    rows.catch(() => {
+      if (this.lastFacets.get(label)?.rows === rows) this.lastFacets.delete(label);
+    });
+    return rows;
+  }
+
   async queryFilterOptions(
     filters: GlobalFilters = createDefaultFilters()
   ): Promise<FilterOptions> {
@@ -932,43 +951,43 @@ export class DuckDbEngine {
         labelRows,
         summaryRows,
       ] = await Promise.all([
-        this.runRows<{ year: number }>(
+        this.facetRows<{ year: number }>(
           `SELECT DISTINCT year FROM photos_clean WHERE ${baseScope} AND year IS NOT NULL ORDER BY year ASC`,
           'filterOpts:years'
         ),
-        this.runRows<{ value: string; brand: string; count: number }>(
+        this.facetRows<{ value: string; brand: string; count: number }>(
           `SELECT camera AS value, camera_brand AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:cameras'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT sensor_format AS value, SUM(CASE WHEN ${sensorFormatCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:sensorFormats'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT camera_type AS value, SUM(CASE WHEN ${cameraTypeCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:cameraTypes'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT camera_mount AS value, SUM(CASE WHEN ${cameraMountCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:cameraMounts'
         ),
-        this.runRows<{ value: string; brand: string; count: number }>(
+        this.facetRows<{ value: string; brand: string; count: number }>(
           `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:lenses'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:countries'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT file_format AS value, SUM(CASE WHEN ${formatCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:fileFormats'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT color_label AS value, SUM(CASE WHEN ${colorLabelCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} AND color_label != 'None' GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:colorLabels'
         ),
-        this.runRows<Record<string, number>>(
+        this.facetRows<Record<string, number>>(
           `
         SELECT
           COUNT(*) AS total_count,
