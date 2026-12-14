@@ -123,8 +123,8 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
-- **Interactive Maps:** [MapLibre GL JS](https://maplibre.org/) with [OpenFreeMap](https://openfreemap.org/) vector tiles for GPS Density Points (automatically falling back to the bundled offline map when offline or when WebGL is unavailable). Tiles are fetched directly from OpenFreeMap by your browser with no interaction with the LRStat server, keeping all catalog processing 100% client-side.
-- **Offline Geo:** `world-atlas` (Natural Earth 50m TopoJSON for the ECharts world map; lazy-loaded Natural Earth 10m TopoJSON + 12 NM territorial-sea fallback for offline GPS reverse-geocoding) + `topojson-client`
+- **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. In Travel, Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
+- **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Maps draw at 1:50 million. The ingestion worker separately loads 1:10 million polygons for country lookup and a 12 NM coastal fallback.
 - **Testing:** Vitest
 
 ---
