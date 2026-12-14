@@ -288,6 +288,25 @@ cache hit. Use cluster centres only for the displayed cluster count. When
 the initial load and a pan overlap, only the newest request can publish
 points, counts and readiness.
 
+Show a pending count until a result matches both the current filters and
+the measured viewport. A resize can happen before the browser delivers
+its resize notification. **Filter view** synchronizes the renderer with
+the panel and reads its bounds at the click. Subsequent pans, resizes,
+fullscreen changes and mode switches only update the live view. They
+leave the applied rectangle alone.
+
+ECharts draws a single world. A pan across blank margins can move its
+centre without changing the clipped bounds. Preserve that centre when
+switching modes. If only one date-line edge is visible, place clusters
+at both +180° and −180° on that edge, even when reusing the cached grid.
+
+Run `npm run test:viewport` with Chrome installed. Playwright Core drives
+both MapLibre and the forced ECharts fallback against a local three-photo
+fixture with external requests blocked. The narrow panel shows one photo,
+fullscreen shows three and closing it restores one. The tests also hold
+a count query open, apply a filter in the same frame as a resize, and
+check projected marker positions after a pan across the date line.
+
 ### Country values and the map camera
 
 Countries groups the current population by its cleaned country name,

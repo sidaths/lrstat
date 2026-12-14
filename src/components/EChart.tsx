@@ -20,17 +20,10 @@ import {
 } from '../lib/chartOptions';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 import { perfMonitor } from '../lib/perfMonitor';
-import { clipEChartsViewportBounds, unprojectMercatorY } from '../lib/gpsMapUtils';
 import type { ExplorerRow, HeatmapCell } from '../lib/duckdbEngine';
-import type { GpsViewportBounds, ResolvedTheme } from '../types/photo';
+import type { ResolvedTheme } from '../types/photo';
 import { LazyWorldMapView } from './LazyWorldMapView';
 import type { WorldMapHandle } from './WorldMapView';
-
-export interface GeoRoamInfo {
-  zoom: number;
-  center: [number, number];
-  bounds: GpsViewportBounds;
-}
 
 /**
  * Clears ZRender's cached hover target on global pointer exit so re-entering
@@ -67,9 +60,8 @@ export interface EChartCardProps {
   headerRight?: React.ReactNode;
   fullscreen?: { isFullscreen: boolean; toggleFullscreen: () => void };
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
-  onGeoRoam?: (info: GeoRoamInfo) => void;
   onChartReady?: (chart: ECharts | null) => void;
-  onRendered?: () => void;
+  onMapViewChange?: () => void;
   onOpenInExplorer?: () => void;
   openInExplorerDisabledReason?: string;
 }
@@ -136,9 +128,8 @@ export function EChartCard({
   headerRight,
   fullscreen,
   onPointClick,
-  onGeoRoam,
   onChartReady,
-  onRendered,
+  onMapViewChange,
   onOpenInExplorer,
   openInExplorerDisabledReason,
 }: EChartCardProps) {
@@ -146,12 +137,10 @@ export function EChartCard({
   const chartRef = useRef<ECharts | null>(null);
   const clickRef = useRef(onPointClick);
   clickRef.current = onPointClick;
-  const geoRoamRef = useRef(onGeoRoam);
-  geoRoamRef.current = onGeoRoam;
   const chartReadyRef = useRef(onChartReady);
   chartReadyRef.current = onChartReady;
-  const renderedRef = useRef(onRendered);
-  renderedRef.current = onRendered;
+  const mapViewChangeRef = useRef(onMapViewChange);
+  mapViewChangeRef.current = onMapViewChange;
   const optionRef = useRef(option);
   optionRef.current = option;
   const mergeOptionRef = useRef(mergeOption);
@@ -370,47 +359,7 @@ export function EChartCard({
       }
     });
 
-    chart.on('georoam', () => {
-      if (!geoRoamRef.current) return;
-      const opt = chart.getOption() as {
-        geo?: Array<{ zoom?: number; center?: [number, number] }>;
-        series?: Array<{ type?: string; zoom?: number; center?: [number, number] }>;
-      };
-      const geoEntry = opt?.geo?.[0];
-      const mapSeriesEntry = !geoEntry
-        ? opt?.series?.find((s) => s?.type === 'map')
-        : undefined;
-      const coordEntry = geoEntry ?? mapSeriesEntry;
-      if (!coordEntry) return;
-      const zoom = Number(coordEntry.zoom ?? 1);
-      const center: [number, number] =
-        Array.isArray(coordEntry.center) && coordEntry.center.length === 2
-          ? [Number(coordEntry.center[0]), Number(coordEntry.center[1])]
-          : [0, 20];
-
-      const w = chart.getWidth();
-      const h = chart.getHeight();
-      const finder = geoEntry ? { geoIndex: 0 } : { seriesIndex: 0 };
-      const tl = chart.convertFromPixel(finder, [0, 0]);
-      const br = chart.convertFromPixel(finder, [w, h]);
-      const valid =
-        Array.isArray(tl) &&
-        Array.isArray(br) &&
-        Number.isFinite(tl[0]) &&
-        Number.isFinite(tl[1]) &&
-        Number.isFinite(br[0]) &&
-        Number.isFinite(br[1]);
-
-      const isMercatorWorld = optionUsesWorldMap(optionRef.current);
-      const bounds = valid
-        ? clipEChartsViewportBounds(
-            tl[0], isMercatorWorld ? unprojectMercatorY(tl[1]) : tl[1],
-            br[0], isMercatorWorld ? unprojectMercatorY(br[1]) : br[1]
-          )
-        : { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 };
-
-      geoRoamRef.current({ zoom, center, bounds });
-    });
+    chart.on('georoam', () => mapViewChangeRef.current?.());
 
     let resizeRafId: number | null = null;
     const ro = new ResizeObserver(() => {
@@ -422,7 +371,7 @@ export function EChartCard({
         const h = el.clientHeight;
         if (w <= 0 || h <= 0) return;
         chart.resize();
-        if (geoRoamRef.current && hasAppliedOptionRef.current) renderedRef.current?.();
+        if (hasAppliedOptionRef.current) mapViewChangeRef.current?.();
         if (Math.abs(w - hostWidthRef.current) >= 24) {
           if (optionRef.current.legend) {
             hostWidthRef.current = w;
@@ -516,9 +465,10 @@ export function EChartCard({
         : { notMerge: false, replaceMerge: ['legend'] }
     );
     endSetOptionSpan?.();
+    if (!mapViewChangeRef.current) return;
     let renderedRafId: number | null = requestAnimationFrame(() => {
       renderedRafId = null;
-      renderedRef.current?.();
+      mapViewChangeRef.current?.();
     });
     return () => {
       if (renderedRafId !== null) {
