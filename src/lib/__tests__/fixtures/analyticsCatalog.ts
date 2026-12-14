@@ -1,7 +1,7 @@
+import type { NormalizedPhotoRow } from '../../../workers/photoSchema';
 import {
   normalizeCatalogRow,
   type CatalogLookups,
-  type NormalizedPhotoRow,
 } from '../../../workers/lrcatSql';
 import { catalogRow } from '../../../workers/__tests__/catalogRow';
 

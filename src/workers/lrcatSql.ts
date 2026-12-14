@@ -18,6 +18,7 @@ import {
 import { lookupCountryMatch } from '../lib/geoLookup';
 import type { LocationSource } from '../types/photo';
 import { columnIndex as col } from './lrcatProjection';
+import type { NormalizedPhotoRow } from './photoSchema';
 
 export interface CatalogLookups {
   cameras: Map<number, string>;
@@ -54,83 +55,6 @@ export const LOOKUP_QUERIES = {
   faceCounts: 'SELECT image, COUNT(*) FROM AgLibraryFace GROUP BY image',
   videoDurations: 'SELECT image, duration FROM AgVideoInfo',
 } as const;
-
-export interface NormalizedPhotoRow {
-  id: number;
-  capture_time: string | null;
-  year: number | null;
-  month: number | null;
-  day: number | null;
-  hour: number | null;
-  day_of_week: number | null;
-  date_valid: boolean;
-  camera_raw: string;
-  camera_sn: string;
-  lens_raw: string;
-  focal_length: number | null;
-  focal_length_bucket: string;
-  focal_length_35mm_raw: number | null;
-  aperture: number | null;
-  aperture_bucket: string;
-  shutter_seconds: number | null;
-  shutter_label: string;
-  shutter_bucket: string;
-  iso: number | null;
-  iso_bucket: string;
-  flash_fired: boolean;
-  has_gps: boolean;
-  lat: number | null;
-  lon: number | null;
-  country_raw: string;
-  iso_country_code: string;
-  state: string;
-  city: string;
-  sub_location: string;
-  location_source: LocationSource;
-  rating: number;
-  pick: number;
-  color_label: string;
-  file_format: string;
-  is_virtual_copy: boolean;
-  is_video: boolean;
-  video_duration: number | null;
-  width: number | null;
-  height: number | null;
-  megapixels: number | null;
-  aspect_ratio: number | null;
-  orientation: string;
-  crop_ratio: number | null;
-  is_edited: boolean;
-  edit_state: 'Adjusted' | 'Reset' | 'Untouched';
-  is_cropped: boolean;
-  is_bw: boolean;
-  is_hdr: boolean;
-  has_masks: boolean;
-  has_ai_masks: boolean;
-  has_point_color: boolean;
-  has_lens_blur: boolean;
-  has_profile_corrections: boolean;
-  has_ca_removal: boolean;
-  process_version: string;
-  white_balance: string;
-  has_retouch: boolean;
-  has_heal: boolean;
-  has_clone: boolean;
-  has_content_aware_remove: boolean;
-  has_generative_remove: boolean;
-  is_hdr_merge: boolean;
-  is_pano: boolean;
-  is_ai_denoise: boolean;
-  is_super_res: boolean;
-  is_raw_details: boolean;
-  is_external_edit: boolean;
-  face_count: number;
-  root_folder: string;
-  folder_path: string;
-  shoot_name: string;
-  keywords: string[];
-  collections: string[];
-}
 
 function asNum(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;

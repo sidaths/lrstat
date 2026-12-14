@@ -1,0 +1,99 @@
+import type { LocationSource } from '../types/photo';
+
+// The normalized row represents an image ID as an exact JS number.
+// The Arrow encoder widens it to a signed 64-bit integer on the wire.
+type PhotoValues = {
+  id: number;
+  int: number;
+  nullableInt: number | null;
+  nullableFloat: number | null;
+  text: string;
+  nullableText: string | null;
+  locationSource: LocationSource;
+  editState: 'Adjusted' | 'Reset' | 'Untouched';
+  flag: boolean;
+  labels: string[];
+};
+
+// Keep snapshot order independent of the Lightroom SELECT list. One source
+// column can expand into several fields, and some values come from lookups.
+export const photoSchema = {
+  id: 'id',
+  capture_time: 'nullableText',
+  year: 'nullableInt',
+  month: 'nullableInt',
+  day: 'nullableInt',
+  hour: 'nullableInt',
+  day_of_week: 'nullableInt',
+  date_valid: 'flag',
+  camera_raw: 'text',
+  camera_sn: 'text',
+  lens_raw: 'text',
+  focal_length: 'nullableFloat',
+  focal_length_bucket: 'text',
+  focal_length_35mm_raw: 'nullableFloat',
+  aperture: 'nullableFloat',
+  aperture_bucket: 'text',
+  shutter_seconds: 'nullableFloat',
+  shutter_label: 'text',
+  shutter_bucket: 'text',
+  iso: 'nullableInt',
+  iso_bucket: 'text',
+  flash_fired: 'flag',
+  has_gps: 'flag',
+  lat: 'nullableFloat',
+  lon: 'nullableFloat',
+  country_raw: 'text',
+  iso_country_code: 'text',
+  state: 'text',
+  city: 'text',
+  sub_location: 'text',
+  location_source: 'locationSource',
+  rating: 'int',
+  pick: 'int',
+  color_label: 'text',
+  file_format: 'text',
+  is_virtual_copy: 'flag',
+  is_video: 'flag',
+  video_duration: 'nullableFloat',
+  width: 'nullableInt',
+  height: 'nullableInt',
+  megapixels: 'nullableFloat',
+  aspect_ratio: 'nullableFloat',
+  orientation: 'text',
+  crop_ratio: 'nullableFloat',
+  is_edited: 'flag',
+  edit_state: 'editState',
+  is_cropped: 'flag',
+  is_bw: 'flag',
+  is_hdr: 'flag',
+  has_masks: 'flag',
+  has_ai_masks: 'flag',
+  has_point_color: 'flag',
+  has_lens_blur: 'flag',
+  has_profile_corrections: 'flag',
+  has_ca_removal: 'flag',
+  process_version: 'text',
+  white_balance: 'text',
+  has_retouch: 'flag',
+  has_heal: 'flag',
+  has_clone: 'flag',
+  has_content_aware_remove: 'flag',
+  has_generative_remove: 'flag',
+  is_hdr_merge: 'flag',
+  is_pano: 'flag',
+  is_ai_denoise: 'flag',
+  is_super_res: 'flag',
+  is_raw_details: 'flag',
+  is_external_edit: 'flag',
+  face_count: 'int',
+  root_folder: 'text',
+  folder_path: 'text',
+  shoot_name: 'text',
+  keywords: 'labels',
+  collections: 'labels',
+} as const satisfies Record<string, keyof PhotoValues>;
+
+export type NormalizedPhotoRow = {
+  -readonly [Key in keyof typeof photoSchema]: PhotoValues[(typeof photoSchema)[Key]];
+};
