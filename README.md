@@ -84,6 +84,7 @@ compare query timings.
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
 | `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |
 | `npm run test:offline` | Test both [local Parquet modules](docs/offline-parquet.md) in a fresh Chrome profile against a production build |
+| `npm run test:ingestion` | Follow a [read-only SQLite fixture](docs/ingestion-test.md) through worker import, cache, export, transfer and CSV in Chrome |
 | `npm run bench:analytics` | Time local queries on the sample or pass `-- path/to/catalog.lrstat` |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |
