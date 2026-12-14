@@ -19,7 +19,7 @@ import {
   formatChartDataSummary,
 } from '../lib/chartOptions';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
-import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
+import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
 import {
   getPresetChartTone,
   type SelectOptionGroup,
@@ -462,7 +462,7 @@ export function ExplorerView({
 }: ExplorerViewProps) {
   const [config, setConfig] = useState<ExplorerChartConfig>(() => seedConfig ?? DEFAULT_CONFIG);
   const [rows, setRows] = useState<ExplorerRow[]>([]);
-  const [heatCells, setHeatCells] = useState<HeatmapCell[]>([]);
+  const [heatCells, setHeatCells] = useState<HeatmapResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
@@ -511,18 +511,12 @@ export function ExplorerView({
             queryConfig.xDim,
             queryConfig.yDim,
             queryConfig.metric,
-            filters
+            filters,
+            queryConfig.hideUnknown
           );
           if (!cancelled) {
             setHeatCells(cells);
-            setRows(
-              cells.map((c) => ({
-                x_val: c.x_val,
-                series_val: c.y_val,
-                metric_val: c.metric_val,
-                row_count: c.metric_val,
-              }))
-            );
+            setRows([]);
           }
         } else {
           const data =
@@ -534,7 +528,10 @@ export function ExplorerView({
                   ])
                 )[0]
               : await duckdbEngine.queryExplorer(queryConfig, filters);
-          if (!cancelled) setRows(data);
+          if (!cancelled) {
+            setRows(data);
+            setHeatCells([]);
+          }
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -576,13 +573,22 @@ export function ExplorerView({
     return buildSeriesOption(config, rows, theme);
   }, [config, heatCells, rows, theme]);
 
+  const tableRows = useMemo(
+    () => config.chartType === 'heatmap'
+      ? heatCells.map(({ x_val, y_val, metric_val, row_count }) => ({
+          x_val, series_val: y_val, metric_val, row_count,
+        }))
+      : rows,
+    [config.chartType, heatCells, rows]
+  );
+
   const handleExportCsv = () => {
     const header = ['x_value', 'series', 'metric_value', 'row_count'].join(',');
-    const lines = rows.map((r) =>
+    const lines = tableRows.map((r) =>
       [
         `"${r.x_val.replace(/"/g, '""')}"`,
         `"${r.series_val.replace(/"/g, '""')}"`,
-        r.metric_val,
+        r.metric_val ?? '',
         r.row_count,
       ].join(',')
     );
@@ -891,7 +897,7 @@ export function ExplorerView({
             height={saveHeight === 'full' ? 680 : 440}
             className="col-12"
             loading={loading}
-            emptyMessage={rows.length === 0 && !loading ? 'No matching data' : undefined}
+            emptyMessage={tableRows.length === 0 && !loading ? 'No matching data' : undefined}
             headerRight={
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
@@ -921,7 +927,7 @@ export function ExplorerView({
         {(showTable || config.chartType === 'table') && (
           <PanelCard
             title={`${autoTitle} — Underlying Data`}
-            subtitle={`${rows.length.toLocaleString()} rows`}
+            subtitle={`${tableRows.length.toLocaleString()} rows`}
             headerRight={
               <button
                 type="button"
@@ -945,11 +951,11 @@ export function ExplorerView({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r, i) => (
+                  {tableRows.map((r, i) => (
                     <tr key={`${r.x_val}-${r.series_val}-${i}`}>
                       <td>{r.x_val}</td>
                       <td>{r.series_val}</td>
-                      <td className="num">{r.metric_val.toLocaleString()}</td>
+                      <td className="num">{r.metric_val?.toLocaleString() ?? '—'}</td>
                       <td className="num">{r.row_count.toLocaleString()}</td>
                     </tr>
                   ))}

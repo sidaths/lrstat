@@ -2158,7 +2158,7 @@ export function buildHeatmapEChartOption(
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
-    if (xi === undefined || yi === undefined) continue;
+    if (xi === undefined || yi === undefined || c.metric_val === null) continue;
     plotted.push([xi, yi, c.metric_val]);
     if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
@@ -2214,7 +2214,8 @@ export function buildHeatmapEChartOption(
       bottom: 4,
       text: [maxVal.toLocaleString(), '0'],
       formatter: (val: unknown) =>
-        Math.round(unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)).toLocaleString(),
+        unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)
+          .toLocaleString(undefined, { maximumFractionDigits: 2 }),
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },

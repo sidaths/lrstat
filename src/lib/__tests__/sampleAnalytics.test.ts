@@ -42,7 +42,8 @@ describe('bundled sample snapshot', () => {
   it('accounts for every default photo in the 96 populated months', async () => {
     const cells = await engine.queryHeatmap('year', 'month', 'count', defaults);
     expect(cells).toHaveLength(96);
-    expect(cells.reduce((sum, cell) => sum + cell.metric_val, 0)).toBe(3415);
+    expect(cells.every(cell => cell.metric_val === cell.row_count)).toBe(true);
+    expect(cells.reduce((sum, cell) => sum + cell.row_count, 0)).toBe(3415);
   });
 
   it('reports all matching copies without changing the default Develop total', async () => {

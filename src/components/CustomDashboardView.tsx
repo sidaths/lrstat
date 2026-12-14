@@ -152,7 +152,8 @@ function SavedChartCard({
             config.xDim,
             config.yDim,
             config.metric,
-            filters
+            filters,
+            config.hideUnknown
           );
           if (!cancelled) {
             setHeatCells(cells);

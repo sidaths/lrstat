@@ -130,7 +130,11 @@ export interface ExplorerRow {
 export interface HeatmapCell {
   x_val: string;
   y_val: string;
-  metric_val: number;
+  metric_val: number | null;
+}
+
+export interface HeatmapResult extends HeatmapCell {
+  row_count: number;
 }
 
 export interface ParameterAverageRow {
@@ -990,15 +994,17 @@ export class DuckDbEngine {
     xDim: DimensionKey,
     yDim: DimensionKey,
     metric: MetricKey,
-    filters: GlobalFilters
-  ): Promise<HeatmapCell[]> {
+    filters: GlobalFilters,
+    hideUnknown = true
+  ): Promise<HeatmapResult[]> {
     if (!this.hasData) return [];
-    const sql = buildHeatmapQuery(xDim, yDim, metric, filters);
-    const rows = await this.runRows<HeatmapCell>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
+    const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown);
+    const rows = await this.runRows<HeatmapResult>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
     return rows.map((r) => ({
       x_val: String(r.x_val ?? 'Unknown'),
       y_val: String(r.y_val ?? 'Unknown'),
-      metric_val: Number(r.metric_val ?? 0),
+      metric_val: r.metric_val === null ? null : Number(r.metric_val),
+      row_count: Number(r.row_count),
     }));
   }
 

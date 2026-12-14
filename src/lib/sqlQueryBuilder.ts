@@ -1246,22 +1246,26 @@ export function buildHeatmapQuery(
   xDim: DimensionKey,
   yDim: DimensionKey,
   metric: MetricKey,
-  filters: GlobalFilters
+  filters: GlobalFilters,
+  hideUnknown = true
 ): string {
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(xDim, 'x_val');
   const ySpec = getDimensionSpec(yDim, 'y_val');
   const conds: string[] = [];
-  if (xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
-  if (ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
+  if (hideUnknown && xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
+  if (hideUnknown && ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
   const fromSql = buildFromWithUnnest(whereSql, [xSpec, ySpec], conds);
-  const metricExpr = getMetricSql(metric);
+  const metricExpr = metric === 'pct'
+    ? 'ROUND(100.0 * COUNT(*) / NULLIF(SUM(COUNT(*)) OVER (), 0), 2)'
+    : getMetricSql(metric);
 
   return `
 SELECT
   ${xSpec.selectExpr} AS x_val,
   ${ySpec.selectExpr} AS y_val,
-  ${metricExpr} AS metric_val
+  ${metricExpr} AS metric_val,
+  COUNT(*) AS row_count
 ${fromSql}
 GROUP BY 1, 2
 ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, ${ySpec.orderExpr} ASC NULLS LAST

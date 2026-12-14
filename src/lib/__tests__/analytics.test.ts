@@ -161,4 +161,13 @@ describe('analytics on a small catalog', () => {
     expect(cells).toContainEqual({ x_val: '2023', y_val: 'Feb', metric_val: 33.33, row_count: 2 });
     expect(cells).toContainEqual({ x_val: '2024', y_val: 'Jun', metric_val: 16.67, row_count: 1 });
   });
+
+  it('applies Hide Unknown before calculating the heatmap denominator', async () => {
+    const known = await engine.queryHeatmap('year', 'iso_bucket', 'pct', defaults, true);
+    const all = await engine.queryHeatmap('year', 'iso_bucket', 'pct', defaults, false);
+    expect(known.reduce((sum, c) => sum + c.row_count, 0)).toBe(10);
+    expect(all.reduce((sum, c) => sum + c.row_count, 0)).toBe(11);
+    expect(all).toContainEqual({ x_val: '2023', y_val: 'Unknown', metric_val: 9.09, row_count: 1 });
+    expect(known).toContainEqual({ x_val: '2023', y_val: '<=100', metric_val: 10, row_count: 1 });
+  });
 });

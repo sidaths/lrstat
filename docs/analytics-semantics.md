@@ -64,6 +64,20 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
+## Heatmaps
+
+Each cell has a metric and a separate row count. For two entries at ISO 100
+and 300, the table and CSV must show an average of 200 and a count of 2.
+Missing values do not contribute to the average. When a cell contains entries
+but no measurements, keep its count, leave its color and CSV value blank and
+show a dash in the table. A measured zero remains a value.
+
+For **% of Total**, divide the cell count by the sum of all cell counts after
+the filters and Hide Unknown setting. This makes each percentage a share of
+the displayed grid. Rounding to two decimals may leave a small difference
+from 100%. On keyword and collection axes a photo can contribute to several
+cells, so these shares describe memberships.
+
 ## How to verify changes
 
 Run `npm test` after installing dependencies. The integration tests execute
