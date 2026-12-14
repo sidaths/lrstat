@@ -184,6 +184,35 @@
   flex-shrink: 0;
 }
 
+.header-actions .btn-icon {
+  background: transparent;
+  border-color: transparent;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.header-actions .btn-icon:hover:not(:disabled),
+.header-actions .btn-icon:focus-visible:not(:disabled),
+.header-actions .btn-icon[aria-expanded='true'] {
+  background: var(--bg-elevated);
+  border-color: var(--accent);
+}
+
+.header-actions .btn-primary.btn-icon {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
+}
+
+.header-actions .btn-primary.btn-icon:hover:not(:disabled),
+.header-actions .btn-primary.btn-icon:focus-visible:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--text-on-accent);
+}
+
 .header-menu-wrap {
   position: relative;
 }
