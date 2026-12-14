@@ -355,6 +355,7 @@ export class DuckDbEngine {
   private virtualFileSeq = 0;
   private activeQueries = 0;
   private readonly lastFacets = new Map<string, { sql: string; rows: Promise<unknown[]> }>();
+  private cleanupSettled: Promise<void> | null = null;
 
   private nextVirtualParquetName(prefix: string): string {
     this.virtualFileSeq += 1;
@@ -429,9 +430,17 @@ export class DuckDbEngine {
     return this.session;
   }
 
-  private async runRows<T = Record<string, unknown>>(
+  private async runRows<T = Record<string, unknown>>(sql: string, label = 'sql'): Promise<T[]> {
+    // Views share the transaction's connection. A history change can
+    // request fresh rows even while editing controls are disabled.
+    if (this.cleanupSettled) await this.cleanupSettled;
+    return this.executeRows<T>(sql, label);
+  }
+
+  // Only the cleanup transaction itself may bypass the wait in runRows.
+  private async executeRows<T>(
     sql: string,
-    label = 'sql'
+    label: string
   ): Promise<T[]> {
     const { conn } = await this.ensureConn();
     const perfOn = perfMonitor.isEnabled();
@@ -627,12 +636,27 @@ export class DuckDbEngine {
       persist?.();
       return;
     }
+    this.lastFacets.clear();
+    const update = this.commitCleanup(conn, rules, decisions, persist);
+    // Readers can proceed after either commit or rollback. Only the caller
+    // applying the change needs to handle a rejected edit.
+    this.cleanupSettled = update.catch(() => {});
+    try {
+      await update;
+    } finally {
+      this.cleanupSettled = null;
+    }
+  }
+
+  private async commitCleanup(
+    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[], persist?: () => void
+  ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
       await this.materializeCleanup(rules, decisions);
       // Facets omit some dates and copies. A model can also belong to
       // another brand on those rows. Publish the full index only on success.
-      const brands = indexGearBrands(await this.runRows<GearBrandRow>(`
+      const brands = indexGearBrands(await this.executeRows<GearBrandRow>(`
         SELECT DISTINCT 'cameras' AS kind, camera AS model, camera_brand AS brand FROM photos_clean
         UNION ALL
         SELECT DISTINCT 'lenses', lens, lens_brand FROM photos_clean
@@ -643,10 +667,6 @@ export class DuckDbEngine {
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
-    } finally {
-      // Drop any options read before or during the transaction, including
-      // reads from a temporary set of rules that failed to persist.
-      this.lastFacets.clear();
     }
   }
 
@@ -683,11 +703,11 @@ export class DuckDbEngine {
 
       const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
         this.getSensorDb(),
-        this.runRows<{ column_name: string }>(
+        this.executeRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
         ).catch(() => [] as { column_name: string }[]),
-        this.runRows<{ camera_raw: string }>(
+        this.executeRows<{ camera_raw: string }>(
           'SELECT DISTINCT camera_raw FROM photos_raw WHERE camera_raw IS NOT NULL',
           'distinct:camera_raw'
         ),
@@ -760,7 +780,7 @@ export class DuckDbEngine {
         );
       }
 
-      const contexts = await this.runRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
+      const contexts = await this.executeRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
       const identities = resolveLenses(contexts, rules, decisions);
       await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
         camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
