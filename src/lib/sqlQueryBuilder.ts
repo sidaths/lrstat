@@ -954,6 +954,10 @@ export function buildExplorerQuery(
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
   const metricExpr = getMetricSql(config.metric);
+  const isCumulative = config.metric === 'cumulative';
+  const sortOrder = isCumulative && config.sortOrder !== 'dim_desc' ? 'dim_asc' : config.sortOrder;
+  const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
+  const sortDirection = sortOrder === 'metric_desc' || sortOrder === 'dim_desc' ? 'DESC' : 'ASC';
   const topMode = config.topMode === 'percentile' ? 'percentile' : 'count';
   const topPct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
   const topFraction = (topPct / 100).toFixed(4);
@@ -965,30 +969,27 @@ export function buildExplorerQuery(
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], extraConds);
-    const rankCategories = explorerLimitTarget(config) === 'categories';
+    const rankCategories = !isCumulative && explorerLimitTarget(config) === 'categories';
     let limitSql = '';
     if (rankCategories) {
       limitSql = `LIMIT ${Math.max(1, Math.min(50, Math.trunc(config.topN)))}`;
-    } else if (!isCalendarAxis(config.xDim)) {
+    } else if (!isCumulative && !isCalendarAxis(config.xDim)) {
       limitSql = config.chartType === 'world_map' || config.chartType === 'table'
         ? 'LIMIT 200'
         : 'LIMIT 100';
     }
 
-    const orderBy =
-      config.sortOrder === 'metric_asc'
-        ? 'metric_val ASC NULLS LAST, x_val ASC'
-        : config.sortOrder === 'dim_asc'
-          ? `${xSpec.orderExpr} ASC NULLS LAST`
-          : config.sortOrder === 'dim_desc'
-            ? `${xSpec.orderExpr} DESC NULLS LAST`
-            : 'metric_val DESC NULLS LAST, x_val ASC';
+    const sortExpr = sortByMetric ? 'metric_val' : xSpec.orderExpr;
+    const orderBy = `${sortExpr} ${sortDirection} NULLS LAST, x_val ASC NULLS LAST`;
 
     const metricSelectExpr =
       config.metric === 'pct'
         ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
-        : config.metric === 'cumulative'
-          ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ASC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
+        : isCumulative
+          ? `SUM(metric_val) OVER (
+              ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, x_val ASC NULLS LAST
+              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+            )`
           : 'metric_val';
 
     if (topMode === 'percentile' && rankCategories) {
@@ -1060,18 +1061,13 @@ ${limitSql}
   const topN = Math.max(2, Math.min(50, config.topN));
 
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
-  const xOrderExpr =
-    config.sortOrder === 'dim_asc'
-      ? `${bOrderSpec.orderExpr} ASC NULLS LAST`
-      : config.sortOrder === 'dim_desc'
-        ? `${bOrderSpec.orderExpr} DESC NULLS LAST`
-        : config.sortOrder === 'metric_asc'
-          ? 'x_total ASC'
-          : 'x_total DESC';
-
+  // A percentage series is its share within X. Sort X by its own share of all rows.
+  const aggregateSortMetric = sortByMetric && config.metric !== 'count' && config.metric !== 'pct';
+  const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
+  const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
   const topSeriesCtes = buildTopSeriesCtesSql(topMode, topN, topFraction);
 
-  return `
+  const breakdownCtes = `
 WITH base AS (
   SELECT
     ${xSpec.selectExpr} AS x_val,
@@ -1094,28 +1090,45 @@ WITH base AS (
 ${topSeriesCtes},
 bucketed AS (
   SELECT
-    x_val,
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val,
-    iso,
-    focal_length,
-    focal_length_35mm,
-    aperture,
-    aperture_35mm,
-    sensor_crop_factor,
-    megapixels,
-    pick,
-    rating,
-    date_valid,
-    year,
-    month,
-    day
+    * EXCLUDE (b_raw),
+    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val
   FROM base
-),
-x_totals AS (
-  SELECT x_val, COUNT(*) AS x_total
+)`;
+
+  if (isCumulative) {
+    return `
+${breakdownCtes},
+period_counts AS (
+  SELECT x_val, series_val, CAST(COUNT(*) AS DOUBLE) AS row_count
   FROM bucketed
+  GROUP BY x_val, series_val
+),
+periods AS (SELECT DISTINCT x_val FROM period_counts),
+series AS (SELECT DISTINCT series_val FROM period_counts)
+SELECT
+  b.x_val,
+  s.series_val,
+  SUM(COALESCE(c.row_count, 0)) OVER (
+    PARTITION BY s.series_val
+    ORDER BY ${bOrderSpec.orderExpr} ASC NULLS LAST, b.x_val ASC NULLS LAST
+    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+  ) AS metric_val,
+  COALESCE(c.row_count, 0) AS row_count
+FROM periods b
+CROSS JOIN series s
+LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val AND c.series_val = s.series_val
+ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, s.series_val ASC
+`.trim();
+  }
+
+  const xLimitOrder = sortByMetric ? metricOrder : 'x_total DESC';
+  return `
+${breakdownCtes},
+x_totals AS (
+  SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
+  FROM base
   GROUP BY x_val
-  ${isCalendarAxis(config.xDim) ? '' : 'ORDER BY x_total DESC, x_val ASC LIMIT 50'}
+  ${isCalendarAxis(config.xDim) ? '' : `ORDER BY ${xLimitOrder}, x_val ASC NULLS LAST LIMIT 50`}
 )
 SELECT
   b.x_val,
@@ -1127,9 +1140,9 @@ SELECT
   } AS metric_val,
   CAST(COUNT(*) AS DOUBLE) AS row_count
 FROM bucketed b
-JOIN x_totals t ON t.x_val = b.x_val
-GROUP BY b.x_val, b.series_val, t.x_total
-ORDER BY ${xOrderExpr}, row_count DESC
+JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val
+GROUP BY b.x_val, b.series_val, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}
+ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC
 `.trim();
 }
 

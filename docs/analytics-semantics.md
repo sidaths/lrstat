@@ -124,3 +124,19 @@ multiply the actual focal length by the user override or the database crop
 factor, in that order. Without either source, leave the equivalent absent.
 Mixing optical and equivalent values in one average would make comparisons
 between formats unreliable. The three counts sum to the denominator.
+
+## Breakdowns and running totals
+
+Calculate each series in ascending dimension order, including `Other`, before
+applying display order. A period with entries in other series still has a
+running value for this series. Carry the preceding total forward or use zero
+if the series has yet to start. The row count for that period stays zero.
+For example, counts 2, 0, 3 produce totals 2, 2, 5. Reversing the axis shows
+5, 2, 2. Omitting periods before the running sum would undercount later totals.
+
+For a metric sort, compute the metric across the contributing rows of each
+X value. Averaging subgroup averages gives small groups too much weight.
+Median, distinct days and keeper rate also need the original observations.
+Missing values sort last. Breakdown percentages describe the mix within
+each X, so ordering X by share of the entire selection uses its volume.
+Series ranking remains independent of the display order.
