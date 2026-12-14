@@ -1,0 +1,103 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { ExplorerChartConfig } from '../../types/photo';
+import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import type { DuckDbEngine, ExplorerRow } from '../duckdbEngine';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+import { openAnalyticsCatalog } from './analyticsHarness';
+import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
+
+const monthly: ExplorerChartConfig = {
+  chartType: 'bar', xDim: 'year_month', yDim: 'month', breakdownDim: 'camera',
+  metric: 'count', topN: 2, sortOrder: 'dim_asc', hideUnknown: false,
+};
+
+const categories = (rows: ExplorerRow[]) => [...new Set(rows.map(row => row.x_val))];
+
+describe('Explorer breakdown analytics', () => {
+  let engine: DuckDbEngine;
+  const filters = createDefaultFilters();
+
+  beforeAll(async () => {
+    const encoder = createPhotoArrowAccumulator();
+    for (const row of createAnalyticsCatalog()) encoder.append(row);
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it.each(['dim_asc', 'dim_desc'] as const)(
+    'accumulates every displayed series and carries gaps forward with %s',
+    async sortOrder => {
+      const rows = await engine.queryExplorer({
+        ...monthly, chartType: 'line', breakdownDim: 'pick_label', metric: 'cumulative', sortOrder,
+      }, filters);
+      const periods = [
+        ['2022-01', [1, 1, 0], [1, 1, 0]],
+        ['2022-03', [2, 1, 1], [1, 0, 1]],
+        ['2022-10', [2, 2, 1], [0, 1, 0]],
+        ['2023-01', [3, 2, 1], [1, 0, 0]],
+        ['2023-02', [4, 3, 1], [1, 1, 0]],
+        ['2023-11', [4, 4, 1], [0, 1, 0]],
+        ['2024-01', [4, 5, 1], [0, 1, 0]],
+        ['2024-06', [4, 5, 2], [0, 0, 1]],
+      ] as const;
+      const expectedOrder = periods.map(([period]) => period);
+      if (sortOrder === 'dim_desc') expectedOrder.reverse();
+      expect(categories(rows)).toEqual(expectedOrder);
+      const byCell = new Map(rows.map(row => [`${row.x_val}:${row.series_val}`, row]));
+      for (const [period, totals, counts] of periods) {
+        ['Picked', 'Unflagged', 'Other'].forEach((series, index) => {
+          expect(byCell.get(`${period}:${series}`)).toMatchObject({
+            metric_val: totals[index], row_count: counts[index],
+          });
+        });
+      }
+      expect(rows).toHaveLength(24);
+      expect(rows.reduce((sum, row) => sum + row.row_count, 0)).toBe(11);
+    }
+  );
+
+  it('sorts by the average over contributing entries with unequal series sizes', async () => {
+    const rows = await engine.queryExplorer({
+      ...monthly, xDim: 'year', metric: 'avg_focal_length', sortOrder: 'metric_desc',
+    }, filters);
+    // The original-row averages for 2022, 2023, and 2024 are 44, 40, and 42.5.
+    // Giving Canon and Nikon equal weight would give 42.5 for each year.
+    expect(categories(rows)).toEqual(['2022', '2024', '2023']);
+  });
+
+  it('uses the exact cross-series median when sorting by median ISO', async () => {
+    const rows = await engine.queryExplorer({
+      ...monthly, xDim: 'year', metric: 'median_iso', sortOrder: 'metric_desc',
+    }, filters);
+    expect(categories(rows)).toEqual(['2024', '2022', '2023']);
+  });
+
+  it('places unavailable metric values last and resolves ties by X and series', async () => {
+    const rows = await engine.queryExplorer({ ...monthly, metric: 'avg_iso', sortOrder: 'metric_asc' }, filters);
+    expect(categories(rows)).toEqual([
+      '2023-01', '2022-01', '2022-10', '2023-02', '2024-01', '2022-03', '2024-06', '2023-11',
+    ]);
+    expect(rows.filter(row => row.x_val === '2022-01').map(row => row.series_val)).toEqual([
+      'Canon EOS R5', 'Nikon Z 6',
+    ]);
+  });
+
+  it('counts a day shared by several series once when sorting by distinct days', async () => {
+    const rows = await engine.queryExplorer({
+      ...monthly, breakdownDim: 'color_label', metric: 'distinct_days', sortOrder: 'metric_asc',
+    }, { ...filters, excludeVirtualCopies: false });
+    expect(categories(rows)).toEqual([
+      '2022-10', '2023-01', '2023-11', '2024-01', '2024-06', '2022-01', '2022-03', '2023-02',
+    ]);
+  });
+
+  it('shows the series share of its period and sorts periods by their share of all rows', async () => {
+    const rows = await engine.queryExplorer({ ...monthly, metric: 'pct', sortOrder: 'metric_desc' }, filters);
+    expect(categories(rows)).toEqual([
+      '2022-01', '2022-03', '2023-02', '2022-10', '2023-01', '2023-11', '2024-01', '2024-06',
+    ]);
+    expect(rows.filter(row => row.x_val === '2022-01').map(row => row.metric_val)).toEqual([50, 50]);
+    expect(rows.find(row => row.x_val === '2022-10')?.metric_val).toBe(100);
+  });
+});
