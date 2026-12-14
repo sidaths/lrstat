@@ -48,6 +48,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 
 ## Development Workflow
 - [Analytics definitions and verification](docs/analytics-semantics.md) records the reasoning behind population, chart, photographic metadata and map decisions.
+- Before changing import or restore, check [snapshot publication](docs/snapshot-storage.md), the [SQLite fixture](docs/ingestion-test.md) and [local Parquet modules](docs/offline-parquet.md). Keep new rule and lens edits on the [shared cleanup path](docs/cleanup-safety.md) so failed saves preserve the current catalog.
 - Delegate bounded, non-complex implementation or data-gathering tasks to `flash` subagents (`ui-builder` / `research`) for token efficiency.
 
 ## Git Commit Rules (in `source/`)

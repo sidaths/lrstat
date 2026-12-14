@@ -33,6 +33,7 @@ import {
   sqlQuote,
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
+import { validateCleanupRules } from './cleanupValidation';
 import { perfMonitor } from './perfMonitor';
 import {
   applyBrandLookup,
@@ -552,10 +553,29 @@ export class DuckDbEngine {
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
 
-  /** Re-applies camera/lens/country cleanup rules and materializes `photos_clean`. */
-  async applyCleanupRules(rules: CleanupRules, decisions: readonly LensDecision[] = []): Promise<void> {
-    if (!this.hasData) return;
+  /** Keep every derived table at its previous revision if validation or saving fails. */
+  async applyCleanupRules(
+    rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void
+  ): Promise<void> {
     validateLensDecisions(decisions);
+    const { conn } = await this.ensureConn();
+    await validateCleanupRules(rules, sql => conn.query(sql));
+    if (!this.hasData) {
+      persist?.();
+      return;
+    }
+    await conn.query('BEGIN TRANSACTION');
+    try {
+      await this.materializeCleanup(rules, decisions);
+      persist?.();
+      await conn.query('COMMIT');
+    } catch (error) {
+      await conn.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }
+
+  private async materializeCleanup(rules: CleanupRules, decisions: readonly LensDecision[]): Promise<void> {
     await perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
       const { conn } = await this.ensureConn();
 

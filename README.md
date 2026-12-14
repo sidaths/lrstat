@@ -86,7 +86,7 @@ compare query timings.
 | `npm run test:offline` | Test both [local Parquet modules](docs/offline-parquet.md) in a fresh Chrome profile against a production build |
 | `npm run test:ingestion` | Follow a [read-only SQLite fixture](docs/ingestion-test.md) through worker import, cache, export, transfer and CSV in Chrome |
 | `npm run test:storage` | Test failed writes, fallback, clear and reopening with native Chrome storage |
-| `npm run test:catalog` | Check the active catalog and download across failed and successful imports in Chrome |
+| `npm run test:catalog` | Check catalog replacement, downloads, [cleanup rollback](docs/cleanup-safety.md) and refreshed charts and exports in Chrome |
 | `npm run bench:analytics` | Time local queries on the sample or pass `-- path/to/catalog.lrstat` |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |

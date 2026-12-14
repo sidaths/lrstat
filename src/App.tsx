@@ -8,10 +8,8 @@ import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { WelcomeView } from './components/WelcomeView';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { createEmptyFilterOptions, duckdbEngine, type DuckDbEngine, type FilterOptions } from './lib/duckdbEngine';
-import {
-  createDefaultCleanupRules,
-  normalizeCleanupRules,
-} from './lib/defaultCleanupRules';
+import { checkCleanupInput } from './lib/cleanupValidation';
+import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { normalizeLensProfiles, snapshotFingerprint } from './lib/lensProfiles';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
@@ -103,7 +101,8 @@ export function App() {
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
   const [cleanupVersion, setCleanupVersion] = useState(0);
-  const cleanupApplySeqRef = useRef(0);
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const pendingChange = useRef(false);
 
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
 
@@ -149,6 +148,13 @@ export function App() {
   useEffect(() => subscribeSystemTheme(setSystemTheme), []);
 
   useEffect(() => {
+    // Initialize once. A theme notification must never write this tab's
+    // older rules back over the workspace that generated the event.
+    try {
+      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) === null) saveWorkspace(workspace);
+    } catch {
+      // Private browsing may deny access. Explicit saves report failures.
+    }
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== WORKSPACE_STORAGE_KEY || !ev.newValue) return;
       try {
@@ -167,9 +173,14 @@ export function App() {
     applyThemeToDocument(workspace.theme);
   }, [workspace.theme]);
 
-  useEffect(() => {
-    saveWorkspace(workspace);
-  }, [workspace]);
+  function updatePreferences(patch: Pick<WorkspaceConfig, 'theme'> | Pick<WorkspaceConfig, 'savedCharts'>) {
+    // Preserve any rules or lens decisions saved in another tab.
+    if (!saveWorkspace({ ...loadWorkspace(), ...patch })) {
+      alert('Could not save the workspace. Check available browser storage.');
+      return;
+    }
+    setWorkspace(prev => ({ ...prev, ...patch }));
+  }
 
   const inCleanup = activeTab === 'cleanup';
   // The filter bar is hidden during cleanup. Refresh once on return, and
@@ -414,31 +425,55 @@ export function App() {
     setActiveTab('overview');
   };
 
+  // Imports, manual edits and lens decisions share the same derived tables.
+  // Reject overlapping changes before either can overwrite the other's work.
+  async function changeWorkspace(build: () => WorkspaceConfig | Promise<WorkspaceConfig>) {
+    if (pendingChange.current) throw new Error('Another workspace change is in progress.');
+    pendingChange.current = true;
+    setWorkspaceBusy(true);
+    let saved = false;
+    try {
+      const next = await build();
+      const decisions = decisionsFor(snapshotId, next.lensProfiles);
+      await duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
+        if (!saveWorkspace(next)) {
+          throw new Error('Could not save the workspace. Check available browser storage.');
+        }
+        saved = true;
+      });
+      setWorkspace(next);
+      setFilterOptions(EMPTY_OPTIONS);
+      setCleanupVersion(v => v + 1);
+    } catch (error) {
+      // A database COMMIT can fail even after the localStorage write succeeded.
+      if (saved && !saveWorkspace(workspace)) {
+        throw new Error('Could not restore the previous workspace in browser storage. Export it before reloading.', { cause: error });
+      }
+      throw error;
+    } finally {
+      pendingChange.current = false;
+      setWorkspaceBusy(false);
+    }
+  }
+
   const handleImportWorkspace = async (file: File) => {
     try {
-      const parsed = JSON.parse(await file.text()) as Partial<WorkspaceConfig>;
-      const next: WorkspaceConfig = {
-        ...workspace,
-        lensProfiles: parsed.lensProfiles === undefined
-          ? workspace.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
-        theme: parseThemePreference(parsed.theme, workspace.theme),
-        cleanupRules:
-          parsed.cleanupRules && (parsed.version ?? 0) >= WORKSPACE_VERSION
-            ? normalizeCleanupRules(parsed.cleanupRules)
-            : createDefaultCleanupRules(),
-        savedCharts: Array.isArray(parsed.savedCharts)
-          ? parsed.savedCharts
-          : workspace.savedCharts,
-      };
-      if (metadata) {
-        await duckdbEngine.applyCleanupRules(next.cleanupRules, decisionsFor(snapshotId, next.lensProfiles));
-      }
-      if (!saveWorkspace(next)) {
-        if (metadata) await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisionsFor(snapshotId));
-        throw new Error('Insufficient browser storage. The original workspace is still active.');
-      }
-      setCleanupVersion(v => v + 1);
-      setWorkspace(next);
+      await changeWorkspace(async () => {
+        const parsed = JSON.parse(await file.text()) as Partial<WorkspaceConfig>;
+        if (parsed.cleanupRules !== undefined) {
+          if (parsed.version !== WORKSPACE_VERSION) throw new Error('Unsupported cleanup rules version.');
+          checkCleanupInput(parsed.cleanupRules);
+        }
+        return {
+          ...workspace,
+          lensProfiles: parsed.lensProfiles === undefined
+            ? workspace.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+          theme: parseThemePreference(parsed.theme, workspace.theme),
+          cleanupRules: parsed.cleanupRules
+            ? normalizeCleanupRules(parsed.cleanupRules) : workspace.cleanupRules,
+          savedCharts: Array.isArray(parsed.savedCharts) ? parsed.savedCharts : workspace.savedCharts,
+        };
+      });
     } catch (err) {
       alert(`Failed to import workspace JSON: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -450,13 +485,7 @@ export function App() {
       ...(workspace.lensProfiles ?? []).filter(p => p.snapshotId !== snapshotId),
       ...(profile.decisions.length ? [profile] : []),
     ]);
-    await duckdbEngine.applyCleanupRules(workspace.cleanupRules, profile.decisions);
-    if (!saveWorkspace({ ...workspace, lensProfiles })) {
-      await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisionsFor(snapshotId));
-      throw new Error('Could not save the lens profile. Check available browser storage.');
-    }
-    setWorkspace(w => ({ ...w, lensProfiles }));
-    setCleanupVersion(v => v + 1);
+    await changeWorkspace(() => ({ ...workspace, lensProfiles }));
   };
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
@@ -525,7 +554,7 @@ export function App() {
   return (
     <div className="app-shell">
       <Header
-        busy={booting || sampleLoading || clearing}
+        busy={booting || sampleLoading || clearing || workspaceBusy}
         activeTab={activeTab}
         onSelectTab={(tab) => {
           perfMonitor.mark('ui', `tab:select:${tab}`);
@@ -535,7 +564,7 @@ export function App() {
         isSampleCatalog={isSampleCatalog}
         themePreference={workspace.theme}
         systemTheme={systemTheme}
-        onChangeTheme={(theme) => setWorkspace((w) => ({ ...w, theme }))}
+        onChangeTheme={theme => updatePreferences({ theme })}
         onOpenImport={() => {
           setIngestError(null);
           setIngestProgress(null);
@@ -548,7 +577,7 @@ export function App() {
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
       />
 
-      <main className="app-main" inert={clearing}>
+      <main className="app-main" inert={clearing || workspaceBusy}>
         {booting ? (
           <CacheBootPanel state={bootState} />
         ) : !metadata ? (
@@ -668,7 +697,7 @@ export function App() {
                     theme={resolvedTheme}
                     seedConfig={explorerSeed}
                     onSaveChart={(chart) =>
-                      setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
+                      updatePreferences({ savedCharts: [...workspace.savedCharts, chart] })
                     }
                   />
                 )}
@@ -677,9 +706,7 @@ export function App() {
                     charts={workspace.savedCharts}
                     filters={filters}
                     theme={resolvedTheme}
-                    onUpdateCharts={(savedCharts) =>
-                      setWorkspace((w) => ({ ...w, savedCharts }))
-                    }
+                    onUpdateCharts={savedCharts => updatePreferences({ savedCharts })}
                     onEditInExplorer={handleOpenInExplorer}
                   />
                 )}
@@ -692,14 +719,7 @@ export function App() {
                       snapshotId, profiles: workspace.lensProfiles ?? [],
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: changeLensProfile,
                     }}
-                    onChangeRules={async (cleanupRules) => {
-                      const seq = ++cleanupApplySeqRef.current;
-                      await duckdbEngine.applyCleanupRules(cleanupRules, decisionsFor(snapshotId));
-                      if (seq === cleanupApplySeqRef.current) {
-                        setWorkspace((w) => ({ ...w, cleanupRules }));
-                        setCleanupVersion((v) => v + 1);
-                      }
-                    }}
+                    onChangeRules={cleanupRules => changeWorkspace(() => ({ ...workspace, cleanupRules }))}
                   />
                 )}
               </Suspense>
