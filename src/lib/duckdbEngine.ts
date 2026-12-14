@@ -11,6 +11,7 @@ import type {
   ExplorerChartConfig,
   GlobalFilters,
   GpsViewportBounds,
+  LensDecision,
   MetricKey,
 } from '../types/photo';
 import {
@@ -41,7 +42,7 @@ import {
 } from './defaultCleanupRules';
 import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
-import { validateLensDecisions, type LensDecision } from './lensProfiles';
+import { validateLensDecisions } from './lensProfiles';
 import { groupLensReview, resolveLenses, type LensContext, type LensBodyGroup } from './lensReview';
 
 export interface SummaryKpis {

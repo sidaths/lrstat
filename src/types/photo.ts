@@ -1,5 +1,3 @@
-import type { LensProfile } from '../lib/lensProfiles';
-
 // The sample and existing snapshots record inference without the method.
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
 export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
@@ -324,6 +322,25 @@ export interface SavedChart {
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export type ResolvedTheme = 'dark' | 'light';
+
+export interface LensDecision {
+  id: string;
+  cameraRaw: string;
+  lensRaw: string;
+  body?: string;
+  from?: string;
+  to?: string;
+  model?: string;
+  brand?: string;
+  unresolved?: boolean;
+  enabled: boolean;
+}
+
+export interface LensProfile {
+  snapshotId: string;
+  name: string;
+  decisions: LensDecision[];
+}
 
 export interface WorkspaceConfig {
   version: number;

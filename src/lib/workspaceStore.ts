@@ -112,11 +112,12 @@ export function loadWorkspace(): WorkspaceConfig {
   }
 }
 
-export function saveWorkspace(config: WorkspaceConfig): void {
+export function saveWorkspace(config: WorkspaceConfig): boolean {
   try {
     localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(config));
+    return true;
   } catch {
-    // Ignore quota errors
+    return false;
   }
 }
 

@@ -293,16 +293,81 @@ an exact value, omit the marker. The landing page uses the same calculation.
 
 ## Lens identification
 
-A bare focal length, an aperture range or an E-mount label can match several
-lenses. Preserve that description and show an unknown brand unless the
-manufacturer name or distinctive model codes justify a match. For example,
-a bare 35mm stays 35mm. Keep model identifiers like Contemporary 020, even
-when the brand can already be determined.
+Two photographers can record the same `24.0-70.0 mm f/2.8` description on
+the same camera model and use different lenses. One photographer can also
+change lenses over time. Keep the reported camera, lens, body serial and
+measured optics intact. Resolve the model and the brand separately.
 
-The bundled rules apply to new workspaces and explicit resets. A saved rule
-set contains both defaults and personal edits. Replacing it automatically
-could undo a deliberate identification. Review or disable individual old
-aliases in existing workspaces to keep any personal mappings.
+### Evidence and grouping
+
+| Source | Meaning in Lens review |
+| --- | --- |
+| Confirmed | A manufacturer name or identifying model text in the reported data supports this field. A brand alone need not identify a model. |
+| Inferred | A documented built-in lens matches both the exact camera and a known description. |
+| Saved rule | Global cleanup supplied a different value from today's defaults or an explicit override. |
+| User assigned | A decision in this snapshot set the field or the field follows from an assigned model. |
+| Unresolved | Evidence is insufficient or the photographer chose to leave the group unresolved. |
+| Missing | Empty or placeholder text such as `----` or `0.0 mm f/0.0`. Keep the items in the population. |
+
+The [recognition rules](../src/lib/lensEvidence.ts) include manufacturer
+references. Require the complete optical signature and code for Tamron A057
+and A058. Group the physical and equivalent descriptions for the Sony
+RX100, RX100 IV and RX1R II under their respective built-in ZEISS lenses.
+Use the marketed lens brand here. Leave focal lengths, equivalents and
+camera brand alone. A generic mount prefix, shooting aperture, focal length
+or phone model cannot identify the lens. An adapter can explain a reported
+Canon lens on a Sony body, so a mount mismatch cannot veto direct evidence.
+
+Preserve enabled global rules and their order. Saved workspaces can contain
+both bundled rules and personal edits. An ID alone cannot distinguish them,
+and a rule that gives the same result as today's default may be
+indistinguishable from it. Review older mappings in Cleanup Rules. Resetting
+the global rules replaces personal mappings too.
+
+DuckDB cleans each spelling, then [resolves](../src/lib/lensReview.ts) only
+the observed combinations of raw camera, lens and active decision. Each
+item must join to one result. Keep `lens_model` and `lens_brand`, their
+individual sources, the reason and the decision ID in `photos_clean`.
+The shared `lens` label qualifies a description by brand when more than
+one brand occurs, including Unknown. Determine that once across the entire
+snapshot so filters, charts, saved cards and CSV agree even after filtering.
+An inactive decision or one matching no items cannot rename a filter.
+Overview counts distinct non-missing descriptions. Gear measures brand
+coverage over the entire filtered population and includes inferred brands
+in the available count.
+
+### Photographer review
+
+**Cleanup Rules → Lenses** ranks groups by item count across the snapshot,
+including items outside dashboard filters. A suggestion requires a named
+lens on the same recorded camera and nonempty body serial, with matching
+focal and maximum aperture ranges. Show the dates and counts of those other
+items so a photographer can judge the match. Suggestions and personal
+decisions cannot seed further suggestions. Never assign a placeholder.
+
+A decision matches the exact raw camera and lens, optionally a body serial
+and inclusive local dates. Undated items match only unbounded dates. The
+preview uses the same validated capture date and join as the final result.
+Narrow competing matches by body or dates, or leave them unresolved.
+Reject overlapping enabled decisions even on workspace import. A brand-only
+decision preserves the model. Changing the model recalculates its brand
+unless the photographer supplies one. Leaving a group unresolved restores
+the raw label and blocks automatic identification. Disable or delete the
+decision to see the underlying rules again.
+
+The browser stores named profiles with the workspace. A local SHA-256 of
+the exact snapshot bytes reconnects a profile on reload, even after a file
+rename. A fresh export may have different bytes. Use **Reuse profile** to
+preview and copy selected decisions explicitly. If Web Crypto is unavailable,
+leave profiles detached. Workspace JSON includes the decisions and any
+body serials used in them. A downloaded `.lrstat` contains no profile.
+
+For a browser check, take a description shared by two cameras. Assign a
+model to one body for a single year. Compare the preview with All groups,
+then check Gear and the linked lens and brand filters. Verify the other
+body and years remain unchanged. Reload, open another snapshot, preview a
+copy, undo it and reimport the original workspace. Check the original
+snapshot restores its decision and both populations retain their totals.
 
 ## Map selections and GPS coverage
 

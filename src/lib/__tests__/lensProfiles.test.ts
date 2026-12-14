@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import {
-  normalizeLensProfiles, snapshotFingerprint, validateLensDecisions,
-  type LensDecision, type LensProfile,
-} from '../lensProfiles';
+import type { LensDecision, LensProfile } from '../../types/photo';
+import { normalizeLensProfiles, snapshotFingerprint, validateLensDecisions } from '../lensProfiles';
 import { createDefaultWorkspace, loadWorkspace, saveWorkspace } from '../workspaceStore';
 
 const decision: LensDecision = {

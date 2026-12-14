@@ -1,23 +1,5 @@
+import type { LensDecision, LensProfile } from '../types/photo';
 import { isMissingLens } from './lensEvidence';
-
-export interface LensDecision {
-  id: string;
-  cameraRaw: string;
-  lensRaw: string;
-  body?: string;
-  from?: string;
-  to?: string;
-  model?: string;
-  brand?: string;
-  unresolved?: boolean;
-  enabled: boolean;
-}
-
-export interface LensProfile {
-  snapshotId: string;
-  name: string;
-  decisions: LensDecision[];
-}
 
 // A filename and even a body serial can recur across different catalogues.
 // Hash exactly the saved bytes. Without Web Crypto, leave profiles detached.

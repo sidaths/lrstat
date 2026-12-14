@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
-import type { LensDecision } from '../lensProfiles';
+import type { LensDecision } from '../../types/photo';
 import { resolveLenses } from '../lensReview';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';

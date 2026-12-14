@@ -1,10 +1,10 @@
-import type { LensDecision } from './lensProfiles';
 import type {
   CleanupRules,
+  FieldCleanupRules,
+  LensDecision,
   DimensionKey,
   EditFeatureKey,
   ExplorerChartConfig,
-  FieldCleanupRules,
   GlobalFilters,
   GpsViewportBounds,
   LocationSource,

@@ -1,7 +1,6 @@
-import type { CleanupRules } from '../types/photo';
+import type { CleanupRules, LensDecision } from '../types/photo';
 import { applyBrandLookup, applyExactAlias, applyFieldCleanup, createDefaultCleanupRules } from './defaultCleanupRules';
 import { isMissingLens, matchesLensOptics, recognizeLens } from './lensEvidence';
-import type { LensDecision } from './lensProfiles';
 
 export type LensSource = 'confirmed' | 'inferred' | 'saved' | 'assigned' | 'unresolved' | 'missing';
 
