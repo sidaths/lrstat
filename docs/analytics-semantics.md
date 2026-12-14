@@ -202,3 +202,16 @@ and round only the badge to the nearest minute, capped at 23:59. Like the
 axis, the calculation orders times from midnight onward. Interpolation places
 the marker between visible ticks even when some hours are missing. Without
 an exact value, omit the marker. The landing page uses the same calculation.
+
+## Lens identification
+
+A bare focal length, an aperture range or an E-mount label can match several
+lenses. Preserve that description and show an unknown brand unless the
+manufacturer name or distinctive model codes justify a match. For example,
+a bare 35mm stays 35mm. Keep model identifiers like Contemporary 020, even
+when the brand can already be determined.
+
+The bundled rules apply to new workspaces and explicit resets. A saved rule
+set contains both defaults and personal edits. Replacing it automatically
+could undo a deliberate identification. Review or disable individual old
+aliases in existing workspaces to keep any personal mappings.
