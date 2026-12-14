@@ -33,7 +33,7 @@ it('only names whole counts inside the highlighted band, including exact boundar
 
 it('labels both keyboard controls with the original metric at the chosen limits', () => {
   const data = buildCountryMapData(
-    { chartType: 'world_map', metric: 'keeper_rate', colorScale: 'linear' },
+    { chartType: 'world_map', metric: 'pick_rate', colorScale: 'linear' },
     [{ x_val: 'France', series_val: 'Total', metric_val: 80, row_count: 10 }],
     'light'
   );

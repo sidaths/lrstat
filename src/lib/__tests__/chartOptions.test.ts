@@ -207,7 +207,7 @@ describe('chartOptions theming', () => {
     expect(option.visualMap.formatter(1)).toBe('16.67');
   });
 
-  it.each(['pct', 'keeper_rate'] as const)('shares raw %s values, zeroes and missing countries across renderers', (metric) => {
+  it.each(['pct', 'pick_rate', 'rated_3_plus_rate'] as const)('shares raw %s values, zeroes and missing countries across renderers', (metric) => {
     const config = { chartType: 'world_map', metric, colorScale: 'linear' } as const;
     const rows: ExplorerRow[] = [
       { x_val: 'France', series_val: 'Total', metric_val: null, row_count: 3 },
@@ -237,7 +237,7 @@ describe('chartOptions theming', () => {
 
   it('labels fractional country maxima without rounding them up to one', () => {
     const data = buildCountryMapData(
-      { chartType: 'world_map', metric: 'keeper_rate' },
+      { chartType: 'world_map', metric: 'pick_rate' },
       [{ x_val: 'France', series_val: 'Total', metric_val: 0.75, row_count: 400 }],
       'light'
     );

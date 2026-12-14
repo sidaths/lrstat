@@ -46,7 +46,7 @@ describe('countryColors', () => {
   // the same name share a measurement even if the query has another order.
   const names = ['Italy', 'Japan', 'France', 'Spain', 'Portugal', 'Japan'];
   const data = buildCountryMapData(
-    { chartType: 'world_map', metric: 'keeper_rate', colorScale: 'linear' },
+    { chartType: 'world_map', metric: 'pick_rate', colorScale: 'linear' },
     [
       { x_val: 'France', series_val: 'Total', metric_val: 80, row_count: 5 },
       { x_val: 'Spain', series_val: 'Total', metric_val: null, row_count: 4 },

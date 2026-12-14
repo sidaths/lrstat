@@ -24,9 +24,9 @@ describe('analytics on a small catalog', () => {
     return catalog.close;
   });
 
-  it('counts picks and high ratings once and ignores absent ISO values in medians', async () => {
+  it('counts picks and star ratings separately and ignores absent ISO values in medians', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
-      totalShots: 11, keeperCount: 6, keeperRate: 54.5,
+      totalShots: 11, pickedCount: 4, rated3PlusCount: 5,
       camerasCount: 2, lensesCount: 2, countriesCount: 0, shootingDays: 11,
       medianIso: 350, editedPct: 0, minYear: 2022, maxYear: 2024,
     });
@@ -34,6 +34,41 @@ describe('analytics on a small catalog', () => {
     expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
       ['2022', 5, 5], ['2023', 4, 4], ['2024', 2, 2],
     ]);
+  });
+
+  it('keeps unrated picks, starred rejects and unflagged ratings independent', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [photo] = createAnalyticsCatalog();
+    // The pick and the rating can each qualify, both qualify or neither qualify.
+    [[1, 0], [-1, 5], [0, 3], [1, 4], [0, 2]].forEach(([pick, rating], id) =>
+      encoder.append({ ...photo, id: id + 1, pick, rating })
+    );
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const db = catalog.engine;
+      expect(await db.querySummaryKpis(defaults)).toMatchObject({
+        totalShots: 5, pickedCount: 2, rated3PlusCount: 3,
+      });
+      expect(await db.querySummaryKpis({ ...defaults, picks: ['rejected'] })).toMatchObject({
+        totalShots: 1, pickedCount: 0, rated3PlusCount: 1,
+      });
+      expect(await db.querySummaryKpis({ ...defaults, ratings: [0] })).toMatchObject({
+        totalShots: 1, pickedCount: 1, rated3PlusCount: 0,
+      });
+      for (const [metric, rate, rejectedRate] of [
+        ['pick_rate', 40, 0], ['rated_3_plus_rate', 60, 100],
+      ] as const) {
+        expect(await db.queryExplorer({ ...annual, metric }, defaults))
+          .toMatchObject([{ metric_val: rate, row_count: 5 }]);
+        const flags = await db.queryExplorer({ ...annual, metric, breakdownDim: 'pick_label' }, defaults);
+        expect(flags.find(row => row.series_val === 'Rejected'))
+          .toMatchObject({ metric_val: rejectedRate, row_count: 1 });
+        const heatmap = await db.queryHeatmap('year', 'month', metric, defaults);
+        expect(heatmap).toMatchObject([{ metric_val: rate, row_count: 5 }]);
+      }
+    } finally {
+      catalog.close();
+    }
   });
 
   it.each<[Partial<GlobalFilters>, number]>([

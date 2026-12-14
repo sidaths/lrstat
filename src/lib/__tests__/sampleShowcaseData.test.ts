@@ -22,7 +22,7 @@ import {
   SAMPLE_SENSOR_FORMAT_YEAR_ROWS,
   SAMPLE_SHUTTER_ISO_CELLS,
   SAMPLE_SUMMARY,
-  SAMPLE_TOP_LENSES_KEEPER_ROWS,
+  SAMPLE_TOP_LENSES_PICK_ROWS,
   SAMPLE_YEAR_CAMERA_ROWS,
 } from '../sampleShowcaseData';
 
@@ -159,8 +159,8 @@ describe('sampleShowcaseData', () => {
       expect(Array.isArray(shutterIsoOpt.series) && shutterIsoOpt.series.length).toBe(1);
 
       const lensesOpt = buildSeriesOption(
-        { chartType: 'hbar', xDim: 'lens', metric: 'keeper_rate' },
-        SAMPLE_TOP_LENSES_KEEPER_ROWS,
+        { chartType: 'hbar', xDim: 'lens', metric: 'pick_rate' },
+        SAMPLE_TOP_LENSES_PICK_ROWS,
         theme
       );
       expect(Array.isArray(lensesOpt.series) && lensesOpt.series.length).toBe(1);
