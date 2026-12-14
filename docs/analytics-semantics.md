@@ -158,13 +158,26 @@ have been grouped into `Other`.
 
 ### Median populations
 
-Rank breakdown series once by the same rules for the chart and its median
+Rank breakdown series by the same rules for the chart and its median
 query. Apply the global filters and Hide Unknown before ranking. With
 Unknown visible, an entry missing ISO still contributes to its camera's
 volume. Drop the missing measurement only when computing the median.
 Removing the entry earlier can move a different camera into `Other` and
 give the median of an entirely different set of photos. This applies to
 dates, clocks and EXIF values under both Top N and Top Percentile.
+
+Use the underlying row counts for median positions on percentage and
+cumulative charts. A camera can account for 100% of one small bucket
+and 10% of a much larger bucket. Its median should stay in the same
+place when the display switches between counts and percentages.
+Keep Unknown on the axis when requested, with zero weight for position.
+An explicit null median means no marker. An omitted field still permits
+an estimate on charts that only have bucket counts.
+
+When the middle pair spans two buckets, use the bucket of the exact
+median. For example, ISO 100 and 8000 give ISO 4050, in the 4000–6400
+bucket. The midpoint of the tick indices can be several buckets away.
+If that tick is absent, place the marker in the gap either side of it.
 
 ## Explorer compatibility
 
