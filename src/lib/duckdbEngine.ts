@@ -25,6 +25,7 @@ import {
   buildWhereClause,
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
+  OFFLINE_GPS_SQL,
   sqlQuote,
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
@@ -451,7 +452,7 @@ export class DuckDbEngine {
           COUNT(*) FILTER (WHERE ${buildGpsPresenceSql()}) AS with_gps_count,
           COUNT(*) FILTER (WHERE NOT ${buildGpsPresenceSql()}) AS without_gps_count,
           SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
-          SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled
+          COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled
         FROM photos_raw
       `,
           'parquet:countRaw'
@@ -818,7 +819,7 @@ export class DuckDbEngine {
           COUNT(*) AS total_count,
           SUM(CASE WHEN (${gpsCond}) AND has_gps THEN 1 ELSE 0 END) AS with_gps,
           SUM(CASE WHEN (${gpsCond}) AND NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
-          SUM(CASE WHEN (${offlineCond}) AND location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps,
+          COUNT(*) FILTER (WHERE (${offlineCond}) AND ${OFFLINE_GPS_SQL}) AS offline_gps,
           SUM(CASE WHEN (${mediaCond}) AND is_video = FALSE THEN 1 ELSE 0 END) AS photos_count,
           SUM(CASE WHEN (${mediaCond}) AND is_video = TRUE THEN 1 ELSE 0 END) AS videos_count,
           SUM(CASE WHEN (${ratingCond}) AND rating = 0 THEN 1 ELSE 0 END) AS r0,
@@ -1145,7 +1146,7 @@ export class DuckDbEngine {
         SUM(CASE WHEN has_gps THEN 1 ELSE 0 END) AS with_gps,
         SUM(CASE WHEN NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
         SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_locations,
-        SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled,
+        COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled,
         SUM(CASE WHEN location_source = 'none' THEN 1 ELSE 0 END) AS no_location_name,
         COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
         COUNT(DISTINCT NULLIF(city, '')) AS cities_count

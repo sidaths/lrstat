@@ -178,8 +178,8 @@ export function ImportDialog({
             <strong>Offline GPS → Country fallback</strong>
             <br />
             <span className="card-subtitle">
-              Fills in missing IPTC location names for your GPS-tagged items. This happens entirely
-              locally in your browser using bundled Natural Earth boundaries data.
+              Fills missing countries locally using GPS and bundled Natural Earth boundaries.
+              Location Source distinguishes polygon matches from nearby coastal estimates.
             </span>
           </span>
           <input

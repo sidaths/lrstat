@@ -262,6 +262,19 @@ placeholder. A location name can exist independently of GPS. Preserve
 Lightroom names and permit offline inference only when enabled. The local
 lookup can identify land and nearby coastlines. Open ocean can stay unnamed.
 
+Use exact coordinate pairs for cached results, including misses. Rounding
+48.9928°N and 48.9932°N at 110°W gives the same key even though the atlas
+places the points in different countries. For overlapping polygons use
+the first containing feature in atlas order, regardless of the last photo.
+Only try a nearest coast within 22.224 km when containment fails.
+
+Keep a supplied Lightroom country even if the coordinates disagree. For
+new imports, Location Source distinguishes `gps_polygon` (inside the atlas
+polygon) and `gps_coastal` (an estimate). Both count towards LRStat Filled
+and both are excluded when the offline GPS filter is off. The bundled sample
+and existing snapshots with `offline_gps` have no recorded method. Keep
+their generic label. Reimport the source catalogue to recalculate matches.
+
 Treat the two longitude fields as west and east edges. West greater than
 east crosses the date line. For example, 170°E through 170°W covers a
 20° strip that excludes Greenwich. Both edges are inclusive and ±180°

@@ -15,7 +15,7 @@ import {
   formatShutterLabel,
   parseCaptureTime,
 } from '../lib/exifFormat';
-import { lookupCountryByCoords } from '../lib/geoLookup';
+import { lookupCountryMatch } from '../lib/geoLookup';
 import type { LocationSource } from '../types/photo';
 
 export interface CatalogLookups {
@@ -349,10 +349,10 @@ export function normalizeCatalogRow(
   if (countryRaw) {
     locationSource = 'lightroom';
   } else if (enableOfflineGps && hasGps && lat !== null && lon !== null) {
-    const inferred = lookupCountryByCoords(lat, lon);
+    const inferred = lookupCountryMatch(lat, lon);
     if (inferred) {
-      countryRaw = inferred;
-      locationSource = 'offline_gps';
+      countryRaw = inferred.country;
+      locationSource = inferred.source === 'polygon' ? 'gps_polygon' : 'gps_coastal';
     }
   }
   if (locationSource === 'none' && (state || city || subLocation)) {

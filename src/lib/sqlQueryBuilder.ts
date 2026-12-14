@@ -6,9 +6,11 @@ import type {
   FieldCleanupRules,
   GlobalFilters,
   GpsViewportBounds,
+  LocationSource,
   MetricKey,
   RegexRule,
 } from '../types/photo';
+import { OFFLINE_GPS_SOURCES } from '../types/photo';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
@@ -60,6 +62,16 @@ const EDIT_FEATURE_COLUMN_MAP = new Map<EditFeatureKey, string>(
 export function sqlQuote(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
+
+export const OFFLINE_GPS_SQL = `location_source IN (${OFFLINE_GPS_SOURCES.map(sqlQuote).join(', ')})`;
+
+const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
+  lightroom: 'Included in Lightroom',
+  gps_polygon: 'GPS polygon match',
+  gps_coastal: 'GPS coastal estimate',
+  offline_gps: 'Filled by LRStat',
+  none: 'No Location Name',
+};
 
 export function createDefaultFilters(): GlobalFilters {
   return {
@@ -412,9 +424,10 @@ SELECT
   CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
   CASE WHEN ${buildGpsPresenceSql('p.')} THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
   CASE p.location_source
-    WHEN 'lightroom' THEN 'Included in Lightroom'
-    WHEN 'offline_gps' THEN 'Filled by LRStat'
-    ELSE 'No Location Name'
+    ${Object.entries(LOCATION_SOURCE_LABELS)
+      .map(([source, label]) => `WHEN ${sqlQuote(source)} THEN ${sqlQuote(label)}`)
+      .join('\n    ')}
+    ELSE 'Unknown'
   END AS location_source_label
 FROM validated_capture p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
@@ -568,7 +581,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push('has_gps = FALSE');
   }
   if (!filters.includeOfflineGps) {
-    clauses.push(`location_source != 'offline_gps'`);
+    clauses.push(`NOT (${OFFLINE_GPS_SQL})`);
   }
   if (filters.locationBounds) {
     clauses.push(buildGpsBoundsClause(filters.locationBounds));
@@ -775,7 +788,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
     case 'location_source':
       return {
         selectExpr: 'location_source_label',
-        orderExpr: `CASE ${alias} WHEN 'Included in Lightroom' THEN 1 WHEN 'Filled by LRStat' THEN 2 ELSE 3 END`,
+        orderExpr: buildBucketSortCase(alias, Object.values(LOCATION_SOURCE_LABELS)),
       };
     case 'shoot_name':
       return {

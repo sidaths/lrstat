@@ -1,4 +1,6 @@
-export type LocationSource = 'lightroom' | 'offline_gps' | 'none';
+// The sample and existing snapshots record inference without the method.
+export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
+export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
 
 export type Orientation = 'Landscape' | 'Portrait' | 'Square' | 'Unknown';
 
