@@ -94,7 +94,7 @@ async function checkCatalog(page) {
 
   // Include the scan, which has no camera. The copy, videos and invalid
   // capture stay outside the default population.
-  await page.getByRole('button', { name: 'Chart Explorer', exact: true }).click();
+  await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
   await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
   const csv = await download(page, 'Download underlying data as CSV');
@@ -150,6 +150,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const bytes = await checkCatalog(page);
   checkSnapshot(bytes);
   await page.reload();
+  await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).waitFor();
+  assert.equal(await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).isChecked(), false);
+  await page.getByRole('link', { name: 'Overview' }).click();
   assert.deepEqual(await checkCatalog(page), bytes);
   await page.close();
 

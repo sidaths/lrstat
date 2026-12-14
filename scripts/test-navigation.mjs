@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+
+let server, browser, origin;
+before(async () => {
+  server = await createServer({
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+    optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
+  });
+  await server.listen();
+  origin = new URL(server.resolvedUrls.local[0]).origin;
+  browser = await chromium.launch({ channel: 'chrome' });
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function start(t, path) {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const errors = [];
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, []));
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname.includes('PRIVATE') || url.search.includes('PRIVATE')) errors.push('Label in request');
+    return route.continue();
+  });
+  await page.goto(origin + '/' + path);
+  return page;
+}
+
+const hash = page => new URL(page.url()).hash;
+const link = (page, name) => page.getByRole('link', { name, exact: true });
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
+const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
+
+test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
+  const page = await start(t, '?perf=1#/overview?y=2023');
+  await button(page, 'Import .lrcat or Open .lrstat').click();
+  await page.locator('input[accept*=".lrstat"]').setInputFiles('public/sample.lrstat');
+  await total(page, '532');
+  await page.reload();
+  await total(page, '532');
+  assert.equal(new URL(page.url()).search, '?perf=1');
+  await link(page, 'Gear & Optics').click();
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?y=2023');
+  await button(page, 'Reset all filters').click();
+  assert.equal(hash(page), '#/gear');
+  await page.goBack();
+  await button(page, 'Reset all filters').waitFor();
+  await page.goBack();
+  await total(page, '532');
+  await page.goForward();
+  await active(page, 'Gear & Optics');
+  await page.goForward();
+  await button(page, 'Reset all filters').waitFor({ state: 'hidden' });
+  assert.equal(hash(page), '#/gear');
+
+  await page.goto(origin + '/#/overview?sample=1&vc=1');
+  await total(page, '3,468');
+  await button(page, 'Exit Sample').click();
+  await total(page, '3,415');
+  assert.equal(hash(page), '');
+  assert.equal(await button(page, 'Exit Sample').count(), 0);
+});
+
+test('the Dates picker never publishes an inverted year range', async t => {
+  const page = await start(t, '#/overview?sample=1&y=2023');
+  await total(page, '532');
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  const startYear = page.getByRole('combobox', { name: 'Capture Years From' });
+  await startYear.selectOption('2024');
+  assert.equal(await button(page, 'Apply').isDisabled(), true);
+  await startYear.selectOption('2022');
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), '#/overview?sample=1&y=2022-2023');
+  await page.goBack();
+  await total(page, '532');
+});
+
+test('a bad parameter does not lose a valid filter and missing values can be edited', async t => {
+  const page = await start(t, '#gear?sample=1&country=PRIVATE%2C+A%2BB&y=oops&cbrand=Unavailable');
+  await active(page, 'Gear & Optics');
+  await page.getByText(/Some link settings/).waitFor();
+  assert.equal(hash(page), '#/gear?sample=1&cbrand=Unavailable&country=PRIVATE%2C+A%2BB');
+  assert.match(await link(page, 'Overview').getAttribute('href'), /#\/overview\?sample=1&cbrand=Unavailable/);
+  await page.locator('[data-filter-id="camera"] .sfd-trigger').click();
+  await page.getByRole('dialog').getByText(/Unavailable \(unavailable\)/).waitFor();
+  await page.keyboard.press('Escape');
+  await button(page, 'Reset all filters').click();
+  await link(page, 'Overview').click();
+  await total(page, '3,415');
+  await page.goBack();
+  await active(page, 'Gear & Optics');
+  await page.locator('[data-filter-id="camera"] .sfd-trigger').click();
+  await page.goBack();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await button(page, 'Reset all filters').waitFor();
+  assert.match(hash(page), /cbrand=Unavailable/);
+});
+
+test('one Explorer gesture adds one entry and Back restores the original Culling measure', async t => {
+  const page = await start(t, '#/culling?sample=1');
+  await page.getByRole('group', { name: 'Camera Model rate' }).getByText('3★+').click();
+  const source = hash(page);
+  assert.match(source, /v.cam=stars/);
+  await button(page, 'Open Rated 3★ or Higher by Camera Model in Chart Explorer').click();
+  const slider = page.locator('#exp-topn');
+  await slider.waitFor();
+  assert.equal(await slider.inputValue(), '15');
+  const before = hash(page);
+  assert.match(before, /e.m=rated_3_plus_rate/);
+  await slider.scrollIntoViewIfNeeded();
+  const rect = await slider.boundingBox();
+  await page.mouse.move(rect.x + rect.width * 0.27, rect.y + rect.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width * 0.8, rect.y + rect.height / 2, { steps: 12 });
+  assert.notEqual(await slider.inputValue(), '15', JSON.stringify(rect));
+  assert.equal(hash(page), before);
+  await page.mouse.up();
+  await page.waitForFunction(h => location.hash !== h, before);
+  const changed = hash(page);
+  assert.notEqual(changed, before);
+  await page.goBack();
+  await page.waitForFunction(() => document.querySelector('#exp-topn')?.value === '15');
+  assert.equal(hash(page), before);
+  await page.goForward();
+  assert.equal(hash(page), changed);
+  await page.goBack();
+  await page.goBack();
+  await active(page, 'Culling & Tags');
+  await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
+  assert.equal(hash(page), source);
+  await page.reload();
+  await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
+});
+
+test('manual fragment edits and history restore Cleanup without transferring a draft', async t => {
+  const page = await start(t, '#/cleanup?sample=1&v.field=country');
+  await page.getByPlaceholder('Search country...').waitFor();
+  await page.evaluate(() => { location.hash = '#/cleanup?sample=1&v.field=lens'; });
+  await page.getByPlaceholder('Search lens...').waitFor();
+  const pattern = page.getByPlaceholder(/^Regex pattern/).first();
+  await pattern.fill('PRIVATE draft');
+  await page.goBack();
+  await page.getByPlaceholder('Search country...').waitFor();
+  assert.equal(await pattern.inputValue(), '');
+  await page.goForward();
+  await page.getByPlaceholder('Search lens...').waitFor();
+  assert.equal(await pattern.inputValue(), '');
+});
+
+test('gear links restore an explicit brand plus a model minus an exclusion', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const lenses = page.locator('[data-filter-id="lens"] .sfd-trigger');
+  const picker = page.getByRole('dialog', { name: 'Lenses filter' });
+  await lenses.click();
+  // Sony (465) plus the Canon (178), excluding one Sony model (123).
+  await picker.getByRole('checkbox', { name: /^Sony / }).check();
+  await picker.getByRole('checkbox', { name: /^EF 50mm/ }).check();
+  await button(page, 'Exclude FE 35mm F1.4 ZA').click();
+  await picker.getByText('520 matching').waitFor();
+  await button(page, 'Apply').click();
+  await total(page, '520');
+  const mixed = hash(page);
+  assert.equal(mixed, '#/overview?sample=1&lens=EF+50mm+f%2F1.2L+USM&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA');
+  await page.reload();
+  await total(page, '520');
+  await lenses.click();
+  await button(page, 'Undo exclusion of FE 35mm F1.4 ZA').click();
+  await picker.getByText('643 matching').waitFor();
+  await button(page, 'Apply').click();
+  await total(page, '643');
+  await page.goBack();
+  await total(page, '520');
+  assert.equal(hash(page), mixed);
+});
+
+
+test('a map link preserves the applied date-line rectangle independently of the live view', async t => {
+  const area = 'bbox=-15.1234567890123,30,170,-170';
+  const startHash = '#/travel?sample=1&' + area + '&v.view=-25,40,165,-165';
+  const page = await start(t, startHash);
+  await page.locator('.gps-map-stage canvas').first().waitFor();
+  await button(page, 'Location Names').click();
+  assert.equal(hash(page), startHash + '&v.by=source');
+  await link(page, 'Gear & Optics').click();
+  assert.equal(hash(page), '#/gear?sample=1&' + area);
+  await page.goBack();
+  await page.locator('.gps-map-stage canvas').first().waitFor();
+  assert.equal(await button(page, 'Location Names').getAttribute('aria-pressed'), 'true');
+  await page.goBack();
+  await page.waitForFunction(() => location.hash.endsWith('165,-165'));
+  assert.equal(hash(page), startHash);
+  await page.goForward();
+  await page.goForward();
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?sample=1&' + area);
+});
