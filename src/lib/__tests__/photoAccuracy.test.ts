@@ -95,3 +95,26 @@ describe('photographic metadata in stored catalog rows', () => {
     expect(await engine.queryFilterCount({ ...defaults, shutterBucket: '>1/500–1/125s' })).toBe(1);
   });
 });
+
+it('takes the local second median per series and ignores date-only scans', async () => {
+  const rows = createAnalyticsCatalog();
+  const encoder = createPhotoArrowAccumulator();
+  const timestamps = [
+    '2022-01-05', '2022-01-20T00:00:00Z',
+    '2022-03-02T14:01:00.5+05:30', '2022-03-08T14:01:01-05:00',
+  ];
+  timestamps.forEach((capture_time, index) => encoder.append({ ...rows[index], capture_time }));
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const config = { ...annual, chartType: 'area', xDim: 'hour' } as const;
+    const hours = await engine.queryExplorer(config, defaults);
+    expect(hours.map(r => r.x_median)).toEqual([50460.5, 50460.5, 50460.5]);
+    const byCamera = await engine.queryExplorer({ ...config, breakdownDim: 'camera' }, defaults);
+    expect(byCamera.find(r => r.series_val === 'Canon EOS R5')?.x_median).toBe(50460.5);
+    expect(byCamera.find(r => r.series_val === 'Nikon Z 6')?.x_median).toBe(25230.5);
+    const midnight = await engine.queryExplorer(config, { ...defaults, ratings: [3] });
+    expect(midnight[0].x_median).toBe(0);
+  } finally {
+    close();
+  }
+});

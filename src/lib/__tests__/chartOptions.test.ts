@@ -749,65 +749,20 @@ describe('chartOptions theming', () => {
     expect(applyResponsiveHeatmapGrid(barOpt, 320)).toBe(barOpt);
   });
 
-  it('computes continuous HH:MM medians for hour distributions and fractional medians for general area series', () => {
-    const hours24 = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
+  it('places exact local clock medians on sparse and reversed hourly axes', () => {
+    expect(computeAreaMedian(['14:00'], [10], 'hour', 14 * 3600 + 60)).toEqual({
+      xCoord: 0, label: '14:01', medianHour: 14 + 1 / 60,
+    });
+    expect(computeAreaMedian(['00:00'], [1], 'hour', 0)?.label).toBe('00:00');
+    expect(computeAreaMedian(['23:00'], [1], 'hour', 86399.9)?.label).toBe('23:59');
+    expect(computeAreaMedian(['14:00'], [10], 'hour')).toBeNull();
+    expect(computeAreaMedian(['Unknown'], [3], 'hour')).toBeNull();
+    const seconds = 11 * 3600 + 30 * 60;
+    expect(computeAreaMedian(['10:00', '16:00'], [1, 1], 'hour', seconds)?.xCoord).toBe(0.25);
+    expect(computeAreaMedian(['16:00', '10:00'], [1, 1], 'hour', seconds)?.xCoord).toBe(0.75);
+  });
 
-    // Symmetric around 12:00 / 13:00 boundary -> 13:00
-    const symWeights = Array.from({ length: 24 }, (_, h) => (h === 12 || h === 13 ? 100 : 0));
-    const sym = computeAreaMedian(hours24, symWeights, 'hour');
-    expect(sym).not.toBeNull();
-    expect(sym!.label).toBe('13:00');
-    expect(sym!.xCoord).toBeCloseTo(13, 6);
-
-    // Skewed into 15:00 bin -> 15:30
-    const skewedWeights = Array.from({ length: 24 }, (_, h) =>
-      h === 14 ? 40 : h === 15 ? 40 : h === 16 ? 20 : 0
-    );
-    const skewed = computeAreaMedian(hours24, skewedWeights, 'hour');
-    expect(skewed).not.toBeNull();
-    expect(skewed!.label).toBe('15:15');
-    expect(skewed!.xCoord).toBeCloseTo(15.25, 6);
-
-    // Gap tie between 10:00..11:00 and 14:00..15:00 -> midpoint of 11.0 and 14.0 = 12:30
-    const gapWeights = Array.from({ length: 24 }, (_, h) => (h === 10 || h === 14 ? 50 : 0));
-    const gap = computeAreaMedian(hours24, gapWeights, 'hour');
-    expect(gap).not.toBeNull();
-    expect(gap!.label).toBe('12:30');
-    expect(gap!.xCoord).toBeCloseTo(12.5, 6);
-
-    // Single hour -> midpoint HH:30 at axisIndex 0
-    const single = computeAreaMedian(['14:00'], [10], 'hour');
-    expect(single).toEqual({ xCoord: 0, label: '14:30', medianHour: 14.5 });
-
-    // Late-night clamp: all weight in 23:00 -> 23:30, and tie at end clamps to 23:59 and <= N - 0.5
-    const lateOnly = computeAreaMedian(hours24, Array.from({ length: 24 }, (_, h) => (h === 23 ? 10 : 0)));
-    expect(lateOnly).not.toBeNull();
-    expect(lateOnly!.label).toBe('23:30');
-    expect(lateOnly!.xCoord).toBeCloseTo(23.5, 6);
-
-    const lateExactEnd = computeAreaMedian(
-      hours24,
-      Array.from({ length: 24 }, (_, h) => (h === 22 || h === 23 ? 5 : 0)),
-      'hour'
-    );
-    expect(lateExactEnd).not.toBeNull();
-    expect(lateExactEnd!.label).toBe('23:00');
-    expect(lateExactEnd!.xCoord).toBeCloseTo(23, 6);
-
-    // Descending hour order (dim_desc)
-    const descHours = [...hours24].reverse();
-    const descWeights = [...symWeights].reverse();
-    const descMed = computeAreaMedian(descHours, descWeights, 'hour');
-    expect(descMed).not.toBeNull();
-    expect(descMed!.label).toBe('13:00');
-    // In reversed 24-hour array: 13:00 is at index 10, 12:00 is at index 11
-    expect(descMed!.xCoord).toBeCloseTo(10, 6);
-
-    // All-zero -> null
-    expect(computeAreaMedian(hours24, Array(24).fill(0), 'hour')).toBeNull();
-    expect(computeAreaMedian([], [], 'hour')).toBeNull();
-
-    // Non-hour dimensions (month, year)
+  it('computes fractional medians for general area series', () => {
     const monthMed = computeAreaMedian(['Jan', 'Feb', 'Mar'], [10, 80, 10], 'month');
     expect(monthMed).not.toBeNull();
     expect(monthMed!.label).toBe('Feb');
@@ -820,10 +775,10 @@ describe('chartOptions theming', () => {
     expect(yearMed!.xCoord).toBeCloseTo(1, 6);
   });
 
-  it('adds a vertical median markLine with top badge only on area charts without affecting legends or line charts', () => {
+  it('positions exact time badges on area and line charts without affecting legends', () => {
     const dark = getThemeColors('dark');
     const hourRows: ExplorerRow[] = [
-      { x_val: '08:00', series_val: 'Total', metric_val: 10, row_count: 10 },
+      { x_val: '08:00', series_val: 'Total', metric_val: 10, row_count: 10, x_median: 58200 },
       { x_val: '12:00', series_val: 'Total', metric_val: 30, row_count: 30 },
       { x_val: '16:00', series_val: 'Total', metric_val: 60, row_count: 60 },
     ];
@@ -871,7 +826,6 @@ describe('chartOptions theming', () => {
     expect(helper.markLine?.data).toHaveLength(1);
 
     const [lineItem] = helper.markLine!.data;
-    // total=100, half=50: 10 + 30 = 40 before 16:00, need 10/60 = 1/6 into 16:00 -> 16:10
     expect(lineItem.label.formatter).toBe('Median: 16:10');
     expect(lineItem.label.position).toBe('end');
     expect(lineItem.label.align).toBe('center'); // xCoord = 2.0417, normX = 0.847 <= 0.86
@@ -881,7 +835,7 @@ describe('chartOptions theming', () => {
 
     // Right-edge alignment check (normX > 0.86) and left-edge alignment check (normX < 0.14)
     const rightEdgeRows: ExplorerRow[] = [
-      { x_val: '08:00', series_val: 'Total', metric_val: 5, row_count: 5 },
+      { x_val: '08:00', series_val: 'Total', metric_val: 5, row_count: 5, x_median: 60000 },
       { x_val: '12:00', series_val: 'Total', metric_val: 5, row_count: 5 },
       { x_val: '16:00', series_val: 'Total', metric_val: 90, row_count: 90 },
     ];
@@ -911,7 +865,7 @@ describe('chartOptions theming', () => {
     expect(leftEdgeOpt.series[1].markLine?.data[0].label.align).toBe('left');
 
     const centerRows: ExplorerRow[] = [
-      { x_val: '08:00', series_val: 'Total', metric_val: 20, row_count: 20 },
+      { x_val: '08:00', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 45000 },
       { x_val: '12:00', series_val: 'Total', metric_val: 60, row_count: 60 },
       { x_val: '16:00', series_val: 'Total', metric_val: 20, row_count: 20 },
     ];
@@ -924,9 +878,9 @@ describe('chartOptions theming', () => {
     };
     expect(centerOpt.series[1].markLine?.data[0].label.align).toBe('center');
 
-    // Cumulative area chart uses row_count weights instead of cumulative metric_val
+    // Cumulative counts use the same capture timestamps as period counts
     const cumRows: ExplorerRow[] = [
-      { x_val: '10:00', series_val: 'Total', metric_val: 80, row_count: 80 },
+      { x_val: '10:00', series_val: 'Total', metric_val: 80, row_count: 80, x_median: 38280 },
       { x_val: '11:00', series_val: 'Total', metric_val: 90, row_count: 10 },
       { x_val: '12:00', series_val: 'Total', metric_val: 100, row_count: 10 },
     ];
@@ -937,7 +891,6 @@ describe('chartOptions theming', () => {
     ) as {
       series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
     };
-    // total row_count = 100, half = 50 -> 50/80 = 0.625 into 10:00 -> 10:38
     expect(cumOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 10:38');
 
     // Multi-series area chart keeps legend names clean and preserves top/right grid padding
@@ -1348,7 +1301,7 @@ describe('chartOptions theming', () => {
     const singleHourRaw = buildSeriesOption(
       { chartType: 'area', metric: 'count', xDim: 'hour', sortOrder: 'dim_asc' },
       [
-        { x_val: '12:00', series_val: 'Total', metric_val: 50, row_count: 50 },
+        { x_val: '12:00', series_val: 'Total', metric_val: 50, row_count: 50, x_median: 46800 },
         { x_val: '13:00', series_val: 'Total', metric_val: 50, row_count: 50 },
       ],
       'dark'

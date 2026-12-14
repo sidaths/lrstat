@@ -55,6 +55,15 @@ describe('bundled sample snapshot', () => {
     expect(cells.reduce((sum, cell) => sum + cell.row_count, 0)).toBe(3415);
   });
 
+  it('uses the recorded median of 15:52:35.5 across the 532 photos in 2023', async () => {
+    const rows = await engine.queryExplorer({
+      chartType: 'area', xDim: 'hour', yDim: 'month', breakdownDim: 'none',
+      metric: 'count', topN: 24, sortOrder: 'dim_asc', hideUnknown: true,
+    }, { ...defaults, yearFrom: 2023, yearTo: 2023 });
+    expect(rows.reduce((sum, row) => sum + row.row_count, 0)).toBe(532);
+    expect(new Set(rows.map(row => row.x_median))).toEqual(new Set([57155.5]));
+  });
+
   it('reports all matching copies without changing the default Develop total', async () => {
     expect(await engine.queryDevelopStats(defaults)).toMatchObject({
       total: 3415, virtualCopies: 53, totalIncludingVirtualCopies: 3468,

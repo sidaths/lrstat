@@ -722,7 +722,7 @@ describe('sqlQueryBuilder', () => {
         },
         filters
       )
-    ).toBeNull();
+    ).toContain('MEDIAN(capture_seconds)');
     expect(
       buildAreaExactMedianQuery(
         {
