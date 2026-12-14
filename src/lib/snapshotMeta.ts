@@ -36,6 +36,53 @@ export function formatBytes(bytes: number | undefined): string {
   return `${gb.toFixed(2)} GB`;
 }
 
+/**
+ * Formats `(part / total) * 100` to `sigFigs` significant digits without
+ * scientific notation (e.g. `0.033%`, `0.10%`, `1.2%`, `13%`).
+ */
+export function formatPercentSigFigs(
+  part: number | undefined,
+  total: number | undefined,
+  sigFigs = 2
+): string | null {
+  if (
+    part === undefined ||
+    total === undefined ||
+    !Number.isFinite(part) ||
+    !Number.isFinite(total) ||
+    total <= 0 ||
+    part < 0
+  ) {
+    return null;
+  }
+  const pct = (part / total) * 100;
+  if (pct === 0) return '0%';
+  const rounded = Number(pct.toPrecision(sigFigs));
+  const exp = Math.floor(Math.log10(rounded));
+  const decimals = Math.max(0, sigFigs - 1 - exp);
+  return `${rounded.toFixed(decimals)}%`;
+}
+
+/**
+ * Formats average bytes per catalog item (e.g. `60.4 KB / item`).
+ */
+export function formatBytesPerItem(
+  totalBytes: number | undefined,
+  itemCount: number | undefined
+): string | null {
+  if (
+    totalBytes === undefined ||
+    !Number.isFinite(totalBytes) ||
+    totalBytes < 0 ||
+    itemCount === undefined ||
+    !Number.isFinite(itemCount) ||
+    itemCount <= 0
+  ) {
+    return null;
+  }
+  return `${formatBytes(totalBytes / itemCount)} / item`;
+}
+
 export function formatDurationMs(ms: number | undefined): string {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 100) return '< 0.1s';

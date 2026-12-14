@@ -97,7 +97,34 @@ describe('lrcatSql normalization', () => {
     expect(sql).toContain('AgHarvestedDNGMetadata');
     expect(sql).toContain('AgDevelopAdditionalMetadata');
     expect(sql).toContain('NULL AS isHdrEditMode');
+    expect(sql).toContain('NULL AS focalLength35mm');
     expect(sql).not.toContain('d.text');
+
+    const sqlWith35 = buildMainPhotoQuery({
+      hasTable: false,
+      hasDevelopAdjustmentsEx: false,
+      hasGrayscale: false,
+      hasIsHdrEditMode: false,
+      hasMasks: false,
+      hasAIMasks: false,
+      hasLensBlur: false,
+      hasPointColor: false,
+      hasRetouch: false,
+      hasProfileCorrections: false,
+      hasRemoveChromaticAberration: false,
+      hasProcessVersion: false,
+      hasWhiteBalance: false,
+      hasAiEditStatus: false,
+      hasCroppedWidth: false,
+      hasCroppedHeight: false,
+      hasDngMetadataTable: false,
+      hasDngIsHdr: false,
+      hasDngIsPano: false,
+      hasDevelopAdditionalTable: false,
+      hasEnhanceCol: false,
+      focalLength35mmCol: 'focalLengthIn35mmFilm',
+    });
+    expect(sqlWith35).toContain('e.focalLengthIn35mmFilm AS focalLength35mm');
 
     const lookups: CatalogLookups = {
       cameras: new Map([[1, 'ILCE-1']]),
@@ -151,5 +178,11 @@ describe('lrcatSql normalization', () => {
     expect(norm.is_pano).toBe(true);
     expect(norm.is_ai_denoise).toBe(true);
     expect(norm.is_external_edit).toBe(true);
+    expect(norm.focal_length).toBe(35);
+    expect(norm.focal_length_35mm_raw).toBeNull();
+
+    const rowWithNative35 = [...row, 52.5];
+    const normWithNative35 = normalizeCatalogRow(rowWithNative35, lookups, true);
+    expect(normWithNative35.focal_length_35mm_raw).toBe(52.5);
   });
 });

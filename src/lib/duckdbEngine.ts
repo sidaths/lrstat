@@ -10,9 +10,11 @@ import type {
   EmbeddedSnapshotMetadata,
   ExplorerChartConfig,
   GlobalFilters,
+  GpsViewportBounds,
   MetricKey,
 } from '../types/photo';
 import {
+  buildAreaExactMedianQuery,
   buildCleanupViewSql,
   buildExplorerQuery,
   buildFacetCondition,
@@ -24,6 +26,14 @@ import {
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { perfMonitor } from './perfMonitor';
+import {
+  applyBrandLookup,
+  applyCropFactorOverride,
+  applyExactAlias,
+  applyRegexList,
+} from './defaultCleanupRules';
+import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
+import { SENSOR_FORMAT_ORDER } from './exifFormat';
 
 export interface SummaryKpis {
   totalShots: number;
@@ -50,6 +60,9 @@ export interface FilterOptions {
   years: number[];
   cameras: BrandedFilterOption[];
   cameraBrands: { value: string; count: number }[];
+  sensorFormats: { value: string; count: number }[];
+  cameraTypes: { value: string; count: number }[];
+  cameraMounts: { value: string; count: number }[];
   lenses: BrandedFilterOption[];
   lensBrands: { value: string; count: number }[];
   countries: { value: string; count: number }[];
@@ -89,6 +102,9 @@ export function createEmptyFilterOptions(): FilterOptions {
     years: [],
     cameras: [],
     cameraBrands: [],
+    sensorFormats: [],
+    cameraTypes: [],
+    cameraMounts: [],
     lenses: [],
     lensBrands: [],
     countries: [],
@@ -107,6 +123,7 @@ export interface ExplorerRow {
   series_val: string;
   metric_val: number;
   row_count: number;
+  x_median?: number | null;
 }
 
 export interface HeatmapCell {
@@ -121,12 +138,15 @@ export interface ParameterAverageRow {
   avg_aperture: number | null;
   avg_iso: number | null;
   avg_focal_length: number | null;
+  avg_focal_length_35mm: number | null;
 }
 
 export interface RawAuditRow {
   raw_value: string;
   cleaned_value: string;
   photo_count: number;
+  crop_factor?: number | null;
+  source?: 'override' | 'database' | 'unmatched';
 }
 
 export interface DevelopStats {
@@ -198,12 +218,7 @@ export interface LocationStats {
   citiesCount: number;
 }
 
-export interface GpsViewportBounds {
-  minLat: number;
-  maxLat: number;
-  minLon: number;
-  maxLon: number;
-}
+export type { GpsViewportBounds };
 
 export interface GpsQueryResult {
   points: GpsPointRow[];
@@ -220,6 +235,12 @@ export function gridStepForZoom(zoom: number): number {
   if (zoom < 80) return 0.004;
   return 0.0005;
 }
+
+export type ParquetLoadStage =
+  | 'init_engine'
+  | 'reading_parquet'
+  | 'applying_rules'
+  | 'finalizing';
 
 class DuckDbEngine {
   private db: duckdb.AsyncDuckDB | null = null;
@@ -355,7 +376,8 @@ class DuckDbEngine {
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
   async loadFromParquet(
     parquetBytes: Uint8Array,
-    rules: CleanupRules
+    rules: CleanupRules,
+    onProgress?: (stage: ParquetLoadStage, percent: number, message: string) => void
   ): Promise<{
     totalRows: number;
     photoCount: number;
@@ -367,6 +389,7 @@ class DuckDbEngine {
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     return perfMonitor.measureAsync('duckdb', 'duckdb:loadFromParquet', async () => {
+      onProgress?.('init_engine', 45, 'Starting DuckDB-WASM analytics engine...');
       const { db, conn } = await this.ensureConn();
       const tempFile = this.nextVirtualParquetName('lrstat_read');
       await perfMonitor.measureAsync('duckdb', 'parquet:registerBuffer', () =>
@@ -375,6 +398,7 @@ class DuckDbEngine {
 
       let embeddedMetadata: EmbeddedSnapshotMetadata | null = null;
       try {
+        onProgress?.('reading_parquet', 65, 'Decompressing snapshot into memory...');
         await perfMonitor.measureAsync('duckdb', 'parquet:createPhotosRaw', () =>
           conn.query(
             `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
@@ -400,10 +424,12 @@ class DuckDbEngine {
 
       this.hasData = true;
       this.lastEmbeddedMetadata = embeddedMetadata;
+      onProgress?.('applying_rules', 82, 'Applying cleanup rules & camera sensor database...');
       await perfMonitor.measureAsync('duckdb', 'parquet:applyCleanupRules', () =>
         this.applyCleanupRules(rules)
       );
 
+      onProgress?.('finalizing', 94, 'Preparing catalog summary...');
       const counts = await perfMonitor.measureAsync('duckdb', 'parquet:countRaw', () =>
         this.runRows<{
           total_rows: number;
@@ -438,6 +464,7 @@ class DuckDbEngine {
         lightroom_location_count: 0,
         offline_gps_filled: 0,
       };
+      onProgress?.('finalizing', 100, 'Ready');
       return {
         totalRows: Number(c.total_rows ?? 0),
         photoCount: Number(c.photo_count ?? 0),
@@ -455,6 +482,8 @@ class DuckDbEngine {
   async clear(): Promise<void> {
     if (this.conn) {
       await this.conn.query('DROP TABLE IF EXISTS photos_clean');
+      await this.conn.query('DROP TABLE IF EXISTS camera_metadata');
+      await this.conn.query('DROP TABLE IF EXISTS camera_crop_factor');
       await this.conn.query('DROP TABLE IF EXISTS photos_raw');
     }
     this.hasData = false;
@@ -494,7 +523,86 @@ class DuckDbEngine {
       await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
-      await conn.query(buildCleanupViewSql(rules));
+      const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
+        loadCameraSensorDb(),
+        this.runRows<{ column_name: string }>(
+          'DESCRIBE photos_raw',
+          'describe:photos_raw'
+        ).catch(() => [] as { column_name: string }[]),
+        this.runRows<{ camera_raw: string }>(
+          'SELECT DISTINCT camera_raw FROM photos_raw WHERE camera_raw IS NOT NULL',
+          'distinct:camera_raw'
+        ),
+      ]);
+
+      const hasNativeFocal35 = schemaRows.some(
+        (r) => r.column_name === 'focal_length_35mm_raw'
+      );
+
+      await conn.query(
+        'CREATE OR REPLACE TABLE camera_metadata (camera_raw VARCHAR, db_name VARCHAR, db_brand VARCHAR, camera_mount VARCHAR, camera_type VARCHAR, crop_factor DOUBLE, crop_factor_source VARCHAR)'
+      );
+
+      const sqlNullableStr = (val: string | null | undefined) =>
+        val ? sqlQuote(val) : 'NULL';
+      const metaRows: string[] = [];
+      for (const row of distinctCameras) {
+        const rawCam = String(row.camera_raw ?? '');
+        if (!rawCam || rawCam === 'Unknown') continue;
+        const userPre = applyRegexList(rawCam, rules.camera.regexes);
+        const userAlias = applyExactAlias(userPre, rules.camera.aliases);
+        const userRenamed =
+          userAlias !== null || userPre !== (rawCam.trim() || 'Unknown');
+        const userCleaned = userAlias ?? userPre;
+        const meta = lookupCameraMetadata(
+          sensorDb,
+          rawCam,
+          userRenamed ? userCleaned : undefined
+        );
+        const midName = userRenamed
+          ? userCleaned
+          : (meta?.displayName ?? userCleaned);
+        const resolvedName = applyRegexList(midName, rules.camera.postRegexes);
+        const overrideBrand = applyBrandLookup(resolvedName, rules.cameraBrand);
+        const isSmartphone = !meta && /^(iPhone|iPad)/i.test(resolvedName);
+        const cameraType = meta?.type ?? (isSmartphone ? 'Smartphone' : null);
+        const cameraMount = meta?.mount ?? (isSmartphone ? 'Fixed Lens' : null);
+
+        const overrideCf = applyCropFactorOverride(
+          rawCam,
+          resolvedName,
+          rules.cropFactor
+        );
+        const cropFactor =
+          overrideCf ??
+          (meta && Number.isFinite(meta.cropFactor) && meta.cropFactor > 0
+            ? meta.cropFactor
+            : null);
+        const cropSource =
+          overrideCf !== null
+            ? 'override'
+            : cropFactor !== null
+              ? 'database'
+              : 'unmatched';
+
+        if (
+          meta !== null ||
+          overrideCf !== null ||
+          isSmartphone ||
+          overrideBrand !== 'Unknown'
+        ) {
+          metaRows.push(
+            `(${sqlQuote(rawCam)}, ${sqlNullableStr(meta?.displayName)}, ${sqlNullableStr(meta?.brand)}, ${sqlNullableStr(cameraMount)}, ${sqlNullableStr(cameraType)}, ${cropFactor !== null ? cropFactor : 'NULL'}, ${sqlQuote(cropSource)})`
+          );
+        }
+      }
+      if (metaRows.length > 0) {
+        await conn.query(
+          `INSERT INTO camera_metadata VALUES ${metaRows.join(', ')}`
+        );
+      }
+
+      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35 }));
     });
   }
 
@@ -599,6 +707,18 @@ class DuckDbEngine {
         cameraBrands: [],
         camerasMatchNone: false,
       });
+      const sensorFormatCond = buildFacetCondition(filters, {
+        sensorFormats: [],
+        sensorFormatsMatchNone: false,
+      });
+      const cameraTypeCond = buildFacetCondition(filters, {
+        cameraTypes: [],
+        cameraTypesMatchNone: false,
+      });
+      const cameraMountCond = buildFacetCondition(filters, {
+        cameraMounts: [],
+        cameraMountsMatchNone: false,
+      });
       const lensCond = buildFacetCondition(filters, {
         lenses: [],
         lensBrands: [],
@@ -643,6 +763,9 @@ class DuckDbEngine {
       const [
         yearRows,
         cameraRows,
+        sensorFormatRows,
+        cameraTypeRows,
+        cameraMountRows,
         lensRows,
         countryRows,
         formatRows,
@@ -656,6 +779,18 @@ class DuckDbEngine {
         this.runRows<{ value: string; brand: string; count: number }>(
           `SELECT camera AS value, ANY_VALUE(camera_brand) AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:cameras'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          `SELECT sensor_format AS value, SUM(CASE WHEN ${sensorFormatCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:sensorFormats'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          `SELECT camera_type AS value, SUM(CASE WHEN ${cameraTypeCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:cameraTypes'
+        ),
+        this.runRows<{ value: string; count: number }>(
+          `SELECT camera_mount AS value, SUM(CASE WHEN ${cameraMountCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          'filterOpts:cameraMounts'
         ),
         this.runRows<{ value: string; brand: string; count: number }>(
           `SELECT lens AS value, ANY_VALUE(lens_brand) AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
@@ -739,11 +874,31 @@ class DuckDbEngine {
       const editedCount = Number(s.edited_count ?? 0);
       const uneditedCount = Number(s.unedited_count ?? 0);
 
+      const sensorOrder = new Map<string, number>(
+        SENSOR_FORMAT_ORDER.map((label, idx) => [label, idx])
+      );
+      const sensorFormats = sensorFormatRows
+        .map((r) => ({ value: String(r.value), count: Number(r.count) }))
+        .sort(
+          (a, b) =>
+            (sensorOrder.get(a.value) ?? 999) - (sensorOrder.get(b.value) ?? 999) ||
+            b.count - a.count
+        );
+
       return {
         totalCount: Number(s.total_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
         cameras,
         cameraBrands,
+        sensorFormats,
+        cameraTypes: cameraTypeRows.map((r) => ({
+          value: String(r.value),
+          count: Number(r.count),
+        })),
+        cameraMounts: cameraMountRows.map((r) => ({
+          value: String(r.value),
+          count: Number(r.count),
+        })),
         lenses,
         lensBrands,
         countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
@@ -790,13 +945,50 @@ class DuckDbEngine {
     if (!this.hasData) return [];
     const sql = buildExplorerQuery(config, filters);
     const label = `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
-    const rows = await this.runRows<ExplorerRow>(sql, label);
-    return rows.map((r) => ({
-      x_val: String(r.x_val ?? 'Unknown'),
-      series_val: String(r.series_val ?? 'Total'),
-      metric_val: Number(r.metric_val ?? 0),
-      row_count: Number(r.row_count ?? 0),
-    }));
+    const medianSql = buildAreaExactMedianQuery(config, filters);
+
+    let rows: ExplorerRow[];
+    let scalarMedian: number | undefined;
+    let medianBySeries: Map<string, number> | null = null;
+
+    if (medianSql) {
+      const [explorerRows, medianRows] = await Promise.all([
+        this.runRows<ExplorerRow>(sql, label),
+        this.runRows<{ series_val?: unknown; x_median: number | null }>(
+          medianSql,
+          `explorer:median:${config.xDim}`
+        ),
+      ]);
+      rows = explorerRows;
+      if (medianRows.some((mr) => 'series_val' in mr && mr.series_val !== undefined)) {
+        medianBySeries = new Map<string, number>();
+        for (const mr of medianRows) {
+          const raw = mr.x_median;
+          if (raw !== null && raw !== undefined && Number.isFinite(Number(raw))) {
+            medianBySeries.set(String(mr.series_val ?? 'Total'), Number(raw));
+          }
+        }
+      } else {
+        const raw = medianRows[0]?.x_median;
+        if (raw !== null && raw !== undefined && Number.isFinite(Number(raw))) {
+          scalarMedian = Number(raw);
+        }
+      }
+    } else {
+      rows = await this.runRows<ExplorerRow>(sql, label);
+    }
+
+    return rows.map((r) => {
+      const seriesVal = String(r.series_val ?? 'Total');
+      const rowMedian = medianBySeries ? medianBySeries.get(seriesVal) : scalarMedian;
+      return {
+        x_val: String(r.x_val ?? 'Unknown'),
+        series_val: seriesVal,
+        metric_val: Number(r.metric_val ?? 0),
+        row_count: Number(r.row_count ?? 0),
+        ...(rowMedian !== undefined ? { x_median: rowMedian } : {}),
+      };
+    });
   }
 
   async queryHeatmap(
@@ -825,7 +1017,8 @@ class DuckDbEngine {
         COUNT(*) AS photos,
         ROUND(AVG(aperture), 2) AS avg_aperture,
         ROUND(AVG(iso), 0) AS avg_iso,
-        ROUND(AVG(focal_length), 1) AS avg_focal_length
+        ROUND(AVG(focal_length), 1) AS avg_focal_length,
+        ROUND(AVG(focal_length_35mm), 1) AS avg_focal_length_35mm
       FROM photos_clean
       ${cond}
       GROUP BY year
@@ -839,6 +1032,8 @@ class DuckDbEngine {
       avg_aperture: r.avg_aperture !== null ? Number(r.avg_aperture) : null,
       avg_iso: r.avg_iso !== null ? Number(r.avg_iso) : null,
       avg_focal_length: r.avg_focal_length !== null ? Number(r.avg_focal_length) : null,
+      avg_focal_length_35mm:
+        r.avg_focal_length_35mm !== null ? Number(r.avg_focal_length_35mm) : null,
     }));
   }
 
@@ -846,7 +1041,7 @@ class DuckDbEngine {
     filters: GlobalFilters,
     options?: { bounds?: GpsViewportBounds; gridStepDeg?: number; limit?: number }
   ): Promise<GpsQueryResult> {
-    const gridStepDeg = Math.max(0.0002, options?.gridStepDeg ?? 1.5);
+    const gridStepDeg = Math.max(0.00005, options?.gridStepDeg ?? 1.5);
     if (!this.hasData) {
       return { points: [], totalPhotosInView: 0, gridStepDeg, truncated: false };
     }
@@ -959,9 +1154,52 @@ class DuckDbEngine {
   }
 
   async queryRawValueAudit(
-    field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand'
+    field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand' | 'cropFactor'
   ): Promise<RawAuditRow[]> {
     if (!this.hasData) return [];
+    if (field === 'cropFactor') {
+      const rows = await this.runRows<{
+        raw_value: string;
+        crop_factor: number | null;
+        source: string;
+        photo_count: number;
+      }>(
+        `
+      SELECT
+        camera AS raw_value,
+        MAX(sensor_crop_factor) AS crop_factor,
+        CASE
+          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 2 THEN 'override'
+          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 1 THEN 'database'
+          ELSE 'unmatched'
+        END AS source,
+        COUNT(*) AS photo_count
+      FROM photos_clean
+      GROUP BY camera
+      ORDER BY photo_count DESC
+    `,
+        'rawAudit:cropFactor'
+      );
+      return rows.map((r) => {
+        const cf =
+          r.crop_factor !== null && r.crop_factor !== undefined
+            ? Number(r.crop_factor)
+            : null;
+        const src: RawAuditRow['source'] =
+          r.source === 'override'
+            ? 'override'
+            : r.source === 'database'
+              ? 'database'
+              : 'unmatched';
+        return {
+          raw_value: String(r.raw_value ?? 'Unknown'),
+          cleaned_value: cf !== null ? `${Number(cf.toFixed(2))}×` : 'Unmatched',
+          crop_factor: cf,
+          source: src,
+          photo_count: Number(r.photo_count ?? 0),
+        };
+      });
+    }
     const rawCol =
       field === 'camera'
         ? 'camera_raw'

@@ -1,0 +1,613 @@
+import type { GpsPointRow, GpsViewportBounds } from './duckdbEngine';
+import type { CountryFeature, WorldGeoJson } from './geoLookup';
+import type { ResolvedTheme } from '../types/photo';
+
+export const OPENFREEMAP_STYLES: Record<ResolvedTheme, string> = {
+  dark: 'https://tiles.openfreemap.org/styles/dark',
+  light: 'https://tiles.openfreemap.org/styles/positron',
+};
+
+export const DEFAULT_OPENFREEMAP_CENTER: [number, number] = [10, 20];
+export const DEFAULT_OPENFREEMAP_ZOOM = 0.6;
+export const DEFAULT_OPENFREEMAP_BOUNDS: [[number, number], [number, number]] = [
+  [-179, -56],
+  [179, 83.8],
+];
+export const DEFAULT_OPENFREEMAP_FIT_PADDING = 12;
+export const MAPLIBRE_TILE_SIZE = 512;
+export const MERCATOR_MAX_LAT = 85;
+export const ECHARTS_DEFAULT_BOX_FIT = 0.8;
+export const DEFAULT_ECHARTS_WORLD_ZOOM = 1.18;
+
+/**
+ * Projects a WGS84 latitude (degrees) into Web Mercator spherical degrees
+ * matching MapLibre's vertical scale (clamped to ±85°).
+ */
+export function projectMercatorY(lat: number): number {
+  const clamped = Math.max(-MERCATOR_MAX_LAT, Math.min(MERCATOR_MAX_LAT, lat));
+  const rad = (clamped * Math.PI) / 180;
+  return (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + rad / 2));
+}
+
+/**
+ * Unprojects a Web Mercator Y degree coordinate back into WGS84 latitude.
+ */
+export function unprojectMercatorY(y: number): number {
+  const rad = 2 * Math.atan(Math.exp((y * Math.PI) / 180)) - Math.PI / 2;
+  return Math.max(-90, Math.min(90, (rad * 180) / Math.PI));
+}
+
+export const ECHARTS_MERCATOR_WORLD_BOUNDS: [[number, number], [number, number]] = [
+  [-179, projectMercatorY(-56)],
+  [179, projectMercatorY(83.8)],
+];
+export const ECHARTS_MERCATOR_WORLD_CENTER: [number, number] = [
+  0,
+  (ECHARTS_MERCATOR_WORLD_BOUNDS[0][1] + ECHARTS_MERCATOR_WORLD_BOUNDS[1][1]) / 2,
+];
+
+function projectRingToMercator(ring: readonly number[][]): number[][] {
+  return ring.map(([lon, lat]) => [lon, projectMercatorY(lat)]);
+}
+
+function projectFeatureToMercator(feature: CountryFeature): CountryFeature {
+  if (feature.geometry.type === 'Polygon') {
+    const poly = feature.geometry.coordinates as number[][][];
+    return {
+      ...feature,
+      geometry: {
+        type: 'Polygon',
+        coordinates: poly.map(projectRingToMercator),
+      },
+    };
+  }
+  const multi = feature.geometry.coordinates as number[][][][];
+  return {
+    ...feature,
+    geometry: {
+      type: 'MultiPolygon',
+      coordinates: multi.map((poly) => poly.map(projectRingToMercator)),
+    },
+  };
+}
+
+/**
+ * One-time translation of WGS84 GeoJSON world polygons into pre-projected Web
+ * Mercator coordinates for ECharts registration (avoids per-render projection overhead).
+ */
+export function projectWorldGeoJsonToMercator(geo: WorldGeoJson): WorldGeoJson {
+  return {
+    type: 'FeatureCollection',
+    features: geo.features.map(projectFeatureToMercator),
+  };
+}
+
+export function getOpenFreeMapStyleUrl(theme: ResolvedTheme): string {
+  return OPENFREEMAP_STYLES[theme];
+}
+
+export type BasemapPaintProperty =
+  | 'background-color'
+  | 'fill-color'
+  | 'fill-outline-color'
+  | 'fill-pattern'
+  | 'line-color'
+  | 'text-color'
+  | 'text-halo-color';
+
+/**
+ * Paint overrides applied to OpenFreeMap's `styles/dark` layers on `style.load`
+ * so ocean matches `--bg-surface` (`#151922`) and land/borders match `Countries`.
+ */
+export const DARK_MAP_PAINT_OVERRIDES: Readonly<
+  Record<string, Readonly<Partial<Record<BasemapPaintProperty, unknown>>>>
+> = {
+  background: { 'background-color': '#1e2433' },
+  water: { 'fill-color': '#151922' },
+  water_intermittent: { 'fill-color': '#151922' },
+  waterway: { 'line-color': '#151922' },
+  water_name: {
+    'text-color': 'rgba(124, 141, 166, 0.55)',
+    'text-halo-color': '#151922',
+  },
+  landcover_ice_shelf: { 'fill-color': '#232b3e' },
+  landcover_glacier: { 'fill-color': '#263046' },
+  landuse_residential: { 'fill-color': '#242c40' },
+  landcover_wood: { 'fill-pattern': null, 'fill-color': '#1c2838' },
+  landuse_park: { 'fill-color': '#1c2838' },
+  park: { 'fill-color': '#1c2838' },
+  building: { 'fill-color': '#262f45', 'fill-outline-color': '#303c56' },
+  'aeroway-area': { 'fill-color': '#1a202e' },
+  'aeroway-runway': { 'fill-color': '#28334a' },
+  'aeroway-runway-casing': { 'line-color': '#34415e' },
+  'aeroway-taxiway': { 'line-color': '#252e44' },
+  road_area_pier: { 'fill-color': '#1e2433' },
+  road_pier: { 'line-color': '#1e2433' },
+  highway_path: { 'line-color': '#2a344c' },
+  highway_minor: { 'line-color': '#283249' },
+  highway_major_subtle: { 'line-color': '#2e3953' },
+  highway_major_inner: { 'line-color': '#252e44' },
+  highway_major_casing: { 'line-color': '#384664' },
+  highway_motorway_subtle: { 'line-color': '#323f5b' },
+  highway_motorway_inner: {
+    'line-color': ['interpolate', ['linear'], ['zoom'], 5.8, 'rgba(124, 141, 166, 0.35)', 6, '#29344d'],
+  },
+  highway_motorway_casing: { 'line-color': '#405073' },
+  railway_transit: { 'line-color': '#313d58' },
+  railway_minor: { 'line-color': '#313d58' },
+  railway: { 'line-color': '#313d58' },
+  railway_transit_dashline: { 'line-color': '#1e2433' },
+  railway_minor_dashline: { 'line-color': '#1e2433' },
+  railway_dashline: { 'line-color': '#1e2433' },
+  boundary_state: { 'line-color': '#2a344c' },
+  'boundary_country_z0-4': { 'line-color': '#343f5a' },
+  'boundary_country_z5-': { 'line-color': '#343f5a' },
+  highway_name_other: { 'text-color': '#6b7d99', 'text-halo-color': '#1e2433' },
+  highway_name_motorway: { 'text-color': '#6b7d99', 'text-halo-color': '#1e2433' },
+  place_other: { 'text-color': '#7c8da6', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_suburb: { 'text-color': '#7c8da6', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_village: { 'text-color': '#7c8da6', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_town: { 'text-color': '#7c8da6', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_city: { 'text-color': '#7c8da6', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_city_large: { 'text-color': '#7c8da6', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_state: { 'text-color': '#7c8da6', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_country_other: { 'text-color': '#8fa1ba', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_country_minor: { 'text-color': '#8fa1ba', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+  place_country_major: { 'text-color': '#8fa1ba', 'text-halo-color': 'rgba(30, 36, 51, 0.85)' },
+};
+
+/**
+ * Paint overrides applied to OpenFreeMap's `styles/positron` layers on `style.load`
+ * so ocean matches `--bg-surface` (`#ffffff`) and land/borders match `Countries` (`#e8edf3` / `#a3b1c2`).
+ */
+export const LIGHT_MAP_PAINT_OVERRIDES: Readonly<
+  Record<string, Readonly<Partial<Record<BasemapPaintProperty, unknown>>>>
+> = {
+  background: { 'background-color': '#e8edf3' },
+  water: { 'fill-color': '#ffffff' },
+  water_intermittent: { 'fill-color': '#ffffff' },
+  waterway: { 'line-color': '#ffffff' },
+  water_name: {
+    'text-color': 'rgba(91, 107, 130, 0.65)',
+    'text-halo-color': '#ffffff',
+  },
+  landcover_ice_shelf: { 'fill-color': '#edf1f6' },
+  landcover_glacier: { 'fill-color': '#f0f4f8' },
+  landuse_residential: { 'fill-color': '#e2e8f0' },
+  landcover_wood: { 'fill-pattern': null, 'fill-color': '#dce6e1' },
+  landuse_park: { 'fill-color': '#dde7e2' },
+  park: { 'fill-color': '#dde7e2' },
+  building: { 'fill-color': '#dbe2ec', 'fill-outline-color': '#cbd5e1' },
+  'aeroway-area': { 'fill-color': '#dfe6ef' },
+  'aeroway-runway': { 'fill-color': '#cbd5e1' },
+  'aeroway-runway-casing': { 'line-color': '#b6c3d4' },
+  'aeroway-taxiway': { 'line-color': '#d2dbe6' },
+  road_area_pier: { 'fill-color': '#e8edf3' },
+  road_pier: { 'line-color': '#e8edf3' },
+  highway_path: { 'line-color': '#d4dce7' },
+  highway_minor: { 'line-color': '#f6f8fb' },
+  highway_major_subtle: { 'line-color': '#f8fafc' },
+  highway_major_inner: { 'line-color': '#ffffff' },
+  highway_major_casing: { 'line-color': '#cbd5e1' },
+  highway_motorway_subtle: { 'line-color': '#f1f5f9' },
+  highway_motorway_inner: { 'line-color': '#ffffff' },
+  highway_motorway_casing: { 'line-color': '#b6c3d4' },
+  railway_transit: { 'line-color': '#c4cfde' },
+  railway_minor: { 'line-color': '#c4cfde' },
+  railway: { 'line-color': '#c4cfde' },
+  railway_transit_dashline: { 'line-color': '#e8edf3' },
+  railway_minor_dashline: { 'line-color': '#e8edf3' },
+  railway_dashline: { 'line-color': '#e8edf3' },
+  boundary_state: { 'line-color': '#c3cddb' },
+  'boundary_country_z0-4': { 'line-color': '#a3b1c2' },
+  'boundary_country_z5-': { 'line-color': '#a3b1c2' },
+  highway_name_other: { 'text-color': '#64748b', 'text-halo-color': 'rgba(255, 255, 255, 0.85)' },
+  highway_name_motorway: { 'text-color': '#64748b', 'text-halo-color': 'rgba(255, 255, 255, 0.85)' },
+  place_other: { 'text-color': '#475569', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_suburb: { 'text-color': '#475569', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_village: { 'text-color': '#475569', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_town: { 'text-color': '#475569', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_city: { 'text-color': '#475569', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_city_large: { 'text-color': '#475569', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_state: { 'text-color': '#475569', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_country_other: { 'text-color': '#334155', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_country_minor: { 'text-color': '#334155', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+  place_country_major: { 'text-color': '#334155', 'text-halo-color': 'rgba(232, 237, 243, 0.9)' },
+};
+
+export function getMapPaintOverrides(
+  theme: ResolvedTheme
+): Readonly<Record<string, Readonly<Partial<Record<BasemapPaintProperty, unknown>>>>> {
+  return theme === 'dark' ? DARK_MAP_PAINT_OVERRIDES : LIGHT_MAP_PAINT_OVERRIDES;
+}
+
+export interface BasemapPaintTarget {
+  getLayer(id: string): unknown;
+  setPaintProperty(layerId: string, name: BasemapPaintProperty, value: unknown): unknown;
+}
+
+/**
+ * Safely applies layer paint overrides to a loaded MapLibre style, skipping
+ * missing layers or properties that upstream styles may rename or remove.
+ */
+export function applyBasemapPaintOverrides(
+  target: BasemapPaintTarget,
+  overrides: Readonly<Record<string, Readonly<Partial<Record<BasemapPaintProperty, unknown>>>>>
+): void {
+  for (const [layerId, props] of Object.entries(overrides)) {
+    if (!target.getLayer(layerId)) continue;
+    for (const [prop, value] of Object.entries(props) as Array<[BasemapPaintProperty, unknown]>) {
+      try {
+        target.setPaintProperty(layerId, prop, value);
+      } catch {
+        // Ignore individual style layer mismatches from upstream style updates.
+      }
+    }
+  }
+}
+
+/**
+ * Maps a Web Mercator zoom level (`map.getZoom()`) to a DuckDB GPS clustering
+ * grid size in degrees, refining down to ~11m (`0.0001°`) at street zoom.
+ */
+export function gridStepForMercatorZoom(zoom: number): number {
+  if (!Number.isFinite(zoom) || zoom < 2.2) return 1.5;
+  if (zoom < 4.0) return 0.4;
+  if (zoom < 6.0) return 0.1;
+  if (zoom < 8.5) return 0.02;
+  if (zoom < 11.0) return 0.004;
+  if (zoom < 13.5) return 0.0005;
+  return 0.0001;
+}
+
+/**
+ * Computes a circle radius (in px) for a clustered GPS point count, matching
+ * the ECharts fallback's 4–20 px diameter range.
+ */
+export function computeGpsPointRadius(cnt: number): number {
+  const safeCnt = Math.max(0, Number.isFinite(cnt) ? cnt : 0);
+  const raw = 2 + Math.log10(safeCnt + 1) * 2.6;
+  return Math.max(2.5, Math.min(10.5, Number(raw.toFixed(2))));
+}
+
+export interface GpsPointFeatureProperties {
+  cnt: number;
+  country: string;
+  city: string;
+  radius: number;
+}
+
+export interface GpsPointFeature {
+  type: 'Feature';
+  id: number;
+  geometry: {
+    type: 'Point';
+    coordinates: [number, number];
+  };
+  properties: GpsPointFeatureProperties;
+}
+
+export interface GpsPointFeatureCollection {
+  type: 'FeatureCollection';
+  features: GpsPointFeature[];
+}
+
+export function gpsPointsToGeoJson(points: readonly GpsPointRow[]): GpsPointFeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: points.map((pt, idx) => ({
+      type: 'Feature',
+      id: idx,
+      geometry: {
+        type: 'Point',
+        coordinates: [pt.lon, pt.lat],
+      },
+      properties: {
+        cnt: pt.cnt,
+        country: pt.country,
+        city: pt.city,
+        radius: computeGpsPointRadius(pt.cnt),
+      },
+    })),
+  };
+}
+
+function wrapLongitude(lon: number): number {
+  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180;
+  if (wrapped === -180 && lon > 0) return 180;
+  return wrapped;
+}
+
+/**
+ * Normalizes a MapLibre viewport bounding box into `[-90, 90]` latitude and
+ * `[-180, 180]` longitude bounds suitable for DuckDB SQL `BETWEEN` filtering.
+ * When the viewport spans the full globe or crosses the antimeridian, falls
+ * back to `[-180, 180]` longitude so neither hemisphere is dropped.
+ */
+export function normalizeMapLibreBounds(
+  swLon: number,
+  swLat: number,
+  neLon: number,
+  neLat: number
+): GpsViewportBounds {
+  const safeSwLat = Number.isFinite(swLat) ? Math.max(-90, Math.min(90, swLat)) : -90;
+  const safeNeLat = Number.isFinite(neLat) ? Math.max(-90, Math.min(90, neLat)) : 90;
+  const minLat = Math.min(safeSwLat, safeNeLat);
+  const maxLat = Math.max(safeSwLat, safeNeLat);
+
+  if (!Number.isFinite(swLon) || !Number.isFinite(neLon) || neLon - swLon >= 359) {
+    return { minLat, maxLat, minLon: -180, maxLon: 180 };
+  }
+
+  const wrappedWest = wrapLongitude(swLon);
+  const wrappedEast = wrapLongitude(neLon);
+  if (wrappedWest <= wrappedEast) {
+    return { minLat, maxLat, minLon: wrappedWest, maxLon: wrappedEast };
+  }
+
+  return { minLat, maxLat, minLon: -180, maxLon: 180 };
+}
+
+export function padBounds(bounds: GpsViewportBounds, marginFactor = 0.5): GpsViewportBounds {
+  const latSpan = Math.max(0.5, bounds.maxLat - bounds.minLat);
+  const lonSpan = Math.max(0.5, bounds.maxLon - bounds.minLon);
+  return {
+    minLat: Math.max(-90, bounds.minLat - latSpan * marginFactor),
+    maxLat: Math.min(90, bounds.maxLat + latSpan * marginFactor),
+    minLon: Math.max(-180, bounds.minLon - lonSpan * marginFactor),
+    maxLon: Math.min(180, bounds.maxLon + lonSpan * marginFactor),
+  };
+}
+
+export function boundsContained(
+  inner: GpsViewportBounds | undefined,
+  outer: GpsViewportBounds | undefined
+): boolean {
+  if (!outer) return true;
+  if (!inner) return false;
+  return (
+    inner.minLat >= outer.minLat &&
+    inner.maxLat <= outer.maxLat &&
+    inner.minLon >= outer.minLon &&
+    inner.maxLon <= outer.maxLon
+  );
+}
+
+/**
+ * Returns true when `bounds` represents a valid sub-global region rather than
+ * the full-world default view.
+ */
+export function isSubGlobalBounds(bounds: GpsViewportBounds | null | undefined): boolean {
+  if (!bounds) return false;
+  const { minLat, maxLat, minLon, maxLon } = bounds;
+  if (
+    !Number.isFinite(minLat) ||
+    !Number.isFinite(maxLat) ||
+    !Number.isFinite(minLon) ||
+    !Number.isFinite(maxLon)
+  ) {
+    return false;
+  }
+  if (minLat >= maxLat || minLon >= maxLon) return false;
+  return maxLon - minLon < 300 || maxLat - minLat < 115;
+}
+
+/**
+ * Compares two GPS viewport bounding boxes within `eps` degrees on all edges.
+ */
+export function boundsNearlyEqual(
+  a: GpsViewportBounds | null | undefined,
+  b: GpsViewportBounds | null | undefined,
+  eps = 0.01
+): boolean {
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.minLat - b.minLat) <= eps &&
+    Math.abs(a.maxLat - b.maxLat) <= eps &&
+    Math.abs(a.minLon - b.minLon) <= eps &&
+    Math.abs(a.maxLon - b.maxLon) <= eps
+  );
+}
+
+function formatLatEdge(lat: number, decimals: number): string {
+  const dir = lat >= 0 ? 'N' : 'S';
+  return `${Math.abs(lat).toFixed(decimals)}°${dir}`;
+}
+
+function formatLonEdge(lon: number, decimals: number): string {
+  const dir = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lon).toFixed(decimals)}°${dir}`;
+}
+
+/**
+ * Formats a GPS viewport bounding box concisely for display inside the Locations
+ * filter dropdown (e.g., `35.40°N–36.00°N, 139.40°E–140.10°E`).
+ */
+export function formatBoundsShort(bounds: GpsViewportBounds): string {
+  const latSpan = Math.abs(bounds.maxLat - bounds.minLat);
+  const lonSpan = Math.abs(bounds.maxLon - bounds.minLon);
+  const decimals = Math.min(latSpan, lonSpan) < 2 ? 2 : 1;
+  return `${formatLatEdge(bounds.minLat, decimals)}–${formatLatEdge(bounds.maxLat, decimals)}, ${formatLonEdge(bounds.minLon, decimals)}–${formatLonEdge(bounds.maxLon, decimals)}`;
+}
+
+/**
+ * Converts optional GPS viewport bounds into Web Mercator-safe `[[swLon, swLat],
+ * [neLon, neLat]]` fit bounds for MapLibre, falling back to `DEFAULT_OPENFREEMAP_BOUNDS`
+ * when bounds are missing or cover the full globe.
+ */
+export function toMapLibreFitBounds(
+  bounds: GpsViewportBounds | null | undefined
+): [[number, number], [number, number]] {
+  if (!isSubGlobalBounds(bounds) || !bounds) {
+    return DEFAULT_OPENFREEMAP_BOUNDS;
+  }
+  let minLat = Math.max(-82, Math.min(82, bounds.minLat));
+  let maxLat = Math.max(-82, Math.min(82, bounds.maxLat));
+  let minLon = Math.max(-179, Math.min(179, bounds.minLon));
+  let maxLon = Math.max(-179, Math.min(179, bounds.maxLon));
+
+  if (minLat >= maxLat) {
+    const mid = Math.max(-81.99, Math.min(81.99, (minLat + maxLat) / 2));
+    minLat = mid - 0.005;
+    maxLat = mid + 0.005;
+  }
+  if (minLon >= maxLon) {
+    const mid = Math.max(-178.99, Math.min(178.99, (minLon + maxLon) / 2));
+    minLon = mid - 0.005;
+    maxLon = mid + 0.005;
+  }
+  return [
+    [minLon, minLat],
+    [maxLon, maxLat],
+  ];
+}
+
+/**
+ * Computes MapLibre's 512px-tile Web Mercator zoom for a viewport bounding box
+ * so initial DuckDB cluster queries match `map.getZoom()` without re-querying.
+ */
+export function estimateMercatorZoomFromBounds(
+  bounds: GpsViewportBounds | null | undefined,
+  viewWidth?: number,
+  viewHeight?: number
+): number {
+  const hasViewportSize =
+    typeof viewWidth === 'number' &&
+    Number.isFinite(viewWidth) &&
+    viewWidth > 0 &&
+    typeof viewHeight === 'number' &&
+    Number.isFinite(viewHeight) &&
+    viewHeight > 0;
+
+  if (!isSubGlobalBounds(bounds) || !bounds) {
+    if (!hasViewportSize) {
+      return DEFAULT_OPENFREEMAP_ZOOM;
+    }
+    const [[minLon, minLat], [maxLon, maxLat]] = DEFAULT_OPENFREEMAP_BOUNDS;
+    const lonSpan = Math.max(1e-4, maxLon - minLon);
+    const mercYSpan = Math.max(1e-4, projectMercatorY(maxLat) - projectMercatorY(minLat));
+    const usableW = Math.max(1, viewWidth! - 2 * DEFAULT_OPENFREEMAP_FIT_PADDING);
+    const usableH = Math.max(1, viewHeight! - 2 * DEFAULT_OPENFREEMAP_FIT_PADDING);
+    const zoomX = Math.log2((usableW / MAPLIBRE_TILE_SIZE) * (360 / lonSpan));
+    const zoomY = Math.log2((usableH / MAPLIBRE_TILE_SIZE) * (360 / mercYSpan));
+    return Math.max(0, Math.min(18, Math.min(zoomX, zoomY)));
+  }
+
+  const [[minLon, minLat], [maxLon, maxLat]] = toMapLibreFitBounds(bounds);
+  const lonSpan = Math.max(1e-4, maxLon - minLon);
+  const mercYSpan = Math.max(1e-4, projectMercatorY(maxLat) - projectMercatorY(minLat));
+  const usableW = Math.max(1, hasViewportSize ? viewWidth! : 900);
+  const usableH = Math.max(1, hasViewportSize ? viewHeight! : 450);
+  const zoomX = Math.log2((usableW / MAPLIBRE_TILE_SIZE) * (360 / lonSpan));
+  const zoomY = Math.log2((usableH / MAPLIBRE_TILE_SIZE) * (360 / mercYSpan));
+  return Math.max(0, Math.min(18, Math.min(zoomX, zoomY)));
+}
+
+/**
+ * Computes ECharts `{ zoom, center }` for a pre-projected Web Mercator `'world'`
+ * map matching `ECHARTS_MERCATOR_WORLD_BOUNDS` (`aspectScale: 1`) from WGS84 bounds.
+ */
+export function computeEChartsGeoViewFromBounds(
+  bounds: GpsViewportBounds | null | undefined,
+  viewWidth: number,
+  viewHeight: number
+): { zoom: number; center: [number, number] } | null {
+  if (!isSubGlobalBounds(bounds) || !bounds || viewWidth <= 0 || viewHeight <= 0) {
+    return null;
+  }
+  const [[minWorldX, minWorldY], [maxWorldX, maxWorldY]] = ECHARTS_MERCATOR_WORLD_BOUNDS;
+  const worldWidth = maxWorldX - minWorldX;
+  const worldHeight = maxWorldY - minWorldY;
+  const geoAspect = worldWidth / worldHeight;
+  const viewAspect = viewWidth / viewHeight;
+
+  const lonSpanAtZoom1 =
+    (viewAspect >= geoAspect ? worldWidth * (viewAspect / geoAspect) : worldWidth) /
+    ECHARTS_DEFAULT_BOX_FIT;
+  const mercYSpanAtZoom1 =
+    (viewAspect >= geoAspect ? worldHeight : worldHeight * (geoAspect / viewAspect)) /
+    ECHARTS_DEFAULT_BOX_FIT;
+
+  const minY = projectMercatorY(bounds.minLat);
+  const maxY = projectMercatorY(bounds.maxLat);
+  const center: [number, number] = [
+    (bounds.minLon + bounds.maxLon) / 2,
+    (minY + maxY) / 2,
+  ];
+
+  const zoomX = lonSpanAtZoom1 / Math.max(0.05, bounds.maxLon - bounds.minLon);
+  const zoomY = mercYSpanAtZoom1 / Math.max(0.05, maxY - minY);
+  const zoom = Math.max(1, Math.min(180, Number(Math.min(zoomX, zoomY).toFixed(4))));
+  return { zoom, center };
+}
+
+export type OpenFreeMapProbeResult =
+  | { ok: true }
+  | { ok: false; reason: 'offline' | 'network' };
+
+/**
+ * Checks whether the browser is online and can fetch and parse a valid MapLibre
+ * v8 style JSON from OpenFreeMap within the timeout window.
+ */
+export async function probeOpenFreeMapStyle(
+  styleUrl: string,
+  options?: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    fetchImpl?: typeof fetch;
+    isOnline?: boolean;
+  }
+): Promise<OpenFreeMapProbeResult> {
+  const onlineNow = () =>
+    options?.isOnline ?? (typeof navigator === 'undefined' ? true : navigator.onLine);
+
+  if (!onlineNow()) {
+    return { ok: false, reason: 'offline' };
+  }
+
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? 6000;
+  const controller = new AbortController();
+
+  const onParentAbort = () => {
+    controller.abort(options?.signal?.reason);
+  };
+  if (options?.signal) {
+    if (options.signal.aborted) {
+      controller.abort(options.signal.reason);
+    } else {
+      options.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+
+  const timerId = setTimeout(() => {
+    controller.abort(new Error('OpenFreeMap style probe timed out'));
+  }, timeoutMs);
+
+  try {
+    const res = await fetchImpl(styleUrl, {
+      signal: controller.signal,
+      cache: 'default',
+    });
+    if (!res.ok) {
+      return { ok: false, reason: onlineNow() ? 'network' : 'offline' };
+    }
+    const data: unknown = await res.json();
+    const validStyle =
+      data !== null &&
+      typeof data === 'object' &&
+      (data as { version?: unknown }).version === 8 &&
+      typeof (data as { sources?: unknown }).sources === 'object' &&
+      (data as { sources?: unknown }).sources !== null &&
+      Array.isArray((data as { layers?: unknown }).layers);
+    if (!validStyle) {
+      return { ok: false, reason: onlineNow() ? 'network' : 'offline' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: onlineNow() ? 'network' : 'offline' };
+  } finally {
+    clearTimeout(timerId);
+    options?.signal?.removeEventListener('abort', onParentAbort);
+  }
+}

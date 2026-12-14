@@ -1,0 +1,627 @@
+import { describe, expect, it, vi } from 'vitest';
+import { SVGRenderer } from 'echarts/renderers';
+import { echarts } from '../echartsCore';
+import { clearZRenderHoverTarget } from '../../components/EChart';
+
+echarts.use([SVGRenderer]);
+import {
+  applyBasemapPaintOverrides,
+  boundsContained,
+  boundsNearlyEqual,
+  computeEChartsGeoViewFromBounds,
+  computeGpsPointRadius,
+  DARK_MAP_PAINT_OVERRIDES,
+  DEFAULT_ECHARTS_WORLD_ZOOM,
+  DEFAULT_OPENFREEMAP_BOUNDS,
+  DEFAULT_OPENFREEMAP_ZOOM,
+  ECHARTS_MERCATOR_WORLD_BOUNDS,
+  ECHARTS_MERCATOR_WORLD_CENTER,
+  estimateMercatorZoomFromBounds,
+  formatBoundsShort,
+  getMapPaintOverrides,
+  getOpenFreeMapStyleUrl,
+  gpsPointsToGeoJson,
+  gridStepForMercatorZoom,
+  isSubGlobalBounds,
+  LIGHT_MAP_PAINT_OVERRIDES,
+  normalizeMapLibreBounds,
+  OPENFREEMAP_STYLES,
+  padBounds,
+  probeOpenFreeMapStyle,
+  projectMercatorY,
+  projectWorldGeoJsonToMercator,
+  toMapLibreFitBounds,
+  unprojectMercatorY,
+} from '../gpsMapUtils';
+import type { WorldGeoJson } from '../geoLookup';
+
+describe('gpsMapUtils', () => {
+  it('resolves OpenFreeMap styles for dark and light themes', () => {
+    expect(getOpenFreeMapStyleUrl('dark')).toBe(OPENFREEMAP_STYLES.dark);
+    expect(getOpenFreeMapStyleUrl('light')).toBe(OPENFREEMAP_STYLES.light);
+    expect(OPENFREEMAP_STYLES.dark).toMatch(/^https:\/\/tiles\.openfreemap\.org\/styles\//);
+    expect(OPENFREEMAP_STYLES.light).toMatch(/^https:\/\/tiles\.openfreemap\.org\/styles\//);
+  });
+
+  it('maps Web Mercator zoom levels to decreasing grid steps', () => {
+    expect(gridStepForMercatorZoom(-1)).toBe(1.5);
+    expect(gridStepForMercatorZoom(0)).toBe(1.5);
+    expect(gridStepForMercatorZoom(1.5)).toBe(1.5);
+    expect(gridStepForMercatorZoom(3.2)).toBe(0.4);
+    expect(gridStepForMercatorZoom(5.1)).toBe(0.1);
+    expect(gridStepForMercatorZoom(7.4)).toBe(0.02);
+    expect(gridStepForMercatorZoom(9.8)).toBe(0.004);
+    expect(gridStepForMercatorZoom(12.2)).toBe(0.0005);
+    expect(gridStepForMercatorZoom(16)).toBe(0.0001);
+    expect(DEFAULT_OPENFREEMAP_BOUNDS).toEqual([
+      [-179, -56],
+      [179, 83.8],
+    ]);
+    expect(gridStepForMercatorZoom(DEFAULT_OPENFREEMAP_ZOOM)).toBe(1.5);
+  });
+
+  it('computes monotonic, clamped circle radii from photo counts', () => {
+    const r0 = computeGpsPointRadius(0);
+    const r1 = computeGpsPointRadius(1);
+    const r100 = computeGpsPointRadius(100);
+    const rHuge = computeGpsPointRadius(1_000_000);
+
+    expect(r0).toBe(2.5);
+    expect(r1).toBeGreaterThan(r0);
+    expect(r100).toBeGreaterThan(r1);
+    expect(rHuge).toBe(10.5);
+    expect(computeGpsPointRadius(-5)).toBe(2.5);
+  });
+
+  it('converts GPS point rows into GeoJSON FeatureCollection with [lon, lat] order', () => {
+    expect(gpsPointsToGeoJson([])).toEqual({
+      type: 'FeatureCollection',
+      features: [],
+    });
+
+    const fc = gpsPointsToGeoJson([
+      { lat: 35.6762, lon: 139.6503, cnt: 42, country: 'Japan', city: 'Tokyo' },
+      { lat: 48.8566, lon: 2.3522, cnt: 7, country: 'France', city: 'Paris' },
+    ]);
+
+    expect(fc.type).toBe('FeatureCollection');
+    expect(fc.features).toHaveLength(2);
+    expect(fc.features[0]).toEqual({
+      type: 'Feature',
+      id: 0,
+      geometry: { type: 'Point', coordinates: [139.6503, 35.6762] },
+      properties: {
+        cnt: 42,
+        country: 'Japan',
+        city: 'Tokyo',
+        radius: computeGpsPointRadius(42),
+      },
+    });
+    expect(fc.features[1].id).toBe(1);
+    expect(fc.features[1].geometry.coordinates).toEqual([2.3522, 48.8566]);
+  });
+
+  it('normalizes MapLibre bounds including clamping, wide views, and antimeridian crossing', () => {
+    expect(normalizeMapLibreBounds(-10, 35, 25, 60)).toEqual({
+      minLat: 35,
+      maxLat: 60,
+      minLon: -10,
+      maxLon: 25,
+    });
+
+    expect(normalizeMapLibreBounds(-120, -95, 100, 96)).toEqual({
+      minLat: -90,
+      maxLat: 90,
+      minLon: -120,
+      maxLon: 100,
+    });
+
+    // Zoomed-out globe spanning >359 deg
+    expect(normalizeMapLibreBounds(-240, -70, 240, 80)).toEqual({
+      minLat: -70,
+      maxLat: 80,
+      minLon: -180,
+      maxLon: 180,
+    });
+
+    // Antimeridian crossing (160E to 210E = 150W)
+    expect(normalizeMapLibreBounds(160, -20, 210, 40)).toEqual({
+      minLat: -20,
+      maxLat: 40,
+      minLon: -180,
+      maxLon: 180,
+    });
+  });
+
+  it('pads bounds within world limits and checks containment', () => {
+    const padded = padBounds({ minLat: 10, maxLat: 20, minLon: -10, maxLon: 10 }, 0.5);
+    expect(padded).toEqual({ minLat: 5, maxLat: 25, minLon: -20, maxLon: 20 });
+
+    const clamped = padBounds({ minLat: -85, maxLat: 85, minLon: -175, maxLon: 175 }, 0.5);
+    expect(clamped).toEqual({ minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 });
+
+    expect(boundsContained({ minLat: 10, maxLat: 20, minLon: -10, maxLon: 10 }, undefined)).toBe(true);
+    expect(boundsContained(undefined, padded)).toBe(false);
+    expect(boundsContained({ minLat: 10, maxLat: 20, minLon: -10, maxLon: 10 }, padded)).toBe(true);
+    expect(boundsContained({ minLat: 0, maxLat: 20, minLon: -10, maxLon: 10 }, padded)).toBe(false);
+  });
+
+  it('probes OpenFreeMap style reachability and offline/network failure modes', async () => {
+    const mockFetch = vi.fn();
+    const offlineRes = await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+      isOnline: false,
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+    expect(offlineRes).toEqual({ ok: false, reason: 'offline' });
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    const validFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ version: 8, sources: { openmaptiles: {} }, layers: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    expect(
+      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+        isOnline: true,
+        fetchImpl: validFetch as unknown as typeof fetch,
+      })
+    ).toEqual({ ok: true });
+
+    const status503Fetch = vi.fn().mockResolvedValue(new Response('unavailable', { status: 503 }));
+    expect(
+      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+        isOnline: true,
+        fetchImpl: status503Fetch as unknown as typeof fetch,
+      })
+    ).toEqual({ ok: false, reason: 'network' });
+
+    const rejectFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(
+      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+        isOnline: true,
+        fetchImpl: rejectFetch as unknown as typeof fetch,
+      })
+    ).toEqual({ ok: false, reason: 'network' });
+
+    const invalidPayloadFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ hello: 'world' }), { status: 200 })
+    );
+    expect(
+      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+        isOnline: true,
+        fetchImpl: invalidPayloadFetch as unknown as typeof fetch,
+      })
+    ).toEqual({ ok: false, reason: 'network' });
+  });
+
+  it('defines cool slate-blue dark basemap overrides and skips missing layers safely', () => {
+    const parseHex = (hex: unknown) => {
+      expect(typeof hex).toBe('string');
+      const m = /^#([0-9a-f]{6})$/i.exec(String(hex));
+      expect(m).not.toBeNull();
+      const n = parseInt(m![1], 16);
+      return { r: (n >> 16) & 0xff, g: (n >> 8) & 0xff, b: n & 0xff };
+    };
+
+    for (const [layerId, prop] of [
+      ['water', 'fill-color'],
+      ['background', 'background-color'],
+      ['boundary_country_z0-4', 'line-color'],
+    ] as const) {
+      const rgb = parseHex(DARK_MAP_PAINT_OVERRIDES[layerId]?.[prop]);
+      expect(rgb.b).toBeGreaterThan(rgb.r);
+    }
+
+    expect(DARK_MAP_PAINT_OVERRIDES.water['fill-color']).toBe('#151922');
+    expect(DARK_MAP_PAINT_OVERRIDES.background['background-color']).toBe('#1e2433');
+    expect(LIGHT_MAP_PAINT_OVERRIDES.water['fill-color']).toBe('#ffffff');
+    expect(LIGHT_MAP_PAINT_OVERRIDES.background['background-color']).toBe('#e8edf3');
+    expect(getMapPaintOverrides('dark')).toBe(DARK_MAP_PAINT_OVERRIDES);
+    expect(getMapPaintOverrides('light')).toBe(LIGHT_MAP_PAINT_OVERRIDES);
+
+    const applied: Array<[string, string, unknown]> = [];
+    applyBasemapPaintOverrides(
+      {
+        getLayer: (id) => (id === 'water' || id === 'background' ? { id } : undefined),
+        setPaintProperty: (layerId, name, value) => {
+          applied.push([layerId, name, value]);
+        },
+      },
+      DARK_MAP_PAINT_OVERRIDES
+    );
+
+    expect(applied).toEqual([
+      ['background', 'background-color', DARK_MAP_PAINT_OVERRIDES.background['background-color']],
+      ['water', 'fill-color', DARK_MAP_PAINT_OVERRIDES.water['fill-color']],
+    ]);
+  });
+
+  it('detects sub-global viewport bounds, compares bounds, and formats coordinates concisely', () => {
+    expect(isSubGlobalBounds(undefined)).toBe(false);
+    expect(isSubGlobalBounds({ minLat: -70, maxLat: 80, minLon: -180, maxLon: 180 })).toBe(false);
+    expect(isSubGlobalBounds({ minLat: 35, maxLat: 35, minLon: 139, maxLon: 140 })).toBe(false);
+    expect(isSubGlobalBounds({ minLat: 35.4, maxLat: 36.0, minLon: 139.4, maxLon: 140.1 })).toBe(true);
+
+    const a = { minLat: 35.4, maxLat: 36.0, minLon: 139.4, maxLon: 140.1 };
+    const b = { minLat: 35.405, maxLat: 35.995, minLon: 139.402, maxLon: 140.098 };
+    const c = { minLat: 34.0, maxLat: 36.0, minLon: 139.4, maxLon: 140.1 };
+    expect(boundsNearlyEqual(a, b)).toBe(true);
+    expect(boundsNearlyEqual(a, c)).toBe(false);
+    expect(boundsNearlyEqual(a, null)).toBe(false);
+
+    expect(formatBoundsShort(a)).toBe('35.40°N–36.00°N, 139.40°E–140.10°E');
+    expect(formatBoundsShort({ minLat: -34.5, maxLat: -12.2, minLon: -71.8, maxLon: 15.3 })).toBe(
+      '34.5°S–12.2°S, 71.8°W–15.3°E'
+    );
+
+    expect(toMapLibreFitBounds(undefined)).toEqual(DEFAULT_OPENFREEMAP_BOUNDS);
+    expect(toMapLibreFitBounds({ minLat: -70, maxLat: 80, minLon: -180, maxLon: 180 })).toEqual(
+      DEFAULT_OPENFREEMAP_BOUNDS
+    );
+    expect(toMapLibreFitBounds({ minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 })).toEqual([
+      [135, 35],
+      [145, 42],
+    ]);
+    expect(toMapLibreFitBounds({ minLat: -89, maxLat: 88, minLon: -10, maxLon: 20 })).toEqual([
+      [-10, -82],
+      [20, 82],
+    ]);
+
+    expect(estimateMercatorZoomFromBounds(undefined)).toBe(DEFAULT_OPENFREEMAP_ZOOM);
+    const desktopGlobalZoom = estimateMercatorZoomFromBounds(undefined, 1300, 450);
+    expect(Number.isFinite(desktopGlobalZoom)).toBe(true);
+    expect(desktopGlobalZoom).toBeLessThan(2.2);
+    expect(gridStepForMercatorZoom(desktopGlobalZoom)).toBe(1.5);
+
+    const europeBounds = { minLat: 40, maxLat: 50, minLon: -5, maxLon: 30 };
+    const europeZoom = estimateMercatorZoomFromBounds(europeBounds, 1300, 450);
+    const europeMercYSpan = projectMercatorY(50) - projectMercatorY(40);
+    const expectedEuropeZoom = Math.min(
+      Math.log2((1300 / 512) * (360 / 35)),
+      Math.log2((450 / 512) * (360 / europeMercYSpan))
+    );
+    expect(europeZoom).toBeCloseTo(expectedEuropeZoom, 6);
+    expect(gridStepForMercatorZoom(europeZoom)).toBe(0.1);
+    expect(
+      estimateMercatorZoomFromBounds({ minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 })
+    ).toBeGreaterThan(4);
+
+    // Web Mercator round-trip & clamping
+    expect(projectMercatorY(0)).toBeCloseTo(0, 6);
+    expect(unprojectMercatorY(0)).toBeCloseTo(0, 6);
+    for (const lat of [-50, -23.5, 35.68, 64.1]) {
+      expect(unprojectMercatorY(projectMercatorY(lat))).toBeCloseTo(lat, 6);
+    }
+    expect(projectMercatorY(89)).toBeCloseTo(projectMercatorY(85), 6);
+    expect(projectMercatorY(-89)).toBeCloseTo(projectMercatorY(-85), 6);
+
+    // Non-mutating GeoJSON polygon/multipolygon Mercator projection
+    const sampleGeo: WorldGeoJson = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { name: 'A' },
+          geometry: { type: 'Polygon', coordinates: [[[0, 0], [10, 45], [0, 45], [0, 0]]] },
+        },
+        {
+          type: 'Feature',
+          properties: { name: 'B' },
+          geometry: { type: 'MultiPolygon', coordinates: [[[[20, -30], [25, -30], [25, -25], [20, -30]]]] },
+        },
+      ],
+    };
+    const projectedGeo = projectWorldGeoJsonToMercator(sampleGeo);
+    expect((sampleGeo.features[0].geometry.coordinates as number[][][])[0][1][1]).toBe(45);
+    expect((projectedGeo.features[0].geometry.coordinates as number[][][])[0][1][1]).toBeCloseTo(
+      projectMercatorY(45),
+      6
+    );
+    expect((projectedGeo.features[1].geometry.coordinates as number[][][][])[0][0][0][1]).toBeCloseTo(
+      projectMercatorY(-30),
+      6
+    );
+    expect(ECHARTS_MERCATOR_WORLD_BOUNDS[0][1]).toBeLessThan(ECHARTS_MERCATOR_WORLD_BOUNDS[1][1]);
+
+    // ECharts Mercator view estimation from bounds
+    expect(computeEChartsGeoViewFromBounds(undefined, 900, 450)).toBeNull();
+    expect(
+      computeEChartsGeoViewFromBounds({ minLat: -70, maxLat: 80, minLon: -180, maxLon: 180 }, 900, 450)
+    ).toBeNull();
+    expect(
+      computeEChartsGeoViewFromBounds({ minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 }, 0, 450)
+    ).toBeNull();
+
+    const wideView = computeEChartsGeoViewFromBounds(
+      { minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 },
+      900,
+      450
+    );
+    expect(wideView).not.toBeNull();
+    expect(wideView!.center[0]).toBeCloseTo(140, 4);
+    expect(wideView!.center[1]).toBeCloseTo((projectMercatorY(35) + projectMercatorY(42)) / 2, 4);
+    // Width-excess container constrains on Mercator height span with ECharts 0.8 default box fit (~32.79x)
+    expect(wideView!.zoom).toBeCloseTo(32.79, 1);
+
+    const tallView = computeEChartsGeoViewFromBounds(
+      { minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 },
+      300,
+      500
+    );
+    expect(tallView).not.toBeNull();
+    // Narrow/tall container constrains on longitude span with ECharts 0.8 default box fit (~44.75x)
+    expect(tallView!.zoom).toBeCloseTo(44.75, 1);
+
+    const tinyView = computeEChartsGeoViewFromBounds(
+      { minLat: 35.0, maxLat: 35.001, minLon: 139.0, maxLon: 139.001 },
+      900,
+      450
+    );
+    expect(tinyView?.zoom).toBe(180);
+  });
+
+  it('frames Greenland and southern tip cleanly on default view and holds zero zoom drift across round-trips', () => {
+    const testGeo = projectWorldGeoJsonToMercator({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { name: 'GreenlandSouthSample' },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [-50, 60],
+                [-20, 60],
+                [-20, 83.6],
+                [-50, 83.6],
+                [-50, 60],
+              ],
+            ],
+          },
+        },
+        {
+          type: 'Feature',
+          properties: { name: 'CapeHornSample' },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [-72, -55.9],
+                [-64, -55.9],
+                [-64, -50],
+                [-72, -50],
+                [-72, -55.9],
+              ],
+            ],
+          },
+        },
+      ],
+    });
+    echarts.registerMap('test_mercator_roundtrip', testGeo as never);
+
+    const desktopChart = echarts.init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width: 900,
+      height: 450,
+    });
+    try {
+      desktopChart.setOption({
+        series: [
+          {
+            type: 'map',
+            map: 'test_mercator_roundtrip',
+            roam: true,
+            aspectScale: 1,
+            boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
+            center: ECHARTS_MERCATOR_WORLD_CENTER,
+            zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
+            scaleLimit: { min: 1, max: 200 },
+            data: [],
+          },
+        ],
+      });
+
+      const greenlandTopPx = desktopChart.convertToPixel(
+        { seriesIndex: 0 },
+        [-35, projectMercatorY(83.6)]
+      );
+      const capeHornPx = desktopChart.convertToPixel(
+        { seriesIndex: 0 },
+        [-68, projectMercatorY(-55.9)]
+      );
+      expect(greenlandTopPx[1]).toBeGreaterThan(0);
+      expect(greenlandTopPx[1]).toBeLessThan(30);
+      expect(capeHornPx[1]).toBeLessThan(450);
+      expect(450 - capeHornPx[1]).toBeLessThan(30);
+
+      const tlDefault = desktopChart.convertFromPixel({ seriesIndex: 0 }, [0, 0]);
+      const brDefault = desktopChart.convertFromPixel({ seriesIndex: 0 }, [900, 450]);
+      const defaultBounds = {
+        minLat: Math.max(-90, unprojectMercatorY(brDefault[1])),
+        maxLat: Math.min(90, unprojectMercatorY(tlDefault[1])),
+        minLon: Math.max(-180, tlDefault[0]),
+        maxLon: Math.min(180, brDefault[0]),
+      };
+      expect(isSubGlobalBounds(defaultBounds)).toBe(false);
+    } finally {
+      desktopChart.dispose();
+    }
+
+    for (const [width, height] of [
+      [900, 450],
+      [360, 500],
+    ] as const) {
+      const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width, height });
+      try {
+        chart.setOption({
+          series: [
+            {
+              type: 'map',
+              map: 'test_mercator_roundtrip',
+              roam: true,
+              aspectScale: 1,
+              boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
+              center: ECHARTS_MERCATOR_WORLD_CENTER,
+              zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
+              scaleLimit: { min: 1, max: 200 },
+              data: [],
+            },
+          ],
+        });
+
+        let currentBounds = { minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 };
+        // Fit once to initialize container aspect bounds
+        const initialView = computeEChartsGeoViewFromBounds(currentBounds, width, height)!;
+        chart.setOption(
+          { series: [{ zoom: initialView.zoom, center: initialView.center }] },
+          { notMerge: false }
+        );
+        const tlInit = chart.convertFromPixel({ seriesIndex: 0 }, [0, 0]);
+        const brInit = chart.convertFromPixel({ seriesIndex: 0 }, [width, height]);
+        currentBounds = {
+          minLat: unprojectMercatorY(brInit[1]),
+          maxLat: unprojectMercatorY(tlInit[1]),
+          minLon: tlInit[0],
+          maxLon: brInit[0],
+        };
+        const firstZoom = initialView.zoom;
+
+        for (let i = 0; i < 8; i++) {
+          const nextView = computeEChartsGeoViewFromBounds(currentBounds, width, height)!;
+          expect(nextView).not.toBeNull();
+          chart.setOption(
+            { series: [{ zoom: nextView.zoom, center: nextView.center }] },
+            { notMerge: false }
+          );
+          const tl = chart.convertFromPixel({ seriesIndex: 0 }, [0, 0]);
+          const br = chart.convertFromPixel({ seriesIndex: 0 }, [width, height]);
+          const nextBounds = {
+            minLat: unprojectMercatorY(br[1]),
+            maxLat: unprojectMercatorY(tl[1]),
+            minLon: tl[0],
+            maxLon: br[0],
+          };
+          expect(Math.abs(nextBounds.minLat - currentBounds.minLat)).toBeLessThan(0.02);
+          expect(Math.abs(nextBounds.maxLat - currentBounds.maxLat)).toBeLessThan(0.02);
+          expect(Math.abs(nextBounds.minLon - currentBounds.minLon)).toBeLessThan(0.02);
+          expect(Math.abs(nextBounds.maxLon - currentBounds.maxLon)).toBeLessThan(0.02);
+          currentBounds = nextBounds;
+        }
+
+        const finalView = computeEChartsGeoViewFromBounds(currentBounds, width, height)!;
+        expect(Math.abs(finalView.zoom - firstZoom) / firstZoom).toBeLessThan(0.005);
+      } finally {
+        chart.dispose();
+      }
+    }
+  });
+
+  it('re-highlights a no-data map country after pointer leaves canvas and re-enters the same country', () => {
+    const hoverGeo = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { name: 'WithPhotos' },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [-100, 0],
+                [-20, 0],
+                [-20, 60],
+                [-100, 60],
+                [-100, 0],
+              ],
+            ],
+          },
+        },
+        {
+          type: 'Feature',
+          properties: { name: 'NoPhotos' },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [20, 0],
+                [100, 0],
+                [100, 60],
+                [20, 60],
+                [20, 0],
+              ],
+            ],
+          },
+        },
+      ],
+    };
+    echarts.registerMap('test_hover_reentry', hoverGeo as never);
+    const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 900, height: 450 });
+    try {
+      chart.on('globalout', () => {
+        clearZRenderHoverTarget(chart);
+      });
+      chart.setOption({
+        tooltip: { trigger: 'item' },
+        visualMap: {
+          min: 0,
+          max: 1,
+          inRange: { color: ['#2244aa', '#66aaff'] },
+          outOfRange: { color: ['#333'] },
+        },
+        series: [
+          {
+            type: 'map',
+            map: 'test_hover_reentry',
+            roam: true,
+            aspectScale: 1,
+            boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
+            emphasis: { itemStyle: { areaColor: '#ffaa00' }, label: { show: true } },
+            itemStyle: { areaColor: '#333', borderColor: '#555' },
+            data: [{ name: 'WithPhotos', value: 0.8 }],
+          },
+        ],
+      });
+
+      const data = (
+        chart as unknown as {
+          getModel: () => {
+            getSeriesByIndex: (i: number) => {
+              getData: () => {
+                indexOfName: (n: string) => number;
+                getItemGraphicEl: (i: number) => { childAt: (i: number) => { hoverState: number } };
+              };
+            };
+          };
+        }
+      )
+        .getModel()
+        .getSeriesByIndex(0)
+        .getData();
+      const noDataIdx = data.indexOfName('NoPhotos');
+      const noDataPath = data.getItemGraphicEl(noDataIdx).childAt(0);
+      const ptNo = chart.convertToPixel({ seriesIndex: 0 }, [60, 30]);
+      const handler = (
+        chart.getZr() as unknown as {
+          handler: {
+            mousemove: (e: { zrX: number; zrY: number }) => void;
+            mouseout: (e: { zrX: number; zrY: number }) => void;
+          };
+        }
+      ).handler;
+
+      handler.mousemove({ zrX: ptNo[0], zrY: ptNo[1] });
+      expect(noDataPath.hoverState).toBe(2);
+
+      handler.mouseout({ zrX: -10, zrY: -10 });
+      expect(noDataPath.hoverState).toBe(0);
+
+      handler.mousemove({ zrX: ptNo[0], zrY: ptNo[1] });
+      expect(noDataPath.hoverState).toBe(2);
+    } finally {
+      chart.dispose();
+    }
+  });
+});

@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react';
 import { Download, Info, Trash2, X } from 'lucide-react';
 import {
   formatBytes,
+  formatBytesPerItem,
   formatDurationMs,
+  formatPercentSigFigs,
   formatProcessedTimestamp,
 } from '../lib/snapshotMeta';
 import type { SnapshotMetadata } from '../types/photo';
@@ -11,6 +13,7 @@ interface CatalogInfoDialogProps {
   open: boolean;
   onClose: () => void;
   metadata: SnapshotMetadata | null;
+  isSampleCatalog?: boolean;
   onDownloadParquet: () => void;
   onClearSnapshot: () => void;
 }
@@ -19,6 +22,7 @@ export function CatalogInfoDialog({
   open,
   onClose,
   metadata,
+  isSampleCatalog = false,
   onDownloadParquet,
   onClearSnapshot,
 }: CatalogInfoDialogProps) {
@@ -72,6 +76,13 @@ export function CatalogInfoDialog({
       ? `${((metadata.bytesReadFromDisk / metadata.sourceFileSizeBytes) * 100).toFixed(1)}% of file`
       : null;
 
+  const catalogPerItem = formatBytesPerItem(metadata?.sourceFileSizeBytes, metadata?.totalRows);
+  const snapshotPct = formatPercentSigFigs(
+    metadata?.parquetBytes,
+    metadata?.sourceFileSizeBytes,
+    2
+  );
+
   const pct = (n: number) =>
     metadata && metadata.totalRows > 0
       ? ((n / metadata.totalRows) * 100).toFixed(1)
@@ -112,9 +123,14 @@ export function CatalogInfoDialog({
 
         {metadata ? (
           <dl className="catalog-info-grid">
-            <div className="catalog-info-item catalog-info-item-wide">
+            <div className="catalog-info-item">
               <dt className="catalog-info-label">Catalog File</dt>
               <dd className="catalog-info-value">{metadata.sourceFileName}</dd>
+            </div>
+
+            <div className="catalog-info-item">
+              <dt className="catalog-info-label">Lightroom DB Version</dt>
+              <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
             </div>
 
             <div className="catalog-info-item">
@@ -134,6 +150,7 @@ export function CatalogInfoDialog({
               <dd className="catalog-info-value">
                 {formatBytes(metadata.sourceFileSizeBytes)}
               </dd>
+              {catalogPerItem && <dd className="catalog-info-sub">{catalogPerItem}</dd>}
             </div>
 
             <div className="catalog-info-item">
@@ -145,6 +162,7 @@ export function CatalogInfoDialog({
             <div className="catalog-info-item">
               <dt className="catalog-info-label">Snapshot Size</dt>
               <dd className="catalog-info-value">{formatBytes(metadata.parquetBytes)}</dd>
+              {snapshotPct && <dd className="catalog-info-sub">{snapshotPct} of catalog</dd>}
             </div>
 
             <div className="catalog-info-item">
@@ -184,11 +202,6 @@ export function CatalogInfoDialog({
                 {pct(metadata.offlineGpsFilled)}% via offline GPS · {noLocationCount.toLocaleString()} unnamed
               </dd>
             </div>
-
-            <div className="catalog-info-item catalog-info-item-wide">
-              <dt className="catalog-info-label">Lightroom DB Version</dt>
-              <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
-            </div>
           </dl>
         ) : (
           <p className="card-subtitle">No catalog loaded.</p>
@@ -211,7 +224,7 @@ export function CatalogInfoDialog({
                 onClick={onClearSnapshot}
               >
                 <Trash2 size={15} aria-hidden="true" />
-                <span>Clear Cache</span>
+                <span>{isSampleCatalog ? 'Exit Sample Catalog' : 'Clear Cache'}</span>
               </button>
               <button
                 type="button"

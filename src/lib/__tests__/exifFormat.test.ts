@@ -8,6 +8,7 @@ import {
   bucketFocalLength,
   bucketIso,
   classifyOrientation,
+  classifySensorFormat,
   parseCaptureTime,
   extractShootName,
 } from '../exifFormat';
@@ -69,6 +70,20 @@ describe('exifFormat', () => {
     expect(classifyOrientation(4000, 6000)).toBe('Portrait');
     expect(classifyOrientation(4000, 4000)).toBe('Square');
     expect(classifyOrientation(null, null)).toBe('Unknown');
+  });
+
+  it('classifies sensor crop factors into format buckets', () => {
+    expect(classifySensorFormat(0.79)).toBe('Medium Format');
+    expect(classifySensorFormat(1.0)).toBe('Full Frame');
+    expect(classifySensorFormat(1.005)).toBe('Full Frame');
+    expect(classifySensorFormat(1.3)).toBe('APS-H');
+    expect(classifySensorFormat(1.53)).toBe('APS-C');
+    expect(classifySensorFormat(1.62)).toBe('APS-C');
+    expect(classifySensorFormat(2.0)).toBe('Micro Four Thirds');
+    expect(classifySensorFormat(2.73)).toBe('1-inch');
+    expect(classifySensorFormat(4.6)).toBe('Compact / Small');
+    expect(classifySensorFormat(5.64)).toBe('Compact / Small');
+    expect(classifySensorFormat(null)).toBe('Unknown');
   });
 
   it('flags epoch-bug 1904 dates as invalid while parsing valid timestamps', () => {

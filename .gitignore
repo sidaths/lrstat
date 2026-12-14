@@ -6,6 +6,7 @@ dist/
 *.lrcat-*
 *.parquet
 *.lrstat
+!public/sample.lrstat
 .DS_Store
 coverage/
 .firebase/

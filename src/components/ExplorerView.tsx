@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookmarkPlus, Download, Table2 } from 'lucide-react';
+import {
+  BarChart3,
+  BarChartHorizontal,
+  BookmarkPlus,
+  Download,
+  Grid2x2,
+  PieChart,
+  Table2,
+  TrendingUp,
+} from 'lucide-react';
 import { EChartCard } from './EChart';
 import { PanelCard } from './PanelCard';
+import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import {
   buildHeatmapEChartOption,
   buildSeriesOption,
@@ -9,6 +19,10 @@ import {
   formatChartDataSummary,
 } from '../lib/chartOptions';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
+import {
+  getPresetChartTone,
+  type SelectOptionGroup,
+} from '../lib/selectDropdownState';
 import type {
   ChartKind,
   DimensionKey,
@@ -16,6 +30,8 @@ import type {
   GlobalFilters,
   MetricKey,
   SavedChart,
+  SavedChartHeight,
+  SavedChartWidth,
   SortOrder,
 } from '../types/photo';
 
@@ -26,72 +42,255 @@ interface ExplorerViewProps {
   onSaveChart: (chart: SavedChart) => void;
 }
 
-const CHART_TYPES: { id: ChartKind; label: string }[] = [
-  { id: 'bar', label: 'Bar (Vertical)' },
-  { id: 'hbar', label: 'Bar (Horizontal)' },
-  { id: 'stacked_bar', label: 'Stacked Bar (Vertical)' },
-  { id: 'stacked_bar_100', label: '100% Stacked Bar (Vertical)' },
-  { id: 'stacked_hbar', label: 'Stacked Bar (Horizontal)' },
-  { id: 'stacked_hbar_100', label: '100% Stacked Bar (Horizontal)' },
-  { id: 'line', label: 'Line' },
-  { id: 'area', label: 'Area' },
-  { id: 'pie', label: 'Donut / Pie' },
-  { id: 'treemap', label: 'Treemap' },
-  { id: 'heatmap', label: '2D Heatmap' },
-  { id: 'world_map', label: 'World Map' },
-  { id: 'table', label: 'Data Table' },
+const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
+  {
+    id: 'bar',
+    label: 'Bar Charts',
+    options: [
+      { value: 'bar', label: 'Bar (Vertical)', keywords: ['column', 'vertical'] },
+      { value: 'hbar', label: 'Bar (Horizontal)', keywords: ['row', 'ranking'] },
+      { value: 'stacked_bar', label: 'Stacked Bar (Vertical)', keywords: ['series', 'breakdown'] },
+      { value: 'stacked_bar_100', label: '100% Stacked Bar (Vertical)', keywords: ['share', 'percent', 'mix'] },
+      { value: 'stacked_hbar', label: 'Stacked Bar (Horizontal)', keywords: ['series', 'breakdown'] },
+      { value: 'stacked_hbar_100', label: '100% Stacked Bar (Horizontal)', keywords: ['share', 'percent', 'mix'] },
+    ],
+  },
+  {
+    id: 'trend',
+    label: 'Trend & Distribution',
+    options: [
+      { value: 'line', label: 'Line', keywords: ['trend', 'median', 'series'] },
+      { value: 'area', label: 'Area', keywords: ['distribution', 'median', 'filled'] },
+    ],
+  },
+  {
+    id: 'spatial',
+    label: 'Part-to-Whole & Spatial',
+    options: [
+      { value: 'pie', label: 'Donut / Pie', keywords: ['share', 'proportion', 'ring'] },
+      { value: 'treemap', label: 'Treemap', keywords: ['hierarchy', 'proportion'] },
+      { value: 'heatmap', label: '2D Heatmap', keywords: ['matrix', 'grid', 'x y'] },
+      { value: 'world_map', label: 'World Map', keywords: ['geo', 'country', 'choropleth'] },
+    ],
+  },
+  {
+    id: 'data',
+    label: 'Raw Data',
+    options: [
+      { value: 'table', label: 'Data Table', keywords: ['rows', 'csv', 'grid'] },
+    ],
+  },
 ];
 
-const DIMENSIONS: { id: DimensionKey; label: string }[] = [
-  { id: 'year', label: 'Year' },
-  { id: 'year_month', label: 'Year-Month' },
-  { id: 'month', label: 'Month of Year' },
-  { id: 'day_of_week', label: 'Day of Week' },
-  { id: 'hour', label: 'Hour of Day' },
-  { id: 'camera', label: 'Camera' },
-  { id: 'camera_brand', label: 'Camera Brand' },
-  { id: 'lens', label: 'Lens' },
-  { id: 'lens_brand', label: 'Lens Brand' },
-  { id: 'focal_length_bucket', label: 'Focal Length Bucket' },
-  { id: 'aperture_bucket', label: 'Aperture Bucket' },
-  { id: 'shutter_bucket', label: 'Shutter Speed Bucket' },
-  { id: 'iso_bucket', label: 'ISO Bucket' },
-  { id: 'country', label: 'Country' },
-  { id: 'state', label: 'State / Region' },
-  { id: 'city', label: 'City' },
-  { id: 'gps_status', label: 'GPS Status' },
-  { id: 'location_source', label: 'Location Source' },
-  { id: 'shoot_name', label: 'Shoot / Trip Folder' },
-  { id: 'root_folder', label: 'Root Folder' },
-  { id: 'file_format', label: 'File Format' },
-  { id: 'rating', label: 'Star Rating' },
-  { id: 'pick_label', label: 'Pick Flag' },
-  { id: 'color_label', label: 'Color Label' },
-  { id: 'orientation', label: 'Orientation' },
-  { id: 'edit_status', label: 'Edit Status' },
-  { id: 'edit_state', label: 'Develop State' },
-  { id: 'merge_type', label: 'Photo Merge (HDR/Pano)' },
-  { id: 'retouch_type', label: 'Retouch / Generative Tool' },
-  { id: 'enhance_type', label: 'AI Enhance / Denoise' },
-  { id: 'white_balance', label: 'White Balance' },
-  { id: 'process_version', label: 'Process Version' },
-  { id: 'crop_status', label: 'Crop Status' },
-  { id: 'keyword', label: 'Keyword (UNNEST)' },
-  { id: 'collection', label: 'Collection (UNNEST)' },
+const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
+  {
+    id: 'time',
+    label: 'Time & Cadence',
+    options: [
+      { value: 'year', label: 'Year', keywords: ['annual', 'timeline'] },
+      { value: 'year_month', label: 'Year-Month', keywords: ['monthly', 'timeline'] },
+      { value: 'month', label: 'Month of Year', keywords: ['seasonal', 'calendar'] },
+      { value: 'day_of_week', label: 'Day of Week', keywords: ['weekday', 'weekend'] },
+      { value: 'hour', label: 'Hour of Day', keywords: ['time', 'cadence', '24h'] },
+    ],
+  },
+  {
+    id: 'camera',
+    label: 'Camera & Body',
+    options: [
+      { value: 'camera', label: 'Camera', keywords: ['body', 'model'] },
+      { value: 'camera_brand', label: 'Camera Brand', keywords: ['make', 'manufacturer'] },
+      { value: 'sensor_format', label: 'Sensor Format', keywords: ['full frame', 'aps-c', 'mft'] },
+      { value: 'camera_type', label: 'Camera Type', keywords: ['mirrorless', 'dslr', 'phone'] },
+      { value: 'camera_mount', label: 'Lens Mount', keywords: ['mount', 'ef', 'rf', 'fe'] },
+      { value: 'crop_factor', label: 'Crop Factor', keywords: ['multiplier', 'sensor'] },
+    ],
+  },
+  {
+    id: 'optics',
+    label: 'Lens & Optics',
+    options: [
+      { value: 'lens', label: 'Lens', keywords: ['glass', 'optic'] },
+      { value: 'lens_brand', label: 'Lens Brand', keywords: ['sigma', 'tamron', 'zeiss'] },
+      { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
+      { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
+      { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },
+      { value: 'aperture_35mm_bucket', label: 'Aperture (35mm DoF Eq.)', keywords: ['dof', 'depth of field', 'equivalent'] },
+    ],
+  },
+  {
+    id: 'exposure',
+    label: 'Exposure',
+    options: [
+      { value: 'shutter_bucket', label: 'Shutter Speed Bucket', keywords: ['exposure', 'seconds'] },
+      { value: 'iso_bucket', label: 'ISO Bucket', keywords: ['sensitivity', 'gain'] },
+    ],
+  },
+  {
+    id: 'location',
+    label: 'Location & Folders',
+    options: [
+      { value: 'country', label: 'Country', keywords: ['travel', 'nation', 'geo'] },
+      { value: 'state', label: 'State / Region', keywords: ['province', 'geo'] },
+      { value: 'city', label: 'City', keywords: ['town', 'place', 'geo'] },
+      { value: 'gps_status', label: 'GPS Status', keywords: ['coordinates', 'geotag'] },
+      { value: 'location_source', label: 'Location Source', keywords: ['lightroom', 'offline', 'natural earth'] },
+      { value: 'shoot_name', label: 'Shoot / Trip Folder', keywords: ['trip', 'session', 'event'] },
+      { value: 'root_folder', label: 'Root Folder', keywords: ['directory', 'disk', 'path'] },
+    ],
+  },
+  {
+    id: 'culling',
+    label: 'Culling & File',
+    options: [
+      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg', 'cr3'] },
+      { value: 'rating', label: 'Star Rating', keywords: ['stars', 'favorite'] },
+      { value: 'pick_label', label: 'Pick Flag', keywords: ['picked', 'rejected', 'flag'] },
+      { value: 'color_label', label: 'Color Label', keywords: ['red', 'yellow', 'green', 'blue'] },
+      { value: 'orientation', label: 'Orientation', keywords: ['portrait', 'landscape', 'square'] },
+    ],
+  },
+  {
+    id: 'develop',
+    label: 'Develop & AI',
+    options: [
+      { value: 'edit_status', label: 'Edit Status', keywords: ['edited', 'unedited'] },
+      { value: 'edit_state', label: 'Develop State', keywords: ['adjusted', 'reset', 'untouched'] },
+      { value: 'merge_type', label: 'Photo Merge (HDR/Pano)', keywords: ['hdr', 'panorama', 'stitch'] },
+      { value: 'retouch_type', label: 'Retouch / Generative Tool', keywords: ['heal', 'clone', 'generative'] },
+      { value: 'enhance_type', label: 'AI Enhance / Denoise', keywords: ['denoise', 'super resolution'] },
+      { value: 'white_balance', label: 'White Balance', keywords: ['as shot', 'custom', 'wb'] },
+      { value: 'process_version', label: 'Process Version', keywords: ['pv', 'engine'] },
+      { value: 'crop_status', label: 'Crop Status', keywords: ['cropped', 'uncropped', 'aspect'] },
+    ],
+  },
+  {
+    id: 'organization',
+    label: 'Tags & Collections',
+    options: [
+      { value: 'keyword', label: 'Keyword (UNNEST)', keywords: ['tag', 'iptc'] },
+      { value: 'collection', label: 'Collection (UNNEST)', keywords: ['album', 'set'] },
+    ],
+  },
 ];
 
-const METRICS: { id: MetricKey; label: string }[] = [
-  { id: 'count', label: 'Photo Count' },
-  { id: 'pct', label: '% of Total' },
-  { id: 'cumulative', label: 'Cumulative Count' },
-  { id: 'keeper_rate', label: 'Keeper Rate (%)' },
-  { id: 'avg_iso', label: 'Average ISO' },
-  { id: 'median_iso', label: 'Median ISO' },
-  { id: 'avg_focal_length', label: 'Average Focal Length (mm)' },
-  { id: 'avg_aperture', label: 'Average Aperture (f/)' },
-  { id: 'distinct_days', label: 'Distinct Shooting Days' },
-  { id: 'total_megapixels', label: 'Total Megapixels (MP)' },
+const BREAKDOWN_GROUPS: SelectOptionGroup<DimensionKey | 'none'>[] = [
+  {
+    id: 'none',
+    label: 'Series Mode',
+    options: [
+      { value: 'none', label: 'None (Single Series)', keywords: ['single', 'total', 'flat'] },
+    ],
+  },
+  ...DIMENSION_GROUPS,
 ];
+
+const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
+  {
+    id: 'volume',
+    label: 'Volume & Activity',
+    options: [
+      { value: 'count', label: 'Photo Count', keywords: ['total', 'shots', 'number'] },
+      { value: 'pct', label: '% of Total', keywords: ['percent', 'share', 'ratio'] },
+      { value: 'cumulative', label: 'Cumulative Count', keywords: ['running total', 'growth'] },
+      { value: 'distinct_days', label: 'Distinct Shooting Days', keywords: ['active days', 'calendar'] },
+      { value: 'total_megapixels', label: 'Total Megapixels (MP)', keywords: ['resolution', 'pixels'] },
+    ],
+  },
+  {
+    id: 'culling',
+    label: 'Culling & Quality',
+    options: [
+      { value: 'keeper_rate', label: 'Keeper Rate (%)', keywords: ['pick', 'selection', 'rate'] },
+    ],
+  },
+  {
+    id: 'exif',
+    label: 'Exposure & Optics',
+    options: [
+      { value: 'avg_iso', label: 'Average ISO', keywords: ['sensitivity', 'mean'] },
+      { value: 'median_iso', label: 'Median ISO', keywords: ['sensitivity', 'middle'] },
+      { value: 'avg_focal_length_35mm', label: 'Average Focal Length (35mm)', keywords: ['equivalent', 'mm'] },
+      { value: 'avg_focal_length', label: 'Average Focal Length (Actual)', keywords: ['native', 'mm'] },
+      { value: 'avg_crop_factor', label: 'Average Crop Factor', keywords: ['sensor', 'multiplier'] },
+      { value: 'avg_aperture', label: 'Average Aperture (f/)', keywords: ['f-stop', 'actual'] },
+      { value: 'avg_aperture_35mm', label: 'Average Aperture (35mm DoF Eq.)', keywords: ['dof', 'equivalent'] },
+    ],
+  },
+];
+
+const SORT_ORDER_GROUPS: SelectOptionGroup<SortOrder>[] = [
+  {
+    id: 'metric',
+    label: 'By Metric Value',
+    options: [
+      { value: 'metric_desc', label: 'Metric Descending', keywords: ['highest', 'top'] },
+      { value: 'metric_asc', label: 'Metric Ascending', keywords: ['lowest', 'bottom'] },
+    ],
+  },
+  {
+    id: 'dimension',
+    label: 'By Dimension Order',
+    options: [
+      { value: 'dim_asc', label: 'Dimension Ascending', keywords: ['chronological', 'a-z', 'ascending'] },
+      { value: 'dim_desc', label: 'Dimension Descending', keywords: ['reverse', 'z-a', 'newest'] },
+    ],
+  },
+];
+
+const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
+  {
+    id: 'width',
+    label: 'Card Width',
+    options: [
+      { value: 'third', label: '1/3 Width' },
+      { value: 'half', label: '1/2 Width' },
+      { value: 'two_thirds', label: '2/3 Width' },
+      { value: 'full', label: 'Full Width' },
+    ],
+  },
+];
+
+const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
+  {
+    id: 'height',
+    label: 'Card Height',
+    options: [
+      { value: 'half', label: 'Half Height' },
+      { value: 'full', label: 'Full Height' },
+    ],
+  },
+];
+
+const DIMENSION_LABELS = new Map<DimensionKey, string>(
+  DIMENSION_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
+);
+
+const METRIC_LABELS = new Map<MetricKey, string>(
+  METRIC_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
+);
+
+function renderPresetIcon(chartType: ChartKind) {
+  switch (chartType) {
+    case 'heatmap':
+      return <Grid2x2 size={11} aria-hidden="true" />;
+    case 'hbar':
+    case 'stacked_hbar':
+    case 'stacked_hbar_100':
+      return <BarChartHorizontal size={11} aria-hidden="true" />;
+    case 'line':
+    case 'area':
+      return <TrendingUp size={11} aria-hidden="true" />;
+    case 'pie':
+    case 'treemap':
+    case 'world_map':
+      return <PieChart size={11} aria-hidden="true" />;
+    case 'table':
+      return <Table2 size={11} aria-hidden="true" />;
+    default:
+      return <BarChart3 size={11} aria-hidden="true" />;
+  }
+}
 
 const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
   {
@@ -127,6 +326,45 @@ const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
       xDim: 'year',
       yDim: 'month',
       breakdownDim: 'lens_brand',
+      metric: 'count',
+      topN: 10,
+      sortOrder: 'dim_asc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Crop Factor / Year',
+    config: {
+      chartType: 'stacked_bar_100',
+      xDim: 'year',
+      yDim: 'month',
+      breakdownDim: 'crop_factor',
+      metric: 'count',
+      topN: 10,
+      sortOrder: 'dim_asc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Sensor Format / Year',
+    config: {
+      chartType: 'stacked_bar_100',
+      xDim: 'year',
+      yDim: 'month',
+      breakdownDim: 'sensor_format',
+      metric: 'count',
+      topN: 10,
+      sortOrder: 'dim_asc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Lens Mount / Year',
+    config: {
+      chartType: 'stacked_bar_100',
+      xDim: 'year',
+      yDim: 'month',
+      breakdownDim: 'camera_mount',
       metric: 'count',
       topN: 10,
       sortOrder: 'dim_asc',
@@ -227,8 +465,8 @@ export function ExplorerView({
   const [loading, setLoading] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
-  const [saveWidth, setSaveWidth] = useState<'half' | 'full'>('half');
-  const [saveHeight, setSaveHeight] = useState<'half' | 'full'>('half');
+  const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
+  const [saveHeight, setSaveHeight] = useState<SavedChartHeight>('half');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -306,13 +544,13 @@ export function ExplorerView({
     };
   }, [queryConfig, filters]);
 
-  const xLabel = DIMENSIONS.find((d) => d.id === config.xDim)?.label ?? config.xDim;
-  const yLabel = DIMENSIONS.find((d) => d.id === config.yDim)?.label ?? config.yDim;
-  const mLabel = METRICS.find((m) => m.id === config.metric)?.label ?? config.metric;
+  const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
+  const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
+  const mLabel = METRIC_LABELS.get(config.metric) ?? config.metric;
   const bLabel =
     config.breakdownDim === 'none'
       ? null
-      : DIMENSIONS.find((d) => d.id === config.breakdownDim)?.label ?? config.breakdownDim;
+      : DIMENSION_LABELS.get(config.breakdownDim) ?? config.breakdownDim;
 
   const autoTitle =
     config.chartType === 'heatmap'
@@ -378,99 +616,98 @@ export function ExplorerView({
         <div className="form-group">
           <label>Quick Presets</label>
           <div className="preset-list">
-            {STARTER_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setConfig(p.config)}
-              >
-                {p.label}
-              </button>
-            ))}
+            {STARTER_PRESETS.map((p) => {
+              const isActive =
+                config.chartType === p.config.chartType &&
+                config.xDim === p.config.xDim &&
+                config.yDim === p.config.yDim &&
+                config.breakdownDim === p.config.breakdownDim &&
+                config.metric === p.config.metric &&
+                config.sortOrder === p.config.sortOrder;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  className={`preset-chip${isActive ? ' is-active' : ''}`}
+                  data-tone={getPresetChartTone(p.config.chartType)}
+                  aria-pressed={isActive}
+                  onClick={() => setConfig(p.config)}
+                >
+                  {renderPresetIcon(p.config.chartType)}
+                  <span>{p.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
         <div className="form-group">
           <label htmlFor="exp-chart-type">Chart Type</label>
-          <select
+          <SearchableSelectDropdown
             id="exp-chart-type"
+            ariaLabel="Chart Type"
+            groups={CHART_TYPE_GROUPS}
             value={config.chartType}
-            onChange={(e) => patch({ chartType: e.target.value as ChartKind })}
-          >
-            {CHART_TYPES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+            searchPlaceholder="Search chart types..."
+            popoverWidth={330}
+            onChange={(chartType) => patch({ chartType })}
+          />
         </div>
 
         <div className="form-group">
           <label htmlFor="exp-x-dim">
             {config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
           </label>
-          <select
+          <SearchableSelectDropdown
             id="exp-x-dim"
+            ariaLabel={config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
+            groups={DIMENSION_GROUPS}
             value={config.xDim}
-            onChange={(e) => patch({ xDim: e.target.value as DimensionKey })}
-          >
-            {DIMENSIONS.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
+            searchPlaceholder="Search dimensions..."
+            popoverWidth={340}
+            onChange={(xDim) => patch({ xDim })}
+          />
         </div>
 
         {config.chartType === 'heatmap' ? (
           <div className="form-group">
             <label htmlFor="exp-y-dim">Y Axis Dimension</label>
-            <select
+            <SearchableSelectDropdown
               id="exp-y-dim"
+              ariaLabel="Y Axis Dimension"
+              groups={DIMENSION_GROUPS}
               value={config.yDim}
-              onChange={(e) => patch({ yDim: e.target.value as DimensionKey })}
-            >
-              {DIMENSIONS.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
+              searchPlaceholder="Search dimensions..."
+              popoverWidth={340}
+              onChange={(yDim) => patch({ yDim })}
+            />
           </div>
         ) : (
           <div className="form-group">
             <label htmlFor="exp-breakdown">Breakdown / Color By</label>
-            <select
+            <SearchableSelectDropdown
               id="exp-breakdown"
+              ariaLabel="Breakdown / Color By"
+              groups={BREAKDOWN_GROUPS}
               value={config.breakdownDim}
-              onChange={(e) =>
-                patch({ breakdownDim: e.target.value as DimensionKey | 'none' })
-              }
-            >
-              <option value="none">None (Single Series)</option>
-              {DIMENSIONS.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
+              searchPlaceholder="Search breakdown dimensions..."
+              popoverWidth={340}
+              onChange={(breakdownDim) => patch({ breakdownDim })}
+            />
           </div>
         )}
 
         <div className="form-group">
           <label htmlFor="exp-metric">Metric (Y)</label>
-          <select
+          <SearchableSelectDropdown
             id="exp-metric"
+            ariaLabel="Metric (Y)"
+            groups={METRIC_GROUPS}
             value={config.metric}
-            onChange={(e) => patch({ metric: e.target.value as MetricKey })}
-          >
-            {METRICS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+            searchPlaceholder="Search metrics..."
+            popoverWidth={340}
+            onChange={(metric) => patch({ metric })}
+          />
         </div>
 
         {(config.chartType === 'heatmap' || config.chartType === 'world_map') && (
@@ -507,16 +744,15 @@ export function ExplorerView({
 
         <div className="form-group">
           <label htmlFor="exp-sort">Sort Order</label>
-          <select
+          <SearchableSelectDropdown
             id="exp-sort"
+            ariaLabel="Sort Order"
+            groups={SORT_ORDER_GROUPS}
             value={config.sortOrder}
-            onChange={(e) => patch({ sortOrder: e.target.value as SortOrder })}
-          >
-            <option value="metric_desc">Metric Descending</option>
-            <option value="metric_asc">Metric Ascending</option>
-            <option value="dim_asc">Dimension Ascending</option>
-            <option value="dim_desc">Dimension Descending</option>
-          </select>
+            searchPlaceholder="Search sort orders..."
+            popoverWidth={310}
+            onChange={(sortOrder) => patch({ sortOrder })}
+          />
         </div>
 
         <div className="form-group">
@@ -604,24 +840,28 @@ export function ExplorerView({
             onChange={(e) => setSaveTitle(e.target.value)}
           />
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlockStart: 4 }}>
-            <select
-              aria-label="Saved card width"
-              value={saveWidth}
-              onChange={(e) => setSaveWidth(e.target.value as 'half' | 'full')}
-              style={{ flex: '1 1 110px' }}
-            >
-              <option value="half">Half Width</option>
-              <option value="full">Full Width</option>
-            </select>
-            <select
-              aria-label="Saved card height"
-              value={saveHeight}
-              onChange={(e) => setSaveHeight(e.target.value as 'half' | 'full')}
-              style={{ flex: '1 1 110px' }}
-            >
-              <option value="half">Half Height</option>
-              <option value="full">Full Height</option>
-            </select>
+            <div style={{ flex: '1 1 130px', minInlineSize: 0 }}>
+              <SearchableSelectDropdown
+                id="exp-save-width"
+                ariaLabel="Saved card width"
+                groups={SAVE_WIDTH_GROUPS}
+                value={saveWidth}
+                searchable={false}
+                popoverWidth={180}
+                onChange={setSaveWidth}
+              />
+            </div>
+            <div style={{ flex: '1 1 130px', minInlineSize: 0 }}>
+              <SearchableSelectDropdown
+                id="exp-save-height"
+                ariaLabel="Saved card height"
+                groups={SAVE_HEIGHT_GROUPS}
+                value={saveHeight}
+                searchable={false}
+                popoverWidth={180}
+                onChange={setSaveHeight}
+              />
+            </div>
             <button
               type="button"
               className="btn btn-primary"
@@ -649,18 +889,25 @@ export function ExplorerView({
             loading={loading}
             emptyMessage={rows.length === 0 && !loading ? 'No matching data' : undefined}
             headerRight={
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className={`btn btn-ghost btn-sm${showTable ? ' is-active' : ''}`}
                   onClick={() => setShowTable((s) => !s)}
+                  aria-pressed={showTable}
+                  title={showTable ? 'Hide data table' : 'Show data table'}
+                  aria-label={showTable ? 'Hide underlying data table' : 'Show underlying data table'}
                 >
-                  <Table2 size={13} aria-hidden="true" />
-                  <span>{showTable ? 'Hide Table' : 'Show Table'}</span>
+                  <Table2 size={14} aria-hidden="true" />
                 </button>
-                <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
-                  <Download size={13} aria-hidden="true" />
-                  <span>CSV</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleExportCsv}
+                  title="Download CSV"
+                  aria-label="Download underlying data as CSV"
+                >
+                  <Download size={14} aria-hidden="true" />
                 </button>
               </div>
             }
@@ -672,9 +919,14 @@ export function ExplorerView({
             title={`${autoTitle} — Underlying Data`}
             subtitle={`${rows.length.toLocaleString()} rows`}
             headerRight={
-              <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
-                <Download size={13} aria-hidden="true" />
-                <span>Export CSV</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={handleExportCsv}
+                title="Download CSV"
+                aria-label="Download underlying data as CSV"
+              >
+                <Download size={14} aria-hidden="true" />
               </button>
             }
           >

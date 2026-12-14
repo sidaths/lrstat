@@ -1,8 +1,12 @@
-import type { SavedChart, WorkspaceConfig } from '../types/photo';
+import type {
+  SavedChart,
+  SavedChartWidth,
+  WorkspaceConfig,
+} from '../types/photo';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 
-export const WORKSPACE_VERSION = 2;
+export const WORKSPACE_VERSION = 4;
 
 export function createDefaultSavedCharts(): SavedChart[] {
   return [
@@ -25,13 +29,13 @@ export function createDefaultSavedCharts(): SavedChart[] {
     },
     {
       id: 'preset-focal-buckets',
-      title: 'Focal Length Distribution',
+      title: 'Focal Length (35mm) Distribution',
       width: 'half',
       height: 'half',
       createdAt: new Date().toISOString(),
       config: {
         chartType: 'bar',
-        xDim: 'focal_length_bucket',
+        xDim: 'focal_length_35mm_bucket',
         yDim: 'aperture_bucket',
         breakdownDim: 'none',
         metric: 'count',
@@ -57,18 +61,47 @@ export function loadWorkspace(): WorkspaceConfig {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (!raw) return createDefaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<WorkspaceConfig>;
+    const sourceVersion = parsed.version ?? 0;
     return {
       version: WORKSPACE_VERSION,
       theme: parseThemePreference(parsed.theme, 'system'),
-      cleanupRules: normalizeCleanupRules(
-        parsed.cleanupRules,
-        (parsed.version ?? 1) < WORKSPACE_VERSION
-      ),
+      cleanupRules:
+        sourceVersion < WORKSPACE_VERSION
+          ? createDefaultCleanupRules()
+          : normalizeCleanupRules(parsed.cleanupRules),
       savedCharts: Array.isArray(parsed.savedCharts)
-        ? parsed.savedCharts.map((c) => ({
-            ...c,
-            height: c.height === 'full' ? 'full' : 'half',
-          }))
+        ? parsed.savedCharts.map((c) => {
+            const migrated =
+              sourceVersion < 3 &&
+              c.id === 'preset-focal-buckets' &&
+              c.config?.xDim === 'focal_length_bucket' &&
+              c.title === 'Focal Length Distribution'
+                ? {
+                    ...c,
+                    title: 'Focal Length (35mm) Distribution',
+                    config: { ...c.config, xDim: 'focal_length_35mm_bucket' as const },
+                  }
+                : c;
+            const width: SavedChartWidth =
+              migrated.width === 'third' ||
+              migrated.width === 'half' ||
+              migrated.width === 'two_thirds' ||
+              migrated.width === 'full'
+                ? migrated.width
+                : 'half';
+            const row =
+              typeof migrated.row === 'number' &&
+              Number.isInteger(migrated.row) &&
+              migrated.row >= 0
+                ? migrated.row
+                : undefined;
+            return {
+              ...migrated,
+              width,
+              height: migrated.height === 'full' ? 'full' : 'half',
+              ...(row !== undefined ? { row } : {}),
+            };
+          })
         : createDefaultSavedCharts(),
     };
   } catch {

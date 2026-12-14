@@ -1,9 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { loadWorldGeoJson, lookupCountryByCoords, preloadCountryLookup } from '../geoLookup';
+import {
+  getWorldGeoJsonSync,
+  loadWorldGeoJson,
+  lookupCountryByCoords,
+  preloadCountryLookup,
+} from '../geoLookup';
 
 describe('geoLookup', () => {
+  it('keeps UI 50m GeoJSON decoupled from 10m offline lookup preload', async () => {
+    expect(getWorldGeoJsonSync()).toBeNull();
+    await preloadCountryLookup();
+    expect(getWorldGeoJsonSync()).toBeNull();
+  });
+
   it('builds normalized world GeoJSON features with zero antimeridian jumps', async () => {
     const geo = await loadWorldGeoJson();
+    expect(getWorldGeoJsonSync()).toBe(geo);
     expect(geo.type).toBe('FeatureCollection');
     expect(geo.features.length).toBeGreaterThan(200);
     const names = new Set(geo.features.map((f) => f.properties.name));
@@ -44,5 +56,27 @@ describe('geoLookup', () => {
     // Repeated nearby coordinate lookup hits grid cache & last-country fast path
     expect(lookupCountryByCoords(6.8405, 80.5169)).toBe('Sri Lanka');
     expect(lookupCountryByCoords(6.8404, 80.5168)).toBe('Sri Lanka');
+  });
+
+  it('recovers coastal, lagoon, and territorial-sea shots via 10m boundaries and 12 NM snap while keeping international waters null', async () => {
+    await preloadCountryLookup();
+
+    // Recovered by 10m strict containment (previously missed by 50m)
+    expect(lookupCountryByCoords(37.8415, -122.5521)).toBe('United States'); // Marin Headlands, CA
+    expect(lookupCountryByCoords(45.4339, 12.3387)).toBe('Italy'); // Central Venice
+    expect(lookupCountryByCoords(36.7484, -3.7834)).toBe('Spain'); // Andalucia coast
+    expect(lookupCountryByCoords(52.9633, 1.0199)).toBe('United Kingdom'); // North Norfolk coast
+
+    // Recovered by 12 NM (22.224 km) territorial-sea coastal snap fallback
+    expect(lookupCountryByCoords(5.941727, 80.462205)).toBe('Sri Lanka'); // Mirissa Beach (~0.21 km)
+    expect(lookupCountryByCoords(32.647543, -16.974265)).toBe('Portugal'); // Madeira Cabo Girao (~0.02 km)
+    expect(lookupCountryByCoords(32.748615, -16.693433)).toBe('Portugal'); // Madeira Sao Lourenco (~0.59 km)
+    expect(lookupCountryByCoords(4.195352, 72.817057)).toBe('Maldives'); // North Ari Atoll (~16.3 km from nearest 10m poly)
+    expect(lookupCountryByCoords(28.0108, -16.8722)).toBe('Spain'); // Coastal approach off Tenerife (~8.7 km offshore)
+
+    // International waters beyond 12 NM stay null
+    expect(lookupCountryByCoords(-12.832529, -77.078855)).toBeNull(); // Pacific off Peru (> 30 km)
+    expect(lookupCountryByCoords(60.41213, 1.797675)).toBeNull(); // North Sea en route to Faroes (~140 km)
+    expect(lookupCountryByCoords(25.0, -40.0)).toBeNull(); // Mid-Atlantic Ocean
   });
 });

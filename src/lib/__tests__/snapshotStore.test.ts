@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalOpfsStore } from '../snapshotStore';
+import { LocalOpfsStore, type SnapshotLoadProgress } from '../snapshotStore';
 import type { SnapshotMetadata } from '../../types/photo';
 
 const SAMPLE_META: SnapshotMetadata = {
@@ -16,7 +16,7 @@ const SAMPLE_META: SnapshotMetadata = {
   parquetBytes: 4,
 };
 
-function createMockOpfs() {
+function createMockOpfs(options?: { streamingBinary?: boolean }) {
   const files = new Map<string, string | Uint8Array>();
 
   const root = {
@@ -46,7 +46,7 @@ function createMockOpfs() {
         async getFile() {
           const val = files.get(name);
           if (val === undefined) throw new Error(`Missing: ${name}`);
-          return {
+          const baseFile = {
             async arrayBuffer() {
               const bytes =
                 typeof val === 'string' ? new TextEncoder().encode(val) : val;
@@ -58,6 +58,29 @@ function createMockOpfs() {
                 : new TextDecoder().decode(val);
             },
           };
+
+          if (options?.streamingBinary && val instanceof Uint8Array) {
+            return {
+              ...baseFile,
+              size: val.byteLength,
+              stream() {
+                const mid = Math.ceil(val.byteLength / 2);
+                return new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    if (mid > 0) {
+                      controller.enqueue(val.slice(0, mid));
+                    }
+                    if (mid < val.byteLength) {
+                      controller.enqueue(val.slice(mid));
+                    }
+                    controller.close();
+                  },
+                });
+              },
+            };
+          }
+
+          return baseFile;
         },
       };
     },
@@ -117,5 +140,57 @@ describe('LocalOpfsStore', () => {
       store.saveSnapshot(new Uint8Array([9, 8]), SAMPLE_META)
     ).resolves.toBeUndefined();
     expect(persistMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('emits searching, found, and reading progress for non-streaming OPFS files', async () => {
+    const { root } = createMockOpfs();
+
+    vi.stubGlobal('navigator', {
+      storage: {
+        getDirectory: vi.fn().mockResolvedValue(root),
+      },
+    });
+
+    const store = new LocalOpfsStore();
+    const payload = new Uint8Array([1, 2, 3, 4]);
+    await store.saveSnapshot(payload, SAMPLE_META);
+
+    const events: SnapshotLoadProgress[] = [];
+    const loaded = await store.loadSnapshot((ev) => events.push(ev));
+
+    expect(loaded).not.toBeNull();
+    expect(Array.from(loaded!.bytes)).toEqual([1, 2, 3, 4]);
+    expect(events).toEqual([
+      { phase: 'searching' },
+      { phase: 'found', metadata: SAMPLE_META, bytesTotal: undefined },
+      { phase: 'reading', metadata: SAMPLE_META, bytesLoaded: 4, bytesTotal: 4 },
+    ]);
+  });
+
+  it('emits incremental reading progress and reassembles chunks for streaming OPFS files', async () => {
+    const { root } = createMockOpfs({ streamingBinary: true });
+
+    vi.stubGlobal('navigator', {
+      storage: {
+        getDirectory: vi.fn().mockResolvedValue(root),
+      },
+    });
+
+    const store = new LocalOpfsStore();
+    const payload = new Uint8Array([10, 20, 30, 40, 50]);
+    const meta = { ...SAMPLE_META, parquetBytes: payload.byteLength };
+    await store.saveSnapshot(payload, meta);
+
+    const events: SnapshotLoadProgress[] = [];
+    const loaded = await store.loadSnapshot((ev) => events.push(ev));
+
+    expect(loaded).not.toBeNull();
+    expect(Array.from(loaded!.bytes)).toEqual([10, 20, 30, 40, 50]);
+    expect(events).toEqual([
+      { phase: 'searching' },
+      { phase: 'found', metadata: meta, bytesTotal: 5 },
+      { phase: 'reading', metadata: meta, bytesLoaded: 3, bytesTotal: 5 },
+      { phase: 'reading', metadata: meta, bytesLoaded: 5, bytesTotal: 5 },
+    ]);
   });
 });

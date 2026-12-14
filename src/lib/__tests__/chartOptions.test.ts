@@ -2,15 +2,25 @@ import { describe, expect, it } from 'vitest';
 import {
   applyResponsiveHeatmapGrid,
   applyResponsiveLegend,
+  buildActiveLegendPatch,
+  buildActiveMultiSeriesMedianPatch,
   buildHeatmapEChartOption,
   buildSeriesOption,
   CHART_PALETTE_DARK,
   CHART_PALETTE_LIGHT,
   computeAdaptiveHeatmapGamma,
+  computeAreaMedian,
   computeHeatmapLeftLayout,
   computeLegendLayout,
+  deriveSeriesMedianColor,
+  deriveSeriesMedianLabelColor,
+  extractLegendNames,
   formatChartDataSummary,
   getThemeColors,
+  hasInteractiveSeriesLegend,
+  hasMultiSeriesMedians,
+  MAX_MULTI_SERIES_MEDIANS,
+  MULTI_SERIES_MEDIAN_ID_PREFIX,
   resolveResponsiveLegend,
   scaleAdaptiveHeatmapValue,
   unscaleAdaptiveHeatmapValue,
@@ -75,6 +85,11 @@ describe('chartOptions theming', () => {
     expect(light.mapVisualRange).not.toEqual(dark.mapVisualRange);
     expect(light.mapEmphasisArea).not.toBe(dark.mapEmphasisArea);
     expect(light.gpsPoint).not.toBe(dark.gpsPoint);
+    expect(dark.medianLine).not.toBe(dark.palette[0]);
+    expect(light.medianLine).not.toBe(light.palette[0]);
+    expect(dark.medianLine).not.toBe(light.medianLine);
+    expect(contrastRatio(dark.medianLabelText, dark.medianLabelBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light.medianLabelText, light.medianLabelBg)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('builds light-mode heatmap options without dark-mode slate fills', () => {
@@ -125,12 +140,14 @@ describe('chartOptions theming', () => {
     const dark = getThemeColors('dark');
 
     const mapOpt = buildSeriesOption({ chartType: 'world_map', metric: 'count' }, rows, 'light') as {
+      backgroundColor: string;
       visualMap: { inRange: { color: string[] }; outOfRange: { color: string[] } };
       series: Array<{
         itemStyle: { areaColor: string; borderColor: string };
         emphasis: { label: { color: string }; itemStyle: { areaColor: string } };
       }>;
     };
+    expect(mapOpt.backgroundColor).toBe(light.mapOcean);
     expect(mapOpt.visualMap.inRange.color).toEqual(light.mapVisualRange);
     expect(mapOpt.visualMap.inRange.color).not.toContain('#1e293b');
     expect(mapOpt.visualMap.outOfRange.color).toEqual([light.mapArea]);
@@ -713,5 +730,944 @@ describe('chartOptions theming', () => {
       'dark'
     );
     expect(applyResponsiveHeatmapGrid(barOpt, 320)).toBe(barOpt);
+  });
+
+  it('computes continuous HH:MM medians for hour distributions and fractional medians for general area series', () => {
+    const hours24 = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
+
+    // Symmetric around 12:00 / 13:00 boundary -> 13:00
+    const symWeights = Array.from({ length: 24 }, (_, h) => (h === 12 || h === 13 ? 100 : 0));
+    const sym = computeAreaMedian(hours24, symWeights, 'hour');
+    expect(sym).not.toBeNull();
+    expect(sym!.label).toBe('13:00');
+    expect(sym!.xCoord).toBeCloseTo(13, 6);
+
+    // Skewed into 15:00 bin -> 15:30
+    const skewedWeights = Array.from({ length: 24 }, (_, h) =>
+      h === 14 ? 40 : h === 15 ? 40 : h === 16 ? 20 : 0
+    );
+    const skewed = computeAreaMedian(hours24, skewedWeights, 'hour');
+    expect(skewed).not.toBeNull();
+    expect(skewed!.label).toBe('15:15');
+    expect(skewed!.xCoord).toBeCloseTo(15.25, 6);
+
+    // Gap tie between 10:00..11:00 and 14:00..15:00 -> midpoint of 11.0 and 14.0 = 12:30
+    const gapWeights = Array.from({ length: 24 }, (_, h) => (h === 10 || h === 14 ? 50 : 0));
+    const gap = computeAreaMedian(hours24, gapWeights, 'hour');
+    expect(gap).not.toBeNull();
+    expect(gap!.label).toBe('12:30');
+    expect(gap!.xCoord).toBeCloseTo(12.5, 6);
+
+    // Single hour -> midpoint HH:30 at axisIndex 0
+    const single = computeAreaMedian(['14:00'], [10], 'hour');
+    expect(single).toEqual({ xCoord: 0, label: '14:30', medianHour: 14.5 });
+
+    // Late-night clamp: all weight in 23:00 -> 23:30, and tie at end clamps to 23:59 and <= N - 0.5
+    const lateOnly = computeAreaMedian(hours24, Array.from({ length: 24 }, (_, h) => (h === 23 ? 10 : 0)));
+    expect(lateOnly).not.toBeNull();
+    expect(lateOnly!.label).toBe('23:30');
+    expect(lateOnly!.xCoord).toBeCloseTo(23.5, 6);
+
+    const lateExactEnd = computeAreaMedian(
+      hours24,
+      Array.from({ length: 24 }, (_, h) => (h === 22 || h === 23 ? 5 : 0)),
+      'hour'
+    );
+    expect(lateExactEnd).not.toBeNull();
+    expect(lateExactEnd!.label).toBe('23:00');
+    expect(lateExactEnd!.xCoord).toBeCloseTo(23, 6);
+
+    // Descending hour order (dim_desc)
+    const descHours = [...hours24].reverse();
+    const descWeights = [...symWeights].reverse();
+    const descMed = computeAreaMedian(descHours, descWeights, 'hour');
+    expect(descMed).not.toBeNull();
+    expect(descMed!.label).toBe('13:00');
+    // In reversed 24-hour array: 13:00 is at index 10, 12:00 is at index 11
+    expect(descMed!.xCoord).toBeCloseTo(10, 6);
+
+    // All-zero -> null
+    expect(computeAreaMedian(hours24, Array(24).fill(0), 'hour')).toBeNull();
+    expect(computeAreaMedian([], [], 'hour')).toBeNull();
+
+    // Non-hour dimensions (month, year)
+    const monthMed = computeAreaMedian(['Jan', 'Feb', 'Mar'], [10, 80, 10], 'month');
+    expect(monthMed).not.toBeNull();
+    expect(monthMed!.label).toBe('Feb');
+    expect(monthMed!.medianHour).toBeUndefined();
+    expect(monthMed!.xCoord).toBeCloseTo(1, 6);
+
+    const yearMed = computeAreaMedian(['2022', '2023', '2024'], [50, 0, 50], 'year');
+    expect(yearMed).not.toBeNull();
+    expect(yearMed!.label).toBe('2023-07-03');
+    expect(yearMed!.xCoord).toBeCloseTo(1, 6);
+  });
+
+  it('adds a vertical median markLine with top badge only on area charts without affecting legends or line charts', () => {
+    const dark = getThemeColors('dark');
+    const hourRows: ExplorerRow[] = [
+      { x_val: '08:00', series_val: 'Total', metric_val: 10, row_count: 10 },
+      { x_val: '12:00', series_val: 'Total', metric_val: 30, row_count: 30 },
+      { x_val: '16:00', series_val: 'Total', metric_val: 60, row_count: 60 },
+    ];
+
+    const areaOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'hour' },
+      hourRows,
+      'dark'
+    ) as {
+      grid: { top: number; right: number };
+      xAxis: Array<{ type: string; min?: number; max?: number; show?: boolean; axisPointer?: { show?: boolean } }>;
+      series: Array<{
+        name: string;
+        type: string;
+        xAxisIndex?: number;
+        silent?: boolean;
+        markLine?: {
+          data: Array<{
+            xAxis: number;
+            lineStyle: { color?: string; opacity?: number };
+            label: { position: string; align?: string; formatter: string };
+          }>;
+        };
+      }>;
+    };
+
+    expect(Array.isArray(areaOpt.xAxis)).toBe(true);
+    expect(areaOpt.xAxis).toHaveLength(2);
+    expect(areaOpt.xAxis[0].type).toBe('category');
+    expect(areaOpt.xAxis[1]).toMatchObject({
+      type: 'value',
+      min: -0.5,
+      max: 2.5,
+      show: false,
+      axisPointer: { show: false },
+    });
+    expect(areaOpt.grid.top).toBe(30);
+    expect(areaOpt.grid.right).toBe(18);
+
+    expect(areaOpt.series).toHaveLength(2);
+    const helper = areaOpt.series[1];
+    expect(helper.name).toBe('');
+    expect(helper.xAxisIndex).toBe(1);
+    expect(helper.silent).toBe(true);
+    expect(helper.markLine?.data).toHaveLength(1);
+
+    const [lineItem] = helper.markLine!.data;
+    // total=100, half=50: 10 + 30 = 40 before 16:00, need 10/60 = 1/6 into 16:00 -> 16:10
+    expect(lineItem.label.formatter).toBe('Median: 16:10');
+    expect(lineItem.label.position).toBe('end');
+    expect(lineItem.label.align).toBe('center'); // xCoord = 2.0417, normX = 0.847 <= 0.86
+    expect(lineItem.lineStyle.color).toBe(dark.medianLine);
+    expect(lineItem.xAxis).toBeGreaterThan(2);
+    expect(lineItem.xAxis).toBeLessThanOrEqual(2.5);
+
+    // Right-edge alignment check (normX > 0.86) and left-edge alignment check (normX < 0.14)
+    const rightEdgeRows: ExplorerRow[] = [
+      { x_val: '08:00', series_val: 'Total', metric_val: 5, row_count: 5 },
+      { x_val: '12:00', series_val: 'Total', metric_val: 5, row_count: 5 },
+      { x_val: '16:00', series_val: 'Total', metric_val: 90, row_count: 90 },
+    ];
+    const rightEdgeOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'hour' },
+      rightEdgeRows,
+      'dark'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { align?: string } }> } }>;
+    };
+    expect(rightEdgeOpt.series[1].markLine?.data[0].label.align).toBe('right');
+
+    const leftEdgeRows: ExplorerRow[] = [
+      { x_val: 'Jan', series_val: 'Total', metric_val: 90, row_count: 90 },
+      { x_val: 'Feb', series_val: 'Total', metric_val: 3, row_count: 3 },
+      { x_val: 'Mar', series_val: 'Total', metric_val: 3, row_count: 3 },
+      { x_val: 'Apr', series_val: 'Total', metric_val: 2, row_count: 2 },
+      { x_val: 'May', series_val: 'Total', metric_val: 2, row_count: 2 },
+    ];
+    const leftEdgeOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'month' },
+      leftEdgeRows,
+      'dark'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { align?: string } }> } }>;
+    };
+    expect(leftEdgeOpt.series[1].markLine?.data[0].label.align).toBe('left');
+
+    const centerRows: ExplorerRow[] = [
+      { x_val: '08:00', series_val: 'Total', metric_val: 20, row_count: 20 },
+      { x_val: '12:00', series_val: 'Total', metric_val: 60, row_count: 60 },
+      { x_val: '16:00', series_val: 'Total', metric_val: 20, row_count: 20 },
+    ];
+    const centerOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'hour' },
+      centerRows,
+      'dark'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { align?: string } }> } }>;
+    };
+    expect(centerOpt.series[1].markLine?.data[0].label.align).toBe('center');
+
+    // Cumulative area chart uses row_count weights instead of cumulative metric_val
+    const cumRows: ExplorerRow[] = [
+      { x_val: '10:00', series_val: 'Total', metric_val: 80, row_count: 80 },
+      { x_val: '11:00', series_val: 'Total', metric_val: 90, row_count: 10 },
+      { x_val: '12:00', series_val: 'Total', metric_val: 100, row_count: 10 },
+    ];
+    const cumOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'cumulative', xDim: 'hour' },
+      cumRows,
+      'light'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    // total row_count = 100, half = 50 -> 50/80 = 0.625 into 10:00 -> 10:38
+    expect(cumOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 10:38');
+
+    // Multi-series area chart keeps legend names clean and preserves top/right grid padding
+    const multiRows: ExplorerRow[] = [
+      { x_val: 'Jan', series_val: 'Sony A7 IV', metric_val: 50, row_count: 50 },
+      { x_val: 'Feb', series_val: 'Sony A7 IV', metric_val: 20, row_count: 20 },
+      { x_val: 'Jan', series_val: 'Leica Q3', metric_val: 10, row_count: 10 },
+      { x_val: 'Feb', series_val: 'Leica Q3', metric_val: 40, row_count: 40 },
+    ];
+    const multiOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'month' },
+      multiRows,
+      'dark'
+    );
+    expect(extractLegendNames(multiOpt)).toEqual(['Sony A7 IV', 'Leica Q3']);
+    const resolved = resolveResponsiveLegend(multiOpt, 600);
+    expect(extractLegendNames(resolved.option)).toEqual(['Sony A7 IV', 'Leica Q3']);
+    expect((resolved.option.grid as { top: number; right: number }).top).toBe(30);
+    expect((resolved.option.grid as { top: number; right: number }).right).toBe(18);
+
+    // Line charts also get a median markLine and dual xAxis, while bar charts do not
+    const lineOpt = buildSeriesOption(
+      { chartType: 'line', metric: 'count', xDim: 'hour' },
+      hourRows,
+      'dark'
+    ) as {
+      xAxis: unknown[];
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    expect(Array.isArray(lineOpt.xAxis)).toBe(true);
+    expect(lineOpt.xAxis).toHaveLength(2);
+    expect(lineOpt.series).toHaveLength(2);
+    expect(lineOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 16:10');
+
+    const barOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count', xDim: 'hour' },
+      hourRows,
+      'dark'
+    ) as {
+      xAxis: unknown;
+      series: Array<{ markLine?: unknown }>;
+    };
+    expect(Array.isArray(barOpt.xAxis)).toBe(false);
+    expect(barOpt.series).toHaveLength(1);
+    expect(barOpt.series[0].markLine).toBeUndefined();
+  });
+
+  it('displays exact numeric medians or interpolated numeric values for bucketed EXIF Area charts', () => {
+    // Exact x_median supplied from DuckDB rows
+    const focalRows: ExplorerRow[] = [
+      { x_val: '15–24 mm', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 35 },
+      { x_val: '25–34 mm', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 35 },
+      { x_val: '35–49 mm', series_val: 'Total', metric_val: 40, row_count: 40, x_median: 35 },
+      { x_val: '50–69 mm', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 35 },
+    ];
+    const focalOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'focal_length_35mm_bucket' },
+      focalRows,
+      'dark'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    expect(focalOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 35 mm');
+
+    const apertureRows: ExplorerRow[] = [
+      { x_val: 'f/1.8–2.0', series_val: 'Total', metric_val: 30, row_count: 30, x_median: 2.8 },
+      { x_val: 'f/2.2–2.8', series_val: 'Total', metric_val: 50, row_count: 50, x_median: 2.8 },
+      { x_val: 'f/3.2–4.0', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 2.8 },
+    ];
+    const apertureOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'aperture_bucket' },
+      apertureRows,
+      'light'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    expect(apertureOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: f/2.8');
+
+    const shutterRows: ExplorerRow[] = [
+      { x_val: '1/1000–1/500s', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 0.005 },
+      { x_val: '1/250–1/125s', series_val: 'Total', metric_val: 60, row_count: 60, x_median: 0.005 },
+      { x_val: '1/60–1/30s', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 0.005 },
+    ];
+    const shutterOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'shutter_bucket' },
+      shutterRows,
+      'dark'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    expect(shutterOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 1/200s');
+
+    const isoRows: ExplorerRow[] = [
+      { x_val: '125–200', series_val: 'Total', metric_val: 30, row_count: 30, x_median: 400 },
+      { x_val: '250–400', series_val: 'Total', metric_val: 50, row_count: 50, x_median: 400 },
+      { x_val: '500–800', series_val: 'Total', metric_val: 20, row_count: 20, x_median: 400 },
+    ];
+    const isoOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'iso_bucket' },
+      isoRows,
+      'dark'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    expect(isoOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: ISO 400');
+
+    // Open-ended bucket still displays exact numeric median when x_median is provided
+    expect(
+      computeAreaMedian(['301–400 mm', '400+ mm'], [10, 90], 'focal_length_35mm_bucket', 600)?.label
+    ).toBe('600 mm');
+    // Without x_median, open-ended bucket falls back gracefully to bucket label
+    expect(
+      computeAreaMedian(['301–400 mm', '400+ mm'], [10, 90], 'focal_length_35mm_bucket')?.label
+    ).toBe('400+ mm');
+
+    // Fallback interpolation when x_median is omitted
+    const focalInterp = computeAreaMedian(
+      ['25–34 mm', '35–49 mm', '50–69 mm'],
+      [25, 50, 25],
+      'focal_length_35mm_bucket'
+    );
+    // half=50, frac=(50-25)/50=0.5 -> 35 + 0.5*(49-35) = 42 mm
+    expect(focalInterp?.label).toBe('42 mm');
+
+    // Descending bucket order reverses interpolation fraction
+    const focalDescInterp = computeAreaMedian(
+      ['50–69 mm', '35–49 mm', '25–34 mm'],
+      [20, 60, 20],
+      'focal_length_35mm_bucket'
+    );
+    // half=50, cum=20 -> frac=(50-20)/60=0.5 -> t=1-0.5=0.5 -> 42 mm
+    expect(focalDescInterp?.label).toBe('42 mm');
+    const focalDescSkewed = computeAreaMedian(
+      ['50–69 mm', '35–49 mm', '25–34 mm'],
+      [10, 80, 10],
+      'focal_length_35mm_bucket'
+    );
+    // half=50, cum=10 -> frac=0.5; check non-0.5 frac:
+    const focalDescAsym = computeAreaMedian(
+      ['50–69 mm', '35–49 mm', '25–34 mm'],
+      [10, 40, 50],
+      'focal_length_35mm_bucket'
+    );
+    // Wait: half=50, cum=10 -> nextCum=50 (tie between 35–49 and 25–34 -> boundary midpoint (34+35)/2 = 34.5 mm)
+    expect(focalDescAsym?.label).toBe('34.5 mm');
+    expect(focalDescSkewed?.label).toBe('42 mm');
+
+    const apertureInterp = computeAreaMedian(
+      ['f/1.8–2.0', 'f/2.2–2.8', 'f/3.2–4.0'],
+      [25, 50, 25],
+      'aperture_bucket'
+    );
+    expect(apertureInterp?.label).toBe('f/2.5');
+
+    const shutterInterp = computeAreaMedian(
+      ['1/1000–1/500s', '1/250–1/125s', '1/60–1/30s'],
+      [25, 50, 25],
+      'shutter_bucket'
+    );
+    expect(shutterInterp?.label).toBe('1/177s');
+
+    const isoInterp = computeAreaMedian(
+      ['125–200', '250–400', '500–800'],
+      [25, 50, 25],
+      'iso_bucket'
+    );
+    expect(isoInterp?.label).toBe('ISO 316');
+  });
+
+  it('omits Area medians for unordered or metric-sorted series, treats Unrated as 0 stars, and prevents hover blur flicker', () => {
+    // Unordered nominal dimensions return null from computeAreaMedian and omit markLine in buildSeriesOption
+    for (const dim of ['country', 'city', 'camera', 'camera_brand', 'lens', 'keyword'] as const) {
+      expect(computeAreaMedian(['A', 'B', 'C'], [10, 50, 40], dim)).toBeNull();
+
+      const rows: ExplorerRow[] = [
+        { x_val: 'Alpha', series_val: 'Total', metric_val: 50, row_count: 50 },
+        { x_val: 'Beta', series_val: 'Total', metric_val: 30, row_count: 30 },
+        { x_val: 'Gamma', series_val: 'Total', metric_val: 20, row_count: 20 },
+      ];
+      const opt = buildSeriesOption(
+        { chartType: 'area', metric: 'count', xDim: dim, sortOrder: 'dim_asc' },
+        rows,
+        'dark'
+      ) as {
+        grid: { top: number };
+        xAxis: unknown;
+        series: Array<{ emphasis?: unknown; markLine?: unknown }>;
+      };
+      expect(Array.isArray(opt.xAxis)).toBe(false);
+      expect(opt.grid.top).toBe(18);
+      expect(opt.series).toHaveLength(1);
+      expect(opt.series[0].markLine).toBeUndefined();
+      expect(opt.series[0].emphasis).toBeUndefined();
+    }
+
+    // Metric-sorted Area charts suppress medians even on ordered dimensions
+    const hourRows: ExplorerRow[] = [
+      { x_val: '16:00', series_val: 'Total', metric_val: 60, row_count: 60 },
+      { x_val: '12:00', series_val: 'Total', metric_val: 30, row_count: 30 },
+      { x_val: '08:00', series_val: 'Total', metric_val: 10, row_count: 10 },
+    ];
+    for (const sortOrder of ['metric_desc', 'metric_asc'] as const) {
+      const sortedOpt = buildSeriesOption(
+        { chartType: 'area', metric: 'count', xDim: 'hour', sortOrder },
+        hourRows,
+        'dark'
+      ) as {
+        grid: { top: number };
+        xAxis: unknown;
+        series: Array<{ markLine?: unknown }>;
+      };
+      expect(Array.isArray(sortedOpt.xAxis)).toBe(false);
+      expect(sortedOpt.grid.top).toBe(18);
+      expect(sortedOpt.series).toHaveLength(1);
+      expect(sortedOpt.series[0].markLine).toBeUndefined();
+    }
+
+    const focalRows: ExplorerRow[] = [
+      { x_val: '35–49 mm', series_val: 'Total', metric_val: 60, row_count: 60, x_median: 40 },
+      { x_val: '25–34 mm', series_val: 'Total', metric_val: 40, row_count: 40, x_median: 40 },
+    ];
+    const focalMetricSorted = buildSeriesOption(
+      {
+        chartType: 'area',
+        metric: 'count',
+        xDim: 'focal_length_35mm_bucket',
+        sortOrder: 'metric_desc',
+      },
+      focalRows,
+      'light'
+    ) as {
+      xAxis: unknown;
+      series: Array<{ markLine?: unknown }>;
+    };
+    expect(Array.isArray(focalMetricSorted.xAxis)).toBe(false);
+    expect(focalMetricSorted.series).toHaveLength(1);
+    expect(focalMetricSorted.series[0].markLine).toBeUndefined();
+
+    // Star Rating treats Unrated as 0 ★ and formats ties cleanly
+    const unratedHeavy = computeAreaMedian(
+      ['Unrated', '1 ★', '2 ★', '3 ★', '4 ★', '5 ★'],
+      [70, 10, 5, 5, 5, 5],
+      'rating'
+    );
+    expect(unratedHeavy).not.toBeNull();
+    expect(unratedHeavy!.label).toBe('0 ★');
+
+    const unratedTie = computeAreaMedian(
+      ['Unrated', '1 ★', '2 ★'],
+      [50, 50, 0],
+      'rating'
+    );
+    expect(unratedTie).not.toBeNull();
+    expect(unratedTie!.label).toBe('0.5 ★');
+
+    const ratedOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'rating', sortOrder: 'dim_asc' },
+      [
+        { x_val: 'Unrated', series_val: 'Total', metric_val: 20, row_count: 20 },
+        { x_val: '1 ★', series_val: 'Total', metric_val: 10, row_count: 10 },
+        { x_val: '2 ★', series_val: 'Total', metric_val: 10, row_count: 10 },
+        { x_val: '3 ★', series_val: 'Total', metric_val: 40, row_count: 40 },
+        { x_val: '4 ★', series_val: 'Total', metric_val: 10, row_count: 10 },
+        { x_val: '5 ★', series_val: 'Total', metric_val: 10, row_count: 10 },
+      ],
+      'dark'
+    ) as {
+      series: Array<{
+        emphasis?: unknown;
+        markLine?: {
+          blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
+          data: Array<{
+            blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
+            label: { formatter: string };
+          }>;
+        };
+      }>;
+    };
+    expect(ratedOpt.series[0].emphasis).toBeUndefined();
+    expect(ratedOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 3 ★');
+    expect(ratedOpt.series[1].markLine?.blur).toEqual({
+      lineStyle: { opacity: 1 },
+      label: { opacity: 1 },
+    });
+    expect(ratedOpt.series[1].markLine?.data[0].blur).toEqual({
+      lineStyle: { opacity: 1 },
+      label: { opacity: 1 },
+    });
+
+    // Multi-series Area keeps emphasis focus on data series while idling median badges hidden
+    const multiAreaRaw = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'month', sortOrder: 'dim_asc' },
+      [
+        { x_val: 'Jan', series_val: 'Sony A7 IV', metric_val: 50, row_count: 50 },
+        { x_val: 'Feb', series_val: 'Sony A7 IV', metric_val: 20, row_count: 20 },
+        { x_val: 'Jan', series_val: 'Leica Q3', metric_val: 10, row_count: 10 },
+        { x_val: 'Feb', series_val: 'Leica Q3', metric_val: 40, row_count: 40 },
+      ],
+      'dark'
+    );
+    expect(hasMultiSeriesMedians(multiAreaRaw)).toBe(true);
+    const multiAreaOpt = multiAreaRaw as {
+      series: Array<{
+        emphasis?: { focus?: string };
+        triggerLineEvent?: boolean;
+        markLine?: {
+          blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
+          data: Array<{
+            blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
+          }>;
+        };
+      }>;
+    };
+    expect(multiAreaOpt.series[0].emphasis).toEqual({ focus: 'series' });
+    expect(multiAreaOpt.series[1].emphasis).toEqual({ focus: 'series' });
+    expect(multiAreaOpt.series[0].triggerLineEvent).toBe(true);
+    expect(multiAreaOpt.series[1].triggerLineEvent).toBe(true);
+    expect(multiAreaOpt.series[2].markLine?.blur).toEqual({
+      lineStyle: { opacity: 1 },
+      label: { opacity: 0 },
+    });
+    expect(multiAreaOpt.series[2].markLine?.data[0].blur).toEqual({
+      lineStyle: { opacity: 1 },
+      label: { opacity: 0 },
+    });
+  });
+
+  it('displays YYYY-MM-DD dates for Year and Year-Month Area charts including cumulative photo counts', () => {
+    const MS_PER_DAY = 86_400_000;
+    const medianEpochDay = Date.UTC(2017, 6, 15) / MS_PER_DAY; // 2017-07-15
+
+    const cumYearRows: ExplorerRow[] = [
+      { x_val: '2016', series_val: 'Total', metric_val: 40, row_count: 40, x_median: medianEpochDay },
+      { x_val: '2017', series_val: 'Total', metric_val: 90, row_count: 50, x_median: medianEpochDay },
+      { x_val: '2018', series_val: 'Total', metric_val: 100, row_count: 10, x_median: medianEpochDay },
+    ];
+    const cumYearOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'cumulative', xDim: 'year', sortOrder: 'dim_asc' },
+      cumYearRows,
+      'dark'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    expect(cumYearOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 2017-07-15');
+
+    // Exact pre-1970 negative epoch day is still honored
+    const pre1970EpochDay = Date.UTC(1969, 11, 20) / MS_PER_DAY; // 1969-12-20
+    expect(
+      computeAreaMedian(['1969', '1970'], [80, 20], 'year', pre1970EpochDay)?.label
+    ).toBe('1969-12-20');
+
+    // Year-Month exact x_median
+    const ymRows: ExplorerRow[] = [
+      { x_val: '2017-06', series_val: 'Total', metric_val: 30, row_count: 30, x_median: medianEpochDay },
+      { x_val: '2017-07', series_val: 'Total', metric_val: 50, row_count: 20, x_median: medianEpochDay },
+      { x_val: '2017-08', series_val: 'Total', metric_val: 70, row_count: 20, x_median: medianEpochDay },
+    ];
+    const ymOpt = buildSeriesOption(
+      { chartType: 'area', metric: 'cumulative', xDim: 'year_month', sortOrder: 'dim_asc' },
+      ymRows,
+      'light'
+    ) as {
+      series: Array<{ markLine?: { data: Array<{ label: { formatter: string } }> } }>;
+    };
+    expect(ymOpt.series[1].markLine?.data[0].label.formatter).toBe('Median: 2017-07-15');
+
+    // Fallback calendar interpolation when x_median is omitted (ascending & descending)
+    const yearAscInterp = computeAreaMedian(['2023', '2024', '2025'], [25, 50, 25], 'year');
+    // half=50, cum=25 -> frac=0.5 in 2024 (366 days) -> offset 183 -> 2024-07-02
+    expect(yearAscInterp?.label).toBe('2024-07-02');
+
+    const yearDescInterp = computeAreaMedian(['2025', '2024', '2023'], [10, 80, 10], 'year');
+    expect(yearDescInterp?.label).toBe('2024-07-02');
+
+    const ymLeapInterp = computeAreaMedian(
+      ['2020-01', '2020-02', '2020-03'],
+      [25, 50, 25],
+      'year_month'
+    );
+    // half=50, cum=25 -> frac=0.5 in 2020-02 (29 days) -> offset 14 -> 2020-02-15
+    expect(ymLeapInterp?.label).toBe('2020-02-15');
+  });
+
+  it('derives accessible series-linked median colors and draws dotted per-series medians (up to 10) on Line and Area charts', () => {
+    const dark = getThemeColors('dark');
+    const light = getThemeColors('light');
+
+    for (const c of dark.palette) {
+      const lineColor = deriveSeriesMedianColor(c, 'dark');
+      const labelColor = deriveSeriesMedianLabelColor(c, 'dark');
+      expect(lineColor.toLowerCase()).not.toBe(c.toLowerCase());
+      expect(contrastRatio(labelColor, dark.tooltipBg)).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const c of light.palette) {
+      const lineColor = deriveSeriesMedianColor(c, 'light');
+      const labelColor = deriveSeriesMedianLabelColor(c, 'light');
+      expect(lineColor.toLowerCase()).not.toBe(c.toLowerCase());
+      expect(contrastRatio(labelColor, light.tooltipBg)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const multiFocalRows: ExplorerRow[] = [
+      { x_val: '25–34 mm', series_val: 'Sony A7 IV', metric_val: 70, row_count: 70, x_median: 28 },
+      { x_val: '35–49 mm', series_val: 'Sony A7 IV', metric_val: 30, row_count: 30, x_median: 28 },
+      { x_val: '25–34 mm', series_val: 'Leica Q3', metric_val: 20, row_count: 20, x_median: 42 },
+      { x_val: '35–49 mm', series_val: 'Leica Q3', metric_val: 80, row_count: 80, x_median: 42 },
+    ];
+
+    const singleHourRaw = buildSeriesOption(
+      { chartType: 'area', metric: 'count', xDim: 'hour', sortOrder: 'dim_asc' },
+      [
+        { x_val: '12:00', series_val: 'Total', metric_val: 50, row_count: 50 },
+        { x_val: '13:00', series_val: 'Total', metric_val: 50, row_count: 50 },
+      ],
+      'dark'
+    );
+    const singleMedianSeries = (singleHourRaw as {
+      series: Array<{ silent?: boolean; markLine?: { silent?: boolean } }>;
+    }).series[1];
+    expect(singleMedianSeries.silent).toBe(true);
+    expect(singleMedianSeries.markLine?.silent).toBe(true);
+    expect(hasMultiSeriesMedians(singleHourRaw)).toBe(false);
+    expect(buildActiveMultiSeriesMedianPatch(singleHourRaw, 'Total')).toBeNull();
+
+    for (const chartType of ['line', 'area'] as const) {
+      const rawOpt = buildSeriesOption(
+        { chartType, metric: 'count', xDim: 'focal_length_35mm_bucket', sortOrder: 'dim_asc' },
+        multiFocalRows,
+        'dark'
+      );
+      expect(hasMultiSeriesMedians(rawOpt)).toBe(true);
+      const opt = rawOpt as {
+        grid: { top: number };
+        xAxis: unknown[];
+        series: Array<{
+          id?: string;
+          name: string;
+          xAxisIndex?: number;
+          silent?: boolean;
+          tooltip?: { show?: boolean };
+          emphasis?: { disabled?: boolean };
+          triggerLineEvent?: boolean;
+          markLine?: {
+            silent?: boolean;
+            z?: number;
+            tooltip?: { show?: boolean };
+            emphasis?: { disabled?: boolean };
+            blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
+            data: Array<{
+              emphasis?: { disabled?: boolean };
+              lineStyle: { color: string; type: string; opacity?: number };
+              label: { formatter: string; color: string; show: boolean; opacity?: number };
+              blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
+            }>;
+          };
+        }>;
+      };
+
+      expect(Array.isArray(opt.xAxis)).toBe(true);
+      expect(opt.xAxis).toHaveLength(2);
+      expect(opt.grid.top).toBe(30);
+      expect(opt.series).toHaveLength(4);
+      expect(opt.series[0].triggerLineEvent).toBe(true);
+      expect(opt.series[1].triggerLineEvent).toBe(true);
+      expect(extractLegendNames(rawOpt)).toEqual(['Sony A7 IV', 'Leica Q3']);
+      expect(extractLegendNames(resolveResponsiveLegend(rawOpt, 600).option)).toEqual([
+        'Sony A7 IV',
+        'Leica Q3',
+      ]);
+
+      const helper0 = opt.series[2];
+      const helper1 = opt.series[3];
+      expect(helper0.id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Sony A7 IV`);
+      expect(helper1.id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Leica Q3`);
+      expect(helper0.name).toBe('Sony A7 IV');
+      expect(helper1.name).toBe('Leica Q3');
+      expect(helper0.xAxisIndex).toBe(1);
+      expect(helper1.xAxisIndex).toBe(1);
+      expect(helper0.silent).toBe(false);
+      expect(helper1.silent).toBe(false);
+      expect(helper0.tooltip).toEqual({ show: false });
+      expect(helper0.emphasis).toEqual({ disabled: true });
+      expect(helper0.markLine?.silent).toBe(false);
+      expect(helper0.markLine?.tooltip).toEqual({ show: false });
+      expect(helper0.markLine?.emphasis).toEqual({ disabled: true });
+      expect(helper0.markLine?.data[0].emphasis).toEqual({ disabled: true });
+
+      expect(helper0.markLine?.data[0].lineStyle).toMatchObject({
+        color: deriveSeriesMedianColor(dark.palette[0], 'dark'),
+        type: 'dotted',
+        opacity: 1,
+      });
+      expect(helper0.markLine?.data[0].label).toMatchObject({
+        formatter: 'Median: 28 mm',
+        show: false,
+        opacity: 0,
+      });
+      expect(helper1.markLine?.data[0].lineStyle).toMatchObject({
+        color: deriveSeriesMedianColor(dark.palette[1], 'dark'),
+        type: 'dotted',
+        opacity: 1,
+      });
+      expect(helper1.markLine?.data[0].label).toMatchObject({
+        formatter: 'Median: 42 mm',
+        show: false,
+        opacity: 0,
+      });
+      expect(helper0.markLine?.blur).toEqual({
+        lineStyle: { opacity: 1 },
+        label: { opacity: 0 },
+      });
+      expect(helper1.markLine?.data[0].blur).toEqual({
+        lineStyle: { opacity: 1 },
+        label: { opacity: 0 },
+      });
+
+      // Activating Sony A7 IV reveals only its badge and fades Leica Q3's median line to 0.1
+      const activePatch = buildActiveMultiSeriesMedianPatch(rawOpt, 'Sony A7 IV') as {
+        series: Array<{
+          id: string;
+          markLine: {
+            z: number;
+            blur: { lineStyle: { opacity: number }; label: { opacity: number } };
+            data: Array<{
+              lineStyle: { opacity: number };
+              label: { show: boolean; opacity: number; formatter: string };
+              blur: { lineStyle: { opacity: number }; label: { opacity: number } };
+            }>;
+          };
+        }>;
+      };
+      expect(activePatch.series).toHaveLength(2);
+      expect(activePatch.series[0].id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Sony A7 IV`);
+      expect(activePatch.series[0].markLine.z).toBe(12);
+      expect(activePatch.series[0].markLine.data[0].lineStyle.opacity).toBe(1);
+      expect(activePatch.series[0].markLine.data[0].label).toMatchObject({
+        show: true,
+        opacity: 1,
+        formatter: 'Median: 28 mm',
+      });
+      expect(activePatch.series[0].markLine.blur).toEqual({
+        lineStyle: { opacity: 1 },
+        label: { opacity: 1 },
+      });
+      expect(activePatch.series[1].id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Leica Q3`);
+      expect(activePatch.series[1].markLine.z).toBe(6);
+      expect(activePatch.series[1].markLine.data[0].lineStyle.opacity).toBe(0.1);
+      expect(activePatch.series[1].markLine.data[0].label).toMatchObject({
+        show: false,
+        opacity: 0,
+      });
+      expect(activePatch.series[1].markLine.blur).toEqual({
+        lineStyle: { opacity: 0.1 },
+        label: { opacity: 0 },
+      });
+
+      // Clearing active series restores all lines to opacity 1 and hides all badges
+      const resetPatch = buildActiveMultiSeriesMedianPatch(rawOpt, null) as {
+        series: Array<{
+          markLine: {
+            z: number;
+            data: Array<{ lineStyle: { opacity: number }; label: { show: boolean; opacity: number } }>;
+          };
+        }>;
+      };
+      for (const s of resetPatch.series) {
+        expect(s.markLine.z).toBe(6);
+        expect(s.markLine.data[0].lineStyle.opacity).toBe(1);
+        expect(s.markLine.data[0].label.show).toBe(false);
+        expect(s.markLine.data[0].label.opacity).toBe(0);
+      }
+    }
+
+    // Cap at MAX_MULTI_SERIES_MEDIANS (10), prioritizing top-volume non-'Other' series,
+    // hiding all badges when idle, and fading all medians when an uncapped series is active
+    const manySeriesRows: ExplorerRow[] = [];
+    for (let s = 1; s <= 12; s++) {
+      const weight = 130 - s * 5;
+      manySeriesRows.push({
+        x_val: '2022',
+        series_val: `Cam ${s}`,
+        metric_val: weight,
+        row_count: weight,
+      });
+      manySeriesRows.push({
+        x_val: '2023',
+        series_val: `Cam ${s}`,
+        metric_val: weight,
+        row_count: weight,
+      });
+    }
+    manySeriesRows.push({ x_val: '2022', series_val: 'Other', metric_val: 500, row_count: 500 });
+    manySeriesRows.push({ x_val: '2023', series_val: 'Other', metric_val: 500, row_count: 500 });
+
+    const cappedRaw = buildSeriesOption(
+      { chartType: 'line', metric: 'count', xDim: 'year', sortOrder: 'dim_asc' },
+      manySeriesRows,
+      'light',
+      600
+    );
+    const cappedOpt = cappedRaw as {
+      grid: { top: number };
+      series: Array<{
+        name: string;
+        markLine?: {
+          data: Array<{
+            label: { show: boolean };
+          }>;
+        };
+      }>;
+    };
+
+    const dataSeries = cappedOpt.series.filter((s) => !s.markLine);
+    const medianSeries = cappedOpt.series.filter((s) => Boolean(s.markLine));
+    expect(dataSeries).toHaveLength(13);
+    expect(medianSeries).toHaveLength(MAX_MULTI_SERIES_MEDIANS);
+    expect(medianSeries.some((s) => s.name === 'Other')).toBe(false);
+    expect(medianSeries.map((s) => s.name)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `Cam ${i + 1}`)
+    );
+    expect(cappedOpt.grid.top).toBe(30);
+    expect(medianSeries.every((s) => s.markLine!.data[0].label.show === false)).toBe(true);
+
+    const cam1ActivePatch = buildActiveMultiSeriesMedianPatch(cappedRaw, 'Cam 1') as {
+      series: Array<{
+        id: string;
+        markLine: {
+          data: Array<{ lineStyle: { opacity: number }; label: { show: boolean; opacity: number } }>;
+        };
+      }>;
+    };
+    expect(cam1ActivePatch.series[0].markLine.data[0].lineStyle.opacity).toBe(1);
+    expect(cam1ActivePatch.series[0].markLine.data[0].label).toMatchObject({ show: true, opacity: 1 });
+    for (const s of cam1ActivePatch.series.slice(1)) {
+      expect(s.markLine.data[0].lineStyle.opacity).toBe(0.1);
+      expect(s.markLine.data[0].label).toMatchObject({ show: false, opacity: 0 });
+    }
+
+    const cam11ActivePatch = buildActiveMultiSeriesMedianPatch(cappedRaw, 'Cam 11') as {
+      series: Array<{
+        markLine: {
+          data: Array<{ lineStyle: { opacity: number }; label: { show: boolean; opacity: number } }>;
+        };
+      }>;
+    };
+    for (const s of cam11ActivePatch.series) {
+      expect(s.markLine.data[0].lineStyle.opacity).toBe(0.1);
+      expect(s.markLine.data[0].label).toMatchObject({ show: false, opacity: 0 });
+    }
+  });
+
+  it('fades non-active legend items on multi-series charts across 1-row and 2-row layouts', () => {
+    const singleBar = buildSeriesOption(
+      { chartType: 'bar', metric: 'count', xDim: 'year' },
+      [
+        { x_val: '2023', series_val: 'Total', metric_val: 10, row_count: 10 },
+        { x_val: '2024', series_val: 'Total', metric_val: 20, row_count: 20 },
+      ],
+      'dark'
+    );
+    expect(hasInteractiveSeriesLegend(singleBar)).toBe(false);
+    expect(buildActiveLegendPatch(singleBar, 640, 0, 'Total')).toBeNull();
+
+    const pieChart = buildSeriesOption(
+      { chartType: 'pie', metric: 'count', xDim: 'camera' },
+      [
+        { x_val: 'Sony A7 IV', series_val: 'Total', metric_val: 50, row_count: 50 },
+        { x_val: 'Leica Q3', series_val: 'Total', metric_val: 30, row_count: 30 },
+      ],
+      'dark'
+    );
+    expect(hasInteractiveSeriesLegend(pieChart)).toBe(false);
+    expect(buildActiveLegendPatch(pieChart, 640, 0, 'Sony A7 IV')).toBeNull();
+
+    const multiBar = buildSeriesOption(
+      { chartType: 'stacked_bar', metric: 'count', xDim: 'year' },
+      [
+        { x_val: '2023', series_val: 'Sony A7 IV', metric_val: 40, row_count: 40 },
+        { x_val: '2023', series_val: 'Leica Q3', metric_val: 20, row_count: 20 },
+        { x_val: '2024', series_val: 'Ricoh GR III', metric_val: 15, row_count: 15 },
+      ],
+      'dark'
+    );
+    expect(hasInteractiveSeriesLegend(multiBar)).toBe(true);
+
+    // Wide container -> single-row legend object
+    const oneRowPatch = buildActiveLegendPatch(
+      multiBar,
+      900,
+      0,
+      'Leica Q3',
+      { 'Ricoh GR III': false }
+    ) as {
+      legend: {
+        data: Array<{
+          name: string;
+          itemStyle: { opacity: number };
+          lineStyle: { opacity: number };
+          textStyle: { opacity: number };
+        }>;
+        selected?: Record<string, boolean>;
+      };
+    };
+    expect(Array.isArray(oneRowPatch.legend)).toBe(false);
+    expect(oneRowPatch.legend.selected).toEqual({ 'Ricoh GR III': false });
+    expect(oneRowPatch.legend.data).toEqual([
+      {
+        name: 'Sony A7 IV',
+        itemStyle: { opacity: 0.25 },
+        lineStyle: { opacity: 0.25 },
+        textStyle: { opacity: 0.25 },
+      },
+      {
+        name: 'Leica Q3',
+        itemStyle: { opacity: 1 },
+        lineStyle: { opacity: 1 },
+        textStyle: { opacity: 1 },
+      },
+      {
+        name: 'Ricoh GR III',
+        itemStyle: { opacity: 0.25 },
+        lineStyle: { opacity: 0.25 },
+        textStyle: { opacity: 0.25 },
+      },
+    ]);
+
+    // Clearing restores plain string legend items
+    const clearedOneRow = buildActiveLegendPatch(multiBar, 900, 0, null) as {
+      legend: { data: string[] };
+    };
+    expect(clearedOneRow.legend.data).toEqual(['Sony A7 IV', 'Leica Q3', 'Ricoh GR III']);
+
+    // Narrow container -> 2-row legend array `[row0, row1]`
+    const twoRowPatch = buildActiveLegendPatch(multiBar, 240, 0, 'Sony A7 IV') as {
+      legend: Array<{
+        data: Array<{
+          name: string;
+          itemStyle: { opacity: number };
+          lineStyle: { opacity: number };
+          textStyle: { opacity: number };
+        }>;
+      }>;
+    };
+    expect(Array.isArray(twoRowPatch.legend)).toBe(true);
+    expect(twoRowPatch.legend).toHaveLength(2);
+    const flatItems = twoRowPatch.legend.flatMap((row) => row.data);
+    expect(flatItems.find((item) => item.name === 'Sony A7 IV')?.textStyle.opacity).toBe(1);
+    expect(flatItems.find((item) => item.name === 'Leica Q3')?.textStyle.opacity).toBe(0.25);
+    expect(flatItems.find((item) => item.name === 'Ricoh GR III')?.lineStyle.opacity).toBe(0.25);
   });
 });

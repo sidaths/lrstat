@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import {
+  buildAreaExactMedianQuery,
   buildCleanupViewSql,
   buildExplorerQuery,
   buildFacetCondition,
@@ -23,6 +24,16 @@ describe('sqlQueryBuilder', () => {
     expect(sql).toContain('AS lens_brand');
     expect(sql).toContain('regexp_replace');
     expect(sql).toContain('regexp_matches');
+    expect(sql).toContain('cam_mid AS');
+    expect(sql).toContain('lens_mid AS');
+    expect(sql).toContain("regexp_replace(mid_camera, '^Sony Alpha\\s+', 'Sony α', 'g')");
+
+    const customRules = createDefaultCleanupRules();
+    customRules.lens.postRegexes = [
+      { id: 'lens-post-1', pattern: '\\s+USM$', replacement: '', enabled: true },
+    ];
+    const lensPostSql = buildCleanupViewSql(customRules);
+    expect(lensPostSql).toContain("regexp_replace(mid_lens, '\\s+USM$', '', 'g')");
   });
 
   it('builds safe WHERE clauses from global filters', () => {
@@ -69,6 +80,17 @@ describe('sqlQueryBuilder', () => {
     const emptyCustom = createDefaultFilters();
     emptyCustom.camerasMatchNone = true;
     expect(buildWhereClause(emptyCustom)).toContain('1 = 0');
+
+    const viewport = createDefaultFilters();
+    viewport.locationBounds = { minLat: -95, maxLat: 42.5, minLon: -10.25, maxLon: 190 };
+    const viewportWhere = buildWhereClause(viewport);
+    expect(viewportWhere).toContain(
+      'lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN -90 AND 42.5 AND lon BETWEEN -10.25 AND 180'
+    );
+
+    const invalidViewport = createDefaultFilters();
+    invalidViewport.locationBounds = { minLat: 50, maxLat: 20, minLon: 0, maxLon: 10 };
+    expect(buildWhereClause(invalidViewport)).not.toContain('lat BETWEEN');
   });
 
   it('builds parenthesized facet conditions omitting the target facet', () => {
@@ -324,5 +346,427 @@ describe('sqlQueryBuilder', () => {
     );
     expect(pctSingle).toContain('prev_cum < total_cnt * 0.8500');
     expect(pctSingle).toContain('LIMIT 50');
+  });
+
+  it('derives focal_length_35mm and focal_length_35mm_bucket and supports filtering/querying them', () => {
+    const rules = createDefaultCleanupRules();
+    const viewSql = buildCleanupViewSql(rules);
+    expect(viewSql).toContain('LEFT JOIN camera_metadata cm_db');
+    expect(viewSql).toContain('cm_db.crop_factor AS sensor_crop_factor');
+    expect(viewSql).toContain("COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source");
+    expect(viewSql).toContain("COALESCE(cm_db.camera_mount, 'Unknown') AS camera_mount");
+    expect(viewSql).toContain("COALESCE(cm_db.camera_type, 'Unknown') AS camera_type");
+    expect(viewSql).toContain('AS aperture_35mm');
+    expect(viewSql).toContain('AS aperture_35mm_bucket');
+    expect(viewSql).toContain('AS sensor_format');
+    expect(viewSql).toContain('ROUND(p.focal_length * cm_db.crop_factor, 1)');
+    expect(viewSql).toContain('ROUND(p.aperture * cm_db.crop_factor, 2)');
+    expect(viewSql).toContain('AS focal_length_35mm');
+    expect(viewSql).toContain('AS focal_length_35mm_bucket');
+    expect(viewSql).not.toContain('p.focal_length_35mm_raw');
+
+    const nativeViewSql = buildCleanupViewSql(rules, { hasNativeFocal35: true });
+    expect(nativeViewSql).toContain('p.focal_length_35mm_raw');
+    expect(nativeViewSql).toContain('COALESCE(');
+
+    const filters = createDefaultFilters();
+    filters.focalLength35mmBucket = '25–34 mm';
+    filters.focalLengthBucket = '15–24 mm';
+    filters.sensorFormats = ['Full Frame', 'APS-C'];
+    filters.cameraTypes = ['Mirrorless'];
+    filters.cameraMounts = ['Sony E'];
+    const where = buildWhereClause(filters);
+    expect(where).toContain("focal_length_35mm_bucket = '25–34 mm'");
+    expect(where).toContain("focal_length_bucket = '15–24 mm'");
+    expect(where).toContain("sensor_format IN ('Full Frame', 'APS-C')");
+    expect(where).toContain("camera_type IN ('Mirrorless')");
+    expect(where).toContain("camera_mount IN ('Sony E')");
+
+    const emptySpecs = createDefaultFilters();
+    emptySpecs.sensorFormatsMatchNone = true;
+    expect(buildWhereClause(emptySpecs)).toContain('1 = 0');
+
+    const single35 = buildExplorerQuery(
+      {
+        chartType: 'bar',
+        xDim: 'focal_length_35mm_bucket',
+        yDim: 'aperture_bucket',
+        breakdownDim: 'none',
+        metric: 'avg_focal_length_35mm',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(single35).toContain('focal_length_35mm_bucket AS x_val');
+    expect(single35).toContain('ROUND(AVG(focal_length_35mm), 1)');
+    expect(single35).toContain("focal_length_35mm_bucket != 'Unknown'");
+
+    const stacked35 = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'camera_brand',
+        yDim: 'aperture_bucket',
+        breakdownDim: 'focal_length_35mm_bucket',
+        metric: 'avg_focal_length_35mm',
+        topN: 8,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(stacked35).toContain('focal_length_35mm,');
+    expect(stacked35).toContain('ROUND(AVG(focal_length_35mm), 1)');
+
+    const heatmap35 = buildHeatmapQuery(
+      'focal_length_35mm_bucket',
+      'aperture_bucket',
+      'count',
+      createDefaultFilters()
+    );
+    expect(heatmap35).toContain('focal_length_35mm_bucket AS x_val');
+    expect(heatmap35).toContain("focal_length_35mm_bucket != 'Unknown'");
+
+    const cropDimSingle = buildExplorerQuery(
+      {
+        chartType: 'bar',
+        xDim: 'crop_factor',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(cropDimSingle).toContain("printf('%.1f×', ROUND(sensor_crop_factor, 1))");
+    expect(cropDimSingle).toContain("TRY_CAST(REPLACE(x_val, '×', '') AS DOUBLE) ASC NULLS LAST");
+    expect(cropDimSingle).toContain('sensor_crop_factor IS NOT NULL');
+
+    const cropMetricSingle = buildExplorerQuery(
+      {
+        chartType: 'line',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'avg_crop_factor',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(cropMetricSingle).toContain('ROUND(AVG(sensor_crop_factor), 2)');
+
+    const cropMetricBreakdown = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'camera_brand',
+        metric: 'avg_crop_factor',
+        topN: 8,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(cropMetricBreakdown).toContain('sensor_crop_factor');
+    expect(cropMetricBreakdown).toContain('ROUND(AVG(sensor_crop_factor), 2)');
+
+    const cropHeatmap = buildHeatmapQuery(
+      'crop_factor',
+      'focal_length_35mm_bucket',
+      'count',
+      createDefaultFilters()
+    );
+    expect(cropHeatmap).toContain(
+      "printf('%.1f×', ROUND(sensor_crop_factor, 1)) ELSE 'Unknown' END AS x_val"
+    );
+    expect(cropHeatmap).toContain('focal_length_35mm_bucket AS y_val');
+
+    const formatQuery = buildExplorerQuery(
+      {
+        chartType: 'hbar',
+        xDim: 'sensor_format',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'avg_aperture_35mm',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(formatQuery).toContain('sensor_format AS x_val');
+    expect(formatQuery).toContain('ROUND(AVG(aperture_35mm), 2)');
+    expect(formatQuery).toContain("sensor_format != 'Unknown'");
+
+    const mountBreakdown = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'camera_mount',
+        metric: 'avg_aperture_35mm',
+        topN: 8,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      createDefaultFilters()
+    );
+    expect(mountBreakdown).toContain('camera_mount AS b_raw');
+    expect(mountBreakdown).toContain('aperture_35mm,');
+    expect(mountBreakdown).toContain('ROUND(AVG(aperture_35mm), 2)');
+  });
+
+  it('builds exact numeric median SQL only for bucketed EXIF Area charts', () => {
+    const filters = createDefaultFilters();
+
+    const focal35Sql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'focal_length_35mm_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(focal35Sql).toContain('SELECT MEDIAN(focal_length_35mm) AS x_median');
+    expect(focal35Sql).toContain('focal_length_35mm IS NOT NULL AND focal_length_35mm > 0');
+    expect(focal35Sql).toContain("focal_length_35mm_bucket != 'Unknown'");
+
+    const apertureSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'aperture_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'pct',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(apertureSql).toContain('SELECT MEDIAN(aperture) AS x_median');
+
+    const aperture35Sql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'aperture_35mm_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'cumulative',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: false,
+      },
+      filters
+    );
+    expect(aperture35Sql).toContain('SELECT MEDIAN(aperture_35mm) AS x_median');
+    expect(aperture35Sql).not.toContain("aperture_35mm_bucket != 'Unknown'");
+
+    const shutterSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'shutter_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(shutterSql).toContain('SELECT MEDIAN(shutter_seconds) AS x_median');
+
+    const isoSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'iso_bucket',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(isoSql).toContain('SELECT MEDIAN(iso) AS x_median');
+
+    const focalWithKeywordBreakdown = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'focal_length_bucket',
+        yDim: 'month',
+        breakdownDim: 'keyword',
+        metric: 'count',
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(focalWithKeywordBreakdown).toContain('WITH base AS (');
+    expect(focalWithKeywordBreakdown).toContain('top_series AS (');
+    expect(focalWithKeywordBreakdown).toContain('MEDIAN(median_val) AS x_median');
+    expect(focalWithKeywordBreakdown).toContain('GROUP BY series_val');
+    expect(focalWithKeywordBreakdown).toContain('CROSS JOIN UNNEST(keywords)');
+    expect(focalWithKeywordBreakdown).toContain("kw_unnest IS NOT NULL AND kw_unnest != ''");
+
+    const lineFocalSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'line',
+        xDim: 'focal_length_35mm_bucket',
+        yDim: 'month',
+        breakdownDim: 'camera',
+        metric: 'count',
+        topN: 8,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(lineFocalSql).toContain('WITH base AS (');
+    expect(lineFocalSql).toContain('focal_length_35mm AS median_val');
+    expect(lineFocalSql).toContain('MEDIAN(median_val) AS x_median');
+    expect(lineFocalSql).toContain('GROUP BY series_val');
+
+    const yearCumSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'cumulative',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(yearCumSql).toContain(
+      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))) AS x_median"
+    );
+    expect(yearCumSql).toContain('year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL');
+
+    const yearMonthSql = buildAreaExactMedianQuery(
+      {
+        chartType: 'area',
+        xDim: 'year_month',
+        yDim: 'month',
+        breakdownDim: 'none',
+        metric: 'count',
+        topN: 20,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(yearMonthSql).toContain(
+      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))) AS x_median"
+    );
+    expect(yearMonthSql).toContain('year IS NOT NULL AND month IS NOT NULL');
+
+    // Non-area, non-exact-median, or non-count/metric-sorted queries return null
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'month',
+          yDim: 'year',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 12,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'bar',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 20,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'hour',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 24,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'avg_iso',
+          topN: 20,
+          sortOrder: 'dim_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 20,
+          sortOrder: 'metric_desc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
+    expect(
+      buildAreaExactMedianQuery(
+        {
+          chartType: 'area',
+          xDim: 'focal_length_35mm_bucket',
+          yDim: 'month',
+          breakdownDim: 'none',
+          metric: 'count',
+          topN: 20,
+          sortOrder: 'metric_asc',
+          hideUnknown: true,
+        },
+        filters
+      )
+    ).toBeNull();
   });
 });

@@ -60,9 +60,31 @@ const TOP_LENS_BRANDS_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
+const SENSOR_FORMATS_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'sensor_format',
+  yDim: 'camera_brand',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const CAMERA_MOUNTS_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar',
+  xDim: 'camera_mount',
+  yDim: 'camera_brand',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+};
+
 const FOCAL_LENGTH_CONFIG: ExplorerChartConfig = {
   chartType: 'bar',
-  xDim: 'focal_length_bucket',
+  xDim: 'focal_length_35mm_bucket',
   yDim: 'aperture_bucket',
   breakdownDim: 'none',
   metric: 'count',
@@ -74,7 +96,7 @@ const FOCAL_LENGTH_CONFIG: ExplorerChartConfig = {
 const APERTURE_CONFIG: ExplorerChartConfig = {
   chartType: 'bar',
   xDim: 'aperture_bucket',
-  yDim: 'focal_length_bucket',
+  yDim: 'focal_length_35mm_bucket',
   breakdownDim: 'none',
   metric: 'count',
   topN: 20,
@@ -106,7 +128,7 @@ const ISO_CONFIG: ExplorerChartConfig = {
 
 const HEATMAP_CONFIG: ExplorerChartConfig = {
   chartType: 'heatmap',
-  xDim: 'focal_length_bucket',
+  xDim: 'focal_length_35mm_bucket',
   yDim: 'aperture_bucket',
   breakdownDim: 'none',
   metric: 'count',
@@ -125,6 +147,8 @@ const APERTURE_Y_ORDER: string[] = APERTURE_BUCKET_ORDER.filter(
 interface GearData {
   cameras: ExplorerRow[];
   cameraBrands: ExplorerRow[];
+  sensorFormats: ExplorerRow[];
+  cameraMounts: ExplorerRow[];
   lenses: ExplorerRow[];
   lensBrands: ExplorerRow[];
   focalLengths: ExplorerRow[];
@@ -137,6 +161,8 @@ interface GearData {
 const EMPTY_DATA: GearData = {
   cameras: [],
   cameraBrands: [],
+  sensorFormats: [],
+  cameraMounts: [],
   lenses: [],
   lensBrands: [],
   focalLengths: [],
@@ -162,6 +188,8 @@ export function GearDashboard({
     Promise.all([
       duckdbEngine.queryExplorer(TOP_CAMERAS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_CAMERA_BRANDS_CONFIG, filters),
+      duckdbEngine.queryExplorer(SENSOR_FORMATS_CONFIG, filters),
+      duckdbEngine.queryExplorer(CAMERA_MOUNTS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENSES_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENS_BRANDS_CONFIG, filters),
       duckdbEngine.queryExplorer(FOCAL_LENGTH_CONFIG, filters),
@@ -169,7 +197,7 @@ export function GearDashboard({
       duckdbEngine.queryExplorer(SHUTTER_CONFIG, filters),
       duckdbEngine.queryExplorer(ISO_CONFIG, filters),
       duckdbEngine.queryHeatmap(
-        'focal_length_bucket',
+        'focal_length_35mm_bucket',
         'aperture_bucket',
         'count',
         filters
@@ -179,6 +207,8 @@ export function GearDashboard({
         ([
           cameras,
           cameraBrands,
+          sensorFormats,
+          cameraMounts,
           lenses,
           lensBrands,
           focalLengths,
@@ -191,6 +221,8 @@ export function GearDashboard({
           setData({
             cameras: cameras.slice(0, TOP_CAMERAS_CONFIG.topN),
             cameraBrands: cameraBrands.slice(0, TOP_CAMERA_BRANDS_CONFIG.topN),
+            sensorFormats: sensorFormats.slice(0, SENSOR_FORMATS_CONFIG.topN),
+            cameraMounts: cameraMounts.slice(0, CAMERA_MOUNTS_CONFIG.topN),
             lenses: lenses.slice(0, TOP_LENSES_CONFIG.topN),
             lensBrands: lensBrands.slice(0, TOP_LENS_BRANDS_CONFIG.topN),
             focalLengths,
@@ -232,6 +264,16 @@ export function GearDashboard({
   const lensBrandsOption = useMemo(
     () => buildSeriesOption(TOP_LENS_BRANDS_CONFIG, data.lensBrands, theme),
     [data.lensBrands, theme]
+  );
+
+  const sensorFormatsOption = useMemo(
+    () => buildSeriesOption(SENSOR_FORMATS_CONFIG, data.sensorFormats, theme),
+    [data.sensorFormats, theme]
+  );
+
+  const cameraMountsOption = useMemo(
+    () => buildSeriesOption(CAMERA_MOUNTS_CONFIG, data.cameraMounts, theme),
+    [data.cameraMounts, theme]
   );
 
   const focalOption = useMemo(
@@ -324,8 +366,38 @@ export function GearDashboard({
       />
 
       <EChartCard
-        title="Photos by Focal Length Range"
-        subtitle="Click a focal length bucket to filter"
+        title="Photos by Sensor Format"
+        subtitle="Sensor size classes derived from crop factor (click bar to filter)"
+        className="col-6"
+        height={300}
+        option={sensorFormatsOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.sensorFormats.length === 0
+            ? 'No matching sensor format data'
+            : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ sensorFormats: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(SENSOR_FORMATS_CONFIG)}
+      />
+
+      <EChartCard
+        title="Photos by Lens Mount"
+        subtitle="Camera lens mounts and fixed-lens systems (click bar to filter)"
+        className="col-6"
+        height={300}
+        option={cameraMountsOption}
+        loading={loading}
+        emptyMessage={
+          !loading && data.cameraMounts.length === 0 ? 'No matching lens mount data' : undefined
+        }
+        onPointClick={(p) => onCrossFilter({ cameraMounts: [p.name] })}
+        onOpenInExplorer={() => onOpenInExplorer(CAMERA_MOUNTS_CONFIG)}
+      />
+
+      <EChartCard
+        title="Photos by Focal Length (35mm)"
+        subtitle="35mm-equivalent focal length range (click a bar to filter)"
         className="col-6"
         height={310}
         option={focalOption}
@@ -335,7 +407,7 @@ export function GearDashboard({
             ? 'No matching focal length data'
             : undefined
         }
-        onPointClick={(p) => onCrossFilter({ focalLengthBucket: p.name })}
+        onPointClick={(p) => onCrossFilter({ focalLength35mmBucket: p.name })}
         onOpenInExplorer={() => onOpenInExplorer(FOCAL_LENGTH_CONFIG)}
       />
 
@@ -386,8 +458,8 @@ export function GearDashboard({
       />
 
       <EChartCard
-        title="Focal Length × Aperture Heatmap"
-        subtitle="Shot density across focal length and aperture combinations"
+        title="Focal Length (35mm) × Aperture Heatmap"
+        subtitle="Shot density across 35mm-equivalent focal length and aperture combinations"
         className="col-12"
         height={380}
         option={heatmapOption}
@@ -402,7 +474,7 @@ export function GearDashboard({
             const fl = FOCAL_X_ORDER[Number(p.value[0])];
             const ap = APERTURE_Y_ORDER[Number(p.value[1])];
             if (fl && ap) {
-              onCrossFilter({ focalLengthBucket: fl, apertureBucket: ap });
+              onCrossFilter({ focalLength35mmBucket: fl, apertureBucket: ap });
             }
           }
         }}

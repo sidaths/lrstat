@@ -13,6 +13,7 @@
   --bg-noise-opacity: 0.5;
   --bg-noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.8 0 0 0 -0.4' result='a'/%3E%3CfeFlood flood-color='%23f5f6f8' result='c'/%3E%3CfeComposite in='c' in2='a' operator='in'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --bg-surface: #ffffff;
+  --bg-surface-focus: #ffffff77;
   --bg-elevated: #eef1f6;
   --bg-subtle: #e2e8f0;
   --border-subtle: #dde3ec;
@@ -35,6 +36,37 @@
   --backdrop: rgba(15, 23, 42, 0.42);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.16);
+
+  /* Explorer preset chip tones (light) */
+  --preset-stacked100-bg: #ecfeff;
+  --preset-stacked100-bg-hover: #cffafe;
+  --preset-stacked100-border: #67e8f9;
+  --preset-stacked100-text: #0e7490;
+
+  --preset-stacked-bg: #eef2ff;
+  --preset-stacked-bg-hover: #e0e7ff;
+  --preset-stacked-border: #a5b4fc;
+  --preset-stacked-text: #3730a3;
+
+  --preset-bar-bg: #ecfdf5;
+  --preset-bar-bg-hover: #d1fae5;
+  --preset-bar-border: #6ee7b7;
+  --preset-bar-text: #047857;
+
+  --preset-heatmap-bg: #f5f3ff;
+  --preset-heatmap-bg-hover: #ede9fe;
+  --preset-heatmap-border: #c4b5fd;
+  --preset-heatmap-text: #6d28d9;
+
+  --preset-trend-bg: #fff7ed;
+  --preset-trend-bg-hover: #ffedd5;
+  --preset-trend-border: #fdba74;
+  --preset-trend-text: #c2410c;
+
+  --preset-part-bg: #fff1f2;
+  --preset-part-bg-hover: #ffe4e6;
+  --preset-part-border: #fda4af;
+  --preset-part-text: #be123c;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -45,6 +77,7 @@
     --bg-noise-opacity: 0.5;
     --bg-noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.8 0 0 0 -0.4' result='a'/%3E%3CfeFlood flood-color='%230d0f14' result='c'/%3E%3CfeComposite in='c' in2='a' operator='in'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
     --bg-surface: #151922;
+    --bg-surface-focus: #15192277;
     --bg-elevated: #1b2130;
     --bg-subtle: #202738;
     --border-subtle: #252c3f;
@@ -67,6 +100,37 @@
     --backdrop: rgba(6, 8, 12, 0.72);
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
     --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.55);
+
+    /* Explorer preset chip tones (dark) */
+    --preset-stacked100-bg: rgba(34, 211, 238, 0.12);
+    --preset-stacked100-bg-hover: rgba(34, 211, 238, 0.22);
+    --preset-stacked100-border: rgba(34, 211, 238, 0.4);
+    --preset-stacked100-text: #67e8f9;
+
+    --preset-stacked-bg: rgba(129, 140, 248, 0.14);
+    --preset-stacked-bg-hover: rgba(129, 140, 248, 0.24);
+    --preset-stacked-border: rgba(129, 140, 248, 0.42);
+    --preset-stacked-text: #a5b4fc;
+
+    --preset-bar-bg: rgba(52, 211, 153, 0.12);
+    --preset-bar-bg-hover: rgba(52, 211, 153, 0.22);
+    --preset-bar-border: rgba(52, 211, 153, 0.4);
+    --preset-bar-text: #6ee7b7;
+
+    --preset-heatmap-bg: rgba(192, 132, 252, 0.14);
+    --preset-heatmap-bg-hover: rgba(192, 132, 252, 0.24);
+    --preset-heatmap-border: rgba(192, 132, 252, 0.42);
+    --preset-heatmap-text: #d8b4fe;
+
+    --preset-trend-bg: rgba(251, 191, 36, 0.13);
+    --preset-trend-bg-hover: rgba(251, 191, 36, 0.23);
+    --preset-trend-border: rgba(251, 191, 36, 0.4);
+    --preset-trend-text: #fcd34d;
+
+    --preset-part-bg: rgba(251, 113, 133, 0.13);
+    --preset-part-bg-hover: rgba(251, 113, 133, 0.23);
+    --preset-part-border: rgba(251, 113, 133, 0.42);
+    --preset-part-text: #fda4af;
   }
 }
 
@@ -78,6 +142,7 @@
   --bg-noise-opacity: 0.5;
   --bg-noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.8 0 0 0 -0.4' result='a'/%3E%3CfeFlood flood-color='%230d0f14' result='c'/%3E%3CfeComposite in='c' in2='a' operator='in'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --bg-surface: #151922;
+  --bg-surface-focus: #15192277;
   --bg-elevated: #1b2130;
   --bg-subtle: #202738;
   --border-subtle: #252c3f;
@@ -100,6 +165,37 @@
   --backdrop: rgba(6, 8, 12, 0.72);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.55);
+
+  /* Explorer preset chip tones (dark) */
+  --preset-stacked100-bg: rgba(34, 211, 238, 0.12);
+  --preset-stacked100-bg-hover: rgba(34, 211, 238, 0.22);
+  --preset-stacked100-border: rgba(34, 211, 238, 0.4);
+  --preset-stacked100-text: #67e8f9;
+
+  --preset-stacked-bg: rgba(129, 140, 248, 0.14);
+  --preset-stacked-bg-hover: rgba(129, 140, 248, 0.24);
+  --preset-stacked-border: rgba(129, 140, 248, 0.42);
+  --preset-stacked-text: #a5b4fc;
+
+  --preset-bar-bg: rgba(52, 211, 153, 0.12);
+  --preset-bar-bg-hover: rgba(52, 211, 153, 0.22);
+  --preset-bar-border: rgba(52, 211, 153, 0.4);
+  --preset-bar-text: #6ee7b7;
+
+  --preset-heatmap-bg: rgba(192, 132, 252, 0.14);
+  --preset-heatmap-bg-hover: rgba(192, 132, 252, 0.24);
+  --preset-heatmap-border: rgba(192, 132, 252, 0.42);
+  --preset-heatmap-text: #d8b4fe;
+
+  --preset-trend-bg: rgba(251, 191, 36, 0.13);
+  --preset-trend-bg-hover: rgba(251, 191, 36, 0.23);
+  --preset-trend-border: rgba(251, 191, 36, 0.4);
+  --preset-trend-text: #fcd34d;
+
+  --preset-part-bg: rgba(251, 113, 133, 0.13);
+  --preset-part-bg-hover: rgba(251, 113, 133, 0.23);
+  --preset-part-border: rgba(251, 113, 133, 0.42);
+  --preset-part-text: #fda4af;
 }
 
 :root[data-theme='light'] {
@@ -110,6 +206,7 @@
   --bg-noise-opacity: 0.5;
   --bg-noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.8 0 0 0 -0.4' result='a'/%3E%3CfeFlood flood-color='%23f5f6f8' result='c'/%3E%3CfeComposite in='c' in2='a' operator='in'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --bg-surface: #ffffff;
+  --bg-surface-focus: #ffffff77;
   --bg-elevated: #eef1f6;
   --bg-subtle: #e2e8f0;
   --border-subtle: #dde3ec;
@@ -132,4 +229,35 @@
   --backdrop: rgba(15, 23, 42, 0.42);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.16);
+
+  /* Explorer preset chip tones (light) */
+  --preset-stacked100-bg: #ecfeff;
+  --preset-stacked100-bg-hover: #cffafe;
+  --preset-stacked100-border: #67e8f9;
+  --preset-stacked100-text: #0e7490;
+
+  --preset-stacked-bg: #eef2ff;
+  --preset-stacked-bg-hover: #e0e7ff;
+  --preset-stacked-border: #a5b4fc;
+  --preset-stacked-text: #3730a3;
+
+  --preset-bar-bg: #ecfdf5;
+  --preset-bar-bg-hover: #d1fae5;
+  --preset-bar-border: #6ee7b7;
+  --preset-bar-text: #047857;
+
+  --preset-heatmap-bg: #f5f3ff;
+  --preset-heatmap-bg-hover: #ede9fe;
+  --preset-heatmap-border: #c4b5fd;
+  --preset-heatmap-text: #6d28d9;
+
+  --preset-trend-bg: #fff7ed;
+  --preset-trend-bg-hover: #ffedd5;
+  --preset-trend-border: #fdba74;
+  --preset-trend-text: #c2410c;
+
+  --preset-part-bg: #fff1f2;
+  --preset-part-bg-hover: #ffe4e6;
+  --preset-part-border: #fda4af;
+  --preset-part-text: #be123c;
 }

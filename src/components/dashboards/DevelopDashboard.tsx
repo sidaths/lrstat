@@ -232,6 +232,7 @@ export function DevelopDashboard({
         type: isLine ? 'line' : 'bar',
         stack: isLine ? undefined : 'total',
         smooth: isLine ? 0.25 : undefined,
+        triggerLineEvent: isLine ? true : undefined,
         emphasis: { focus: 'series' },
         data: timeline.map((r) => r[s.key]),
       })),

@@ -1,22 +1,38 @@
 import { describe, it, expect } from 'vitest';
 import {
   applyBrandLookup,
+  applyCropFactorOverride,
   applyFieldCleanup,
+  applyRegexList,
   createDefaultCleanupRules,
+  hasCleanupModifications,
   normalizeCleanupRules,
+  parseCropFactorValue,
 } from '../defaultCleanupRules';
 
 describe('defaultCleanupRules', () => {
   const rules = createDefaultCleanupRules();
 
-  it('normalizes camera names including iPhone18,2 while keeping X2D II 100C', () => {
-    expect(applyFieldCleanup('ILCE-1M2', rules.camera)).toBe('Sony a1 Mark 2');
+  it('normalizes non-DB camera names, baked iPhone identifiers, and default Sony Alpha post-regex', () => {
     expect(applyFieldCleanup('FC7303', rules.camera)).toBe('DJI Mini 2');
-    expect(applyFieldCleanup('NIKON Z6_3', rules.camera)).toBe('Nikon Z6 III');
-    expect(applyFieldCleanup('LEICA Q3', rules.camera)).toBe('Leica Q3');
-    expect(applyFieldCleanup('Canon EOS 350D DIGITAL', rules.camera)).toBe('Canon EOS 350D');
     expect(applyFieldCleanup('iPhone18,2', rules.camera)).toBe('iPhone 17 Pro Max');
-    expect(applyFieldCleanup('X2D II 100C', rules.camera)).toBe('X2D II 100C');
+    expect(applyFieldCleanup('iPhone18,4', rules.camera)).toBe('iPhone Air');
+    expect(applyFieldCleanup('iPhone16,2', rules.camera)).toBe('iPhone 15 Pro Max');
+    expect(applyFieldCleanup('iPhone14,2', rules.camera)).toBe('iPhone 13 Pro');
+    expect(applyFieldCleanup('iPhone1,1', rules.camera)).toBe('iPhone');
+    expect(applyFieldCleanup('ILCE-1M2', rules.camera)).toBe('ILCE-1M2');
+    expect(applyRegexList('Sony Alpha 7R IV', rules.camera.postRegexes)).toBe('Sony α7R IV');
+    expect(applyRegexList('Sony Alpha 1 II', rules.camera.postRegexes)).toBe('Sony α1 II');
+    expect(applyRegexList('Sony Alpha 5100', rules.camera.postRegexes)).toBe('Sony α5100');
+    expect(applyRegexList('Sony RX100 IV', rules.camera.postRegexes)).toBe('Sony RX100 IV');
+
+    const stagedRules = {
+      regexes: [{ id: 'pre', pattern: '^RAW_', replacement: '', enabled: true }],
+      aliases: [{ id: 'mid', from: 'BODY1', to: 'Sony Alpha 9', enabled: true }],
+      postRegexes: [{ id: 'post', pattern: '^Sony Alpha\\s+', replacement: 'Sony α', enabled: true }],
+    };
+    expect(applyFieldCleanup('RAW_BODY1', stagedRules)).toBe('Sony α9');
+    expect(applyFieldCleanup('Sony Alpha 7C', stagedRules)).toBe('Sony α7C');
   });
 
   it('normalizes lens names including Leica prefix/casing, DJI Mini 3 Pro, and RX100', () => {
@@ -49,21 +65,10 @@ describe('defaultCleanupRules', () => {
     expect(applyFieldCleanup('', rules.country)).toBe('Unknown');
   });
 
-  it('maps every camera body to its expected brand', () => {
-    const cases: [string, string][] = [
-      ['Canon EOS 5D Mark II', 'Canon'],
-      ['Sony a1 Mark 2', 'Sony'],
-      ['Leica Q3 43', 'Leica'],
-      ['Nikon Z6 III', 'Nikon'],
-      ['DJI Mini 3 Pro', 'DJI'],
-      ['X2D II 100C', 'Hasselblad'],
-      ['iPhone 17 Pro Max', 'Apple'],
-      ['FinePix F610', 'Fujifilm'],
-      ['Unknown', 'Unknown'],
-    ];
-    for (const [camera, brand] of cases) {
-      expect(applyBrandLookup(camera, rules.cameraBrand)).toBe(brand);
-    }
+  it('maps Apple smartphone names via regex fallback while leaving DB brands to camera_metadata', () => {
+    expect(applyBrandLookup('iPhone 17 Pro Max', rules.cameraBrand)).toBe('Apple');
+    expect(applyBrandLookup('Canon EOS 5D Mark II', rules.cameraBrand)).toBe('Unknown');
+    expect(applyBrandLookup('Unknown', rules.cameraBrand)).toBe('Unknown');
   });
 
   it('maps lenses to expected brands including user overrides and unchipped unknowns', () => {
@@ -121,25 +126,93 @@ describe('defaultCleanupRules', () => {
     }
   });
 
-  it('migrates v1 rules without losing user customizations while adding new defaults and brands', () => {
-    const v1Partial = {
+  it('fills missing CleanupRules fields with defaults while preserving provided rules', () => {
+    const partial = {
       camera: {
-        regexes: [{ id: 'cam-rx-1', pattern: 'NIKON', replacement: 'Nikon', enabled: false }],
+        regexes: [{ id: 'custom-rx', pattern: '^CUSTOM\\s+', replacement: 'Custom ', enabled: true }],
         aliases: [{ id: 'custom-cam', from: 'MyCam', to: 'Custom Cam', enabled: true }],
       },
       lens: {
-        regexes: [{ id: 'lens-rx-1', pattern: '@\\d+(\\.\\d+)?$', replacement: '', enabled: true }],
-        aliases: [],
+        regexes: [],
+        aliases: [{ id: 'custom-lens', from: 'OldLens', to: 'NewLens', enabled: true }],
       },
       country: { regexes: [], aliases: [] },
     };
-    const migrated = normalizeCleanupRules(v1Partial, true);
-    expect(migrated.camera.regexes[0].enabled).toBe(false);
-    expect(migrated.camera.aliases.some((a) => a.id === 'custom-cam')).toBe(true);
-    expect(migrated.camera.aliases.some((a) => a.from === 'iPhone18,2')).toBe(true);
-    expect(migrated.lens.regexes.some((r) => r.pattern === '^Leica\\s+')).toBe(true);
-    expect(migrated.lens.aliases.some((a) => a.from === '6.7 mm f/1.7')).toBe(true);
-    expect(migrated.cameraBrand.aliases.length).toBeGreaterThan(0);
-    expect(migrated.lensBrand.regexes.length).toBeGreaterThan(0);
+    const normalized = normalizeCleanupRules(partial);
+    expect(normalized.camera.regexes.map((r) => r.id)).toEqual(['custom-rx']);
+    expect(normalized.camera.aliases.map((a) => a.id)).toEqual(['custom-cam']);
+    expect(normalized.lens.aliases.map((a) => a.id)).toEqual(['custom-lens']);
+    expect(normalized.cameraBrand.regexes.length).toBeGreaterThan(0);
+    expect(normalized.lensBrand.regexes.length).toBeGreaterThan(0);
+    expect(normalized.cropFactor).toEqual({ aliases: [], regexes: [] });
+    expect(normalized.camera.postRegexes?.length).toBeGreaterThan(0);
+    expect(normalized.lens.postRegexes).toEqual([]);
+  });
+
+  it('parses and applies crop factor overrides for exact and regex rules', () => {
+    expect(parseCropFactorValue('1.5')).toBe(1.5);
+    expect(parseCropFactorValue('2.73×')).toBe(2.73);
+    expect(parseCropFactorValue('0.79x')).toBe(0.79);
+    expect(parseCropFactorValue('0')).toBeNull();
+    expect(parseCropFactorValue('35')).toBeNull();
+    expect(parseCropFactorValue('abc')).toBeNull();
+
+    const cropRules = {
+      aliases: [
+        { id: 'cf-1', from: 'Custom Body', to: '1.3', enabled: true },
+        { id: 'cf-2', from: 'ILCE-7RM4', to: '1.2', enabled: false },
+        { id: 'cf-3', from: 'Bad Value', to: 'not-a-number', enabled: true },
+      ],
+      regexes: [
+        { id: 'cf-rx-1', pattern: '^iPhone\\s+15', replacement: '4.5', enabled: true },
+        { id: 'cf-rx-2', pattern: '^Disabled', replacement: '2.0', enabled: false },
+      ],
+    };
+
+    expect(applyCropFactorOverride('RAW-CAM', 'Custom Body', cropRules)).toBe(1.3);
+    expect(applyCropFactorOverride('Custom Body', 'Renamed Body', cropRules)).toBe(1.3);
+    expect(applyCropFactorOverride('ILCE-7RM4', 'Sony a7R Mark 4', cropRules)).toBeNull();
+    expect(applyCropFactorOverride('Bad Value', 'Bad Value', cropRules)).toBeNull();
+    expect(applyCropFactorOverride('iPhone 15 Pro Max', 'iPhone 15 Pro Max', cropRules)).toBe(4.5);
+    expect(applyCropFactorOverride('Disabled Cam', 'Disabled Cam', cropRules)).toBeNull();
+  });
+
+  it('detects whether cleanup rules differ from defaults', () => {
+    const defaults = createDefaultCleanupRules();
+    expect(hasCleanupModifications(defaults)).toBe(false);
+
+    const sameWithDifferentIds = createDefaultCleanupRules();
+    sameWithDifferentIds.camera.aliases[0] = {
+      ...sameWithDifferentIds.camera.aliases[0],
+      id: 'different-id',
+    };
+    sameWithDifferentIds.lens.postRegexes = undefined;
+    expect(hasCleanupModifications(sameWithDifferentIds)).toBe(false);
+
+    const toggled = createDefaultCleanupRules();
+    toggled.lens.regexes[0] = {
+      ...toggled.lens.regexes[0],
+      enabled: !toggled.lens.regexes[0].enabled,
+    };
+    expect(hasCleanupModifications(toggled)).toBe(true);
+
+    const addedAlias = createDefaultCleanupRules();
+    addedAlias.country.aliases = [
+      ...addedAlias.country.aliases,
+      { id: 'c-new', from: 'Nippon', to: 'Japan', enabled: true },
+    ];
+    expect(hasCleanupModifications(addedAlias)).toBe(true);
+
+    const addedCrop = createDefaultCleanupRules();
+    addedCrop.cropFactor.aliases = [
+      { id: 'cf-new', from: 'Custom Cam', to: '1.5', enabled: true },
+    ];
+    expect(hasCleanupModifications(addedCrop)).toBe(true);
+
+    const editedPostRegex = createDefaultCleanupRules();
+    editedPostRegex.lens.postRegexes = [
+      { id: 'lens-post-1', pattern: '^Foo', replacement: 'Bar', enabled: true },
+    ];
+    expect(hasCleanupModifications(editedPostRegex)).toBe(true);
   });
 });

@@ -11,16 +11,17 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 - **Direct Multi-GB `.lrcat` Ingestion (Read-Only):** Reads SQLite catalog files locally inside a Web Worker using `wa-sqlite` and a custom `File.slice()` virtual filesystem (`FileSliceVfs` with a 64 KB LRU page cache). Streams only the required metadata B-tree pages while skipping heavy `.text` and `.xmp` overflow pages—tested against an 11.4 GB / 184,705-item catalog.
 - **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (~3.5 MB for ~185k items) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
 - **Instant Reload via Browser Cache:** Caches snapshots locally in the Origin Private File System (OPFS, with an IndexedDB fallback) so reopening LRStat restores your library immediately. Exported `.lrstat` files are date-stamped automatically (`<catalog>-YYYY-MM-DD.lrstat`).
-- **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 50m country polygons (`world-atlas`)—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
+- **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
+- **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and Custom Board.
 - **5 Curated Analytics Dashboards:**
-  - **Overview:** Summary KPIs, shots per year by camera, year × month heatmap, shooting cadence by hour, ratings, pick/reject flags, color labels, yearly EXIF parameter averages, and Catalog & Snapshot Info.
-  - **Gear & Optics:** Camera and lens usage, shutter/aperture/focal-length/ISO distributions, body × lens pairings, and lens performance tables.
+  - **Overview:** Summary KPIs, shots per year by camera, year × month heatmap, shooting cadence by hour (with vertical median `HH:MM` indicator), ratings, pick/reject flags, color labels, yearly EXIF parameter averages (including 35mm-equivalent focal length), and Catalog & Snapshot Info.
+  - **Gear & Optics:** Camera and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, and focal-length × aperture heatmap.
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Keeper rates, star rating/flag trends, file formats, virtual copies, keywords, and collections.
   - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions.
-- **Chart Explorer & Custom Board:** Build custom charts across 30+ dimensions (including `UNNEST` keyword/collection dimensions, GPS status, and location source), 10 metrics, and 11 visualization types (bar, stacked, 100% stacked, line, area, donut/pie, treemap, 2D heatmap, world map, and data table), export charts as PNG/CSV, or pin them to your **Custom Board**.
-- **Live Cleanup Rules:** Normalize noisy camera names, lens models, and country strings dynamically using regex replacements and alias mappings via a live DuckDB `photos_clean` view—no re-ingest required.
-- **Global Filters & Themes:** Sticky filter bar (years, camera, lens, country, GPS status, media type, rating, pick flag, offline GPS toggle, edited-only toggle) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
+- **Chart Explorer & Custom Board:** Build custom charts across 35+ dimensions (including `UNNEST` keyword/collection dimensions, sensor format, camera type, lens mount, crop factor, 35mm-equivalent and actual focal-length/aperture buckets, GPS status, and location source), 13 metrics (including average crop factor and 35mm-equivalent aperture), and 11 visualization types (bar, stacked, 100% stacked, line, area, donut/pie, treemap, 2D heatmap, world map, and data table), with vertical median reference lines on ordered Line and Area charts (exact `HH:MM` cadence, `YYYY-MM-DD` timeline dates, unbucketed EXIF values, star ratings, and interactive multi-series hover medians for up to 10 series), export charts as PNG/CSV, or pin them to your **Custom Board**.
+- **Live Cleanup Rules:** Normalize noisy camera names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override per-camera sensor crop factors—via a live DuckDB `photos_clean` table with no re-ingest required.
+- **Global Filters & Themes:** Sticky filter bar (dates, **Camera Specs** for sensor format / camera type / lens mount, cameras, lenses, locations, ratings, edits, media) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
 
 ---
 
@@ -35,7 +36,7 @@ Columnar Apache Arrow IPC stream
   ▼
 In-Browser DuckDB-WASM
   ├─▶ photos_raw  ──▶ ZSTD Parquet export (.lrstat + embedded KV_METADATA) ──▶ OPFS / Download
-  └─▶ photos_clean (live regex + alias SQL view) ──▶ React + Apache ECharts Dashboards
+  └─▶ photos_clean (live cleanup rules & camera-sensors.json v2 metadata) ──▶ React + Apache ECharts Dashboards
 ```
 
 ---
@@ -70,6 +71,8 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the Vitest unit test suite once |
 | `npm run test:watch` | Run Vitest in watch mode |
+| `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |
+| `npm run update:iphone-db` | Fetch latest Apple iPhone EXIF identifier mappings and rebuild `src/lib/iphoneModelAliases.ts` |
 
 ---
 
@@ -80,8 +83,13 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 ├── AGENTS.md                 # Developer & agent architecture/commit guidelines
 ├── index.html                # App entry & pre-paint theme initialization
 ├── vite.config.ts
-├── firebase.json             # Firebase Hosting config (lrstat.web.app)
+├── firebase.json             # Firebase Hosting config (lrstat.com)
 ├── .firebaserc               # Firebase project alias
+├── public/
+│   └── camera-sensors.json   # Pruned offline v2 camera metadata & crop-factor lookup database
+├── scripts/
+│   ├── update-camera-db.mjs     # Standalone script to refresh camera-sensors.json from upstream sources
+│   └── update-iphone-aliases.mjs # Standalone script to refresh src/lib/iphoneModelAliases.ts
 └── src/
     ├── App.tsx               # App shell, ingest orchestration, OPFS hydration
     ├── types/                # Photo schema, filters, chart configs, snapshot metadata
@@ -96,7 +104,7 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 
 ## Hosting (Firebase Hosting)
 
-LRStat is configured for public, no-login static hosting on **Firebase Hosting** at `https://lrstat.web.app` via `firebase.json` and `.firebaserc`.
+LRStat is configured for public, no-login static hosting on **Firebase Hosting** at `https://lrstat.com` via `firebase.json` and `.firebaserc`.
 
 ```bash
 npm run deploy:hosting
@@ -110,8 +118,23 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
-- **Offline Geo:** `world-atlas` (Natural Earth 50m TopoJSON) + `topojson-client`
+- **Interactive Maps:** [MapLibre GL JS](https://maplibre.org/) with [OpenFreeMap](https://openfreemap.org/) vector tiles for GPS Density Points (automatically falling back to the bundled offline map when offline or when WebGL is unavailable). Tiles are fetched directly from OpenFreeMap by your browser with no interaction with the LRStat server, keeping all catalog processing 100% client-side.
+- **Offline Geo:** `world-atlas` (Natural Earth 50m TopoJSON for the ECharts world map; lazy-loaded Natural Earth 10m TopoJSON + 12 NM territorial-sea fallback for offline GPS reverse-geocoding) + `topojson-client`
 - **Testing:** Vitest
+
+---
+
+## Data Sources & Attribution
+
+LRStat bundles compact, offline reference datasets derived from the following open-source projects:
+
+- **[Lensfun](https://github.com/lensfun/lensfun)** (`CC-BY-SA-3.0`) — Primary EXIF camera crop-factor database.
+- **[LeaveStyleCode CameraDatabase](https://github.com/leavestylecode/CameraDatabase)** (`MIT`) — Secondary digital camera crop-factor and specification dataset.
+- **[AliceVision SensorDB](https://github.com/alicevision/sensordb)** (`MPL-2.0`) — Tertiary EXIF sensor-width database covering drones, compacts, and legacy bodies.
+- **[apple-device-identifiers](https://github.com/kyle-seongwoo-jun/apple-device-identifiers)** (`MIT`) — Hardware identifier to marketing name mappings for baked iPhone EXIF aliases (`src/lib/iphoneModelAliases.ts`).
+- **[Natural Earth](https://www.naturalearthdata.com/)** via **[world-atlas](https://github.com/topojson/world-atlas)** (`ISC` / Public Domain) — Offline GPS country reverse-geocoding and world map boundaries.
+
+Run `npm run update:camera-db` to fetch the latest upstream camera datasets and regenerate the compact pruned lookup file (`public/camera-sensors.json`, plus `dist/camera-sensors.json` when present) used at runtime, or `npm run update:iphone-db` to refresh the baked iPhone EXIF aliases.
 
 ---
 

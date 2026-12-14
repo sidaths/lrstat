@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowDown,
-  ArrowLeftRight,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
-  ArrowUpDown,
   Compass,
   Sparkles,
   Trash2,
@@ -16,6 +16,17 @@ import {
   ensureWorldMapRegistered,
   formatChartDataSummary,
 } from '../lib/chartOptions';
+import {
+  canMoveChart,
+  computeRowPlacements,
+  cycleChartWidthInBoard,
+  flattenRows,
+  formatHeightButtonLabel,
+  formatWidthButtonLabel,
+  moveChartInBoard,
+  packChartsIntoRows,
+  type BoardMoveDirection,
+} from '../lib/customBoardLayout';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
   DimensionKey,
@@ -41,10 +52,16 @@ const DIMENSION_LABELS: Record<DimensionKey, string> = {
   hour: 'Hour',
   camera: 'Camera',
   camera_brand: 'Camera Brand',
+  sensor_format: 'Sensor Format',
+  camera_type: 'Camera Type',
+  camera_mount: 'Lens Mount',
+  crop_factor: 'Crop Factor',
   lens: 'Lens',
   lens_brand: 'Lens Brand',
-  focal_length_bucket: 'Focal Length',
+  focal_length_35mm_bucket: 'Focal Length (35mm)',
+  focal_length_bucket: 'Focal Length (Actual)',
   aperture_bucket: 'Aperture',
+  aperture_35mm_bucket: 'Aperture (35mm DoF Eq.)',
   shutter_bucket: 'Shutter Speed',
   iso_bucket: 'ISO',
   country: 'Country',
@@ -78,8 +95,11 @@ const METRIC_LABELS: Record<MetricKey, string> = {
   keeper_rate: 'Keeper Rate (%)',
   avg_iso: 'Average ISO',
   median_iso: 'Median ISO',
-  avg_focal_length: 'Avg Focal Length (mm)',
+  avg_focal_length_35mm: 'Avg Focal Length (35mm)',
+  avg_focal_length: 'Avg Focal Length (Actual)',
+  avg_crop_factor: 'Avg Crop Factor',
   avg_aperture: 'Avg Aperture (f/)',
+  avg_aperture_35mm: 'Avg Aperture (35mm DoF Eq.)',
   distinct_days: 'Shooting Days',
   total_megapixels: 'Total Megapixels (MP)',
 };
@@ -88,12 +108,13 @@ interface SavedChartCardProps {
   chart: SavedChart;
   filters: GlobalFilters;
   theme: 'dark' | 'light';
-  isFirst: boolean;
-  isLast: boolean;
-  onToggleWidth: () => void;
+  canMoveLeft: boolean;
+  canMoveRight: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onCycleWidth: () => void;
   onToggleHeight: () => void;
-  onMoveUp: () => void;
-  onMoveDown: () => void;
+  onMove: (dir: BoardMoveDirection) => void;
   onDelete: () => void;
   onEditInExplorer: (config: ExplorerChartConfig) => void;
 }
@@ -102,12 +123,13 @@ function SavedChartCard({
   chart,
   filters,
   theme,
-  isFirst,
-  isLast,
-  onToggleWidth,
+  canMoveLeft,
+  canMoveRight,
+  canMoveUp,
+  canMoveDown,
+  onCycleWidth,
   onToggleHeight,
-  onMoveUp,
-  onMoveDown,
+  onMove,
   onDelete,
   onEditInExplorer,
 }: SavedChartCardProps) {
@@ -174,7 +196,7 @@ function SavedChartCard({
 
   const isFullHeight = chart.height === 'full';
   const cardHeight = isFullHeight ? 700 : 340;
-  const gridClass = `${chart.width === 'full' ? 'col-12' : 'col-6'}${isFullHeight ? ' row-2' : ''}`;
+  const gridClass = 'col-12';
 
   const chartOption = useMemo(() => {
     if (config.chartType === 'heatmap') {
@@ -193,21 +215,23 @@ function SavedChartCard({
     return buildSeriesOption(config, rows, theme);
   }, [config, heatCells, rows, theme]);
 
+  const nextWidthLabel: Record<SavedChart['width'], string> = {
+    third: '1/2 width',
+    half: '2/3 width',
+    two_thirds: 'full width',
+    full: '1/3 width',
+  };
+
   const headerButtons = (
     <>
       <button
         type="button"
         className="btn btn-ghost btn-sm"
-        onClick={onToggleWidth}
-        title={chart.width === 'full' ? 'Switch to half width' : 'Switch to full width'}
-        aria-label={
-          chart.width === 'full'
-            ? `Switch ${chart.title} to half width`
-            : `Switch ${chart.title} to full width`
-        }
+        onClick={onCycleWidth}
+        title={`Cycle width (${formatWidthButtonLabel(chart.width)} → switch to ${nextWidthLabel[chart.width]})`}
+        aria-label={`Switch ${chart.title} width from ${formatWidthButtonLabel(chart.width)} to ${nextWidthLabel[chart.width]}`}
       >
-        <ArrowLeftRight size={13} aria-hidden="true" />
-        <span>{chart.width === 'full' ? 'W: Full' : 'W: Half'}</span>
+        <span>{formatWidthButtonLabel(chart.width)}</span>
       </button>
       <button
         type="button"
@@ -220,15 +244,34 @@ function SavedChartCard({
             : `Switch ${chart.title} to full height`
         }
       >
-        <ArrowUpDown size={13} aria-hidden="true" />
-        <span>{isFullHeight ? 'H: Full' : 'H: Half'}</span>
+        <span>{formatHeightButtonLabel(chart.height)}</span>
       </button>
       <button
         type="button"
         className="btn btn-ghost btn-sm"
-        onClick={onMoveUp}
-        disabled={isFirst}
-        title="Move up / left"
+        onClick={() => onMove('left')}
+        disabled={!canMoveLeft}
+        title="Move left"
+        aria-label={`Move ${chart.title} left`}
+      >
+        <ArrowLeft size={13} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={() => onMove('right')}
+        disabled={!canMoveRight}
+        title="Move right"
+        aria-label={`Move ${chart.title} right`}
+      >
+        <ArrowRight size={13} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={() => onMove('up')}
+        disabled={!canMoveUp}
+        title="Move up (or isolate onto row above)"
         aria-label={`Move ${chart.title} up`}
       >
         <ArrowUp size={13} aria-hidden="true" />
@@ -236,9 +279,9 @@ function SavedChartCard({
       <button
         type="button"
         className="btn btn-ghost btn-sm"
-        onClick={onMoveDown}
-        disabled={isLast}
-        title="Move down / right"
+        onClick={() => onMove('down')}
+        disabled={!canMoveDown}
+        title="Move down (or isolate onto row below)"
         aria-label={`Move ${chart.title} down`}
       >
         <ArrowDown size={13} aria-hidden="true" />
@@ -346,6 +389,8 @@ export function CustomDashboardView({
   onUpdateCharts,
   onEditInExplorer,
 }: CustomDashboardViewProps) {
+  const rows = useMemo(() => packChartsIntoRows(charts), [charts]);
+
   if (charts.length === 0) {
     return (
       <section className="empty-hero" aria-label="Empty custom board">
@@ -359,53 +404,63 @@ export function CustomDashboardView({
     );
   }
 
-  const handleToggleWidth = (index: number) => {
+  const handleCycleWidth = (chartId: string) => {
+    onUpdateCharts(cycleChartWidthInBoard(charts, chartId));
+  };
+
+  const handleToggleHeight = (chartId: string) => {
     onUpdateCharts(
-      charts.map((c, i) =>
-        i === index ? { ...c, width: c.width === 'full' ? 'half' : 'full' } : c
+      charts.map((c) =>
+        c.id === chartId ? { ...c, height: c.height === 'full' ? 'half' : 'full' } : c
       )
     );
   };
 
-  const handleToggleHeight = (index: number) => {
-    onUpdateCharts(
-      charts.map((c, i) =>
-        i === index ? { ...c, height: c.height === 'full' ? 'half' : 'full' } : c
-      )
-    );
+  const handleMove = (chartId: string, dir: BoardMoveDirection) => {
+    onUpdateCharts(moveChartInBoard(charts, chartId, dir));
   };
 
-  const handleMove = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= charts.length) return;
-    const next = [...charts];
-    const [item] = next.splice(index, 1);
-    next.splice(target, 0, item);
-    onUpdateCharts(next);
-  };
-
-  const handleDelete = (index: number) => {
-    onUpdateCharts(charts.filter((_, i) => i !== index));
+  const handleDelete = (chartId: string) => {
+    onUpdateCharts(flattenRows(packChartsIntoRows(charts.filter((c) => c.id !== chartId))));
   };
 
   return (
-    <div className="dashboard-grid dashboard-grid-dense">
-      {charts.map((chart, index) => (
-        <SavedChartCard
-          key={chart.id}
-          chart={chart}
-          filters={filters}
-          theme={theme}
-          isFirst={index === 0}
-          isLast={index === charts.length - 1}
-          onToggleWidth={() => handleToggleWidth(index)}
-          onToggleHeight={() => handleToggleHeight(index)}
-          onMoveUp={() => handleMove(index, -1)}
-          onMoveDown={() => handleMove(index, 1)}
-          onDelete={() => handleDelete(index)}
-          onEditInExplorer={onEditInExplorer}
-        />
-      ))}
+    <div className="custom-board-rows">
+      {rows.map((row, rowIdx) => {
+        const placements = computeRowPlacements(row);
+        const rowKey = row.map((c) => c.id).join('|') || String(rowIdx);
+        return (
+          <div key={rowKey} className="custom-board-row">
+            {placements.map(({ chart, colStart, colSpan }, colIdx) => (
+              <div
+                key={chart.id}
+                className="custom-board-slot"
+                style={
+                  {
+                    '--card-col-start': colStart,
+                    '--card-col-span': colSpan,
+                  } as CSSProperties
+                }
+              >
+                <SavedChartCard
+                  chart={chart}
+                  filters={filters}
+                  theme={theme}
+                  canMoveLeft={canMoveChart(rows, rowIdx, colIdx, 'left')}
+                  canMoveRight={canMoveChart(rows, rowIdx, colIdx, 'right')}
+                  canMoveUp={canMoveChart(rows, rowIdx, colIdx, 'up')}
+                  canMoveDown={canMoveChart(rows, rowIdx, colIdx, 'down')}
+                  onCycleWidth={() => handleCycleWidth(chart.id)}
+                  onToggleHeight={() => handleToggleHeight(chart.id)}
+                  onMove={(dir) => handleMove(chart.id, dir)}
+                  onDelete={() => handleDelete(chart.id)}
+                  onEditInExplorer={onEditInExplorer}
+                />
+              </div>
+            ))}
+          </div>
+        );
+      })}
     </div>
   );
 }

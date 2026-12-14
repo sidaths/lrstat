@@ -18,8 +18,17 @@ export interface PhotoRecord {
 
   focal_length: number | null;
   focal_length_bucket: string;
+  focal_length_35mm_raw?: number | null;
+  sensor_crop_factor?: number | null;
+  focal_length_35mm?: number | null;
+  focal_length_35mm_bucket?: string;
+  sensor_format?: string;
+  camera_type?: string;
+  camera_mount?: string;
   aperture: number | null;
   aperture_bucket: string;
+  aperture_35mm?: number | null;
+  aperture_35mm_bucket?: string;
   shutter_seconds: number | null;
   shutter_label: string;
   shutter_bucket: string;
@@ -103,6 +112,7 @@ export interface AliasRule {
 export interface FieldCleanupRules {
   regexes: RegexRule[];
   aliases: AliasRule[];
+  postRegexes?: RegexRule[];
 }
 
 export interface CleanupRules {
@@ -111,6 +121,7 @@ export interface CleanupRules {
   country: FieldCleanupRules;
   cameraBrand: FieldCleanupRules;
   lensBrand: FieldCleanupRules;
+  cropFactor: FieldCleanupRules;
 }
 
 export type MediaFilter = 'photos' | 'all' | 'videos';
@@ -120,6 +131,13 @@ export type PickFilter = 'all' | 'picked' | 'unflagged' | 'rejected';
 export type GpsFilter = 'all' | 'with_gps' | 'without_gps';
 
 export type EditStatusFilter = 'all' | 'edited' | 'unedited';
+
+export interface GpsViewportBounds {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
 
 export type EditFeatureKey =
   | 'cropped'
@@ -146,6 +164,12 @@ export interface GlobalFilters {
   cameras: string[];
   camerasMatchNone: boolean;
   cameraBrands: string[];
+  sensorFormats: string[];
+  sensorFormatsMatchNone: boolean;
+  cameraTypes: string[];
+  cameraTypesMatchNone: boolean;
+  cameraMounts: string[];
+  cameraMountsMatchNone: boolean;
   lenses: string[];
   lensesMatchNone: boolean;
   lensBrands: string[];
@@ -172,7 +196,9 @@ export interface GlobalFilters {
   includeOfflineGps: boolean;
   excludeInvalidDates: boolean;
   excludeVirtualCopies: boolean;
+  locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
+  focalLength35mmBucket: string | null;
   apertureBucket: string | null;
   isoBucket: string | null;
   shutterBucket: string | null;
@@ -204,10 +230,16 @@ export type DimensionKey =
   | 'hour'
   | 'camera'
   | 'camera_brand'
+  | 'sensor_format'
+  | 'camera_type'
+  | 'camera_mount'
+  | 'crop_factor'
   | 'lens'
   | 'lens_brand'
   | 'focal_length_bucket'
+  | 'focal_length_35mm_bucket'
   | 'aperture_bucket'
+  | 'aperture_35mm_bucket'
   | 'shutter_bucket'
   | 'iso_bucket'
   | 'country'
@@ -241,7 +273,10 @@ export type MetricKey =
   | 'avg_iso'
   | 'median_iso'
   | 'avg_focal_length'
+  | 'avg_focal_length_35mm'
   | 'avg_aperture'
+  | 'avg_aperture_35mm'
+  | 'avg_crop_factor'
   | 'distinct_days'
   | 'total_megapixels';
 
@@ -265,11 +300,16 @@ export interface ExplorerChartConfig {
   colorScale?: ColorScaleMode;
 }
 
+export type SavedChartWidth = 'third' | 'half' | 'two_thirds' | 'full';
+
+export type SavedChartHeight = 'half' | 'full';
+
 export interface SavedChart {
   id: string;
   title: string;
-  width: 'half' | 'full';
-  height?: 'half' | 'full';
+  width: SavedChartWidth;
+  height?: SavedChartHeight;
+  row?: number;
   config: ExplorerChartConfig;
   createdAt: string;
 }

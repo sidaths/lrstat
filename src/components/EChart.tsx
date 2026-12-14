@@ -1,15 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
-import { Download, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Camera, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
+  buildActiveLegendPatch,
+  buildActiveMultiSeriesMedianPatch,
   ensureWorldMapRegistered,
   extractLegendNames,
+  hasInteractiveSeriesLegend,
+  hasMultiSeriesMedians,
   isWorldMapRegistered,
+  MULTI_SERIES_MEDIAN_ID_PREFIX,
   resolveResponsiveLegend,
 } from '../lib/chartOptions';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 import { perfMonitor } from '../lib/perfMonitor';
+import { unprojectMercatorY } from '../lib/gpsMapUtils';
 
 export interface GeoRoamInfo {
   zoom: number;
@@ -17,20 +23,45 @@ export interface GeoRoamInfo {
   bounds: { minLat: number; maxLat: number; minLon: number; maxLon: number };
 }
 
+/**
+ * Clears ZRender's cached hover target on global pointer exit so re-entering
+ * directly onto the same element fires `mouseover` cleanly.
+ */
+export function clearZRenderHoverTarget(chart: ECharts): void {
+  if (chart.isDisposed()) return;
+  const zr = chart.getZr() as unknown as {
+    handler?: {
+      _hovered?: {
+        target?: unknown;
+        topTarget?: unknown;
+      };
+    };
+  };
+  const hovered = zr.handler?._hovered;
+  if (hovered) {
+    hovered.target = undefined;
+    hovered.topTarget = undefined;
+  }
+}
+
 export interface EChartCardProps {
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   option: EChartsOption;
   height?: number;
   className?: string;
   loading?: boolean;
   emptyMessage?: string;
   mergeOption?: boolean;
+  bare?: boolean;
   headerRight?: React.ReactNode;
+  fullscreen?: { isFullscreen: boolean; toggleFullscreen: () => void };
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
   onGeoRoam?: (info: GeoRoamInfo) => void;
   onChartReady?: (chart: ECharts | null) => void;
+  onRendered?: () => void;
   onOpenInExplorer?: () => void;
+  openInExplorerDisabledReason?: string;
 }
 
 function optionUsesWorldMap(opt: EChartsOption): boolean {
@@ -69,11 +100,15 @@ export function EChartCard({
   loading = false,
   emptyMessage,
   mergeOption = false,
+  bare = false,
   headerRight,
+  fullscreen,
   onPointClick,
   onGeoRoam,
   onChartReady,
+  onRendered,
   onOpenInExplorer,
+  openInExplorerDisabledReason,
 }: EChartCardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<ECharts | null>(null);
@@ -83,6 +118,8 @@ export function EChartCard({
   geoRoamRef.current = onGeoRoam;
   const chartReadyRef = useRef(onChartReady);
   chartReadyRef.current = onChartReady;
+  const renderedRef = useRef(onRendered);
+  renderedRef.current = onRendered;
   const optionRef = useRef(option);
   optionRef.current = option;
   const mergeOptionRef = useRef(mergeOption);
@@ -96,9 +133,13 @@ export function EChartCard({
   const legendPageRef = useRef(0);
   const legendSelectedRef = useRef<Record<string, boolean>>({});
   const legendNamesKeyRef = useRef('');
+  const activeMedianSeriesRef = useRef<string | null>(null);
+  const clearMedianRafRef = useRef<number | null>(null);
+  const internalHighlightRef = useRef(false);
   const hasHost = !emptyMessage;
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
-  const { isFullscreen, toggleFullscreen } = usePanelFullscreen();
+  const localFullscreen = usePanelFullscreen();
+  const { isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);
@@ -134,15 +175,157 @@ export function EChartCard({
     endMountSpan?.();
     chartReadyRef.current?.(chart);
 
+    const cancelPendingMedianClear = () => {
+      if (clearMedianRafRef.current !== null) {
+        cancelAnimationFrame(clearMedianRafRef.current);
+        clearMedianRafRef.current = null;
+      }
+    };
+
+    const applyActiveMedianSeries = (nextSeries: string | null) => {
+      cancelPendingMedianClear();
+      if (
+        chart.isDisposed() ||
+        (!hasMultiSeriesMedians(optionRef.current) &&
+          !hasInteractiveSeriesLegend(optionRef.current))
+      ) {
+        return;
+      }
+      if (nextSeries !== null && legendSelectedRef.current[nextSeries] === false) {
+        return;
+      }
+      const prevSeries = activeMedianSeriesRef.current;
+      if (prevSeries === nextSeries) {
+        return;
+      }
+      activeMedianSeriesRef.current = nextSeries;
+      const medianPatch = buildActiveMultiSeriesMedianPatch(optionRef.current, nextSeries);
+      const legendPatch = buildActiveLegendPatch(
+        optionRef.current,
+        hostWidthRef.current || 640,
+        legendPageRef.current,
+        nextSeries,
+        legendSelectedRef.current
+      );
+      if (!medianPatch && !legendPatch) {
+        return;
+      }
+      chart.setOption(
+        {
+          ...(medianPatch ?? {}),
+          ...(legendPatch ?? {}),
+        },
+        { notMerge: false }
+      );
+      if (nextSeries !== null) {
+        internalHighlightRef.current = true;
+        try {
+          chart.dispatchAction({ type: 'highlight', seriesName: nextSeries });
+        } finally {
+          internalHighlightRef.current = false;
+        }
+      } else if (prevSeries !== null) {
+        internalHighlightRef.current = true;
+        try {
+          chart.dispatchAction({ type: 'downplay', seriesName: prevSeries });
+        } finally {
+          internalHighlightRef.current = false;
+        }
+      }
+    };
+
+    const scheduleMedianClear = () => {
+      if (activeMedianSeriesRef.current === null || clearMedianRafRef.current !== null) {
+        return;
+      }
+      clearMedianRafRef.current = requestAnimationFrame(() => {
+        clearMedianRafRef.current = null;
+        applyActiveMedianSeries(null);
+      });
+    };
+
     chart.on('legendselectchanged', (params: unknown) => {
       const sel = (params as { selected?: Record<string, boolean> })?.selected;
       if (sel) {
         legendSelectedRef.current = { ...legendSelectedRef.current, ...sel };
+        if (
+          activeMedianSeriesRef.current !== null &&
+          legendSelectedRef.current[activeMedianSeriesRef.current] === false
+        ) {
+          applyActiveMedianSeries(null);
+        }
+      }
+    });
+
+    chart.on('mouseover', (params: unknown) => {
+      const p = params as {
+        componentType?: unknown;
+        seriesName?: unknown;
+        seriesId?: unknown;
+      };
+      const seriesId = String(p?.seriesId ?? '');
+      const isMedianMarkLine =
+        p?.componentType === 'markLine' && seriesId.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX);
+      const isRealSeries =
+        p?.componentType === 'series' && !seriesId.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX);
+      if (
+        (isRealSeries || isMedianMarkLine) &&
+        typeof p.seriesName === 'string' &&
+        p.seriesName.length > 0
+      ) {
+        applyActiveMedianSeries(p.seriesName);
+      }
+    });
+
+    chart.on('mouseout', (params: unknown) => {
+      const p = params as { componentType?: unknown };
+      if (p?.componentType === 'series' || p?.componentType === 'markLine') {
+        scheduleMedianClear();
+      }
+    });
+
+    chart.on('globalout', () => {
+      clearZRenderHoverTarget(chart);
+      applyActiveMedianSeries(null);
+    });
+
+    chart.on('highlight', (params: unknown) => {
+      if (internalHighlightRef.current) return;
+      const p = params as {
+        seriesName?: unknown;
+        batch?: Array<{ seriesName?: unknown }>;
+      };
+      const name =
+        typeof p?.seriesName === 'string' && p.seriesName.length > 0
+          ? p.seriesName
+          : typeof p?.batch?.[0]?.seriesName === 'string' && p.batch[0].seriesName.length > 0
+            ? p.batch[0].seriesName
+            : null;
+      if (name) {
+        applyActiveMedianSeries(name);
+      }
+    });
+
+    chart.on('downplay', () => {
+      if (!internalHighlightRef.current) {
+        scheduleMedianClear();
       }
     });
 
     chart.on('click', (params: unknown) => {
-      const p = params as { name?: string; seriesName?: string; value?: unknown };
+      const p = params as {
+        componentType?: unknown;
+        seriesId?: unknown;
+        name?: string;
+        seriesName?: string;
+        value?: unknown;
+      };
+      if (
+        p?.componentType === 'markLine' ||
+        String(p?.seriesId ?? '').startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX)
+      ) {
+        return;
+      }
       if (clickRef.current && p?.name !== undefined) {
         clickRef.current({
           name: String(p.name),
@@ -156,19 +339,25 @@ export function EChartCard({
       if (!geoRoamRef.current) return;
       const opt = chart.getOption() as {
         geo?: Array<{ zoom?: number; center?: [number, number] }>;
+        series?: Array<{ type?: string; zoom?: number; center?: [number, number] }>;
       };
       const geoEntry = opt?.geo?.[0];
-      if (!geoEntry) return;
-      const zoom = Number(geoEntry.zoom ?? 1);
+      const mapSeriesEntry = !geoEntry
+        ? opt?.series?.find((s) => s?.type === 'map')
+        : undefined;
+      const coordEntry = geoEntry ?? mapSeriesEntry;
+      if (!coordEntry) return;
+      const zoom = Number(coordEntry.zoom ?? 1);
       const center: [number, number] =
-        Array.isArray(geoEntry.center) && geoEntry.center.length === 2
-          ? [Number(geoEntry.center[0]), Number(geoEntry.center[1])]
+        Array.isArray(coordEntry.center) && coordEntry.center.length === 2
+          ? [Number(coordEntry.center[0]), Number(coordEntry.center[1])]
           : [0, 20];
 
       const w = chart.getWidth();
       const h = chart.getHeight();
-      const tl = chart.convertFromPixel({ geoIndex: 0 }, [0, 0]);
-      const br = chart.convertFromPixel({ geoIndex: 0 }, [w, h]);
+      const finder = geoEntry ? { geoIndex: 0 } : { seriesIndex: 0 };
+      const tl = chart.convertFromPixel(finder, [0, 0]);
+      const br = chart.convertFromPixel(finder, [w, h]);
       const valid =
         Array.isArray(tl) &&
         Array.isArray(br) &&
@@ -177,13 +366,18 @@ export function EChartCard({
         Number.isFinite(br[0]) &&
         Number.isFinite(br[1]);
 
+      const isMercatorWorld = optionUsesWorldMap(optionRef.current);
       const bounds = valid
-        ? {
-            minLat: Math.max(-90, Math.min(tl[1], br[1])),
-            maxLat: Math.min(90, Math.max(tl[1], br[1])),
-            minLon: Math.max(-180, Math.min(tl[0], br[0])),
-            maxLon: Math.min(180, Math.max(tl[0], br[0])),
-          }
+        ? (() => {
+            const latA = isMercatorWorld ? unprojectMercatorY(tl[1]) : tl[1];
+            const latB = isMercatorWorld ? unprojectMercatorY(br[1]) : br[1];
+            return {
+              minLat: Math.max(-90, Math.min(latA, latB)),
+              maxLat: Math.min(90, Math.max(latA, latB)),
+              minLon: Math.max(-180, Math.min(tl[0], br[0])),
+              maxLon: Math.min(180, Math.max(tl[0], br[0])),
+            };
+          })()
         : { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 };
 
       geoRoamRef.current({ zoom, center, bounds });
@@ -211,6 +405,8 @@ export function EChartCard({
             legendPageRef.current = resolved.page;
             setLegendPage(resolved.page);
             setLegendTotalPages(resolved.totalPages);
+            cancelPendingMedianClear();
+            activeMedianSeriesRef.current = null;
             chart.setOption(
               applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
               mergeOptionRef.current
@@ -221,6 +417,8 @@ export function EChartCard({
             const adapted = applyResponsiveHeatmapGrid(optionRef.current, w);
             hostWidthRef.current = w;
             if (adapted !== optionRef.current) {
+              cancelPendingMedianClear();
+              activeMedianSeriesRef.current = null;
               chart.setOption(
                 applyAnimationDefaults(adapted),
                 mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
@@ -236,6 +434,8 @@ export function EChartCard({
       if (resizeRafId !== null) {
         cancelAnimationFrame(resizeRafId);
       }
+      cancelPendingMedianClear();
+      activeMedianSeriesRef.current = null;
       ro.disconnect();
       hasAppliedOptionRef.current = false;
       chartReadyRef.current?.(null);
@@ -274,6 +474,11 @@ export function EChartCard({
     setLegendTotalPages(resolved.totalPages);
     const isInitial = !hasAppliedOptionRef.current;
     hasAppliedOptionRef.current = true;
+    if (clearMedianRafRef.current !== null) {
+      cancelAnimationFrame(clearMedianRafRef.current);
+      clearMedianRafRef.current = null;
+    }
+    activeMedianSeriesRef.current = null;
     chartRef.current.setOption(
       applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
       isInitial || !mergeOption
@@ -281,6 +486,15 @@ export function EChartCard({
         : { notMerge: false, replaceMerge: ['legend'] }
     );
     endSetOptionSpan?.();
+    let renderedRafId: number | null = requestAnimationFrame(() => {
+      renderedRafId = null;
+      renderedRef.current?.();
+    });
+    return () => {
+      if (renderedRafId !== null) {
+        cancelAnimationFrame(renderedRafId);
+      }
+    };
   }, [option, hasHost, mergeOption, worldMapReady]);
 
   useEffect(() => {
@@ -292,6 +506,11 @@ export function EChartCard({
 
   const handleLegendPageChange = (nextPage: number) => {
     const clamped = Math.max(0, Math.min(nextPage, legendTotalPages - 1));
+    if (clearMedianRafRef.current !== null) {
+      cancelAnimationFrame(clearMedianRafRef.current);
+      clearMedianRafRef.current = null;
+    }
+    activeMedianSeriesRef.current = null;
     legendPageRef.current = clamped;
     setLegendPage(clamped);
     const resolved = resolveResponsiveLegend(
@@ -322,6 +541,33 @@ export function EChartCard({
     a.click();
   };
 
+  if (bare) {
+    if (emptyMessage) {
+      return (
+        <div
+          style={{
+            blockSize: isFullscreen ? '100%' : height || '100%',
+            display: 'grid',
+            placeItems: 'center',
+            color: 'var(--text-muted)',
+          }}
+        >
+          {emptyMessage}
+        </div>
+      );
+    }
+    return (
+      <div
+        ref={hostRef}
+        className="chart-host"
+        style={{
+          blockSize: isFullscreen ? '100%' : height || '100%',
+          opacity: loading ? 0.5 : 1,
+        }}
+      />
+    );
+  }
+
   return (
     <section className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
       <PanelHeader
@@ -330,13 +576,18 @@ export function EChartCard({
         toolbar={headerRight}
         cornerActions={
           <>
-            {onOpenInExplorer && (
+            {(onOpenInExplorer || openInExplorerDisabledReason) && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={onOpenInExplorer}
-                title="Open in Chart Explorer"
-                aria-label={`Open ${title} in Chart Explorer`}
+                disabled={!onOpenInExplorer}
+                title={openInExplorerDisabledReason ?? 'Open in Chart Explorer'}
+                aria-label={
+                  openInExplorerDisabledReason
+                    ? `Open ${title} in Chart Explorer (${openInExplorerDisabledReason})`
+                    : `Open ${title} in Chart Explorer`
+                }
               >
                 <Compass size={14} aria-hidden="true" />
               </button>
@@ -345,10 +596,10 @@ export function EChartCard({
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={handleDownloadPng}
-              title="Download PNG"
-              aria-label={`Download ${title} as PNG`}
+              title="Save chart screenshot (PNG)"
+              aria-label={`Save ${title} screenshot as PNG`}
             >
-              <Download size={14} aria-hidden="true" />
+              <Camera size={14} aria-hidden="true" />
             </button>
             <FullscreenButton
               isFullscreen={isFullscreen}

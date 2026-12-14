@@ -65,8 +65,8 @@ export interface PanelHeaderProps {
 }
 
 /**
- * Shared panel header keeping top-right corner actions pinned while letting
- * titles and subtitles wrap cleanly inside the remaining inline track.
+ * Shared panel header keeping title, toolbar controls, and corner actions aligned
+ * on the first row while subtitles span the full card width below.
  */
 export function PanelHeader({
   title,
@@ -75,15 +75,11 @@ export function PanelHeader({
   cornerActions,
 }: PanelHeaderProps) {
   return (
-    <div className={`card-header panel-corner-row${toolbar ? ' has-toolbar' : ''}`}>
-      <div className="panel-corner-main card-heading">
-        <h3 className="card-title">{title}</h3>
-        {subtitle && <p className="card-subtitle">{subtitle}</p>}
-      </div>
+    <div className={`card-header${toolbar ? ' has-toolbar' : ''}`}>
+      <h3 className="card-title">{title}</h3>
       {toolbar && <div className="card-toolbar">{toolbar}</div>}
-      {cornerActions && (
-        <div className="panel-corner-actions card-actions">{cornerActions}</div>
-      )}
+      {cornerActions && <div className="card-actions">{cornerActions}</div>}
+      {subtitle && <p className="card-subtitle">{subtitle}</p>}
     </div>
   );
 }
