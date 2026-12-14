@@ -50,4 +50,38 @@ describe('bundled sample snapshot', () => {
       total: 3415, virtualCopies: 53, totalIncludingVirtualCopies: 3468,
     });
   });
+
+  it.each([
+    ['none', 'count'],
+    ['none', 'percentile'],
+    ['camera', 'count'],
+    ['camera', 'percentile'],
+  ] as const)('keeps every month with %s breakdown and %s ranking', async (breakdownDim, topMode) => {
+    const rows = await engine.queryExplorer({
+      chartType: 'line', xDim: 'year_month', yDim: 'month', breakdownDim,
+      topN: 3, topMode, topPercentile: 50,
+      metric: 'count', sortOrder: 'dim_asc', hideUnknown: false,
+    }, defaults);
+    const months = [...new Set(rows.map(r => r.x_val))];
+    expect(months).toHaveLength(96);
+    expect(months[0]).toBe('2019-01');
+    expect(months.at(-1)).toBe('2026-12');
+    expect(rows.reduce((sum, r) => sum + r.row_count, 0)).toBe(3415);
+    expect(rows.reduce((sum, r) => sum + r.metric_val, 0)).toBe(3415);
+    if (breakdownDim === 'camera') {
+      const series = new Set(rows.map(r => r.series_val));
+      expect(series.has('Other')).toBe(true);
+      if (topMode === 'count') expect(series.size).toBe(4);
+    }
+  });
+
+  it.each([3, 15])('returns exactly the requested top %i lenses', async (topN) => {
+    const rows = await engine.queryExplorer({
+      chartType: 'hbar', xDim: 'lens', yDim: 'month', breakdownDim: 'none',
+      metric: 'count', topN, sortOrder: 'metric_desc', hideUnknown: true,
+    }, defaults);
+    expect(rows).toHaveLength(topN);
+    const counts = rows.map(r => r.metric_val);
+    expect(counts).toEqual([...counts].sort((a, b) => b - a));
+  });
 });

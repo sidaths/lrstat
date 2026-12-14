@@ -132,7 +132,7 @@ describe('sqlQueryBuilder', () => {
       filters
     );
     expect(sql).toContain('CROSS JOIN UNNEST(keywords)');
-    expect(sql).toContain('LIMIT 30');
+    expect(sql).toContain('LIMIT 15');
   });
 
   it('builds Top-N + Other CTE for stacked breakdown charts and 2D heatmaps', () => {
