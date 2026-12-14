@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Map as MapLibreMap,
   setWorkerUrl,
@@ -104,6 +104,12 @@ export default function WorldMapView(props: WorldMapViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const syncRef = useRef<(() => void) | null>(null);
+  const legendHover = useRef<[number, number] | null>(null);
+  const handleLegendHover = useCallback((next: [number, number] | null) => {
+    if (next === legendHover.current) return;
+    legendHover.current = next;
+    syncRef.current?.();
+  }, []);
   const clearHoverRef = useRef<(() => void) | null>(null);
   const latest = useRef({ props, range });
   latest.current = { props, range };
@@ -261,7 +267,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
       const update = createOverlayUpdater(map, theme, atlas);
       syncRef.current = () => {
         clearHoverRef.current?.();
-        update(latest.current.props, latest.current.range);
+        update(latest.current.props, latest.current.range, legendHover.current);
       };
       syncRef.current();
     };
@@ -310,6 +316,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
           data={countries}
           range={range}
           onChange={range => setSelection({ data: countries, range })}
+          onHover={handleLegendHover}
           theme={theme}
         />
       )}

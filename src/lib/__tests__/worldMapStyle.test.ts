@@ -91,6 +91,34 @@ describe('countryColors', () => {
     expect(countryColors(atlas, undefined, [0, 1]).size).toBe(0);
   });
 
+  it('temporarily highlights only visible legend matches and restores their original colours', () => {
+    const map = { setFeatureState: vi.fn(), removeFeatureState: vi.fn() };
+    const update = createOverlayUpdater(map as unknown as MapLibreMap, 'dark', atlas);
+    const highlighted = { color: getThemeColors('dark').mapEmphasisArea };
+    const target = (id: number) => ({ source: COUNTRY_SOURCE, id });
+    const rows = { countries: data };
+    update(rows, [0, 0.25]);
+    map.setFeatureState.mockClear();
+
+    // Include measured zero and both Japanese geometries. France is outside
+    // the selected range, and Spain and Portugal have no measurement.
+    update(rows, [0, 0.25], [0, 1]);
+    expect(map.setFeatureState.mock.calls).toEqual([
+      [target(0), highlighted], [target(1), highlighted], [target(5), highlighted],
+    ]);
+    map.setFeatureState.mockClear();
+
+    // Moving the pointer changes only the fills that leave the hover band.
+    update(rows, [0, 0.25], [0.25, 0.25]);
+    expect(map.setFeatureState.mock.calls).toEqual([[target(0), { color: italy.color }]]);
+    map.setFeatureState.mockClear();
+    update(rows, [0, 0.25], null);
+    expect(map.setFeatureState.mock.calls).toEqual([
+      [target(1), { color: japan.color }], [target(5), { color: japan.color }],
+    ]);
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+  });
+
   it('switches local overlays in place and restores current points on a new style', () => {
     const setData = vi.fn();
     const map = {

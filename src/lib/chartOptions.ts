@@ -1562,18 +1562,36 @@ export function buildCountryMapData(
   const maxVal = Math.max(0, ...values);
   const gamma = config.colorScale === 'linear' ? 1 : computeAdaptiveHeatmapGamma(values);
   const ramp = getThemeColors(theme).mapVisualRange;
+  const scale = (raw: number) => scaleAdaptiveHeatmapValue(raw, maxVal, gamma);
+  const unscale = (value: number) => unscaleAdaptiveHeatmapValue(value, maxVal, gamma);
   const entries = rawEntries.map(({ name, rawValue }) => {
-    const value = scaleAdaptiveHeatmapValue(rawValue, maxVal, gamma);
+    const value = scale(rawValue);
     return { name, rawValue, value, color: echarts.color.lerp(value, ramp) };
   });
   const suffix = metricSuffix(config.metric);
   const formatValue = (raw: number) => `${raw.toLocaleString()}${suffix}`;
   const integral = config.metric === 'count' || config.metric === 'distinct_days';
   const formatScale = (scaled: number) => {
-    const raw = unscaleAdaptiveHeatmapValue(scaled, maxVal, gamma);
+    const raw = unscale(scaled);
     return formatValue(integral ? Math.round(raw) : raw);
   };
-  return { entries, formatValue, formatScale };
+  const formatBand = ([low, high]: [number, number]) => {
+    let min = unscale(low);
+    let max = unscale(high);
+    if (integral) {
+      // Round inwards. Test the nearest integers on the original scale so
+      // floating-point error in the inverse cannot drop an exact match.
+      min = Math.round(min);
+      max = Math.round(max);
+      if (scale(min) < low) min++;
+      if (scale(max) > high) max--;
+      if (min > max) return 'No matches';
+    }
+    const a = formatValue(min);
+    const b = formatValue(max);
+    return a === b ? a : `${a} – ${b}`;
+  };
+  return { entries, formatValue, formatScale, formatBand };
 }
 
 export type CountryMapData = ReturnType<typeof buildCountryMapData>;

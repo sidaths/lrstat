@@ -285,6 +285,11 @@ Preserve the full applied location filter until the user changes it.
   Check hovering, keyboard and pointer legend controls, theme changes,
   fullscreen and PNG export. Changing a legend handle should leave the
   underlying rows alone. Check a fractional percentage and a missing value.
+  Hover the colour scale on both linear and adaptive maps. The 12-pixel
+  band follows ECharts and compares positions on the rendered scale. The
+  label shows the original metric. Only countries inside the selected
+  range should light up. Leaving the scale should restore their colours
+  without moving either handle or changing any filter.
 - Test a phone-sized map and a wide desktop card at reset. Block WebGL
   separately from blocking tile requests to exercise both fallback paths.
 - Enter and exit fullscreen on Travel's World Photo Coverage in both modes,

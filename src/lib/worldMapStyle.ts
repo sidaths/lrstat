@@ -57,14 +57,18 @@ export function localMapStyle(atlas: WorldGeoJson, theme: ResolvedTheme): StyleS
 export function countryColors(
   atlas: WorldGeoJson,
   data: CountryMapData | undefined,
-  [min, max]: [number, number]
+  [min, max]: [number, number],
+  highlight?: { range: [number, number]; color: string }
 ): Map<number, string> {
   const colors = new Map<number, string>();
   if (!data) return colors;
   const byName = new Map(data.entries.map(entry => [entry.name, entry]));
   atlas.features.forEach(({ properties }, id) => {
     const entry = byName.get(properties.name);
-    if (entry && entry.value >= min && entry.value <= max) colors.set(id, entry.color);
+    if (!entry || entry.value < min || entry.value > max) return;
+    // Change the fill only. Direct country hover still takes precedence in the style.
+    const active = highlight && entry.value >= highlight.range[0] && entry.value <= highlight.range[1];
+    colors.set(id, active ? highlight.color : entry.color);
   });
   return colors;
 }
@@ -94,14 +98,17 @@ function gpsCircleLayer(theme: ResolvedTheme): CircleLayerSpecification {
 // Each loaded style has its own sources and feature state. Discard this
 // cache on style replacement, while keeping it for filter and legend changes.
 export function createOverlayUpdater(map: MapLibreMap, theme: ResolvedTheme, atlas?: WorldGeoJson) {
+  const { mapEmphasisArea } = getThemeColors(theme);
   let colors = new Map<number, string>();
   let lastPoints: GpsPointRow[] | undefined;
   return (
     { countries, points }: { countries?: CountryMapData; points?: GpsPointRow[] },
-    range: [number, number]
+    range: [number, number],
+    legendHover: [number, number] | null = null
   ) => {
     if (atlas) {
-      const next = countryColors(atlas, countries, range);
+      const highlight = legendHover ? { range: legendHover, color: mapEmphasisArea } : undefined;
+      const next = countryColors(atlas, countries, range, highlight);
       for (const id of colors.keys()) {
         if (!next.has(id)) map.removeFeatureState({ source: COUNTRY_SOURCE, id }, 'color');
       }

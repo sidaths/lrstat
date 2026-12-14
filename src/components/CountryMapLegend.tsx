@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { getThemeColors, type CountryMapData } from '../lib/chartOptions';
 import type { ResolvedTheme } from '../types/photo';
 import './CountryMapLegend.css';
@@ -7,6 +8,7 @@ type Range = [number, number];
 interface CountryMapLegendProps {
   range: Range;
   onChange: (range: Range) => void;
+  onHover?: (range: Range | null) => void;
   data: CountryMapData;
   theme: ResolvedTheme;
 }
@@ -14,10 +16,40 @@ interface CountryMapLegendProps {
 const WIDTH = 182;
 const INSET = 12;
 
-export function CountryMapLegend({ range, onChange, data, theme }: CountryMapLegendProps) {
+// ECharts links a 12 CSS pixel band to the countries under the same part of
+// the colour scale. Measure the ramp itself, excluding the slider thumb insets.
+export function countryLegendHoverRange(offset: number, width: number): Range | null {
+  if (width <= 0) return null;
+  const x = Math.max(0, Math.min(width, offset));
+  return [Math.max(0, (x - 6) / width), Math.min(1, (x + 6) / width)];
+}
+
+export function CountryMapLegend({ range, onChange, onHover, data, theme }: CountryMapLegendProps) {
   const [low, high] = range;
   const { mapVisualRange, mapArea } = getThemeColors(theme);
   const labels = range.map(data.formatScale);
+  const ramp = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<Range | null>(null);
+  const showPreview = (next: Range | null) => {
+    setPreview(next);
+    onHover?.(next);
+  };
+  const clearPreview = () => showPreview(null);
+  useEffect(() => {
+    setPreview(null);
+    window.addEventListener('blur', clearPreview);
+    return () => {
+      window.removeEventListener('blur', clearPreview);
+      onHover?.(null);
+    };
+  }, [data, onHover]);
+
+  const previewHandle = (input: HTMLInputElement) => {
+    if (!input.matches(':focus-visible') || !ramp.current) return;
+    const { width } = ramp.current.getBoundingClientRect();
+    showPreview(countryLegendHoverRange(input.valueAsNumber * width, width));
+  };
+  const position = preview ? `${(preview[0] + preview[1]) * 50}%` : '';
   // Give each point on the track to its nearest handle. Even when both handles
   // meet, a click on either side can still expand the selection.
   const split = `calc(8px + (100% - 16px) * ${(low + high) / 2})`;
@@ -27,14 +59,37 @@ export function CountryMapLegend({ range, onChange, data, theme }: CountryMapLeg
       role="group"
       aria-label="Country colour scale"
       style={{ width: WIDTH, left: INSET, bottom: INSET }}
+      onPointerMove={event => {
+        if (event.buttons || event.pointerType === 'touch' || !ramp.current) return;
+        const rect = ramp.current.getBoundingClientRect();
+        // Native range inputs extend 8px past the gradient on all sides.
+        if (event.clientY < rect.top - 8 || event.clientY > rect.bottom + 8 ||
+            event.clientX < rect.left - 8 || event.clientX > rect.right + 8) {
+          clearPreview();
+          return;
+        }
+        showPreview(countryLegendHoverRange(event.clientX - rect.left, rect.width));
+      }}
+      onPointerDown={clearPreview}
+      onPointerLeave={clearPreview}
+      onPointerCancel={clearPreview}
+      onBlur={clearPreview}
     >
-      <div className="country-map-ramp" style={{ backgroundColor: mapArea }}>
+      <div ref={ramp} className="country-map-ramp" style={{ backgroundColor: mapArea }}>
         <div
           style={{
             background: `linear-gradient(to right, ${mapVisualRange.join(',')})`,
             clipPath: `inset(0 ${(1 - high) * 100}% 0 ${low * 100}%)`,
           }}
         />
+        {preview && (
+          <div className="country-map-preview" aria-hidden="true">
+            <div style={{ left: position, transform: `translateX(-${position})` }}>
+              {data.formatBand(preview)}
+            </div>
+            <i style={{ left: `${preview[0] * 100}%`, width: `${(preview[1] - preview[0]) * 100}%` }} />
+          </div>
+        )}
       </div>
       {range.map((value, i) => (
         <input
@@ -48,6 +103,11 @@ export function CountryMapLegend({ range, onChange, data, theme }: CountryMapLeg
           aria-valuemin={i === 0 ? 0 : low}
           aria-valuemax={i === 0 ? high : 1}
           aria-valuetext={labels[i]}
+          onFocus={event => previewHandle(event.currentTarget)}
+          onKeyUp={event => {
+            if (event.key === 'Escape') clearPreview();
+            else previewHandle(event.currentTarget);
+          }}
           style={{
             clipPath: i === 0 ? `inset(0 calc(100% - ${split}) 0 0)` : `inset(0 0 0 ${split})`,
           }}

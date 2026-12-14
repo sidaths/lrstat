@@ -26,11 +26,38 @@
   inset: 10px 15px auto;
   height: 8px;
   border-radius: 4px;
-  overflow: hidden;
 }
 
-.country-map-ramp > div {
+.country-map-ramp > div:first-child {
   height: 100%;
+  border-radius: inherit;
+}
+
+.country-map-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.country-map-preview > div {
+  position: absolute;
+  bottom: calc(100% + 16px);
+  width: max-content;
+  max-width: 100%;
+  padding: 4px 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+  text-align: center;
+}
+
+.country-map-preview > i {
+  position: absolute;
+  inset-block: -2px;
+  border: 1px solid var(--text-primary);
+  box-shadow: 0 0 0 1px var(--bg-surface);
+  border-radius: 3px;
 }
 
 .country-map-legend input {
