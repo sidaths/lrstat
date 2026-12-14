@@ -47,13 +47,56 @@ async function openMap(t, canvas, query = '') {
     await page.waitForFunction(async () => {
       const { echarts } = await import('/src/lib/echartsCore.ts');
       window.getChart = () => echarts.getInstanceByDom(document.querySelector('.gps-map-stage .chart-host'));
-      return window.getChart()?.getOption()?.series?.[0]?.map === 'world';
+      const option = window.getChart()?.getOption();
+      return (option?.geo?.[0] ?? option?.series?.[0])?.map === 'world';
     });
   }
   return { page, errors, stage, button, subtitle, waitForItems };
 }
 
 for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} restores Travel history without recording layout changes`, async t => {
+    const canvas = renderer === 'ECharts';
+    const { page, errors, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark');
+    const changes = () => page.evaluate(() => window.travelChanges);
+    const pressed = name => button(name).getAttribute('aria-pressed');
+    assert.equal(await pressed('Clusters'), 'true');
+    assert.equal(await pressed('Count'), 'true');
+    assert.equal(await pressed('Location Names'), 'true');
+    await waitForItems(2);
+    await button('View World Photo Coverage full screen').click();
+    await button('Exit full screen for World Photo Coverage').click();
+    await waitForItems(2);
+    assert.deepEqual(await changes(), []);
+
+    await button('Reset map zoom').click();
+    await waitForItems(3);
+    await button('Countries').click();
+    await page.goBack();
+    await waitForItems(3);
+    await page.goBack();
+    await waitForItems(2);
+    await page.goForward();
+    await waitForItems(3);
+    assert.deepEqual(await changes(), [{ bounds: null }, { mode: 'choropleth' }]);
+
+    await button('Zoom in map').click();
+    await page.waitForFunction(() => window.travelChanges.length >= 3);
+    const zoomed = (await changes())[2].bounds;
+    assert.ok(zoomed && zoomed.maxLat > zoomed.minLat);
+    await button('Filter catalog to items in current map view').click();
+    const selection = () => page.locator('main').getAttribute('data-selection');
+    const applied = await selection();
+    assert.ok(applied);
+    await page.goBack();
+    await page.waitForFunction(() => history.state.bounds === null);
+    await page.goForward();
+    await page.waitForFunction(() => history.state.bounds !== null);
+    assert.equal(await selection(), applied);
+    assert.equal((await changes()).length, 3);
+    assert.deepEqual(errors, []);
+  });
+
   test(`${renderer} keeps counts and the applied selection aligned with the map`, async t => {
     const canvas = renderer === 'ECharts';
     const { page, errors, stage, button, subtitle, waitForItems } = await openMap(t, canvas);
