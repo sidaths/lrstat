@@ -140,3 +140,30 @@ Median, distinct days and keeper rate also need the original observations.
 Missing values sort last. Breakdown percentages describe the mix within
 each X, so ordering X by share of the entire selection uses its volume.
 Series ranking remains independent of the display order.
+
+## Explorer compatibility
+
+[Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on
+Custom Board. Keep charts, the underlying table and exports at the same
+level of aggregation. A percentage or median calculated per camera cannot
+be summed to recover a year's value.
+
+| Chart | Dimensions | Eligible metrics |
+| --- | --- | --- |
+| Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
+| Stacked bars | X and optional breakdown, required for 100% | Count, total megapixels, within-X shares |
+| Pie and treemap | One category | Count or total megapixels |
+| World map | Country, one value per country | All except cumulative |
+| Heatmap | Two different axes | All except cumulative |
+
+A pie's percentages describe the displayed slices, including any category
+limit. Select a grouped bar or table to compare rates, averages or medians.
+A running count requires a time dimension, an exposure or focal length
+bucket, rating, crop factor or sensor format. Metric sorting would destroy
+that sequence, so the editor allows either dimension direction.
+
+When changing charts the editor removes inapplicable breakdowns and fixes
+the map dimension to Country. An unsupported metric remains visible with
+an explanation. Saving and exporting resume after a valid choice. An
+incompatible saved chart shows guidance and keeps its original settings
+until the user edits it.

@@ -18,6 +18,7 @@ import {
   ensureWorldMapRegistered,
   formatChartDataSummary,
 } from '../lib/chartOptions';
+import { chartIssue, configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
 import {
@@ -460,7 +461,7 @@ export function ExplorerView({
   seedConfig,
   onSaveChart,
 }: ExplorerViewProps) {
-  const [config, setConfig] = useState<ExplorerChartConfig>(() => seedConfig ?? DEFAULT_CONFIG);
+  const [config, setConfig] = useState<ExplorerChartConfig>(() => configureExplorer(seedConfig ?? DEFAULT_CONFIG));
   const [rows, setRows] = useState<ExplorerRow[]>([]);
   const [heatCells, setHeatCells] = useState<HeatmapResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -471,7 +472,7 @@ export function ExplorerView({
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (seedConfig) setConfig(seedConfig);
+    if (seedConfig) setConfig(configureExplorer(seedConfig));
   }, [seedConfig]);
 
   const queryConfig = useMemo<ExplorerChartConfig>(
@@ -501,7 +502,14 @@ export function ExplorerView({
     ]
   );
 
+  const issue = chartIssue(queryConfig);
   useEffect(() => {
+    if (issue) {
+      setLoading(false);
+      setRows([]);
+      setHeatCells([]);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     (async () => {
@@ -540,9 +548,17 @@ export function ExplorerView({
     return () => {
       cancelled = true;
     };
-  }, [queryConfig, filters]);
+  }, [queryConfig, filters, issue]);
 
-  const limitTarget = explorerLimitTarget(config);
+  const limitTarget = config.metric === 'cumulative' && config.breakdownDim === 'none'
+    ? null : explorerLimitTarget(config);
+  const metrics = METRIC_GROUPS.map(group => ({
+    ...group,
+    options: group.options.map(option => {
+      const reason = metricIssue(config, option.value);
+      return reason ? { ...option, disabled: true, description: reason } : option;
+    }),
+  }));
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
   const mLabel = METRIC_LABELS.get(config.metric) ?? config.metric;
@@ -559,6 +575,7 @@ export function ExplorerView({
         : `${mLabel} by ${xLabel}`;
 
   const chartOption = useMemo(() => {
+    if (issue) return {};
     if (config.chartType === 'heatmap') {
       return buildHeatmapEChartOption(
         heatCells,
@@ -571,7 +588,7 @@ export function ExplorerView({
     }
     if (config.chartType === 'table') return {};
     return buildSeriesOption(config, rows, theme);
-  }, [config, heatCells, rows, theme]);
+  }, [config, heatCells, rows, theme, issue]);
 
   const tableRows = useMemo(
     () => config.chartType === 'heatmap'
@@ -616,7 +633,7 @@ export function ExplorerView({
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
-  const patch = (p: Partial<ExplorerChartConfig>) => setConfig((c) => ({ ...c, ...p }));
+  const patch = (p: Partial<ExplorerChartConfig>) => setConfig((c) => configureExplorer({ ...c, ...p }));
 
   return (
     <div className="explorer-layout">
@@ -662,20 +679,22 @@ export function ExplorerView({
           />
         </div>
 
-        <div className="form-group">
-          <label htmlFor="exp-x-dim">
-            {config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
-          </label>
-          <SearchableSelectDropdown
-            id="exp-x-dim"
-            ariaLabel={config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
-            groups={DIMENSION_GROUPS}
-            value={config.xDim}
-            searchPlaceholder="Search dimensions..."
-            popoverWidth={340}
-            onChange={(xDim) => patch({ xDim })}
-          />
-        </div>
+        {config.chartType !== 'world_map' ? (
+          <div className="form-group">
+            <label htmlFor="exp-x-dim">
+              {config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
+            </label>
+            <SearchableSelectDropdown
+              id="exp-x-dim"
+              ariaLabel={config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
+              groups={DIMENSION_GROUPS}
+              value={config.xDim}
+              searchPlaceholder="Search dimensions..."
+              popoverWidth={340}
+              onChange={(xDim) => patch({ xDim })}
+            />
+          </div>
+        ) : <span>Dimension · Country</span>}
 
         {config.chartType === 'heatmap' ? (
           <div className="form-group">
@@ -690,7 +709,7 @@ export function ExplorerView({
               onChange={(yDim) => patch({ yDim })}
             />
           </div>
-        ) : (
+        ) : supportsBreakdown(config.chartType) && (
           <div className="form-group">
             <label htmlFor="exp-breakdown">Breakdown / Color By</label>
             <SearchableSelectDropdown
@@ -710,7 +729,7 @@ export function ExplorerView({
           <SearchableSelectDropdown
             id="exp-metric"
             ariaLabel="Metric (Y)"
-            groups={METRIC_GROUPS}
+            groups={metrics}
             value={config.metric}
             searchPlaceholder="Search metrics..."
             popoverWidth={340}
@@ -750,18 +769,20 @@ export function ExplorerView({
           </div>
         )}
 
-        <div className="form-group">
-          <label htmlFor="exp-sort">Sort Order</label>
-          <SearchableSelectDropdown
-            id="exp-sort"
-            ariaLabel="Sort Order"
-            groups={SORT_ORDER_GROUPS}
-            value={config.sortOrder}
-            searchPlaceholder="Search sort orders..."
-            popoverWidth={310}
-            onChange={(sortOrder) => patch({ sortOrder })}
-          />
-        </div>
+        {config.chartType !== 'heatmap' && config.chartType !== 'world_map' && (
+          <div className="form-group">
+            <label htmlFor="exp-sort">Sort Order</label>
+            <SearchableSelectDropdown
+              id="exp-sort"
+              ariaLabel="Sort Order"
+              groups={config.metric === 'cumulative' ? [SORT_ORDER_GROUPS[1]] : SORT_ORDER_GROUPS}
+              value={config.sortOrder}
+              searchPlaceholder="Search sort orders..."
+              popoverWidth={310}
+              onChange={(sortOrder) => patch({ sortOrder })}
+            />
+          </div>
+        )}
 
         {limitTarget && (
           <div className="form-group">
@@ -875,6 +896,7 @@ export function ExplorerView({
             <button
               type="button"
               className="btn btn-primary"
+              disabled={Boolean(issue)}
               onClick={handleSave}
               style={{ flex: '1 0 100%' }}
             >
@@ -889,7 +911,8 @@ export function ExplorerView({
       </aside>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minInlineSize: 0 }}>
-        {config.chartType !== 'table' && (
+        {issue && <div className="error-banner" role="status">{issue}</div>}
+        {!issue && config.chartType !== 'table' && (
           <EChartCard
             title={autoTitle}
             subtitle={formatChartDataSummary(config, rows, heatCells)}
@@ -913,6 +936,7 @@ export function ExplorerView({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
+                  disabled={loading}
                   onClick={handleExportCsv}
                   title="Download CSV"
                   aria-label="Download underlying data as CSV"
@@ -924,7 +948,7 @@ export function ExplorerView({
           />
         )}
 
-        {(showTable || config.chartType === 'table') && (
+        {!issue && (showTable || config.chartType === 'table') && (
           <PanelCard
             title={`${autoTitle} — Underlying Data`}
             subtitle={`${tableRows.length.toLocaleString()} rows`}
@@ -932,6 +956,7 @@ export function ExplorerView({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                disabled={loading}
                 onClick={handleExportCsv}
                 title="Download CSV"
                 aria-label="Download underlying data as CSV"

@@ -13,6 +13,7 @@ import {
   ISO_BUCKET_ORDER,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
+import { metricIssue } from './explorerRules';
 import { loadWorldGeoJson } from './geoLookup';
 import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
@@ -1608,6 +1609,7 @@ export function buildSeriesOption(
   theme: 'dark' | 'light',
   containerWidth = 640
 ): EChartsOption {
+  if (metricIssue(config, config.metric)) return {};
   const tc = getThemeColors(theme);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
@@ -1633,12 +1635,40 @@ export function buildSeriesOption(
   const isPct = config.metric === 'pct' || isStacked100;
   const ySuffix = isPct || config.metric === 'keeper_rate' ? '%' : '';
 
-  if (config.chartType === 'pie') {
-    const totals = categories.map((cat) => {
-      let sum = 0;
-      for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
-      return { name: cat, value: sum };
-    });
+  if (config.chartType === 'pie' || config.chartType === 'treemap') {
+    // These queries already group by the displayed dimension. Pie shares
+    // describe the displayed categories after any ranking limit.
+    const totals = rows.flatMap(r =>
+      r.metric_val === null ? [] : [{ name: r.x_val, value: r.metric_val }]
+    );
+    if (config.chartType === 'treemap') {
+      return {
+        color: tc.palette,
+        tooltip: {
+          backgroundColor: tc.tooltipBg,
+          borderColor: tc.tooltipBorder,
+          textStyle: { color: tc.text },
+          extraCssText: tc.tooltipShadow,
+        },
+        series: [
+          {
+            type: 'treemap',
+            roam: false,
+            nodeClick: false,
+            breadcrumb: { show: false },
+            itemStyle: { borderColor: tc.surface, borderWidth: 2, gapWidth: 2 },
+            label: {
+              show: true,
+              formatter: '{b}\n{c}',
+              color: tc.treemapLabel,
+              textShadowColor: tc.treemapLabelShadow,
+              textShadowBlur: 3,
+            },
+            data: totals,
+          },
+        ],
+      };
+    }
     const legendLayout = computeLegendLayout(categories, containerWidth);
     return {
       color: tc.palette,
@@ -1659,40 +1689,6 @@ export function buildSeriesOption(
           itemStyle: { borderRadius: 4, borderColor: tc.surface, borderWidth: 2 },
           label: { color: tc.text, formatter: '{b}: {d}%' },
           labelLine: { lineStyle: { color: tc.muted } },
-          data: totals,
-        },
-      ],
-    };
-  }
-
-  if (config.chartType === 'treemap') {
-    const totals = categories.map((cat) => {
-      let sum = 0;
-      for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
-      return { name: cat, value: sum };
-    });
-    return {
-      color: tc.palette,
-      tooltip: {
-        backgroundColor: tc.tooltipBg,
-        borderColor: tc.tooltipBorder,
-        textStyle: { color: tc.text },
-        extraCssText: tc.tooltipShadow,
-      },
-      series: [
-        {
-          type: 'treemap',
-          roam: false,
-          nodeClick: false,
-          breadcrumb: { show: false },
-          itemStyle: { borderColor: tc.surface, borderWidth: 2, gapWidth: 2 },
-          label: {
-            show: true,
-            formatter: '{b}\n{c}',
-            color: tc.treemapLabel,
-            textShadowColor: tc.treemapLabelShadow,
-            textShadowBlur: 3,
-          },
           data: totals,
         },
       ],
