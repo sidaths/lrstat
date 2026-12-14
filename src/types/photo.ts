@@ -1,3 +1,5 @@
+import type { LensProfile } from '../lib/lensProfiles';
+
 // The sample and existing snapshots record inference without the method.
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
 export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
@@ -327,6 +329,7 @@ export interface WorkspaceConfig {
   version: number;
   theme: ThemePreference;
   cleanupRules: CleanupRules;
+  lensProfiles?: LensProfile[];
   savedCharts: SavedChart[];
 }
 
