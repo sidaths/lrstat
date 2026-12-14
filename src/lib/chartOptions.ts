@@ -1540,14 +1540,126 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
     : mixHexColor(hex, '#0f172a', 0.40);
 }
 
+type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder'>>;
+
+function metricSuffix(metric: SeriesConfig['metric']): string {
+  return metric === 'pct' || metric === 'keeper_rate' ? '%' : '';
+}
+
+/** Both map renderers colour normalized values but report the original measurements. */
+export function buildCountryMapData(
+  config: SeriesConfig,
+  rows: ExplorerRow[],
+  theme: 'dark' | 'light'
+) {
+  const rawEntries = rows.flatMap(({ x_val, metric_val }) =>
+    metric_val === null || !Number.isFinite(metric_val)
+      ? []
+      : [{ name: x_val, rawValue: metric_val }]
+  );
+  const values = rawEntries.map((entry) => entry.rawValue);
+  const maxVal = Math.max(0, ...values);
+  const gamma = config.colorScale === 'linear' ? 1 : computeAdaptiveHeatmapGamma(values);
+  const ramp = getThemeColors(theme).mapVisualRange;
+  const entries = rawEntries.map(({ name, rawValue }) => {
+    const value = scaleAdaptiveHeatmapValue(rawValue, maxVal, gamma);
+    return { name, rawValue, value, color: echarts.color.lerp(value, ramp) };
+  });
+  const suffix = metricSuffix(config.metric);
+  const formatValue = (raw: number) => `${raw.toLocaleString()}${suffix}`;
+  const integral = config.metric === 'count' || config.metric === 'distinct_days';
+  const formatScale = (scaled: number) => {
+    const raw = unscaleAdaptiveHeatmapValue(scaled, maxVal, gamma);
+    return formatValue(integral ? Math.round(raw) : raw);
+  };
+  return { entries, formatValue, formatScale };
+}
+
+export type CountryMapData = ReturnType<typeof buildCountryMapData>;
+
+export function buildCountryMapOption(
+  data: CountryMapData,
+  theme: 'dark' | 'light'
+): EChartsOption {
+  const tc = getThemeColors(theme);
+  const { entries, formatValue, formatScale } = data;
+  return {
+    backgroundColor: tc.mapOcean,
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: tc.tooltipBg,
+      borderColor: tc.tooltipBorder,
+      textStyle: { color: tc.text },
+      extraCssText: tc.tooltipShadow,
+      formatter: (params: unknown) => {
+        const p = params as {
+          name?: string;
+          data?: { rawValue?: number };
+          value?: unknown;
+        };
+        const label = escapeHtml(p.name || 'Unknown');
+        const raw = p.data?.rawValue;
+        if (typeof raw === 'number' && Number.isFinite(raw)) {
+          return `${label}: <b>${formatValue(raw)}</b>`;
+        }
+        return typeof p.value === 'number' && Number.isFinite(p.value)
+          ? `${label}: <b>${formatScale(p.value)}</b>`
+          : `${label}: No data`;
+      },
+    },
+    visualMap: {
+      min: 0,
+      max: 1,
+      precision: 4,
+      left: 12,
+      bottom: 12,
+      text: ['High', 'Low'],
+      calculable: true,
+      formatter: (val: unknown) => formatScale(Number(val ?? 0)),
+      inRange: { color: tc.mapVisualRange },
+      outOfRange: { color: [tc.mapArea] },
+      textStyle: { color: tc.text },
+    },
+    series: [
+      {
+        type: 'map',
+        map: 'world',
+        roam: true,
+        aspectScale: 1,
+        boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
+        center: ECHARTS_MERCATOR_WORLD_CENTER,
+        zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
+        scaleLimit: { min: 1, max: 200 },
+        emphasis: {
+          label: {
+            show: true,
+            color: tc.mapEmphasisLabel,
+            textBorderColor: tc.mapEmphasisLabelBorder,
+            textBorderWidth: 2,
+          },
+          itemStyle: { areaColor: tc.mapEmphasisArea },
+        },
+        itemStyle: {
+          areaColor: tc.mapArea,
+          borderColor: tc.mapBorder,
+        },
+        data: entries,
+      },
+    ],
+  };
+}
+
 export function buildSeriesOption(
-  config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
-    Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder'>>,
+  config: SeriesConfig,
   rows: ExplorerRow[],
   theme: 'dark' | 'light',
   containerWidth = 640
 ): EChartsOption {
   if (metricIssue(config, config.metric)) return {};
+  if (config.chartType === 'world_map') {
+    return buildCountryMapOption(buildCountryMapData(config, rows, theme), theme);
+  }
   const tc = getThemeColors(theme);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
@@ -1570,8 +1682,7 @@ export function buildSeriesOption(
 
   const isStacked100 =
     config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
-  const isPct = config.metric === 'pct' || isStacked100;
-  const ySuffix = isPct || config.metric === 'keeper_rate' ? '%' : '';
+  const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
 
   if (config.chartType === 'pie' || config.chartType === 'treemap') {
     // These queries already group by the displayed dimension. Pie shares
@@ -1628,90 +1739,6 @@ export function buildSeriesOption(
           label: { color: tc.text, formatter: '{b}: {d}%' },
           labelLine: { lineStyle: { color: tc.muted } },
           data: totals,
-        },
-      ],
-    };
-  }
-
-  if (config.chartType === 'world_map') {
-    const rawEntries = rows.flatMap(r =>
-      r.metric_val === null ? [] : [{ name: r.x_val, rawValue: r.metric_val }]
-    );
-    const maxVal = Math.max(1, ...rawEntries.map((d) => d.rawValue));
-    const gamma =
-      config.colorScale === 'linear'
-        ? 1
-        : computeAdaptiveHeatmapGamma(rawEntries.map((d) => d.rawValue));
-    const mapData = rawEntries.map((d) => ({
-      name: d.name,
-      value: scaleAdaptiveHeatmapValue(d.rawValue, maxVal, gamma),
-      rawValue: d.rawValue,
-    }));
-    return {
-      backgroundColor: tc.mapOcean,
-      tooltip: {
-        trigger: 'item',
-        backgroundColor: tc.tooltipBg,
-        borderColor: tc.tooltipBorder,
-        textStyle: { color: tc.text },
-        extraCssText: tc.tooltipShadow,
-        formatter: (params: unknown) => {
-          const p = params as {
-            name?: string;
-            data?: { rawValue?: number };
-            value?: unknown;
-          };
-          const label = p.name || 'Unknown';
-          const raw =
-            typeof p.data?.rawValue === 'number'
-              ? p.data.rawValue
-              : Number.isFinite(Number(p.value))
-                ? Math.round(unscaleAdaptiveHeatmapValue(Number(p.value), maxVal, gamma))
-                : null;
-          if (raw === null || Number.isNaN(raw)) {
-            return `${label}: No data`;
-          }
-          return `${label}: <b>${raw.toLocaleString()}${ySuffix}</b>`;
-        },
-      },
-      visualMap: {
-        min: 0,
-        max: 1,
-        precision: 4,
-        left: 12,
-        bottom: 12,
-        text: ['High', 'Low'],
-        calculable: true,
-        formatter: (val: unknown) =>
-          `${Math.round(unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)).toLocaleString()}${ySuffix}`,
-        inRange: { color: tc.mapVisualRange },
-        outOfRange: { color: [tc.mapArea] },
-        textStyle: { color: tc.text },
-      },
-      series: [
-        {
-          type: 'map',
-          map: 'world',
-          roam: true,
-          aspectScale: 1,
-          boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
-          center: ECHARTS_MERCATOR_WORLD_CENTER,
-          zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
-          scaleLimit: { min: 1, max: 200 },
-          emphasis: {
-            label: {
-              show: true,
-              color: tc.mapEmphasisLabel,
-              textBorderColor: tc.mapEmphasisLabelBorder,
-              textBorderWidth: 2,
-            },
-            itemStyle: { areaColor: tc.mapEmphasisArea },
-          },
-          itemStyle: {
-            areaColor: tc.mapArea,
-            borderColor: tc.mapBorder,
-          },
-          data: mapData,
         },
       ],
     };

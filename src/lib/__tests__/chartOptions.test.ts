@@ -4,6 +4,7 @@ import {
   applyResponsiveLegend,
   buildActiveLegendPatch,
   buildActiveMultiSeriesMedianPatch,
+  buildCountryMapData,
   buildHeatmapEChartOption,
   buildSeriesOption,
   CHART_PALETTE_DARK,
@@ -26,6 +27,7 @@ import {
   unscaleAdaptiveHeatmapValue,
 } from '../chartOptions';
 import type { ExplorerRow, HeatmapCell } from '../duckdbEngine';
+import { echarts } from '../echartsCore';
 
 function srgbToLinear(channel: number): number {
   const c = channel / 255;
@@ -205,6 +207,44 @@ describe('chartOptions theming', () => {
     expect(option.visualMap.formatter(1)).toBe('16.67');
   });
 
+  it.each(['pct', 'keeper_rate'] as const)('shares raw %s values, zeroes and missing countries across renderers', (metric) => {
+    const config = { chartType: 'world_map', metric, colorScale: 'linear' } as const;
+    const rows: ExplorerRow[] = [
+      { x_val: 'France', series_val: 'Total', metric_val: null, row_count: 3 },
+      { x_val: 'Italy', series_val: 'Total', metric_val: 0, row_count: 2 },
+      { x_val: 'Spain', series_val: 'Total', metric_val: 12.5, row_count: 8 },
+      { x_val: 'Japan', series_val: 'Total', metric_val: 25, row_count: 4 },
+    ];
+    const data = buildCountryMapData(config, rows, 'light');
+    const ramp = getThemeColors('light').mapVisualRange;
+    expect(data.entries).toEqual([
+      { name: 'Italy', rawValue: 0, value: 0, color: echarts.color.lerp(0, ramp) },
+      { name: 'Spain', rawValue: 12.5, value: 0.5, color: echarts.color.lerp(0.5, ramp) },
+      { name: 'Japan', rawValue: 25, value: 1, color: echarts.color.lerp(1, ramp) },
+    ]);
+    expect(data.formatValue(12.5)).toBe('12.5%');
+    expect(data.formatScale(1)).toBe('25%');
+    expect(data.formatScale(0.5)).toBe('12.5%');
+    const option = buildSeriesOption(config, rows, 'light') as {
+      tooltip: { formatter: (params: unknown) => string };
+      visualMap: { formatter: (v: number) => string };
+    };
+    expect(option.tooltip.formatter({ name: 'France', value: null })).toBe('France: No data');
+    expect(option.tooltip.formatter({ name: 'Italy', data: data.entries[0] })).toBe('Italy: <b>0%</b>');
+    expect(option.tooltip.formatter({ name: 'Spain', data: data.entries[1] })).toBe('Spain: <b>12.5%</b>');
+    expect(option.visualMap.formatter(1)).toBe(data.formatScale(1));
+  });
+
+  it('labels fractional country maxima without rounding them up to one', () => {
+    const data = buildCountryMapData(
+      { chartType: 'world_map', metric: 'keeper_rate' },
+      [{ x_val: 'France', series_val: 'Total', metric_val: 0.75, row_count: 400 }],
+      'light'
+    );
+    expect(data.entries[0].value).toBe(1);
+    expect(data.formatScale(1)).toBe('0.75%');
+  });
+
   it('uses distribution-adaptive power scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
     const skewedRows = [
       { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
@@ -215,6 +255,13 @@ describe('chartOptions theming', () => {
     ];
     const mapGamma = computeAdaptiveHeatmapGamma(skewedRows.map((r) => r.metric_val));
     expect(mapGamma).toBeCloseTo(0.45, 6);
+
+    const countries = buildCountryMapData({ chartType: 'world_map', metric: 'count' }, skewedRows, 'dark');
+    const japan = countries.entries[1];
+    expect(japan.value).toBeCloseTo(0.01 ** mapGamma, 6);
+    expect(japan.color).toBe(echarts.color.lerp(japan.value, getThemeColors('dark').mapVisualRange));
+    expect(countries.formatScale(japan.value)).toBe('1,000');
+    expect(countries.formatValue(japan.rawValue)).toBe('1,000');
 
     const mapOpt = buildSeriesOption(
       { chartType: 'world_map', metric: 'count' },
