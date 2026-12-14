@@ -37,3 +37,10 @@ export async function openAnalyticsCatalog(ipc: Uint8Array) {
     throw err;
   }
 }
+
+// The Node DuckDB bundle has no built-in Parquet reader. Decode locally so
+// reading a .lrstat file never needs to download a DuckDB extension.
+export async function openSnapshot(path = 'public/sample.lrstat') {
+  const { readParquet } = await import('parquet-wasm/node');
+  return openAnalyticsCatalog(readParquet(readFileSync(path)).intoIPCStream());
+}
