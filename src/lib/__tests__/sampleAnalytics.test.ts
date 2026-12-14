@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { DuckDbEngine } from '../duckdbEngine';
+import { SAMPLE_SHUTTER_ISO_CELLS } from '../sampleShowcaseData';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openSnapshot } from './analyticsHarness';
 
@@ -37,6 +38,14 @@ describe('bundled sample snapshot', () => {
       total: 3600, withGps: 3175, withoutGps: 425,
       lightroomLocations: 2645, offlineGpsFilled: 530, noLocationName: 425,
     });
+  });
+
+  it('matches the landing page shutter and ISO heatmap across all exposure ranges', async () => {
+    const cells = await engine.queryHeatmap('shutter_bucket', 'iso_bucket', 'count', defaults);
+    expect(cells).toHaveLength(SAMPLE_SHUTTER_ISO_CELLS.length);
+    for (const cell of SAMPLE_SHUTTER_ISO_CELLS) {
+      expect(cells).toContainEqual({ ...cell, row_count: cell.metric_val });
+    }
   });
 
   it('accounts for every default photo in the 96 populated months', async () => {
