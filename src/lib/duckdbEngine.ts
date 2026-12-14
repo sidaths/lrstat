@@ -176,6 +176,7 @@ export interface DevelopStats {
   rawDetails: number;
   externalEdit: number;
   virtualCopies: number;
+  totalIncludingVirtualCopies: number;
   profileCorrections: number;
   caRemoval: number;
   withFaces: number;
@@ -1256,12 +1257,20 @@ export class DuckDbEngine {
         rawDetails: 0,
         externalEdit: 0,
         virtualCopies: 0,
+        totalIncludingVirtualCopies: 0,
         profileCorrections: 0,
         caRemoval: 0,
         withFaces: 0,
       };
     }
     const whereSql = buildWhereClause(filters);
+    // A copy may match even when its original does not. Only relax the copy
+    // exclusion, leaving the main aggregate and all other filters intact.
+    const copyCountSql = filters.excludeVirtualCopies
+      ? `(SELECT COUNT(*) FROM photos_clean WHERE is_virtual_copy AND ${buildFacetCondition(filters, {
+          excludeVirtualCopies: false,
+        })})`
+      : 'COUNT(*) FILTER (WHERE is_virtual_copy)';
     const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
@@ -1288,7 +1297,7 @@ export class DuckDbEngine {
         SUM(CASE WHEN is_super_res THEN 1 ELSE 0 END) AS super_res,
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
         SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
-        SUM(CASE WHEN is_virtual_copy THEN 1 ELSE 0 END) AS virtual_copies,
+        ${copyCountSql} AS virtual_copies,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
         SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal,
         SUM(CASE WHEN face_count > 0 THEN 1 ELSE 0 END) AS with_faces
@@ -1299,8 +1308,10 @@ export class DuckDbEngine {
     );
     const r = rows[0] ?? {};
     const num = (k: string) => Number(r[k] ?? 0);
+    const total = num('total');
+    const virtualCopies = num('virtual_copies');
     return {
-      total: num('total'),
+      total,
       adjusted: num('adjusted'),
       reset: num('reset_cnt'),
       untouched: num('untouched'),
@@ -1324,7 +1335,8 @@ export class DuckDbEngine {
       superRes: num('super_res'),
       rawDetails: num('raw_details'),
       externalEdit: num('external_edit'),
-      virtualCopies: num('virtual_copies'),
+      virtualCopies,
+      totalIncludingVirtualCopies: filters.excludeVirtualCopies ? total + virtualCopies : total,
       profileCorrections: num('profile_corrections'),
       caRemoval: num('ca_removal'),
       withFaces: num('with_faces'),

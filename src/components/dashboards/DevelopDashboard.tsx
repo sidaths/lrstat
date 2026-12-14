@@ -45,6 +45,7 @@ const EMPTY_STATS: DevelopStats = {
   rawDetails: 0,
   externalEdit: 0,
   virtualCopies: 0,
+  totalIncludingVirtualCopies: 0,
   profileCorrections: 0,
   caRemoval: 0,
   withFaces: 0,
@@ -398,7 +399,10 @@ export function DevelopDashboard({
         <article className="kpi-card">
           <span className="kpi-label">External / PS Edits</span>
           <span className="kpi-value">{stats.externalEdit.toLocaleString()}</span>
-          <span className="kpi-sub">{stats.virtualCopies.toLocaleString()} virtual copies</span>
+          <span className="kpi-sub">
+            {stats.virtualCopies.toLocaleString()} virtual copies among{' '}
+            {stats.totalIncludingVirtualCopies.toLocaleString()} matching entries
+          </span>
         </article>
       </section>
 
