@@ -8,6 +8,7 @@ import {
   Globe,
   Info,
   LayoutDashboard,
+  Link2,
   Monitor,
   Moon,
   MoreVertical,
@@ -37,6 +38,7 @@ interface HeaderProps {
   onChangeTheme: (theme: ThemePreference) => void;
   onOpenImport: () => void;
   onOpenCatalogInfo: () => void;
+  onCopyViewLink: () => void;
   onDownloadParquet: () => void;
   onClearSnapshot: () => void;
   onExportWorkspace: () => void;
@@ -66,6 +68,7 @@ export function Header({
   onChangeTheme,
   onOpenImport,
   onOpenCatalogInfo,
+  onCopyViewLink,
   onDownloadParquet,
   onClearSnapshot,
   onExportWorkspace,
@@ -222,6 +225,20 @@ export function Header({
               >
                 <Info size={15} aria-hidden="true" />
                 <span>Catalog Info</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                disabled={!metadata}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onCopyViewLink();
+                }}
+              >
+                <Link2 size={15} aria-hidden="true" />
+                <span>Copy view link</span>
               </button>
 
               <button

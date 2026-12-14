@@ -4,6 +4,7 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
+import { ViewLinkDialog } from './components/ViewLinkDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { WelcomeView } from './components/WelcomeView';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
@@ -87,6 +88,7 @@ export function App() {
   const isSampleCatalog = catalog?.sample ?? false;
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
   const [importOpen, setImportOpen] = useState(false);
+  const [viewLinkOpen, setViewLinkOpen] = useState(false);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
   const [ingestProgress, setIngestProgress] = useState<IngestProgress | null>(null);
   const [ingestBusy, setIngestBusy] = useState(false);
@@ -579,6 +581,7 @@ export function App() {
           setIngestProgress(null);
           setImportOpen(true);
         }}
+        onCopyViewLink={() => setViewLinkOpen(true)}
         onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
@@ -767,6 +770,10 @@ export function App() {
         busy={ingestBusy}
         error={ingestError}
       />
+
+      {viewLinkOpen && (
+        <ViewLinkDialog state={navigation} onClose={() => setViewLinkOpen(false)} />
+      )}
 
       <CatalogInfoDialog
         open={catalogInfoOpen}

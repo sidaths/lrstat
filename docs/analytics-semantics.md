@@ -66,6 +66,19 @@ alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
 
+A camera or lens matches if its model **or** its brand is selected. An
+explicit model exclusion then removes that model from either group. With
+no positive selection, exclusions apply to all models. Camera and lens
+filters still both have to match. In the sample, selecting Sony lenses
+(465 photos) and the Canon EF 50mm f/1.2L USM (178) and excluding the Sony
+FE 35mm F1.4 ZA (123) leaves 520 photos.
+
+A brand in a bookmark includes models added later. **Select shown** records
+the visible names, even if those names currently cover a complete brand.
+Use **Clear** for an unrestricted facet or **Exclude** to omit individual
+models. An explicit empty selection matches zero rows. A name missing
+after cleanup or import remains editable in the picker.
+
 ## Timelines and rankings
 
 Year and Year-Month return every observed period. A timeline with 96 populated

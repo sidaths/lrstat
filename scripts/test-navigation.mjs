@@ -207,3 +207,53 @@ test('a map link preserves the applied date-line rectangle independently of the 
   await active(page, 'Gear & Optics');
   assert.equal(hash(page), '#/gear?sample=1&' + area);
 });
+
+test('copying a link omits private filters and viewport by default without changing history', async t => {
+  const path = '#/travel?sample=1&bbox=-15,30,170,-170&kw=PRIVATE+label&v.view=-25,40,165,-165&v.by=source';
+  const page = await start(t, '?perf=1' + path);
+  await active(page, 'Travel & Map');
+  await page.setViewportSize({ width: 375, height: 720 });
+  const originalLength = await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async value => { window.copied = value; } },
+    });
+    return history.length;
+  });
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const preview = page.getByRole('textbox', { name: /View link/ });
+  const clean = origin + '/#/travel?sample=1&v.by=source';
+  assert.equal(await preview.inputValue(), clean);
+  const dialog = page.getByRole('dialog', { name: 'Copy view link' });
+  assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
+  await button(page, 'Copy link').click();
+  await dialog.getByText('Link copied').waitFor();
+  assert.equal(await page.evaluate(() => window.copied), clean);
+  await page.getByRole('checkbox', { name: 'Include filters and map area' }).check();
+  assert.equal(await preview.inputValue(), origin + '/' + path);
+  assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await button(page, 'Copy link').click();
+  await dialog.getByText('Link copied').waitFor();
+  assert.equal(await page.evaluate(() => window.copied), origin + '/' + path);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => history.length), originalLength);
+  assert.equal(page.url(), origin + '/?perf=1' + path);
+});
+
+test('long links remain selectable even when clipboard access is blocked', async t => {
+  const path = '#/gear?sample=1&lens=' + 'A'.repeat(2100);
+  const page = await start(t, path);
+  await active(page, 'Gear & Optics');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  await page.getByRole('checkbox', { name: 'Include filters and map area' }).check();
+  await page.getByText(/Some apps may shorten long links/).waitFor();
+  await button(page, 'Copy link').click();
+  await page.getByText('Copy the selected link manually.').waitFor();
+  assert.equal(await page.evaluate(() => {
+    const el = document.activeElement;
+    return el.value.slice(el.selectionStart, el.selectionEnd);
+  }), origin + '/' + path);
+});

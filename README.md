@@ -60,6 +60,24 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 - Your Lightroom Classic `.lrcat` catalog file, **or**
 - A previously exported `.lrstat` snapshot file.
 
+### Bookmark or share a view
+
+Bookmark the address bar to keep the current dashboard, filters and chart
+settings. Back and Forward revisit applied changes. To try an example, append
+`#/overview?sample=1&y=2023` to the app URL. That link opens the bundled
+sample and shows 532 photos without replacing your cached catalog.
+
+A regular link uses the catalog and workspace in the browser that opens it.
+If the browser has no catalog, import one to continue from the bookmark.
+Custom Board layouts and cleanup rules stay in the local workspace.
+
+**More actions → Copy view link** previews a link with filters and map areas
+omitted by default. Check **Include filters and map area** for the full view.
+The address bar always contains the full selection. Its fragment stays out
+of hosting requests, but anyone with the link or access to browser history
+can read labels and precise coordinates. In Travel, Clusters can also request
+street tiles for the visible area from OpenFreeMap.
+
 ### Review ambiguous lenses
 
 Open **Cleanup Rules → Lenses** to compare descriptions with named lenses
@@ -82,6 +100,7 @@ compare query timings.
 | `npm run build` | Run TypeScript type-checking (`tsc --noEmit`) and build `dist/` |
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
+| `npm run test:navigation` | Check bookmarks, Back and Forward, sharing and filter restoration in Chrome |
 | `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |
 | `npm run test:offline` | Test both [local Parquet modules](docs/offline-parquet.md) in a fresh Chrome profile against a production build |
 | `npm run test:ingestion` | Follow a [read-only SQLite fixture](docs/ingestion-test.md) through worker import, cache, export, transfer and CSV in Chrome |
