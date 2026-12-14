@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel, type BootLoadState } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
-import { Header, type ActiveTab } from './components/Header';
+import { Header } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
@@ -10,7 +10,8 @@ import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { createEmptyFilterOptions, duckdbEngine, type DuckDbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { checkCleanupInput } from './lib/cleanupValidation';
 import { normalizeCleanupRules } from './lib/defaultCleanupRules';
-import { createDefaultFilters } from './lib/sqlQueryBuilder';
+import { useNavigationState } from './lib/useNavigationState';
+import { configureExplorer } from './lib/explorerRules';
 import { normalizeLensProfiles, snapshotFingerprint } from './lib/lensProfiles';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
 
@@ -78,12 +79,12 @@ interface Catalog {
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(() => loadWorkspace());
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const { state: navigation, navigate, bindCatalog, notice, dismissNotice, tabHref } = useNavigationState();
+  const { tab: activeTab, filters } = navigation;
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const metadata = catalog?.metadata ?? null;
   const snapshotId = catalog?.id ?? '';
   const isSampleCatalog = catalog?.sample ?? false;
-  const [filters, setFilters] = useState<GlobalFilters>(() => createDefaultFilters());
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
   const [importOpen, setImportOpen] = useState(false);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
@@ -99,7 +100,6 @@ export function App() {
   const [sampleLoading, setSampleLoading] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [sampleError, setSampleError] = useState<string | null>(null);
-  const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
   const [cleanupVersion, setCleanupVersion] = useState(0);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const pendingChange = useRef(false);
@@ -139,7 +139,7 @@ export function App() {
     });
     setCatalog(next);
     setSampleError(null);
-    setFilters(createDefaultFilters());
+    bindCatalog(next.id, catalog ? 'replace' : 'first');
     setFilterOptions(EMPTY_OPTIONS);
     setCleanupVersion(v => v + 1);
     setImportOpen(false);
@@ -188,7 +188,8 @@ export function App() {
   useEffect(() => {
     if (!metadata || inCleanup) return;
     let cancelled = false;
-    (async () => {
+    // Skip obsolete batches when several changes arrive within a frame.
+    const frame = requestAnimationFrame(async () => {
       try {
         const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
           duckdbEngine.queryFilterOptions(filters)
@@ -197,8 +198,9 @@ export function App() {
       } catch (err) {
         console.warn('Failed to refresh faceted filter options:', err);
       }
-    })();
+    });
     return () => {
+      cancelAnimationFrame(frame);
       cancelled = true;
     };
   }, [filters, metadata, cleanupVersion, inCleanup]);
@@ -207,6 +209,10 @@ export function App() {
     let cancelled = false;
     (async () => {
       try {
+        if (navigation.sample) {
+          await handleLoadSampleCatalog(() => cancelled);
+          return;
+        }
         const cached = await perfMonitor.measureAsync('storage', 'boot:loadSnapshot', () =>
           localSnapshotStore.loadSnapshot((ev) => {
             if (cancelled) return;
@@ -256,6 +262,7 @@ export function App() {
         ));
         if (cancelled) return;
         setCatalog(restored);
+        bindCatalog(restored.id, 'restore');
       } catch (err) {
         console.warn('Failed to restore cached snapshot:', err);
       } finally {
@@ -373,7 +380,7 @@ export function App() {
     }
   };
 
-  const handleLoadSampleCatalog = async () => {
+  const handleLoadSampleCatalog = async (cancelled = () => false) => {
     setSampleLoading(true);
     setSampleError(null);
     try {
@@ -384,16 +391,17 @@ export function App() {
         throw new Error(`Could not load sample catalog (HTTP ${res.status})`);
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
+      if (cancelled()) return;
       const sample = await duckdbEngine.replaceCatalog(candidate =>
         openSnapshot(candidate, bytes, 'LRStat-Sample-Catalog.lrcat')
       );
+      if (cancelled()) return;
       setCatalog({ ...sample, sample: true });
-      setFilters(createDefaultFilters());
-      setActiveTab('overview');
+      bindCatalog(sample.id, 'sample');
     } catch (err) {
-      setSampleError(err instanceof Error ? err.message : String(err));
+      if (!cancelled()) setSampleError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSampleLoading(false);
+      if (!cancelled()) setSampleLoading(false);
     }
   };
 
@@ -419,10 +427,11 @@ export function App() {
     }
     duckdbEngine.clear();
     setCatalog(null);
-    setFilters(createDefaultFilters());
+    bindCatalog('', 'clear');
     setFilterOptions(EMPTY_OPTIONS);
     setCatalogInfoOpen(false);
-    setActiveTab('overview');
+    // A direct sample link may have bypassed a real cached catalog.
+    if (isSampleCatalog) location.reload();
   };
 
   // Imports, manual edits and lens decisions share the same derived tables.
@@ -489,14 +498,14 @@ export function App() {
   };
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
-    setFilters((prev) => {
-      const next: GlobalFilters = { ...prev, ...patch };
+    navigate(({ filters }) => {
+      const next = { ...filters, ...patch };
       if ('cameras' in patch) {
         next.camerasMatchNone = false;
-        next.cameraBrands = [];
+        next.cameraBrands = patch.cameraBrands ?? [];
       }
       if ('cameraBrands' in patch) {
-        next.cameras = [];
+        next.cameras = patch.cameras ?? [];
         next.camerasMatchNone = false;
       }
       if ('sensorFormats' in patch) {
@@ -510,10 +519,10 @@ export function App() {
       }
       if ('lenses' in patch) {
         next.lensesMatchNone = false;
-        next.lensBrands = [];
+        next.lensBrands = patch.lensBrands ?? [];
       }
       if ('lensBrands' in patch) {
-        next.lenses = [];
+        next.lenses = patch.lenses ?? [];
         next.lensesMatchNone = false;
       }
       if ('countries' in patch) {
@@ -535,13 +544,12 @@ export function App() {
         next.editFeatures = [];
         next.editFeaturesMatchNone = false;
       }
-      return next;
+      return { filters: next };
     });
   };
 
   const handleOpenInExplorer = (config: ExplorerChartConfig) => {
-    setExplorerSeed(config);
-    setActiveTab('explorer');
+    navigate({ tab: 'explorer', explorer: configureExplorer(config) });
   };
 
   // Do not silently broaden a selection when cleanup renames a filtered
@@ -556,9 +564,10 @@ export function App() {
       <Header
         busy={booting || sampleLoading || clearing || workspaceBusy}
         activeTab={activeTab}
+        tabHref={tabHref}
         onSelectTab={(tab) => {
           perfMonitor.mark('ui', `tab:select:${tab}`);
-          setActiveTab(tab);
+          navigate({ tab });
         }}
         metadata={metadata}
         isSampleCatalog={isSampleCatalog}
@@ -578,6 +587,12 @@ export function App() {
       />
 
       <main className="app-main" inert={clearing || workspaceBusy}>
+        {notice && (
+          <div className="sample-banner" role="status">
+            {notice}
+            <button type="button" className="btn btn-sm" onClick={dismissNotice}>Dismiss</button>
+          </div>
+        )}
         {booting ? (
           <CacheBootPanel state={bootState} />
         ) : !metadata ? (
@@ -629,19 +644,21 @@ export function App() {
               <GlobalFilterBar
                 filters={filters}
                 options={filterOptions}
-                onChange={setFilters}
+                onChange={filters => navigate({ filters })}
               />
             )}
             {!inCleanup && missingLensFilter && (
               <div className="sample-banner" role="status">
                 A selected lens or brand is no longer available in this population.
-                <button className="btn btn-sm" onClick={() => handleCrossFilter({ lenses: [] })}>
+                <button className="btn btn-sm" onClick={() => handleCrossFilter({ lenses: [], excludedLenses: [] })}>
                   Clear lens filter
                 </button>
               </div>
             )}
             {activeTab === 'overview' && (
               <OverviewDashboard
+                yearCameraMode={navigation.yearCameraMode}
+                onChangeYearCameraMode={yearCameraMode => navigate({ yearCameraMode })}
                 key={cleanupVersion}
                 filters={filters}
                 theme={resolvedTheme}
@@ -669,6 +686,8 @@ export function App() {
                 )}
                 {activeTab === 'travel' && (
                   <TravelDashboard
+                    travel={navigation.travel}
+                    onTravelChange={patch => navigate(s => ({ travel: { ...s.travel, ...patch } }))}
                     filters={filters}
                     theme={resolvedTheme}
                     onCrossFilter={handleCrossFilter}
@@ -677,6 +696,10 @@ export function App() {
                 )}
                 {activeTab === 'culling' && (
                   <CullingDashboard
+                    cameraRate={navigation.cameraRate}
+                    lensRate={navigation.lensRate}
+                    onChangeCameraRate={cameraRate => navigate({ cameraRate })}
+                    onChangeLensRate={lensRate => navigate({ lensRate })}
                     filters={filters}
                     theme={resolvedTheme}
                     onCrossFilter={handleCrossFilter}
@@ -685,6 +708,8 @@ export function App() {
                 )}
                 {activeTab === 'develop' && (
                   <DevelopDashboard
+                    timelineMode={navigation.timelineMode}
+                    onChangeTimelineMode={timelineMode => navigate({ timelineMode })}
                     filters={filters}
                     theme={resolvedTheme}
                     onCrossFilter={handleCrossFilter}
@@ -695,7 +720,8 @@ export function App() {
                   <ExplorerView
                     filters={filters}
                     theme={resolvedTheme}
-                    seedConfig={explorerSeed}
+                    config={navigation.explorer}
+                    onChangeConfig={explorer => navigate({ explorer })}
                     onSaveChart={(chart) =>
                       updatePreferences({ savedCharts: [...workspace.savedCharts, chart] })
                     }
@@ -712,6 +738,8 @@ export function App() {
                 )}
                 {activeTab === 'cleanup' && (
                   <CleanupManagerView
+                    field={navigation.cleanup}
+                    onChangeField={cleanup => navigate({ cleanup })}
                     key={snapshotId}
                     rules={workspace.cleanupRules}
                     cleanupVersion={cleanupVersion}

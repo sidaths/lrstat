@@ -120,6 +120,7 @@
 }
 
 .nav-tab {
+  text-decoration: none;
   display: inline-grid;
   grid-template-columns: auto 0fr;
   align-items: center;

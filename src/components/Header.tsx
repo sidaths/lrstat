@@ -23,20 +23,12 @@ import {
 import { nextThemePreference } from '../lib/theme';
 import { BrandLogo } from './BrandLogo';
 import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/photo';
-
-export type ActiveTab =
-  | 'overview'
-  | 'gear'
-  | 'travel'
-  | 'culling'
-  | 'develop'
-  | 'explorer'
-  | 'custom'
-  | 'cleanup';
+import { TAB_TITLES, type ActiveTab } from '../lib/urlState';
 
 interface HeaderProps {
   busy: boolean;
   activeTab: ActiveTab;
+  tabHref: (tab: ActiveTab) => string;
   onSelectTab: (tab: ActiveTab) => void;
   metadata: SnapshotMetadata | null;
   isSampleCatalog?: boolean;
@@ -51,20 +43,21 @@ interface HeaderProps {
   onImportWorkspace: (file: File) => void;
 }
 
-const NAV_ITEMS: { id: ActiveTab; label: string; title: string; icon: React.ReactNode }[] = [
-  { id: 'overview', label: 'Overview', title: 'Overview', icon: <LayoutDashboard size={16} aria-hidden="true" /> },
-  { id: 'gear', label: 'Gear', title: 'Gear & Optics', icon: <Camera size={16} aria-hidden="true" /> },
-  { id: 'travel', label: 'Travel', title: 'Travel & Map', icon: <Globe size={16} aria-hidden="true" /> },
-  { id: 'culling', label: 'Culling', title: 'Culling & Tags', icon: <Tags size={16} aria-hidden="true" /> },
-  { id: 'develop', label: 'Develop', title: 'Develop & AI', icon: <Wand2 size={16} aria-hidden="true" /> },
-  { id: 'explorer', label: 'Explorer', title: 'Chart Explorer', icon: <Compass size={16} aria-hidden="true" /> },
-  { id: 'custom', label: 'Custom', title: 'Custom Board', icon: <Sparkles size={16} aria-hidden="true" /> },
-  { id: 'cleanup', label: 'Cleanup', title: 'Cleanup Rules', icon: <Wrench size={16} aria-hidden="true" /> },
+const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
+  { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={16} aria-hidden="true" /> },
+  { id: 'gear', label: 'Gear', icon: <Camera size={16} aria-hidden="true" /> },
+  { id: 'travel', label: 'Travel', icon: <Globe size={16} aria-hidden="true" /> },
+  { id: 'culling', label: 'Culling', icon: <Tags size={16} aria-hidden="true" /> },
+  { id: 'develop', label: 'Develop', icon: <Wand2 size={16} aria-hidden="true" /> },
+  { id: 'explorer', label: 'Explorer', icon: <Compass size={16} aria-hidden="true" /> },
+  { id: 'custom', label: 'Custom', icon: <Sparkles size={16} aria-hidden="true" /> },
+  { id: 'cleanup', label: 'Cleanup', icon: <Wrench size={16} aria-hidden="true" /> },
 ];
 
 export function Header({
   busy,
   activeTab,
+  tabHref,
   onSelectTab,
   metadata,
   isSampleCatalog = false,
@@ -130,18 +123,22 @@ export function Header({
       {metadata && (
         <nav className="main-nav" aria-label="Primary views">
           {NAV_ITEMS.map((item) => (
-            <button
+            <a
               key={item.id}
-              type="button"
+              href={tabHref(item.id)}
               className="nav-tab"
-              aria-label={item.title}
-              title={item.title}
+              aria-label={TAB_TITLES[item.id]}
+              title={TAB_TITLES[item.id]}
               aria-current={activeTab === item.id ? 'page' : undefined}
-              onClick={() => onSelectTab(item.id)}
+              onClick={event => {
+                if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                onSelectTab(item.id);
+              }}
             >
               <span className="nav-tab-icon">{item.icon}</span>
               <span className="nav-tab-label">{item.label}</span>
-            </button>
+            </a>
           ))}
         </nav>
       )}
