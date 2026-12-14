@@ -1266,6 +1266,19 @@ const EXACT_MEDIAN_SPECS: Partial<
   },
 };
 
+function exactMedianSql(dim: DimensionKey, value: string): string {
+  if (dim !== 'hour') return `MEDIAN(${value})`;
+  // A gap longer than half a day around noon puts every clock on a
+  // shorter interval across midnight. Move evening times before zero
+  // for the median, then wrap the result back onto the 24-hour axis.
+  // If either half is empty the comparison is NULL and we use local order.
+  return `CASE WHEN MIN(${value}) FILTER (WHERE ${value} >= 43200)
+                 - MAX(${value}) FILTER (WHERE ${value} < 43200) > 43200
+    THEN (MEDIAN(CASE WHEN ${value} >= 43200 THEN ${value} - 86400 ELSE ${value} END)
+          + 86400) % 86400
+    ELSE MEDIAN(${value}) END`;
+}
+
 /**
  * Builds a DuckDB query returning the exact numeric median (`x_median`) of the
  * underlying column or epoch-day date for supported Area and Line charts (per
@@ -1300,7 +1313,7 @@ export function buildAreaExactMedianQuery(
     const conditions = spec.filterExpr ? [spec.filterExpr] : [];
     if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
-    return `SELECT MEDIAN(${spec.expr}) AS x_median ${fromSql}`.trim();
+    return `SELECT ${exactMedianSql(config.xDim, spec.expr)} AS x_median ${fromSql}`.trim();
   }
 
   // Null out invalid observations without dropping their rows from the
@@ -1311,7 +1324,7 @@ export function buildAreaExactMedianQuery(
 ${buildBreakdownCtes(config, whereSql, xSpec, bSpec, `${value} AS median_val`)}
 SELECT
   series_val,
-  MEDIAN(median_val) AS x_median
+  ${exactMedianSql(config.xDim, 'median_val')} AS x_median
 FROM bucketed
 GROUP BY series_val
 `.trim();

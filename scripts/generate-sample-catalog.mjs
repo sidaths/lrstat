@@ -610,6 +610,14 @@ function medianNumeric(sorted) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+// Match exactMedianSql for a short interval spanning midnight.
+function medianLocalSeconds(sorted) {
+  const pm = sorted.findIndex(t => t >= 43200);
+  if (pm <= 0 || sorted[pm] - sorted[pm - 1] <= 43200) return medianNumeric(sorted);
+  const overnight = sorted.slice(pm).map(t => t - 86400).concat(sorted.slice(0, pm));
+  return (medianNumeric(overnight) + 86400) % 86400;
+}
+
 async function main() {
   const sensorDb = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'camera-sensors.json'), 'utf8'));
 
@@ -962,7 +970,7 @@ async function main() {
   }
 
   captureSeconds.sort((a, b) => a - b);
-  const medianSeconds = medianNumeric(captureSeconds);
+  const medianSeconds = medianLocalSeconds(captureSeconds);
 
   // Sort cameras by total descending for consistent legend ordering
   const camTotals = new Map();

@@ -238,8 +238,19 @@ The sample test checks the landing heatmap against the query result.
 Compute the median of local seconds since midnight for each displayed series.
 For example, 14:01 and 14:03 have a median of 14:02. The count in the 14:00
 bucket cannot recover this. Omit missing clocks, retain fractional seconds
-and round only the badge to the nearest minute, capped at 23:59. Like the
-axis, the calculation orders times from midnight onward. Interpolation places
+and round only the badge to the nearest minute, capped at 23:59.
+
+If every clock in a series fits within a period shorter than 12 hours
+across midnight, use that interval. For example, 23:50 and 00:10 give
+00:00. There must be a gap longer than 12 hours between the last morning
+clock and the first afternoon clock. Subtract one day from the afternoon
+and evening observations before taking the median, then wrap it back
+onto the clock. Decide separately for each displayed series, including
+`Other`, after filtering. This describes a distribution of local times
+and makes no assumption that the photos belong to the same shoot.
+
+For wider distributions or an exact 12-hour tie, keep midnight-to-midnight
+ordering. For example, 06:00 and 18:00 give 12:00. Interpolation places
 the marker between visible ticks even when some hours are missing. Without
 an exact value, omit the marker. The landing page uses the same calculation.
 

@@ -380,7 +380,7 @@ export function OverviewDashboard({
         <EChartCard
           className="col-6"
           title="Shooting Cadence by Hour of Day"
-          subtitle="Capture distribution across local hours"
+          subtitle="Local time · the median wraps across midnight for spans under 12 hours"
           option={hourOption}
           height={340}
           loading={loading}
