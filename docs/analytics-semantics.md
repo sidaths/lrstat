@@ -288,6 +288,13 @@ world on resize only at overview scale, keeping the chosen longitude.
 Regional views keep their zoom, so a larger panel can show more of the
 surrounding area. Resizing never reapplies a location filter.
 
+During zoom-out the canvas can still be taller than the fitted world.
+Use equal camera padding above and below the map so MapLibre can reach
+the final scale without first moving towards the equator. Resize the
+canvas before the next paint when its height changes. Only a change
+in the outer panel size should trigger a new fit. Otherwise a vertical
+pan would be lost at the end of the zoom.
+
 Keep **Filter view** in the toolbar when the camera shows the world.
 Removing it can change how the title and controls wrap, which moves the
 map and can resize the fullscreen viewport. Disable it until there is a
@@ -326,3 +333,7 @@ Preserve the full applied location filter until the user changes it.
   In portrait, check that the world has even space above and below it
   on entry and reset. Try a small wheel zoom in both directions and
   confirm it sticks. Repeat with the map panned across the date line.
+  With animations enabled, pan to the South Pacific and zoom out one
+  step to the overview. The centre should stay put as **Filter view**
+  becomes disabled. Check that applying and clearing a filter leaves
+  the header and map in place even when the toolbar wraps.

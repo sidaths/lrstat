@@ -20,6 +20,7 @@ import {
   normalizeMapLibreBounds,
   WORLD_MAP_HEIGHT_RATIO,
   worldMapInset,
+  worldMapVerticalPadding,
   worldMapZoomHeight,
 } from '../lib/gpsMapUtils';
 import {
@@ -126,6 +127,8 @@ export default function WorldMapView(props: WorldMapViewProps) {
     const container = hostRef.current;
     if (!container) return;
     const panel = container.parentElement!;
+    let panelWidth = panel.clientWidth;
+    let panelHeight = panel.clientHeight;
     let overview = true;
     container.style.setProperty('--map-height', overviewHeight);
     let map: MapLibreMap;
@@ -156,16 +159,27 @@ export default function WorldMapView(props: WorldMapViewProps) {
     };
     map.on('zoom', clipWorld);
     map.on('zoomend', () => {
-      const limit = worldMapZoomHeight(panel.clientWidth, panel.clientHeight, map.getZoom());
+      const before = container.clientHeight;
+      panelWidth = panel.clientWidth;
+      panelHeight = panel.clientHeight;
+      const limit = worldMapZoomHeight(panelWidth, panelHeight, map.getZoom());
       overview = limit === null;
       container.style.setProperty('--map-height', overview ? overviewHeight : `${limit}px`);
+      // MapLibre's resize observer can run after the next paint.
+      if (before !== container.clientHeight) map.resize();
     });
     map.on('resize', () => {
       if (container.clientWidth <= fitPadding || container.clientHeight <= fitPadding) return;
-      // Raising the minimum can fire zoomend synchronously. Preserve the
-      // previous overview and longitude before applying the new limit.
-      const refit = overview;
+      // Only an outer panel resize should refit the world. Changing the
+      // inner canvas at zoomend must preserve a user's vertical pan.
+      const refit = overview && (panelWidth !== panel.clientWidth || panelHeight !== panel.clientHeight);
+      panelWidth = panel.clientWidth;
+      panelHeight = panel.clientHeight;
       const lng = map.getCenter().lng;
+      const padding = worldMapVerticalPadding(container.clientWidth, container.clientHeight);
+      if (map.getPadding().top !== padding) {
+        map.setPadding({ top: padding, bottom: padding, left: 0, right: 0 });
+      }
       applyWorldMapZoomLimit(map, !!latest.current.props.countries);
       if (refit) {
         const [[west, south], [east, north]] = DEFAULT_MAPLIBRE_BOUNDS;

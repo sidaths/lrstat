@@ -36,6 +36,7 @@ import {
   unprojectMercatorY,
   WORLD_MAP_HEIGHT_RATIO,
   worldMapInset,
+  worldMapVerticalPadding,
   worldMapZoomHeight,
 } from '../gpsMapUtils';
 import type { WorldGeoJson } from '../geoLookup';
@@ -92,6 +93,23 @@ describe('gpsMapUtils', () => {
     // minimum zoom of a square canvas before the overview is refitted.
     expect(worldMapZoomHeight(1136, 450, 0.35)).toBeNull();
     expect(worldMapZoomHeight(742, 1054, Math.log2(742 / 512))).toBeNull();
+  });
+
+  it('keeps the same reset fit throughout a zoom on a tall canvas', () => {
+    const width = 742;
+    const padding = 2 * DEFAULT_MAPLIBRE_FIT_PADDING;
+    const overviewHeight = Math.round((width - padding) * WORLD_MAP_HEIGHT_RATIO + padding);
+    const [[west], [east]] = DEFAULT_MAPLIBRE_BOUNDS;
+    const world = (width - padding) * 360 / (east - west);
+    expect(worldMapVerticalPadding(1136, 450)).toBe(0);
+    expect(worldMapVerticalPadding(width, overviewHeight)).toBe(0);
+    for (const height of [540, 612, width]) {
+      const edge = worldMapVerticalPadding(width, height);
+      expect(height - 2 * edge).toBe(overviewHeight);
+      // Greenland stays below the Mercator limit throughout zoom-out.
+      const projectedTop = ECHARTS_MERCATOR_WORLD_CENTER[1] + (height / 2 - edge) * 360 / world;
+      expect(projectedTop).toBeLessThan(180);
+    }
   });
 
   it('preserves a fractional zoom in a tall panel without forcing the equator to the centre', () => {

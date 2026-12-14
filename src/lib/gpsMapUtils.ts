@@ -88,6 +88,16 @@ export function worldMapZoomHeight(width: number, height: number, zoom: number):
   return Math.floor(world * (1 - Math.abs(centerY) / 180));
 }
 
+// During zoom-out the canvas can still be taller than the overview.
+// Reserve equal space at the top and bottom so MapLibre can keep the
+// projected land centred throughout the animation.
+export function worldMapVerticalPadding(width: number, height: number): number {
+  const fitPadding = 2 * DEFAULT_MAPLIBRE_FIT_PADDING;
+  // Match the whole CSS pixels MapLibre reads from the fitted container.
+  const landHeight = Math.round((width - fitPadding) * WORLD_MAP_HEIGHT_RATIO);
+  return Math.max(0, (height - landHeight - fitPadding) / 2);
+}
+
 function projectRingToMercator(ring: readonly number[][]): number[][] {
   return ring.map(([lon, lat]) => [lon, projectMercatorY(lat)]);
 }
