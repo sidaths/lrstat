@@ -21,6 +21,7 @@ import {
   buildCountryMapOption,
   buildSeriesOption,
   getThemeColors,
+  mapTooltipStyle,
 } from '../../lib/chartOptions';
 import {
   boundsContained,
@@ -436,11 +437,7 @@ export function TravelDashboard({
       backgroundColor: tc.mapOcean,
       animation: false,
       tooltip: {
-        trigger: 'item',
-        backgroundColor: tc.tooltipBg,
-        borderColor: tc.tooltipBorder,
-        textStyle: { color: tc.text },
-        extraCssText: tc.tooltipShadow,
+        ...mapTooltipStyle(tc),
         formatter: (params: unknown) => {
           const p = params as {
             name?: string;
@@ -478,6 +475,8 @@ export function TravelDashboard({
         {
           type: 'scatter',
           coordinateSystem: 'geo',
+          // Scatter inherits the basemap's disabled tooltip unless it opts back in.
+          tooltip: { show: true },
           animation: false,
           progressive: 0,
           data: gpsPoints.map((pt) => {

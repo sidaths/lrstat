@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Map as MapLibreMap,
-  Popup,
   setWorkerUrl,
   type MapMouseEvent,
   type StyleSpecification,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { getThemeColors, type CountryMapData } from '../lib/chartOptions';
+import { getThemeColors, mapTooltipStyle, type CountryMapData } from '../lib/chartOptions';
 import type { GpsPointRow, GpsViewportBounds } from '../lib/duckdbEngine';
 import { loadWorldGeoJson, type WorldGeoJson } from '../lib/geoLookup';
 import {
@@ -20,7 +19,7 @@ import {
   worldMapInset,
 } from '../lib/gpsMapUtils';
 import {
-  COUNTRY_LAYER, GPS_LAYER, createOverlayUpdater, localMapStyle,
+  COUNTRY_LAYER, GPS_LAYER, createOverlayUpdater, localMapStyle, tooltipOffset,
 } from '../lib/worldMapStyle';
 import type { ResolvedTheme } from '../types/photo';
 import { CountryMapLegend, drawCountryLegend } from './CountryMapLegend';
@@ -153,14 +152,19 @@ export default function WorldMapView(props: WorldMapViewProps) {
     map.on('moveend', emitViewport);
     emitViewport();
 
-    const popup = new Popup({
-      closeButton: false, closeOnClick: false, offset: 10, className: 'gps-map-popup',
-    });
+    // Position tooltips in screen pixels like ECharts. A geographic popup
+    // anchors to a world copy and adds a pointer even for simple hover text.
+    const tooltip = document.createElement('div');
+    tooltip.className = 'map-tooltip';
+    tooltip.hidden = true;
+    container.appendChild(tooltip);
+    let tooltipWidth = 0;
+    let tooltipHeight = 0;
     let hovered: { source: string; id: string | number } | undefined;
     const clearHover = () => {
       if (hovered && map.getSource(hovered.source)) map.setFeatureState(hovered, { hover: false });
       hovered = undefined;
-      popup.remove();
+      tooltip.hidden = true;
       map.getCanvas().style.cursor = '';
     };
     clearHoverRef.current = clearHover;
@@ -179,24 +183,38 @@ export default function WorldMapView(props: WorldMapViewProps) {
         clearHover();
         hovered = { source: feature.source, id: feature.id };
         map.setFeatureState(hovered, { hover: true });
-        const { countries, onCountryClick } = latest.current.props;
+        const { countries, onCountryClick, theme } = latest.current.props;
         const { name, country, city, cnt } = feature.properties;
         const entry = countries?.entries.find(d => d.name === name);
         const title = countries ? name : [country, city].filter(Boolean).join(' · ');
         const value = countries
           ? entry ? countries.formatValue(entry.rawValue) : 'No data'
           : Number(cnt).toLocaleString();
-        const content = document.createElement('div');
-        const strong = document.createElement('strong');
-        strong.textContent = value;
-        content.append(title, document.createElement('br'), countries ? '' : 'Items: ', strong);
-        popup.setDOMContent(content).setLngLat(ev.lngLat).addTo(map);
+        const style = mapTooltipStyle(getThemeColors(theme));
+        tooltip.style.cssText = style.extraCssText;
+        tooltip.style.backgroundColor = style.backgroundColor;
+        tooltip.style.borderColor = style.borderColor;
+        tooltip.style.color = style.textStyle.color;
+        tooltip.replaceChildren(title);
+        if (countries) tooltip.append(': ');
+        else tooltip.append(document.createElement('br'), 'Items: ');
+        if (countries && !entry) {
+          tooltip.append(value);
+        } else {
+          const strong = document.createElement('b');
+          strong.textContent = value;
+          tooltip.append(strong);
+        }
+        tooltip.hidden = false;
+        tooltipWidth = tooltip.offsetWidth;
+        tooltipHeight = tooltip.offsetHeight;
         if (onCountryClick && (countries || country !== 'Unknown')) {
           map.getCanvas().style.cursor = 'pointer';
         }
-      } else {
-        popup.setLngLat(ev.lngLat);
       }
+      const left = tooltipOffset(ev.point.x, tooltipWidth, container.clientWidth);
+      const top = tooltipOffset(ev.point.y, tooltipHeight, container.clientHeight);
+      tooltip.style.transform = `translate(${left}px, ${top}px)`;
     });
     map.on('mouseout', clearHover);
     map.on('movestart', clearHover);
@@ -215,7 +233,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
       exportPng: () => exportMap(map, latest.current.props, latest.current.range),
     });
     return () => {
-      popup.remove();
+      tooltip.remove();
       clearHoverRef.current = null;
       latest.current.props.onReady?.(null);
       mapRef.current = null;

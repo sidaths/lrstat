@@ -11,7 +11,14 @@ import {
   createOverlayUpdater,
   countryColors,
   localMapStyle,
+  tooltipOffset,
 } from '../worldMapStyle';
+
+it('keeps hover text clear of the cursor and inside narrow maps', () => {
+  expect(tooltipOffset(50, 100, 300)).toBe(70);
+  expect(tooltipOffset(270, 100, 300)).toBe(150);
+  expect(tooltipOffset(80, 160, 180)).toBe(0);
+});
 
 describe('localMapStyle', () => {
   it.each(['light', 'dark'] as const)('uses only the bundled 50m atlas in %s mode', async (theme) => {

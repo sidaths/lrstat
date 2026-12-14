@@ -1593,37 +1593,17 @@
   text-decoration: underline;
 }
 
-.gps-map-popup .maplibregl-popup-content {
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-lg);
-  padding: 8px 11px;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  line-height: 1.45;
+.map-tooltip {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 3;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  border: 1px solid;
+  font: 14px/21px sans-serif;
   pointer-events: none;
-}
-
-.gps-map-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
-  border-bottom-color: var(--bg-elevated);
-}
-
-.gps-map-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
-  border-top-color: var(--bg-elevated);
-}
-
-.gps-map-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip {
-  border-right-color: var(--bg-elevated);
-}
-
-.gps-map-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip {
-  border-left-color: var(--bg-elevated);
 }
 
 .gps-map-host .maplibregl-ctrl-attrib {

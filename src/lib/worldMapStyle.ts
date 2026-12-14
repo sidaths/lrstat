@@ -12,6 +12,13 @@ export const COUNTRY_LAYER = 'lrstat-country-fill';
 export const GPS_SOURCE = 'lrstat-gps-points';
 export const GPS_LAYER = 'lrstat-gps-circles';
 
+// Match the ECharts cursor gap and flip each axis independently near an edge.
+export function tooltipOffset(pointer: number, size: number, available: number): number {
+  const gap = 20;
+  const offset = pointer + size + gap > available ? pointer - size - gap : pointer + gap;
+  return Math.max(0, Math.round(offset));
+}
+
 export function localMapStyle(atlas: WorldGeoJson, theme: ResolvedTheme): StyleSpecification {
   const tc = getThemeColors(theme);
   return {

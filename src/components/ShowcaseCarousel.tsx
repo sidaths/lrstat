@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
-import { buildHeatmapEChartOption, buildSeriesOption, getThemeColors } from '../lib/chartOptions';
+import { buildHeatmapEChartOption, buildSeriesOption, getThemeColors, mapTooltipStyle } from '../lib/chartOptions';
 import type { GpsPointRow } from '../lib/duckdbEngine';
 import type { EChartsOption } from '../lib/echartsCore';
 import {
@@ -55,11 +55,7 @@ export function buildShowcaseGpsClusterOption(
     backgroundColor: tc.mapOcean,
     animation: false,
     tooltip: {
-      trigger: 'item',
-      backgroundColor: tc.tooltipBg,
-      borderColor: tc.tooltipBorder,
-      textStyle: { color: tc.text },
-      extraCssText: tc.tooltipShadow,
+      ...mapTooltipStyle(tc),
       formatter: (params: unknown) => {
         const p = params as {
           name?: string;
@@ -97,6 +93,8 @@ export function buildShowcaseGpsClusterOption(
       {
         type: 'scatter',
         coordinateSystem: 'geo',
+        // Scatter inherits the basemap's disabled tooltip unless it opts back in.
+        tooltip: { show: true },
         animation: false,
         progressive: 0,
         data: points.map((pt) => ({

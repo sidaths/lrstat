@@ -1578,6 +1578,17 @@ export function buildCountryMapData(
 
 export type CountryMapData = ReturnType<typeof buildCountryMapData>;
 
+export function mapTooltipStyle(tc: ChartThemeColors) {
+  return {
+    trigger: 'item' as const,
+    backgroundColor: tc.tooltipBg,
+    borderColor: tc.tooltipBorder,
+    borderRadius: 0,
+    textStyle: { color: tc.text },
+    extraCssText: tc.tooltipShadow,
+  };
+}
+
 export function buildCountryMapOption(
   data: CountryMapData,
   theme: 'dark' | 'light'
@@ -1587,11 +1598,7 @@ export function buildCountryMapOption(
   return {
     backgroundColor: tc.mapOcean,
     tooltip: {
-      trigger: 'item',
-      backgroundColor: tc.tooltipBg,
-      borderColor: tc.tooltipBorder,
-      textStyle: { color: tc.text },
-      extraCssText: tc.tooltipShadow,
+      ...mapTooltipStyle(tc),
       formatter: (params: unknown) => {
         const p = params as {
           name?: string;
