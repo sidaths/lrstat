@@ -330,13 +330,30 @@ export class DuckDbEngine {
       const worker = new Worker(workerUrl);
       const logger = new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING);
       const db = new duckdb.AsyncDuckDB(logger, worker);
-      await perfMonitor.measureAsync('duckdb', 'duckdb:instantiate', () =>
-        db.instantiate(bundle.mainModule, bundle.pthreadWorker)
-      );
-      const conn = await perfMonitor.measureAsync('duckdb', 'duckdb:connect', () =>
-        db.connect()
-      );
-      this.session = { db, conn };
+      try {
+        await perfMonitor.measureAsync('duckdb', 'duckdb:instantiate', () =>
+          db.instantiate(bundle.mainModule, bundle.pthreadWorker)
+        );
+        const conn = await perfMonitor.measureAsync('duckdb', 'duckdb:connect', () =>
+          db.connect()
+        );
+        // DuckDB appends its engine version and selected WASM platform.
+        const base = new URL(import.meta.env.BASE_URL, location.href);
+        const repository = new URL('assets/duckdb', base);
+        await perfMonitor.measureAsync('duckdb', 'duckdb:loadParquet', async () => {
+          try {
+            await conn.query(`SET custom_extension_repository = ${sqlQuote(repository.href)}; LOAD parquet`);
+          } catch (cause) {
+            throw new Error('Could not load the local Parquet module. Please try again.', { cause });
+          }
+        });
+        this.session = { db, conn };
+      } catch (error) {
+        await db.terminate();
+        throw error;
+      }
+    }).finally(() => {
+      this.initPromise = null;
     });
 
     return this.initPromise;

@@ -19,7 +19,7 @@
     "deploy:hosting": "npm run build && firebase deploy --only hosting"
   },
   "dependencies": {
-    "@duckdb/duckdb-wasm": "^1.30.0",
+    "@duckdb/duckdb-wasm": "1.32.0",
     "@maplibre/geojson-vt": "^7.0.1",
     "@maplibre/vt-pbf": "^4.3.5",
     "apache-arrow": "^21.1.0",

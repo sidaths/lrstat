@@ -23,35 +23,41 @@ after(async () => {
   if (outDir) await rm(outDir, { recursive: true });
 });
 
+async function localPage(t) {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const paths = new Set();
+  const blocked = [];
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) {
+      blocked.push(url.href);
+      return route.abort();
+    }
+    paths.add(url.pathname);
+    return route.continue();
+  });
+  const page = await context.newPage();
+  const count = page.locator('.kpi-value').filter({ hasText: /^3,415$/ });
+  const button = name => page.getByRole('button', { name, exact: true });
+  return { page, count, button, paths, blocked };
+}
+
 for (const variant of ['eh', 'mvp']) {
   test(`cold ${variant} browser opens, downloads and restores Parquet using only local assets`, async t => {
-    const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
-    t.after(() => context.close());
-    const paths = new Set();
-    const blocked = [];
-    await context.route('**/*', route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin) {
-        blocked.push(url.href);
-        return route.abort();
-      }
-      paths.add(url.pathname);
-      return route.continue();
-    });
-    const page = await context.newPage();
+    const { page, count, button, paths, blocked } = await localPage(t);
     if (variant === 'mvp') {
       // Simulate failed feature detection on the page. The worker still runs
       // the actual MVP module and verifies its extension signatures normally.
       await page.addInitScript(() => { WebAssembly.validate = () => false; });
     }
-    const button = name => page.getByRole('button', { name, exact: true });
     const checkOverview = async () => {
-      const count = page.locator('.kpi-value').filter({ hasText: /^3,415$/ });
       const error = page.locator('.error-banner');
       await count.or(error).first().waitFor();
       assert.deepEqual(blocked, []);
       assert.deepEqual(await error.allTextContents(), []);
       assert.ok([...paths].some(path => path.includes(`duckdb-${variant}-`) && path.endsWith('.wasm')));
+      assert.ok(paths.has(`/assets/duckdb/v1.4.3/wasm_${variant}/parquet.duckdb_extension.wasm`));
     };
 
     await page.goto(origin);
@@ -74,3 +80,17 @@ for (const variant of ['eh', 'mvp']) {
     await checkOverview();
   });
 }
+
+test('a failed Parquet request releases the worker and allows retry without reloading', async t => {
+  const { page, count, button, blocked } = await localPage(t);
+  await page.route(`${origin}/**/parquet.duckdb_extension.wasm`, route => route.abort(), { times: 1 });
+  await page.goto(origin);
+  const start = button('Try Sample Catalog');
+  const worker = page.waitForEvent('worker', w => w.url().includes('duckdb-browser-'));
+  await start.click();
+  await page.getByRole('alert').filter({ hasText: /Parquet/ }).waitFor();
+  await start.click();
+  await count.first().waitFor();
+  assert.ok(!page.workers().includes(await worker));
+  assert.deepEqual(blocked, []);
+});
