@@ -33,9 +33,25 @@ available, clear also collects abandoned LRStat generations while holding
 the same lock as saves. Without that lock, another tab could be preparing
 one of the files, so clear skips the sweep.
 
+## The open tab
+
+Loading into the live DuckDB tables before the cache commit could leave
+new rows behind an old filename, download and lens profile. Import into a
+separate worker, including cleanup, the snapshot fingerprint and matching
+lens decisions. Keep the previous worker available to readers until the
+cache commit succeeds. On failure discard the candidate. On success switch
+the session and catalog details together and release the old worker.
+
+Replacement temporarily requires memory for two catalogs. Initial loads
+use only one worker. Opening the sample never saves it to the cache.
+Restore derives counts from the actual rows. A failed or unsupported
+restore must never clear a newer import made by a different tab.
+
 ## Verification
 
 Run `npm test -- src/lib/__tests__/snapshotStore.test.ts` for fault injection
 and progress reporting. Run `node --test scripts/test-storage.mjs` with
 Chrome installed for real OPFS and IndexedDB transactions, including a
 page reload after each failure. These checks use synthetic bytes.
+Run `npm run test:catalog` to compare live queries, downloads and the
+reopened catalog before and after a deliberately failed replacement.

@@ -143,7 +143,7 @@ export function WelcomeView({
         </p>
 
         <div className="welcome-actions">
-          <button type="button" className="btn btn-primary btn-hero" onClick={onOpenImport}>
+          <button type="button" className="btn btn-primary btn-hero" onClick={onOpenImport} disabled={sampleLoading}>
             <FolderUp size={18} aria-hidden="true" />
             <span>
               Import <code>.lrcat</code> or Open <code>.lrstat</code>

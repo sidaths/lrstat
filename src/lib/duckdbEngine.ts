@@ -278,7 +278,8 @@ export type ParquetLoadStage =
   | 'finalizing';
 
 interface EngineSession {
-  db: Pick<duckdb.AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'>;
+  db: Pick<duckdb.AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'> &
+    Partial<Pick<duckdb.AsyncDuckDB, 'terminate'>>;
   conn: Pick<duckdb.AsyncDuckDBConnection, 'query' | 'insertArrowFromIPCStream'>;
 }
 
@@ -397,6 +398,25 @@ export class DuckDbEngine {
         this.activeQueries -= 1;
         endSpan?.({ rows: rows.length });
       }
+    }
+  }
+
+  /**
+   * Readers keep the current session until the candidate is fully prepared
+   * and saved. A separate worker also isolates failures in the WASM runtime.
+   */
+  async replaceCatalog<T>(prepare: (candidate: DuckDbEngine) => Promise<T>): Promise<T> {
+    const candidate = new DuckDbEngine(null, this.getSensorDb);
+    try {
+      const result = await prepare(candidate);
+      this.clear();
+      this.session = candidate.session;
+      this.hasData = candidate.hasData;
+      this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
+      return result;
+    } catch (error) {
+      candidate.clear();
+      throw error;
     }
   }
 
@@ -523,18 +543,13 @@ export class DuckDbEngine {
     });
   }
 
-  /** Clears in-memory DuckDB tables/views without initializing if unused. */
-  async clear(): Promise<void> {
-    if (this.session) {
-      const { conn } = this.session;
-      await conn.query('DROP TABLE IF EXISTS photos_clean');
-      await conn.query('DROP TABLE IF EXISTS camera_metadata');
-      await conn.query('DROP TABLE IF EXISTS lens_map');
-      await conn.query('DROP TABLE IF EXISTS camera_crop_factor');
-      await conn.query('DROP TABLE IF EXISTS photos_raw');
-    }
+  /** Detach the entire session so a failed DROP cannot leave a partial catalog. */
+  clear(): void {
+    const retired = this.session;
+    this.session = null;
     this.hasData = false;
     this.lastEmbeddedMetadata = null;
+    void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
 
   /** Re-applies camera/lens/country cleanup rules and materializes `photos_clean`. */

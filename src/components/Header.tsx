@@ -35,6 +35,7 @@ export type ActiveTab =
   | 'cleanup';
 
 interface HeaderProps {
+  busy: boolean;
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   metadata: SnapshotMetadata | null;
@@ -62,6 +63,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string; title: string; icon: React.Reac
 ];
 
 export function Header({
+  busy,
   activeTab,
   onSelectTab,
   metadata,
@@ -101,7 +103,7 @@ export function Header({
   }, [menuOpen]);
 
   return (
-    <header className={`app-header${metadata ? '' : ' is-empty'}`}>
+    <header inert={busy} className={`app-header${metadata ? '' : ' is-empty'}`}>
       {metadata && (
         <div className="brand">
           <BrandLogo size={32} className="brand-mark" />
