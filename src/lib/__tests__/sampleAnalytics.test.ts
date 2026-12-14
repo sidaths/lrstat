@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { SAMPLE_SHUTTER_ISO_CELLS } from '../sampleShowcaseData';
+import { SAMPLE_HOUR_ROWS, SAMPLE_SHUTTER_ISO_CELLS } from '../sampleShowcaseData';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openSnapshot } from './analyticsHarness';
 
@@ -53,6 +53,14 @@ describe('bundled sample snapshot', () => {
     expect(cells).toHaveLength(96);
     expect(cells.every(cell => cell.metric_val === cell.row_count)).toBe(true);
     expect(cells.reduce((sum, cell) => sum + cell.row_count, 0)).toBe(3415);
+  });
+
+  it('matches the landing page hourly chart and its exact median', async () => {
+    const rows = await engine.queryExplorer({
+      chartType: 'area', xDim: 'hour', yDim: 'month', breakdownDim: 'none',
+      metric: 'count', topN: 24, sortOrder: 'dim_asc', hideUnknown: true,
+    }, defaults);
+    expect(rows).toEqual(SAMPLE_HOUR_ROWS);
   });
 
   it('uses the recorded median of 15:52:35.5 across the 532 photos in 2023', async () => {

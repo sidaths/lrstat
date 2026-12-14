@@ -801,6 +801,7 @@ async function main() {
         cleanProjection.push({
           year,
           hour,
+          captureSeconds: hour * 3600 + minute * 60 + second,
           camera: canonicalCameraName(sensorDb, cam.camera_raw),
           sensorFormat: classifySensorFormat(cam.cropFactor),
           lens: lens.name,
@@ -881,7 +882,7 @@ async function main() {
   const focalApMap = new Map();
   const countryMap = new Map();
   const hourMap = new Map();
-  const hourValues = [];
+  const captureSeconds = [];
   const lensMap = new Map();
   const lensBrandLensMap = new Map();
   const focalCamMap = new Map();
@@ -911,7 +912,7 @@ async function main() {
     }
 
     hourMap.set(p.hour, (hourMap.get(p.hour) ?? 0) + 1);
-    hourValues.push(p.hour);
+    captureSeconds.push(p.captureSeconds);
 
     const ls = lensMap.get(p.lens) ?? { total: 0, keepers: 0 };
     ls.total += 1;
@@ -960,8 +961,8 @@ async function main() {
     }
   }
 
-  hourValues.sort((a, b) => a - b);
-  const hourMedian = medianNumeric(hourValues);
+  captureSeconds.sort((a, b) => a - b);
+  const medianSeconds = medianNumeric(captureSeconds);
 
   // Sort cameras by total descending for consistent legend ordering
   const camTotals = new Map();
@@ -1010,6 +1011,7 @@ async function main() {
       series_val: 'Total',
       metric_val: cnt,
       row_count: cnt,
+      x_median: medianSeconds,
     }));
 
   const topLensesKeeperRows = Array.from(lensMap.entries())

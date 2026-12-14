@@ -1194,8 +1194,11 @@ const DATE_MEDIAN_EXPR =
 const DATE_MEDIAN_FILTER = 'year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL';
 
 const EXACT_MEDIAN_SPECS: Partial<
-  Record<DimensionKey, { expr: string; filterExpr: string }>
+  Record<DimensionKey, { expr: string; filterExpr?: string }>
 > = {
+  // MEDIAN ignores missing clocks. Keep those rows in the series ranking
+  // when Unknown is visible, as the main breakdown query does.
+  hour: { expr: 'capture_seconds' },
   year: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
   year_month: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
   focal_length_35mm_bucket: {
@@ -1254,7 +1257,7 @@ export function buildAreaExactMedianQuery(
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
   const specs: DimensionSpec[] = [xSpec];
-  const extraConds: string[] = [spec.filterExpr];
+  const extraConds: string[] = spec.filterExpr ? [spec.filterExpr] : [];
   if (
     config.hideUnknown &&
     xSpec.unknownFilterExpr &&

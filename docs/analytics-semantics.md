@@ -192,3 +192,13 @@ and DuckDB. Keep the original seconds for medians and the nominal limits
 for chart scales. Grouping by the rounded display string would also move
 genuinely longer exposures. The sample generator uses exact durations.
 The sample test checks the landing heatmap against the query result.
+
+## Time of day
+
+Compute the median of local seconds since midnight for each displayed series.
+For example, 14:01 and 14:03 have a median of 14:02. The count in the 14:00
+bucket cannot recover this. Omit missing clocks, retain fractional seconds
+and round only the badge to the nearest minute, capped at 23:59. Like the
+axis, the calculation orders times from midnight onward. Interpolation places
+the marker between visible ticks even when some hours are missing. Without
+an exact value, omit the marker. The landing page uses the same calculation.
