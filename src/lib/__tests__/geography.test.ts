@@ -28,6 +28,45 @@ function photo(id: number, lat: number | null, lon: number | null, {
   return normalizeCatalogRow(row, lookups, offline);
 }
 
+it('preserves location evidence while filtering all GPS-inferred countries together', async () => {
+  await preloadTestCountryLookup();
+  const encoder = createPhotoArrowAccumulator();
+  const land = photo(1, 51.5074, -0.1278, { offline: true });
+  const coast = photo(2, 50.75, -0.14, { offline: true });
+  const supplied = photo(3, 50.75, -0.14, { offline: true, country: 1 });
+  const ocean = photo(4, 25, -40, { offline: true });
+  expect.soft(land).toMatchObject({ country_raw: 'United Kingdom', location_source: 'gps_polygon' });
+  expect.soft(coast).toMatchObject({ country_raw: 'United Kingdom', location_source: 'gps_coastal' });
+  expect(supplied).toMatchObject({ country_raw: 'Fiji', location_source: 'lightroom' });
+  expect(ocean).toMatchObject({ country_raw: 'Unknown', location_source: 'none' });
+
+  for (const entry of [land, coast, supplied, ocean]) encoder.append(entry);
+  // An existing snapshot can record inference without saying how it was done.
+  encoder.append({ ...land, id: 5, location_source: 'offline_gps' });
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const filters = createDefaultFilters();
+    const rows = await engine.queryExplorer({
+      chartType: 'pie', xDim: 'location_source', yDim: 'month', breakdownDim: 'none',
+      metric: 'count', topN: 5, sortOrder: 'dim_asc', hideUnknown: false,
+    }, filters);
+    expect(rows.map(r => [r.x_val, r.row_count])).toEqual([
+      ['Included in Lightroom', 1], ['GPS polygon match', 1], ['GPS coastal estimate', 1],
+      ['Filled by LRStat', 1], ['No Location Name', 1],
+    ]);
+    expect(await engine.queryLocationStats(filters)).toMatchObject({
+      total: 5, withGps: 5, offlineGpsFilled: 3, lightroomLocations: 1, noLocationName: 1,
+    });
+    const excluded = { ...filters, includeOfflineGps: false };
+    expect((await engine.queryFilterOptions(excluded)).gpsCounts.offlineGps).toBe(3);
+    expect(await engine.queryLocationStats(excluded)).toMatchObject({
+      total: 2, withGps: 2, offlineGpsFilled: 0, lightroomLocations: 1, noLocationName: 1,
+    });
+  } finally {
+    close();
+  }
+});
+
 describe('GPS analytics across the antimeridian', () => {
   const defaults = createDefaultFilters();
   const wrapped: GpsViewportBounds = { minLat: -20, maxLat: 20, minLon: 170, maxLon: -170 };

@@ -8,6 +8,32 @@ import {
 } from '../geoLookup';
 import { preloadTestCountryLookup } from './atlasFixture';
 
+const overlapTopology = JSON.stringify({
+  type: 'Topology',
+  objects: {
+    countries: {
+      type: 'GeometryCollection',
+      geometries: [
+        { type: 'Polygon', properties: { name: 'West' }, arcs: [[0]] },
+        { type: 'Polygon', properties: { name: 'East' }, arcs: [[1]] },
+      ],
+    },
+  },
+  arcs: [
+    [[0, 0], [2, 0], [2, 1], [0, 1], [0, 0]],
+    [[1, 0], [3, 0], [3, 1], [1, 1], [1, 0]],
+  ],
+});
+
+// Give each lookup sequence a fresh index and cache, like a new import worker.
+async function freshCountryLookup(atlas: string) {
+  vi.resetModules();
+  const lookup = await import('../geoLookup');
+  vi.stubGlobal('fetch', async () => new Response(atlas));
+  await lookup.preloadCountryLookup();
+  return lookup;
+}
+
 describe('geoLookup', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -68,10 +94,40 @@ describe('geoLookup', () => {
     expect(lookupCountryByCoords(-17.8, 178.0)).toBe('Fiji');
     // Mid-Atlantic Ocean -> null (repeat calls hit negative cache cleanly)
     expect(lookupCountryByCoords(25.0, -40.0)).toBeNull();
-    expect(lookupCountryByCoords(25.0001, -40.0001)).toBeNull();
-    // Repeated nearby coordinate lookup hits grid cache & last-country fast path
+    expect(lookupCountryByCoords(25.0, -40.0)).toBeNull();
+    // A nearby coordinate and an exact repeat still find the same country.
     expect(lookupCountryByCoords(6.8405, 80.5169)).toBe('Sri Lanka');
     expect(lookupCountryByCoords(6.8404, 80.5168)).toBe('Sri Lanka');
+  });
+
+  it.each([
+    { firstLat: 48.9928, firstCountry: 'United States', secondLat: 48.9932, secondCountry: 'Canada' },
+    { firstLat: 48.9932, firstCountry: 'Canada', secondLat: 48.9928, secondCountry: 'United States' },
+  ])('resolves the US–Canada border looking up $firstLat°N first', async ({
+    firstLat, firstCountry, secondLat, secondCountry,
+  }) => {
+    const { lookupCountryByCoords: lookup } = await freshCountryLookup(topology);
+    expect(lookup(firstLat, -110)).toBe(firstCountry);
+    expect(lookup(secondLat, -110)).toBe(secondCountry);
+  });
+
+  it.each([
+    { firstLat: 1.1996, firstCountry: 'West', secondLat: 1.1998, secondCountry: null },
+    { firstLat: 1.1998, firstCountry: null, secondLat: 1.1996, secondCountry: 'West' },
+  ])('resolves each side of the coastal snap limit looking up $firstLat°N first', async ({
+    firstLat, firstCountry, secondLat, secondCountry,
+  }) => {
+    const { lookupCountryByCoords: lookup } = await freshCountryLookup(overlapTopology);
+    expect(lookup(firstLat, 0.5)).toBe(firstCountry);
+    expect(lookup(secondLat, 0.5)).toBe(secondCountry);
+  });
+
+  it.each([2.5, 3.05])('uses the same polygon in an overlap after looking up %f°E', async (priorLon) => {
+    const { lookupCountryByCoords: lookup } = await freshCountryLookup(overlapTopology);
+    // The earlier match selects East by containment at 2.5°E or coastal snap at 3.05°E.
+    expect(lookup(0.5, priorLon)).toBe('East');
+    // The overlap at 1.5°E selects West in atlas order in a fresh lookup.
+    expect(lookup(0.5, 1.5)).toBe('West');
   });
 
   it('recovers coastal, lagoon, and territorial-sea shots via 10m boundaries and 12 NM snap while keeping international waters null', async () => {

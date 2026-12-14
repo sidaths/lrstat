@@ -158,7 +158,7 @@ describe('lrcatSql normalization', () => {
     expect(norm.aperture).toBe(2.8);
     expect(norm.shutter_label).toBe('1/250s');
     expect(norm.country_raw).toBe('Sri Lanka');
-    expect(norm.location_source).toBe('offline_gps');
+    expect(norm.location_source).toBe('gps_polygon');
     expect(norm.shoot_name).toBe('2026.01.17-26 Tenerife');
     expect(norm.keywords).toEqual(['Landscape', 'Travel']);
     expect(norm.collections).toEqual(['Portfolio']);
