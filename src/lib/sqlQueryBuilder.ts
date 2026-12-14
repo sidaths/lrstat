@@ -111,6 +111,7 @@ export function createDefaultFilters(): GlobalFilters {
     onlyBw: false,
     includeOfflineGps: true,
     excludeInvalidDates: true,
+    includeSuspectedClockResets: false,
     excludeVirtualCopies: true,
     locationBounds: null,
     focalLengthBucket: null,
@@ -372,6 +373,8 @@ SELECT
     ${buildShutterBucketSql('p.shutter_seconds')} AS shutter_bucket
   ),
   CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
+  COALESCE(p.is_video AND p.capture_date = DATE '1970-01-01' AND p.clock_seconds = 0, FALSE)
+    AS suspected_clock_reset,
   cm.camera,
   lm.lens,
   ctm.country,
@@ -450,6 +453,8 @@ export function buildPopulationClauses(filters: GlobalFilters): string[] {
 
   if (filters.excludeInvalidDates) {
     clauses.push('date_valid = TRUE');
+    // Keep the valid timestamp available for opt-in and full catalog counts.
+    if (!filters.includeSuspectedClockResets) clauses.push('NOT suspected_clock_reset');
   }
   if (filters.excludeVirtualCopies) {
     clauses.push('is_virtual_copy = FALSE');

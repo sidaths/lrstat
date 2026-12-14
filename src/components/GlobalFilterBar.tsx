@@ -97,12 +97,16 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         label: 'Capture Years',
         fromLabel: 'From',
         toLabel: 'To',
-        availableValues: options.years,
+        // Opting out can remove the only entries in a selected year.
+        availableValues: [...new Set([
+          ...options.years,
+          ...[filters.yearFrom, filters.yearTo].filter(year => year !== null),
+        ])].sort((a, b) => a - b),
         placeholderFrom: 'Min',
         placeholderTo: 'Max',
       },
     ],
-    [options.years]
+    [options.years, filters.yearFrom, filters.yearTo]
   );
 
   const yearValue = useMemo<FilterDropdownValue>(
@@ -801,7 +805,10 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
       f?.kind === 'checkbox' && f.mode === 'custom' && f.selected.length === 0;
     const fileFormats =
       f?.kind === 'checkbox' && f.mode === 'custom' ? f.selected : [];
-    return { ...filters, media, fileFormats, fileFormatsMatchNone };
+    return {
+      ...filters, media, fileFormats, fileFormatsMatchNone,
+      includeSuspectedClockResets: media !== 'photos' && filters.includeSuspectedClockResets,
+    };
   };
 
   const mediaSummary = useMemo(() => {
@@ -815,6 +822,9 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
     return parts.length > 0 ? parts.join(' · ') : 'Photos only';
   }, [filters.fileFormats, filters.fileFormatsMatchNone, filters.media]);
+
+  const showClockResets = filters.media !== 'photos' && filters.excludeInvalidDates
+    && (options.suspectedClockResetCount > 0 || filters.includeSuspectedClockResets);
 
   // Chart-only cross-filter chips
   const crossFilterChips: { label: string; clear: () => void }[] = [];
@@ -1015,8 +1025,24 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         </div>
       </div>
 
-      {crossFilterChips.length > 0 && (
+      {(showClockResets || crossFilterChips.length > 0) && (
         <div className="filter-chips">
+          {showClockResets && (
+            <label className="filter-toggle">
+              <input
+                type="checkbox"
+                checked={filters.includeSuspectedClockResets}
+                onChange={e => patch({ includeSuspectedClockResets: e.target.checked })}
+              />
+              <span>
+                Include videos with possible clock resets (1 Jan 1970, 00:00:00) ·{' '}
+                <strong role="status">
+                  {options.suspectedClockResetCount.toLocaleString()}{' '}
+                  {filters.includeSuspectedClockResets ? 'included' : 'excluded'}
+                </strong>
+              </span>
+            </label>
+          )}
           {crossFilterChips.map((chip) => (
             <span key={chip.label} className="chip">
               <span>{chip.label}</span>

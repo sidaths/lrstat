@@ -232,6 +232,30 @@ of midnight contributes zero seconds. The worker and DuckDB cleanup use
 the same format pattern. Cleanup derives dimensions again from the stored
 capture string so stale day and hour fields cannot disagree with medians.
 
+### Possible video clock resets
+
+One catalog contained 404 of 1,793 dated original videos at exactly
+midnight on 1 January 1970, the Unix epoch. That concentration can distort
+timelines and hour charts. A timestamp alone cannot prove a clock reset,
+so keep the raw value and make the exclusion reversible.
+
+During cleanup, flag a video only when its local date is 1970-01-01 and
+its explicit clock reads zero. Lightroom can store midnight as `T00:00`.
+Zero fractional seconds also count. Keep photos, date-only videos and
+every other clock reading, including `00:00:00.001`. A timezone suffix
+does not shift the clock. Use the same rule after Arrow import and
+snapshot reload, even if stored date fields are missing.
+
+Dated views omit flagged videos by default. In **Videos only** or
+**Photos + Videos**, the checkbox below the filters reports how many
+entries it changes with the other filters applied. Including them restores
+the recorded date and hour, leaving invalid dates and the 1904 rule alone.
+Show the control even if the exclusion leaves no results. Returning to
+**Photos only** or resetting the filters clears the choice. Whole-catalog
+counts and snapshot exports always retain these rows.
+
+### Shutter speeds
+
 Shutter ranges include the longer endpoint. A nominal 1/2000 second
 exposure belongs in the first bucket. At six decimal places its APEX Tv
 value is 10.965784, which decodes to 0.000500000098656 seconds. A strict

@@ -76,6 +76,7 @@ export interface BrandedFilterOption {
 
 export interface FilterOptions {
   totalCount: number;
+  suspectedClockResetCount: number;
   years: number[];
   cameras: BrandedFilterOption[];
   cameraBrands: { value: string; count: number }[];
@@ -118,6 +119,7 @@ export function createEmptyFilterOptions(): FilterOptions {
   ) as Record<EditFeatureKey, number>;
   return {
     totalCount: 0,
+    suspectedClockResetCount: 0,
     years: [],
     cameras: [],
     cameraBrands: [],
@@ -708,6 +710,13 @@ export class DuckDbEngine {
 
     return perfMonitor.measureAsync('query', 'queryFilterOptions:total', async () => {
       const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
+      // The normal facet scope can already exclude every suspect video.
+      // Count what the switch affects with all other selections still applied.
+      const resetCountSql = filters.media === 'photos' || !filters.excludeInvalidDates
+        ? '0'
+        : `(SELECT COUNT(*) FROM photos_clean WHERE suspected_clock_reset AND ${buildFacetCondition(filters, {
+            includeSuspectedClockResets: true,
+          })})`;
       const cameraCond = buildFacetCondition(filters, {
         cameras: [],
         cameraBrands: [],
@@ -818,6 +827,7 @@ export class DuckDbEngine {
           `
         SELECT
           COUNT(*) AS total_count,
+          ${resetCountSql} AS suspected_clock_reset_count,
           SUM(CASE WHEN (${gpsCond}) AND has_gps THEN 1 ELSE 0 END) AS with_gps,
           SUM(CASE WHEN (${gpsCond}) AND NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
           COUNT(*) FILTER (WHERE (${offlineCond}) AND ${OFFLINE_GPS_SQL}) AS offline_gps,
@@ -893,6 +903,7 @@ export class DuckDbEngine {
 
       return {
         totalCount: Number(s.total_count ?? 0),
+        suspectedClockResetCount: Number(s.suspected_clock_reset_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
         cameras,
         cameraBrands,

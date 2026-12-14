@@ -198,6 +198,7 @@ export interface GlobalFilters {
   onlyBw: boolean;
   includeOfflineGps: boolean;
   excludeInvalidDates: boolean;
+  includeSuspectedClockResets: boolean;
   excludeVirtualCopies: boolean;
   locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
