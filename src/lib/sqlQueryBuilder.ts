@@ -925,6 +925,24 @@ top_series AS (
 )`;
 }
 
+function isCalendarAxis(dim: DimensionKey): boolean {
+  return dim === 'year' || dim === 'year_month';
+}
+
+/** Keep Explorer controls in sync with what the query actually ranks. */
+export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'categories' | null {
+  const { chartType, xDim, breakdownDim } = config;
+  if (chartType === 'heatmap') return null;
+  if (breakdownDim !== 'none' && breakdownDim !== xDim) return 'series';
+  if (
+    chartType === 'world_map' || chartType === 'table' || isCalendarAxis(xDim) ||
+    xDim === 'month' || xDim === 'day_of_week' || xDim === 'hour' ||
+    xDim === 'crop_factor' || xDim === 'sensor_format' || xDim === 'camera_type' ||
+    xDim.endsWith('_bucket')
+  ) return null;
+  return 'categories';
+}
+
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters
@@ -943,32 +961,24 @@ export function buildExplorerQuery(
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], extraConds);
-    const isFixedAxis =
-      config.chartType === 'world_map' ||
-      config.chartType === 'table' ||
-      config.xDim === 'year' ||
-      config.xDim === 'month' ||
-      config.xDim === 'day_of_week' ||
-      config.xDim === 'hour' ||
-      config.xDim === 'crop_factor' ||
-      config.xDim === 'sensor_format' ||
-      config.xDim === 'camera_type' ||
-      config.xDim.endsWith('_bucket');
-    const limitSql =
-      config.chartType === 'world_map' || config.chartType === 'table'
+    const rankCategories = explorerLimitTarget(config) === 'categories';
+    let limitSql = '';
+    if (rankCategories) {
+      limitSql = `LIMIT ${Math.max(1, Math.min(50, Math.trunc(config.topN)))}`;
+    } else if (!isCalendarAxis(config.xDim)) {
+      limitSql = config.chartType === 'world_map' || config.chartType === 'table'
         ? 'LIMIT 200'
-        : isFixedAxis
-          ? 'LIMIT 100'
-          : `LIMIT ${Math.max(5, Math.min(50, config.topN * 2))}`;
+        : 'LIMIT 100';
+    }
 
     const orderBy =
       config.sortOrder === 'metric_asc'
-        ? 'metric_val ASC NULLS LAST'
+        ? 'metric_val ASC NULLS LAST, x_val ASC'
         : config.sortOrder === 'dim_asc'
           ? `${xSpec.orderExpr} ASC NULLS LAST`
           : config.sortOrder === 'dim_desc'
             ? `${xSpec.orderExpr} DESC NULLS LAST`
-            : 'metric_val DESC NULLS LAST';
+            : 'metric_val DESC NULLS LAST, x_val ASC';
 
     const metricSelectExpr =
       config.metric === 'pct'
@@ -977,7 +987,7 @@ export function buildExplorerQuery(
           ? `SUM(metric_val) OVER (ORDER BY ${xSpec.orderExpr} ASC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
           : 'metric_val';
 
-    if (topMode === 'percentile' && !isFixedAxis) {
+    if (topMode === 'percentile' && rankCategories) {
       return `
 WITH agg AS (
   SELECT
@@ -1101,8 +1111,7 @@ x_totals AS (
   SELECT x_val, COUNT(*) AS x_total
   FROM bucketed
   GROUP BY x_val
-  ORDER BY x_total DESC
-  LIMIT 50
+  ${isCalendarAxis(config.xDim) ? '' : 'ORDER BY x_total DESC, x_val ASC LIMIT 50'}
 )
 SELECT
   b.x_val,

@@ -51,6 +51,19 @@ alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
 
+## Timelines and rankings
+
+Year and Year-Month return every observed period. A timeline with 96 populated
+months should still have 96 months when the user changes Top N. Empty calendar
+months are not synthesized. With a breakdown, rank series by volume across
+the filtered data and group the rest into `Other`. A camera breakdown on the
+sample should still account for 3,415 shots when all cameras are included.
+
+For a single ranked dimension such as lens, Top N limits the result to N
+categories in the selected sort order. This lets dashboard cards, Explorer
+and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
+have their own ordering and ignore the ranking control.
+
 ## How to verify changes
 
 Run `npm test` after installing dependencies. The integration tests execute

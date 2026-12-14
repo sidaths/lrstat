@@ -18,6 +18,7 @@ import {
   ensureWorldMapRegistered,
   formatChartDataSummary,
 } from '../lib/chartOptions';
+import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import {
   getPresetChartTone,
@@ -544,6 +545,7 @@ export function ExplorerView({
     };
   }, [queryConfig, filters]);
 
+  const limitTarget = explorerLimitTarget(config);
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
   const mLabel = METRIC_LABELS.get(config.metric) ?? config.metric;
@@ -755,69 +757,71 @@ export function ExplorerView({
           />
         </div>
 
-        <div className="form-group">
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 6,
-            }}
-          >
-            <label htmlFor="exp-topn">
-              {config.topMode === 'percentile'
-                ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`
-                : `Top N Series / Categories (${config.topN})`}
-            </label>
-            <div className="segmented" role="group" aria-label="Series limit mode">
-              <button
-                type="button"
-                aria-pressed={config.topMode !== 'percentile'}
-                onClick={() => patch({ topMode: 'count' })}
-              >
-                Top N
-              </button>
-              <button
-                type="button"
-                aria-pressed={config.topMode === 'percentile'}
-                onClick={() =>
-                  patch({
-                    topMode: 'percentile',
-                    topPercentile: config.topPercentile ?? 90,
-                  })
-                }
-              >
-                Percentile
-              </button>
+        {limitTarget && (
+          <div className="form-group">
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+              }}
+            >
+              <label htmlFor="exp-topn">
+                {config.topMode === 'percentile'
+                  ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`
+                  : `Top N ${limitTarget} (${config.topN})`}
+              </label>
+              <div className="segmented" role="group" aria-label="Series limit mode">
+                <button
+                  type="button"
+                  aria-pressed={config.topMode !== 'percentile'}
+                  onClick={() => patch({ topMode: 'count' })}
+                >
+                  Top N
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={config.topMode === 'percentile'}
+                  onClick={() =>
+                    patch({
+                      topMode: 'percentile',
+                      topPercentile: config.topPercentile ?? 90,
+                    })
+                  }
+                >
+                  Percentile
+                </button>
+              </div>
             </div>
-          </div>
-          {config.topMode === 'percentile' ? (
-            <>
+            {config.topMode === 'percentile' ? (
+              <>
+                <input
+                  id="exp-topn"
+                  type="range"
+                  min={50}
+                  max={99}
+                  step={1}
+                  value={config.topPercentile ?? 90}
+                  onChange={(e) => patch({ topPercentile: Number(e.target.value) })}
+                />
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Includes top {limitTarget} covering {config.topPercentile ?? 90}% of shots (max 50)
+                </span>
+              </>
+            ) : (
               <input
                 id="exp-topn"
                 type="range"
-                min={50}
-                max={99}
-                step={1}
-                value={config.topPercentile ?? 90}
-                onChange={(e) => patch({ topPercentile: Number(e.target.value) })}
+                min={3}
+                max={50}
+                value={config.topN}
+                onChange={(e) => patch({ topN: Number(e.target.value) })}
               />
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                Includes top series covering {config.topPercentile ?? 90}% of shots (max 50)
-              </span>
-            </>
-          ) : (
-            <input
-              id="exp-topn"
-              type="range"
-              min={3}
-              max={50}
-              value={config.topN}
-              onChange={(e) => patch({ topN: Number(e.target.value) })}
-            />
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         <label className="filter-toggle">
           <input
