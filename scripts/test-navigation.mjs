@@ -73,6 +73,37 @@ test('a bookmark survives first import and reload, and sample links leave the ca
   assert.equal(await button(page, 'Exit Sample').count(), 0);
 });
 
+test('only the latest pending filter change refreshes the menus', async t => {
+  const page = await start(t, '?perf=1#/overview?sample=1');
+  await total(page, '3,415');
+  await page.waitForFunction(() => window.__lrstatPerf.getReport().queries
+    .some(q => q.name === 'queryFilterOptions:total'));
+  await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryFilterOptions.bind(db);
+    const held = new Promise(resolve => { window.release = resolve; });
+    window.years = [];
+    db.queryFilterOptions = async filters => {
+      window.years.push(filters.yearFrom);
+      if (filters.yearFrom === 2022) await held;
+      return query(filters);
+    };
+  });
+  const select = year => page.evaluate(y => {
+    location.hash = '#/overview?sample=1&y=' + y;
+  }, year);
+  await select(2022);
+  await page.waitForFunction(() => window.years.includes(2022));
+  // Each selection survives a frame while the first refresh is still held.
+  await select(2023);
+  await total(page, '532');
+  await button(page, 'Reset all filters').click();
+  await total(page, '3,415');
+  await page.evaluate(() => window.release());
+  await page.waitForFunction(() => window.years.at(-1) === null);
+  assert.deepEqual(await page.evaluate(() => window.years), [2022, null]);
+});
+
 test('the Dates picker never publishes an inverted year range', async t => {
   const page = await start(t, '#/overview?sample=1&y=2023');
   await total(page, '532');
