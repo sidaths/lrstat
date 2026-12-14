@@ -1,12 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { FolderUp } from 'lucide-react';
-import { BrandLogo } from './components/BrandLogo';
 import { CacheBootPanel, type BootLoadState } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header, type ActiveTab } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
+import { WelcomeView } from './components/WelcomeView';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import {
@@ -88,6 +87,9 @@ export function App() {
     percent: null,
     statusMessage: 'Searching browser cache for saved snapshot...',
   });
+  const [isSampleCatalog, setIsSampleCatalog] = useState(false);
+  const [sampleLoading, setSampleLoading] = useState(false);
+  const [sampleError, setSampleError] = useState<string | null>(null);
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
   const [cleanupVersion, setCleanupVersion] = useState(0);
   const cleanupApplySeqRef = useRef(0);
@@ -233,6 +235,7 @@ export function App() {
               offlineGpsFilled: loaded.offlineGpsFilled,
               parquetBytes: snapshotByteLength,
             };
+        setIsSampleCatalog(false);
         setParquetBytes(cached.bytes);
         setMetadata(hydratedMeta);
       } catch (err) {
@@ -330,6 +333,8 @@ export function App() {
 
       await localSnapshotStore.saveSnapshot(pqBytes, meta);
       const nextFilters = createDefaultFilters();
+      setIsSampleCatalog(false);
+      setSampleError(null);
       setParquetBytes(pqBytes);
       setMetadata(meta);
       setFilters(nextFilters);
@@ -379,6 +384,8 @@ export function App() {
       };
       await localSnapshotStore.saveSnapshot(bytes, meta);
       const nextFilters = createDefaultFilters();
+      setIsSampleCatalog(false);
+      setSampleError(null);
       setParquetBytes(bytes);
       setMetadata(meta);
       setFilters(nextFilters);
@@ -391,6 +398,48 @@ export function App() {
     }
   };
 
+  const handleLoadSampleCatalog = async () => {
+    setSampleLoading(true);
+    setSampleError(null);
+    try {
+      const base = import.meta.env.BASE_URL || '/';
+      const sampleUrl = `${base.endsWith('/') ? base : `${base}/`}sample.lrstat`;
+      const res = await fetch(sampleUrl);
+      if (!res.ok) {
+        throw new Error(`Could not load sample catalog (HTTP ${res.status})`);
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const loaded = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules);
+      const emb = loaded.embeddedMetadata;
+      const meta: SnapshotMetadata = {
+        schemaVersion: emb?.schemaVersion ?? 2,
+        sourceFileName: emb?.sourceFileName || 'LRStat-Sample-Catalog.lrcat',
+        sourceFileSizeBytes: emb?.sourceFileSizeBytes,
+        ingestedAt: emb?.ingestedAt || new Date().toISOString(),
+        scanDurationMs: emb?.scanDurationMs,
+        bytesReadFromDisk: emb?.bytesReadFromDisk,
+        totalRows: loaded.totalRows,
+        photoCount: loaded.photoCount,
+        videoCount: loaded.videoCount,
+        withGpsCount: loaded.withGpsCount,
+        withoutGpsCount: loaded.withoutGpsCount,
+        lightroomLocationCount: loaded.lightroomLocationCount,
+        offlineGpsFilled: loaded.offlineGpsFilled,
+        parquetBytes: bytes.byteLength,
+        catalogDbVersion: emb?.catalogDbVersion,
+      };
+      setIsSampleCatalog(true);
+      setParquetBytes(bytes);
+      setMetadata(meta);
+      setFilters(createDefaultFilters());
+      setActiveTab('overview');
+    } catch (err) {
+      setSampleError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSampleLoading(false);
+    }
+  };
+
   const handleDownloadParquet = async () => {
     const bytes =
       parquetBytes && parquetBytes.byteLength > 0
@@ -400,14 +449,17 @@ export function App() {
   };
 
   const handleClearCachedCatalog = async () => {
-    const ok = window.confirm(
-      'Remove the cached catalog from this browser? Your original .lrcat file is untouched and you can re-import anytime.'
-    );
-    if (!ok) return;
-    await localSnapshotStore.clearSnapshot();
+    if (!isSampleCatalog) {
+      const ok = window.confirm(
+        'Remove the cached catalog from this browser? Your original .lrcat file is untouched and you can re-import anytime.'
+      );
+      if (!ok) return;
+      await localSnapshotStore.clearSnapshot();
+    }
     await duckdbEngine.clear();
     setMetadata(null);
     setParquetBytes(null);
+    setIsSampleCatalog(false);
     setFilters(createDefaultFilters());
     setFilterOptions(EMPTY_OPTIONS);
     setCatalogInfoOpen(false);
@@ -505,6 +557,7 @@ export function App() {
           setActiveTab(tab);
         }}
         metadata={metadata}
+        isSampleCatalog={isSampleCatalog}
         themePreference={workspace.theme}
         systemTheme={systemTheme}
         onChangeTheme={(theme) => setWorkspace((w) => ({ ...w, theme }))}
@@ -524,34 +577,50 @@ export function App() {
         {booting ? (
           <CacheBootPanel state={bootState} />
         ) : !metadata ? (
-          <section className="empty-hero" aria-label="Welcome">
-            <BrandLogo size={64} className="hero-logo" />
-            <h2>Explore Your Lightroom Classic Library</h2>
-            <p>
-              Select your local <code>.lrcat</code> catalog to ingest EXIF, gear, locations,
-              keywords, collections, ratings, and develop metadata 100% locally in your browser —
-              or open a previously exported <code>.lrstat</code> snapshot.
-            </p>
-            <div className="hero-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setImportOpen(true)}
-              >
-                <FolderUp size={16} aria-hidden="true" />
-                <span>
-                  Import <code>.lrcat</code> or Open <code>.lrstat</code>
-                </span>
-              </button>
-            </div>
-            <p className="hero-footnote">
-              100% client-side — your catalog never leaves your device. Processed snapshots are
-              cached in this browser for instant revisits, or download a <code>.lrstat</code> file
-              anytime to back up or open elsewhere.
-            </p>
-          </section>
+          <WelcomeView
+            theme={resolvedTheme}
+            onOpenImport={() => {
+              setIngestError(null);
+              setIngestProgress(null);
+              setImportOpen(true);
+            }}
+            onLoadSample={() => void handleLoadSampleCatalog()}
+            sampleLoading={sampleLoading}
+            sampleError={sampleError}
+          />
         ) : (
           <>
+            {isSampleCatalog && (
+              <div className="sample-banner" role="region" aria-label="Sample catalog notice">
+                <div className="sample-banner-text">
+                  <span className="badge badge-sample">Sample Catalog</span>
+                  <span>
+                    Exploring {metadata.totalRows.toLocaleString()} synthetic items — your browser
+                    cache is untouched.
+                  </span>
+                </div>
+                <div className="sample-banner-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      setIngestError(null);
+                      setIngestProgress(null);
+                      setImportOpen(true);
+                    }}
+                  >
+                    Import Your Catalog
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void handleClearCachedCatalog()}
+                  >
+                    Exit Sample
+                  </button>
+                </div>
+              </div>
+            )}
             {activeTab !== 'cleanup' && (
               <GlobalFilterBar
                 filters={filters}
@@ -666,6 +735,7 @@ export function App() {
         open={catalogInfoOpen}
         onClose={() => setCatalogInfoOpen(false)}
         metadata={metadata}
+        isSampleCatalog={isSampleCatalog}
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
       />

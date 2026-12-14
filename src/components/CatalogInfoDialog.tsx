@@ -13,6 +13,7 @@ interface CatalogInfoDialogProps {
   open: boolean;
   onClose: () => void;
   metadata: SnapshotMetadata | null;
+  isSampleCatalog?: boolean;
   onDownloadParquet: () => void;
   onClearSnapshot: () => void;
 }
@@ -21,6 +22,7 @@ export function CatalogInfoDialog({
   open,
   onClose,
   metadata,
+  isSampleCatalog = false,
   onDownloadParquet,
   onClearSnapshot,
 }: CatalogInfoDialogProps) {
@@ -222,7 +224,7 @@ export function CatalogInfoDialog({
                 onClick={onClearSnapshot}
               >
                 <Trash2 size={15} aria-hidden="true" />
-                <span>Clear Cache</span>
+                <span>{isSampleCatalog ? 'Exit Sample Catalog' : 'Clear Cache'}</span>
               </button>
               <button
                 type="button"

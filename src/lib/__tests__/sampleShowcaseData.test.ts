@@ -1,0 +1,183 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildShowcaseGpsClusterOption,
+  computeCyclicSlideOffset,
+} from '../../components/ShowcaseCarousel';
+import { buildHeatmapEChartOption, buildSeriesOption } from '../chartOptions';
+import {
+  APERTURE_BUCKET_ORDER,
+  FOCAL_LENGTH_BUCKET_ORDER,
+  ISO_BUCKET_ORDER,
+  SHUTTER_BUCKET_ORDER,
+} from '../exifFormat';
+import {
+  SAMPLE_COUNTRY_ROWS,
+  SAMPLE_DEVELOP_TIMELINE_ROWS,
+  SAMPLE_FOCAL_APERTURE_CELLS,
+  SAMPLE_FOCAL_BY_CAMERA_ROWS,
+  SAMPLE_GPS_POINTS,
+  SAMPLE_HOUR_ROWS,
+  SAMPLE_KEYWORDS_ROWS,
+  SAMPLE_LENS_BRAND_BY_LENS_ROWS,
+  SAMPLE_SENSOR_FORMAT_YEAR_ROWS,
+  SAMPLE_SHUTTER_ISO_CELLS,
+  SAMPLE_SUMMARY,
+  SAMPLE_TOP_LENSES_KEEPER_ROWS,
+  SAMPLE_YEAR_CAMERA_ROWS,
+} from '../sampleShowcaseData';
+
+describe('sampleShowcaseData', () => {
+  it('provides coherent summary counts for the sample catalog', () => {
+    expect(SAMPLE_SUMMARY.totalShots).toBeGreaterThan(2000);
+    expect(SAMPLE_SUMMARY.camerasCount).toBe(7);
+    expect(SAMPLE_SUMMARY.lensesCount).toBeGreaterThanOrEqual(15);
+    expect(SAMPLE_SUMMARY.countriesCount).toBeGreaterThanOrEqual(15);
+  });
+
+  it.each(['dark', 'light'] as const)(
+    'builds valid ECharts options for all 12 showcase charts in %s theme',
+    (theme) => {
+      const yearCameraOpt = buildSeriesOption(
+        { chartType: 'stacked_bar', xDim: 'year', metric: 'count' },
+        SAMPLE_YEAR_CAMERA_ROWS,
+        theme
+      );
+      expect(Array.isArray(yearCameraOpt.series) && yearCameraOpt.series.length).toBeGreaterThan(0);
+
+      const sampleCameras = new Set(SAMPLE_YEAR_CAMERA_ROWS.map((r) => r.series_val));
+      for (const expectedCam of [
+        'Sony α7R III',
+        'Canon EOS 5D Mark IV',
+        'Nikon Z 7',
+        'Fujifilm X100F',
+        'Leica Q2',
+        'Hasselblad DJI Mavic 2 Pro',
+        'iPhone XS',
+      ]) {
+        expect(sampleCameras.has(expectedCam)).toBe(true);
+      }
+      for (const post2019Cam of [
+        'Sony α7R V',
+        'Canon EOS R5',
+        'Nikon Z 8',
+        'Fujifilm X100VI',
+        'Leica Q3',
+        'DJI Mini 3 Pro',
+        'iPhone 15 Pro',
+      ]) {
+        expect(sampleCameras.has(post2019Cam)).toBe(false);
+      }
+
+      const lensBrandsOpt = buildSeriesOption(
+        { chartType: 'stacked_hbar', xDim: 'lens_brand', metric: 'count', sortOrder: 'metric_desc' },
+        SAMPLE_LENS_BRAND_BY_LENS_ROWS,
+        theme
+      );
+      expect(Array.isArray(lensBrandsOpt.series) && lensBrandsOpt.series.length).toBeGreaterThan(5);
+
+      const focalOrder = FOCAL_LENGTH_BUCKET_ORDER.filter((b) => b !== 'Unknown');
+      const apertureOrder = APERTURE_BUCKET_ORDER.filter((b) => b !== 'Unknown');
+      const heatmapOpt = buildHeatmapEChartOption(
+        SAMPLE_FOCAL_APERTURE_CELLS,
+        theme,
+        focalOrder,
+        apertureOrder
+      );
+      expect(Array.isArray(heatmapOpt.series) && heatmapOpt.series.length).toBe(1);
+
+      const worldMapOpt = buildSeriesOption(
+        { chartType: 'world_map', xDim: 'country', metric: 'count' },
+        SAMPLE_COUNTRY_ROWS,
+        theme
+      );
+      expect(Array.isArray(worldMapOpt.series) && worldMapOpt.series.length).toBe(1);
+
+      expect(SAMPLE_GPS_POINTS.length).toBeGreaterThan(20);
+      const gpsClusterOpt = buildShowcaseGpsClusterOption(SAMPLE_GPS_POINTS, theme);
+      const gpsGeo = gpsClusterOpt.geo as { map?: string; zoom?: number };
+      expect(gpsGeo?.map).toBe('world');
+      expect(gpsGeo?.zoom).toBeGreaterThan(1);
+      expect(Array.isArray(gpsClusterOpt.series) && gpsClusterOpt.series.length).toBe(1);
+      const gpsSeries = gpsClusterOpt.series as Array<{ type?: string; data?: unknown[] }>;
+      expect(gpsSeries[0]?.type).toBe('scatter');
+      expect(gpsSeries[0]?.data?.length).toBe(SAMPLE_GPS_POINTS.length);
+
+      const focalByCameraOpt = buildSeriesOption(
+        { chartType: 'line', xDim: 'focal_length_35mm_bucket', metric: 'count', sortOrder: 'dim_asc' },
+        SAMPLE_FOCAL_BY_CAMERA_ROWS,
+        theme
+      );
+      expect(Array.isArray(focalByCameraOpt.series) && focalByCameraOpt.series.length).toBeGreaterThan(6);
+      expect(SAMPLE_FOCAL_BY_CAMERA_ROWS.some((r) => typeof r.x_median === 'number')).toBe(true);
+
+      const developOpt = buildSeriesOption(
+        { chartType: 'line', xDim: 'year', metric: 'count', sortOrder: 'dim_asc' },
+        SAMPLE_DEVELOP_TIMELINE_ROWS,
+        theme
+      );
+      expect(Array.isArray(developOpt.series) && developOpt.series.length).toBeGreaterThan(6);
+
+      const keywordsOpt = buildSeriesOption(
+        { chartType: 'treemap', xDim: 'keyword', metric: 'count' },
+        SAMPLE_KEYWORDS_ROWS,
+        theme
+      );
+      expect(Array.isArray(keywordsOpt.series) && keywordsOpt.series.length).toBe(1);
+
+      const hourOpt = buildSeriesOption(
+        { chartType: 'area', xDim: 'hour', metric: 'count' },
+        SAMPLE_HOUR_ROWS,
+        theme
+      );
+      expect(Array.isArray(hourOpt.series) && hourOpt.series.length).toBe(2);
+      expect(SAMPLE_HOUR_ROWS.every((r) => /^\d{2}:00$/.test(r.x_val))).toBe(true);
+      const hourSeries = hourOpt.series as Array<{
+        markLine?: { data?: Array<{ label?: { formatter?: unknown } }> };
+      }>;
+      const medianLabel = String(hourSeries[1]?.markLine?.data?.[0]?.label?.formatter ?? '');
+      expect(medianLabel).toMatch(/^Median: \d{2}:\d{2}$/);
+
+      const sensorFormatOpt = buildSeriesOption(
+        { chartType: 'stacked_bar_100', xDim: 'year', metric: 'count', sortOrder: 'dim_asc' },
+        SAMPLE_SENSOR_FORMAT_YEAR_ROWS,
+        theme
+      );
+      expect(Array.isArray(sensorFormatOpt.series) && sensorFormatOpt.series.length).toBe(4);
+
+      const shutterOrder = SHUTTER_BUCKET_ORDER.filter((b) => b !== 'Unknown');
+      const isoOrder = ISO_BUCKET_ORDER.filter((b) => b !== 'Unknown');
+      const shutterIsoOpt = buildHeatmapEChartOption(
+        SAMPLE_SHUTTER_ISO_CELLS,
+        theme,
+        shutterOrder,
+        isoOrder
+      );
+      expect(Array.isArray(shutterIsoOpt.series) && shutterIsoOpt.series.length).toBe(1);
+
+      const lensesOpt = buildSeriesOption(
+        { chartType: 'hbar', xDim: 'lens', metric: 'keeper_rate' },
+        SAMPLE_TOP_LENSES_KEEPER_ROWS,
+        theme
+      );
+      expect(Array.isArray(lensesOpt.series) && lensesOpt.series.length).toBe(1);
+    }
+  );
+
+  it('computes continuous cyclic slide offsets around any anchor', () => {
+    const count = 12;
+    expect(computeCyclicSlideOffset(11, 0, count)).toBe(-1);
+    expect(computeCyclicSlideOffset(0, 0, count)).toBe(0);
+    expect(computeCyclicSlideOffset(1, 0, count)).toBe(1);
+
+    expect(computeCyclicSlideOffset(10, 11, count)).toBe(-1);
+    expect(computeCyclicSlideOffset(11, 11, count)).toBe(0);
+    expect(computeCyclicSlideOffset(0, 11, count)).toBe(1);
+
+    for (let anchor = 0; anchor < count; anchor++) {
+      const offsets = Array.from({ length: count }, (_, idx) =>
+        computeCyclicSlideOffset(idx, anchor, count)
+      ).sort((a, b) => a - b);
+      expect(offsets).toEqual([-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5]);
+    }
+  });
+});

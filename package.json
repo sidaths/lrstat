@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "generate:sample": "node scripts/generate-sample-catalog.mjs",
     "update:camera-db": "node scripts/update-camera-db.mjs",
     "update:iphone-db": "node scripts/update-iphone-aliases.mjs",
     "deploy:hosting": "npm run build && firebase deploy --only hosting"

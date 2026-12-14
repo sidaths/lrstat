@@ -38,6 +38,7 @@ interface HeaderProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   metadata: SnapshotMetadata | null;
+  isSampleCatalog?: boolean;
   themePreference: ThemePreference;
   systemTheme: ResolvedTheme;
   onChangeTheme: (theme: ThemePreference) => void;
@@ -64,6 +65,7 @@ export function Header({
   activeTab,
   onSelectTab,
   metadata,
+  isSampleCatalog = false,
   themePreference,
   systemTheme,
   onChangeTheme,
@@ -99,14 +101,17 @@ export function Header({
   }, [menuOpen]);
 
   return (
-    <header className="app-header">
-      <div className="brand">
-        <BrandLogo size={32} className="brand-mark" />
-        <div className="brand-text">
-          <div className="brand-title" title={metadata?.sourceFileName}>
-            {metadata ? metadata.sourceFileName : 'No catalog loaded'}
-          </div>
-          {metadata ? (
+    <header className={`app-header${metadata ? '' : ' is-empty'}`}>
+      {metadata && (
+        <div className="brand">
+          <BrandLogo size={32} className="brand-mark" />
+          <div className="brand-text">
+            <div className="brand-title-row">
+              <div className="brand-title" title={metadata.sourceFileName}>
+                {metadata.sourceFileName}
+              </div>
+              {isSampleCatalog && <span className="badge badge-sample">Sample</span>}
+            </div>
             <button
               type="button"
               className="brand-sub brand-sub-btn"
@@ -116,41 +121,41 @@ export function Header({
               <span>{metadata.totalRows.toLocaleString()} items</span>
               <Info size={12} aria-hidden="true" />
             </button>
-          ) : (
-            <div className="brand-sub">
-              Import <code>.lrcat</code> or <code>.lrstat</code>
-            </div>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
-      <nav className="main-nav" aria-label="Primary views">
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="nav-tab"
-            aria-label={item.title}
-            title={item.title}
-            aria-current={activeTab === item.id ? 'page' : undefined}
-            onClick={() => onSelectTab(item.id)}
-          >
-            <span className="nav-tab-icon">{item.icon}</span>
-            <span className="nav-tab-label">{item.label}</span>
-          </button>
-        ))}
-      </nav>
+      {metadata && (
+        <nav className="main-nav" aria-label="Primary views">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="nav-tab"
+              aria-label={item.title}
+              title={item.title}
+              aria-current={activeTab === item.id ? 'page' : undefined}
+              onClick={() => onSelectTab(item.id)}
+            >
+              <span className="nav-tab-icon">{item.icon}</span>
+              <span className="nav-tab-label">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
 
       <div className="header-actions">
-        <button
-          type="button"
-          className="btn btn-primary btn-icon"
-          aria-label="Import catalog or snapshot"
-          title="Import .lrcat or .lrstat"
-          onClick={onOpenImport}
-        >
-          <FolderUp size={16} aria-hidden="true" />
-        </button>
+        {metadata && (
+          <button
+            type="button"
+            className="btn btn-primary btn-icon"
+            aria-label="Import catalog or snapshot"
+            title="Import .lrcat or .lrstat"
+            onClick={onOpenImport}
+          >
+            <FolderUp size={16} aria-hidden="true" />
+          </button>
+        )}
 
         {metadata && (
           <button
@@ -250,7 +255,7 @@ export function Header({
                 }}
               >
                 <Trash2 size={15} aria-hidden="true" />
-                <span>Clear Cached Catalog</span>
+                <span>{isSampleCatalog ? 'Exit Sample Catalog' : 'Clear Cached Catalog'}</span>
               </button>
 
               <div className="header-menu-divider" role="separator" />
