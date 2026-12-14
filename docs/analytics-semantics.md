@@ -253,12 +253,22 @@ Switching views preserves the camera within the new mode's zoom range
 and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
-Use the same normalized Natural Earth 1:50 million atlas for every country
-map and the local cluster basemap. Its display boundaries are independent
-of the 1:10 million lookup in the ingestion worker. Keep the immutable
+Use the normalized Natural Earth 1:10 million atlas for every country map
+and the local cluster basemap. The extra detail makes a difference on
+regional coastlines and small islands. Display resolution has no effect on
+the ingestion worker's country lookup or coastal snap. Keep the immutable
 polygons loaded across filter and legend changes. Atlas IDs can be missing
 or repeated, so use the feature index for paint state and the normalized
 country name to join metrics. Every displayed copy shares that state.
+
+In the initial comparison with 1:50 million, the compressed display module
+grew from 236 to 979 kB. On an M4 Pro with Chrome and a restored 185k-item
+snapshot, median time to the first coloured country rose from 509 to 931 ms
+over six cold-cache runs. The page's JavaScript heap grew from 23 to 58 MiB.
+Both atlases maintained about 60 renders per second while panning, even
+with an 8× page CPU slowdown in a phone-sized viewport. The larger atlas
+blocked the page for up to about a second during setup in that test.
+Workers and GPU ran at host speed. Optimize setup and style changes first.
 
 Both renderers use the same adaptive or linear scale. Keep the unscaled
 value for tooltips. A measured zero is distinct from missing data. The

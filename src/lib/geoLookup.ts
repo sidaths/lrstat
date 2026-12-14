@@ -254,7 +254,7 @@ function buildWorldGeoJson(
 export async function loadWorldGeoJson(): Promise<WorldGeoJson> {
   if (cachedGeoJson) return cachedGeoJson;
   if (!geoJsonPromise) {
-    geoJsonPromise = import('world-atlas/countries-50m.json')
+    geoJsonPromise = import('world-atlas/countries-10m.json')
       .then((mod) => {
         const topology = (mod.default ?? mod) as unknown as Topology<{
           countries: GeometryCollection<{ name?: string }>;

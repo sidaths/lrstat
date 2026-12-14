@@ -21,7 +21,7 @@ it('keeps hover text clear of the cursor and inside narrow maps', () => {
 });
 
 describe('localMapStyle', () => {
-  it.each(['light', 'dark'] as const)('uses only the bundled 50m atlas in %s mode', async (theme) => {
+  it.each(['light', 'dark'] as const)('uses only the bundled 10m atlas in %s mode', async (theme) => {
     const atlas = await loadWorldGeoJson();
     const style = localMapStyle(atlas, theme);
     const source = style.sources[COUNTRY_SOURCE];

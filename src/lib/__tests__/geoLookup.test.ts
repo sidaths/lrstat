@@ -7,7 +7,7 @@ import {
 } from '../geoLookup';
 
 describe('geoLookup', () => {
-  it('keeps UI 50m GeoJSON decoupled from 10m offline lookup preload', async () => {
+  it('keeps display geometry separate from the offline lookup index', async () => {
     expect(getWorldGeoJsonSync()).toBeNull();
     await preloadCountryLookup();
     expect(getWorldGeoJsonSync()).toBeNull();
@@ -23,6 +23,11 @@ describe('geoLookup', () => {
     expect(names.has('United Kingdom')).toBe(true);
     expect(names.has('Sri Lanka')).toBe(true);
     expect(names.has('Faroe Islands')).toBe(true);
+    // The 1:50 million atlas omits Tuvalu and has just two Maldives polygons.
+    expect(names.has('Tuvalu')).toBe(true);
+    const maldives = geo.features.find(f => f.properties.name === 'Maldives');
+    expect(maldives?.geometry.type).toBe('MultiPolygon');
+    expect(maldives?.geometry.coordinates.length).toBeGreaterThan(100);
 
     for (const f of geo.features) {
       const polys =
@@ -31,9 +36,8 @@ describe('geoLookup', () => {
           : (f.geometry.coordinates as number[][][][]);
       for (const poly of polys) {
         for (const ring of poly) {
-          for (let i = 1; i < ring.length; i++) {
-            expect(Math.abs(ring[i][0] - ring[i - 1][0])).toBeLessThanOrEqual(180);
-          }
+          const continuous = ring.every(([lon], i) => i === 0 || Math.abs(lon - ring[i - 1][0]) <= 180);
+          expect(continuous, f.properties.name).toBe(true);
         }
       }
     }

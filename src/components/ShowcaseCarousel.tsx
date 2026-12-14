@@ -45,7 +45,7 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Builds an offline 50m ECharts GPS cluster map option zoomed on Europe for the showcase. */
+/** Builds an offline ECharts GPS cluster map option zoomed on Europe for the showcase. */
 export function buildShowcaseGpsClusterOption(
   points: GpsPointRow[],
   theme: ResolvedTheme
