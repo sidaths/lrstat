@@ -704,10 +704,9 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
       };
     case 'year_month':
       return {
-        selectExpr:
-          "CASE WHEN year IS NOT NULL AND month IS NOT NULL THEN printf('%04d-%02d', year, month) ELSE 'Unknown' END",
+        selectExpr: "COALESCE(strftime(capture_date, '%Y-%m'), 'Unknown')",
         orderExpr: `${alias}`,
-        unknownFilterExpr: 'year IS NOT NULL AND month IS NOT NULL',
+        unknownFilterExpr: 'capture_date IS NOT NULL',
       };
     case 'month':
       return {
@@ -1247,16 +1246,16 @@ ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC
 `.trim();
 }
 
-const DATE_MEDIAN_EXPR =
-  "DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))";
-const DATE_MEDIAN_FILTER = 'year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL';
+// Cleanup has already validated the local date with TRY_CAST. DATEDIFF
+// propagates NULL, so missing dates never contribute to an exact median.
+const DATE_MEDIAN_EXPR = "DATEDIFF('day', DATE '1970-01-01', capture_date)";
 
 const EXACT_MEDIAN_SPECS: Partial<
   Record<DimensionKey, { expr: string; filterExpr?: string }>
 > = {
   hour: { expr: 'capture_seconds' },
-  year: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
-  year_month: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
+  year: { expr: DATE_MEDIAN_EXPR },
+  year_month: { expr: DATE_MEDIAN_EXPR },
   focal_length_35mm_bucket: {
     expr: 'focal_length_35mm',
     filterExpr: 'focal_length_35mm IS NOT NULL AND focal_length_35mm > 0',
