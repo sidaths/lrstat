@@ -64,6 +64,13 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
+For a single dimension, **% of Total** uses all entries left after filters
+and Hide Unknown. Keyword and collection axes count memberships. Top N and
+Top Percentile only choose which categories to display. For example, with
+counts 4, 3, 2 and 1, Top 3 by volume and 90% coverage both show 40%, 30%
+and 20%. The missing 10% belongs to the omitted category. A breakdown has
+a separate denominator within each X value, including `Other`.
+
 ## Heatmaps
 
 Each cell has a metric and a separate row count. For two entries at ISO 100

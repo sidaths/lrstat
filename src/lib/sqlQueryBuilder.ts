@@ -1038,9 +1038,13 @@ export function buildExplorerQuery(
     const sortExpr = sortByMetric ? 'metric_val' : xSpec.orderExpr;
     const orderBy = `${sortExpr} ${sortDirection} NULLS LAST, x_val ASC NULLS LAST`;
 
+    // Both limits describe a subset of the same filtered population. The
+    // percentile query has already removed categories by the final SELECT.
+    const usePercentile = topMode === 'percentile' && rankCategories;
+    const totalCount = usePercentile ? 'total_cnt' : 'SUM(row_count) OVER ()';
     const metricSelectExpr =
       config.metric === 'pct'
-        ? 'ROUND(100.0 * metric_val / NULLIF(SUM(metric_val) OVER (), 0), 2)'
+        ? `ROUND(100.0 * row_count / NULLIF(${totalCount}, 0), 2)`
         : isCumulative
           ? `SUM(metric_val) OVER (
               ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, x_val ASC NULLS LAST
@@ -1048,7 +1052,7 @@ export function buildExplorerQuery(
             )`
           : 'metric_val';
 
-    if (topMode === 'percentile' && rankCategories) {
+    if (usePercentile) {
       return `
 WITH agg AS (
   SELECT
@@ -1072,7 +1076,7 @@ ranked AS (
   FROM agg
 ),
 filtered AS (
-  SELECT x_val, metric_val, row_count
+  SELECT x_val, metric_val, row_count, total_cnt
   FROM ranked
   WHERE prev_cum < total_cnt * ${topFraction}
   ORDER BY row_count DESC, x_val ASC
