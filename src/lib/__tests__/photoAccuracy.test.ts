@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import { buildSeriesOption } from '../chartOptions';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -108,13 +109,78 @@ it('takes the local second median per series and ignores date-only scans', async
   try {
     const config = { ...annual, chartType: 'area', xDim: 'hour' } as const;
     const hours = await engine.queryExplorer(config, defaults);
-    expect(hours.map(r => r.x_median)).toEqual([50460.5, 50460.5, 50460.5]);
+    // The shorter interval goes from 14:01 to midnight, in that order.
+    expect(hours.map(r => r.x_median)).toEqual([50461, 50461, 50461]);
     const byCamera = await engine.queryExplorer({ ...config, breakdownDim: 'camera' }, defaults);
     expect(byCamera.find(r => r.series_val === 'Canon EOS R5')?.x_median).toBe(50460.5);
-    expect(byCamera.find(r => r.series_val === 'Nikon Z 6')?.x_median).toBe(25230.5);
+    expect(byCamera.find(r => r.series_val === 'Nikon Z 6')?.x_median).toBe(68430.5);
     const midnight = await engine.queryExplorer(config, { ...defaults, ratings: [3] });
     expect(midnight[0].x_median).toBe(0);
   } finally {
     close();
   }
+});
+
+describe('local hour medians around midnight', () => {
+  const hour = { ...annual, chartType: 'line', xDim: 'hour' } as const;
+  let engine: DuckDbEngine;
+
+  beforeAll(async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [photo] = createAnalyticsCatalog();
+    let id = 0;
+    // Three daytime rows make 2022 the top series. 2023 and 2024
+    // contribute one observation each to the overnight Other series.
+    for (const [year, clocks] of [
+      [2022, ['08:00', '12:00', '16:00']],
+      [2023, ['23:50']],
+      [2024, ['00:10']],
+      [2025, ['06:00', '18:00']],
+      [2026, ['23:59:59.25', '00:00:00.25']],
+    ] as const) {
+      for (const clock of clocks) {
+        encoder.append({ ...photo, id: ++id, capture_time: `${year}-01-01T${clock}` });
+      }
+    }
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it('places the median of 23:50 and 00:10 at midnight on either axis direction', async () => {
+    for (const sortOrder of ['dim_asc', 'dim_desc'] as const) {
+      const config = { ...hour, sortOrder };
+      const rows = await engine.queryExplorer(config, { ...defaults, yearFrom: 2023, yearTo: 2024 });
+      expect(rows.map(row => row.x_median)).toEqual([0, 0]);
+      const option = buildSeriesOption(config, rows, 'light') as {
+        series: { markLine: { data: { xAxis: number; label: { formatter: string } }[] } }[];
+      };
+      expect(option.series[1].markLine.data[0]).toMatchObject({
+        xAxis: sortOrder === 'dim_asc' ? 0 : 1, label: { formatter: 'Median: 00:00' },
+      });
+    }
+  });
+
+  it('decides the interval after grouping the displayed series, including Other', async () => {
+    const rows = await engine.queryExplorer({
+      ...hour, chartType: 'area', breakdownDim: 'year', topMode: 'percentile',
+      topPercentile: 50, metric: 'pct',
+    }, { ...defaults, yearTo: 2024 });
+    expect(new Map(rows.map(r => [r.series_val, r.x_median]))).toEqual(
+      new Map([['2022', 43200], ['Other', 0]])
+    );
+  });
+
+  it('keeps daytime ordering for broad distributions and exactly twelve hours', async () => {
+    const broad = await engine.queryExplorer(hour, { ...defaults, yearTo: 2024 });
+    const tie = await engine.queryExplorer(hour, { ...defaults, yearFrom: 2025, yearTo: 2025 });
+    expect(broad[0].x_median).toBe(43200);
+    expect(tie[0].x_median).toBe(43200);
+  });
+
+  it('preserves fractions when the midpoint lands just before midnight', async () => {
+    const rows = await engine.queryExplorer({ ...hour, metric: 'cumulative' },
+      { ...defaults, yearFrom: 2026 });
+    expect(rows[0].x_median).toBe(86399.75);
+  });
 });
