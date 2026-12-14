@@ -597,7 +597,7 @@ describe('chartOptions theming', () => {
           { x_val: '2025', series_val: 'Fujifilm X-T5', metric_val: 8, row_count: 8 },
         ]
       )
-    ).toBe('2 years, broken down by 3 cameras');
+    ).toBe('2 years, broken down by 3 camera models');
 
     expect(
       formatChartDataSummary(
@@ -609,7 +609,7 @@ describe('chartOptions theming', () => {
           row_count: 10,
         }))
       )
-    ).toBe('5 cameras');
+    ).toBe('5 camera models');
 
     const cells: HeatmapCell[] = Array.from({ length: 120 }, (_, i) => ({
       x_val: `D${(i % 7) + 1}`,
