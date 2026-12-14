@@ -141,4 +141,24 @@ describe('analytics on a small catalog', () => {
       expect(stats.adjusted + stats.reset + stats.untouched).toBe(total);
     }
   );
+
+  it('keeps the heatmap row count independent of the ISO average', async () => {
+    const cells = await engine.queryHeatmap('year', 'month', 'avg_iso', defaults);
+    // Two photos at ISO 100 and 300 make an average of 200.
+    expect(cells).toContainEqual({ x_val: '2022', y_val: 'Jan', metric_val: 200, row_count: 2 });
+  });
+
+  it('retains an empty measurement for a populated cell without EXIF', async () => {
+    const cells = await engine.queryHeatmap('year', 'month', 'avg_iso', defaults);
+    expect(cells).toContainEqual({ x_val: '2023', y_val: 'Nov', metric_val: null, row_count: 1 });
+  });
+
+  it('shares a denominator across all heatmap cells after filtering', async () => {
+    const cells = await engine.queryHeatmap('year', 'month', 'pct', {
+      ...defaults, yearFrom: 2023,
+    });
+    // Four shots in 2023 and two in 2024. Two of the six were in February 2023.
+    expect(cells).toContainEqual({ x_val: '2023', y_val: 'Feb', metric_val: 33.33, row_count: 2 });
+    expect(cells).toContainEqual({ x_val: '2024', y_val: 'Jun', metric_val: 16.67, row_count: 1 });
+  });
 });
