@@ -3,6 +3,7 @@ import type {
   SavedChartWidth,
   WorkspaceConfig,
 } from '../types/photo';
+import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { normalizeLensProfiles } from './lensProfiles';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
@@ -110,6 +111,24 @@ export function loadWorkspace(): WorkspaceConfig {
   } catch {
     return createDefaultWorkspace();
   }
+}
+
+// Imports must be validated before normalization. A missing section
+// keeps current settings, whereas a malformed one rejects the whole edit.
+export function parseWorkspaceImport(json: string, current: WorkspaceConfig): WorkspaceConfig {
+  const parsed = JSON.parse(json) as Partial<WorkspaceConfig>;
+  if (parsed.cleanupRules !== undefined) {
+    if (parsed.version !== WORKSPACE_VERSION) throw new Error('Unsupported cleanup rules version.');
+    checkCleanupInput(parsed.cleanupRules);
+  }
+  return {
+    ...current,
+    lensProfiles: parsed.lensProfiles === undefined
+      ? current.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+    theme: parseThemePreference(parsed.theme, current.theme),
+    cleanupRules: parsed.cleanupRules ? normalizeCleanupRules(parsed.cleanupRules) : current.cleanupRules,
+    savedCharts: Array.isArray(parsed.savedCharts) ? parsed.savedCharts : current.savedCharts,
+  };
 }
 
 export function saveWorkspace(config: WorkspaceConfig): boolean {

@@ -1,22 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Check, Loader2 } from 'lucide-react';
 import { formatBytes } from '../lib/snapshotMeta';
-import type { SnapshotMetadata } from '../types/photo';
+import type { BootLoadState } from '../lib/useCatalogSession';
 import { BrandLogo } from './BrandLogo';
-
-export interface BootLoadState {
-  phase:
-    | 'searching'
-    | 'found'
-    | 'reading_cache'
-    | 'init_engine'
-    | 'reading_parquet'
-    | 'applying_rules'
-    | 'finalizing';
-  percent: number | null;
-  statusMessage: string;
-  metadata?: SnapshotMetadata;
-}
 
 const BOOT_STEPS = [
   'Searching browser cache',
@@ -27,6 +13,7 @@ const BOOT_STEPS = [
 
 function getActiveStepIndex(phase: BootLoadState['phase']): number {
   switch (phase) {
+    case 'sample':
     case 'searching':
       return 0;
     case 'found':
@@ -66,7 +53,7 @@ export function CacheBootPanel({ state }: { state: BootLoadState }) {
     <section className="boot-panel" aria-labelledby="boot-panel-title">
       <BrandLogo size={48} className="boot-logo" />
       <h2 id="boot-panel-title">
-        {state.phase === 'searching' ? 'Opening LRStat' : 'Restoring Cached Catalog'}
+        {activeStep === 0 ? 'Opening LRStat' : 'Restoring Cached Catalog'}
       </h2>
 
       {state.metadata && (
@@ -95,7 +82,7 @@ export function CacheBootPanel({ state }: { state: BootLoadState }) {
       />
 
       <ol className="boot-steps">
-        {BOOT_STEPS.map((label, idx) => {
+        {(state.phase === 'sample' ? ['Opening sample'] : BOOT_STEPS).map((label, idx) => {
           const status = idx < activeStep ? 'done' : idx === activeStep ? 'active' : 'pending';
           return (
             <li

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Upload, FileSpreadsheet, ShieldCheck, X } from 'lucide-react';
 import type { IngestProgress } from '../types/photo';
+import type { CatalogFile } from '../lib/catalogSources';
 
 interface ImportDialogProps {
   open: boolean;
   onClose: () => void;
-  onSelectLrcat: (file: File, enableOfflineGps: boolean) => Promise<void>;
-  onSelectParquet: (file: File) => Promise<void>;
+  onSelect: (source: CatalogFile) => Promise<void>;
   progress: IngestProgress | null;
   busy: boolean;
   error: string | null;
@@ -15,8 +15,7 @@ interface ImportDialogProps {
 export function ImportDialog({
   open,
   onClose,
-  onSelectLrcat,
-  onSelectParquet,
+  onSelect,
   progress,
   busy,
   error,
@@ -73,9 +72,9 @@ export function ImportDialog({
     if (!file || busy) return;
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.lrstat') || lower.endsWith('.parquet')) {
-      await onSelectParquet(file);
+      await onSelect({ kind: 'snapshot', file });
     } else {
-      await onSelectLrcat(file, enableOfflineGps);
+      await onSelect({ kind: 'lightroom', file, enableOfflineGps });
     }
   };
 
