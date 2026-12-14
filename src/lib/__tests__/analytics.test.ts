@@ -191,23 +191,30 @@ describe('analytics on a small catalog', () => {
     expect(options.colorLabels).toEqual([{ value: 'Red', count: 0 }]);
   });
 
-  it.each<[Partial<GlobalFilters>, number, number, number]>([
-    // Active filters, ordinary Develop total, copies, entries including copies.
-    [{}, 11, 2, 13],
-    [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4],
-    [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4],
-    [{ colorLabels: ['Red'] }, 0, 1, 1],
-    [{ keyword: 'Travel' }, 4, 0, 4],
-    [{ media: 'videos' }, 1, 1, 2],
-    [{ excludeInvalidDates: false }, 12, 3, 15],
-    [{ excludeVirtualCopies: false }, 13, 2, 13],
-    [{ media: 'all', excludeVirtualCopies: false, excludeInvalidDates: false }, 17, 4, 17],
-    [{ camerasMatchNone: true }, 0, 0, 0],
-  ])('counts matching copies independently of the Develop total for %j',
-    async (changes, total, virtualCopies, totalIncludingVirtualCopies) => {
-      const stats = await engine.queryDevelopStats({ ...defaults, ...changes });
+  it.each<[Partial<GlobalFilters>, number, number, number, number]>([
+    // Filters, ordinary total, copies, entries including copies, items with faces.
+    // Originals 1 and 6 and copy 12 have detected faces. Each counts once.
+    [{}, 11, 2, 13, 2],
+    [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4, 1],
+    [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4, 1],
+    [{ colorLabels: ['Red'] }, 0, 1, 1, 0],
+    [{ keyword: 'Travel' }, 4, 0, 4, 2],
+    [{ media: 'videos' }, 1, 1, 2, 0],
+    [{ excludeInvalidDates: false }, 12, 3, 15, 2],
+    [{ excludeVirtualCopies: false }, 13, 2, 13, 3],
+    [{ media: 'all', excludeVirtualCopies: false, excludeInvalidDates: false }, 17, 4, 17, 3],
+    [{ camerasMatchNone: true }, 0, 0, 0, 0],
+  ])('keeps the same copy denominator in Culling and Develop for %j',
+    async (changes, total, virtualCopies, totalIncludingVirtualCopies, withFaces) => {
+      const filters = { ...defaults, ...changes };
+      const stats = await engine.queryDevelopStats(filters);
       expect(stats).toMatchObject({ total, virtualCopies, totalIncludingVirtualCopies });
       expect(stats.adjusted + stats.reset + stats.untouched).toBe(total);
+      const { pickedCount, rated3PlusCount } = await engine.querySummaryKpis(filters);
+      expect(await engine.queryCullingKpis(filters)).toEqual({
+        totalShots: total, pickedCount, rated3PlusCount, withFaces,
+        virtualCopies, totalIncludingVirtualCopies,
+      });
     }
   );
 

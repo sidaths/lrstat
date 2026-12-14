@@ -67,7 +67,7 @@ export function createAnalyticsCatalog(): NormalizedPhotoRow[] {
       [6, ['Portfolio']],
       [10, ['Portfolio']],
     ]),
-    faceCountsByImage: new Map(),
+    faceCountsByImage: new Map([[1, 2], [6, 1], [12, 2]]),
     videoDurationsByImage: new Map([[14, 12], [15, 12]]),
   };
 

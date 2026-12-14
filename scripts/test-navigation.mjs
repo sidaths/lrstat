@@ -108,6 +108,27 @@ test('a bad parameter does not lose a valid filter and missing values can be edi
   assert.match(hash(page), /cbrand=Unavailable/);
 });
 
+test('Culling updates its five cards with one summary query per filter change', async t => {
+  const page = await start(t, '?perf=1#/culling?sample=1');
+  const values = page.locator('.kpi-value');
+  const copyShare = page.locator('.kpi-card').filter({ hasText: 'Virtual Copies' }).locator('.kpi-sub');
+  await total(page, '3,415');
+  assert.deepEqual(await values.allTextContents(), ['3,415', '817', '1,129', '53', '484']);
+  assert.equal(await copyShare.innerText(), '1.5% of 3,468 matching entries');
+
+  // Measure the update alone, independent of Strict Mode's initial effect replay.
+  await page.evaluate(() => {
+    window.__lrstatPerf.reset();
+    location.hash = '#/culling?sample=1&vc=1';
+  });
+  await total(page, '3,468');
+  assert.deepEqual(await values.allTextContents(), ['3,468', '830', '1,152', '53', '491']);
+  assert.equal(await copyShare.innerText(), '1.5% of 3,468 matching entries');
+  const queries = await page.evaluate(() => window.__lrstatPerf.getReport().queries.map(q => q.name));
+  assert.deepEqual(queries.filter(name => ['summaryKpis', 'developStats', 'cullingKpis'].includes(name)),
+    ['cullingKpis']);
+});
+
 test('one Explorer gesture adds one entry and Back restores the original Culling measure', async t => {
   const page = await start(t, '#/culling?sample=1');
   await page.getByRole('group', { name: 'Camera Model rate' }).getByText('3★+').click();
