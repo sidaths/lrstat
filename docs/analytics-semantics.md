@@ -141,6 +141,14 @@ Missing values sort last. Breakdown percentages describe the mix within
 each X, so ordering X by share of the entire selection uses its volume.
 Series ranking remains independent of the display order.
 
+For a keyword or collection breakdown, one photo may enter several series.
+For ranking X, count the entry once per X value after filters and Hide
+Unknown. Otherwise adding a tag to a low-ISO photo can lower the year's
+average and reorder the years. Within a series, each membership still
+contributes. Divide within-X percentages by the total memberships so the
+shares sum to 100% before rounding. This also applies when several labels
+have been grouped into `Other`.
+
 ## Explorer compatibility
 
 [Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on

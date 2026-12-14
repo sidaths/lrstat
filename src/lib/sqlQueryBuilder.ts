@@ -1117,18 +1117,20 @@ ${limitSql}
   const topN = Math.max(2, Math.min(50, config.topN));
 
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
-  // A percentage series is its share within X. Sort X by its own share of all rows.
+  // A percentage series is its share within X. Sort X by its own share of all entries.
   const aggregateSortMetric = sortByMetric && config.metric !== 'count' && config.metric !== 'pct';
   const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
   const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
   const topSeriesCtes = buildTopSeriesCtesSql(topMode, topN, topFraction);
+  const rankUniqueEntries = bSpec.unnestColumn !== undefined && !isCumulative &&
+    (sortByMetric || !isCalendarAxis(config.xDim));
 
   const breakdownCtes = `
 WITH base AS (
   SELECT
     ${xSpec.selectExpr} AS x_val,
     ${bSpec.selectExpr} AS b_raw,
-    iso,
+    ${rankUniqueEntries ? 'id,\n    ' : ''}iso,
     focal_length,
     focal_length_35mm,
     aperture,
@@ -1178,11 +1180,16 @@ ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, s.series_val ASC
   }
 
   const xLimitOrder = sortByMetric ? metricOrder : 'x_total DESC';
+  // Keyword and collection breakdowns can repeat an entry within one X value.
+  // Keep those memberships in the series while ranking X by unique entries.
+  const xRankSource = rankUniqueEntries
+    ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
+    : 'base';
   return `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
-  FROM base
+  FROM ${xRankSource}
   GROUP BY x_val
   ${isCalendarAxis(config.xDim) ? '' : `ORDER BY ${xLimitOrder}, x_val ASC NULLS LAST LIMIT 50`}
 )
@@ -1191,7 +1198,7 @@ SELECT
   b.series_val,
   ${
     config.metric === 'pct'
-      ? 'ROUND(100.0 * COUNT(*) / NULLIF(MAX(t.x_total), 0), 2)'
+      ? 'ROUND(100.0 * COUNT(*) / NULLIF(SUM(COUNT(*)) OVER (PARTITION BY b.x_val), 0), 2)'
       : metricExpr
   } AS metric_val,
   CAST(COUNT(*) AS DOUBLE) AS row_count
