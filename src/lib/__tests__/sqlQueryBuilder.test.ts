@@ -38,6 +38,15 @@ describe('sqlQueryBuilder', () => {
     expect(lensPostSql).toContain("regexp_replace(mid_lens, '\\s+USM$', '', 'g')");
   });
 
+  it('reads validated dates without rebuilding strings for each observation', () => {
+    const sql = buildExplorerQuery({
+      chartType: 'bar', xDim: 'year_month', yDim: 'month', breakdownDim: 'camera',
+      metric: 'distinct_days', topN: 10, sortOrder: 'dim_asc', hideUnknown: false,
+    }, createDefaultFilters());
+    expect(sql).toContain('COUNT(DISTINCT capture_date)');
+    expect(sql).not.toContain('printf(');
+  });
+
   it('builds safe WHERE clauses from global filters', () => {
     const f = createDefaultFilters();
     f.yearFrom = 2020;
@@ -669,9 +678,9 @@ describe('sqlQueryBuilder', () => {
       filters
     );
     expect(yearCumSql).toContain(
-      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))) AS x_median"
+      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', capture_date)) AS x_median"
     );
-    expect(yearCumSql).toContain('year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL');
+    expect(yearCumSql).toContain('year IS NOT NULL');
 
     const yearMonthSql = buildAreaExactMedianQuery(
       {
@@ -687,9 +696,9 @@ describe('sqlQueryBuilder', () => {
       filters
     );
     expect(yearMonthSql).toContain(
-      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))) AS x_median"
+      "SELECT MEDIAN(DATEDIFF('day', DATE '1970-01-01', capture_date)) AS x_median"
     );
-    expect(yearMonthSql).toContain('year IS NOT NULL AND month IS NOT NULL');
+    expect(yearMonthSql).toContain('capture_date IS NOT NULL');
 
     // Non-area, non-exact-median, or non-count/metric-sorted queries return null
     expect(
