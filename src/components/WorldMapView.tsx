@@ -1,0 +1,300 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Map as MapLibreMap,
+  Popup,
+  setWorkerUrl,
+  type MapMouseEvent,
+  type StyleSpecification,
+} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { getThemeColors, type CountryMapData } from '../lib/chartOptions';
+import type { GpsPointRow, GpsViewportBounds } from '../lib/duckdbEngine';
+import { loadWorldGeoJson, type WorldGeoJson } from '../lib/geoLookup';
+import {
+  applyBasemapPaintOverrides,
+  DEFAULT_MAPLIBRE_BOUNDS,
+  DEFAULT_MAPLIBRE_FIT_PADDING,
+  getMapPaintOverrides,
+  normalizeMapLibreBounds,
+  worldMapInset,
+} from '../lib/gpsMapUtils';
+import {
+  COUNTRY_LAYER, GPS_LAYER, createOverlayUpdater, localMapStyle,
+} from '../lib/worldMapStyle';
+import type { ResolvedTheme } from '../types/photo';
+import { CountryMapLegend, drawCountryLegend } from './CountryMapLegend';
+
+setWorkerUrl(maplibreWorkerUrl);
+
+export interface WorldMapHandle {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetView: () => void;
+  exportPng: () => Promise<string | null>;
+}
+
+const FULL_RANGE: [number, number] = [0, 1];
+
+interface WorldMapViewProps {
+  countries?: CountryMapData;
+  points?: GpsPointRow[];
+  clusterStyle?: StyleSpecification;
+  theme: ResolvedTheme;
+  height: number;
+  isFullscreen: boolean;
+  loading: boolean;
+  onViewportChange?: (info: { zoom: number; bounds: GpsViewportBounds }) => void;
+  onCountryClick?: (country: string) => void;
+  onFallback: (reason: 'webgl' | 'network') => void;
+  onReady?: (handle: WorldMapHandle | null) => void;
+}
+
+function exportMap(
+  map: MapLibreMap,
+  { countries, theme }: WorldMapViewProps,
+  range: [number, number]
+): Promise<string | null> {
+  // Read the WebGL buffer during render, before the browser clears it.
+  return new Promise(resolve => {
+    const finish = (url: string | null) => {
+      clearTimeout(timer);
+      map.off('render', capture);
+      resolve(url);
+    };
+    const capture = () => {
+      try {
+        const source = map.getCanvas();
+        const inset = worldMapInset(source.clientWidth, map.getZoom());
+        const canvas = document.createElement('canvas');
+        const host = map.getContainer().parentElement!;
+        const ratio = source.width / source.clientWidth;
+        canvas.width = source.width;
+        canvas.height = Math.round(host.clientHeight * ratio);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return finish(null);
+        const margin = Math.round(inset * ratio);
+        ctx.fillStyle = getThemeColors(theme).mapOcean;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const width = canvas.width - 2 * margin;
+        const top = Math.round((canvas.height - source.height) / 2);
+        ctx.drawImage(source, margin, 0, width, source.height, margin, top, width, source.height);
+        ctx.scale(ratio, ratio);
+        if (countries) drawCountryLegend(ctx, range, countries, theme);
+        finish(canvas.toDataURL('image/png'));
+      } catch {
+        finish(null);
+      }
+    };
+    const timer = setTimeout(() => finish(null), 2000);
+    map.once('render', capture);
+    map.triggerRepaint();
+  });
+}
+
+export default function WorldMapView(props: WorldMapViewProps) {
+  const { countries, theme, height, isFullscreen, loading, points } = props;
+  const remote = countries ? undefined : props.clusterStyle;
+  // The same normalized range means different raw values after filtering
+  // or switching metric. Start a fresh legend when the data changes.
+  const [selection, setSelection] = useState<{
+    data: CountryMapData;
+    range: [number, number];
+  }>();
+  const range = selection && selection.data === countries ? selection.range : FULL_RANGE;
+  const hostRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const syncRef = useRef<(() => void) | null>(null);
+  const clearHoverRef = useRef<(() => void) | null>(null);
+  const latest = useRef({ props, range });
+  latest.current = { props, range };
+
+  // Keep the same camera and WebGL context across all data and style changes.
+  useEffect(() => {
+    const container = hostRef.current;
+    if (!container) return;
+    let map: MapLibreMap;
+    try {
+      map = new MapLibreMap({
+        container,
+        bounds: DEFAULT_MAPLIBRE_BOUNDS,
+        fitBoundsOptions: { padding: DEFAULT_MAPLIBRE_FIT_PADDING },
+        minZoom: -2,
+        maxZoom: 18,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        attributionControl: { compact: true },
+      });
+    } catch {
+      latest.current.props.onFallback('webgl');
+      return;
+    }
+    mapRef.current = map;
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disableRotation();
+    // Keep one visible copy, including on very wide cards. Panning moves
+    // the cut through the world so the date line remains navigable.
+    const clipWorld = () => {
+      const inset = worldMapInset(container.clientWidth, map.getZoom());
+      map.getCanvas().style.clipPath = inset ? `inset(0 ${inset}px)` : '';
+    };
+    map.on('zoom', clipWorld);
+    map.on('resize', clipWorld);
+    clipWorld();
+    map.on('webglcontextlost', () => latest.current.props.onFallback('webgl'));
+    const emitViewport = () => {
+      const b = map.getBounds();
+      latest.current.props.onViewportChange?.({
+        zoom: map.getZoom(),
+        bounds: normalizeMapLibreBounds(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()),
+      });
+    };
+    map.on('moveend', emitViewport);
+    emitViewport();
+
+    const popup = new Popup({
+      closeButton: false, closeOnClick: false, offset: 10, className: 'gps-map-popup',
+    });
+    let hovered: { source: string; id: string | number } | undefined;
+    const clearHover = () => {
+      if (hovered && map.getSource(hovered.source)) map.setFeatureState(hovered, { hover: false });
+      hovered = undefined;
+      popup.remove();
+      map.getCanvas().style.cursor = '';
+    };
+    clearHoverRef.current = clearHover;
+    const hitTest = (ev: MapMouseEvent) => {
+      const layer = latest.current.props.countries ? COUNTRY_LAYER : GPS_LAYER;
+      if (!map.getLayer(layer)) return;
+      return map.queryRenderedFeatures(ev.point, { layers: [layer] })[0];
+    };
+    map.on('mousemove', ev => {
+      const feature = hitTest(ev);
+      if (!feature || feature.id === undefined) {
+        if (hovered) clearHover();
+        return;
+      }
+      if (hovered?.id !== feature.id || hovered.source !== feature.source) {
+        clearHover();
+        hovered = { source: feature.source, id: feature.id };
+        map.setFeatureState(hovered, { hover: true });
+        const { countries, onCountryClick } = latest.current.props;
+        const { name, country, city, cnt } = feature.properties;
+        const entry = countries?.entries.find(d => d.name === name);
+        const title = countries ? name : [country, city].filter(Boolean).join(' · ');
+        const value = countries
+          ? entry ? countries.formatValue(entry.rawValue) : 'No data'
+          : Number(cnt).toLocaleString();
+        const content = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.textContent = value;
+        content.append(title, document.createElement('br'), countries ? '' : 'Items: ', strong);
+        popup.setDOMContent(content).setLngLat(ev.lngLat).addTo(map);
+        if (onCountryClick && (countries || country !== 'Unknown')) {
+          map.getCanvas().style.cursor = 'pointer';
+        }
+      } else {
+        popup.setLngLat(ev.lngLat);
+      }
+    });
+    map.on('mouseout', clearHover);
+    map.on('movestart', clearHover);
+    map.on('click', ev => {
+      const feature = hitTest(ev);
+      const name = feature?.properties[latest.current.props.countries ? 'name' : 'country'];
+      if (name && name !== 'Unknown') latest.current.props.onCountryClick?.(name);
+    });
+
+    latest.current.props.onReady?.({
+      zoomIn: () => map.zoomIn({ duration: 220 }),
+      zoomOut: () => map.zoomOut({ duration: 220 }),
+      resetView: () => map.fitBounds(DEFAULT_MAPLIBRE_BOUNDS, {
+        padding: DEFAULT_MAPLIBRE_FIT_PADDING, linear: true, duration: 260, bearing: 0, pitch: 0,
+      }),
+      exportPng: () => exportMap(map, latest.current.props, latest.current.range),
+    });
+    return () => {
+      popup.remove();
+      clearHoverRef.current = null;
+      latest.current.props.onReady?.(null);
+      mapRef.current = null;
+      map.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    let cancelled = false;
+    clearHoverRef.current?.();
+    let atlas: WorldGeoJson | undefined;
+    const onError = () => {
+      // A failed tile or style should cost us only the street detail.
+      if (!cancelled) latest.current.props.onFallback(remote ? 'network' : 'webgl');
+    };
+    const onLoad = () => {
+      if (remote) {
+        applyBasemapPaintOverrides({
+          getLayer: id => map.getLayer(id),
+          setPaintProperty: (id, prop, value) => map.setPaintProperty(id, prop, value as never),
+        }, getMapPaintOverrides(theme));
+      }
+      const update = createOverlayUpdater(map, theme, atlas);
+      syncRef.current = () => {
+        clearHoverRef.current?.();
+        update(latest.current.props, latest.current.range);
+      };
+      syncRef.current();
+    };
+    const loadStyle = async () => {
+      let style = remote;
+      if (!style) {
+        atlas = await loadWorldGeoJson();
+        if (cancelled) return;
+        style = localMapStyle(atlas, theme);
+      }
+      map.once('error', onError);
+      map.once('style.load', onLoad);
+      map.setStyle(style, { diff: false });
+    };
+    void loadStyle().catch(onError);
+    return () => {
+      cancelled = true;
+      syncRef.current = null;
+      map.off('style.load', onLoad);
+      map.off('error', onError);
+    };
+  }, [theme, remote]);
+
+  useEffect(() => {
+    syncRef.current?.();
+  }, [countries, points, range]);
+
+  return (
+    <div
+      className="gps-map-host"
+      style={{
+        blockSize: isFullscreen || height === 0 ? '100%' : height,
+        opacity: loading ? 0.55 : 1,
+        background: getThemeColors(theme).mapOcean,
+      }}
+    >
+      <div
+        ref={hostRef}
+        className="world-map-canvas"
+        role="region"
+        aria-label={countries ? 'Interactive country map' : remote
+          ? 'Interactive OpenFreeMap GPS density map' : 'Interactive offline GPS density map'}
+      />
+      {countries && (
+        <CountryMapLegend
+          data={countries}
+          range={range}
+          onChange={range => setSelection({ data: countries, range })}
+          theme={theme}
+        />
+      )}
+    </div>
+  );
+}

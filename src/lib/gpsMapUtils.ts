@@ -1,3 +1,4 @@
+import type { StyleSpecification } from 'maplibre-gl';
 import type { GpsPointRow, GpsViewportBounds } from './duckdbEngine';
 import type { CountryFeature, WorldGeoJson } from './geoLookup';
 import type { ResolvedTheme } from '../types/photo';
@@ -7,17 +8,22 @@ export const OPENFREEMAP_STYLES: Record<ResolvedTheme, string> = {
   light: 'https://tiles.openfreemap.org/styles/positron',
 };
 
-export const DEFAULT_OPENFREEMAP_CENTER: [number, number] = [10, 20];
-export const DEFAULT_OPENFREEMAP_ZOOM = 0.6;
-export const DEFAULT_OPENFREEMAP_BOUNDS: [[number, number], [number, number]] = [
+export const DEFAULT_MAPLIBRE_ZOOM = 0.6;
+export const DEFAULT_MAPLIBRE_BOUNDS: [[number, number], [number, number]] = [
   [-179, -56],
   [179, 83.8],
 ];
-export const DEFAULT_OPENFREEMAP_FIT_PADDING = 12;
+export const DEFAULT_MAPLIBRE_FIT_PADDING = 12;
 export const MAPLIBRE_TILE_SIZE = 512;
 export const MERCATOR_MAX_LAT = 85;
 export const ECHARTS_DEFAULT_BOX_FIT = 0.8;
 export const DEFAULT_ECHARTS_WORLD_ZOOM = 1.18;
+
+// Keep the centre longitude free to pan across the date line, even at
+// world scale. Disabling world copies would also constrain the camera.
+export function worldMapInset(width: number, zoom: number): number {
+  return Math.max(0, (width - MAPLIBRE_TILE_SIZE * 2 ** zoom) / 2);
+}
 
 /**
  * Projects a WGS84 latitude (degrees) into Web Mercator spherical degrees
@@ -444,7 +450,7 @@ export function clipEChartsViewportBounds(
   };
 }
 
-// When carrying a wrapped online view to ECharts, fit its wider side.
+// When carrying a wrapped MapLibre view to ECharts, fit its wider side.
 export function toEChartsGpsBounds(bounds: GpsViewportBounds): GpsViewportBounds {
   if (bounds.minLon <= bounds.maxLon) return bounds;
   return 180 - bounds.minLon >= bounds.maxLon + 180
@@ -471,72 +477,6 @@ export function formatBoundsShort(bounds: GpsViewportBounds): string {
   const lonSpan = longitudeSpan(bounds);
   const decimals = Math.min(latSpan, lonSpan) < 2 ? 2 : 1;
   return `${formatLatEdge(bounds.minLat, decimals)}–${formatLatEdge(bounds.maxLat, decimals)}, ${formatLonEdge(bounds.minLon, decimals)}–${formatLonEdge(bounds.maxLon, decimals)}`;
-}
-
-/**
- * Converts optional GPS viewport bounds into Web Mercator-safe `[[swLon, swLat],
- * [neLon, neLat]]` fit bounds for MapLibre, falling back to `DEFAULT_OPENFREEMAP_BOUNDS`
- * when bounds are missing or cover the full globe.
- */
-export function toMapLibreFitBounds(
-  bounds: GpsViewportBounds | null | undefined
-): [[number, number], [number, number]] {
-  if (!isSubGlobalBounds(bounds) || !bounds) {
-    return DEFAULT_OPENFREEMAP_BOUNDS;
-  }
-  let minLat = Math.max(-82, Math.min(82, bounds.minLat));
-  let maxLat = Math.max(-82, Math.min(82, bounds.maxLat));
-
-  if (minLat >= maxLat) {
-    const mid = Math.max(-81.99, Math.min(81.99, (minLat + maxLat) / 2));
-    minLat = mid - 0.005;
-    maxLat = mid + 0.005;
-  }
-  return [
-    [bounds.minLon, minLat],
-    [bounds.minLon + longitudeSpan(bounds), maxLat],
-  ];
-}
-
-/**
- * Computes MapLibre's 512px-tile Web Mercator zoom for a viewport bounding box
- * so initial DuckDB cluster queries match `map.getZoom()` without re-querying.
- */
-export function estimateMercatorZoomFromBounds(
-  bounds: GpsViewportBounds | null | undefined,
-  viewWidth?: number,
-  viewHeight?: number
-): number {
-  const hasViewportSize =
-    typeof viewWidth === 'number' &&
-    Number.isFinite(viewWidth) &&
-    viewWidth > 0 &&
-    typeof viewHeight === 'number' &&
-    Number.isFinite(viewHeight) &&
-    viewHeight > 0;
-
-  if (!isSubGlobalBounds(bounds) || !bounds) {
-    if (!hasViewportSize) {
-      return DEFAULT_OPENFREEMAP_ZOOM;
-    }
-    const [[minLon, minLat], [maxLon, maxLat]] = DEFAULT_OPENFREEMAP_BOUNDS;
-    const lonSpan = Math.max(1e-4, maxLon - minLon);
-    const mercYSpan = Math.max(1e-4, projectMercatorY(maxLat) - projectMercatorY(minLat));
-    const usableW = Math.max(1, viewWidth! - 2 * DEFAULT_OPENFREEMAP_FIT_PADDING);
-    const usableH = Math.max(1, viewHeight! - 2 * DEFAULT_OPENFREEMAP_FIT_PADDING);
-    const zoomX = Math.log2((usableW / MAPLIBRE_TILE_SIZE) * (360 / lonSpan));
-    const zoomY = Math.log2((usableH / MAPLIBRE_TILE_SIZE) * (360 / mercYSpan));
-    return Math.max(0, Math.min(18, Math.min(zoomX, zoomY)));
-  }
-
-  const [[minLon, minLat], [maxLon, maxLat]] = toMapLibreFitBounds(bounds);
-  const lonSpan = Math.max(1e-4, maxLon - minLon);
-  const mercYSpan = Math.max(1e-4, projectMercatorY(maxLat) - projectMercatorY(minLat));
-  const usableW = Math.max(1, hasViewportSize ? viewWidth! : 900);
-  const usableH = Math.max(1, hasViewportSize ? viewHeight! : 450);
-  const zoomX = Math.log2((usableW / MAPLIBRE_TILE_SIZE) * (360 / lonSpan));
-  const zoomY = Math.log2((usableH / MAPLIBRE_TILE_SIZE) * (360 / mercYSpan));
-  return Math.max(0, Math.min(18, Math.min(zoomX, zoomY)));
 }
 
 /**
@@ -578,15 +518,15 @@ export function computeEChartsGeoViewFromBounds(
   return { zoom, center };
 }
 
-export type OpenFreeMapProbeResult =
-  | { ok: true }
+export type OpenFreeMapResult =
+  | { ok: true; style: StyleSpecification }
   | { ok: false; reason: 'offline' | 'network' };
 
 /**
- * Checks whether the browser is online and can fetch and parse a valid MapLibre
- * v8 style JSON from OpenFreeMap within the timeout window.
+ * Fetch the style once so the local map stays usable until the online style
+ * is available. Reject incomplete style responses before switching basemaps.
  */
-export async function probeOpenFreeMapStyle(
+export async function fetchOpenFreeMapStyle(
   styleUrl: string,
   options?: {
     signal?: AbortSignal;
@@ -594,7 +534,7 @@ export async function probeOpenFreeMapStyle(
     fetchImpl?: typeof fetch;
     isOnline?: boolean;
   }
-): Promise<OpenFreeMapProbeResult> {
+): Promise<OpenFreeMapResult> {
   const onlineNow = () =>
     options?.isOnline ?? (typeof navigator === 'undefined' ? true : navigator.onLine);
 
@@ -640,7 +580,7 @@ export async function probeOpenFreeMapStyle(
     if (!validStyle) {
       return { ok: false, reason: onlineNow() ? 'network' : 'offline' };
     }
-    return { ok: true };
+    return { ok: true, style: data as StyleSpecification };
   } catch {
     return { ok: false, reason: onlineNow() ? 'network' : 'offline' };
   } finally {

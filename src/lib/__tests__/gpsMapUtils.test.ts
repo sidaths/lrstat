@@ -12,11 +12,10 @@ import {
   computeGpsPointRadius,
   DARK_MAP_PAINT_OVERRIDES,
   DEFAULT_ECHARTS_WORLD_ZOOM,
-  DEFAULT_OPENFREEMAP_BOUNDS,
-  DEFAULT_OPENFREEMAP_ZOOM,
+  DEFAULT_MAPLIBRE_BOUNDS,
+  DEFAULT_MAPLIBRE_ZOOM,
   ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
-  estimateMercatorZoomFromBounds,
   formatBoundsShort,
   getMapPaintOverrides,
   getOpenFreeMapStyleUrl,
@@ -28,11 +27,11 @@ import {
   OPENFREEMAP_STYLES,
   padBounds,
   pointInGpsBounds,
-  probeOpenFreeMapStyle,
+  fetchOpenFreeMapStyle,
   projectMercatorY,
   projectWorldGeoJsonToMercator,
-  toMapLibreFitBounds,
   unprojectMercatorY,
+  worldMapInset,
 } from '../gpsMapUtils';
 import type { WorldGeoJson } from '../geoLookup';
 
@@ -42,6 +41,14 @@ describe('gpsMapUtils', () => {
     expect(getOpenFreeMapStyleUrl('light')).toBe(OPENFREEMAP_STYLES.light);
     expect(OPENFREEMAP_STYLES.dark).toMatch(/^https:\/\/tiles\.openfreemap\.org\/styles\//);
     expect(OPENFREEMAP_STYLES.light).toMatch(/^https:\/\/tiles\.openfreemap\.org\/styles\//);
+  });
+
+  it('shows just one world at overview scale and removes the margins when zoomed in', () => {
+    expect(worldMapInset(1200, 0)).toBe(344);
+    expect(worldMapInset(1200, 1)).toBe(88);
+    expect(worldMapInset(1200, 2)).toBe(0);
+    expect(worldMapInset(480, 0)).toBe(0);
+    expect(1200 - 2 * worldMapInset(1200, 0.5)).toBeCloseTo(512 * Math.SQRT2);
   });
 
   it('maps Web Mercator zoom levels to decreasing grid steps', () => {
@@ -54,11 +61,11 @@ describe('gpsMapUtils', () => {
     expect(gridStepForMercatorZoom(9.8)).toBe(0.004);
     expect(gridStepForMercatorZoom(12.2)).toBe(0.0005);
     expect(gridStepForMercatorZoom(16)).toBe(0.0001);
-    expect(DEFAULT_OPENFREEMAP_BOUNDS).toEqual([
+    expect(DEFAULT_MAPLIBRE_BOUNDS).toEqual([
       [-179, -56],
       [179, 83.8],
     ]);
-    expect(gridStepForMercatorZoom(DEFAULT_OPENFREEMAP_ZOOM)).toBe(1.5);
+    expect(gridStepForMercatorZoom(DEFAULT_MAPLIBRE_ZOOM)).toBe(1.5);
   });
 
   it('computes monotonic, clamped circle radii from photo counts', () => {
@@ -170,8 +177,7 @@ describe('gpsMapUtils', () => {
     expect(boundsContained({ ...bounds, minLon: -179, maxLon: -165 }, padded)).toBe(true);
     expect(boundsContained({ ...bounds, minLon: -170, maxLon: 170 }, padded)).toBe(false);
     expect(isSubGlobalBounds(bounds)).toBe(true);
-    expect(toMapLibreFitBounds(bounds)).toEqual([[170, -10], [190, 10]]);
-    // The offline chart has one world copy. Carry the wider visible side (west on ties).
+    // The ECharts fallback has one world copy. Carry the wider visible side (west on ties).
     expect(computeEChartsGeoViewFromBounds(bounds, 900, 450)?.center[0]).toBe(175);
     expect(computeEChartsGeoViewFromBounds({ ...bounds, maxLon: -160 }, 900, 450)?.center[0]).toBe(-170);
   });
@@ -188,9 +194,9 @@ describe('gpsMapUtils', () => {
     expect(boundsNearlyEqual(b, { ...b, minLon: -170, maxLon: 170 })).toBe(false);
   });
 
-  it('probes OpenFreeMap style reachability and offline/network failure modes', async () => {
+  it('returns the fetched OpenFreeMap style and offline/network failure modes', async () => {
     const mockFetch = vi.fn();
-    const offlineRes = await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+    const offlineRes = await fetchOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
       isOnline: false,
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
@@ -204,15 +210,15 @@ describe('gpsMapUtils', () => {
       })
     );
     expect(
-      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+      await fetchOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
         isOnline: true,
         fetchImpl: validFetch as unknown as typeof fetch,
       })
-    ).toEqual({ ok: true });
+    ).toEqual({ ok: true, style: { version: 8, sources: { openmaptiles: {} }, layers: [] } });
 
     const status503Fetch = vi.fn().mockResolvedValue(new Response('unavailable', { status: 503 }));
     expect(
-      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+      await fetchOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
         isOnline: true,
         fetchImpl: status503Fetch as unknown as typeof fetch,
       })
@@ -220,7 +226,7 @@ describe('gpsMapUtils', () => {
 
     const rejectFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     expect(
-      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+      await fetchOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
         isOnline: true,
         fetchImpl: rejectFetch as unknown as typeof fetch,
       })
@@ -230,7 +236,7 @@ describe('gpsMapUtils', () => {
       new Response(JSON.stringify({ hello: 'world' }), { status: 200 })
     );
     expect(
-      await probeOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
+      await fetchOpenFreeMapStyle(OPENFREEMAP_STYLES.dark, {
         isOnline: true,
         fetchImpl: invalidPayloadFetch as unknown as typeof fetch,
       })
@@ -296,38 +302,6 @@ describe('gpsMapUtils', () => {
     expect(formatBoundsShort({ minLat: -34.5, maxLat: -12.2, minLon: -71.8, maxLon: 15.3 })).toBe(
       '34.5°S–12.2°S, 71.8°W–15.3°E'
     );
-
-    expect(toMapLibreFitBounds(undefined)).toEqual(DEFAULT_OPENFREEMAP_BOUNDS);
-    expect(toMapLibreFitBounds({ minLat: -70, maxLat: 80, minLon: -180, maxLon: 180 })).toEqual(
-      DEFAULT_OPENFREEMAP_BOUNDS
-    );
-    expect(toMapLibreFitBounds({ minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 })).toEqual([
-      [135, 35],
-      [145, 42],
-    ]);
-    expect(toMapLibreFitBounds({ minLat: -89, maxLat: 88, minLon: -10, maxLon: 20 })).toEqual([
-      [-10, -82],
-      [20, 82],
-    ]);
-
-    expect(estimateMercatorZoomFromBounds(undefined)).toBe(DEFAULT_OPENFREEMAP_ZOOM);
-    const desktopGlobalZoom = estimateMercatorZoomFromBounds(undefined, 1300, 450);
-    expect(Number.isFinite(desktopGlobalZoom)).toBe(true);
-    expect(desktopGlobalZoom).toBeLessThan(2.2);
-    expect(gridStepForMercatorZoom(desktopGlobalZoom)).toBe(1.5);
-
-    const europeBounds = { minLat: 40, maxLat: 50, minLon: -5, maxLon: 30 };
-    const europeZoom = estimateMercatorZoomFromBounds(europeBounds, 1300, 450);
-    const europeMercYSpan = projectMercatorY(50) - projectMercatorY(40);
-    const expectedEuropeZoom = Math.min(
-      Math.log2((1300 / 512) * (360 / 35)),
-      Math.log2((450 / 512) * (360 / europeMercYSpan))
-    );
-    expect(europeZoom).toBeCloseTo(expectedEuropeZoom, 6);
-    expect(gridStepForMercatorZoom(europeZoom)).toBe(0.1);
-    expect(
-      estimateMercatorZoomFromBounds({ minLat: 35, maxLat: 42, minLon: 135, maxLon: 145 })
-    ).toBeGreaterThan(4);
 
     // Web Mercator round-trip & clamping
     expect(projectMercatorY(0)).toBeCloseTo(0, 6);

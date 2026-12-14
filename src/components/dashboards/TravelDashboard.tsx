@@ -1,7 +1,5 @@
 import {
-  lazy,
   Suspense,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -19,8 +17,9 @@ import {
   type LocationStats,
 } from '../../lib/duckdbEngine';
 import {
+  buildCountryMapData,
+  buildCountryMapOption,
   buildSeriesOption,
-  ensureWorldMapRegistered,
   getThemeColors,
 } from '../../lib/chartOptions';
 import {
@@ -29,33 +28,32 @@ import {
   clipEChartsViewportBounds,
   computeEChartsGeoViewFromBounds,
   DEFAULT_ECHARTS_WORLD_ZOOM,
-  DEFAULT_OPENFREEMAP_ZOOM,
+  DEFAULT_MAPLIBRE_ZOOM,
   ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
-  estimateMercatorZoomFromBounds,
-  getOpenFreeMapStyleUrl,
   gridStepForMercatorZoom,
   isSubGlobalBounds,
   padBounds,
   pointInGpsBounds,
-  probeOpenFreeMapStyle,
   projectMercatorY,
   toEChartsGpsBounds,
   unprojectMercatorY,
 } from '../../lib/gpsMapUtils';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
-import { EChartCard, type GeoRoamInfo } from '../EChart';
+import { EChartCard } from '../EChart';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from '../PanelCard';
 import { ResetArrowIcon } from '../SearchableFilterDropdown';
-import type { OpenFreeMapHandle } from '../OpenFreeMapGpsView';
+import { LazyWorldMapView } from '../LazyWorldMapView';
+import { useClusterBasemap } from '../useClusterBasemap';
+import type { WorldMapHandle } from '../WorldMapView';
 import type { DashboardProps } from './types';
 
-const OpenFreeMapGpsView = lazy(() => import('../OpenFreeMapGpsView'));
-
 type WorldMapMode = 'choropleth' | 'gps';
-type MapLayerKind = 'choropleth' | 'openfreemap' | 'echarts_gps';
-type GpsProviderStatus = 'idle' | 'probing' | 'openfreemap' | 'fallback';
-type GpsFallbackReason = 'offline' | 'network' | 'webgl' | null;
+interface MapView {
+  zoom: number;
+  bounds?: GpsViewportBounds;
+  center?: [number, number]; // Only ECharts needs a projected centre for remounts.
+}
 
 const WORLD_CHOROPLETH_CONFIG: ExplorerChartConfig = {
   chartType: 'world_map',
@@ -181,40 +179,23 @@ export function TravelDashboard({
   onOpenInExplorer,
 }: DashboardProps) {
   const [mapMode, setMapMode] = useState<WorldMapMode>('choropleth');
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
-    typeof navigator === 'undefined' ? true : navigator.onLine
-  );
-  const [gpsProvider, setGpsProvider] = useState<GpsProviderStatus>('idle');
-  const [fallbackReason, setFallbackReason] = useState<GpsFallbackReason>(null);
-  const fallbackReasonRef = useRef<GpsFallbackReason>(null);
-  fallbackReasonRef.current = fallbackReason;
-  const [probeNonce, setProbeNonce] = useState(0);
-  const openFreeMapRef = useRef<OpenFreeMapHandle | null>(null);
+  const [useCanvas, setUseCanvas] = useState(false);
+  const [view, setView] = useState<MapView>({ zoom: DEFAULT_MAPLIBRE_ZOOM });
+  const { bounds: activeMapBounds, zoom: gpsZoom } = view;
+  // ECharts moves its own camera on roam. Reapplying options on every
+  // pointer event would rebuild the atlas and reset its interactive legend.
+  const fallbackView = useRef(view);
+  fallbackView.current = view;
+  const mapRef = useRef<WorldMapHandle | null>(null);
+  const chartRef = useRef<ECharts | null>(null);
+  const mapStageRef = useRef<HTMLDivElement | null>(null);
   const worldCardFullscreen = usePanelFullscreen();
-  const themeRef = useRef(theme);
-  themeRef.current = theme;
-
+  const basemap = useClusterBasemap(mapMode === 'gps' && !useCanvas, theme);
   const [worldRows, setWorldRows] = useState<ExplorerRow[]>([]);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
   const [gpsPhotosInView, setGpsPhotosInView] = useState(0);
-  const [gpsZoom, setGpsZoom] = useState(1);
   const [gpsStepDeg, setGpsStepDeg] = useState(1.5);
-  const [gpsVisibleBounds, setGpsVisibleBounds] = useState<GpsViewportBounds | undefined>(
-    undefined
-  );
-  const [choroplethBounds, setChoroplethBounds] = useState<GpsViewportBounds | undefined>(
-    undefined
-  );
-  const [initialGpsBounds, setInitialGpsBounds] = useState<GpsViewportBounds | undefined>(
-    undefined
-  );
-  const [visibleLayer, setVisibleLayer] = useState<MapLayerKind>('choropleth');
-  const [outgoingLayer, setOutgoingLayer] = useState<MapLayerKind | null>(null);
-  const [incomingVisualReady, setIncomingVisualReady] = useState(true);
-  const [incomingDataReady, setIncomingDataReady] = useState(true);
-  const [choroplethViewRev, setChoroplethViewRev] = useState(0);
-  const [gpsViewRev, setGpsViewRev] = useState(0);
-  const [shouldResetMerge, setShouldResetMerge] = useState(true);
+  const loadedQueryRef = useRef<CachedGpsQuery | null>(null);
 
   const [countryRows, setCountryRows] = useState<ExplorerRow[]>([]);
   const [cityRows, setCityRows] = useState<ExplorerRow[]>([]);
@@ -231,207 +212,30 @@ export function TravelDashboard({
   const [mapLoading, setMapLoading] = useState(true);
   const [chartsLoading, setChartsLoading] = useState(true);
 
-  const mapStageRef = useRef<HTMLDivElement | null>(null);
-  const choroplethChartRef = useRef<ECharts | null>(null);
-  const gpsEChartsRef = useRef<ECharts | null>(null);
-  const openFreeMapReachableRef = useRef(false);
-  const roamTimerRef = useRef<number | null>(null);
-  const latestGeoViewRef = useRef<{ zoom: number; bounds?: GpsViewportBounds }>({
-    zoom: 1,
-    bounds: undefined,
-  });
-  const choroplethViewRef = useRef<{
-    zoom: number;
-    center?: [number, number];
-    bounds?: GpsViewportBounds;
-  } | null>(null);
-  const loadedChoroplethFiltersRef = useRef<GlobalFilters | null>(null);
-  const pendingEChartsGeoViewRef = useRef<{
-    zoom: number;
-    center?: [number, number];
-    bounds?: GpsViewportBounds;
-  } | null>(null);
-  const loadedQueryRef = useRef<CachedGpsQuery | null>(null);
-  const gpsRequestIdRef = useRef(0);
-  const filtersRef = useRef(filters);
-  filtersRef.current = filters;
-
-  const restoreOfflineGpsView = useCallback(() => {
+  const handleMapFallback = (reason: 'webgl' | 'network') => {
+    if (reason === 'network') {
+      basemap.onNetworkError();
+      return;
+    }
+    // Only a renderer failure requires a camera conversion. The local
+    // MapLibre style uses exactly the same wrapped viewport as the street map.
+    const stage = mapStageRef.current;
+    const fit = activeMapBounds && isSubGlobalBounds(activeMapBounds)
+      ? computeEChartsGeoViewFromBounds(
+          activeMapBounds, stage?.clientWidth || 900, stage?.clientHeight || 450
+        )
+      : null;
+    setView(fit && activeMapBounds
+      ? { ...fit, bounds: toEChartsGpsBounds(activeMapBounds) }
+      : { zoom: DEFAULT_ECHARTS_WORLD_ZOOM });
     loadedQueryRef.current = null;
-    let view = pendingEChartsGeoViewRef.current;
-    const bounds = latestGeoViewRef.current.bounds;
-    if (!view && bounds && isSubGlobalBounds(bounds)) {
-      const stage = mapStageRef.current;
-      const fit = computeEChartsGeoViewFromBounds(
-        bounds, stage?.clientWidth || 900, stage?.clientHeight || 450
-      );
-      if (fit) view = { ...fit, bounds: toEChartsGpsBounds(bounds) };
-    }
-    pendingEChartsGeoViewRef.current = view;
-    const zoom = view?.zoom ?? DEFAULT_ECHARTS_WORLD_ZOOM;
-    latestGeoViewRef.current = { zoom, bounds: view?.bounds };
-    setGpsZoom(zoom);
-    setGpsVisibleBounds(view?.bounds);
-    setShouldResetMerge(true);
-  }, []);
+    setUseCanvas(true);
+  };
 
-  const targetLayer: MapLayerKind =
-    mapMode === 'choropleth'
-      ? 'choropleth'
-      : gpsProvider === 'openfreemap'
-        ? 'openfreemap'
-        : gpsProvider === 'fallback'
-          ? 'echarts_gps'
-          : visibleLayer;
-
-  const targetLayerRef = useRef(targetLayer);
-  targetLayerRef.current = targetLayer;
-
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => {
-      openFreeMapReachableRef.current = false;
-      setIsOnline(false);
-    };
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (mapMode !== 'gps') {
-      setGpsProvider('idle');
-      return;
-    }
-
-    if (fallbackReasonRef.current === 'webgl') {
-      setGpsProvider('fallback');
-      return;
-    }
-
-    if (!isOnline) {
-      fallbackReasonRef.current = 'offline';
-      setFallbackReason('offline');
-      setGpsProvider('fallback');
-      restoreOfflineGpsView();
-      return;
-    }
-
-    const showOnlineMap = () => {
-      // Reconnect at the last offline viewport, even after a pan or zoom.
-      const current = latestGeoViewRef.current.bounds;
-      const bounds = isSubGlobalBounds(current) ? current : undefined;
-      const stage = mapStageRef.current;
-      const zoom = bounds
-        ? estimateMercatorZoomFromBounds(bounds, stage?.clientWidth, stage?.clientHeight)
-        : DEFAULT_OPENFREEMAP_ZOOM;
-      setInitialGpsBounds(bounds);
-      latestGeoViewRef.current = { zoom, bounds };
-      setGpsZoom(zoom);
-      setGpsVisibleBounds(bounds);
-      setGpsProvider('openfreemap');
-    };
-    if (openFreeMapReachableRef.current && probeNonce === 0) {
-      showOnlineMap();
-      return;
-    }
-
-    const controller = new AbortController();
-    let cancelled = false;
-    setGpsProvider('probing');
-    fallbackReasonRef.current = null;
-    setFallbackReason(null);
-
-    void (async () => {
-      const result = await probeOpenFreeMapStyle(getOpenFreeMapStyleUrl(themeRef.current), {
-        signal: controller.signal,
-        timeoutMs: 6000,
-      });
-      if (cancelled || controller.signal.aborted) return;
-
-      if (result.ok) {
-        openFreeMapReachableRef.current = true;
-        showOnlineMap();
-      } else {
-        openFreeMapReachableRef.current = false;
-        restoreOfflineGpsView();
-        fallbackReasonRef.current = result.reason;
-        setFallbackReason(result.reason);
-        setGpsProvider('fallback');
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [mapMode, isOnline, probeNonce, restoreOfflineGpsView]);
-
-  const handleOpenFreeMapFallback = useCallback((reason: 'webgl' | 'network') => {
-    if (roamTimerRef.current !== null) {
-      window.clearTimeout(roamTimerRef.current);
-      roamTimerRef.current = null;
-    }
-    openFreeMapReachableRef.current = false;
-    fallbackReasonRef.current = reason;
-    setFallbackReason(reason);
-    setIncomingVisualReady(false);
-    setGpsProvider('fallback');
-    restoreOfflineGpsView();
-  }, [restoreOfflineGpsView]);
-
-  const fetchGps = useCallback(
-    async (
-      zoom: number,
-      bounds?: GpsViewportBounds,
-      force = false,
-      engine: 'openfreemap' | 'echarts' = 'echarts'
-    ) => {
-      const step =
-        engine === 'openfreemap' ? gridStepForMercatorZoom(zoom) : gridStepForZoom(zoom);
-      const activeFilters = filtersRef.current;
-      const cached = loadedQueryRef.current;
-      const reqId = ++gpsRequestIdRef.current;
-      const reusePoints = !force && cached &&
-        cached.filters === activeFilters &&
-        cached.gridStepDeg === step &&
-        ((!cached.truncated && boundsContained(bounds, cached.paddedBounds)) ||
-          boundsNearlyEqual(bounds, cached.requestedBounds, 0));
-      const paddedBounds = bounds ? padBounds(bounds, 0.5, engine === 'openfreemap') : undefined;
-
-      // A pan can finish before the initial map request. Whichever request
-      // wins must publish the exact count and signal readiness to the layer.
-      const [, result] = await Promise.all([
-        engine === 'echarts' ? ensureWorldMapRegistered() : Promise.resolve(),
-        reusePoints
-          ? duckdbEngine.queryGpsPhotoCount(activeFilters, bounds)
-          : duckdbEngine.queryGpsPoints(activeFilters, {
-              bounds: paddedBounds, countBounds: bounds, gridStepDeg: step, limit: 3500,
-            }),
-      ]);
-      if (reqId !== gpsRequestIdRef.current) return;
-      if (typeof result === 'number') {
-        setGpsPhotosInView(result);
-      } else {
-        loadedQueryRef.current = {
-          filters: activeFilters,
-          gridStepDeg: result.gridStepDeg,
-          paddedBounds,
-          requestedBounds: bounds,
-          truncated: result.truncated,
-        };
-        setGpsPoints(result.points);
-        setGpsPhotosInView(result.totalPhotosInView);
-        setGpsStepDeg(result.gridStepDeg);
-      }
-      if (engine === 'echarts') setShouldResetMerge(false);
-      setIncomingDataReady(true);
-    },
-    []
-  );
+  const handleViewport = (next: MapView) => {
+    setView(previous => previous.zoom === next.zoom &&
+      boundsNearlyEqual(previous.bounds, next.bounds, 1e-8) ? previous : next);
+  };
 
   const readEChartsMapView = (
     chart: ECharts | null,
@@ -466,180 +270,62 @@ export function TravelDashboard({
     return { zoom, center, bounds };
   };
 
-  // Switch between modes, carrying sub-global viewport in both directions
-  const handleSwitchMode = (next: WorldMapMode) => {
-    if (next === mapMode) return;
-    if (roamTimerRef.current !== null) {
-      window.clearTimeout(roamTimerRef.current);
-      roamTimerRef.current = null;
-    }
-    loadedQueryRef.current = null;
-    setShouldResetMerge(true);
-    setIncomingVisualReady(false);
-
-    if (next === 'gps') {
-      const live = readEChartsMapView(choroplethChartRef.current, { seriesIndex: 0 });
-      const carriedBounds =
-        live?.bounds && isSubGlobalBounds(live.bounds)
-          ? live.bounds
-          : isSubGlobalBounds(choroplethBounds)
-            ? choroplethBounds
-            : undefined;
-
-      choroplethViewRef.current = null;
-      setChoroplethBounds(undefined);
-
-      const stageW = mapStageRef.current?.clientWidth || 900;
-      const stageH = mapStageRef.current?.clientHeight || 450;
-      const estZoom = estimateMercatorZoomFromBounds(carriedBounds, stageW, stageH);
-
-      if (carriedBounds) {
-        setInitialGpsBounds(carriedBounds);
-        pendingEChartsGeoViewRef.current = {
-          zoom: live?.zoom ?? 1,
-          center: live?.center,
-          bounds: carriedBounds,
-        };
-        latestGeoViewRef.current = { zoom: estZoom, bounds: carriedBounds };
-        setGpsZoom(estZoom);
-        setGpsVisibleBounds(carriedBounds);
-      } else {
-        setInitialGpsBounds(undefined);
-        pendingEChartsGeoViewRef.current = null;
-        latestGeoViewRef.current = { zoom: estZoom, bounds: undefined };
-        setGpsZoom(estZoom);
-        setGpsVisibleBounds(undefined);
-      }
-      setGpsStepDeg(1.5);
-      setGpsViewRev((v) => v + 1);
-      setIncomingDataReady(false);
-    } else {
-      let nextChoroplethView: {
-        zoom: number;
-        center?: [number, number];
-        bounds?: GpsViewportBounds;
-      } | null = null;
-      let nextChoroplethBounds: GpsViewportBounds | undefined;
-
-      if (gpsProvider === 'openfreemap' || visibleLayer === 'openfreemap') {
-        const carriedBounds = latestGeoViewRef.current.bounds ?? gpsVisibleBounds;
-        if (isSubGlobalBounds(carriedBounds) && carriedBounds) {
-          const stageW = mapStageRef.current?.clientWidth || 900;
-          const stageH = mapStageRef.current?.clientHeight || 450;
-          const computed = computeEChartsGeoViewFromBounds(carriedBounds, stageW, stageH);
-          if (computed) {
-            nextChoroplethView = {
-              zoom: computed.zoom,
-              center: computed.center,
-              bounds: toEChartsGpsBounds(carriedBounds),
-            };
-            nextChoroplethBounds = nextChoroplethView.bounds;
-          }
-        }
-      } else {
-        const liveGps = readEChartsMapView(gpsEChartsRef.current, { geoIndex: 0 });
-        if (liveGps?.bounds && isSubGlobalBounds(liveGps.bounds)) {
-          nextChoroplethView = {
-            zoom: liveGps.zoom,
-            center: liveGps.center,
-            bounds: liveGps.bounds,
-          };
-          nextChoroplethBounds = liveGps.bounds;
-        }
-      }
-
-      choroplethViewRef.current = nextChoroplethView;
-      setChoroplethBounds(nextChoroplethBounds);
-
-      setInitialGpsBounds(undefined);
-      pendingEChartsGeoViewRef.current = null;
-      latestGeoViewRef.current = { zoom: 1, bounds: undefined };
-      setGpsZoom(1);
-      setGpsStepDeg(1.5);
-      setGpsVisibleBounds(undefined);
-      setChoroplethViewRev((v) => v + 1);
-      setIncomingDataReady(loadedChoroplethFiltersRef.current === filters);
-    }
-
-    if (fallbackReasonRef.current !== 'webgl') {
-      fallbackReasonRef.current = null;
-      setFallbackReason(null);
-    }
-    setMapMode(next);
-  };
-
   useEffect(() => {
-    if (targetLayer === visibleLayer) return;
-    if (incomingVisualReady && incomingDataReady) {
-      setOutgoingLayer(visibleLayer);
-      setVisibleLayer(targetLayer);
-      return;
-    }
-    const timerId = window.setTimeout(() => {
-      setOutgoingLayer(visibleLayer);
-      setVisibleLayer(targetLayer);
-    }, 1400);
-    return () => {
-      window.clearTimeout(timerId);
-    };
-  }, [targetLayer, visibleLayer, incomingVisualReady, incomingDataReady]);
-
-  useEffect(() => {
-    if (!outgoingLayer) return;
-    const timerId = window.setTimeout(() => {
-      setOutgoingLayer(null);
-    }, 210);
-    return () => {
-      window.clearTimeout(timerId);
-    };
-  }, [outgoingLayer]);
-
-  useEffect(() => {
-    if (mapMode === 'gps' && (gpsProvider === 'idle' || gpsProvider === 'probing')) {
-      setMapLoading(true);
-      return;
-    }
-
+    if (mapMode !== 'choropleth') return;
     let cancelled = false;
     setMapLoading(true);
+    void duckdbEngine.queryExplorer(WORLD_CHOROPLETH_CONFIG, filters).then(rows => {
+      if (!cancelled) setWorldRows(rows);
+    }).finally(() => {
+      if (!cancelled) setMapLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [filters, mapMode]);
 
-    const loadMap = async () => {
+  useEffect(() => {
+    if (mapMode !== 'gps') return;
+    let cancelled = false;
+    const bounds = activeMapBounds;
+    const step = useCanvas ? gridStepForZoom(gpsZoom) : gridStepForMercatorZoom(gpsZoom);
+    const cached = loadedQueryRef.current;
+    const reusePoints = cached && cached.filters === filters && cached.gridStepDeg === step &&
+      ((!cached.truncated && boundsContained(bounds, cached.paddedBounds)) ||
+        boundsNearlyEqual(bounds, cached.requestedBounds, 0));
+    const paddedBounds = bounds ? padBounds(bounds, 0.5, !useCanvas) : undefined;
+
+    const loadGps = async () => {
       try {
-        if (mapMode === 'choropleth') {
-          const [, rows] = await Promise.all([
-            ensureWorldMapRegistered(),
-            duckdbEngine.queryExplorer(WORLD_CHOROPLETH_CONFIG, filters),
-          ]);
-          if (!cancelled) {
-            loadedChoroplethFiltersRef.current = filters;
-            setWorldRows(rows);
-            setIncomingDataReady(true);
-          }
+        const result = reusePoints
+          ? await duckdbEngine.queryGpsPhotoCount(filters, bounds)
+          : await duckdbEngine.queryGpsPoints(filters, {
+              bounds: paddedBounds, countBounds: bounds, gridStepDeg: step, limit: 3500,
+            });
+        if (cancelled) return;
+        if (typeof result === 'number') {
+          setGpsPhotosInView(result);
         } else {
-          const view = latestGeoViewRef.current;
-          await fetchGps(view.zoom, view.bounds, false,
-            gpsProvider === 'openfreemap' ? 'openfreemap' : 'echarts');
+          loadedQueryRef.current = {
+            filters, gridStepDeg: result.gridStepDeg, paddedBounds,
+            requestedBounds: bounds, truncated: result.truncated,
+          };
+          setGpsPoints(result.points);
+          setGpsPhotosInView(result.totalPhotosInView);
+          setGpsStepDeg(result.gridStepDeg);
         }
       } finally {
         if (!cancelled) setMapLoading(false);
       }
     };
-
-    void loadMap();
+    // Debounce repeated pans, invalidating the previous request immediately.
+    // A basemap swap alone must never restart or invalidate a cluster query.
+    const delay = cached?.filters === filters ? (useCanvas ? 260 : 180) : 0;
+    if (!delay) setMapLoading(true);
+    const timer = window.setTimeout(() => void loadGps(), delay);
     return () => {
       cancelled = true;
-      // Do not let a previous filter, mode or provider publish results.
-      gpsRequestIdRef.current++;
+      window.clearTimeout(timer);
     };
-  }, [filters, mapMode, gpsProvider, fetchGps]);
-
-  useEffect(() => {
-    return () => {
-      if (roamTimerRef.current !== null) {
-        window.clearTimeout(roamTimerRef.current);
-      }
-    };
-  }, []);
+  }, [filters, mapMode, useCanvas, activeMapBounds, gpsZoom]);
 
   useEffect(() => {
     let cancelled = false;
@@ -678,80 +364,16 @@ export function TravelDashboard({
     };
   }, [filters]);
 
-  const handleChoroplethGeoRoam = useCallback((info: GeoRoamInfo) => {
-    choroplethViewRef.current = !isSubGlobalBounds(info.bounds)
-      ? null
-      : { zoom: info.zoom, center: info.center, bounds: info.bounds };
-    setChoroplethBounds(info.bounds);
-  }, []);
-
-  const handleGpsEChartsGeoRoam = useCallback(
-    (info: GeoRoamInfo) => {
-      latestGeoViewRef.current = { zoom: info.zoom, bounds: info.bounds };
-      pendingEChartsGeoViewRef.current = info;
-      if (roamTimerRef.current !== null) {
-        window.clearTimeout(roamTimerRef.current);
-      }
-      roamTimerRef.current = window.setTimeout(() => {
-        roamTimerRef.current = null;
-        if (targetLayerRef.current !== 'echarts_gps') return;
-        const view = latestGeoViewRef.current;
-        setGpsZoom(view.zoom);
-        setGpsVisibleBounds(view.bounds);
-        void fetchGps(view.zoom, view.bounds, false, 'echarts');
-      }, 260);
-    },
-    [fetchGps]
-  );
-
-  const handleOpenFreeMapViewportChange = useCallback(
-    (info: { zoom: number; bounds: GpsViewportBounds }) => {
-      if (mapMode !== 'gps' || gpsProvider !== 'openfreemap') return;
-      pendingEChartsGeoViewRef.current = null;
-      latestGeoViewRef.current = { zoom: info.zoom, bounds: info.bounds };
-      if (roamTimerRef.current !== null) {
-        window.clearTimeout(roamTimerRef.current);
-      }
-      roamTimerRef.current = window.setTimeout(() => {
-        roamTimerRef.current = null;
-        if (targetLayerRef.current !== 'openfreemap') return;
-        const view = latestGeoViewRef.current;
-        setGpsZoom(view.zoom);
-        setGpsVisibleBounds(view.bounds);
-        void fetchGps(view.zoom, view.bounds, false, 'openfreemap');
-      }, 180);
-    },
-    [fetchGps, gpsProvider, mapMode]
-  );
-
-  const handleOpenFreeMapCountryClick = useCallback(
-    (country: string) => {
-      if (country && country !== 'Unknown') {
-        onCrossFilter({ countries: [country] });
-      }
-    },
-    [onCrossFilter]
-  );
-
-  const handleOpenFreeMapReady = useCallback((handle: OpenFreeMapHandle | null) => {
-    openFreeMapRef.current = handle;
-  }, []);
+  const handleCountryClick = (country: string) => {
+    if (country && country !== 'Unknown') onCrossFilter({ countries: [country] });
+  };
 
   const handleDownloadMapPng = async () => {
-    let url: string | null = null;
-    if (visibleLayer === 'openfreemap') {
-      url = (await openFreeMapRef.current?.exportPng()) ?? null;
-    } else {
-      const chart =
-        visibleLayer === 'echarts_gps' ? gpsEChartsRef.current : choroplethChartRef.current;
-      if (chart) {
-        url = chart.getDataURL({
-          type: 'png',
-          pixelRatio: 2,
-          backgroundColor: getThemeColors(theme).mapOcean,
-        });
-      }
-    }
+    const url = useCanvas
+      ? chartRef.current?.getDataURL({
+          type: 'png', pixelRatio: 2, backgroundColor: getThemeColors(theme).mapOcean,
+        })
+      : await mapRef.current?.exportPng();
     if (!url) return;
     const a = document.createElement('a');
     a.href = url;
@@ -760,124 +382,54 @@ export function TravelDashboard({
   };
 
   const adjustMapZoom = (factor: number | 'reset') => {
-    if (roamTimerRef.current !== null) {
-      window.clearTimeout(roamTimerRef.current);
-      roamTimerRef.current = null;
-    }
-
-    if (mapMode === 'gps' && gpsProvider === 'openfreemap') {
-      const handle = openFreeMapRef.current;
-      if (!handle) return;
-      if (factor === 'reset') {
-        const targetZoom = handle.resetView() ?? DEFAULT_OPENFREEMAP_ZOOM;
-        loadedQueryRef.current = null;
-        setInitialGpsBounds(undefined);
-        pendingEChartsGeoViewRef.current = null;
-        latestGeoViewRef.current = { zoom: targetZoom, bounds: undefined };
-        setGpsZoom(targetZoom);
-        setGpsVisibleBounds(undefined);
-        void fetchGps(targetZoom, undefined, true, 'openfreemap');
-      } else if (factor > 1) {
-        handle.zoomIn();
-      } else {
-        handle.zoomOut();
-      }
+    if (!useCanvas) {
+      const handle = mapRef.current;
+      if (factor === 'reset') handle?.resetView();
+      else if (factor > 1) handle?.zoomIn();
+      else handle?.zoomOut();
       return;
     }
-
-    const chart = mapMode === 'gps' ? gpsEChartsRef.current : choroplethChartRef.current;
+    const chart = chartRef.current;
     if (!chart) return;
+    const reset = factor === 'reset';
+    const zoom = reset ? DEFAULT_ECHARTS_WORLD_ZOOM :
+      Math.max(1, Math.min(180, Math.round(view.zoom * factor * 100) / 100));
+    const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : { zoom };
+    chart.setOption(mapMode === 'gps' ? { geo: patch } : { series: [patch] });
+    readFallbackView();
+  };
 
-    if (factor === 'reset') {
-      loadedQueryRef.current = null;
-      setInitialGpsBounds(undefined);
-      pendingEChartsGeoViewRef.current = null;
-      choroplethViewRef.current = null;
-      setGpsVisibleBounds(undefined);
-      setChoroplethBounds(undefined);
-      if (mapMode === 'gps') {
-        latestGeoViewRef.current = { zoom: DEFAULT_ECHARTS_WORLD_ZOOM, bounds: undefined };
-        setGpsZoom(DEFAULT_ECHARTS_WORLD_ZOOM);
-        chart.setOption(gpsEChartsOption, { notMerge: true });
-        void fetchGps(DEFAULT_ECHARTS_WORLD_ZOOM, undefined, true, 'echarts');
-      } else {
-        latestGeoViewRef.current = { zoom: 1, bounds: undefined };
-        setGpsZoom(1);
-        chart.setOption(
-          {
-            series: [
-              {
-                zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
-                center: ECHARTS_MERCATOR_WORLD_CENTER,
-              },
-            ],
-          },
-          { notMerge: false }
-        );
-      }
-      return;
-    }
-
-    const opt = chart.getOption() as {
-      geo?: Array<{ zoom?: number }>;
-      series?: Array<{ zoom?: number }>;
-    };
-    const currZoom =
-      mapMode === 'gps'
-        ? Number(opt?.geo?.[0]?.zoom ?? 1)
-        : Number(opt?.series?.[0]?.zoom ?? 1);
-    const nextZoom = Math.max(1, Math.min(180, Math.round(currZoom * factor * 100) / 100));
-
-    if (mapMode === 'gps') {
-      chart.setOption({ geo: { zoom: nextZoom } }, { notMerge: false });
-      const live = readEChartsMapView(chart, { geoIndex: 0 });
-      pendingEChartsGeoViewRef.current = live;
-      const bounds = live?.bounds;
-      latestGeoViewRef.current = { zoom: nextZoom, bounds };
-      setGpsZoom(nextZoom);
-      setGpsVisibleBounds(bounds);
-      void fetchGps(nextZoom, bounds, false, 'echarts');
-    } else {
-      chart.setOption({ series: [{ zoom: nextZoom }] }, { notMerge: false });
-      const live = readEChartsMapView(chart, { seriesIndex: 0 });
-      choroplethViewRef.current = !isSubGlobalBounds(live?.bounds)
-        ? null
-        : { zoom: nextZoom, center: live?.center, bounds: live?.bounds };
-      setChoroplethBounds(!isSubGlobalBounds(live?.bounds) ? undefined : live?.bounds);
-    }
+  const readFallbackView = () => {
+    const live = readEChartsMapView(chartRef.current,
+      mapMode === 'gps' ? { geoIndex: 0 } : { seriesIndex: 0 });
+    if (live?.bounds) handleViewport(live);
   };
 
   const visibleGpsStats = useMemo(() => {
-    const bounds = gpsVisibleBounds;
+    const bounds = activeMapBounds;
     return {
       clusters: bounds
         ? gpsPoints.filter(p => pointInGpsBounds(p.lat, p.lon, bounds)).length
         : gpsPoints.length,
       items: gpsPhotosInView,
     };
-  }, [gpsPoints, gpsVisibleBounds, gpsPhotosInView]);
+  }, [gpsPoints, activeMapBounds, gpsPhotosInView]);
 
-  const choroplethOption = useMemo<EChartsOption>(() => {
-    const base = buildSeriesOption(WORLD_CHOROPLETH_CONFIG, worldRows, theme);
-    const saved = choroplethViewRef.current;
-    if (!saved || !Array.isArray(base.series) || base.series.length === 0) {
+  const countryData = useMemo(
+    () => buildCountryMapData(WORLD_CHOROPLETH_CONFIG, worldRows, theme),
+    [worldRows, theme]
+  );
+
+  const fallbackOption = useMemo<EChartsOption>(() => {
+    if (!useCanvas) return {};
+    const { zoom, center = ECHARTS_MERCATOR_WORLD_CENTER, bounds } = fallbackView.current;
+    if (mapMode === 'choropleth') {
+      const base = buildCountryMapOption(countryData, theme);
+      if (Array.isArray(base.series)) {
+        Object.assign(base.series[0], { center, zoom });
+      }
       return base;
     }
-    const first = base.series[0] as Record<string, unknown>;
-    return {
-      ...base,
-      series: [
-        {
-          ...first,
-          zoom: saved.zoom,
-          ...(saved.center ? { center: saved.center } : {}),
-        },
-        ...base.series.slice(1),
-      ] as EChartsOption['series'],
-    };
-  }, [worldRows, theme, choroplethViewRev]);
-
-  const gpsEChartsOption = useMemo<EChartsOption>(() => {
     const tc = getThemeColors(theme);
 
     return {
@@ -908,8 +460,8 @@ export function TravelDashboard({
         aspectScale: 1,
         boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
         scaleLimit: { min: 1, max: 200 },
-        center: pendingEChartsGeoViewRef.current?.center ?? ECHARTS_MERCATOR_WORLD_CENTER,
-        zoom: pendingEChartsGeoViewRef.current?.zoom ?? DEFAULT_ECHARTS_WORLD_ZOOM,
+        center,
+        zoom,
         tooltip: { show: false },
         itemStyle: {
           areaColor: tc.mapArea,
@@ -930,9 +482,9 @@ export function TravelDashboard({
           progressive: 0,
           data: gpsPoints.map((pt) => {
             let lon = pt.lon;
-            if (Math.abs(lon) === 180 && gpsVisibleBounds) {
-              if (gpsVisibleBounds.maxLon === 180 && gpsVisibleBounds.minLon > -180) lon = 180;
-              if (gpsVisibleBounds.minLon === -180 && gpsVisibleBounds.maxLon < 180) lon = -180;
+            if (Math.abs(lon) === 180 && bounds) {
+              if (bounds.maxLon === 180 && bounds.minLon > -180) lon = 180;
+              if (bounds.minLon === -180 && bounds.maxLon < 180) lon = -180;
             }
             return {
               name: pt.country,
@@ -963,7 +515,7 @@ export function TravelDashboard({
         },
       ],
     };
-  }, [gpsPoints, gpsVisibleBounds, theme, gpsViewRev]);
+  }, [gpsPoints, theme, useCanvas, mapMode, countryData]);
 
   const countriesOption = useMemo(
     () => buildSeriesOption(TOP_COUNTRIES_CONFIG, countryRows, theme),
@@ -1011,7 +563,6 @@ export function TravelDashboard({
   const pctOfTotal = (n: number) =>
     locStats.total > 0 ? ((n / locStats.total) * 100).toFixed(1) : '0.0';
 
-  const activeMapBounds = mapMode === 'gps' ? gpsVisibleBounds : choroplethBounds;
   const isSubGlobalView = isSubGlobalBounds(activeMapBounds);
   const isCurrentViewportFiltered = boundsNearlyEqual(activeMapBounds, filters.locationBounds, 1e-6);
   const showViewportFilterBtn = isSubGlobalView || isCurrentViewportFiltered;
@@ -1021,30 +572,25 @@ export function TravelDashboard({
       onCrossFilter({ locationBounds: null });
       return;
     }
-    const latestBounds = mapMode === 'gps' ? latestGeoViewRef.current.bounds : activeMapBounds;
-    if (latestBounds && isSubGlobalBounds(latestBounds)) {
-      onCrossFilter({ locationBounds: latestBounds });
+    if (activeMapBounds && isSubGlobalView) {
+      onCrossFilter({ locationBounds: activeMapBounds });
     }
   };
 
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
-      `${worldRows.length.toLocaleString()} countries · click a country to filter`
-    ) : gpsProvider === 'openfreemap' ? (
-      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.items.toLocaleString()} items in view · z${gpsZoom.toFixed(1)} (${gpsStepDeg}° grid)`
-    ) : gpsProvider === 'probing' ? (
-      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.items.toLocaleString()} items in view · Loading map…`
+      `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · click a country to filter`
     ) : (
       <>
-        {`${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.items.toLocaleString()} items in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid) · Offline vector map`}
-        {isOnline && fallbackReason === 'network' && (
+        {visibleGpsStats.clusters.toLocaleString()} {visibleGpsStats.clusters === 1 ? 'cluster' : 'clusters'}
+        {' · '}{visibleGpsStats.items.toLocaleString()} {visibleGpsStats.items === 1 ? 'item' : 'items'} in view ·{' '}
+        {useCanvas ? `${gpsZoom.toFixed(1)}×` : `z${gpsZoom.toFixed(1)}`}
+        {` (${gpsStepDeg}° grid)`}
+        {!basemap.style && (basemap.loading ? ' · Loading streets…' : ' · Offline vector map')}
+        {basemap.canRetry && (
           <>
             {' · '}
-            <button
-              type="button"
-              className="gps-map-retry-btn"
-              onClick={() => setProbeNonce((n) => n + 1)}
-            >
+            <button type="button" className="gps-map-retry-btn" onClick={basemap.retry}>
               Retry map
             </button>
           </>
@@ -1107,14 +653,14 @@ export function TravelDashboard({
         <button
           type="button"
           aria-pressed={mapMode === 'choropleth'}
-          onClick={() => handleSwitchMode('choropleth')}
+          onClick={() => setMapMode('choropleth')}
         >
           Countries
         </button>
         <button
           type="button"
           aria-pressed={mapMode === 'gps'}
-          onClick={() => handleSwitchMode('gps')}
+          onClick={() => setMapMode('gps')}
         >
           Clusters
         </button>
@@ -1212,7 +758,6 @@ export function TravelDashboard({
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => void handleDownloadMapPng()}
-                disabled={mapMode === 'gps' && gpsProvider === 'probing'}
                 title="Save map screenshot (PNG)"
                 aria-label="Save World Photo Coverage screenshot as PNG"
               >
@@ -1231,137 +776,38 @@ export function TravelDashboard({
           className="gps-map-stage"
           style={{ blockSize: worldCardFullscreen.isFullscreen ? undefined : 450 }}
         >
-          {(() => {
-            const mapOceanColor = getThemeColors(theme).mapOcean;
-            const mountedLayers = new Set<MapLayerKind>([visibleLayer, targetLayer]);
-            if (outgoingLayer) {
-              mountedLayers.add(outgoingLayer);
-            }
-            const layerClassName = (layer: MapLayerKind) =>
-              `gps-map-stage-layer${layer === 'choropleth' || layer === 'echarts_gps' ? ' is-echarts-map' : ''}${
-                layer === visibleLayer
-                  ? ' is-visible'
-                  : layer === outgoingLayer
-                    ? ' is-outgoing'
-                    : ''
-              }`;
-            const isLayerDimmed = (layer: MapLayerKind) =>
-              mapLoading && layer === visibleLayer && visibleLayer === targetLayer;
-
-            return (
-              <>
-                {mountedLayers.has('choropleth') && (
-                  <div
-                    className={layerClassName('choropleth')}
-                    style={{ backgroundColor: mapOceanColor }}
-                  >
-                    <EChartCard
-                      bare
-                      title="World Photo Coverage"
-                      height={0}
-                      loading={isLayerDimmed('choropleth')}
-                      option={choroplethOption}
-                      fullscreen={worldCardFullscreen}
-                      onChartReady={(c) => {
-                        choroplethChartRef.current = c;
-                      }}
-                      onRendered={() => {
-                        if (targetLayerRef.current === 'choropleth') {
-                          setIncomingVisualReady(true);
-                          const carried = choroplethViewRef.current;
-                          const actual = carried && readEChartsMapView(choroplethChartRef.current, { seriesIndex: 0 });
-                          if (actual?.bounds && !boundsNearlyEqual(actual.bounds, carried?.bounds, 1e-6)) {
-                            handleChoroplethGeoRoam({
-                              ...actual,
-                              center: actual.center ?? ECHARTS_MERCATOR_WORLD_CENTER,
-                              bounds: actual.bounds,
-                            });
-                          }
-                        }
-                      }}
-                      onGeoRoam={handleChoroplethGeoRoam}
-                      onPointClick={(p) => {
-                        if (p.name) {
-                          onCrossFilter({ countries: [p.name] });
-                        }
-                      }}
-                    />
-                  </div>
-                )}
-
-                {mountedLayers.has('openfreemap') && (
-                  <div className={layerClassName('openfreemap')}>
-                    <Suspense
-                      fallback={
-                        <div className="gps-map-host gps-map-loading" style={{ blockSize: '100%' }}>
-                          Loading map…
-                        </div>
-                      }
-                    >
-                      <OpenFreeMapGpsView
-                        points={gpsPoints}
-                        pointsReady={targetLayer !== 'openfreemap' || incomingDataReady}
-                        theme={theme}
-                        height={0}
-                        isFullscreen={worldCardFullscreen.isFullscreen}
-                        loading={isLayerDimmed('openfreemap')}
-                        initialBounds={initialGpsBounds}
-                        onViewportChange={handleOpenFreeMapViewportChange}
-                        onCountryClick={handleOpenFreeMapCountryClick}
-                        onFallback={handleOpenFreeMapFallback}
-                        onVisualReady={() => {
-                          if (targetLayerRef.current === 'openfreemap') {
-                            setIncomingVisualReady(true);
-                          }
-                        }}
-                        onReady={handleOpenFreeMapReady}
-                      />
-                    </Suspense>
-                  </div>
-                )}
-
-                {mountedLayers.has('echarts_gps') && (
-                  <div
-                    className={layerClassName('echarts_gps')}
-                    style={{ backgroundColor: mapOceanColor }}
-                  >
-                    <EChartCard
-                      bare
-                      title="World Photo Coverage"
-                      height={0}
-                      loading={isLayerDimmed('echarts_gps')}
-                      option={gpsEChartsOption}
-                      mergeOption={!shouldResetMerge}
-                      fullscreen={worldCardFullscreen}
-                      onChartReady={(c) => {
-                        gpsEChartsRef.current = c;
-                      }}
-                      onRendered={() => {
-                        if (targetLayerRef.current === 'echarts_gps') {
-                          setIncomingVisualReady(true);
-                          const previous = latestGeoViewRef.current.bounds;
-                          const actual = previous && readEChartsMapView(gpsEChartsRef.current, { geoIndex: 0 });
-                          if (actual?.bounds && !boundsNearlyEqual(actual.bounds, previous, 1e-6)) {
-                            handleGpsEChartsGeoRoam({
-                              ...actual,
-                              center: actual.center ?? ECHARTS_MERCATOR_WORLD_CENTER,
-                              bounds: actual.bounds,
-                            });
-                          }
-                        }
-                      }}
-                      onGeoRoam={handleGpsEChartsGeoRoam}
-                      onPointClick={(p) => {
-                        if (p.name && p.name !== 'Unknown') {
-                          onCrossFilter({ countries: [p.name] });
-                        }
-                      }}
-                    />
-                  </div>
-                )}
-              </>
-            );
-          })()}
+          {useCanvas ? (
+            <EChartCard
+              key={mapMode}
+              bare
+              title="World Photo Coverage"
+              height={0}
+              loading={mapLoading}
+              option={fallbackOption}
+              mergeOption={mapMode === 'gps'}
+              fullscreen={worldCardFullscreen}
+              onChartReady={chart => { chartRef.current = chart; }}
+              onRendered={readFallbackView}
+              onGeoRoam={handleViewport}
+              onPointClick={point => handleCountryClick(point.name)}
+            />
+          ) : (
+            <Suspense fallback={<div className="gps-map-host gps-map-loading">Loading map…</div>}>
+              <LazyWorldMapView
+                countries={mapMode === 'choropleth' ? countryData : undefined}
+                points={mapMode === 'gps' ? gpsPoints : undefined}
+                clusterStyle={basemap.style}
+                theme={theme}
+                height={0}
+                isFullscreen={worldCardFullscreen.isFullscreen}
+                loading={mapLoading}
+                onViewportChange={handleViewport}
+                onCountryClick={handleCountryClick}
+                onFallback={handleMapFallback}
+                onReady={handle => { mapRef.current = handle; }}
+              />
+            </Suspense>
+          )}
         </div>
       </section>
 

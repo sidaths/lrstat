@@ -245,7 +245,50 @@ cache hit. Use cluster centres only for the displayed cluster count. When
 the initial load and a pan overlap, only the newest request can publish
 points, counts and readiness.
 
-MapLibre can display adjacent copies of the world. The offline ECharts map
-has one copy. Clip blank margins and, when falling back from a wrapped
-viewport, fit the wider of the two visible strips. Preserve any applied
-catalog filter until the user changes it.
+### Country values and the map camera
+
+Countries groups the current population by its cleaned country name,
+including Lightroom labels on photos without GPS. Clusters requires GPS.
+Switching views preserves the camera and any explicit location filter.
+Their totals can differ because a country label alone has no coordinates.
+
+Use the same normalized Natural Earth 1:50 million atlas for every country
+map and the local cluster basemap. Its display boundaries are independent
+of the 1:10 million lookup in the ingestion worker. Keep the immutable
+polygons loaded across filter and legend changes. Atlas IDs can be missing
+or repeated, so use the feature index for paint state and the normalized
+country name to join metrics. Every displayed copy shares that state.
+
+Both renderers use the same adaptive or linear scale. Keep the unscaled
+value for tooltips. A measured zero is distinct from missing data. The
+legend changes colour visibility only. Reset its range for a new metric
+or population because the same slider position can mean a different value.
+
+Use one MapLibre camera for Travel. Countries uses local data even online.
+Clusters can add OpenFreeMap street detail when reachable. A failed request,
+disconnect or retry changes only the style. Keep the same GPS grid and
+bounds, and apply the latest points when a new style finishes loading.
+Clip wide maps and PNG exports to one world centred on the camera. This
+keeps the date line navigable without showing a second set of continents.
+
+If WebGL is unavailable or its context is lost, ECharts has one fixed
+world copy. Clip blank margins and fit the wider strip of a wrapped view.
+Preserve the full applied location filter until the user changes it.
+
+### Map checks before changing the renderer or atlas
+
+- With four photos near Nadi and three near Apia, centre the map on 180°
+  and apply **Filter view**. Going offline, switching modes and reconnecting
+  should retain the same bounds and seven selected photos. With both
+  clusters visible, the Clusters subtitle should report seven items.
+- Compare the same country metric in Travel, Explorer and a saved card.
+  Check hovering, keyboard and pointer legend controls, theme changes,
+  fullscreen and PNG export. Changing a legend handle should leave the
+  underlying rows alone. Check a fractional percentage and a missing value.
+- Test a phone-sized map and a wide desktop card at reset. Block WebGL
+  separately from blocking tile requests to exercise both fallback paths.
+- Enter and exit fullscreen on Travel's World Photo Coverage in both modes,
+  including on a short landscape screen. Check the rendered countries and
+  clusters after resizing. Travel nests the map inside a stage, so the
+  outer panel can have the correct height while the map collapses to zero.
+  Explorer and saved cards place the map directly inside the panel.
