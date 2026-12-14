@@ -44,4 +44,10 @@ describe('bundled sample snapshot', () => {
     expect(cells).toHaveLength(96);
     expect(cells.reduce((sum, cell) => sum + cell.metric_val, 0)).toBe(3415);
   });
+
+  it('reports all matching copies without changing the default Develop total', async () => {
+    expect(await engine.queryDevelopStats(defaults)).toMatchObject({
+      total: 3415, virtualCopies: 53, totalIncludingVirtualCopies: 3468,
+    });
+  });
 });

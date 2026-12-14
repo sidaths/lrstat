@@ -121,4 +121,24 @@ describe('analytics on a small catalog', () => {
     expect(options.mediaCounts).toEqual({ photos: 2, videos: 0, all: 2 });
     expect(options.colorLabels).toEqual([{ value: 'Red', count: 0 }]);
   });
+
+  it.each<[Partial<GlobalFilters>, number, number, number]>([
+    // Active filters, ordinary Develop total, copies, entries including copies.
+    [{}, 11, 2, 13],
+    [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4],
+    [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4],
+    [{ colorLabels: ['Red'] }, 0, 1, 1],
+    [{ keyword: 'Travel' }, 4, 0, 4],
+    [{ media: 'videos' }, 1, 1, 2],
+    [{ excludeInvalidDates: false }, 12, 3, 15],
+    [{ excludeVirtualCopies: false }, 13, 2, 13],
+    [{ media: 'all', excludeVirtualCopies: false, excludeInvalidDates: false }, 17, 4, 17],
+    [{ camerasMatchNone: true }, 0, 0, 0],
+  ])('counts matching copies independently of the Develop total for %j',
+    async (changes, total, virtualCopies, totalIncludingVirtualCopies) => {
+      const stats = await engine.queryDevelopStats({ ...defaults, ...changes });
+      expect(stats).toMatchObject({ total, virtualCopies, totalIncludingVirtualCopies });
+      expect(stats.adjusted + stats.reset + stats.untouched).toBe(total);
+    }
+  );
 });
