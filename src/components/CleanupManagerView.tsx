@@ -12,13 +12,7 @@ import {
 import { duckdbEngine, type RawAuditRow } from '../lib/duckdbEngine';
 import type { CleanupRules, FieldCleanupRules } from '../types/photo';
 
-type CleanupField =
-  | 'camera'
-  | 'lens'
-  | 'cameraBrand'
-  | 'lensBrand'
-  | 'cropFactor'
-  | 'country';
+export type CleanupField = keyof CleanupRules;
 
 const FIELD_META: Record<
   CleanupField,
@@ -95,19 +89,28 @@ function useCatalogAudit(field: CleanupField, cleanupVersion: number) {
 }
 
 interface CleanupManagerViewProps {
+  field: CleanupField;
+  onChangeField: (field: CleanupField) => void;
   rules: CleanupRules;
   lensReview: Omit<LensReviewProps, 'cleanupVersion'>;
   cleanupVersion?: number;
   onChangeRules: (next: CleanupRules) => Promise<void>;
 }
 
-export function CleanupManagerView({
+export function CleanupManagerView(props: CleanupManagerViewProps) {
+  // Traversal can change fields without a click. Keep unfinished aliases
+  // and regexes scoped to their original field.
+  return <CleanupFieldEditor key={props.field} {...props} />;
+}
+
+function CleanupFieldEditor({
+  field,
+  onChangeField,
   rules,
   lensReview,
   cleanupVersion = 0,
   onChangeRules,
 }: CleanupManagerViewProps) {
-  const [field, setField] = useState<CleanupField>('camera');
   const { rows: auditRows, error: auditError, loading, retry } = useCatalogAudit(field, cleanupVersion);
   const [search, setSearch] = useState('');
   const [rxPattern, setRxPattern] = useState('');
@@ -127,18 +130,6 @@ export function CleanupManagerView({
   const postRegexes = fieldRules.postRegexes ?? [];
   const hasModifications = useMemo(() => hasCleanupModifications(rules), [rules]);
   const meta = FIELD_META[field];
-
-  const handleSelectField = (nextField: CleanupField) => {
-    setField(nextField);
-    setSearch('');
-    setRxPattern('');
-    setRxReplace('');
-    setPostRxPattern('');
-    setPostRxReplace('');
-    setAliasFrom('');
-    setAliasTo('');
-    setIssue(null);
-  };
 
   const filteredAudit = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -666,7 +657,7 @@ export function CleanupManagerView({
                   type="button"
                   disabled={applying}
                   aria-pressed={field === f}
-                  onClick={() => handleSelectField(f)}
+                  onClick={() => onChangeField(f)}
                 >
                   {FIELD_META[f].tabLabel}
                 </button>

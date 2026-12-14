@@ -124,17 +124,25 @@ function toHbarRows(items: Array<{ label: string; count: number }>): ExplorerRow
     }));
 }
 
+type TimelineMode = 'line' | 'stacked_bar';
+
+interface DevelopDashboardProps extends DashboardProps {
+  timelineMode: TimelineMode;
+  onChangeTimelineMode: (mode: TimelineMode) => void;
+}
+
 export function DevelopDashboard({
+  timelineMode,
+  onChangeTimelineMode,
   filters,
   theme,
   onCrossFilter,
   onOpenInExplorer,
-}: DashboardProps) {
+}: DevelopDashboardProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<DevelopStats>(EMPTY_STATS);
   const [timeline, setTimeline] = useState<DevelopTimelineRow[]>([]);
-  const [timelineMode, setTimelineMode] = useState<'line' | 'stacked_bar'>('line');
   const [processRows, setProcessRows] = useState<ExplorerRow[]>([]);
   const [wbRows, setWbRows] = useState<ExplorerRow[]>([]);
   const [cropLensRows, setCropLensRows] = useState<CropByLensRow[]>([]);
@@ -422,14 +430,14 @@ export function DevelopDashboard({
               <button
                 type="button"
                 aria-pressed={timelineMode === 'line'}
-                onClick={() => setTimelineMode('line')}
+                onClick={() => onChangeTimelineMode('line')}
               >
                 Line
               </button>
               <button
                 type="button"
                 aria-pressed={timelineMode === 'stacked_bar'}
-                onClick={() => setTimelineMode('stacked_bar')}
+                onClick={() => onChangeTimelineMode('stacked_bar')}
               >
                 Stacked Bar
               </button>

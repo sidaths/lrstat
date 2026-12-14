@@ -55,3 +55,16 @@ it('restores the Explorer percentile for both its label and range input', () => 
   expect(html).toContain('Top Percentile (85%, max 50)');
   expect(html).toMatch(/id="exp-topn"[^>]*value="85"/);
 });
+
+it.each([['none', 1], ['camera', 2], ['camera', 10]] as const)(
+  'shows %s breakdown and restored limit %i with its actual slider range',
+  (breakdownDim, topN) => {
+    const html = renderToStaticMarkup(createElement(ExplorerView, {
+      ...shared, onChangeConfig: () => {}, onSaveChart: () => {},
+      config: {
+        ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'lens', breakdownDim, topN,
+      },
+    }));
+    expect(html).toContain(`min="${Math.min(3, topN)}" max="50" value="${topN}"`);
+  }
+);

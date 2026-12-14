@@ -12,14 +12,19 @@ const shared = { theme: 'light' as const, filters: createDefaultFilters() };
 const dashboardProps = { ...shared, onCrossFilter: () => {}, onOpenInExplorer: () => {} };
 
 it('describes camera counts and groups as models across the dashboards', () => {
-  const overview = renderToStaticMarkup(createElement(OverviewDashboard, dashboardProps));
+  const overview = renderToStaticMarkup(createElement(OverviewDashboard, {
+    ...dashboardProps, yearCameraMode: 'stacked_bar', onChangeYearCameraMode: () => {},
+  }));
   expect(overview).toContain('class="kpi-label">Camera Models<');
   expect(overview).not.toContain('distinct bodies');
   expect(overview).toContain('Shots per Year by Camera Model');
   const gear = renderToStaticMarkup(createElement(GearDashboard, dashboardProps));
   expect(gear).toContain('Top Camera Models');
   expect(gear).toContain('Photos by Camera Brand');
-  const culling = renderToStaticMarkup(createElement(CullingDashboard, dashboardProps));
+  const culling = renderToStaticMarkup(createElement(CullingDashboard, {
+    ...dashboardProps, cameraRate: 'pick_rate', lensRate: 'pick_rate',
+    onChangeCameraRate: () => {}, onChangeLensRate: () => {},
+  }));
   expect(culling).toContain('by Camera Model');
 });
 
@@ -27,7 +32,7 @@ it('names the same model dimension in the saved preset and Explorer', () => {
   const preset = createDefaultSavedCharts().find(chart => chart.config.breakdownDim === 'camera')!;
   expect(preset.title).toContain('by Camera Model');
   const html = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, seedConfig: preset.config, onSaveChart: () => {},
+    ...shared, config: preset.config, onChangeConfig: () => {}, onSaveChart: () => {},
   }));
   expect(html).toContain('>Camera Model<');
 });

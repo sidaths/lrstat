@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BarChartHorizontal,
@@ -42,7 +42,8 @@ import type {
 interface ExplorerViewProps {
   filters: GlobalFilters;
   theme: 'dark' | 'light';
-  seedConfig: ExplorerChartConfig | null;
+  config: ExplorerChartConfig;
+  onChangeConfig: (config: ExplorerChartConfig) => void;
   onSaveChart: (chart: SavedChart) => void;
 }
 
@@ -242,22 +243,112 @@ const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
   },
 ];
 
+const RANGE_KEYS = [
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
+];
+
+interface ExplorerLimitProps {
+  config: ExplorerChartConfig;
+  target: NonNullable<ReturnType<typeof explorerLimitTarget>>;
+  patch: (changes: Partial<ExplorerChartConfig>) => void;
+}
+
+function ExplorerLimit({ config, target, patch }: ExplorerLimitProps) {
+  const percentile = config.topMode === 'percentile';
+  const value = percentile ? config.topPercentile ?? 90 : config.topN;
+  const [preview, setPreview] = useState<number>();
+  const gesture = useRef<'pointer' | 'keyboard' | 'cancelled' | null>(null);
+  const shown = preview ?? value;
+
+  // Preview locally so one drag or held key leads to one query and one
+  // history entry. A release after Back must never overwrite that entry.
+  useEffect(() => {
+    const discard = () => {
+      if (gesture.current) gesture.current = 'cancelled';
+      setPreview(undefined);
+    };
+    window.addEventListener('popstate', discard);
+    window.addEventListener('hashchange', discard);
+    return () => {
+      window.removeEventListener('popstate', discard);
+      window.removeEventListener('hashchange', discard);
+    };
+  }, []);
+
+  function commit(next: number) {
+    if (next !== value) patch(percentile ? { topPercentile: next } : { topN: next });
+  }
+
+  function finish() {
+    if (gesture.current && gesture.current !== 'cancelled' && preview !== undefined) commit(preview);
+    gesture.current = null;
+    setPreview(undefined);
+  }
+
+  return (
+    <div className="form-group">
+      <div style={{
+        display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6,
+      }}>
+        <label htmlFor="exp-topn">
+          {percentile ? `Top Percentile (${shown}%, max 50)` : `Top N ${target} (${shown})`}
+        </label>
+        <div className="segmented" role="group" aria-label="Series limit mode">
+          <button type="button" aria-pressed={!percentile} onClick={() => patch({ topMode: 'count' })}>
+            Top N
+          </button>
+          <button
+            type="button"
+            aria-pressed={percentile}
+            onClick={() => patch({ topMode: 'percentile', topPercentile: config.topPercentile ?? 90 })}
+          >
+            Percentile
+          </button>
+        </div>
+      </div>
+      <input
+        id="exp-topn"
+        type="range"
+        min={percentile ? 50 : Math.min(3, value)}
+        max={percentile ? 99 : 50}
+        value={shown}
+        onPointerDown={() => { gesture.current = 'pointer'; }}
+        onPointerUp={finish}
+        onPointerCancel={() => { gesture.current = null; setPreview(undefined); }}
+        onKeyDown={e => {
+          if (!e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && RANGE_KEYS.includes(e.key)) {
+            gesture.current = 'keyboard';
+          }
+        }}
+        onKeyUp={e => { if (RANGE_KEYS.includes(e.key)) finish(); }}
+        onBlur={finish}
+        onChange={e => {
+          const next = e.currentTarget.valueAsNumber;
+          if (!gesture.current) commit(next);
+          else if (gesture.current !== 'cancelled') setPreview(next);
+        }}
+      />
+      {percentile && (
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+          Includes top {target} covering {shown}% of shots (max 50)
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ExplorerView({
   filters,
   theme,
-  seedConfig,
+  config,
+  onChangeConfig,
   onSaveChart,
 }: ExplorerViewProps) {
-  const [config, setConfig] = useState<ExplorerChartConfig>(() => configureExplorer(seedConfig ?? DEFAULT_EXPLORER_CONFIG));
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
   const [saveHeight, setSaveHeight] = useState<SavedChartHeight>('half');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (seedConfig) setConfig(configureExplorer(seedConfig));
-  }, [seedConfig]);
 
   const queryConfig = useMemo<ExplorerChartConfig>(
     () => ({
@@ -366,7 +457,14 @@ export function ExplorerView({
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
-  const patch = (p: Partial<ExplorerChartConfig>) => setConfig((c) => configureExplorer({ ...c, ...p }));
+  const patch = (p: Partial<ExplorerChartConfig>) => {
+    const next = configureExplorer({ ...config, ...p });
+    // A map can seed Top 200 and Top 1 is valid only for categories.
+    // Switching charts should show the same limit that the query applies.
+    const target = explorerLimitTarget(next);
+    if (target) next.topN = Math.min(50, Math.max(target === 'series' ? 2 : 1, next.topN));
+    onChangeConfig(next);
+  };
 
   return (
     <div className="explorer-layout">
@@ -378,7 +476,7 @@ export function ExplorerView({
               const isActive =
                 config.chartType === p.config.chartType &&
                 config.xDim === p.config.xDim &&
-                config.yDim === p.config.yDim &&
+                (config.chartType !== 'heatmap' || config.yDim === p.config.yDim) &&
                 config.breakdownDim === p.config.breakdownDim &&
                 config.metric === p.config.metric &&
                 config.sortOrder === p.config.sortOrder;
@@ -389,7 +487,7 @@ export function ExplorerView({
                   className={`preset-chip${isActive ? ' is-active' : ''}`}
                   data-tone={getPresetChartTone(p.config.chartType)}
                   aria-pressed={isActive}
-                  onClick={() => setConfig(p.config)}
+                  onClick={() => onChangeConfig(p.config)}
                 >
                   {renderPresetIcon(p.config.chartType)}
                   <span>{p.label}</span>
@@ -518,69 +616,7 @@ export function ExplorerView({
         )}
 
         {limitTarget && (
-          <div className="form-group">
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-              }}
-            >
-              <label htmlFor="exp-topn">
-                {config.topMode === 'percentile'
-                  ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`
-                  : `Top N ${limitTarget} (${config.topN})`}
-              </label>
-              <div className="segmented" role="group" aria-label="Series limit mode">
-                <button
-                  type="button"
-                  aria-pressed={config.topMode !== 'percentile'}
-                  onClick={() => patch({ topMode: 'count' })}
-                >
-                  Top N
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={config.topMode === 'percentile'}
-                  onClick={() =>
-                    patch({
-                      topMode: 'percentile',
-                      topPercentile: config.topPercentile ?? 90,
-                    })
-                  }
-                >
-                  Percentile
-                </button>
-              </div>
-            </div>
-            {config.topMode === 'percentile' ? (
-              <>
-                <input
-                  id="exp-topn"
-                  type="range"
-                  min={50}
-                  max={99}
-                  step={1}
-                  value={config.topPercentile ?? 90}
-                  onChange={(e) => patch({ topPercentile: Number(e.target.value) })}
-                />
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Includes top {limitTarget} covering {config.topPercentile ?? 90}% of shots (max 50)
-                </span>
-              </>
-            ) : (
-              <input
-                id="exp-topn"
-                type="range"
-                min={3}
-                max={50}
-                value={config.topN}
-                onChange={(e) => patch({ topN: Number(e.target.value) })}
-              />
-            )}
-          </div>
+          <ExplorerLimit config={config} target={limitTarget} patch={patch} />
         )}
 
         <label className="filter-toggle">
