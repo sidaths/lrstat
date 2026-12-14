@@ -122,7 +122,7 @@ export function createEmptyFilterOptions(): FilterOptions {
 export interface ExplorerRow {
   x_val: string;
   series_val: string;
-  metric_val: number;
+  metric_val: number | null;
   row_count: number;
   x_median?: number | null;
 }
@@ -144,6 +144,9 @@ export interface ParameterAverageRow {
   avg_iso: number | null;
   avg_focal_length: number | null;
   avg_focal_length_35mm: number | null;
+  focal35Native: number;
+  focal35Database: number;
+  focal35Override: number;
 }
 
 export interface RawAuditRow {
@@ -983,7 +986,7 @@ export class DuckDbEngine {
       return {
         x_val: String(r.x_val ?? 'Unknown'),
         series_val: seriesVal,
-        metric_val: Number(r.metric_val ?? 0),
+        metric_val: r.metric_val === null ? null : Number(r.metric_val),
         row_count: Number(r.row_count ?? 0),
         ...(rowMedian !== undefined ? { x_median: rowMedian } : {}),
       };
@@ -1019,7 +1022,10 @@ export class DuckDbEngine {
         ROUND(AVG(aperture), 2) AS avg_aperture,
         ROUND(AVG(iso), 0) AS avg_iso,
         ROUND(AVG(focal_length), 1) AS avg_focal_length,
-        ROUND(AVG(focal_length_35mm), 1) AS avg_focal_length_35mm
+        ROUND(AVG(focal_length_35mm), 1) AS avg_focal_length_35mm,
+        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'native') AS focal35Native,
+        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'database') AS focal35Database,
+        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'override') AS focal35Override
       FROM photos_clean
       ${cond}
       GROUP BY year
@@ -1033,6 +1039,9 @@ export class DuckDbEngine {
       avg_aperture: r.avg_aperture !== null ? Number(r.avg_aperture) : null,
       avg_iso: r.avg_iso !== null ? Number(r.avg_iso) : null,
       avg_focal_length: r.avg_focal_length !== null ? Number(r.avg_focal_length) : null,
+      focal35Native: Number(r.focal35Native),
+      focal35Database: Number(r.focal35Database),
+      focal35Override: Number(r.focal35Override),
       avg_focal_length_35mm:
         r.avg_focal_length_35mm !== null ? Number(r.avg_focal_length_35mm) : null,
     }));

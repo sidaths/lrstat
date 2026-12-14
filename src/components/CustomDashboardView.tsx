@@ -353,7 +353,7 @@ function SavedChartCard({
                   <tr key={`${r.x_val}-${r.series_val}-${i}`}>
                     <td>{r.x_val}</td>
                     <td>{r.series_val}</td>
-                    <td className="num">{r.metric_val.toLocaleString()}</td>
+                    <td className="num">{r.metric_val?.toLocaleString() ?? '—'}</td>
                     <td className="num">{r.row_count.toLocaleString()}</td>
                   </tr>
                 ))}

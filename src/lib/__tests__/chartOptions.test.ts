@@ -206,7 +206,7 @@ describe('chartOptions theming', () => {
   });
 
   it('uses distribution-adaptive power scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
-    const skewedRows: ExplorerRow[] = [
+    const skewedRows = [
       { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
       { x_val: 'Japan', series_val: 'Total', metric_val: 1000, row_count: 1000 },
       { x_val: 'Italy', series_val: 'Total', metric_val: 400, row_count: 400 },

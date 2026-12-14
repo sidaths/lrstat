@@ -110,3 +110,17 @@ against the default photo count. Cleanup is measured separately from queries.
 Each operation runs once to warm up, then five times to report a median and
 range. These are observations for local comparisons. They exclude initial
 file decoding, browser rendering and storage, and have no CI timing threshold.
+
+## Missing measurements and 35mm equivalents
+
+An absent measurement has no numeric value. Explorer and Custom Board leave
+a chart gap, the table shows a dash and CSV leaves the metric empty. Counts
+still describe the contributing rows. A missing series in an observed period
+means zero entries, but it cannot establish an average, median or keeper rate.
+
+Overview reports the source counts behind each annual 35mm average. Native
+EXIF takes precedence, even for a camera with a crop override. Otherwise
+multiply the actual focal length by the user override or the database crop
+factor, in that order. Without either source, leave the equivalent absent.
+Mixing optical and equivalent values in one average would make comparisons
+between formats unreliable. The three counts sum to the denominator.

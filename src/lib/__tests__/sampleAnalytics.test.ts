@@ -68,7 +68,7 @@ describe('bundled sample snapshot', () => {
     expect(months[0]).toBe('2019-01');
     expect(months.at(-1)).toBe('2026-12');
     expect(rows.reduce((sum, r) => sum + r.row_count, 0)).toBe(3415);
-    expect(rows.reduce((sum, r) => sum + r.metric_val, 0)).toBe(3415);
+    expect(rows.reduce((sum, r) => sum + (r.metric_val ?? 0), 0)).toBe(3415);
     if (breakdownDim === 'camera') {
       const series = new Set(rows.map(r => r.series_val));
       expect(series.has('Other')).toBe(true);
@@ -82,7 +82,7 @@ describe('bundled sample snapshot', () => {
       metric: 'count', topN, sortOrder: 'metric_desc', hideUnknown: true,
     }, defaults);
     expect(rows).toHaveLength(topN);
-    const counts = rows.map(r => r.metric_val);
+    const counts = rows.map(r => Number(r.metric_val));
     expect(counts).toEqual([...counts].sort((a, b) => b - a));
   });
 });

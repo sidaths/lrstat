@@ -213,9 +213,9 @@ export function buildCleanupViewSql(
   const lensBrandCase = buildBrandCaseSql('lm.lens', rules.lensBrand);
   const computedFocal35Expr =
     'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.focal_length * cm_db.crop_factor, 1) ELSE NULL END';
-  const focal35Expr = options?.hasNativeFocal35
-    ? `COALESCE(CASE WHEN p.focal_length_35mm_raw IS NOT NULL AND p.focal_length_35mm_raw > 0 THEN ROUND(p.focal_length_35mm_raw, 1) END, ${computedFocal35Expr})`
-    : computedFocal35Expr;
+  const nativeFocal35 = options?.hasNativeFocal35
+    ? 'CASE WHEN p.focal_length_35mm_raw > 0 THEN ROUND(p.focal_length_35mm_raw, 1) END'
+    : 'NULL';
   const aperture35Expr =
     'CASE WHEN p.aperture IS NOT NULL AND p.aperture > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.aperture * cm_db.crop_factor, 2) ELSE NULL END';
 
@@ -324,7 +324,11 @@ SELECT
   COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source,
   COALESCE(cm_db.camera_mount, 'Unknown') AS camera_mount,
   COALESCE(cm_db.camera_type, 'Unknown') AS camera_type,
-  ${focal35Expr} AS focal_length_35mm,
+  COALESCE(${nativeFocal35}, ${computedFocal35Expr}) AS focal_length_35mm,
+  CASE
+    WHEN (${nativeFocal35}) IS NOT NULL THEN 'native'
+    WHEN p.focal_length > 0 AND cm_db.crop_factor > 0 THEN cm_db.crop_factor_source
+  END AS focal_length_35mm_source,
   ${aperture35Expr} AS aperture_35mm,
   CASE
     WHEN p.pick = 1 THEN 'Picked'
@@ -847,7 +851,7 @@ export function getMetricSql(metric: MetricKey): string {
     case 'distinct_days':
       return 'CAST(COUNT(DISTINCT CASE WHEN date_valid THEN printf(\'%04d-%02d-%02d\', year, month, day) END) AS DOUBLE)';
     case 'total_megapixels':
-      return 'ROUND(COALESCE(SUM(megapixels), 0), 1)';
+      return 'ROUND(SUM(megapixels), 1)';
   }
 }
 

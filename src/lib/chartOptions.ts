@@ -1617,7 +1617,7 @@ export function buildSeriesOption(
   const exactMedianBySeries = new Map<string, number>();
   for (const r of rows) {
     const key = `${r.x_val}:::${r.series_val}`;
-    lookup.set(key, r.metric_val);
+    if (r.metric_val !== null) lookup.set(key, r.metric_val);
     rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
     if (
       !exactMedianBySeries.has(r.series_val) &&
@@ -1700,11 +1700,9 @@ export function buildSeriesOption(
   }
 
   if (config.chartType === 'world_map') {
-    const rawEntries = categories.map((cat) => {
-      let sum = 0;
-      for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
-      return { name: cat, rawValue: sum };
-    });
+    const rawEntries = rows.flatMap(r =>
+      r.metric_val === null ? [] : [{ name: r.x_val, rawValue: r.metric_val }]
+    );
     const maxVal = Math.max(1, ...rawEntries.map((d) => d.rawValue));
     const gamma =
       config.colorScale === 'linear'
@@ -1817,7 +1815,13 @@ export function buildSeriesOption(
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
     triggerLineEvent: isLine && seriesNames.length > 1 ? true : undefined,
     data: orderedCategories.map((cat) => {
-      const raw = lookup.get(`${cat}:::${name}`) ?? 0;
+      const raw = lookup.get(`${cat}:::${name}`);
+      // ECharts uses '-' for an empty observation. A missing group only
+      // implies zero for counts and their shares, never for an EXIF value.
+      if (raw === undefined) {
+        return config.metric === 'count' || config.metric === 'pct' ||
+          config.metric === 'distinct_days' || config.metric === 'cumulative' ? 0 : '-';
+      }
       if (isStacked100) {
         const tot = colSums.get(cat) ?? 0;
         return tot > 0 ? Math.round((raw / tot) * 1000) / 10 : 0;

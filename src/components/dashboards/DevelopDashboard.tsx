@@ -304,8 +304,8 @@ export function DevelopDashboard({
   };
 
   const mergedImagesCount = Math.max(0, stats.hdrMerge + stats.pano - stats.hdrPano);
-  const hasRetouchData = retouchRows.some((r) => r.metric_val > 0);
-  const hasMergeData = mergeRows.some((r) => r.metric_val > 0);
+  const hasRetouchData = retouchRows.some((r) => (r.metric_val ?? 0) > 0);
+  const hasMergeData = mergeRows.some((r) => (r.metric_val ?? 0) > 0);
 
   return (
     <>
