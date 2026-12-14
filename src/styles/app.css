@@ -1552,7 +1552,7 @@
 .gps-map-host > .world-map-canvas {
   position: absolute;
   inset: 0;
-  max-block-size: 100cqi;
+  max-block-size: min(100cqi, var(--map-height, 100cqi));
   margin-block: auto;
 }
 

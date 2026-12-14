@@ -43,14 +43,34 @@ export function unprojectMercatorY(y: number): number {
   return Math.max(-90, Math.min(90, (rad * 180) / Math.PI));
 }
 
+const [[west, south], [east, north]] = DEFAULT_MAPLIBRE_BOUNDS;
+const southY = projectMercatorY(south);
+const northY = projectMercatorY(north);
+const centerY = (northY + southY) / 2;
 export const ECHARTS_MERCATOR_WORLD_BOUNDS: [[number, number], [number, number]] = [
-  [-179, projectMercatorY(-56)],
-  [179, projectMercatorY(83.8)],
+  [west, southY],
+  [east, northY],
 ];
-export const ECHARTS_MERCATOR_WORLD_CENTER: [number, number] = [
-  0,
-  (ECHARTS_MERCATOR_WORLD_BOUNDS[0][1] + ECHARTS_MERCATOR_WORLD_BOUNDS[1][1]) / 2,
-];
+export const ECHARTS_MERCATOR_WORLD_CENTER: [number, number] = [0, centerY];
+
+// The display atlas omits Antarctica. A square Mercator canvas forces its
+// centre to the equator, pushing the land into the top half of tall panels.
+const projectedHeight = northY - southY;
+export const WORLD_MAP_HEIGHT_RATIO = projectedHeight / (east - west);
+
+// Return null for the responsive world overview. Measure against the outer
+// panel because using the changing canvas height can undo a fractional zoom.
+export function worldMapZoomHeight(width: number, height: number, zoom: number): number | null {
+  const world = MAPLIBRE_TILE_SIZE * 2 ** zoom;
+  const fitted = (height - 2 * DEFAULT_MAPLIBRE_FIT_PADDING) * 360 / projectedHeight;
+  // MapLibre limits the minimum zoom to the canvas height. On a tall
+  // screen a zoomed-in canvas can be as high as the panel is wide. Allow
+  // one pixel for rounding between CSS and the camera's dimensions.
+  if (world <= Math.min(width, fitted) + 1) return null;
+
+  // Leave room to centre the atlas without crossing a Mercator pole.
+  return Math.floor(world * (1 - Math.abs(centerY) / 180));
+}
 
 function projectRingToMercator(ring: readonly number[][]): number[][] {
   return ring.map(([lon, lat]) => [lon, projectMercatorY(lat)]);

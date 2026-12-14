@@ -31,7 +31,9 @@ import {
   projectMercatorY,
   projectWorldGeoJsonToMercator,
   unprojectMercatorY,
+  WORLD_MAP_HEIGHT_RATIO,
   worldMapInset,
+  worldMapZoomHeight,
 } from '../gpsMapUtils';
 import type { WorldGeoJson } from '../geoLookup';
 
@@ -49,6 +51,30 @@ describe('gpsMapUtils', () => {
     expect(worldMapInset(1200, 2)).toBe(0);
     expect(worldMapInset(480, 0)).toBe(0);
     expect(1200 - 2 * worldMapInset(1200, 0.5)).toBeCloseTo(512 * Math.SQRT2);
+  });
+
+  it('fits the projected land extent and recognizes both limits on the world overview', () => {
+    const [[west, south], [east, north]] = DEFAULT_MAPLIBRE_BOUNDS;
+    expect(WORLD_MAP_HEIGHT_RATIO).toBeCloseTo(
+      (projectMercatorY(north) - projectMercatorY(south)) / (east - west)
+    );
+    // A wide card is limited by height. A portrait map can hit the
+    // minimum zoom of a square canvas before the overview is refitted.
+    expect(worldMapZoomHeight(1136, 450, 0.35)).toBeNull();
+    expect(worldMapZoomHeight(742, 1054, Math.log2(742 / 512))).toBeNull();
+  });
+
+  it('preserves a fractional zoom in a tall panel without forcing the equator to the centre', () => {
+    const world = 372;
+    const zoom = Math.log2(world / 512);
+    const limit = worldMapZoomHeight(320, 700, zoom);
+    expect(limit).not.toBeNull();
+    const poleDistance = world * (180 - ECHARTS_MERCATOR_WORLD_CENTER[1]) / 360;
+    expect(limit).toBe(Math.floor(2 * poleDistance));
+    expect(worldMapZoomHeight(320, 700, zoom + 1)).toBeGreaterThan(320);
+    // A 450px card moving to 900px fullscreen must leave space above
+    // and below the canvas at this intermediate zoom.
+    expect(worldMapZoomHeight(1200, 450, 1)).toBe(741);
   });
 
   it('maps Web Mercator zoom levels to decreasing grid steps', () => {

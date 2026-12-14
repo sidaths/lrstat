@@ -271,6 +271,15 @@ bounds, and apply the latest points when a new style finishes loading.
 Clip wide maps and PNG exports to one world centred on the camera. This
 keeps the date line navigable without showing a second set of continents.
 
+The display atlas omits Antarctica. Centre the overview on the midpoint
+of the projected land bounds. A square Mercator canvas forces MapLibre
+back to the equator and leaves a large empty area below the map. Let the
+canvas grow vertically as the user zooms in. Size it against the outer
+panel so that resizing the canvas cannot undo the user's zoom. Refit the
+world on resize only at overview scale, keeping the chosen longitude.
+Regional views keep their zoom, so a larger panel can show more of the
+surrounding area. Resizing never reapplies a location filter.
+
 If WebGL is unavailable or its context is lost, ECharts has one fixed
 world copy. Clip blank margins and fit the wider strip of a wrapped view.
 Preserve the full applied location filter until the user changes it.
@@ -297,3 +306,6 @@ Preserve the full applied location filter until the user changes it.
   clusters after resizing. Travel nests the map inside a stage, so the
   outer panel can have the correct height while the map collapses to zero.
   Explorer and saved cards place the map directly inside the panel.
+  In portrait, check that the world has even space above and below it
+  on entry and reset. Try a small wheel zoom in both directions and
+  confirm it sticks. Repeat with the map panned across the date line.

@@ -16,7 +16,9 @@ import {
   DEFAULT_MAPLIBRE_FIT_PADDING,
   getMapPaintOverrides,
   normalizeMapLibreBounds,
+  WORLD_MAP_HEIGHT_RATIO,
   worldMapInset,
+  worldMapZoomHeight,
 } from '../lib/gpsMapUtils';
 import {
   COUNTRY_LAYER, GPS_LAYER, createOverlayUpdater, localMapStyle, tooltipOffset,
@@ -34,6 +36,8 @@ export interface WorldMapHandle {
 }
 
 const FULL_RANGE: [number, number] = [0, 1];
+const fitPadding = 2 * DEFAULT_MAPLIBRE_FIT_PADDING;
+const overviewHeight = `calc((100cqi - ${fitPadding}px) * ${WORLD_MAP_HEIGHT_RATIO} + ${fitPadding}px)`;
 
 interface WorldMapViewProps {
   countries?: CountryMapData;
@@ -118,6 +122,9 @@ export default function WorldMapView(props: WorldMapViewProps) {
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
+    const panel = container.parentElement!;
+    let overview = true;
+    container.style.setProperty('--map-height', overviewHeight);
     let map: MapLibreMap;
     try {
       map = new MapLibreMap({
@@ -145,7 +152,23 @@ export default function WorldMapView(props: WorldMapViewProps) {
       map.getCanvas().style.clipPath = inset ? `inset(0 ${inset}px)` : '';
     };
     map.on('zoom', clipWorld);
-    map.on('resize', clipWorld);
+    map.on('zoomend', () => {
+      const limit = worldMapZoomHeight(panel.clientWidth, panel.clientHeight, map.getZoom());
+      overview = limit === null;
+      container.style.setProperty('--map-height', overview ? overviewHeight : `${limit}px`);
+    });
+    map.on('resize', () => {
+      // Resize constrains the camera before moveend. Refit only a world
+      // overview and keep the user's horizontal pan across the date line.
+      if (overview && container.clientWidth > fitPadding && container.clientHeight > fitPadding) {
+        const lng = map.getCenter().lng;
+        const [[west, south], [east, north]] = DEFAULT_MAPLIBRE_BOUNDS;
+        map.fitBounds([[lng + west, south], [lng + east, north]], {
+          padding: DEFAULT_MAPLIBRE_FIT_PADDING, animate: false,
+        });
+      }
+      clipWorld();
+    });
     clipWorld();
     map.on('webglcontextlost', () => latest.current.props.onFallback('webgl'));
     const emitViewport = () => {
