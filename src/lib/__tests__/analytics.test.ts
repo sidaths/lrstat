@@ -91,4 +91,34 @@ describe('analytics on a small catalog', () => {
       await engine.applyCleanupRules(createDefaultCleanupRules());
     }
   });
+
+  it.each([
+    // Date exclusion, copy exclusion, eligible photos, eligible videos.
+    [true, true, 11, 1],
+    [true, false, 13, 2],
+    [false, true, 12, 1],
+    [false, false, 15, 2],
+  ] as const)('scopes facets with excludeInvalidDates=%s and excludeVirtualCopies=%s',
+    async (excludeInvalidDates, excludeVirtualCopies, photos, videos) => {
+      const filters = { ...defaults, excludeInvalidDates, excludeVirtualCopies };
+      const options = await engine.queryFilterOptions(filters);
+      expect(options.totalCount).toBe(photos + videos);
+      expect(options.mediaCounts).toEqual({ photos, videos, all: photos + videos });
+      expect(options.editCounts.all).toBe(photos);
+      expect(options.cameras.reduce((sum, c) => sum + c.count, 0)).toBe(photos);
+      expect(options.colorLabels).toEqual(excludeVirtualCopies ? [] : [{ value: 'Red', count: 1 }]);
+    }
+  );
+
+  it('keeps other filters active when counting alternatives that include copies', async () => {
+    const filters = {
+      ...defaults, excludeVirtualCopies: false, yearTo: 2022, cameras: ['Nikon Z 6'],
+    };
+    const options = await engine.queryFilterOptions(filters);
+    expect(options.cameras.map(c => [c.value, c.count])).toEqual([
+      ['Canon EOS R5', 4], ['Nikon Z 6', 2],
+    ]);
+    expect(options.mediaCounts).toEqual({ photos: 2, videos: 0, all: 2 });
+    expect(options.colorLabels).toEqual([{ value: 'Red', count: 0 }]);
+  });
 });
