@@ -199,6 +199,7 @@ export function TravelDashboard({
   const [gpsPhotosInView, setGpsPhotosInView] = useState(0);
   const [gpsStepDeg, setGpsStepDeg] = useState(1.5);
   const loadedQueryRef = useRef<CachedGpsQuery | null>(null);
+  const previousMode = useRef(mapMode);
 
   const [countryRows, setCountryRows] = useState<ExplorerRow[]>([]);
   const [cityRows, setCityRows] = useState<ExplorerRow[]>([]);
@@ -236,8 +237,14 @@ export function TravelDashboard({
   };
 
   const handleViewport = (next: MapView) => {
-    setView(previous => previous.zoom === next.zoom && previous.minZoom === next.minZoom &&
-      boundsNearlyEqual(previous.bounds, next.bounds, 1e-8) ? previous : next);
+    setView(previous => {
+      // A mode switch changes the zoom limit. Keep the same bounds object
+      // so the GPS effect doesn't cancel its first query and treat it as a pan.
+      if (previous.zoom !== next.zoom || !boundsNearlyEqual(previous.bounds, next.bounds, 1e-8)) {
+        return next;
+      }
+      return previous.minZoom === next.minZoom ? previous : { ...previous, minZoom: next.minZoom };
+    });
   };
 
   const readEChartsMapView = (
@@ -286,6 +293,8 @@ export function TravelDashboard({
   }, [filters, mapMode]);
 
   useEffect(() => {
+    const enteringClusters = previousMode.current !== mapMode;
+    previousMode.current = mapMode;
     if (mapMode !== 'gps') return;
     let cancelled = false;
     const bounds = activeMapBounds;
@@ -319,10 +328,11 @@ export function TravelDashboard({
         if (!cancelled) setMapLoading(false);
       }
     };
-    // Debounce repeated pans, invalidating the previous request immediately.
+    // Debounce pans only. On re-entry the cached grid may belong to a
+    // different zoom level or area that was last visible in Clusters.
     // A basemap swap alone must never restart or invalidate a cluster query.
-    const delay = cached?.filters === filters ? (useCanvas ? 260 : 180) : 0;
-    if (!delay) setMapLoading(true);
+    const delay = !enteringClusters && cached?.filters === filters ? (useCanvas ? 260 : 180) : 0;
+    if (!delay && !reusePoints) setMapLoading(true);
     const timer = window.setTimeout(() => void loadGps(), delay);
     return () => {
       cancelled = true;

@@ -301,12 +301,25 @@ map and can resize the fullscreen viewport. Disable it until there is a
 region to apply or the current view matches the filter to clear. Reserve
 space for both button labels so **Filtered** keeps the same footprint.
 
+Switching to Clusters can show the points on the local atlas before
+the street style arrives. MapLibre clears the canvas while replacing
+the style, so the points can blink out even when the camera stays put.
+Keep the last frame until the new style draws. Drop it on movement or
+after 500 ms so a slow tile request cannot leave a stale map in place.
+Query the current grid on entry without the pan delay, since the user
+may have zoomed in Countries since their last visit to Clusters.
+
 If WebGL is unavailable or its context is lost, ECharts has one fixed
 world copy. Clip blank margins and fit the wider strip of a wrapped view.
 Preserve the full applied location filter until the user changes it.
 
 ### Map checks before changing the renderer or atlas
 
+- Open Clusters, switch to Countries, zoom in and return to Clusters.
+  Check that the points stay visible as streets replace the local map.
+  Repeat at phone width and watch the top edge of the map while the
+  loading label comes and goes. Pan during a slow load to check that
+  the map responds immediately.
 - With four photos near Nadi and three near Apia, centre the map on 180°
   and apply **Filter view**. Going offline, switching modes and reconnecting
   should retain the same bounds and seven selected photos. With both

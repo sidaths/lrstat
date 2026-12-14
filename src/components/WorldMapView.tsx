@@ -98,6 +98,43 @@ function exportMap(
   });
 }
 
+// setStyle clears the old tiles before the replacement can draw. Keep one
+// still frame over the gap, but never let it follow a pan or a slow request.
+function holdMapFrame(map: MapLibreMap) {
+  if (map.isMoving() || !(map.getLayer(COUNTRY_LAYER) || map.getLayer(GPS_LAYER))) return;
+  const source = map.getCanvas();
+  const frame = document.createElement('canvas');
+  frame.width = source.width;
+  frame.height = source.height;
+  frame.className = 'map-swap-frame';
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.clipPath = source.style.clipPath;
+  // Read the WebGL buffer in the same task as the draw, as for PNG export.
+  try {
+    const ctx = frame.getContext('2d');
+    if (!ctx) return;
+    map.redraw();
+    ctx.drawImage(source, 0, 0);
+  } catch {
+    return; // A failed preview must not trigger a renderer or network fallback.
+  }
+  source.after(frame);
+  const onRender = () => {
+    if (map.isStyleLoaded()) release();
+  };
+  const release = () => {
+    window.clearTimeout(timer);
+    map.off('render', onRender);
+    map.off('movestart', release);
+    frame.remove();
+    frame.width = 0;
+  };
+  const timer = window.setTimeout(release, 500);
+  map.on('render', onRender);
+  map.once('movestart', release);
+  return release;
+}
+
 export default function WorldMapView(props: WorldMapViewProps) {
   const { countries, theme, height, isFullscreen, loading, points } = props;
   const countryMode = !!countries;
@@ -303,6 +340,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
     if (!map) return;
     let cancelled = false;
     clearHoverRef.current?.();
+    let releaseFrame: (() => void) | undefined;
     let atlas: WorldGeoJson | undefined;
     const onError = () => {
       // A failed tile or style should cost us only the street detail.
@@ -329,6 +367,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
         if (cancelled) return;
         style = localMapStyle(atlas, theme);
       }
+      releaseFrame = holdMapFrame(map);
       map.once('error', onError);
       map.once('style.load', onLoad);
       map.setStyle(style, { diff: false });
@@ -336,6 +375,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
     void loadStyle().catch(onError);
     return () => {
       cancelled = true;
+      releaseFrame?.();
       syncRef.current = null;
       map.off('style.load', onLoad);
       map.off('error', onError);
@@ -349,9 +389,9 @@ export default function WorldMapView(props: WorldMapViewProps) {
   return (
     <div
       className="gps-map-host"
+      aria-busy={loading}
       style={{
         blockSize: isFullscreen || height === 0 ? '100%' : height,
-        opacity: loading ? 0.55 : 1,
         background: getThemeColors(theme).mapOcean,
       }}
     >
