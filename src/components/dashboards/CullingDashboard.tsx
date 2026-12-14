@@ -3,7 +3,7 @@ import { formatPercentSigFigs } from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
-import type { CULLING_RATE_LABELS } from '../../lib/explorerRules';
+import { CULLING_RATES, type CullingRate } from '../../lib/metrics';
 import {
   duckdbEngine,
   type DevelopStats,
@@ -73,8 +73,6 @@ function filteredShare(part: number, total: number): string {
   return pct ? `${pct} of filtered items` : 'No matching items';
 }
 
-type CullingRate = keyof typeof CULLING_RATE_LABELS;
-
 interface CullingDashboardProps extends DashboardProps {
   cameraRate: CullingRate;
   lensRate: CullingRate;
@@ -103,7 +101,7 @@ function CullingRateChart({
   return (
     <EChartCard
       className="col-6"
-      title={`${picks ? 'Pick Rate' : 'Rated 3★ or Higher'} by ${label}`}
+      title={`${CULLING_RATES[metric].title} by ${label}`}
       subtitle={picks ? 'Share flagged as picked, at any rating' : 'Share rated at least 3★, with any flag'}
       height={360}
       loading={loading}
@@ -225,7 +223,7 @@ export function CullingDashboard({
       sub: filteredShare(kpis.pickedCount, kpis.totalShots),
     },
     {
-      label: 'Rated 3★ or Higher',
+      label: CULLING_RATES.rated_3_plus_rate.title,
       value: kpis.rated3PlusCount.toLocaleString(),
       sub: filteredShare(kpis.rated3PlusCount, kpis.totalShots),
     },

@@ -22,13 +22,12 @@ import {
   packChartsIntoRows,
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
-import { CULLING_RATE_LABELS } from '../lib/explorerRules';
+import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { useExplorerData } from './useExplorerData';
 import type {
   DimensionKey,
   ExplorerChartConfig,
   GlobalFilters,
-  MetricKey,
   SavedChart,
 } from '../types/photo';
 
@@ -84,22 +83,6 @@ const DIMENSION_LABELS: Record<DimensionKey, string> = {
   collection: 'Collection',
 };
 
-const METRIC_LABELS: Record<MetricKey, string> = {
-  count: 'Photo Count',
-  pct: '% of Total',
-  cumulative: 'Cumulative Count',
-  ...CULLING_RATE_LABELS,
-  avg_iso: 'Average ISO',
-  median_iso: 'Median ISO',
-  avg_focal_length_35mm: 'Avg Focal Length (35mm)',
-  avg_focal_length: 'Avg Focal Length (Actual)',
-  avg_crop_factor: 'Avg Crop Factor',
-  avg_aperture: 'Avg Aperture (f/)',
-  avg_aperture_35mm: 'Avg Aperture (35mm DoF Eq.)',
-  distinct_days: 'Shooting Days',
-  total_megapixels: 'Total Megapixels (MP)',
-};
-
 interface SavedChartCardProps {
   chart: SavedChart;
   filters: GlobalFilters;
@@ -133,7 +116,8 @@ function SavedChartCard({
   const { rows, heatCells, issue, loading } = useExplorerData(config, filters);
 
   const xLabel = DIMENSION_LABELS[config.xDim];
-  const mLabel = METRIC_LABELS[config.metric];
+  const metric = METRIC_DEFINITIONS[config.metric];
+  const mLabel = metric?.compactLabel ?? metric?.label;
   const bLabel =
     config.breakdownDim === 'none' ? null : DIMENSION_LABELS[config.breakdownDim];
 
@@ -285,7 +269,7 @@ function SavedChartCard({
                   <tr key={`${r.x_val}-${r.series_val}-${i}`}>
                     <td>{r.x_val}</td>
                     <td>{r.series_val}</td>
-                    <td className="num">{r.metric_val?.toLocaleString() ?? '—'}</td>
+                    <td className="num">{formatMetricCell(r.metric_val, 'table')}</td>
                     <td className="num">{r.row_count.toLocaleString()}</td>
                   </tr>
                 ))}

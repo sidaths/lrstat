@@ -1,0 +1,114 @@
+import type { MetricKey, SortOrder } from '../types/photo';
+
+// Both culling proportions use every row in the group, including unrated
+// entries and rejected photos. Overview also needs the unscaled numerators.
+export const CULLING_RATES = {
+  pick_rate: { title: 'Pick Rate', column: 'pick', countSql: 'COUNT(*) FILTER (WHERE pick = 1)' },
+  rated_3_plus_rate: { title: 'Rated 3★ or Higher', column: 'rating', countSql: 'COUNT(*) FILTER (WHERE rating >= 3)' },
+} as const;
+export type CullingRate = keyof typeof CULLING_RATES;
+
+interface MetricDefinition {
+  label: string;
+  compactLabel?: string;
+  kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum' | 'measurement';
+  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP';
+  // The breakdown query projects the inputs needed by the aggregate, then
+  // uses the same expression for each series and for ranking the whole X.
+  inputs: readonly string[];
+  aggregateSql: string;
+  decimalPlaces?: number;
+}
+
+// The query supplies the population. Shares of the whole selection, shares
+// within each X, and rates within a group have different denominators.
+export function percentageSql(numerator: string, denominator: string): string {
+  return `ROUND(100.0 * ${numerator} / NULLIF(${denominator}, 0), 2)`;
+}
+
+function rate(key: CullingRate): MetricDefinition {
+  const { title, column, countSql } = CULLING_RATES[key];
+  return {
+    label: `${title} (%)`, kind: 'rate', unit: '%', inputs: [column],
+    aggregateSql: percentageSql(countSql, 'COUNT(*)'),
+  };
+}
+
+// Shares and running totals first count observations. Their windows run
+// later, after grouping, so these three metrics share a base aggregate.
+const entries = { inputs: [], aggregateSql: 'CAST(COUNT(*) AS DOUBLE)' };
+
+export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
+  count: { label: 'Photo Count', kind: 'count', unit: 'entries', ...entries },
+  pct: { label: '% of Total', kind: 'share', unit: '%', ...entries },
+  cumulative: { label: 'Cumulative Count', kind: 'running', unit: 'entries', ...entries },
+  distinct_days: {
+    label: 'Distinct Shooting Days', compactLabel: 'Shooting Days', kind: 'distinct', unit: 'days',
+    inputs: ['date_valid', 'year', 'month', 'day'],
+    aggregateSql: "CAST(COUNT(DISTINCT CASE WHEN date_valid THEN printf('%04d-%02d-%02d', year, month, day) END) AS DOUBLE)",
+  },
+  total_megapixels: {
+    label: 'Total Megapixels (MP)', kind: 'sum', unit: 'MP',
+    inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
+  },
+  pick_rate: rate('pick_rate'),
+  rated_3_plus_rate: rate('rated_3_plus_rate'),
+  avg_iso: {
+    label: 'Average ISO', kind: 'measurement', unit: 'ISO',
+    inputs: ['iso'], aggregateSql: 'AVG(iso)', decimalPlaces: 1,
+  },
+  median_iso: {
+    label: 'Median ISO', kind: 'measurement', unit: 'ISO',
+    inputs: ['iso'], aggregateSql: 'MEDIAN(iso)', decimalPlaces: 1,
+  },
+  avg_focal_length_35mm: {
+    label: 'Average Focal Length (35mm)', compactLabel: 'Avg Focal Length (35mm)',
+    kind: 'measurement', unit: 'mm',
+    inputs: ['focal_length_35mm'], aggregateSql: 'AVG(focal_length_35mm)', decimalPlaces: 1,
+  },
+  avg_focal_length: {
+    label: 'Average Focal Length (Actual)', compactLabel: 'Avg Focal Length (Actual)',
+    kind: 'measurement', unit: 'mm',
+    inputs: ['focal_length'], aggregateSql: 'AVG(focal_length)', decimalPlaces: 1,
+  },
+  avg_crop_factor: {
+    label: 'Average Crop Factor', compactLabel: 'Avg Crop Factor',
+    kind: 'measurement', unit: '×',
+    inputs: ['sensor_crop_factor'], aggregateSql: 'AVG(sensor_crop_factor)', decimalPlaces: 2,
+  },
+  avg_aperture: {
+    label: 'Average Aperture (f/)', compactLabel: 'Avg Aperture (f/)',
+    kind: 'measurement', unit: 'f/',
+    inputs: ['aperture'], aggregateSql: 'AVG(aperture)', decimalPlaces: 2,
+  },
+  avg_aperture_35mm: {
+    label: 'Average Aperture (35mm DoF Eq.)', compactLabel: 'Avg Aperture (35mm DoF Eq.)',
+    kind: 'measurement', unit: 'f/',
+    inputs: ['aperture_35mm'], aggregateSql: 'AVG(aperture_35mm)', decimalPlaces: 2,
+  },
+};
+
+// The annual dashboard rounds ISO to whole numbers. Round the source
+// average once at the requested precision to avoid double rounding.
+export function metricSql(metric: MetricKey, precision = METRIC_DEFINITIONS[metric].decimalPlaces): string {
+  const { aggregateSql } = METRIC_DEFINITIONS[metric];
+  return precision === undefined ? aggregateSql : `ROUND(${aggregateSql}, ${precision})`;
+}
+
+// A legacy workspace can still carry a retired metric. The editor must
+// stay usable while it asks the user to choose a replacement.
+export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder {
+  return METRIC_DEFINITIONS[metric]?.kind === 'running' && order.startsWith('metric_')
+    ? 'dim_asc' : order;
+}
+
+export function metricSuffix(metric: MetricKey): string {
+  return METRIC_DEFINITIONS[metric].unit === '%' ? '%' : '';
+}
+
+// Tables put units in column headings. CSV must keep the underlying numeric
+// value, even for percentages, and distinguish a missing measurement from 0.
+export function formatMetricCell(value: number | null, target: 'table' | 'csv'): string {
+  if (value === null) return target === 'csv' ? '' : '—';
+  return target === 'csv' ? String(value) : value.toLocaleString();
+}

@@ -27,11 +27,11 @@ import {
   buildPopulationClauses,
   buildWhereClause,
   createDefaultFilters,
-  CULLING_COUNTS_SQL,
   EDIT_FEATURE_DEFS,
   OFFLINE_GPS_SQL,
   sqlQuote,
 } from './sqlQueryBuilder';
+import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { perfMonitor } from './perfMonitor';
@@ -769,13 +769,13 @@ export class DuckDbEngine {
     }>(`
       SELECT
         COUNT(*) AS total_shots,
-        ${CULLING_COUNTS_SQL.pick_rate} AS picked_count,
-        ${CULLING_COUNTS_SQL.rated_3_plus_rate} AS rated_3_plus_count,
+        ${CULLING_RATES.pick_rate.countSql} AS picked_count,
+        ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
         COUNT(DISTINCT NULLIF(camera, 'Unknown')) AS cameras_count,
         COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
         COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
-        COUNT(DISTINCT CASE WHEN date_valid THEN printf('%04d-%02d-%02d', year, month, day) END) AS shooting_days,
-        MEDIAN(iso) AS median_iso,
+        ${metricSql('distinct_days')} AS shooting_days,
+        ${METRIC_DEFINITIONS.median_iso.aggregateSql} AS median_iso,
         ROUND(100.0 * COALESCE(AVG(CASE WHEN is_edited THEN 1.0 ELSE 0.0 END), 0), 1) AS edited_pct,
         MIN(CASE WHEN date_valid THEN year END) AS min_year,
         MAX(CASE WHEN date_valid THEN year END) AS max_year
@@ -1125,10 +1125,10 @@ export class DuckDbEngine {
       SELECT
         year,
         COUNT(*) AS photos,
-        ROUND(AVG(aperture), 2) AS avg_aperture,
-        ROUND(AVG(iso), 0) AS avg_iso,
-        ROUND(AVG(focal_length), 1) AS avg_focal_length,
-        ROUND(AVG(focal_length_35mm), 1) AS avg_focal_length_35mm,
+        ${metricSql('avg_aperture')} AS avg_aperture,
+        ${metricSql('avg_iso', 0)} AS avg_iso,
+        ${metricSql('avg_focal_length')} AS avg_focal_length,
+        ${metricSql('avg_focal_length_35mm')} AS avg_focal_length_35mm,
         COUNT(*) FILTER (WHERE focal_length_35mm_source = 'native') AS focal35Native,
         COUNT(*) FILTER (WHERE focal_length_35mm_source = 'database') AS focal35Database,
         COUNT(*) FILTER (WHERE focal_length_35mm_source = 'override') AS focal35Override

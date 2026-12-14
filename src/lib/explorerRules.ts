@@ -1,9 +1,5 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey } from '../types/photo';
-
-export const CULLING_RATE_LABELS = {
-  pick_rate: 'Pick Rate (%)',
-  rated_3_plus_rate: 'Rated 3★ or Higher (%)',
-} as const;
+import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'heatmap'].includes(chart);
@@ -24,14 +20,16 @@ export function metricIssue(
   if (metric === 'keeper_rate') {
     return 'Keeper Rate combined flags and stars. Choose Pick Rate or Rated 3★ or Higher in Explorer.';
   }
-  const additive = metric === 'count' || metric === 'total_megapixels';
+  if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
+  const { kind } = METRIC_DEFINITIONS[metric];
+  const additive = kind === 'count' || kind === 'sum';
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose Photo Count or Total Megapixels.';
   }
-  if (chartType.startsWith('stacked_') && !additive && metric !== 'pct') {
+  if (chartType.startsWith('stacked_') && !additive && kind !== 'share') {
     return 'Stacks require additive values or shares. Use a grouped bar for rates and averages.';
   }
-  if (metric === 'cumulative') {
+  if (kind === 'running') {
     if (chartType === 'heatmap' || chartType === 'world_map') {
       return 'A running count needs one ordered axis. Choose a line or bar chart.';
     }
@@ -63,6 +61,6 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   const next = { ...config };
   if (next.chartType === 'world_map') next.xDim = 'country';
   if (!supportsBreakdown(next.chartType) || next.breakdownDim === next.xDim) next.breakdownDim = 'none';
-  if (next.metric === 'cumulative' && next.sortOrder.startsWith('metric_')) next.sortOrder = 'dim_asc';
+  next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
   return next;
 }

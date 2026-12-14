@@ -12,6 +12,7 @@ import type {
   RegexRule,
 } from '../types/photo';
 import { OFFLINE_GPS_SOURCES } from '../types/photo';
+import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
@@ -950,42 +951,6 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
   }
 }
 
-// Use the same independent numerators in Overview, Culling and Explorer.
-export const CULLING_COUNTS_SQL = {
-  pick_rate: 'COUNT(*) FILTER (WHERE pick = 1)',
-  rated_3_plus_rate: 'COUNT(*) FILTER (WHERE rating >= 3)',
-};
-
-export function getMetricSql(metric: MetricKey): string {
-  switch (metric) {
-    case 'count':
-    case 'pct':
-    case 'cumulative':
-      return 'CAST(COUNT(*) AS DOUBLE)';
-    case 'pick_rate':
-    case 'rated_3_plus_rate':
-      return `ROUND(100.0 * ${CULLING_COUNTS_SQL[metric]} / NULLIF(COUNT(*), 0), 2)`;
-    case 'avg_iso':
-      return 'ROUND(AVG(iso), 1)';
-    case 'median_iso':
-      return 'ROUND(MEDIAN(iso), 1)';
-    case 'avg_focal_length':
-      return 'ROUND(AVG(focal_length), 1)';
-    case 'avg_focal_length_35mm':
-      return 'ROUND(AVG(focal_length_35mm), 1)';
-    case 'avg_aperture':
-      return 'ROUND(AVG(aperture), 2)';
-    case 'avg_aperture_35mm':
-      return 'ROUND(AVG(aperture_35mm), 2)';
-    case 'avg_crop_factor':
-      return 'ROUND(AVG(sensor_crop_factor), 2)';
-    case 'distinct_days':
-      return 'CAST(COUNT(DISTINCT CASE WHEN date_valid THEN printf(\'%04d-%02d-%02d\', year, month, day) END) AS DOUBLE)';
-    case 'total_megapixels':
-      return 'ROUND(SUM(megapixels), 1)';
-  }
-}
-
 function buildFromWithUnnest(
   whereSql: string,
   specs: DimensionSpec[],
@@ -1115,9 +1080,10 @@ export function buildExplorerQuery(
 ): string {
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
-  const metricExpr = getMetricSql(config.metric);
-  const isCumulative = config.metric === 'cumulative';
-  const sortOrder = isCumulative && config.sortOrder !== 'dim_desc' ? 'dim_asc' : config.sortOrder;
+  const { kind, inputs } = METRIC_DEFINITIONS[config.metric];
+  const metricExpr = metricSql(config.metric);
+  const isCumulative = kind === 'running';
+  const sortOrder = metricSortOrder(config.metric, config.sortOrder);
   const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
   const sortDirection = sortOrder === 'metric_desc' || sortOrder === 'dim_desc' ? 'DESC' : 'ASC';
 
@@ -1142,8 +1108,8 @@ export function buildExplorerQuery(
     const usePercentile = config.topMode === 'percentile' && rankCategories;
     const totalCount = usePercentile ? 'total_cnt' : 'SUM(row_count) OVER ()';
     const metricSelectExpr =
-      config.metric === 'pct'
-        ? `ROUND(100.0 * row_count / NULLIF(${totalCount}, 0), 2)`
+      kind === 'share'
+        ? percentageSql('row_count', totalCount)
         : isCumulative
           ? `SUM(metric_val) OVER (
               ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, x_val ASC NULLS LAST
@@ -1215,26 +1181,15 @@ ${limitSql}
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
-  const aggregateSortMetric = sortByMetric && config.metric !== 'count' && config.metric !== 'pct';
+  const aggregateSortMetric = sortByMetric && kind !== 'count' && kind !== 'share';
   const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
   const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
   const rankUniqueEntries = bSpec.unnestColumn !== undefined && !isCumulative &&
     (sortByMetric || !isCalendarAxis(config.xDim));
 
-  const breakdownCtes = buildBreakdownCtes(config, whereSql, xSpec, bSpec, `${xSpec.selectExpr} AS x_val,
-    ${rankUniqueEntries ? 'id,\n    ' : ''}iso,
-    focal_length,
-    focal_length_35mm,
-    aperture,
-    aperture_35mm,
-    sensor_crop_factor,
-    megapixels,
-    pick,
-    rating,
-    date_valid,
-    year,
-    month,
-    day`);
+  const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
+  if (rankUniqueEntries) columns.push('id');
+  const breakdownCtes = buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', '));
 
   if (isCumulative) {
     return `
@@ -1280,8 +1235,8 @@ SELECT
   b.x_val,
   b.series_val,
   ${
-    config.metric === 'pct'
-      ? 'ROUND(100.0 * COUNT(*) / NULLIF(SUM(COUNT(*)) OVER (PARTITION BY b.x_val), 0), 2)'
+    kind === 'share'
+      ? percentageSql('COUNT(*)', 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)')
       : metricExpr
   } AS metric_val,
   CAST(COUNT(*) AS DOUBLE) AS row_count
@@ -1356,13 +1311,8 @@ export function buildAreaExactMedianQuery(
   if (config.sortOrder === 'metric_desc' || config.sortOrder === 'metric_asc') {
     return null;
   }
-  if (
-    config.metric !== 'count' &&
-    config.metric !== 'pct' &&
-    config.metric !== 'cumulative'
-  ) {
-    return null;
-  }
+  const { kind } = METRIC_DEFINITIONS[config.metric];
+  if (kind !== 'count' && kind !== 'share' && kind !== 'running') return null;
   const spec = EXACT_MEDIAN_SPECS[config.xDim];
   if (!spec) {
     return null;
@@ -1406,9 +1356,9 @@ export function buildHeatmapQuery(
   if (hideUnknown && xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
   if (hideUnknown && ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
   const fromSql = buildFromWithUnnest(whereSql, [xSpec, ySpec], conds);
-  const metricExpr = metric === 'pct'
-    ? 'ROUND(100.0 * COUNT(*) / NULLIF(SUM(COUNT(*)) OVER (), 0), 2)'
-    : getMetricSql(metric);
+  const metricExpr = METRIC_DEFINITIONS[metric].kind === 'share'
+    ? percentageSql('COUNT(*)', 'SUM(COUNT(*)) OVER ()')
+    : metricSql(metric);
 
   return `
 SELECT

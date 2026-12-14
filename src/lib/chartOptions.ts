@@ -19,6 +19,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
+import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { loadWorldGeoJson } from './geoLookup';
 import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
@@ -1578,14 +1579,6 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
 type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder'>>;
 
-function isCullingRate(metric: SeriesConfig['metric']): boolean {
-  return metric === 'pick_rate' || metric === 'rated_3_plus_rate';
-}
-
-function metricSuffix(metric: SeriesConfig['metric']): string {
-  return metric === 'pct' || isCullingRate(metric) ? '%' : '';
-}
-
 /** Both map renderers colour normalized values but report the original measurements. */
 export function buildCountryMapData(
   config: SeriesConfig,
@@ -1609,7 +1602,8 @@ export function buildCountryMapData(
   });
   const suffix = metricSuffix(config.metric);
   const formatValue = (raw: number) => `${raw.toLocaleString()}${suffix}`;
-  const integral = config.metric === 'count' || config.metric === 'distinct_days';
+  const { unit } = METRIC_DEFINITIONS[config.metric];
+  const integral = unit === 'entries' || unit === 'days';
   const formatScale = (scaled: number) => {
     const raw = unscale(scaled);
     return formatValue(integral ? Math.round(raw) : raw);
@@ -1742,7 +1736,9 @@ export function buildSeriesOption(
 
   const isStacked100 =
     config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
-  const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
+  const { kind, unit } = METRIC_DEFINITIONS[config.metric];
+  const rawSuffix = metricSuffix(config.metric);
+  const ySuffix = isStacked100 ? '%' : rawSuffix;
 
   if (config.chartType === 'pie' || config.chartType === 'treemap') {
     // These queries already group by the displayed dimension. Pie shares
@@ -1840,8 +1836,7 @@ export function buildSeriesOption(
       // ECharts uses '-' for an empty observation. A missing group only
       // implies zero for counts and their shares, never for an EXIF value.
       if (raw === undefined) {
-        return config.metric === 'count' || config.metric === 'pct' ||
-          config.metric === 'distinct_days' || config.metric === 'cumulative' ? 0 : '-';
+        return unit === 'entries' || unit === 'days' || kind === 'share' ? 0 : '-';
       }
       if (isStacked100) {
         const tot = colSums.get(cat) ?? 0;
@@ -1859,11 +1854,11 @@ export function buildSeriesOption(
   const computeSeriesWeights = (seriesName: string): number[] => {
     // Shares have different denominators across X. Weight the median and
     // rank its marker by the series' row counts, as for running totals.
-    if (config.metric === 'pct' || config.metric === 'cumulative') {
+    if (kind === 'share' || kind === 'running') {
       const rowCountWeights = orderedCategories.map((cat) =>
         Math.max(0, rowCountLookup.get(`${cat}:::${seriesName}`) ?? 0)
       );
-      if (config.metric === 'pct' || rowCountWeights.some((w) => w > 0)) {
+      if (kind === 'share' || rowCountWeights.some((w) => w > 0)) {
         return rowCountWeights;
       }
       let prevCum = 0;
@@ -1888,7 +1883,7 @@ export function buildSeriesOption(
     orderedCategories.length > 0 &&
     seriesNames.length > 0 &&
     !isMetricSorted &&
-    !isCullingRate(config.metric) &&
+    kind !== 'rate' &&
     isOrderedAreaDim
   ) {
     if (seriesNames.length === 1) {
@@ -2098,7 +2093,7 @@ export function buildSeriesOption(
     axisLabel: {
       color: tc.text,
       formatter: ySuffix ? `{value}${ySuffix}` : undefined,
-      hideOverlap: isHorizontal && isCullingRate(config.metric),
+      hideOverlap: isHorizontal && kind === 'rate',
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
@@ -2117,8 +2112,6 @@ export function buildSeriesOption(
     : hasRotatedX
       ? 64
       : 34;
-
-  const rawSuffix = metricSuffix(config.metric);
 
   return {
     color: tc.palette,
