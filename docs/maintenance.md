@@ -27,6 +27,11 @@ discard old results, including results for the same file under old rules.
 Navigation owns the URL and history. The session supplies the fingerprint
 locally and never adds it to a shared link.
 
+When adding an analytics query, use `runRows`. It waits for the current
+cleanup to commit or roll back. Only queries building the transaction itself
+can use `executeRows` directly. The [performance notes](performance.md)
+explain which results are safe to reuse.
+
 ## Adding a metric
 
 1. Extend `MetricKey` and the [metric definitions](../src/lib/metrics.ts).
@@ -70,6 +75,9 @@ Keep the two representations explicit.
    sample assets is intentional. It writes ZSTD Parquet locally using
    `parquet-wasm`. The browser still uses DuckDB. Regeneration changes
    snapshot bytes and can change the fingerprint even for equivalent rows.
+5. The export reads `photos_raw`. If a field is needed by a chart, filter
+   or audit, also check the explicit projection in `buildCleanupViewSql`.
+   Keep fields used only for snapshot export out of `photos_clean`.
 
 ## Checking a change
 
