@@ -3,6 +3,7 @@ export interface FilterOptionItem {
   label: string;
   count?: number;
   keywords?: string[];
+  brands?: string[];
   disabled?: boolean;
 }
 
@@ -22,8 +23,7 @@ export interface CheckboxSectionConfig {
   label: string;
   options: FilterOptionItem[];
   clearsRadioSectionIds?: string[];
-  linkedTargetSectionId?: string;
-  linkedMembersByGroup?: Record<string, string[]>;
+  gear?: 'brand' | 'model';
   showBulkActions?: boolean;
 }
 
@@ -64,6 +64,7 @@ export interface CheckboxSectionValue {
   kind: 'checkbox';
   mode: 'all' | 'custom';
   selected: string[];
+  excluded?: string[];
 }
 
 export interface RangeSectionValue {
@@ -85,7 +86,41 @@ export type SectionValue =
 
 export type FilterDropdownValue = Record<string, SectionValue>;
 
-export type LinkedCheckState = 'checked' | 'unchecked' | 'mixed';
+// Keep unavailable values in the editable list even if a cleanup rule,
+// population change or different catalog removes the last matching row.
+export function withMissingSelections(
+  sections: FilterSectionConfig[],
+  value: FilterDropdownValue
+): FilterSectionConfig[] {
+  return sections.map(sec => {
+    const v = value[sec.id];
+    if (sec.kind !== 'checkbox' || v?.kind !== 'checkbox') return sec;
+    const missing = new Set([...v.selected, ...(v.excluded ?? [])]);
+    if (missing.size === 0) return sec;
+    for (const option of sec.options) missing.delete(option.value);
+    if (missing.size === 0) return sec;
+    const extra = Array.from(missing, value => ({ value, label: `${value} (unavailable)`, count: 0 }));
+    return { ...sec, options: [...extra, ...sec.options] };
+  });
+}
+
+export function gearSelection(value: FilterDropdownValue) {
+  const b = value.brands?.kind === 'checkbox' ? value.brands : undefined;
+  const m = value.models?.kind === 'checkbox' ? value.models : undefined;
+  const brands = b?.selected ?? [];
+  const models = m?.selected ?? [];
+  const matchNone = brands.length === 0 && models.length === 0 &&
+    (b?.mode === 'custom' || m?.mode === 'custom');
+  return { brands, models, matchNone, excluded: m?.excluded ?? [] };
+}
+
+export function toggleModelExclusion(value: FilterDropdownValue, model: string): FilterDropdownValue {
+  const models = value.models;
+  if (models?.kind !== 'checkbox') return value;
+  const excluded = new Set(models.excluded);
+  if (!excluded.delete(model)) excluded.add(model);
+  return { ...value, models: { ...models, excluded: [...excluded] } };
+}
 
 export function createDefaultDropdownValue(
   sections: readonly FilterSectionConfig[]
@@ -122,8 +157,7 @@ export function isDropdownValueActive(
         if (v.kind === 'radio' && v.value !== sec.defaultValue) return true;
         break;
       case 'checkbox':
-        if (sec.linkedTargetSectionId) break;
-        if (v.kind === 'checkbox' && v.mode === 'custom') return true;
+        if (v.kind === 'checkbox' && (v.mode === 'custom' || v.excluded?.length)) return true;
         break;
       case 'range':
         if (v.kind === 'range' && (v.from !== null || v.to !== null)) return true;
@@ -141,24 +175,8 @@ export function matchesSearch(item: FilterOptionItem, query: string): boolean {
   if (!q) return true;
   if (item.label.toLowerCase().includes(q)) return true;
   if (item.value.toLowerCase().includes(q)) return true;
+  if (item.brands?.some(brand => brand.toLowerCase().includes(q))) return true;
   return Boolean(item.keywords?.some((k) => k.toLowerCase().includes(q)));
-}
-
-export function getLinkedGroupCheckState(
-  targetState: CheckboxSectionValue | undefined,
-  memberValues: readonly string[]
-): LinkedCheckState {
-  if (!targetState || targetState.mode === 'all' || memberValues.length === 0) {
-    return 'unchecked';
-  }
-  const selectedSet = new Set(targetState.selected);
-  let matched = 0;
-  for (const m of memberValues) {
-    if (selectedSet.has(m)) matched += 1;
-  }
-  if (matched === 0) return 'unchecked';
-  if (matched === memberValues.length) return 'checked';
-  return 'mixed';
 }
 
 function clearAlternativeRadios(
@@ -176,25 +194,6 @@ function clearAlternativeRadios(
       };
     }
   }
-}
-
-function resolveTargetAndValues(
-  sections: readonly FilterSectionConfig[],
-  section: CheckboxSectionConfig,
-  optionValues: readonly string[]
-): { targetSection: CheckboxSectionConfig; targetValues: string[] } {
-  if (section.linkedTargetSectionId) {
-    const target = sections.find((s) => s.id === section.linkedTargetSectionId);
-    if (target?.kind === 'checkbox') {
-      const expanded = new Set<string>();
-      for (const optVal of optionValues) {
-        const members = section.linkedMembersByGroup?.[optVal] ?? [];
-        for (const m of members) expanded.add(m);
-      }
-      return { targetSection: target, targetValues: Array.from(expanded) };
-    }
-  }
-  return { targetSection: section, targetValues: [...optionValues] };
 }
 
 function dedupeInOrder(values: Iterable<string>, validOrder?: readonly FilterOptionItem[]): string[] {
@@ -246,51 +245,9 @@ export function toggleCheckboxOption(
   const sec = sections.find((s) => s.id === sectionId);
   if (!sec || sec.kind !== 'checkbox') return value;
 
-  const next: FilterDropdownValue = { ...value };
-
-  if (sec.linkedTargetSectionId) {
-    const { targetSection, targetValues } = resolveTargetAndValues(sections, sec, [optionValue]);
-    const prevTarget = next[targetSection.id];
-    const currentState: CheckboxSectionValue =
-      prevTarget?.kind === 'checkbox'
-        ? prevTarget
-        : { kind: 'checkbox', mode: 'all', selected: [] };
-
-    const groupState = getLinkedGroupCheckState(currentState, targetValues);
-    const nextSet = new Set(currentState.mode === 'custom' ? currentState.selected : []);
-
-    if (groupState === 'checked') {
-      for (const m of targetValues) nextSet.delete(m);
-    } else {
-      for (const m of targetValues) nextSet.add(m);
-    }
-
-    next[targetSection.id] = {
-      kind: 'checkbox',
-      mode: 'custom',
-      selected: dedupeInOrder(nextSet, targetSection.options),
-    };
-    clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
-    clearAlternativeRadios(sections, next, targetSection.clearsRadioSectionIds);
-    return next;
-  }
-
-  const prev = next[sec.id];
-  const currentSelected = prev?.kind === 'checkbox' && prev.mode === 'custom' ? prev.selected : [];
-  const nextSet = new Set(currentSelected);
-  if (nextSet.has(optionValue)) {
-    nextSet.delete(optionValue);
-  } else {
-    nextSet.add(optionValue);
-  }
-
-  next[sec.id] = {
-    kind: 'checkbox',
-    mode: 'custom',
-    selected: dedupeInOrder(nextSet, sec.options),
-  };
-  clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
-  return next;
+  const prev = value[sec.id];
+  const selected = prev?.kind === 'checkbox' && prev.selected.includes(optionValue);
+  return bulkUpdateShown(sections, value, sectionId, [optionValue], selected ? 'deselect' : 'select');
 }
 
 export function selectOnlyOption(
@@ -307,16 +264,11 @@ export function selectOnlyOption(
   }
   if (sec.kind !== 'checkbox') return value;
 
-  const next: FilterDropdownValue = { ...value };
-  const { targetSection, targetValues } = resolveTargetAndValues(sections, sec, [optionValue]);
-
-  next[targetSection.id] = {
-    kind: 'checkbox',
-    mode: 'custom',
-    selected: dedupeInOrder(targetValues, targetSection.options),
-  };
+  // Brands and models are a single facet. "Only" replaces both and clears
+  // exclusions. Other pickers can have unrelated sibling sections.
+  const next = sec.gear ? createDefaultDropdownValue(sections) : { ...value };
+  next[sectionId] = { kind: 'checkbox', mode: 'custom', selected: [optionValue] };
   clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
-  clearAlternativeRadios(sections, next, targetSection.clearsRadioSectionIds);
   return next;
 }
 
@@ -331,24 +283,23 @@ export function bulkUpdateShown(
   if (!sec || sec.kind !== 'checkbox') return value;
 
   const next: FilterDropdownValue = { ...value };
-  const { targetSection, targetValues } = resolveTargetAndValues(sections, sec, visibleValues);
-  const prev = next[targetSection.id];
+  const prev = next[sec.id];
   const existing = prev?.kind === 'checkbox' && prev.mode === 'custom' ? prev.selected : [];
   const nextSet = new Set(existing);
 
   if (action === 'select') {
-    for (const v of targetValues) nextSet.add(v);
+    for (const v of visibleValues) nextSet.add(v);
   } else {
-    for (const v of targetValues) nextSet.delete(v);
+    for (const v of visibleValues) nextSet.delete(v);
   }
 
-  next[targetSection.id] = {
+  next[sec.id] = {
+    ...(prev?.kind === 'checkbox' ? prev : {}),
     kind: 'checkbox',
     mode: 'custom',
-    selected: dedupeInOrder(nextSet, targetSection.options),
+    selected: dedupeInOrder(nextSet, sec.options),
   };
   clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
-  clearAlternativeRadios(sections, next, targetSection.clearsRadioSectionIds);
   return next;
 }
 
@@ -393,44 +344,31 @@ export function resolveSearchEnter(
     return { applied: true, nextValue: currentDraft };
   }
 
-  const matchedByTarget = new Map<string, Set<string>>();
-  const radioToClear = new Set<string>();
-  let totalCheckboxMatches = 0;
-
+  const matches = new Map<CheckboxSectionConfig, FilterOptionItem[]>();
   for (const sec of sections) {
     if (sec.kind !== 'checkbox') continue;
-    const matchedOpts = sec.options.filter((opt) => !opt.disabled && matchesSearch(opt, searchQuery));
-    if (matchedOpts.length === 0) continue;
-
-    totalCheckboxMatches += matchedOpts.length;
-    const { targetSection, targetValues } = resolveTargetAndValues(
-      sections,
-      sec,
-      matchedOpts.map((o) => o.value)
-    );
-    let set = matchedByTarget.get(targetSection.id);
-    if (!set) {
-      set = new Set<string>();
-      matchedByTarget.set(targetSection.id, set);
-    }
-    for (const v of targetValues) set.add(v);
-
-    for (const rId of sec.clearsRadioSectionIds ?? []) radioToClear.add(rId);
-    for (const rId of targetSection.clearsRadioSectionIds ?? []) radioToClear.add(rId);
+    const items = sec.options.filter(opt => !opt.disabled && matchesSearch(opt, searchQuery));
+    if (items.length) matches.set(sec, items);
   }
 
-  if (totalCheckboxMatches > 0) {
-    const next: FilterDropdownValue = { ...currentDraft };
-    for (const [targetId, values] of matchedByTarget.entries()) {
-      const targetSec = sections.find((s) => s.id === targetId);
-      const validOrder = targetSec?.kind === 'checkbox' ? targetSec.options : undefined;
-      next[targetId] = {
-        kind: 'checkbox',
-        mode: 'custom',
-        selected: dedupeInOrder(values, validOrder),
-      };
+  if (matches.size > 0) {
+    const gear = [...matches.keys()].some(sec => sec.gear);
+    const next = gear ? createDefaultDropdownValue(sections) : { ...currentDraft };
+    const matchedBrands = new Set<string>();
+    for (const [sec, items] of matches) {
+      if (sec.gear !== 'brand') continue;
+      for (const item of items) matchedBrands.add(item.value);
     }
-    clearAlternativeRadios(sections, next, Array.from(radioToClear));
+    for (const [sec, items] of matches) {
+      // Enter on a brand should not add every matching model as well.
+      // A model-only query always keeps the exact matching names.
+      const selected = items
+        .filter(item => !item.brands?.some(b => matchedBrands.has(b)))
+        .map(item => item.value);
+      if (!selected.length) continue;
+      next[sec.id] = { kind: 'checkbox', mode: 'custom', selected };
+      clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
+    }
     return { applied: true, nextValue: next };
   }
 

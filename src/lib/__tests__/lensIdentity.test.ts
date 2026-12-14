@@ -69,8 +69,8 @@ it('isolates one brand per selection even for identical model labels in differen
     const other = { ...decision, id: 'other', cameraRaw: 'NIKON D700', brand: 'Brand B' };
     await engine.applyCleanupRules(createDefaultCleanupRules(), [decision, other]);
     const facets = await engine.queryFilterOptions(defaults);
-    const a = facets.lenses.find(l => l.brand === 'Brand A')!;
-    const b = facets.lenses.find(l => l.brand === 'Brand B')!;
+    const a = facets.lenses.find(l => l.brands.includes('Brand A'))!;
+    const b = facets.lenses.find(l => l.brands.includes('Brand B'))!;
     expect(a).toMatchObject({ count: 4 });
     expect(b).toMatchObject({ count: 1 });
     expect(a.value).not.toBe(b.value);
@@ -84,7 +84,7 @@ it('isolates one brand per selection even for identical model labels in differen
     const d700 = facets.cameras.find(c => c.value.includes('D700'))!;
     const d800 = facets.cameras.find(c => c.value.includes('D800'))!;
     const restricted = {
-      ...mixed, cameraBrands: [d800.brand], excludedCameras: [d800.value],
+      ...mixed, cameraBrands: d800.brands, excludedCameras: [d800.value],
     };
     expect(await engine.queryFilterCount(restricted)).toBe(1);
     expect(await engine.queryFilterCount({ ...defaults, excludedLenses: [a.value] })).toBe(9);

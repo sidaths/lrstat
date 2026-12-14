@@ -76,8 +76,31 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
 
 export interface BrandedFilterOption {
   value: string;
-  brand: string;
+  brands: string[];
   count: number;
+}
+
+// Cleanup can give two brands a shared display name. Count brand and
+// model alternatives separately so each matches its own SQL predicate.
+function gearOptions(rows: { value: string; brand: string; count: number }[]) {
+  const byModel = new Map<string, BrandedFilterOption>();
+  const byBrand = new Map<string, number>();
+  for (const row of rows) {
+    const value = String(row.value);
+    const brand = String(row.brand ?? 'Unknown');
+    const count = Number(row.count);
+    const model = byModel.get(value) ?? { value, brands: [] as string[], count: 0 };
+    model.brands.push(brand);
+    model.count += count;
+    byModel.set(value, model);
+    byBrand.set(brand, (byBrand.get(brand) ?? 0) + count);
+  }
+  const byCount = (a: { value: string; count: number }, b: { value: string; count: number }) =>
+    b.count - a.count || a.value.localeCompare(b.value);
+  return {
+    models: [...byModel.values()].sort(byCount),
+    brands: Array.from(byBrand, ([value, count]) => ({ value, count })).sort(byCount),
+  };
 }
 
 export interface FilterOptions {
@@ -868,7 +891,7 @@ export class DuckDbEngine {
           'filterOpts:years'
         ),
         this.runRows<{ value: string; brand: string; count: number }>(
-          `SELECT camera AS value, ANY_VALUE(camera_brand) AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          `SELECT camera AS value, camera_brand AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:cameras'
         ),
         this.runRows<{ value: string; count: number }>(
@@ -884,7 +907,7 @@ export class DuckDbEngine {
           'filterOpts:cameraMounts'
         ),
         this.runRows<{ value: string; brand: string; count: number }>(
-          `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY count DESC, value ASC`,
+          `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:lenses'
         ),
         this.runRows<{ value: string; count: number }>(
@@ -928,31 +951,8 @@ export class DuckDbEngine {
         ),
       ]);
 
-      const cameras = cameraRows.map((r) => ({
-        value: String(r.value),
-        brand: String(r.brand ?? 'Unknown'),
-        count: Number(r.count),
-      }));
-      const cameraBrandMap = new Map<string, number>();
-      for (const c of cameras) {
-        cameraBrandMap.set(c.brand, (cameraBrandMap.get(c.brand) ?? 0) + c.count);
-      }
-      const cameraBrands = Array.from(cameraBrandMap.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
-
-      const lenses = lensRows.map((r) => ({
-        value: String(r.value),
-        brand: String(r.brand ?? 'Unknown'),
-        count: Number(r.count),
-      }));
-      const lensBrandMap = new Map<string, number>();
-      for (const l of lenses) {
-        lensBrandMap.set(l.brand, (lensBrandMap.get(l.brand) ?? 0) + l.count);
-      }
-      const lensBrands = Array.from(lensBrandMap.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+      const { models: cameras, brands: cameraBrands } = gearOptions(cameraRows);
+      const { models: lenses, brands: lensBrands } = gearOptions(lensRows);
 
       const s = summaryRows[0] ?? {};
       const features = Object.fromEntries(

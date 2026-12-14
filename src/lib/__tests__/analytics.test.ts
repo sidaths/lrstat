@@ -110,6 +110,22 @@ describe('analytics on a small catalog', () => {
     expect(options.editCounts.all).toBe(0);
   });
 
+  it('counts each brand independently when cleanup merges camera names', async () => {
+    const rules = createDefaultCleanupRules();
+    rules.camera.regexes.push({ id: 'one', pattern: '^.+$', replacement: 'Body', enabled: true });
+    try {
+      await engine.applyCleanupRules(rules);
+      const facets = await engine.queryFilterOptions(defaults);
+      expect(facets.cameras).toMatchObject([{ value: 'Body', count: 11 }]);
+      expect(facets.cameraBrands).toEqual([{ value: 'Canon', count: 6 }, { value: 'Nikon', count: 5 }]);
+      for (const brand of facets.cameraBrands) {
+        expect(await engine.queryFilterCount({ ...defaults, cameraBrands: [brand.value] })).toBe(brand.count);
+      }
+    } finally {
+      await engine.applyCleanupRules(createDefaultCleanupRules());
+    }
+  });
+
   it('reapplies user aliases and crop factors while preserving native 35 mm EXIF', async () => {
     const rules = createDefaultCleanupRules();
     rules.camera.aliases.push({ id: 'z6', from: 'NIKON Z 6', to: 'My Nikon', enabled: true });
