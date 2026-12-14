@@ -208,7 +208,43 @@ export interface RawAuditRow {
   source?: 'override' | 'database' | 'unmatched';
 }
 
-export interface DevelopStats {
+interface CopyTotals {
+  virtualCopies: number;
+  totalIncludingVirtualCopies: number;
+}
+
+// A copy can match even when its original does not. Culling and Develop
+// both relax the exclusion for this count alone, keeping all other filters.
+function copyCountSql(filters: GlobalFilters): string {
+  if (!filters.excludeVirtualCopies) return 'COUNT(*) FILTER (WHERE is_virtual_copy)';
+  const matching = buildFacetCondition(filters, { excludeVirtualCopies: false });
+  return `(SELECT COUNT(*) FROM photos_clean WHERE is_virtual_copy AND ${matching})`;
+}
+
+function copyTotals(filters: GlobalFilters, total: number, virtualCopies: number): CopyTotals {
+  return {
+    virtualCopies,
+    totalIncludingVirtualCopies: filters.excludeVirtualCopies ? total + virtualCopies : total,
+  };
+}
+
+interface CullingKpis extends CopyTotals {
+  totalShots: number;
+  pickedCount: number;
+  rated3PlusCount: number;
+  withFaces: number;
+}
+
+export const EMPTY_CULLING_KPIS: CullingKpis = {
+  totalShots: 0,
+  pickedCount: 0,
+  rated3PlusCount: 0,
+  withFaces: 0,
+  virtualCopies: 0,
+  totalIncludingVirtualCopies: 0,
+};
+
+export interface DevelopStats extends CopyTotals {
   total: number;
   adjusted: number;
   reset: number;
@@ -233,11 +269,8 @@ export interface DevelopStats {
   superRes: number;
   rawDetails: number;
   externalEdit: number;
-  virtualCopies: number;
-  totalIncludingVirtualCopies: number;
   profileCorrections: number;
   caRemoval: number;
-  withFaces: number;
 }
 
 export interface DevelopTimelineRow {
@@ -1387,6 +1420,28 @@ export class DuckDbEngine {
     }));
   }
 
+  async queryCullingKpis(filters: GlobalFilters): Promise<CullingKpis> {
+    if (!this.hasData) return { ...EMPTY_CULLING_KPIS };
+    const [row] = await this.runRows<Record<string, number>>(`
+      SELECT
+        COUNT(*) AS total,
+        ${CULLING_RATES.pick_rate.countSql} AS picked_count,
+        ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
+        COUNT(*) FILTER (WHERE face_count > 0) AS with_faces,
+        ${copyCountSql(filters)} AS virtual_copies
+      FROM photos_clean
+      ${buildWhereClause(filters)}
+    `, 'cullingKpis');
+    const totalShots = Number(row.total);
+    return {
+      totalShots,
+      pickedCount: Number(row.picked_count),
+      rated3PlusCount: Number(row.rated_3_plus_count),
+      withFaces: Number(row.with_faces),
+      ...copyTotals(filters, totalShots, Number(row.virtual_copies)),
+    };
+  }
+
   async queryDevelopStats(filters: GlobalFilters): Promise<DevelopStats> {
     if (!this.hasData) {
       return {
@@ -1418,17 +1473,9 @@ export class DuckDbEngine {
         totalIncludingVirtualCopies: 0,
         profileCorrections: 0,
         caRemoval: 0,
-        withFaces: 0,
       };
     }
     const whereSql = buildWhereClause(filters);
-    // A copy may match even when its original does not. Only relax the copy
-    // exclusion, leaving the main aggregate and all other filters intact.
-    const copyCountSql = filters.excludeVirtualCopies
-      ? `(SELECT COUNT(*) FROM photos_clean WHERE is_virtual_copy AND ${buildFacetCondition(filters, {
-          excludeVirtualCopies: false,
-        })})`
-      : 'COUNT(*) FILTER (WHERE is_virtual_copy)';
     const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
@@ -1455,10 +1502,9 @@ export class DuckDbEngine {
         SUM(CASE WHEN is_super_res THEN 1 ELSE 0 END) AS super_res,
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
         SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
-        ${copyCountSql} AS virtual_copies,
+        ${copyCountSql(filters)} AS virtual_copies,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
-        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal,
-        SUM(CASE WHEN face_count > 0 THEN 1 ELSE 0 END) AS with_faces
+        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal
       FROM photos_clean
       ${whereSql}
     `,
@@ -1467,7 +1513,6 @@ export class DuckDbEngine {
     const r = rows[0] ?? {};
     const num = (k: string) => Number(r[k] ?? 0);
     const total = num('total');
-    const virtualCopies = num('virtual_copies');
     return {
       total,
       adjusted: num('adjusted'),
@@ -1493,11 +1538,9 @@ export class DuckDbEngine {
       superRes: num('super_res'),
       rawDetails: num('raw_details'),
       externalEdit: num('external_edit'),
-      virtualCopies,
-      totalIncludingVirtualCopies: filters.excludeVirtualCopies ? total + virtualCopies : total,
+      ...copyTotals(filters, total, num('virtual_copies')),
       profileCorrections: num('profile_corrections'),
       caRemoval: num('ca_removal'),
-      withFaces: num('with_faces'),
     };
   }
 
