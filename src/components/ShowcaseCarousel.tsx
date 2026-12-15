@@ -34,6 +34,7 @@ interface CarouselSlide extends Pick<EChartCardProps, 'option' | 'countryMap'> {
 }
 
 const AUTO_ADVANCE_MS = 4000;
+const CHART_HEIGHT = 340;
 const SCROLL_TWEEN_MS = 340;
 const SCROLL_SETTLE_DEBOUNCE_MS = 120;
 
@@ -289,6 +290,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   }, [theme]);
 
   const [activeIdx, setActiveIdx] = useState(0);
+  const [outgoingNeighbour, setOutgoingNeighbour] = useState<number | null>(null);
   const [mapActivated, setMapActivated] = useState(false);
   const [paused, setPaused] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -310,8 +312,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   const pendingNavSourceRef = useRef<'user' | 'auto' | null>(null);
   const lastProgrammaticLeftRef = useRef<number | null>(null);
 
-  // Every slide mounts on the landing page. Keep the static preview until
-  // the country map is visited, then preserve its camera between visits.
+  // Keep the static preview until the country map is visited.
   useEffect(() => {
     if (slides[activeIdx]?.countryMap) setMapActivated(true);
   }, [activeIdx, slides]);
@@ -556,6 +557,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       }
 
       cancelActiveTween();
+      setOutgoingNeighbour(null);
 
       // Re-anchor around the currently centered slide before jumping if target sits at the cyclic seam
       if (Math.abs(computeCyclicSlideOffset(normalizedIdx, anchorIdxRef.current, count)) >= Math.floor((count - 1) / 2)) {
@@ -575,7 +577,11 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       const startLeft = track.scrollLeft;
       const delta = targetLeft - startLeft;
 
-      if (Math.abs(delta) < 1 || prefersReducedMotion) {
+      // A marker or rapid key presses can jump over unmounted charts.
+      // Use the actual position as an earlier tween may be incomplete.
+      const from = getClosestSlideIndex();
+      const offset = computeCyclicSlideOffset(normalizedIdx, from, count);
+      if (Math.abs(delta) < 1 || prefersReducedMotion || Math.abs(offset) > 1) {
         scriptedScrollRef.current = false;
         pendingNavSourceRef.current = null;
         if (Math.abs(delta) >= 1) {
@@ -589,6 +595,8 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         return;
       }
 
+      // The far edge of the outgoing window is visible until we scroll.
+      setOutgoingNeighbour((from - offset + count) % count);
       scriptedScrollRef.current = true;
       pendingNavSourceRef.current = source;
       // Suspend scroll-snap during the rAF tween so the browser doesn't fight intermediate frames
@@ -607,6 +615,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
           tweenRafRef.current = window.requestAnimationFrame(step);
         } else {
           tweenRafRef.current = null;
+          setOutgoingNeighbour(null);
           track.scrollLeft = targetLeft;
           lastProgrammaticLeftRef.current = targetLeft;
           track.style.scrollSnapType = '';
@@ -675,6 +684,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         >
           {slides.map((slide, idx) => {
             const isActive = idx === activeIdx;
+            const nearby = Math.abs(computeCyclicSlideOffset(idx, activeIdx, slides.length)) <= 1;
             return (
               <div
                 key={slide.id}
@@ -698,14 +708,16 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                     </div>
                     <span className="badge">Sample Data</span>
                   </div>
-                  <div className="carousel-chart-wrap" inert={!isActive}>
-                    <EChartCard
-                      bare
-                      height={340}
-                      option={slide.option}
-                      countryMap={mapActivated ? slide.countryMap : undefined}
-                      title={slide.title}
-                    />
+                  <div className="carousel-chart-wrap" style={{ blockSize: CHART_HEIGHT }} inert={!isActive}>
+                    {(nearby || idx === outgoingNeighbour) && (
+                      <EChartCard
+                        bare
+                        height={CHART_HEIGHT}
+                        option={slide.option}
+                        countryMap={mapActivated ? slide.countryMap : undefined}
+                        title={slide.title}
+                      />
+                    )}
                   </div>
                 </div>
               </div>
