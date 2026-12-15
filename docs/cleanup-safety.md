@@ -107,11 +107,168 @@ Publish them together with the brand index after the transaction commits.
 This keeps navigation independent of selected dates, camera filters,
 open editors, lens suggestions and the large map geometry.
 
+## Review rows and exact edits
+
+[CleanupReview](../src/components/CleanupReview.tsx) owns the list, rule
+navigation and change summary for the five simpler categories.
+[LensReview](../src/components/LensReview.tsx) shares their search, history
+and global rule controls while keeping personal decisions separate. [ExactEditor](../src/components/ExactEditor.tsx)
+shows draft results. Only the latest preview can enable Save or authorize a
+merge. The [review adapter](../src/lib/cleanupReview.ts) keeps the recorded
+row ID separate from the editable key and the result. Search changes which
+rows are visible. It never changes what a rule matches.
+
+[Column controls](../src/components/ReviewTable.tsx) sort and filter a copy
+of the visible list. Keep the complete arrays for rule execution, edits,
+merge checks, previews and history. The third sort click restores the
+original order. Numeric crop comparisons use the displayed precision.
+When copying decisions, bulk selection affects visible compatible rows.
+The footer discloses selections hidden by filters before a copy.
+
+| Category | What one row represents | How the exact edit works |
+| --- | --- | --- |
+| Camera Models | Recorded spelling | Match after initial replacements. Preview the final name and camera attributes. |
+| Countries | Stored spelling, including GPS-derived labels | Use DuckDB's replacement result. Missing inputs and empty or unknown keys cannot be renamed. Confirm a destination already in use, including one hidden by search. |
+| Camera Brands | Recorded camera | Match the final camera name. A shared name targets multiple rows. |
+| Crop Factors | Recorded camera | Start with the recorded name. The user can choose the displayed name. The first valid enabled override matching either spelling wins. |
+| Lenses | Reported lens, recorded camera and active decision | Rename the spelling after initial replacements across all cameras. Preview formatting, brand resolution, personal decisions and chart labels. |
+| Lens Brands | Reported lens, recorded camera and active decision | Follow the resolver's actual key. Keep assigned brands and deliberate unresolved decisions in the snapshot profile. |
+
+The exact editor and the **Add** action in the rule form update the first
+enabled alias for the key in place. If all matches are disabled, reactivate
+the first. Prepend a new entry only for a new key. Rule order matters when
+a recorded crop override and a displayed override both match. Switching
+the match selector shows the corresponding saved value until the user
+types a draft. Validate the rounded factor as well as the typed value.
+
+The pencil in the [rule table](../src/components/CleanupRuleEditor.tsx)
+targets the selected rule in the current revision. Keep its ID, position
+and enabled state, even for a disabled duplicate. A new exact key already
+in use is a conflict. Editing by visible row number could change the wrong
+rule after a sort, and using Add could reactivate a different mapping.
+[Build the edit](../src/lib/cleanupRuleDraft.ts) against the original array.
+Keep untouched values verbatim and preserve significant whitespace in
+patterns and replacements. Skip the save when normalization yields the same
+rule so Undo remains available. Keep the edit draft separate from the add
+form. Failed saves allow a retry. Undo, reset and import retire stale edits.
+
+Keep each camera's factor, source and count together. Taking the largest
+factor and the strongest source separately used to invent a combination
+after a camera merge. In the sample, renaming the Sony to Fujifilm X100F
+yields 1,261 items for a shared brand mapping. An override on ILCE-7RM3
+alone changes 643. The other 618 keep the Fujifilm sensor factor of 1.528×.
+
+The lens brand preview groups committed rows by decision ID to preserve
+body and date scope. Reuse the actual DuckDB pattern index on the cleaned
+model. An assigned model, a known built-in lens or a restored Leica prefix
+can trigger another lookup. Carry its evidence from the resolver, since two
+rules can produce the same label. Recompute chart labels over all groups.
+A protected brand can stay the same while its label gains a brand suffix.
+
+**Lens Brands → Final formatting** runs after identification and before
+qualifying shared model names. Apply the enabled replacements in order to
+distinct known makers in one DuckDB query. Skip this query when none are
+enabled. Leave explicit brand decisions, deliberate unresolved choices
+and unknown makers alone. A model-only decision can still derive a maker.
+Both previews and the saved catalog use the same formatting path.
+
+Keep the original maker in `lens_map` alongside the displayed brand.
+Use it for Lensfun matching, mount hints, autocomplete and same-body
+decisions. Changing Canon to Canon Inc. would otherwise hide Canon
+candidates. Stripping the displayed brand would also make a shortcut
+try to assign the reserved value Unknown. The exact mapping editor
+starts with the original maker to avoid running a replacement twice.
+
+## Keeping lens decisions separate from global names
+
+A photographer can deliberately give the same report two meanings. A
+lens used through an adapter is one example. Keep the exact reported
+camera and lens as the scope even if a rule changes their display names.
+Join the [review queries](../src/components/useLensGroups.ts) by those two
+values and the active decision ID. The same serial can contribute to two
+groups when their dates differ. Reject mismatched counts between queries.
+
+The global preview runs the draft spelling through DuckDB's final patterns
+and brand patterns, then resolves all observed groups again. A decision
+can protect the model and brand while another group changes the suffix
+on its chart label. Check for merges across all final labels, including
+two names that would converge on a new label.
+
+[The decision editor](../src/components/LensDecisionEditor.tsx) counts the
+whole reported pair across all dates for body options. Missing serials
+belong to **All bodies**. Preselect a single serial only if it accounts for
+every item. Only the latest body and date preview can enable an assignment.
+Check for overlap before saving and again in workspace validation. A
+remaining group after a partial decision cannot use a one-click shortcut
+because its visible count excludes part of the proposed scope.
+
+[Reuse](../src/lib/lensReuse.ts) compares active scopes against the new
+snapshot and keeps incompatible rows visible. Compatibility means a
+positive match count with no conflicting decision. The photographer must
+select what to copy. Generate fresh IDs and save the batch in one edit so
+Undo restores the destination and the source stays unchanged.
+
+## Following a change and undoing it
+
+A global rule affects this workspace, including edits made in the sample.
+Counts cover only the current snapshot. Compare rows by recorded spelling
+so two cameras remain distinct when their display names converge. Use the
+same comparison for preview and **Last edit**. A different source for the
+same display name alone changes no items. A different crop source counts
+because it also affects how derived metadata is described.
+
+Keep the previous field rules and distinct rows in the catalog session.
+Publish them with the new revision only after a successful exact edit or
+rule edit, even when a manual rule affects zero items here. That rule could
+still affect another catalog. Opening a chart or another category preserves
+this single action. Show it in the owning category only.
+
+Undo and Redo share one record. Each checks the committed revision and
+restores the edited category through the usual transaction. It captures
+the state it replaces and switches the available action only on success.
+This lets Redo restore the saved rule, affected rows and counts without
+replaying form input or generating new alias IDs. A failed write preserves
+the previous action for retry.
+
+A personal lens edit uses the same history slot. Keep the previous
+immutable profiles, including their order and the absence of a profile
+before its first decision. Restoring that exact state also preserves
+decision IDs on Redo. Guard the snapshot ID as well as the revision.
+An unchanged form must not consume Undo.
+
+A new review edit replaces the action, including a pending Redo.
+A successful workspace import, global reset, other cleanup change
+or catalog change retires it. A reload drops session history and
+keeps saved rules. This is a single-tab guard. See the cross-tab limitation
+above.
+
+**Reset all cleanup rules** is a workspace operation, even when opened
+from one category. A single arrow looked too much like Undo. The dialog
+lists the categories that differ from the defaults, ignoring generated
+IDs and treating absent and empty rule lists equally. Cancel has initial
+focus. Dismissing the prompt or failing to save leaves the rules and
+the previous action intact. Confirmation restores every global
+category and keeps snapshot lens decisions.
+
+The save and the editors share a DuckDB connection. During a save,
+`commitCleanup` and `materializeCleanup` use `executeRows` for the schema,
+camera resolution, lens contexts, optional lens brand formatting and
+country labels. A queued read here would wait for its own transaction.
+Editors use `runRows` even when calling the same camera and lens helpers.
+This makes previews, filters and charts wait for commit or rollback,
+so a failed save cannot expose temporary names or counts.
+
 ## Checks
 
-Run `npm test -- src/lib/__tests__/cleanupChanges.test.ts` for the actual
-regex engines, rollback of lens decisions and a valid follow-up edit.
+Run `npm test -- reviewTable cleanupNeeds cleanupReview cleanupRuleDraft cameraPreview cameraAttributes countryPreview lensBrandPreview lensBrandFormatting lensIdentity lensQueue lensSuggestions lensReuse cleanupChanges`
+for the actual regex engines, merge counts, overlapping overrides, scoped
+decisions and rollback after failed edits.
 Run `npm run test:catalog` in Chrome for import rejection, two-tab theme
 notifications, a failed storage write, sample controls and delayed queries.
-The last check compares Overview, the filter menu and the Explorer CSV
-after combining three cameras under one name.
+Checks cover Overview, the filter menu and the Explorer CSV after combining
+three cameras, plus rule navigation, changed rows, Undo, Redo, switching
+crop keys, filtered edits and cancelling a conflicting match in fullscreen.
+The lens cases check a manual model, an adapted lens, body counts, overlap
+on a date boundary, failed storage, Undo and Redo. Run
+`npm run test:navigation` to check that history restores the right category
+without carrying a draft.

@@ -302,7 +302,7 @@ test('manual fragment edits and history restore Cleanup without transferring a d
   const search = countries.getByRole('searchbox', { name: 'Search countries', exact: true });
   await search.waitFor();
   await page.evaluate(() => { location.hash = '#/cleanup?sample=1&v.field=lens'; });
-  await page.getByPlaceholder('Search lens...').waitFor();
+  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
   const pattern = page.getByPlaceholder(/^Regex pattern/).first();
   await pattern.fill('PRIVATE draft');
   await page.goBack();
@@ -310,7 +310,7 @@ test('manual fragment edits and history restore Cleanup without transferring a d
   await button(countries, 'Country rules').click();
   assert.equal(await pattern.inputValue(), '');
   await page.goForward();
-  await page.getByPlaceholder('Search lens...').waitFor();
+  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
   assert.equal(await pattern.inputValue(), '');
 });
 

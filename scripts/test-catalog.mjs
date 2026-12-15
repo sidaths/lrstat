@@ -7,6 +7,7 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { registerRuleEditTests } from './cleanup-rule-edit-cases.mjs';
 import { registerTableTests } from './cleanup-table-cases.mjs';
+import { registerLensTests } from './cleanup-lens-cases.mjs';
 import { registerMappingTests } from './cleanup-mapping-cases.mjs';
 import { registerValueTests } from './cleanup-value-cases.mjs';
 
@@ -409,6 +410,7 @@ test('the Cleanup heading, subtitle and category buttons centre on the panel at 
 });
 
 const cleanupHelpers = { test, openSampleCameras, readWorkspace, failNextWorkspaceWrite };
+registerLensTests({ ...cleanupHelpers, openApp, selectFile, snapshot });
 registerTableTests({ ...cleanupHelpers, openApp, selectFile, snapshot });
 registerMappingTests(cleanupHelpers);
 registerValueTests(cleanupHelpers);

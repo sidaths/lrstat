@@ -146,10 +146,28 @@ lens decisions and cannot be undone. See [cleanup safety](docs/cleanup-safety.md
 
 ### Review ambiguous lenses
 
-Open **Cleanup Rules → Lenses** to compare descriptions with named lenses
-used on the same body. Limit a decision by camera and date and preview its
-impact. Export the workspace JSON to back up your decisions separately from
-the snapshot. See [lens identification](docs/analytics-semantics.md#lens-identification)
+Open **Cleanup Rules → Lenses**. **Needs review** starts with the largest
+unresolved groups. If there are none, the panel opens **All groups**.
+
+- Choose **Review** to identify a lens in this snapshot. Compare evidence
+  from the same body, inspect possible matches or search **All lenses**.
+  Other mounts stay available for adapted lenses. Type your own model or
+  assign just a brand if the reference is incomplete.
+- **Edit scope** limits the decision by body and inclusive dates. Check
+  the item count before saving. **Already correct** keeps the reported
+  model immediately. **Decide now** accepts a unique same-body model.
+  Both shortcuts cover the full report on that camera in this snapshot.
+- **Skip for now** hides a group until you restore skipped groups or leave
+  Lenses. **Leave unresolved** saves the reported label with unknown brand.
+  Use **Decisions** to edit, disable or delete a saved choice.
+- To change a spelling across catalogs, use **All groups → Rename**.
+  Select the name source to see how a snapshot decision can override
+  a rule. **Lens rules** opens the global processing steps.
+
+A new export of a catalog may have a different fingerprint. Use **Reuse
+decisions** to review and copy selected choices into that snapshot. Export
+the workspace JSON to back up your decisions separately from the snapshot.
+See [lens identification](docs/analytics-semantics.md#lens-identification)
 for the evidence behind each match.
 
 ---
