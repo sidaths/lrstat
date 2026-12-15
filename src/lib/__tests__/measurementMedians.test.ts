@@ -2,6 +2,7 @@ import { beforeAll, expect, it } from 'vitest';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
+import { bucketIso } from '../exifFormat';
 import { buildAreaExactMedianQuery, buildExplorerQuery, createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
@@ -31,7 +32,7 @@ beforeAll(async () => {
       if (id === 1) tags.push('Extra', 'Bonus');
       if (id === 7) tags.push('Spare');
       encoder.append({
-        ...photo, id: id++, camera_raw, iso, keywords: tags, collections: tags,
+        ...photo, id: id++, camera_raw, iso, iso_bucket: bucketIso(iso), keywords: tags, collections: tags,
         capture_time: `2024-0${index + 1}-01T12:00:00`,
       });
     }
@@ -94,6 +95,18 @@ it.each(['keyword', 'collection'] as const)('counts a photo once per displayed s
   expect(Object.fromEntries(breakdown.map(row => [row.series_val, row.y_median]))).toEqual({
     Featured: 400, Shared: 100, Other: 1650,
   });
+});
+
+it.each(['keyword', 'collection'] as const)('keeps X and Y photo medians aligned after grouping %s labels', async breakdownDim => {
+  const chart = { ...config, xDim: 'iso_bucket', breakdownDim } as const;
+  const x = await engine.queryExplorer({ ...chart, metric: 'count', median: 'x' }, filters);
+  const y = await engine.queryExplorer(chart, filters);
+  const expected = { Featured: 400, Shared: 100, Other: 1650 };
+  // Keep both ISO 100 memberships in the plotted count. Only the reference
+  // reduces the three memberships in Other to the two contributing photos.
+  expect(x.filter(row => row.series_val === 'Other').map(row => row.metric_val)).toEqual([2, 1]);
+  expect(Object.fromEntries(y.map(row => [row.series_val, row.y_median]))).toEqual(expected);
+  expect(Object.fromEntries(x.map(row => [row.series_val, row.x_median]))).toEqual(expected);
 });
 
 it('avoids reference queries for disabled, unsupported or incompatible lines', () => {
