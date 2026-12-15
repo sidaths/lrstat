@@ -166,12 +166,54 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
   await checkSlide(8);
 });
 
+async function autoplayPage(t) {
+  const { page, button } = await localPage(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  await page.goto(origin);
+  const active = page.locator('.carousel-slide[data-active=true]');
+  await active.locator('canvas').first().waitFor();
+  async function afterInterval(number) {
+    await page.clock.fastForward(4050);
+    await page.clock.runFor(400); // Finish any running slide transition.
+    assert.equal(await active.getAttribute('aria-label'), `${number} of 12`);
+  }
+  return { page, button, active, afterInterval };
+}
+
+test('welcome autoplay pauses only over the active chart, excluding its header and neighbours', async t => {
+  const { page, active, afterInterval } = await autoplayPage(t);
+  await active.locator('.carousel-chart-wrap').hover();
+  await afterInterval(1);
+  await active.locator('h4').hover();
+  await afterInterval(2);
+
+  const chart = await active.locator('.carousel-chart-wrap').boundingBox();
+  await page.mouse.move(chart.x - 100, chart.y + chart.height / 2);
+  assert.equal(await page.locator('.carousel-slide[data-active=false]:hover').count(), 1);
+  await afterInterval(3);
+});
+
+test('welcome autoplay continues with focus on the track or controls unless manually paused', async t => {
+  const { page, button, afterInterval } = await autoplayPage(t);
+  await page.getByRole('group', { name: 'Chart slides' }).focus();
+  await afterInterval(2);
+  await button('Next chart').click();
+  await afterInterval(4);
+  await button('Pause auto-advance').click();
+  await page.mouse.move(1, 1);
+  await afterInterval(4);
+  await button('Resume auto-advance').click();
+  await afterInterval(5);
+});
+
 test('rapid arrow presses keep the visible charts mounted during a transition', async t => {
-  const { page } = await localPage(t);
+  const { page, button } = await localPage(t);
   await page.clock.install({ time: new Date('2026-01-01T12:00Z') });
   await page.goto(origin);
   const track = page.locator('.carousel-track');
   await track.locator('canvas').first().waitFor();
+  await button('Pause auto-advance').click();
   await track.focus();
   await page.clock.pauseAt(new Date('2026-01-01T12:01Z'));
   // Hold animation frames at the starting position while sending two keys.
@@ -254,10 +296,11 @@ test('a failed preview atlas can recover without opening a catalogue', async t =
 });
 
 test('resizing mid-transition keeps the selected slide in view', async t => {
-  const { page } = await localPage(t);
+  const { page, button } = await localPage(t);
   await page.clock.install({ time: new Date('2026-01-01T12:00Z') });
   await page.goto(origin);
   const track = page.locator('.carousel-track');
+  await button('Pause auto-advance').click();
   await page.locator('.carousel-marker').nth(6).click();
   await track.focus();
   await page.clock.pauseAt(new Date('2026-01-01T12:01Z'));
