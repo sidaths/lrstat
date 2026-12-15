@@ -19,7 +19,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
-import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { isPhotoFrequencyMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
@@ -1894,7 +1894,7 @@ export function buildSeriesOption(
     orderedCategories.length > 0 &&
     seriesNames.length > 0 &&
     !isMetricSorted &&
-    kind !== 'rate' &&
+    isPhotoFrequencyMetric(config.metric) &&
     isOrderedAreaDim
   ) {
     if (seriesNames.length === 1) {

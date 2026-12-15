@@ -88,6 +88,13 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   },
 };
 
+// Only these metrics describe a distribution of photos along X. The exact
+// query and the chart's bucket estimate must agree on this eligibility.
+export function isPhotoFrequencyMetric(metric: MetricKey): boolean {
+  const { kind } = METRIC_DEFINITIONS[metric];
+  return kind === 'count' || kind === 'share' || kind === 'running';
+}
+
 // The annual dashboard rounds ISO to whole numbers. Round the source
 // average once at the requested precision to avoid double rounding.
 export function metricSql(metric: MetricKey, precision = METRIC_DEFINITIONS[metric].decimalPlaces): string {
