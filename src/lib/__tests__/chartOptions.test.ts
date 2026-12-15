@@ -985,6 +985,65 @@ describe('chartOptions theming', () => {
     expect(barOpt.series[0].markLine).toBeUndefined();
   });
 
+  it('keeps Unknown on the axis without counting it towards the median position', () => {
+    expect(computeAreaMedian(['250–400', 'Unknown'], [1, 1], 'iso_bucket', 400))
+      .toMatchObject({ label: 'ISO 400', xCoord: 0 });
+    const day = Date.UTC(2024, 0, 12) / 86_400_000;
+    expect(computeAreaMedian(['Unknown', '2024-01'], [9, 1], 'year_month', day))
+      .toMatchObject({ label: '2024-01-12', xCoord: 1 });
+    expect(computeAreaMedian(['Unknown'], [5], 'year')).toBeNull();
+  });
+
+  it('places a split median using the measurements when other series fill the gap', () => {
+    // The median of ISO 100 and 8000 is 4050, well beyond the middle axis ticks.
+    const bins = ['<=100', '125–200', '250–400', '500–800', '1000–1600', '2000–3200', '4000–6400', '8000+'];
+    const weights = [1, 0, 0, 0, 0, 0, 0, 1];
+    expect(computeAreaMedian(bins, weights, 'iso_bucket', 4050)?.xCoord).toBe(6);
+    expect(computeAreaMedian([...bins].reverse(), weights, 'iso_bucket', 4050)?.xCoord).toBe(1);
+
+    // The exact July median lands between the May and September ticks.
+    const july = Date.UTC(2024, 6, 1) / 86_400_000;
+    expect(computeAreaMedian(['2024-01', '2024-05', '2024-09', '2024-10', '2024-12'],
+      [1, 0, 0, 0, 1], 'year_month', july)?.xCoord).toBe(1.5);
+  });
+
+  it('preserves the Other median badge and skips a series with no measurements', () => {
+    const option = buildSeriesOption({ chartType: 'line', metric: 'count', xDim: 'iso_bucket' }, [
+      { x_val: '250–400', series_val: 'Other', metric_val: 1, row_count: 1, x_median: 400 },
+      { x_val: 'Unknown', series_val: 'Other', metric_val: 9, row_count: 9, x_median: 400 },
+      { x_val: 'Unknown', series_val: 'A', metric_val: 20, row_count: 20, x_median: null },
+    ], 'dark') as {
+      series: Array<{ name: string; data: number[]; markLine?: { data: unknown[] } }>;
+    };
+    expect(option.series[0].data).toEqual([1, 9]);
+    const markers = option.series.filter(s => s.markLine);
+    expect(markers.map(s => s.name)).toEqual(['Other']);
+    expect(markers[0].markLine?.data[0]).toMatchObject({
+      xAxis: 0, label: { formatter: 'Median: ISO 400' },
+    });
+    // No measurement is different from precomputed charts with no median field.
+    expect(computeAreaMedian(['250–400'], [1], 'iso_bucket', null)).toBeNull();
+  });
+
+  it('keeps camera median markers in place when counts become within-bucket percentages', () => {
+    const rows: ExplorerRow[] = [
+      { x_val: '250–400', series_val: 'A', metric_val: 10, row_count: 9, x_median: 400 },
+      { x_val: '250–400', series_val: 'B', metric_val: 90, row_count: 81, x_median: 400 },
+      { x_val: '500–800', series_val: 'A', metric_val: 100, row_count: 1, x_median: 400 },
+    ];
+    const markers = (metric: 'pct' | 'count') => {
+      const data = metric === 'pct' ? rows : rows.map(r => ({ ...r, metric_val: r.row_count }));
+      const option = buildSeriesOption({ chartType: 'area', metric, xDim: 'iso_bucket' }, data, 'light') as {
+        series: Array<{ name: string; markLine?: { data: Array<{ xAxis: number }> } }>;
+      };
+      return option.series.flatMap(s => s.markLine ? [[s.name, s.markLine.data[0].xAxis]] : []);
+    };
+    const shares = markers('pct');
+    expect(shares).toEqual(markers('count'));
+    expect(shares.map(([name]) => name)).toEqual(['B', 'A']);
+    expect(shares[1][1]).toBeLessThan(0.5);
+  });
+
   it('displays exact numeric medians or interpolated numeric values for bucketed EXIF Area charts', () => {
     // Exact x_median supplied from DuckDB rows
     const focalRows: ExplorerRow[] = [

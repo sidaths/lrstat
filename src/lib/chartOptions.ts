@@ -8,6 +8,10 @@ import {
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
 import {
   APERTURE_BUCKET_ORDER,
+  bucketAperture,
+  bucketFocalLength,
+  bucketIso,
+  bucketShutter,
   FOCAL_LENGTH_BUCKET_ORDER,
   formatShutterLabel,
   ISO_BUCKET_ORDER,
@@ -1072,18 +1076,27 @@ function getBucketOrderAndRanges(dim: BucketedNumericDim): {
   order: readonly string[];
   ranges: Record<string, readonly [number, number]>;
   linear: boolean;
+  bucket: (value: number) => string;
 } {
   switch (dim) {
     case 'focal_length_35mm_bucket':
     case 'focal_length_bucket':
-      return { order: FOCAL_LENGTH_BUCKET_ORDER, ranges: FOCAL_BUCKET_RANGES, linear: true };
+      return {
+        order: FOCAL_LENGTH_BUCKET_ORDER, ranges: FOCAL_BUCKET_RANGES, linear: true, bucket: bucketFocalLength,
+      };
     case 'aperture_bucket':
     case 'aperture_35mm_bucket':
-      return { order: APERTURE_BUCKET_ORDER, ranges: APERTURE_BUCKET_RANGES, linear: false };
+      return {
+        order: APERTURE_BUCKET_ORDER, ranges: APERTURE_BUCKET_RANGES, linear: false, bucket: bucketAperture,
+      };
     case 'shutter_bucket':
-      return { order: SHUTTER_BUCKET_ORDER, ranges: SHUTTER_BUCKET_RANGES, linear: false };
+      return {
+        order: SHUTTER_BUCKET_ORDER, ranges: SHUTTER_BUCKET_RANGES, linear: false, bucket: bucketShutter,
+      };
     case 'iso_bucket':
-      return { order: ISO_BUCKET_ORDER, ranges: ISO_BUCKET_RANGES, linear: false };
+      return {
+        order: ISO_BUCKET_ORDER, ranges: ISO_BUCKET_RANGES, linear: false, bucket: bucketIso,
+      };
   }
 }
 
@@ -1191,6 +1204,27 @@ function isCalendarOrderDescending(
   return starts.length >= 2 && starts[0] > starts[starts.length - 1];
 }
 
+// If the middle two observations fall in different buckets, the midpoint
+// of the tick indices can be far from the bucket of their arithmetic mean.
+// Find the exact tick, or the gap that contains it on a sparse axis.
+function splitMedianPosition(
+  categories: readonly string[],
+  first: number,
+  last: number,
+  target: string,
+  order?: readonly string[]
+): number {
+  const rank = (tick: string) => order ? order.indexOf(tick) : Number(tick.replace('-', ''));
+  const targetRank = rank(target);
+  const startsBelow = rank(categories[first]) < targetRank;
+  for (let i = first; i <= last; i++) {
+    const current = rank(categories[i]);
+    if (current === targetRank) return i;
+    if ((current < targetRank) !== startsBelow) return i - 0.5;
+  }
+  return (first + last) / 2;
+}
+
 /**
  * Computes the weighted median position along an Area chart's category axis
  * and its formatted label (`HH:MM` for hour-of-day distributions, `YYYY-MM-DD`
@@ -1204,7 +1238,9 @@ export function computeAreaMedian(
   xDim?: DimensionKey,
   exactMedian?: number | null
 ): AreaMedianResult | null {
-  if (categories.length === 0) {
+  // A null from DuckDB means there is no measurement. Only omitted
+  // medians (such as precomputed charts) can use a bucket estimate.
+  if (categories.length === 0 || exactMedian === null) {
     return null;
   }
   if (xDim !== undefined && !ORDERED_AREA_MEDIAN_DIMS.has(xDim)) {
@@ -1250,13 +1286,14 @@ export function computeAreaMedian(
     return { xCoord, label: `${hh}:${mm}`, medianHour };
   }
 
+  // Unknown can be a visible tick but has no position in the measured
+  // distribution. Keep its axis index when the display order is reversed.
+  const weightAt = (index: number) => {
+    const w = weights[index] ?? 0;
+    return categories[index] !== 'Unknown' && Number.isFinite(w) && w > 0 ? w : 0;
+  };
   let totalWeight = 0;
-  for (let i = 0; i < categories.length; i++) {
-    const rawWeight = weights[i] ?? 0;
-    if (Number.isFinite(rawWeight) && rawWeight > 0) {
-      totalWeight += rawWeight;
-    }
-  }
+  for (let i = 0; i < categories.length; i++) totalWeight += weightAt(i);
   if (totalWeight <= 0) {
     return null;
   }
@@ -1267,14 +1304,12 @@ export function computeAreaMedian(
     ? isBucketOrderDescending(categories, bucketMeta.order)
     : false;
   const hasExactMedian =
-    exactMedian !== null &&
     exactMedian !== undefined &&
     Number.isFinite(exactMedian) &&
     exactMedian > 0;
   const isDateSeries = xDim === 'year' || xDim === 'year_month';
   const hasExactDateMedian =
     isDateSeries &&
-    exactMedian !== null &&
     exactMedian !== undefined &&
     Number.isFinite(exactMedian);
   const dateDescending = isDateSeries
@@ -1287,15 +1322,14 @@ export function computeAreaMedian(
   const half = totalWeight / 2;
   let cum = 0;
   for (let i = 0; i < categories.length; i++) {
-    const rawWeight = weights[i] ?? 0;
-    const w = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 0;
+    const w = weightAt(i);
     if (w <= 0) continue;
     const nextCum = cum + w;
     if (nextCum > half) {
       const frac = (half - cum) / w;
       const xCoord = Math.max(-0.5, Math.min(categories.length - 0.5, i + (frac - 0.5)));
       let label = categories[i];
-      if (isDateSeries && label !== 'Unknown') {
+      if (isDateSeries) {
         if (hasExactDateMedian) {
           label = formatEpochDaysDate(exactMedian!);
         } else {
@@ -1312,7 +1346,7 @@ export function computeAreaMedian(
         if (starVal !== null) {
           label = `${starVal} ★`;
         }
-      } else if (bucketDim && bucketMeta && label !== 'Unknown') {
+      } else if (bucketDim && bucketMeta) {
         if (hasExactMedian) {
           label = formatBucketedMedianValue(bucketDim, exactMedian!);
         } else {
@@ -1331,17 +1365,18 @@ export function computeAreaMedian(
     if (nextCum === half) {
       let nextIdx = -1;
       for (let j = i + 1; j < categories.length; j++) {
-        const nextW = weights[j] ?? 0;
-        if (Number.isFinite(nextW) && nextW > 0) {
+        if (weightAt(j) > 0) {
           nextIdx = j;
           break;
         }
       }
-      const xCoord = nextIdx !== -1 ? (i + nextIdx) / 2 : i;
+      let xCoord = nextIdx !== -1 ? (i + nextIdx) / 2 : i;
       let label = categories[i];
-      if (isDateSeries && label !== 'Unknown') {
-        if (hasExactDateMedian) {
+      if (isDateSeries) {
+        if (hasExactDateMedian && nextIdx !== -1) {
           label = formatEpochDaysDate(exactMedian!);
+          const tick = label.slice(0, xDim === 'year' ? 4 : 7);
+          xCoord = splitMedianPosition(categories, i, nextIdx, tick);
         } else if (nextIdx !== -1) {
           const spanA = parseCalendarSpanDays(xDim, categories[i]);
           const spanB = parseCalendarSpanDays(xDim, categories[nextIdx]);
@@ -1360,9 +1395,11 @@ export function computeAreaMedian(
         } else if (starA !== null) {
           label = `${starA} ★`;
         }
-      } else if (bucketDim && bucketMeta && label !== 'Unknown') {
-        if (hasExactMedian) {
+      } else if (bucketDim && bucketMeta) {
+        if (hasExactMedian && nextIdx !== -1) {
           label = formatBucketedMedianValue(bucketDim, exactMedian!);
+          const tick = bucketMeta.bucket(exactMedian!);
+          xCoord = splitMedianPosition(categories, i, nextIdx, tick, bucketMeta.order);
         } else if (nextIdx !== -1) {
           const rangeA = bucketMeta.ranges[categories[i]];
           const rangeB = bucketMeta.ranges[categories[nextIdx]];
@@ -1691,17 +1728,13 @@ export function buildSeriesOption(
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
-  const exactMedianBySeries = new Map<string, number>();
+  const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
     const key = `${r.x_val}:::${r.series_val}`;
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
     rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
-    if (
-      !exactMedianBySeries.has(r.series_val) &&
-      typeof r.x_median === 'number' &&
-      Number.isFinite(r.x_median)
-    ) {
-      exactMedianBySeries.set(r.series_val, r.x_median);
+    if (!exactMedianBySeries.has(r.series_val) && r.x_median !== undefined) {
+      exactMedianBySeries.set(r.series_val, Number.isFinite(r.x_median) ? r.x_median : null);
     }
   }
 
@@ -1822,11 +1855,13 @@ export function buildSeriesOption(
     config.xDim === undefined || ORDERED_AREA_MEDIAN_DIMS.has(config.xDim);
 
   const computeSeriesWeights = (seriesName: string): number[] => {
-    if (config.metric === 'cumulative') {
+    // Shares have different denominators across X. Weight the median and
+    // rank its marker by the series' row counts, as for running totals.
+    if (config.metric === 'pct' || config.metric === 'cumulative') {
       const rowCountWeights = orderedCategories.map((cat) =>
         Math.max(0, rowCountLookup.get(`${cat}:::${seriesName}`) ?? 0)
       );
-      if (rowCountWeights.some((w) => w > 0)) {
+      if (config.metric === 'pct' || rowCountWeights.some((w) => w > 0)) {
         return rowCountWeights;
       }
       let prevCum = 0;
@@ -1856,7 +1891,7 @@ export function buildSeriesOption(
     if (seriesNames.length === 1) {
       const singleName = seriesNames[0];
       const weights = computeSeriesWeights(singleName);
-      const exactMedian = exactMedianBySeries.get(singleName) ?? null;
+      const exactMedian = exactMedianBySeries.get(singleName);
       const singleMedian = computeAreaMedian(
         orderedCategories,
         weights,
@@ -1933,7 +1968,7 @@ export function buildSeriesOption(
           const totalWeight = weights.reduce((acc, w) => acc + w, 0);
           return { seriesName, seriesIndex, weights, totalWeight };
         })
-        .filter((item) => item.totalWeight > 0);
+        .filter((item) => item.totalWeight > 0 && exactMedianBySeries.get(item.seriesName) !== null);
 
       const namedCandidates = candidates
         .filter((c) => c.seriesName !== 'Other')
@@ -1949,7 +1984,7 @@ export function buildSeriesOption(
       let addedCount = 0;
 
       for (const item of selected) {
-        const exactMedian = exactMedianBySeries.get(item.seriesName) ?? null;
+        const exactMedian = exactMedianBySeries.get(item.seriesName);
         const median = computeAreaMedian(
           orderedCategories,
           item.weights,
