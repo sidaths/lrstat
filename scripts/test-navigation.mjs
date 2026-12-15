@@ -73,6 +73,151 @@ test('a bookmark survives first import and reload, and sample links leave the ca
   assert.equal(await button(page, 'Exit Sample').count(), 0);
 });
 
+test('More actions supports keyboard navigation and returns focus after dismissal', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  const trigger = button(page, 'More actions');
+  const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
+  const info = menu.getByRole('menuitem', { name: 'Catalog Info' });
+  const copy = menu.getByRole('menuitem', { name: 'Copy view link' });
+  const light = menu.getByRole('menuitemradio', { name: 'Light' });
+  const catalogInfo = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await active(page, 'Overview');
+  await trigger.press('Enter');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await copy.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await trigger.and(page.locator(':focus')).waitFor();
+  await menu.waitFor({ state: 'hidden' });
+
+  await trigger.press('ArrowUp');
+  await light.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await catalogInfo.waitFor();
+  await page.keyboard.press('Escape');
+  await catalogInfo.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+
+  await trigger.press('ArrowDown');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('End');
+  await light.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await menu.waitFor({ state: 'hidden' });
+  await button(page, 'Import Your Catalog').and(page.locator(':focus')).waitFor();
+
+  await trigger.press('Enter');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Shift+Tab');
+  await menu.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+});
+
+test('the mobile filter sheet contains focus and restores it on dismissal', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = button(page, 'Camera Models: All cameras');
+  const sheet = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const search = sheet.getByRole('textbox', { name: 'Search camera models options' });
+  const apply = sheet.getByRole('button', { name: 'Apply', exact: true });
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), true);
+  await page.keyboard.press('Shift+Tab');
+  await apply.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await search.and(page.locator(':focus')).waitFor();
+  await search.fill('Sony');
+  await page.keyboard.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), true);
+  await search.dispatchEvent('keydown', { key: 'Escape', repeat: true });
+  await sheet.waitFor();
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
+
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await search.inputValue(), '');
+  await page.mouse.click(2, 2);
+  await sheet.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+});
+
+test('clearing a populated filter search keeps the pending selection', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  const trigger = button(page, 'Camera Models: All cameras');
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const search = picker.getByRole('textbox', { name: 'Search camera models options' });
+  await page.setViewportSize({ width: 1320, height: 900 });
+  await trigger.waitFor();
+  assert.ok(await trigger.locator('.sfd-trigger-label').evaluate(el => el.scrollWidth <= el.clientWidth));
+  const canon = picker.getByRole('checkbox', { name: /^Canon(?: \d+)?$/ });
+  await trigger.press('Enter');
+  await canon.check();
+  await search.fill('Sony');
+  await search.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  assert.equal(await search.inputValue(), 'Sony');
+  await picker.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('Escape');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await canon.isChecked(), true);
+  assert.equal(await picker.locator('.sfd-body').evaluate(body => body.scrollTop), 0);
+  await picker.getByRole('button', { name: 'Apply', exact: true }).click();
+  assert.match(hash(page), /cbrand=Canon/);
+});
+
+test('Explorer clears search before closing and restores the selected highlight', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  const trigger = button(page, 'Chart Type');
+  const search = page.getByPlaceholder('Search chart types...');
+  const listbox = page.getByRole('listbox', { name: 'Chart Type' });
+  const selected = listbox.getByRole('option', { name: 'Data Table', selected: true });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await trigger.press('Enter');
+    await search.and(page.locator(':focus')).waitFor();
+    assert.equal(await page.locator('#root').evaluate(app => app.inert), width === 390);
+    await search.fill('line');
+    assert.equal(await selected.count(), 0);
+    await search.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+    assert.equal(await search.inputValue(), 'line');
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await search.getAttribute('aria-activedescendant'), await selected.getAttribute('id'));
+    const [optionTop, optionBottom, listTop, listBottom] = await selected.evaluate(option => {
+      const list = option.closest('[role="listbox"]').getBoundingClientRect();
+      const rect = option.getBoundingClientRect();
+      return [rect.top, rect.bottom, list.top, list.bottom];
+    });
+    assert.ok(optionTop >= listTop - 1 && optionBottom <= listBottom + 1,
+      `selected option [${optionTop}, ${optionBottom}] should fit [${listTop}, ${listBottom}] at ${width}px`);
+    await page.keyboard.press('Escape');
+    await listbox.waitFor({ state: 'hidden' });
+    await trigger.and(page.locator(':focus')).waitFor();
+  }
+
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await listbox.waitFor({ state: 'hidden' });
+  await button(page, 'Primary Dimension (X)').and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
+
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  await page.mouse.click(2, 2);
+  await listbox.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.match(hash(page), /e\.type=table/);
+});
+
 test('only the latest pending filter change refreshes the menus', async t => {
   const page = await start(t, '?perf=1#/overview?sample=1');
   await total(page, '3,415');
@@ -493,4 +638,127 @@ test('clearing missing camera selections retains valid models, exclusions and da
   assert.equal(params.get('y'), '2023');
   assert.equal(params.has('cbrand'), false);
   assert.equal(await remove.count(), 0);
+});
+
+test('compact headers keep the menu, navigation and catalog actions reachable', async t => {
+  const page = await start(t, '');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await button(page, 'More actions').click();
+  const menu = await page.getByRole('menu').boundingBox();
+  assert.ok(menu.x >= 0 && menu.x + menu.width <= 320);
+  await page.keyboard.press('Escape');
+  await button(page, 'Try Sample Catalog').click();
+  await total(page, '3,415');
+
+  const nav = page.locator('.main-nav');
+  const labels = nav.locator('.nav-tab-label:visible');
+  const navigationFits = () => page.locator('.app-header').evaluate(header => {
+    const nav = header.querySelector('.main-nav');
+    const actions = header.querySelector('.header-actions').getBoundingClientRect();
+    const box = nav.getBoundingClientRect();
+    return Array.from(nav.children).every(tab => {
+      const rect = tab.getBoundingClientRect();
+      return rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
+        (rect.top >= actions.bottom || rect.right <= actions.left);
+    });
+  });
+
+  for (const width of [320, 380, 390, 414, 469, 470, 761, 800, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    await link(page, 'Chart Explorer').hover();
+    await nav.evaluate(async nav => {
+      await Promise.allSettled(nav.getAnimations({ subtree: true }).map(a => a.finished));
+    });
+    assert.ok(await navigationFits(), 'navigation at ' + width);
+    assert.deepEqual(await labels.allTextContents(),
+      width < 380 ? [] : width < 470 ? ['Explorer'] : ['Overview', 'Explorer']);
+  }
+
+  await page.setViewportSize({ width: 380, height: 844 });
+  await page.mouse.move(1, 1);
+  const tabs = await nav.getByRole('link').all();
+  for (const tab of tabs) {
+    const label = await tab.locator('.nav-tab-label').textContent();
+    const bounds = await tab.boundingBox();
+    for (const x of [bounds.x + 1, bounds.x + bounds.width - 1]) {
+      await page.mouse.move(x, bounds.y + bounds.height / 2);
+      const samples = await nav.evaluate(async nav => {
+        const frames = [];
+        for (let frame = 0; frame < 6; frame += 1) {
+          await new Promise(requestAnimationFrame);
+          const visible = [...nav.querySelectorAll('.nav-tab-label')]
+            .filter(label => label.clientWidth > 0 && getComputedStyle(label).opacity === '1');
+          frames.push(visible.map(label => label.textContent));
+        }
+        return frames;
+      });
+      assert.ok(samples.every(frame => frame.length === 1 && frame[0] === label),
+        `unstable hover at x=${x} for ${label}: ${JSON.stringify(samples)}`);
+      assert.ok(await navigationFits(), 'hover on ' + label);
+      await page.mouse.move(1, 1);
+      assert.deepEqual(await labels.allTextContents(), ['Overview']);
+    }
+  }
+
+  await page.locator('.brand-sub-btn').focus();
+  for (const tab of tabs) {
+    await page.keyboard.press('Tab');
+    await tab.and(page.locator(':focus-visible')).waitFor();
+    assert.deepEqual(await labels.allTextContents(), [await tab.locator('.nav-tab-label').textContent()]);
+    assert.ok(await navigationFits(), 'focus on ' + await tab.getAttribute('aria-label'));
+  }
+  await page.keyboard.press('Tab');
+  assert.deepEqual(await labels.allTextContents(), ['Overview']);
+
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.locator('.brand-sub-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await dialog.getByRole('button', { name: 'Exit Sample Catalog' }).scrollIntoViewIfNeeded();
+  const clipped = await dialog.evaluate(el => {
+    const { left, right } = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll('button')).filter(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left < left || rect.right > right;
+    }).map(button => button.innerText);
+  });
+  assert.deepEqual(clipped, []);
+});
+
+test('Cleanup distinguishes hover, keyboard focus and both kinds of selection', async t => {
+  const page = await start(t, '#/cleanup?sample=1');
+  const categories = page.getByRole('group', { name: 'Rule category' });
+  const views = page.locator('.camera-views');
+  const style = button => button.evaluate(el => {
+    const css = getComputedStyle(el);
+    return { fill: css.backgroundColor, shadow: css.boxShadow, outline: css.outlineStyle };
+  });
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(1, 1);
+    const raised = await style(categories.locator('[aria-pressed="true"]'));
+    const accent = await style(views.locator('[aria-pressed="true"]'));
+    assert.notEqual(raised.shadow, 'none');
+    assert.notEqual(accent.fill, raised.fill);
+    for (const group of [categories, views]) {
+      const selected = group.locator('[aria-pressed="true"]');
+      const target = group.locator('[aria-pressed="false"]').first();
+      const before = await style(selected);
+      await target.hover();
+      const [current, hovered] = await Promise.all([selected.boundingBox(), target.boundingBox()]);
+      assert.ok(hovered.x - current.x - current.width >= 4, 'leave space between highlights');
+      if (group === categories) {
+        // A transparent border must reserve the same pixel as the selected border.
+        assert.equal(await target.evaluate(el => getComputedStyle(el).backgroundClip), 'padding-box');
+      }
+      assert.equal((await style(target)).fill, raised.fill);
+      assert.equal((await style(target)).shadow, 'none');
+      await selected.hover();
+      assert.deepEqual(await style(selected), before);
+      await selected.press('Tab');
+      await target.and(page.locator(':focus-visible')).waitFor();
+      const focused = await style(target);
+      assert.equal(focused.fill, raised.fill);
+      assert.equal(focused.outline, 'solid');
+    }
+  }
 });

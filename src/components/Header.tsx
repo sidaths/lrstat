@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Camera,
   Check,
@@ -57,6 +57,10 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: 'cleanup', label: 'Cleanup', icon: <Wrench size={16} aria-hidden="true" /> },
 ];
 
+function enabledMenuItems(menu: HTMLDivElement | null) {
+  return Array.from(menu?.querySelectorAll<HTMLButtonElement>('button[role]:not(:disabled)') ?? []);
+}
+
 export function Header({
   cleanupPending,
   busy,
@@ -78,7 +82,17 @@ export function Header({
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const focusLastOnOpen = useRef(false);
   const workspaceInputRef = useRef<HTMLInputElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    const items = enabledMenuItems(menuRef.current);
+    items.at(focusLastOnOpen.current ? -1 : 0)?.focus();
+    focusLastOnOpen.current = false;
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -88,17 +102,45 @@ export function Header({
         setMenuOpen(false);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [menuOpen]);
+
+  function closeMenu() {
+    menuTriggerRef.current?.focus();
+    setMenuOpen(false);
+  }
+
+  function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const { key } = event;
+    if (menuOpen && (key === 'Escape' ||
+      (key === 'Tab' && event.shiftKey && menuRef.current?.contains(event.target as Node)))) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu();
+      return;
+    }
+
+    const arrow = key === 'ArrowDown' || key === 'ArrowUp';
+    if (!arrow && (!menuOpen || (key !== 'Home' && key !== 'End'))) return;
+    event.preventDefault();
+    if (!menuOpen) {
+      focusLastOnOpen.current = key === 'ArrowUp';
+      setMenuOpen(true);
+      return;
+    }
+
+    const items = enabledMenuItems(menuRef.current);
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (key === 'Home' || (key === 'ArrowDown' && current < 0)) {
+      items[0]?.focus();
+    } else if (key === 'End' || (key === 'ArrowUp' && current < 0)) {
+      items.at(-1)?.focus();
+    } else {
+      const step = key === 'ArrowDown' ? 1 : -1;
+      items[(current + step + items.length) % items.length]?.focus();
+    }
+  }
 
   return (
     <header inert={busy} className={`app-header${metadata ? '' : ' is-empty'}`}>
@@ -205,8 +247,16 @@ export function Header({
           );
         })()}
 
-        <div ref={menuWrapRef} className="header-menu-wrap">
+        <div
+          ref={menuWrapRef}
+          className="header-menu-wrap"
+          onKeyDown={handleMenuKeyDown}
+          onBlur={event => {
+            if (menuOpen && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+          }}
+        >
           <button
+            ref={menuTriggerRef}
             type="button"
             className="btn btn-icon"
             aria-label="More actions"
@@ -218,14 +268,15 @@ export function Header({
           </button>
 
           {menuOpen && (
-            <div className="header-menu" role="menu" aria-label="Catalog and workspace actions">
+            <div ref={menuRef} className="header-menu" role="menu" aria-label="Catalog and workspace actions">
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className="header-menu-item"
                 disabled={!metadata}
                 onClick={() => {
-                  setMenuOpen(false);
+                  closeMenu();
                   onOpenCatalogInfo();
                 }}
               >
@@ -236,10 +287,11 @@ export function Header({
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className="header-menu-item"
                 disabled={!metadata}
                 onClick={() => {
-                  setMenuOpen(false);
+                  closeMenu();
                   onCopyViewLink();
                 }}
               >
@@ -250,10 +302,11 @@ export function Header({
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className="header-menu-item"
                 disabled={!metadata}
                 onClick={() => {
-                  setMenuOpen(false);
+                  closeMenu();
                   onDownloadParquet();
                 }}
               >
@@ -269,10 +322,11 @@ export function Header({
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className="header-menu-item header-menu-item-danger"
                 disabled={!metadata}
                 onClick={() => {
-                  setMenuOpen(false);
+                  closeMenu();
                   onClearSnapshot();
                 }}
               >
@@ -285,9 +339,10 @@ export function Header({
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className="header-menu-item"
                 onClick={() => {
-                  setMenuOpen(false);
+                  closeMenu();
                   onExportWorkspace();
                 }}
               >
@@ -298,6 +353,7 @@ export function Header({
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className="header-menu-item"
                 onClick={() => {
                   workspaceInputRef.current?.click();
@@ -336,6 +392,7 @@ export function Header({
                       key={opt.id}
                       type="button"
                       role="menuitemradio"
+                      tabIndex={-1}
                       aria-checked={active}
                       className="header-menu-item"
                       onClick={() => onChangeTheme(opt.id)}
@@ -363,9 +420,9 @@ export function Header({
             style={{ display: 'none' }}
             onChange={(e) => {
               const f = e.target.files?.[0];
+              closeMenu();
               if (f) onImportWorkspace(f);
               e.target.value = '';
-              setMenuOpen(false);
             }}
           />
         </div>

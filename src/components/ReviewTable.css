@@ -52,14 +52,14 @@
   justify-content: flex-end;
 }
 
-.column-controls button:hover:enabled,
-.review-query button:hover:enabled,
+.column-controls button:enabled:is(:hover, :focus-visible),
+.review-query button:enabled:is(:hover, :focus-visible),
 .column-controls [aria-expanded='true'] {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.column-controls button:is(:hover:enabled, [aria-expanded='true']) svg,
+.column-controls button:is(:enabled:is(:hover, :focus-visible), [aria-expanded='true']) svg,
 .review-head [aria-sort] button:first-child,
 .review-head [aria-sort] button:first-child svg {
   color: var(--accent);

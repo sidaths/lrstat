@@ -9,8 +9,9 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
   filterSelectGroups,
   moveHighlightIndex,
@@ -64,6 +65,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const listboxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
@@ -106,13 +108,22 @@ export function SearchableSelectDropdown<T extends string = string>({
     [restoreTriggerFocus]
   );
 
-  const openPopover = useCallback(() => {
+  const resetSearch = useCallback(() => {
     const { flatOptions: initialFlat } = filterSelectGroups(groups, '');
     const selectedIdx = initialFlat.findIndex((opt) => opt.value === value);
     setSearchQuery('');
     setHighlightedIndex(selectedIdx >= 0 ? selectedIdx : initialFlat.length > 0 ? 0 : -1);
-    setOpen(true);
   }, [groups, value]);
+
+  const clearSearch = useCallback(() => {
+    resetSearch();
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, [resetSearch]);
+
+  const openPopover = () => {
+    resetSearch();
+    setOpen(true);
+  };
 
   const commitValue = useCallback(
     (nextValue: T) => {
@@ -185,68 +196,65 @@ export function SearchableSelectDropdown<T extends string = string>({
   }, [open, updatePosition]);
 
   const isSheet = open && coords?.placement === 'sheet';
+  const isPositioned = coords !== null;
+  useDropdownSheet(isSheet);
 
-  useEffect(() => {
-    if (!isSheet) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [isSheet]);
+  useLayoutEffect(() => {
+    const listbox = listboxRef.current;
+    if (!open || !isPositioned || !listbox) return;
+    listbox.scrollTop = 0;
+    const selected = optionRefs.current.get(value);
+    if (!searchQuery && selected && !selected.disabled) selected.scrollIntoView({ block: 'nearest' });
+  }, [isPositioned, open, searchQuery, value]);
 
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
-      const isSheetViewport = window.innerHeight < 540 || window.innerWidth < 520;
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-      if (isSheetViewport && isCoarsePointer) {
+      if (isSheet && isCoarsePointer) {
         popoverRef.current?.focus();
       } else if (searchable && searchInputRef.current) {
         searchInputRef.current.focus();
       } else {
         popoverRef.current?.focus();
       }
-
-      const activeOpt =
-        highlightedIndex >= 0 && highlightedIndex < flatOptions.length
-          ? flatOptions[highlightedIndex]
-          : undefined;
-      if (activeOpt) {
-        optionRefs.current.get(activeOpt.value)?.scrollIntoView({ block: 'nearest' });
-      }
     });
 
+    return () => cancelAnimationFrame(focusTimer);
+  }, [isSheet, open, searchable]);
+
+  useEffect(() => {
+    if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
-      closePopover(false);
+      closePopover(isSheet);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented || e.isComposing) return;
         e.preventDefault();
-        closePopover(true);
+        if (e.repeat) return;
+        if (searchInputRef.current?.value) clearSearch();
+        else closePopover(true);
       }
     };
 
-    const onNavigate = () => closePopover(false);
+    const onNavigate = () => closePopover(isSheet);
     window.addEventListener('popstate', onNavigate);
     window.addEventListener('hashchange', onNavigate);
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      cancelAnimationFrame(focusTimer);
       window.removeEventListener('popstate', onNavigate);
       window.removeEventListener('hashchange', onNavigate);
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-    // Only re-run focus/listeners when open state or searchable mode changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [closePopover, open, searchable]);
+  }, [clearSearch, closePopover, isSheet, open]);
 
   const scrollOptionIntoView = (index: number) => {
     const opt = flatOptions[index];
@@ -255,6 +263,10 @@ export function SearchableSelectDropdown<T extends string = string>({
   };
 
   const handleSearchChange = (nextQuery: string) => {
+    if (!nextQuery) {
+      resetSearch();
+      return;
+    }
     setSearchQuery(nextQuery);
     const { flatOptions: nextFlat } = filterSelectGroups(groups, nextQuery);
     setHighlightedIndex(nextFlat.length > 0 ? 0 : -1);
@@ -270,8 +282,11 @@ export function SearchableSelectDropdown<T extends string = string>({
   };
 
   const handlePopoverKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Tab') {
-      closePopover(false);
+      // Resume native tab order at the trigger, outside the portalled picker.
+      flushSync(() => closePopover(false));
+      triggerRef.current?.focus({ preventScroll: true });
       return;
     }
 
@@ -311,7 +326,6 @@ export function SearchableSelectDropdown<T extends string = string>({
     }
 
     if (e.key === 'Enter') {
-      if (e.nativeEvent.isComposing) return;
       if (e.target instanceof HTMLElement && e.target.closest('.sfd-search-clear')) {
         return;
       }
@@ -402,10 +416,7 @@ export function SearchableSelectDropdown<T extends string = string>({
                         type="button"
                         className="sfd-search-clear"
                         aria-label="Clear search"
-                        onClick={() => {
-                          handleSearchChange('');
-                          searchInputRef.current?.focus();
-                        }}
+                        onClick={clearSearch}
                       >
                         <X size={12} aria-hidden="true" />
                       </button>
@@ -414,6 +425,7 @@ export function SearchableSelectDropdown<T extends string = string>({
                 )}
 
                 <div
+                  ref={listboxRef}
                   id={listboxId}
                   className="sfd-body"
                   role="listbox"

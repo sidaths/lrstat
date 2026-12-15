@@ -1,4 +1,5 @@
 import { coveredByBrand } from '../lib/gearBrands';
+import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
   useCallback,
   useEffect,
@@ -111,6 +112,7 @@ export function SearchableFilterDropdown({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const countSeqRef = useRef(0);
 
@@ -223,22 +225,22 @@ export function SearchableFilterDropdown({
   }, [open, updatePosition]);
 
   const isSheet = open && coords?.placement === 'sheet';
+  useDropdownSheet(isSheet);
 
-  useEffect(() => {
-    if (!isSheet) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [isSheet]);
+  useLayoutEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [searchQuery]);
+
+  const clearSearch = useCallback(() => {
+    setSearchQuery('');
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
-      const isSheetViewport = window.innerHeight < 540 || window.innerWidth < 520;
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-      if (isSheetViewport && isCoarsePointer) {
+      if (isSheet && isCoarsePointer) {
         popoverRef.current?.focus();
         return;
       }
@@ -257,17 +259,35 @@ export function SearchableFilterDropdown({
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
-      closeDiscard(false);
+      closeDiscard(isSheet);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented || e.isComposing) return;
         e.preventDefault();
-        closeDiscard(true);
+        if (e.repeat) return;
+        if (searchInputRef.current?.value) clearSearch();
+        else closeDiscard(true);
+        return;
+      }
+
+      const popover = popoverRef.current;
+      if (e.key !== 'Tab' || !isSheet || !popover) return;
+      const controls = popover.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), select:not(:disabled), input:not(:disabled):not([type="radio"]), input[type="radio"]:checked:not(:disabled)'
+      );
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const active = document.activeElement;
+      const atBoundary = e.shiftKey ? active === first : active === last;
+      if (atBoundary || active === popover || !popover.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
       }
     };
 
-    const onTraverse = () => closeDiscard(false);
+    const onTraverse = () => closeDiscard(isSheet);
     window.addEventListener('popstate', onTraverse);
     window.addEventListener('hashchange', onTraverse);
     document.addEventListener('pointerdown', onPointerDown);
@@ -279,7 +299,7 @@ export function SearchableFilterDropdown({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [closeDiscard, open, searchable]);
+  }, [clearSearch, closeDiscard, isSheet, open, searchable]);
 
   useEffect(() => {
     if (!open || !getDraftCount) return;
@@ -334,7 +354,7 @@ export function SearchableFilterDropdown({
   }, [queryActive, visibleSections]);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
     e.preventDefault();
     const res = resolveSearchEnter(sections, draft, searchQuery);
     if (res.applied) {
@@ -535,10 +555,7 @@ export function SearchableFilterDropdown({
                     type="button"
                     className="sfd-search-clear"
                     aria-label="Clear search"
-                    onClick={() => {
-                      setSearchQuery('');
-                      searchInputRef.current?.focus();
-                    }}
+                    onClick={clearSearch}
                   >
                     <X size={13} aria-hidden="true" />
                   </button>
@@ -546,7 +563,7 @@ export function SearchableFilterDropdown({
               </div>
             )}
 
-            <div className="sfd-body">
+            <div ref={bodyRef} className="sfd-body">
               {!hasAnyVisibleContent ? (
                 <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
               ) : (

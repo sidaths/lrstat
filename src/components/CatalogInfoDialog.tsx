@@ -213,6 +213,7 @@ export function CatalogInfoDialog({
           style={{
             display: 'flex',
             justifyContent: 'flex-end',
+            flexWrap: 'wrap',
             gap: 8,
             marginBlockStart: 4,
           }}

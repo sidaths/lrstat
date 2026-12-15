@@ -66,10 +66,11 @@ function gearPicker(
   const parts = [];
   if (brands.length) parts.push(brands.length === 1 ? brands[0] : `${brands.length} brands`);
   if (models.length) parts.push(models.length === 1 ? models[0] : `${models.length} ${noun}`);
-  const included = parts.join(' + ') || `All ${noun}`;
+  const defaultSummary = gear === 'camera' ? 'All cameras' : 'All lenses';
+  const included = parts.join(' + ') || defaultSummary;
   const summary = matchNone ? `No ${noun} (0)`
     : excluded.length ? `${included} · ${excluded.length} excluded` : included;
-  return { sections, value, summary };
+  return { sections, value, summary, defaultSummary };
 }
 
 // Camera filters in links target display names. Never retarget a saved
@@ -824,8 +825,8 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     filters.includeSuspectedClockResets ||
     yearSummary !== 'All years' ||
     cameraSpecsSummary !== 'All specs' ||
-    camera.summary !== 'All camera models' ||
-    lens.summary !== 'All lenses' ||
+    camera.summary !== camera.defaultSummary ||
+    lens.summary !== lens.defaultSummary ||
     locationSummary !== 'All locations' ||
     ratingSummary !== 'All ratings' ||
     editSummary !== 'All edits' ||
@@ -867,7 +868,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           id="camera"
           label="Camera Models"
           headerLabel="Camera Models"
-          defaultSummary="All camera models"
+          defaultSummary={camera.defaultSummary}
           summary={camera.summary}
           sections={camera.sections}
           value={camera.value}
@@ -880,7 +881,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           id="lens"
           label="Lenses"
           headerLabel="Lenses"
-          defaultSummary="All lenses"
+          defaultSummary={lens.defaultSummary}
           summary={lens.summary}
           sections={lens.sections}
           value={lens.value}
