@@ -58,6 +58,7 @@ export function createDefaultCleanupRules(): CleanupRules {
       ],
     },
     lensBrand: {
+      postRegexes: [],
       aliases: [
         { id: 'lens-brand-3', from: '100-400mm F5-6.3 DG DN OS', to: 'Sigma', enabled: true },
         { id: 'lens-brand-9', from: 'E 28-200mm F2.8-5.6 A071', to: 'Tamron', enabled: true },
@@ -207,27 +208,32 @@ export function applyFieldCleanup(rawValue: string, rules: FieldCleanupRules): s
  * 3) Fall back to 'Unknown'.
  */
 export function applyBrandLookup(cleanedValue: string, rules: FieldCleanupRules): string {
-  const value = cleanedValue.trim();
-  if (!value || value === 'Unknown') return 'Unknown';
+  return matchBrandLookup(cleanedValue, rules, false).brand;
+}
 
-  for (const alias of rules.aliases) {
-    if (alias.enabled && value === alias.from) {
-      return alias.to || 'Unknown';
-    }
-  }
+// Keep the matching rules for audit, even if an exact mapping supersedes
+// the pattern. Ordinary label-only callers can stop at the first match.
+export function matchBrandLookup(
+  cleanedValue: string, rules: FieldCleanupRules, includeOverridden = true,
+): { brand: string; alias?: AliasRule; pattern?: RegexRule } {
+  const value = cleanedValue.trim();
+  if (!value || value === 'Unknown') return { brand: 'Unknown' };
+
+  const alias = rules.aliases.find(a => a.enabled && a.from === value);
+  if (alias && !includeOverridden) return { brand: alias.to || 'Unknown', alias };
 
   for (const rx of rules.regexes) {
     if (!rx.enabled || !rx.pattern) continue;
     try {
       if (new RegExp(rx.pattern, 'i').test(value)) {
-        return rx.replacement.trim() || 'Unknown';
+        return { brand: (alias ? alias.to : rx.replacement.trim()) || 'Unknown', alias, pattern: rx };
       }
     } catch {
       // Ignore invalid user-entered regex patterns
     }
   }
 
-  return 'Unknown';
+  return { brand: alias?.to || 'Unknown', alias };
 }
 
 /**

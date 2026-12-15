@@ -93,7 +93,7 @@ function DecisionEditor({ selection, rows, profile, save }: {
   const { counts, error } = usePreview(scopes);
   const count = counts?.[0];
   const related = rows.filter(r => r.cameraRaw === cameraRaw && r.lensRaw === lensRaw);
-  const bodies = new Set(related.flatMap(r => r.bodies));
+  const bodies = new Set(related.flatMap(r => [...r.bodies.keys()]));
   if (decision?.body) bodies.add(decision.body);
   const missingSerial = bodies.has('') || bodies.has('Unknown');
   bodies.delete('');

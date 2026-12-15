@@ -257,11 +257,43 @@ function validatedCaptureSql() {
   )`;
 }
 
+function lensExpressions(rules: CleanupRules, forReview: boolean) {
+  return {
+    model: buildRegexListSql('mid_lens', rules.lens.postRegexes, false),
+    brand: buildBrandCaseSql('lm.lens', rules.lensBrand, (rx, i) =>
+      forReview ? String(i) : sqlQuote(rx.replacement.trim() || 'Unknown')),
+  };
+}
+
+// Run final replacements on distinct resolved brands with the same flags,
+// capture groups and whitespace handling as camera names.
+export function buildLensBrandNamesSql(rules: CleanupRules, brands: string[]): string {
+  const values = brands.map(brand => `(${sqlQuote(brand)})`).join(', ');
+  return `SELECT brand, ${buildRegexListSql('brand', rules.lensBrand.postRegexes, false)} AS formatted
+    FROM (VALUES ${values}) AS labels(brand)`;
+}
+
+// Every spelling with this exact key receives the same alias target. Run
+// the SQL stages on that one new string, without reading any photo rows.
+export function buildLensRenameSql(rules: CleanupRules, mid: string): string {
+  const { model, brand } = lensExpressions(rules, true);
+  return `WITH lens_mid AS (SELECT ${sqlQuote(mid)} AS mid_lens),
+    lens_clean AS (SELECT ${model} AS lens FROM lens_mid)
+    SELECT lm.lens AS model, ${brand} AS "patternIndex" FROM lens_clean lm`;
+}
+
 // Run the user's regexes in DuckDB once per spelling. The resolver also
 // needs the camera, so expand the result to observed pairs only.
-export function buildLensContextSql(rules: CleanupRules, decisions: readonly LensDecision[] = []): string {
+export function buildLensContextSql(
+  rules: CleanupRules, decisions: readonly LensDecision[] = [], forReview = false
+): string {
   const choices = decisions.filter(d => d.enabled);
-  const observed = choices.length
+  // In review the committed decision IDs already include body and date
+  // scope. Count those groups once, independently of any pending mapping.
+  const observed = forReview
+    ? `SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
+         lens_decision_id AS choice_id, COUNT(*) AS n FROM photos_clean GROUP BY ALL`
+    : choices.length
     ? `WITH ${validatedCaptureSql()}
        SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
          COALESCE(lens_raw, '') AS lens_raw, scope.choice_id
@@ -269,8 +301,7 @@ export function buildLensContextSql(rules: CleanupRules, decisions: readonly Len
     : `SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
          COALESCE(lens_raw, '') AS lens_raw, NULL::VARCHAR AS choice_id FROM photos_raw`;
   const lensRxExpr = buildRegexListSql('lens_raw', rules.lens.regexes);
-  const lensPostRxExpr = buildRegexListSql('mid_lens', rules.lens.postRegexes, false);
-  const brand = buildBrandCaseSql('lm.lens', rules.lensBrand, rx => sqlQuote(rx.replacement.trim() || 'Unknown'));
+  const { model, brand } = lensExpressions(rules, forReview);
   return `WITH
   distinct_lens AS (
     SELECT DISTINCT COALESCE(lens_raw, '') AS lens_raw FROM photos_raw
@@ -280,7 +311,7 @@ export function buildLensContextSql(rules: CleanupRules, decisions: readonly Len
   ),
   lens_mid AS (
     SELECT
-      l.lens_raw,
+      l.lens_raw, l.rx_val,
       COALESCE(a.to_val, NULLIF(TRIM(l.rx_val), ''), 'Unknown') AS mid_lens
     FROM lens_rx l
     LEFT JOIN (
@@ -289,8 +320,8 @@ export function buildLensContextSql(rules: CleanupRules, decisions: readonly Len
   ),
   lens_clean AS (
     SELECT
-      lens_raw,
-      ${lensPostRxExpr} AS lens
+      lens_raw, rx_val, mid_lens,
+      ${model} AS lens
     FROM lens_mid
   )
 SELECT
@@ -298,10 +329,14 @@ SELECT
   p.lens_raw AS "lensRaw",
   p.choice_id AS "decisionId",
   lm.lens AS model,
-  COALESCE(ab.to_val, ${brand}) AS brand
+  ${forReview
+    ? `lm.rx_val AS key, lm.mid_lens AS mid, ${brand} AS "patternIndex", p.n AS count`
+    : `COALESCE(ab.to_val, ${brand}) AS brand`}
 FROM (${observed}) p
 JOIN lens_clean lm ON lm.lens_raw = p.lens_raw
-LEFT JOIN alias_lens_brand ab ON ab.from_val = lm.lens`;
+${forReview
+    ? 'ORDER BY p.n DESC, p.camera_raw, p.lens_raw, p.choice_id'
+    : 'LEFT JOIN alias_lens_brand ab ON ab.from_val = lm.lens'}`;
 }
 
 // Preview and materialization must agree on missing serials, invalid

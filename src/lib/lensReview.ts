@@ -1,5 +1,5 @@
-import type { CleanupRules, LensDecision } from '../types/photo';
-import { applyBrandLookup, applyExactAlias, applyFieldCleanup, createDefaultCleanupRules } from './defaultCleanupRules';
+import type { AliasRule, CleanupRules, LensDecision, RegexRule } from '../types/photo';
+import { applyBrandLookup, applyFieldCleanup, createDefaultCleanupRules, matchBrandLookup } from './defaultCleanupRules';
 import { isMissingLens, matchesLensOptics, recognizeLens } from './lensEvidence';
 
 export type LensSource = 'confirmed' | 'inferred' | 'saved' | 'assigned' | 'unresolved' | 'missing';
@@ -20,7 +20,18 @@ interface LensIdentity extends LensContext {
   reason: string;
 }
 
+// A second lookup can replace the one on the cleaned model in DuckDB.
+// Record this at the branch that uses it. Equal labels do not tell us
+// which rule was used, or even which model was tested.
+interface LensResolution extends LensIdentity {
+  lookup?: { key: string; alias?: AliasRule; pattern?: RegexRule };
+  fallback?: string;
+  usedFallback?: boolean;
+}
+
 export interface LensBodyGroup extends LensIdentity {
+  /** Maker used for identification when the displayed brand has been formatted. */
+  maker?: string;
   mount: string;
   body: string;
   count: number;
@@ -31,8 +42,11 @@ export interface LensBodyGroup extends LensIdentity {
 type LensCandidate = Pick<LensBodyGroup, 'body' | 'model' | 'brand' | 'count' | 'firstDate' | 'lastDate'>;
 
 export interface LensReviewRow extends Omit<LensBodyGroup, 'body'> {
-  bodies: string[];
+  /** Body counts across dates, including rows with no serial. */
+  bodies: Map<string, number>;
   suggestions: LensCandidate[];
+  /** Only available when deliberately reopening a personal decision. */
+  editEvidence?: LensCandidate[];
 }
 
 const defaults = createDefaultCleanupRules();
@@ -47,7 +61,7 @@ function hasModelDetail(model: string, brand: string): boolean {
   return /\d/.test(label) && /[a-z]/i.test(detail);
 }
 
-function identify(context: LensContext, rules: CleanupRules): LensIdentity {
+function identify(context: LensContext, rules: CleanupRules): LensResolution {
   const { cameraRaw, lensRaw, model } = context;
   const base = { cameraRaw, lensRaw, model, decisionId: null };
   const renamed = model !== applyFieldCleanup(lensRaw, defaults.lens);
@@ -62,7 +76,7 @@ function identify(context: LensContext, rules: CleanupRules): LensIdentity {
     return {
       ...base, modelSource: renamed ? 'saved' : known ? 'confirmed' : 'unresolved',
       brand: context.brand ?? 'Unknown', brandSource: context.brand === null ? 'unresolved' : 'saved',
-      reason: 'Matched a saved cleanup rule',
+      reason: 'Matched a saved cleanup rule', fallback: evidence?.brand,
     };
   }
   if (isMissingLens(lensRaw)) {
@@ -73,26 +87,29 @@ function identify(context: LensContext, rules: CleanupRules): LensIdentity {
   }
   if (evidence) {
     // The brand audit also accepts the canonical name of a built-in lens.
-    const override = applyExactAlias(evidence.model, rules.lensBrand.aliases);
+    const alias = rules.lensBrand.aliases.find(a => a.enabled && a.from === evidence.model);
     return {
-      ...base, model: evidence.model, brand: override ?? evidence.brand,
-      modelSource: evidence.source, brandSource: override ? 'saved' : evidence.source,
-      reason: override ? 'Matched a saved brand mapping' : evidence.reason,
+      ...base, model: evidence.model, brand: alias?.to ?? evidence.brand,
+      modelSource: evidence.source, brandSource: alias ? 'saved' : evidence.source,
+      reason: alias ? 'Matched a saved brand mapping' : evidence.reason,
+      lookup: { key: evidence.model, alias }, fallback: evidence.brand, usedFallback: !alias,
     };
   }
   // The bundled formatting rule strips the Leica prefix. Keep reported brand
   // evidence even when the remaining name alone does not establish a model.
-  const prefix = /^Leica\s+/i.test(lensRaw) ? applyBrandLookup(lensRaw, rules.lensBrand) : 'Unknown';
-  const brand = context.brand ?? prefix;
+  const prefix = context.brand === null && /^Leica\s+/i.test(lensRaw)
+    ? matchBrandLookup(lensRaw, rules.lensBrand) : undefined;
+  const brand = context.brand ?? prefix?.brand ?? 'Unknown';
   const confirmed = brand !== 'Unknown';
   return {
     ...base, brand, brandSource: confirmed ? 'confirmed' : 'unresolved',
     modelSource: confirmed && !!context.brand && hasModelDetail(model, brand) ? 'confirmed' : 'unresolved',
     reason: confirmed ? 'Brand or model identifier in the reported description' : 'No identifying brand or model code',
+    lookup: prefix && { key: prefix.alias?.from ?? model, alias: prefix.alias, pattern: prefix.pattern },
   };
 }
 
-function assign(base: LensIdentity, choice: LensDecision, rules: CleanupRules): LensIdentity {
+function assign(base: LensResolution, choice: LensDecision, rules: CleanupRules): LensResolution {
   if (choice.unresolved) {
     return {
       ...base, model: isMissingLens(base.lensRaw) ? 'Unknown' : base.lensRaw, brand: 'Unknown',
@@ -103,30 +120,51 @@ function assign(base: LensIdentity, choice: LensDecision, rules: CleanupRules): 
   const model = choice.model?.trim() ?? base.model;
   let brand = choice.brand?.trim() ?? base.brand;
   let brandSource: LensSource = choice.brand ? 'assigned' : base.brandSource;
+  let { lookup, fallback, usedFallback } = base;
   if (!choice.brand && model !== base.model) {
-    brand = applyBrandLookup(model, rules.lensBrand);
-    if (brand === 'Unknown') brand = recognizeLens(base.cameraRaw, model)?.brand ?? 'Unknown';
+    const match = matchBrandLookup(model, rules.lensBrand);
+    lookup = { key: model, alias: match.alias, pattern: match.pattern };
+    fallback = recognizeLens(base.cameraRaw, model)?.brand;
+    usedFallback = match.brand === 'Unknown' && !!fallback;
+    brand = usedFallback ? fallback! : match.brand;
     brandSource = brand === 'Unknown' ? 'unresolved' : 'assigned';
   }
   return {
-    ...base, model, brand, brandSource, decisionId: choice.id,
+    ...base, model, brand, brandSource, decisionId: choice.id, lookup, fallback, usedFallback,
     modelSource: choice.model ? 'assigned' : base.modelSource,
     reason: choice.model ? 'Model assigned in this profile' : 'Brand assigned in this profile',
   };
 }
 
-// All chart dimensions, CSV labels and linked filter values use the same
-// readable key. Qualify ambiguous labels once across the whole catalog,
-// before any filters. A literal label may itself look like a qualified key.
+// Resolve the evidence before any display formatting. Changing a brand
+// spelling must never affect which lens was identified.
 export function resolveLenses(
   contexts: LensContext[], rules: CleanupRules, decisions: readonly LensDecision[]
 ) {
   const byId = new Map(decisions.map(choice => [choice.id, choice]));
-  const identities = contexts.map(context => {
+  return contexts.map(context => {
     const base = identify(context, rules);
-    return context.decisionId ? assign(base, byId.get(context.decisionId)!, rules) : base;
+    const choice = context.decisionId ? byId.get(context.decisionId) : undefined;
+    if (context.decisionId && !choice) throw new Error('Lens decisions changed. Refresh the review.');
+    return { ...(choice ? assign(base, choice, rules) : base), choice };
   });
+}
 
+export type LensLabelInput = { brand: string; model: string; choice?: LensDecision };
+
+// A model-only choice can still derive its maker from the rules. Respect
+// explicit assignments and keep missing evidence out of catch-all patterns.
+export function canFormatBrand(row: LensLabelInput) {
+  return !row.choice?.brand && !row.choice?.unresolved && row.brand !== 'Unknown';
+}
+
+// The final spelling determines which models need a suffix. Qualify once
+// across the whole catalog, even in previews of a single rule or name.
+export function labelLenses<T extends LensLabelInput>(rows: T[], formatted: ReadonlyMap<string, string>) {
+  const identities = rows.map(row => ({
+    ...row, beforeFormatting: row.brand,
+    brand: canFormatBrand(row) ? formatted.get(row.brand) ?? row.brand : row.brand,
+  }));
   const brands = new Map<string, Set<string>>();
   for (const { model, brand } of identities) {
     const group = brands.get(model) ?? new Set<string>();
@@ -147,7 +185,7 @@ export function resolveLenses(
       keys.set(JSON.stringify([model, brand]), key);
     }
   }
-  return identities.map(item => ({ ...item, key: keys.get(JSON.stringify([item.model, item.brand]))! }));
+  return identities.map(item => ({ ...item, chartName: keys.get(JSON.stringify([item.model, item.brand]))! }));
 }
 
 type Usage = Pick<LensBodyGroup, 'count' | 'firstDate' | 'lastDate'>;
@@ -169,10 +207,10 @@ export function groupLensReview(rows: LensBodyGroup[]): LensReviewRow[] {
     const key = JSON.stringify([item.cameraRaw, item.lensRaw, item.decisionId]);
     const group = groups.get(key);
     if (group) {
-      group.bodies.push(body);
+      group.bodies.set(body, (group.bodies.get(body) ?? 0) + item.count);
       addUsage(group, item);
     } else {
-      groups.set(key, { ...item, bodies: [body], suggestions: [] });
+      groups.set(key, { ...item, bodies: new Map([[body, item.count]]), suggestions: [] });
     }
     if (body && body !== 'Unknown' && !item.decisionId
         && item.modelSource === 'confirmed' && item.brandSource === 'confirmed') {
@@ -183,17 +221,21 @@ export function groupLensReview(rows: LensBodyGroup[]): LensReviewRow[] {
     }
   }
   for (const group of groups.values()) {
-    if (group.decisionId || group.brandSource !== 'unresolved' || group.modelSource !== 'unresolved') continue;
-    for (const body of group.bodies) {
+    if (!group.decisionId && (group.brandSource !== 'unresolved' || group.modelSource !== 'unresolved')) continue;
+    const matches: LensCandidate[] = [];
+    for (const body of group.bodies.keys()) {
       for (const item of evidence.get(bodyKey(group.cameraRaw, body)) ?? []) {
-        const { model, brand, count, firstDate, lastDate } = item;
+        const { model, count, firstDate, lastDate } = item;
+        const brand = item.maker ?? item.brand;
         if (!matchesLensOptics(group.lensRaw, model)) continue;
-        const candidate = group.suggestions.find(s => s.body === body && s.model === model && s.brand === brand);
+        const candidate = matches.find(s => s.body === body && s.model === model && s.brand === brand);
         if (candidate) addUsage(candidate, item);
-        else group.suggestions.push({ body, model, brand, count, firstDate, lastDate });
+        else matches.push({ body, model, brand, count, firstDate, lastDate });
       }
     }
-    group.suggestions.sort((a, b) => b.count - a.count);
+    matches.sort((a, b) => b.count - a.count);
+    if (group.decisionId) group.editEvidence = matches;
+    else group.suggestions = matches;
   }
   return [...groups.values()].sort((a, b) => b.count - a.count || a.lensRaw.localeCompare(b.lensRaw));
 }

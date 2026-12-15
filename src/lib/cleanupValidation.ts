@@ -33,7 +33,7 @@ export function checkCleanupInput(rules: Partial<CleanupRules>): void {
       if (!['regexes', 'postRegexes', 'aliases'].includes(group) || !Array.isArray(list)) {
         throw new Error(`${fields[key]} requires a list of rules for "${group}".`);
       }
-      if (group === 'postRegexes' && list.length && key !== 'camera' && key !== 'lens') {
+      if (group === 'postRegexes' && list.length && key !== 'camera' && key !== 'lens' && key !== 'lensBrand') {
         throw new Error(`${fields[key]} does not support post-cleanup patterns.`);
       }
       for (const rule of list as Partial<AliasRule & RegexRule>[]) {
@@ -62,7 +62,7 @@ export async function validateCleanupRules(
   for (const key of Object.keys(fields) as (keyof CleanupRules)[]) {
     const field = rules[key];
     for (const group of ['regexes', 'postRegexes'] as const) {
-      const usesJS = key === 'cropFactor' || key === 'lensBrand' || (key === 'lens' && group === 'regexes');
+      const usesJS = key === 'cropFactor' || (group === 'regexes' && (key === 'lensBrand' || key === 'lens'));
       for (const rule of field[group] ?? []) {
         if (!rule.enabled) continue;
         const label = `${fields[key]} pattern "${rule.pattern}"`;

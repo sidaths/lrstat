@@ -19,7 +19,9 @@ import {
   buildGpsBoundsClause,
   buildGpsPresenceSql,
   buildHeatmapQuery,
+  buildLensBrandNamesSql,
   buildLensContextSql,
+  buildLensRenameSql,
   buildLensScopeJoin,
   buildPopulationClauses,
   buildWhereClause,
@@ -44,7 +46,16 @@ import {
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
-import { groupLensReview, resolveLenses, type LensContext, type LensBodyGroup } from './lensReview';
+import type { LensBrandInput } from './lensBrandPreview';
+import {
+  canFormatBrand, groupLensReview, labelLenses, resolveLenses,
+  type LensContext, type LensBodyGroup, type LensLabelInput,
+} from './lensReview';
+
+export interface LensReviewInput extends LensBrandInput {
+  key: string;
+  mid: string;
+}
 
 export interface SummaryKpis {
   totalShots: number;
@@ -731,15 +742,17 @@ export class DuckDbEngine {
       }
 
       const contexts = await this.executeRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
-      const identities = resolveLenses(contexts, rules, decisions);
+      const identities = await this.resolveLensLabels(
+        resolveLenses(contexts, rules, decisions), rules, this.executeRows.bind(this),
+      );
       await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
         camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
-        model VARCHAR, lens_brand VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR
+        model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR
       )`);
       if (identities.length) {
         const values = identities.map(row => [
-          row.cameraRaw, row.lensRaw, row.decisionId, row.key, row.model,
-          row.brand, row.modelSource, row.brandSource, row.reason,
+          row.cameraRaw, row.lensRaw, row.decisionId, row.chartName, row.model,
+          row.brand, row.beforeFormatting, row.modelSource, row.brandSource, row.reason,
         ].map(s => s === null ? 'NULL' : sqlQuote(s)).join(', '));
         await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
       }
@@ -1302,16 +1315,58 @@ export class DuckDbEngine {
     return rows[0] ?? empty;
   }
 
+  labelLenses<T extends LensLabelInput>(rows: T[], rules: CleanupRules) {
+    return this.resolveLensLabels(rows, rules, this.runRows.bind(this));
+  }
+
+  // Editors wait for pending changes. The transaction itself must use
+  // executeRows for the same formatting query or it would wait for itself.
+  private async resolveLensLabels<T extends LensLabelInput>(
+    rows: T[], rules: CleanupRules, query: <R>(sql: string, label: string) => Promise<R[]>,
+  ) {
+    const formatted = new Map<string, string>();
+    if (rules.lensBrand.postRegexes?.some(rx => rx.enabled)) {
+      const brands = [...new Set(rows.filter(canFormatBrand).map(row => row.brand))];
+      if (brands.length) {
+        const values = await query<{ brand: string; formatted: string }>(
+          buildLensBrandNamesSql(rules, brands), 'lens:brandNames',
+        );
+        for (const row of values) formatted.set(row.brand, row.formatted);
+      }
+    }
+    return labelLenses(rows, formatted);
+  }
+
+  async queryLensBrandInputs(rules: CleanupRules): Promise<LensReviewInput[]> {
+    if (!this.hasData) return [];
+    return this.runRows<LensReviewInput>(buildLensContextSql(rules, [], true), 'lens:brandInputs');
+  }
+
+  async previewLensName(rules: CleanupRules, mid: string) {
+    const [draft] = await this.runRows<Pick<LensBrandInput, 'model' | 'patternIndex'>>(
+      buildLensRenameSql(rules, mid), 'lens:rename',
+    );
+    return draft;
+  }
+
   async queryLensReview() {
     if (!this.hasData) return [];
+    // Only the small lookup needs both maker spellings. Join after grouping
+    // so a formatting rule never changes the evidence for a suggestion.
     const rows = await this.runRows<LensBodyGroup>(`
-      SELECT COALESCE(camera_raw, '') AS "cameraRaw", COALESCE(lens_raw, '') AS "lensRaw", camera_mount AS mount,
-        COALESCE(camera_sn, '') AS body, lens_model AS model, lens_brand AS brand,
-        lens_model_source AS "modelSource", lens_brand_source AS "brandSource",
-        lens_reason AS reason, lens_decision_id AS "decisionId", COUNT(*) AS count,
-        MIN(capture_date)::VARCHAR AS "firstDate",
-        MAX(capture_date)::VARCHAR AS "lastDate"
-      FROM photos_clean GROUP BY ALL ORDER BY body`, 'lens:review');
+      WITH usage AS (
+        SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
+          lens_decision_id, camera_mount AS mount, COALESCE(camera_sn, '') AS body, COUNT(*) AS count,
+          MIN(capture_date)::VARCHAR AS "firstDate", MAX(capture_date)::VARCHAR AS "lastDate"
+        FROM photos_clean GROUP BY ALL
+      )
+      SELECT u.camera_raw AS "cameraRaw", u.lens_raw AS "lensRaw", u.mount, u.body,
+        u.count, u."firstDate", u."lastDate", lm.model, lm.lens_brand AS brand, lm.maker,
+        lm.model_source AS "modelSource", lm.brand_source AS "brandSource",
+        lm.reason, lm.decision_id AS "decisionId"
+      FROM usage u JOIN lens_map lm ON lm.camera_raw = u.camera_raw AND lm.lens_raw = u.lens_raw
+        AND lm.decision_id IS NOT DISTINCT FROM u.lens_decision_id
+      ORDER BY u.body`, 'lens:review');
     return groupLensReview(rows);
   }
 
