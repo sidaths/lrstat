@@ -1,0 +1,53 @@
+name: Performance
+
+on:
+  pull_request:
+  # A manual run compares two fresh builds of the same commit to measure noise.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  report:
+    name: Performance (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: base
+          persist-credentials: false
+      - name: Check out the proposed merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: candidate/.node-version
+          cache: npm
+          cache-dependency-path: |
+            base/package-lock.json
+            candidate/package-lock.json
+      - run: node --version && google-chrome --version
+      - name: Build both revisions
+        run: |
+          for dir in base candidate; do
+            (cd "$dir" && npm ci && npm run build)
+          done
+      - name: Measure both builds with the same harness
+        run: |
+          node candidate/scripts/report-performance.mjs measure --root base > base.json
+          node candidate/scripts/report-performance.mjs measure --root candidate > candidate.json
+          node candidate/scripts/report-performance.mjs compare base.json candidate.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Explain missing results
+        if: failure()
+        run: echo 'Performance comparison unavailable. Check the failed step before interpreting this run.' >> "$GITHUB_STEP_SUMMARY"

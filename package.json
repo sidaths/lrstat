@@ -22,6 +22,7 @@
     "test:storage": "node --test scripts/test-storage.mjs",
     "test:catalog": "node --test scripts/test-catalog.mjs",
     "bench:analytics": "vite-node src/benchmarks/analytics.ts",
+    "report:performance": "node scripts/report-performance.mjs",
     "test:watch": "vitest",
     "generate:sample": "vite-node scripts/generate-sample-catalog.mjs",
     "update:camera-db": "node scripts/update-camera-db.mjs",
