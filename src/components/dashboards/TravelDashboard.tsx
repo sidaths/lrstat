@@ -445,8 +445,10 @@ export function TravelDashboard({
     };
   }, [filters]);
 
+  const soleCountry = filters.countries.length === 1 ? filters.countries[0] : null;
   const handleCountryClick = (country: string) => {
-    if (country && country !== 'Unknown') onCrossFilter({ countries: [country] });
+    if (!country || country === 'Unknown') return;
+    onCrossFilter({ countries: country === soleCountry ? [] : [country] });
   };
 
   const handleDownloadMapPng = async () => {
@@ -633,7 +635,8 @@ export function TravelDashboard({
     : mapLoading || !visibleGpsStats?.items;
   const countrySubtitle = countryMapLoading ? 'Loading countries…'
     : worldRows.length === 0 ? 'No matching items with country names'
-    : `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · click a country to filter`;
+    : `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · ` +
+      (soleCountry ? 'click again to clear' : 'click a country to filter');
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
       countrySubtitle
@@ -951,13 +954,11 @@ export function TravelDashboard({
       <EChartCard
         className="col-6"
         title="Top Countries"
-        subtitle="Click a bar to filter by country"
+        subtitle={soleCountry ? 'Click again to clear the country filter' : 'Click a bar to filter by country'}
         loading={chartsLoading}
         emptyMessage={!chartsLoading && countryRows.length === 0 ? 'No matching items with country names' : undefined}
         option={countriesOption}
-        onPointClick={(p) => {
-          if (p.name) onCrossFilter({ countries: [p.name] });
-        }}
+        onPointClick={p => handleCountryClick(p.name)}
         onOpenInExplorer={() => onOpenInExplorer(TOP_COUNTRIES_CONFIG)}
       />
 

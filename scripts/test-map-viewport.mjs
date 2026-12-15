@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { registerTravelCountryCases } from './travel-country-cases.mjs';
 
 let browser, server, origin;
 before(async () => {
@@ -36,7 +37,7 @@ async function openMap(t, canvas, query = '') {
       };
     });
   }
-  await page.goto(origin + '/scripts/map-viewport.html' + query);
+  await page.goto(origin + (query.startsWith('/#/') ? query : '/scripts/map-viewport.html' + query));
   const stage = page.locator('.gps-map-stage');
   const button = name => page.getByRole('button', { name, exact: true });
   const subtitle = page.locator('.world-map-card .card-subtitle');
@@ -66,6 +67,8 @@ async function openMap(t, canvas, query = '') {
   };
   return { page, errors, stage, button, subtitle, waitForItems, clickMapCentre };
 }
+
+registerTravelCountryCases(openMap);
 
 for (const renderer of ['MapLibre', 'ECharts']) {
   test(`${renderer} zooms into a mixed GPS cluster without picking a country`, async t => {

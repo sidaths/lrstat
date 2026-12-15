@@ -642,6 +642,12 @@ Switching views preserves the camera within the new mode's zoom range
 and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
+Selecting a country on the Travel map, a single-country cluster or a
+**Top Countries** bar narrows the country filter to that name. Selecting
+it again clears just that filter. Test the actual filter state here.
+The map can show a single country because of a date or area selection
+even when the country filter is empty or includes several names.
+
 Use the normalized Natural Earth 1:10 million atlas for all catalogue
 country maps and the local cluster basemap. The extra detail matters for
 regional coastlines and small islands. Display resolution has no effect on
