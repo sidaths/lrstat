@@ -180,11 +180,23 @@ export function createEmptyFilterOptions(): FilterOptions {
   };
 }
 
-export interface ExplorerRow {
+export interface PopulationCounts {
+  row_count: number;
+  eligible_count?: number;
+  denominator_count?: number;
+}
+
+function populationCounts(row: PopulationCounts): PopulationCounts {
+  const counts: PopulationCounts = { row_count: Number(row.row_count) };
+  if (row.eligible_count !== undefined) counts.eligible_count = Number(row.eligible_count);
+  if (row.denominator_count !== undefined) counts.denominator_count = Number(row.denominator_count);
+  return counts;
+}
+
+export interface ExplorerRow extends PopulationCounts {
   x_val: string;
   series_val: string;
   metric_val: number | null;
-  row_count: number;
   x_median?: number | null;
   y_median?: number | null;
 }
@@ -194,11 +206,11 @@ function explorerRow(row: ExplorerRow): ExplorerRow {
     x_val: String(row.x_val ?? 'Unknown'),
     series_val: String(row.series_val ?? 'Total'),
     metric_val: row.metric_val === null ? null : Number(row.metric_val),
-    row_count: Number(row.row_count),
+    ...populationCounts(row),
   };
 }
 
-export interface HeatmapCell {
+export interface HeatmapCell extends Partial<PopulationCounts> {
   x_val: string;
   y_val: string;
   metric_val: number | null;
@@ -1175,7 +1187,7 @@ export class DuckDbEngine {
       x_val: String(r.x_val ?? 'Unknown'),
       y_val: String(r.y_val ?? 'Unknown'),
       metric_val: r.metric_val === null ? null : Number(r.metric_val),
-      row_count: Number(r.row_count),
+      ...populationCounts(r),
     }));
   }
 

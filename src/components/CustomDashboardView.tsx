@@ -23,7 +23,7 @@ import {
   packChartsIntoRows,
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
-import { COUNT_LABELS, METRIC_DEFINITIONS } from '../lib/metrics';
+import { metricLabel } from '../lib/metricPresentation';
 import { useExplorerData } from './useExplorerData';
 import type {
   ExplorerChartConfig,
@@ -71,8 +71,7 @@ function SavedChartCard({
   const { config } = chart;
   const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(config, filters);
 
-  const metric = METRIC_DEFINITIONS[config.metric];
-  const mLabel = config.metric === 'count' ? COUNT_LABELS[filters.media] : metric?.compactLabel ?? metric?.label;
+  const mLabel = metricLabel(config, filters.media, true);
 
   const summary = config.chartType === 'table'
     ? `${pagination.total.toLocaleString()} rows`
@@ -84,8 +83,8 @@ function SavedChartCard({
   const gridClass = 'col-12';
 
   const chartOptions = useMemo(
-    () => issue ? { option: {} } : buildExplorerCardOptions(config, rows, heatCells, theme),
-    [config, heatCells, rows, theme, issue]
+    () => issue ? { option: {} } : buildExplorerCardOptions({ ...config, media: filters.media }, rows, heatCells, theme),
+    [config, filters.media, heatCells, rows, theme, issue]
   );
 
   const nextWidthLabel: Record<SavedChart['width'], string> = {

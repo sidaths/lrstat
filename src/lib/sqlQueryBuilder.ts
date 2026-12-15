@@ -1113,6 +1113,19 @@ function measurementMedianSql(
   return `SELECT ${key}MEDIAN(${input}) AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
 }
 
+// COUNT(column) follows the same NULL rules as the measurement aggregate.
+// Keep COUNT(*) separately so an entirely unmeasured group is still visible.
+function eligibleCountSql(metric: MetricKey): string {
+  const { kind, inputs } = METRIC_DEFINITIONS[metric];
+  return kind === 'measurement' || kind === 'sum' ? `, COUNT(${inputs[0]}) AS eligible_count` : '';
+}
+
+// Reuse the denominator from the percentage expression, including the
+// pre-limit total carried forward by percentile ranking.
+function denominatorSql(metric: MetricKey, total: string): string {
+  return METRIC_DEFINITIONS[metric].kind === 'share' ? `, ${total} AS denominator_count` : '';
+}
+
 export const EXPLORER_PAGE_SIZE = 200;
 
 export function buildExplorerQuery(
@@ -1135,6 +1148,7 @@ export function buildExplorerQuery(
   const { kind, inputs } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
   const measurement = medianAxis(config) === 'y' ? inputs[0] : undefined;
+  const eligibleCount = eligibleCountSql(config.metric);
   const isCumulative = kind === 'running';
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
   const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
@@ -1177,7 +1191,7 @@ WITH ${readings}agg AS (
   SELECT
     ${measurement ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${metricExpr} AS metric_val,
-    CAST(COUNT(*) AS DOUBLE) AS row_count
+    CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}
   ${measurement ? 'FROM readings' : fromSql}
   GROUP BY 1
 )`;
@@ -1196,8 +1210,7 @@ ranked AS (
   FROM agg
 ),
 filtered AS (
-  SELECT x_val, metric_val, row_count, total_cnt
-  FROM ranked
+  SELECT * FROM ranked
   WHERE prev_cum < total_cnt * ${topFractionSql(config)}
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
@@ -1207,7 +1220,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count${pageCount}
+  row_count${eligibleCount ? ', eligible_count' : ''}${denominatorSql(config.metric, totalCount)}${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -1286,16 +1299,17 @@ x_totals AS (
 )` : breakdownCtes;
   const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC`;
   const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
+  const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
   const cells = `
 SELECT
   b.x_val,
   b.series_val${measurement ? sortColumns : ''},
   ${
     kind === 'share'
-      ? percentageSql('COUNT(*)', 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)')
+      ? percentageSql('COUNT(*)', withinX)
       : metricExpr
   } AS metric_val,
-  CAST(COUNT(*) AS DOUBLE) AS row_count${pageCount}
+  CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
 FROM bucketed b
 ${sortByMetric ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
@@ -1310,7 +1324,7 @@ displayed AS (${cells}
 medians AS (
   ${measurementMedianSql(measurement, 'bucketed', { bySeries: true, deduplicate: repeatedReadings })}
 )
-SELECT b.x_val, b.series_val, b.metric_val, b.row_count, m.y_median
+SELECT b.x_val, b.series_val, b.metric_val, b.row_count, b.eligible_count, m.y_median
 FROM displayed b
 JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
 ORDER BY ${orderBy}
@@ -1425,8 +1439,10 @@ export function buildHeatmapQuery(
   if (hideUnknown && xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
   if (hideUnknown && ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
   const fromSql = buildFromWithUnnest(whereSql, [xSpec, ySpec], conds);
-  const metricExpr = METRIC_DEFINITIONS[metric].kind === 'share'
-    ? percentageSql('COUNT(*)', 'SUM(COUNT(*)) OVER ()')
+  const share = METRIC_DEFINITIONS[metric].kind === 'share';
+  const gridTotal = 'SUM(COUNT(*)) OVER ()';
+  const metricExpr = share
+    ? percentageSql('COUNT(*)', gridTotal)
     : metricSql(metric);
 
   return `
@@ -1434,7 +1450,7 @@ SELECT
   ${xSpec.selectExpr} AS x_val,
   ${ySpec.selectExpr} AS y_val,
   ${metricExpr} AS metric_val,
-  COUNT(*) AS row_count
+  COUNT(*) AS row_count${eligibleCountSql(metric)}${denominatorSql(metric, gridTotal)}
 ${fromSql}
 GROUP BY 1, 2
 ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, ${ySpec.orderExpr} ASC NULLS LAST

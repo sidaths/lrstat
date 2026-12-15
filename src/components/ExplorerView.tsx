@@ -25,7 +25,8 @@ import {
 } from '../lib/explorerOptions';
 import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
 import { medianAxis, medianOption } from '../lib/medianRules';
-import { formatMetricCell, METRIC_DEFINITIONS, COUNT_LABELS } from '../lib/metrics';
+import { countUnit, denominatorScope, metricLabel } from '../lib/metricPresentation';
+import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
@@ -333,7 +334,7 @@ function ExplorerLimit({ config, target, patch }: ExplorerLimitProps) {
       />
       {percentile && (
         <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          Includes top {target} covering {shown}% of shots (max 50)
+          Targets {shown}% coverage (up to 50 {target})
         </span>
       )}
     </div>
@@ -391,8 +392,8 @@ export function ExplorerView({
     ...group,
     options: group.options.map(option => {
       const reason = metricIssue(config, option.value);
-      if (reason) return { ...option, disabled: true, description: reason };
-      return option.value === 'count' ? { ...option, label: COUNT_LABELS[filters.media] } : option;
+      const label = metricLabel({ ...config, metric: option.value }, filters.media);
+      return reason ? { ...option, label, disabled: true, description: reason } : { ...option, label };
     }),
   }));
   if (!metric) {
@@ -403,7 +404,7 @@ export function ExplorerView({
   }
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
-  const mLabel = config.metric === 'count' ? COUNT_LABELS[filters.media] : metric?.label ?? 'Choose a metric';
+  const mLabel = metricLabel(config, filters.media);
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
   const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
     : config.xDim === 'year' || config.xDim === 'year_month' ? 'Median Capture Date'
@@ -417,20 +418,18 @@ export function ExplorerView({
   const autoTitle =
     config.chartType === 'heatmap'
       ? `${mLabel}: ${xLabel} × ${yLabel}`
-      : bLabel
-        ? `${mLabel} by ${xLabel} (${bLabel})`
-        : `${mLabel} by ${xLabel}`;
+      : bLabel && metric?.kind === 'share'
+        ? `${bLabel} ${mLabel}`
+        : bLabel ? `${mLabel} by ${xLabel} (${bLabel})` : `${mLabel} by ${xLabel}`;
 
   const chartOptions = useMemo(
-    () => issue ? { option: {} } : buildExplorerCardOptions(config, rows, heatCells, theme),
-    [config, heatCells, rows, theme, issue]
+    () => issue ? { option: {} } : buildExplorerCardOptions({ ...config, media: filters.media }, rows, heatCells, theme),
+    [config, filters.media, heatCells, rows, theme, issue]
   );
 
   const tableRows = useMemo(
     () => config.chartType === 'heatmap'
-      ? heatCells.map(({ x_val, y_val, metric_val, row_count }) => ({
-          x_val, series_val: y_val, metric_val, row_count,
-        }))
+      ? heatCells.map(({ y_val, ...cell }) => ({ ...cell, series_val: y_val }))
       : rows,
     [config.chartType, heatCells, rows]
   );
@@ -445,13 +444,22 @@ export function ExplorerView({
   }, [queryConfig, filters]);
 
   const downloadCsv = (data: readonly ExplorerRow[]) => {
-    const header = ['x_value', 'series', 'metric_value', 'row_count'].join(',');
+    const header = [
+      'x_value', 'series', 'metric_value', 'row_count', 'count_unit',
+      'eligible_count', 'denominator_count', 'denominator_scope',
+    ].join(',');
+    const unit = countUnit(config, filters.media);
+    const scope = denominatorScope(config);
     const lines = data.map((r) =>
       [
         `"${r.x_val.replace(/"/g, '""')}"`,
         `"${r.series_val.replace(/"/g, '""')}"`,
         formatMetricCell(r.metric_val, 'csv'),
         r.row_count,
+        unit,
+        r.eligible_count,
+        scope === 'group' ? r.row_count : r.denominator_count,
+        scope,
       ].join(',')
     );
     const blob = new Blob([[header, ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
