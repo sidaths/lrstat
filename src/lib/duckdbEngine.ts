@@ -13,6 +13,7 @@ import type {
 import {
   buildAreaExactMedianQuery,
   buildCleanupViewSql,
+  buildCountryInputsSql,
   buildExplorerQuery,
   buildFacetCondition,
   buildGpsBoundsClause,
@@ -30,6 +31,7 @@ import {
 import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
+import { projectCountryAliases, type CountryValue } from './countryPreview';
 import { perfMonitor } from './perfMonitor';
 import {
   applyBrandLookup,
@@ -1373,6 +1375,12 @@ export class DuckDbEngine {
       GROUP BY scope.idx`, 'lens:preview');
     for (const row of rows) counts[row.idx] = row.n;
     return counts;
+  }
+
+  async queryCountryValues(rules: CleanupRules): Promise<CountryValue[]> {
+    if (!this.hasData) return [];
+    const values = await this.runRows<Omit<CountryValue, 'name'>>(buildCountryInputsSql(rules), 'country:values');
+    return projectCountryAliases(rules, values);
   }
 
   async queryRawValueAudit(

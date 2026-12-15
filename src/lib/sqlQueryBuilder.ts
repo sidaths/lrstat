@@ -318,6 +318,17 @@ export function buildLensScopeJoin(choices: readonly LensDecision[], date: strin
     AND (scope.last_day IS NULL OR ${date} <= scope.last_day)`;
 }
 
+// Preserve individual spellings even if a replacement makes them share a
+// key. DuckDB capture syntax must agree with the committed country rules.
+export function buildCountryInputsSql(rules: CleanupRules): string {
+  return `WITH distinct_ctry AS (
+    SELECT COALESCE(country_raw, '') AS country_raw, COUNT(*) AS count
+    FROM photos_raw GROUP BY 1
+  )
+  SELECT country_raw AS raw, ${buildRegexListSql('country_raw', rules.country.regexes)} AS key, count
+  FROM distinct_ctry ORDER BY count DESC, country_raw`;
+}
+
 /**
  * Builds SQL that materializes `photos_clean` as a DuckDB table using
  * distinct-value lookup CTEs so regexes and alias joins evaluate once per
@@ -332,6 +343,9 @@ export function buildCleanupViewSql(
   const camPostRxExpr = buildRegexListSql('mid_camera', rules.camera.postRegexes, false);
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   const camBrandCase = buildBrandCaseSql('cm.camera', rules.cameraBrand);
+  // As in canRenameCountry, never alias a missing spelling or a pattern
+  // result stripped to Unknown. A deliberate replacement label survives.
+  const missingCountry = '[\\s\\p{Z}]*(unknown)?[\\s\\p{Z}]*';
   const computedFocal35Expr =
     'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.focal_length * cm_db.crop_factor, 1) ELSE NULL END';
   const nativeFocal35 = options?.hasNativeFocal35
@@ -398,6 +412,8 @@ WITH
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
+      AND NOT regexp_full_match(c.country_raw, '${missingCountry}', 'i')
+      AND NOT regexp_full_match(c.rx_val, '${missingCountry}', 'i')
   ),
   ${validatedCaptureSql()},
   enriched AS (
