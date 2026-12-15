@@ -572,13 +572,22 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       track.addEventListener('scrollend', handleSettled, { passive: true });
     }
 
+    let trackWidth = track.clientWidth;
     const ro = new ResizeObserver(() => {
-      if (tweenRafRef.current !== null) return;
+      if (track.clientWidth === trackWidth) return;
+      trackWidth = track.clientWidth;
+      // A tween targets a pixel offset computed for the previous width.
+      const interrupted = tweenRafRef.current !== null;
+      if (interrupted) {
+        cancelActiveTween();
+        setOutgoingNeighbour(null);
+      }
       const targetLeft = getTargetScrollLeft(activeIdxRef.current);
       if (targetLeft !== null && Math.abs(track.scrollLeft - targetLeft) > 2) {
         lastProgrammaticLeftRef.current = targetLeft;
         track.scrollTo({ left: targetLeft, behavior: 'auto' });
       }
+      if (interrupted) handleSettled();
     });
     ro.observe(track);
 
