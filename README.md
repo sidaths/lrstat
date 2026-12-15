@@ -113,6 +113,7 @@ compare query timings.
 | `npm run bench:analytics` | Time local queries on the sample or pass `-- path/to/catalog.lrstat` |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |
+| `npm run update:lens-db` | Refresh `public/lensfun.json` from Lensfun. Pass `-- /path/to/lensfun.tar.gz` to use a local Git archive. |
 | `npm run update:iphone-db` | Fetch latest Apple iPhone EXIF identifier mappings and rebuild `src/lib/iphoneModelAliases.ts` |
 
 ---
@@ -169,7 +170,8 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 
 LRStat bundles compact, offline reference datasets derived from the following open-source projects:
 
-- **[Lensfun](https://github.com/lensfun/lensfun)** (`CC-BY-SA-3.0`) — Primary EXIF camera crop-factor database.
+- **[Lensfun](https://github.com/lensfun/lensfun)** supplies camera crop factors and the [lens reference index](public/lensfun.json). Both credit the Lensfun contributors and use [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The lens index records the source revision. LRStat selects interchangeable lenses, normalizes makers and mounts, combines duplicate names and omits calibrations.
+- **[Canon Camera Museum](https://global.canon/en/c-museum/lens.html)** supplies the [verified marketed months](scripts/canon-marketed.json) for exact Canon model and mount matches. Each entry records the product identifier. Dates provide context for review and do not restrict choices.
 - **[LeaveStyleCode CameraDatabase](https://github.com/leavestylecode/CameraDatabase)** (`MIT`) — Secondary digital camera crop-factor and specification dataset.
 - **[AliceVision SensorDB](https://github.com/alicevision/sensordb)** (`MPL-2.0`) — Tertiary EXIF sensor-width database covering drones, compacts, and legacy bodies.
 - **[apple-device-identifiers](https://github.com/kyle-seongwoo-jun/apple-device-identifiers)** (`MIT`) — Hardware identifier to marketing name mappings for baked iPhone EXIF aliases (`src/lib/iphoneModelAliases.ts`).

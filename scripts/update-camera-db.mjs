@@ -586,7 +586,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+// The optional lens reference updater reads the same archive and needs
+// exactly the same mount names as the camera records.
+export { LENSFUN_TAR_URL, cleanMount, extractTarFiles, fetchBuffer, parseTagValues };
+
+if (process.argv[1] === __filename) main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
