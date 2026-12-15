@@ -210,14 +210,17 @@ test('Explorer remembers median choices in history and saved cards', async t => 
     const line = option.series.find(s => s.markLine)?.markLine.data[0];
     if (axis === 'x') return option.xAxis.length === 2 && Number.isFinite(line?.xAxis);
     if (option.xAxis.length !== 1) return false;
-    return axis === 'y' ? line?.yAxis === 400 && line.label.show : !line;
+    return axis === 'y'
+      ? line?.yAxis === 400 && line.lineStyle.opacity === 1 && line.label.show &&
+        line.label.formatter === 'Median photo ISO: 400'
+      : !line;
   }, { axis, savedCard });
   const chooseMetric = async metric => {
     await page.locator('#exp-metric').click();
     await page.locator(`[role=option][id$="-opt-${metric}"]`).click();
   };
   const dates = page.getByRole('checkbox', { name: /Median Capture Date/ });
-  const iso = page.getByRole('checkbox', { name: /Median ISO/ });
+  const iso = page.getByRole('checkbox', { name: 'Median photo ISO · horizontal line', exact: true });
   assert.equal(await dates.isChecked(), true);
   await expectLine('x');
   await dates.uncheck();
@@ -247,6 +250,50 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   await button(page, 'Pick Rate by Lens').click();
   assert.equal(await page.locator('#exp-median').count(), 0);
   assert.doesNotMatch(hash(page), /e\.median/);
+});
+
+test('Explorer keeps a single median label visible and reveals breakdown labels on hover', async t => {
+  const route = '#/explorer?sample=1&e.type=area&e.x=year_month&e.m=avg_iso&e.median=y';
+  const page = await start(t, `${route}&e.by=none`);
+  const plot = page.locator('.chart-host').first();
+
+  for (const breakdown of ['none', 'camera']) {
+    const multiple = breakdown === 'camera';
+    if (multiple) await page.goto(`${origin}/${route}&e.by=${breakdown}`);
+    await plot.scrollIntoViewIfNeeded();
+    const expectMedian = visible => page.waitForFunction(async ({ multiple, visible }) => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      const chart = echarts.getInstanceByDom(document.querySelector('.chart-host'));
+      const markers = chart?.getOption().series?.flatMap(s => s.markLine?.data ?? []) ?? [];
+      if (multiple ? markers.length < 2 : markers.length !== 1) return false;
+      const visibleLines = markers.filter(m => Number.isFinite(m.yAxis) && m.lineStyle.opacity === 1);
+      if (visibleLines.length !== 1 || (!multiple && visibleLines[0].yAxis !== 400)) return false;
+      if (visibleLines[0].label.show !== visible) return false;
+      // Check the painted text too. A merged option can leave a stale label on the canvas.
+      const labels = chart.getZr().storage.getDisplayList()
+        .filter(el => el.type === 'tspan' && el.style.text?.startsWith('Median photo ISO:'));
+      if (!visible) return labels.length === 0;
+      return labels.length === 1 && visibleLines[0].label.fontWeight === 'normal' &&
+        (multiple ? /^Median photo ISO: [\d,.]+$/.test(labels[0].style.text)
+          : labels[0].style.text === 'Median photo ISO: 400');
+    }, { multiple, visible });
+
+    await expectMedian(!multiple);
+    const { x, y, top } = await plot.evaluate(async host => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      const chart = echarts.getInstanceByDom(host);
+      const [series] = chart.getOption().series;
+      const readings = series.data.flatMap((value, index) => Number.isFinite(value) ? [[index, value]] : []);
+      const [px, py] = chart.convertToPixel({ seriesIndex: 0 }, readings[Math.floor(readings.length / 2)]);
+      const rect = host.getBoundingClientRect();
+      return { x: rect.left + px, y: rect.top + py, top: rect.top };
+    });
+    await page.mouse.move(x, y);
+    await expectMedian(true);
+    await page.mouse.move(x, top + 7);
+    await expectMedian(!multiple);
+    await page.mouse.move(0, 0);
+  }
 });
 
 test('manual fragment edits and history restore Cleanup without transferring a draft', async t => {

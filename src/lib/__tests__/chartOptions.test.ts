@@ -867,7 +867,7 @@ describe('chartOptions theming', () => {
 
     expect(areaOpt.series).toHaveLength(2);
     const helper = areaOpt.series[1];
-    expect(helper.name).toBe('');
+    expect(helper.name).toBe('Total');
     expect(helper.xAxisIndex).toBe(1);
     expect(helper.silent).toBe(true);
     expect(helper.markLine?.data).toHaveLength(1);
@@ -1088,7 +1088,7 @@ describe('chartOptions theming', () => {
     const markers = option.series.filter(s => s.markLine);
     expect(markers.map(s => s.name)).toEqual(['Other']);
     expect(markers[0].markLine?.data[0]).toMatchObject({
-      xAxis: 0.5, label: { formatter: 'Median: ISO 400 · Other' },
+      xAxis: 0.5, label: { formatter: 'Median: ISO 400' },
     });
     // No measurement is different from precomputed charts with no median field.
     expect(computeAreaMedian(['250–400'], [1], 'iso_bucket', null)).toBeNull();
@@ -1496,8 +1496,14 @@ describe('chartOptions theming', () => {
     }).series[1];
     expect(singleMedianSeries.silent).toBe(true);
     expect(singleMedianSeries.markLine?.silent).toBe(true);
-    expect(hasMultiSeriesMedians(singleHourRaw)).toBe(false);
-    expect(buildActiveMultiSeriesMedianPatch(singleHourRaw, 'Total')).toBeNull();
+    expect(hasMultiSeriesMedians(singleHourRaw)).toBe(true);
+    expect(singleHourRaw.series).toMatchObject([
+      { triggerLineEvent: true },
+      { markLine: { data: [{ lineStyle: { opacity: 1 }, label: { show: true } }] } },
+    ]);
+    expect(buildActiveMultiSeriesMedianPatch(singleHourRaw, null)?.series).toMatchObject([
+      { markLine: { data: [{ label: { show: true, formatter: 'Median: 13:00' } }] } },
+    ]);
 
     for (const chartType of ['line', 'area'] as const) {
       const rawOpt = buildSeriesOption(
@@ -1553,11 +1559,11 @@ describe('chartOptions theming', () => {
       expect(helper1.name).toBe('Leica Q3');
       expect(helper0.xAxisIndex).toBe(1);
       expect(helper1.xAxisIndex).toBe(1);
-      expect(helper0.silent).toBe(false);
-      expect(helper1.silent).toBe(false);
+      expect(helper0.silent).toBe(true);
+      expect(helper1.silent).toBe(true);
       expect(helper0.tooltip).toEqual({ show: false });
       expect(helper0.emphasis).toEqual({ disabled: true });
-      expect(helper0.markLine?.silent).toBe(false);
+      expect(helper0.markLine?.silent).toBe(true);
       expect(helper0.markLine?.tooltip).toEqual({ show: false });
       expect(helper0.markLine?.emphasis).toEqual({ disabled: true });
       expect(helper0.markLine?.data[0].emphasis).toEqual({ disabled: true });
@@ -1568,7 +1574,7 @@ describe('chartOptions theming', () => {
         opacity: 1,
       });
       expect(helper0.markLine?.data[0].label).toMatchObject({
-        formatter: 'Median: 28 mm · Sony A7 IV',
+        formatter: 'Median: 28 mm',
         show: false,
         opacity: 0,
       });
@@ -1578,7 +1584,7 @@ describe('chartOptions theming', () => {
         opacity: 1,
       });
       expect(helper1.markLine?.data[0].label).toMatchObject({
-        formatter: 'Median: 42 mm · Leica Q3',
+        formatter: 'Median: 42 mm',
         show: false,
         opacity: 0,
       });
@@ -1613,7 +1619,8 @@ describe('chartOptions theming', () => {
       expect(activePatch.series[0].markLine.data[0].label).toMatchObject({
         show: true,
         opacity: 1,
-        formatter: 'Median: 28 mm · Sony A7 IV',
+        formatter: 'Median: 28 mm',
+        fontWeight: 'normal',
       });
       expect(activePatch.series[0].markLine.blur).toEqual({
         lineStyle: { opacity: 1 },
