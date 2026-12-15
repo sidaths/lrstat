@@ -70,7 +70,7 @@ const WELCOME_FEATURES: WelcomeFeature[] = [
   {
     id: 'culling',
     tone: 'violet',
-    title: 'Culling & AI Develop Insights',
+    title: 'Culling & Develop Insights',
     description:
       'Compare pick rates, star ratings, color labels, virtual copies, AI masks, Denoise, and HDR/Pano merge workflows.',
     icon: <Wand2 size={18} aria-hidden="true" />,
@@ -137,8 +137,8 @@ export function WelcomeView({
         <h2>Explore Every Detail of Your Lightroom Library</h2>
         <p className="welcome-lead">
           LRStat scans your local <code>.lrcat</code> catalog read-only in the browser to turn
-          EXIF, camera &amp; lens gear, GPS locations, culling flags, keywords, and AI develop edits
-          into interactive dashboards — with zero uploads and portable <code>.lrstat</code>{' '}
+          EXIF, camera &amp; lens gear, GPS locations, culling flags, keywords, and Develop edits
+          into interactive dashboards. All with zero uploads and portable <code>.lrstat</code>{' '}
           snapshots.
         </p>
 

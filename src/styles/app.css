@@ -2210,6 +2210,7 @@
   max-inline-size: 640px;
   font-size: 15px;
   line-height: 1.6;
+  text-wrap: pretty;
 }
 
 .welcome-actions {
