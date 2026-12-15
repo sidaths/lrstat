@@ -44,7 +44,9 @@ explain which results are safe to reuse.
    category must use all its eligible rows, even if only some series are
    shown. Keep [the analytics definitions](analytics-semantics.md) in sync.
 3. Check the chart combinations in `explorerRules.ts`, sort order, gaps and
-   median eligibility. A missing reading stays blank in a numeric CSV cell
+   [median eligibility](../src/lib/medianRules.ts). Each measurement
+   metric declares one source column for its horizontal reference. Check
+   its unit and displayed precision on both axes. A missing reading stays blank in a numeric CSV cell
    and appears as a dash in a table. Preserve the precision of the source
    aggregate when a dashboard rounds differently.
 4. Add an independent result to `explorerBreakdown.test.ts`. It uses three
