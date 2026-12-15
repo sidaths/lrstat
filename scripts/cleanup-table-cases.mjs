@@ -79,4 +79,49 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
     await link.locator('.cleanup-dot').waitFor();
     assert.equal(await queueBadge.innerText(), '1');
   });
+
+  test('lens column filters compose with the queue and badges follow the saved snapshot, including Undo', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Pending.lrstat', 5, {
+      camera_raw: Array(5).fill('ILCE-7R'), camera_sn: Array(5).fill('A'),
+      lens_raw: ['70-200mm F4 OSS', '70-200mm F4 OSS', '70-200mm F4 OSS', 'Mandler 35mm f/2', 'Mandler 35mm f/2'],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    const link = page.getByRole('link', { name: 'Cleanup Rules', exact: true });
+    await link.locator('.cleanup-dot').waitFor();
+    await link.click();
+    const category = button(page.getByRole('group', { name: 'Rule category' }), 'Lenses');
+    const badge = category.locator('.cleanup-badge');
+    assert.equal(await badge.innerText(), '2');
+    await category.click();
+    const panel = page.getByRole('region', { name: 'Lenses', exact: true });
+    const count = name => button(panel, name).locator('.cleanup-badge').innerText();
+    assert.equal(await count('Needs review (2)'), '2');
+    assert.equal(await count('All groups (2)'), '2');
+    assert.equal(await count('Decisions (0)'), '0');
+    await page.setViewportSize({ width: 320, height: 840 });
+    const rows = panel.locator('tbody tr[aria-current]');
+    await button(panel, 'Sort by Items').click();
+    assert.match(await rows.first().innerText(), /Mandler/);
+    await button(panel, 'Filter Identification').click();
+    await filter(panel, 'Identification').fill('Unknown brand');
+    for (const section of ['.main-nav', '.cleanup-categories .segmented', '.camera-views', '.review-columns', '.review-query-row']) {
+      assert.ok(await page.locator(section).evaluate(el => el.scrollWidth <= el.clientWidth + 1), section);
+    }
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.first().innerText(), /70-200/);
+    assert.equal(await badge.innerText(), '2');
+    await button(panel, 'Already correct').click();
+    assert.equal(await count('Needs review (1)'), '1');
+    assert.equal(await count('Decisions (1)'), '1');
+    assert.equal(await badge.innerText(), '1');
+    await button(panel, 'Undo').click();
+    assert.equal(await count('Needs review (2)'), '2');
+    assert.equal(await count('Decisions (0)'), '0');
+    assert.equal(await badge.innerText(), '2');
+    assert.equal(await rows.count(), 1);
+    await filter(panel, 'Identification').press('Escape');
+    assert.equal(await rows.count(), 2);
+  });
 }

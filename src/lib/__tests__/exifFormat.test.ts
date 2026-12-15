@@ -181,8 +181,8 @@ describe('exifFormat', () => {
   });
 
   it('extracts trip/shoot name from nested date folders', () => {
-    expect(extractShootName('2026', '2026.01.17-26 Tenerife/2026-01-23/')).toBe('2026.01.17-26 Tenerife');
-    expect(extractShootName('2024', '2024.05 Faroe Islands/')).toBe('2024.05 Faroe Islands');
+    expect(extractShootName('2026', 'Events/2026.05.02-04 Field trip/2026-05-03/')).toBe('2026.05.02-04 Field trip');
+    expect(extractShootName('2024', '2024.05 Studio/')).toBe('2024.05 Studio');
     expect(extractShootName('Lobby', '')).toBe('Lobby');
   });
 });

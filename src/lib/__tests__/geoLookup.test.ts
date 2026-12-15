@@ -83,8 +83,8 @@ describe('geoLookup', () => {
 
   it('reverse-geocodes GPS coordinates offline (including antimeridian countries)', async () => {
     await preloadTestCountryLookup();
-    // Central Sri Lanka (from ss.lrcat GPS-only sample: 6.84, 80.51)
-    expect(lookupCountryByCoords(6.8404, 80.5168)).toBe('Sri Lanka');
+    // Synthetic inland point, well away from the coastal fallback.
+    expect(lookupCountryByCoords(7.5, 80.5)).toBe('Sri Lanka');
     // London, UK
     expect(lookupCountryByCoords(51.5074, -0.1278)).toBe('United Kingdom');
     // Tokyo, Japan
@@ -96,8 +96,8 @@ describe('geoLookup', () => {
     expect(lookupCountryByCoords(25.0, -40.0)).toBeNull();
     expect(lookupCountryByCoords(25.0, -40.0)).toBeNull();
     // A nearby coordinate and an exact repeat still find the same country.
-    expect(lookupCountryByCoords(6.8405, 80.5169)).toBe('Sri Lanka');
-    expect(lookupCountryByCoords(6.8404, 80.5168)).toBe('Sri Lanka');
+    expect(lookupCountryByCoords(7.5001, 80.5001)).toBe('Sri Lanka');
+    expect(lookupCountryByCoords(7.5, 80.5)).toBe('Sri Lanka');
   });
 
   it.each([

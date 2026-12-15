@@ -1,0 +1,29 @@
+.lens-completions {
+  position: fixed;
+  z-index: 1000;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+}
+
+.lens-completions [role='option'] {
+  cursor: pointer;
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+}
+
+.lens-completions [role='option']:hover {
+  background: var(--bg-elevated);
+}
+
+.lens-completions [aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}

@@ -72,6 +72,31 @@ function gearPicker(
   return { sections, value, summary };
 }
 
+// Camera filters in links target display names. Never retarget a saved
+// filter after a rename or infer that a model vanished just because the
+// current date range contains no matching photos.
+function MissingCameraFilters({ filters, onChange }: Omit<GlobalFilterBarProps, 'options'>) {
+  const { cameras, cameraBrands, excludedCameras } = filters;
+  if (!cameras.length && !cameraBrands.length && !excludedCameras.length) return null;
+  const index = duckdbEngine.gearBrands.cameras;
+  const brands = new Set(cameraBrands.length ? [...index.values()].flat() : []);
+  const missing = [...cameraBrands.filter(b => !brands.has(b)), ...cameras.filter(c => !index.has(c))];
+  const excluded = excludedCameras.filter(c => !index.has(c));
+  if (!missing.length && !excluded.length) return null;
+  return <div className="sample-banner" role="status">
+    <span style={{ overflowWrap: 'anywhere' }}>
+      {!!missing.length && <>Selected cameras or brands missing from this catalog — {missing.join(', ')}. </>}
+      {!!excluded.length && <>These camera exclusions have no effect — {excluded.join(', ')}.</>}
+    </span>
+    <button type="button" className="btn btn-sm" onClick={() => onChange({
+      ...filters,
+      cameras: cameras.filter(c => index.has(c)),
+      cameraBrands: cameraBrands.filter(b => brands.has(b)),
+      excludedCameras: excludedCameras.filter(c => index.has(c)),
+    })}>Remove missing camera filters</button>
+  </div>;
+}
+
 export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarProps) {
   const patch = (partial: Partial<GlobalFilters>) => onChange({ ...filters, ...partial });
 
@@ -964,6 +989,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           ))}
         </div>
       )}
+      <MissingCameraFilters filters={filters} onChange={onChange} />
     </search>
   );
 }

@@ -1,173 +1,216 @@
-.lens-review {
-  overflow-wrap: anywhere;
-}
-
-.lens-review .lens-toolbar,
-.lens-review .lens-actions,
-.lens-review .lens-inline {
+.lens-filters,
+.lens-actions,
+.lens-common-actions,
+.lens-scope-summary,
+.lens-dates {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.lens-review .lens-toolbar,
-.lens-review .lens-actions,
-.lens-review .segmented {
   flex-wrap: wrap;
+  gap: 6px;
 }
 
-.lens-review .lens-toolbar {
-  justify-content: space-between;
+.lens-filters {
+  color: var(--text-secondary);
+  font-size: 12px;
+  gap: 10px;
 }
 
-.lens-review .lens-actions {
+.lens-filters .btn {
+  margin-inline-start: auto;
+}
+
+.lens-actions {
   justify-content: flex-end;
 }
 
-.lens-review .filter-field {
+/* Keep Review in the same column when the extra shortcut would push
+   only Skip onto another line. Let the shortcut wrap as a unit instead. */
+.lens-common-actions {
+  justify-content: inherit;
   max-inline-size: 100%;
 }
 
-.lens-review .filter-field input[type='text'] {
-  inline-size: 210px;
+@container (min-width: 1040px) {
+  .lens-actions,
+  .lens-common-actions {
+    flex-wrap: nowrap;
+  }
 }
 
-.lens-review .table-wrap {
-  max-block-size: min(420px, 55dvh);
+.lens-workspace th {
+  /* Disabled controls create stacking contexts as the rows scroll. */
+  z-index: 1;
 }
 
-.lens-review .num {
-  white-space: nowrap;
+.lens-workspace.editing tr > :nth-child(4) {
+  display: none;
 }
 
-.lens-review small {
-  display: block;
+.lens-workspace.editing th:is(:first-child, :nth-child(2)) {
+  inline-size: 44%;
+}
+
+@container (min-width: 711px) {
+  .lens-workspace th:first-child {
+    inline-size: 30%;
+  }
+
+  .lens-workspace th:nth-child(2) {
+    inline-size: 32%;
+  }
+}
+
+.lens-workspace .lens-reach {
+  text-align: end;
+  margin-block-start: 4px;
+}
+
+.lens-assignment {
+  container-type: inline-size;
+}
+
+.lens-assignment .segmented {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.lens-assignment .segmented button {
+  flex: auto;
+  padding-inline: 5px;
+}
+
+.lens-scope-summary {
+  justify-content: space-between;
+  color: var(--text-secondary);
   font-size: 12px;
-  color: var(--text-muted);
 }
 
-.lens-review .lens-match {
-  color: var(--accent);
+.lens-scope-fields,
+.lens-scope-warning {
+  background: var(--bg-elevated);
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
 }
 
-.lens-dialog {
-  inline-size: min(680px, 94vw);
+.lens-scope-fields select {
+  display: block;
+  inline-size: 100%;
+  margin-block-start: 5px;
 }
 
-.lens-dialog .dialog-body {
-  gap: 12px;
-  padding: 18px;
-}
-
-.lens-dialog fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0;
+.lens-dates label {
+  flex: 1 1 120px;
   min-inline-size: 0;
 }
 
-.lens-form,
-.lens-form-group,
-.lens-form label:not(.lens-inline) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.lens-form {
-  gap: 12px;
+.lens-assignment .lens-dates .input {
+  padding: 5px 3px;
   font-size: 13px;
+  min-inline-size: 0;
 }
 
-.lens-form-group {
-  gap: 8px;
+.lens-scope-warning {
+  background: var(--danger-soft);
+  color: color-mix(in srgb, var(--danger) 75%, var(--text-primary));
 }
 
-.lens-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
-  gap: 8px;
-}
-
-@media (min-width: 610px) {
-  .lens-names:has(> :nth-child(2)) {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  }
-}
-
-.lens-form label:not(.lens-inline) {
-  gap: 4px;
-  font-size: 12px;
+.lens-assignment summary {
+  cursor: pointer;
   color: var(--text-secondary);
 }
 
-.lens-form .input,
-.lens-form .select {
-  inline-size: 100%;
-  padding-block: 7px;
+.lens-assignment details[open] summary {
+  margin-block-end: 8px;
+}
+
+.lens-footer {
   font-size: 13px;
 }
 
-.lens-form .segmented {
-  justify-self: start;
-}
-
-.lens-evidence,
-.lens-impact {
+.lens-footer .camera-impact {
+  padding: 10px 14px;
   background: var(--bg-elevated);
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
 }
 
-.lens-impact {
-  color: var(--accent);
-  background: var(--accent-soft);
-  font-variant-numeric: tabular-nums;
+.lens-footer .btn {
+  padding-inline: 8px;
 }
 
-.lens-evidence > div {
-  margin-block-start: 6px;
-}
-
-.lens-form .lens-suggestion {
-  justify-content: space-between;
-  text-align: start;
-  white-space: normal;
-}
-
-.lens-suggestion > span:last-child {
-  white-space: nowrap;
-  color: var(--accent);
-}
-
-@container (max-width: 620px) {
-  .lens-review .data-table thead {
-    position: absolute;
-    clip-path: inset(50%);
-    inline-size: 1px;
-    block-size: 1px;
+@container (max-width: 710px) {
+  .lens-review .camera-views {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .lens-review .data-table tr {
+  .lens-review .camera-views button {
+    justify-content: center;
+    white-space: normal;
+  }
+
+  .lens-workspace tbody {
+    display: block;
+  }
+
+  .lens-workspace tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 6px 10px;
-    padding: 10px;
+    padding: 7px;
     border-block-end: 1px solid var(--border-subtle);
   }
 
-  .lens-review .data-table td {
-    padding: 0;
+  .lens-workspace .data-table td {
+    padding: 3px 6px;
     border: 0;
   }
 
-  .lens-review .data-table td:nth-child(3) {
-    grid-area: 1 / 2;
+  .lens-workspace td:nth-child(3) {
+    grid-row: 1;
+    grid-column: 2;
+    color: var(--text-secondary);
   }
 
-  .lens-review .data-table td:nth-child(3)::after {
-    content: ' items';
-    font-size: 12px;
-    color: var(--text-muted);
+  .lens-workspace td:nth-child(3)::after {
+    content: ' ' attr(data-unit);
+  }
+
+  .lens-workspace td:nth-child(2),
+  .lens-workspace td:nth-child(4),
+  .lens-workspace td[colspan] {
+    grid-column: 1 / -1;
+    text-align: start;
+  }
+}
+
+@container (max-width: 390px) {
+  .lens-actions {
+    justify-content: flex-start;
+  }
+
+  .lens-workspace .lens-reach {
+    text-align: start;
+  }
+}
+
+@container (max-width: 460px) {
+  .lens-review .camera-views {
+    inline-size: 100%;
+  }
+
+  .lens-review .camera-history {
+    margin-inline-start: auto;
+  }
+
+  .lens-filters {
+    gap: 5px;
+  }
+}
+
+@container (max-width: 370px) {
+  .lens-footer .btn-danger-ghost {
+    order: 1;
+    inline-size: 100%;
   }
 }

@@ -1,8 +1,8 @@
 # LRStat — Agent & Developer Guide
 
-## Directory Layout
-- `../Data/` — Read-only local reference assets (`ss.lrcat`, `proc_lr_db.py`) kept outside this git repository. **Do not modify or commit `Data/`.**
-- `source/` (this git repository, `main` branch) — Contains `AGENTS.md`, the LRStat web application, tests, and the Firebase Hosting configuration.
+## Sample data and local catalogs
+- Run commands from the repository root. Use the [bundled sample](public/sample.lrstat) for demos and the [synthetic SQLite fixture](scripts/fixtures/ingestion.sql) for ingestion tests.
+- Keep personal catalogs, snapshots and workspace exports outside Git. Treat them as read-only. Tests and examples must work without access to a developer's files.
 
 ## Architecture Overview
 LRStat runs 100% client-side in the browser (deployed as a static app on Firebase Hosting):
@@ -12,7 +12,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
    - Decodes Lightroom APEX values, validates dates, computes buckets, optionally fills missing countries offline via Natural Earth 10m polygon lookup (`world-atlas/countries-10m.json`, country lookup index built only in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) nearest-polygon coastal snap fallback when strict containment misses (covering coastal cliffs, lagoons, small unmapped atolls like the Maldives, and territorial-water/coastal-approach shots while keeping international waters `Unknown`), and streams columnar Arrow IPC back to the main thread.
 2. **In-Browser Analytics & Compact Snapshots (`src/lib/duckdbEngine.ts`)**
    - `@duckdb/duckdb-wasm` ingests the Arrow IPC stream, exports a ZSTD-compressed `.parquet` snapshot (~5–15 MB) that can be cached in OPFS/IndexedDB or downloaded locally.
-   - Semantic cleanup rules (camera/lens/country regexes and aliases from `proc_lr_db.py`) and the compact v2 camera metadata lookup (`public/camera-sensors.json`) are applied dynamically in DuckDB `photos_clean` materialization so rules, canonical camera names/brands, mounts, types, sensor formats, and 35mm-equivalent focal length / aperture update live without re-ingesting `.lrcat`.
+   - When DuckDB builds `photos_clean`, it applies the active cleanup rules and camera metadata from `public/camera-sensors.json`. Start with the [default rules](src/lib/defaultCleanupRules.ts) for cameras, lenses and countries. Rebuilding this table updates names, brands, mounts, camera types, sensor formats and 35mm-equivalent focal lengths and apertures without rereading the catalog.
    - Resolve lens identities per observed camera, reported description and scoped decision. Use `photos_clean.lens` consistently for charts, filters and exports. Keep personal decisions in the workspace and preserve raw snapshot values. See [lens identification](docs/analytics-semantics.md#lens-identification).
 3. **Visualization & Explorer (`src/components/`)**
    - Built with React, TypeScript, Apache ECharts and lazy-loaded MapLibre GL JS. The map worker reads normalized 1:10 million polygons via `readWorldGeoJson()` and serves local vector tiles. Share its index across WebGL maps. Only ECharts needs the full collection on the page via `loadWorldGeoJson()`. Keep the ingestion index separate so opening a map never builds it and renderer changes cannot alter country inference.
@@ -54,7 +54,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 - Before changing import or restore, check [snapshot publication](docs/snapshot-storage.md), the [SQLite fixture](docs/ingestion-test.md) and [local Parquet modules](docs/offline-parquet.md). Keep new rule and lens edits on the [shared cleanup path](docs/cleanup-safety.md) so failed saves preserve the current catalog.
 - Delegate bounded, non-complex implementation or data-gathering tasks to `flash` subagents (`ui-builder` / `research`) for token efficiency.
 
-## Git Commit Rules (in `source/`)
+## Git Commit Rules
 - Commit each logical feature independently; avoid monolithic commits.
 - Prefix every commit title with `feat:`, `fix:`, or `cleanup:` followed by a concise summary.
 - Include a descriptive multi-line commit body explaining what changed and why.

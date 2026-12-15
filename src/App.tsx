@@ -382,7 +382,7 @@ export function App() {
                     rules={workspace.cleanupRules}
                     cleanupVersion={revision}
                     lensReview={{
-                      snapshotId, profiles: workspace.lensProfiles ?? [],
+                      snapshotId, profiles: workspace.lensProfiles ?? [], lensReceipt: session.lensReceipt,
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
                     }}
                     onChangeRules={session.changeRules}

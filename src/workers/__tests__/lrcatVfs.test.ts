@@ -137,7 +137,7 @@ describe('lrcatSql normalization', () => {
       states: new Map(),
       cities: new Map(),
       subLocations: new Map(),
-      folders: new Map([[10, { pathFromRoot: '2026.01.17-26 Tenerife/2026-01-23/', rootFolderId: 5 }]]),
+      folders: new Map([[10, { pathFromRoot: '2026.05.02-04 Field trip/2026-05-03/', rootFolderId: 5 }]]),
       rootFolders: new Map([[5, '2026']]),
       keywordsByImage: new Map([[100, ['Landscape', 'Travel']]]),
       collectionsByImage: new Map([[100, ['Portfolio']]]),
@@ -146,17 +146,17 @@ describe('lrcatSql normalization', () => {
     };
 
     const fields = {
-      id_local: 100, captureTime: '2026-01-23T17:15:00', fileFormat: 'DNG',
+      id_local: 100, captureTime: '2026-05-03T12:00:00', fileFormat: 'DNG',
       rating: 4, pick: 1, colorLabels: 'Winner', fileWidth: 8640, fileHeight: 5760,
       folder: 10, cameraModelRef: 1, cameraSNRef: 1, lensRef: 2, focalLength: 35,
       aperture: 2.970854, shutterSpeed: 7.965784, isoSpeedRating: 100, flashFired: 0,
-      hasGPS: 1, gpsLatitude: 6.8404, gpsLongitude: 80.5168,
+      hasGPS: 1, gpsLatitude: 7.5, gpsLongitude: 80.5,
       hasDevelopAdjustmentsEx: 1, grayscale: 0, isHdrEditMode: 0, hasMasks: 1,
       hasAIMasks: 0, croppedWidth: 8000, croppedHeight: 5333, hasLensBlur: 0,
       hasPointColor: 1, hasRetouch: '10101', profileCorrections: 1,
       removeChromaticAberration: 1, processVersion: '15.4', whiteBalance: 'Custom',
       aiEditStatus: '001000000000010', isHDR: 1, isPano: 1, hasEnhance: '101',
-      baseName: '20260123-171500_SS-HDR-Pano-Enhanced-NR-Edit',
+      baseName: 'Sample-HDR-Pano-Enhanced-NR-Edit',
     };
 
     const norm = normalizeCatalogRow(catalogRow(fields), lookups, true);
@@ -166,7 +166,7 @@ describe('lrcatSql normalization', () => {
     expect(norm.shutter_label).toBe('1/250s');
     expect(norm.country_raw).toBe('Sri Lanka');
     expect(norm.location_source).toBe('gps_polygon');
-    expect(norm.shoot_name).toBe('2026.01.17-26 Tenerife');
+    expect(norm.shoot_name).toBe('2026.05.02-04 Field trip');
     expect(norm.keywords).toEqual(['Landscape', 'Travel']);
     expect(norm.collections).toEqual(['Portfolio']);
     expect(norm.face_count).toBe(2);

@@ -1,0 +1,115 @@
+.lens-choice-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+}
+
+.lens-choice-picker label,
+.lens-choice-picker .input {
+  display: block;
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.lens-choice-sources,
+.lens-reference-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lens-choice-sources:empty {
+  display: none;
+}
+
+.lens-choice-sources button {
+  padding: 4px 8px;
+  min-block-size: 28px;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+}
+
+.lens-choice-sources button[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lens-reference-filter .camera-search {
+  display: flex;
+  flex-basis: 100%;
+}
+
+.lens-reference-filter .camera-search .input {
+  margin: 0;
+  padding: 5px 8px 5px 28px;
+  min-block-size: 28px;
+  font-size: 13px;
+}
+
+.lens-reference-filter select.select {
+  flex: 1 1 100px;
+  max-inline-size: 100%;
+  min-block-size: 28px;
+}
+
+.lens-choice-results {
+  max-block-size: clamp(106px, 23dvh, 200px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.lens-choice-results button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  inline-size: 100%;
+  padding: 7px 9px;
+  border: 0;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: start;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lens-choice-results button + button {
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.lens-choice-results svg {
+  flex: none;
+}
+
+.lens-choice-picker small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.lens-choice-results button:hover {
+  background: var(--bg-elevated);
+}
+
+.lens-choice-sources button:hover {
+  border-color: var(--accent);
+}
+
+.lens-choice-results button:focus-visible {
+  outline-offset: -2px;
+}
+
+.lens-choice-results button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}

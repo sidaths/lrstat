@@ -445,11 +445,26 @@ in the available count.
 ### Photographer review
 
 **Cleanup Rules → Lenses** ranks groups by item count across the snapshot,
-including items outside dashboard filters. A suggestion requires a named
-lens on the same recorded camera and nonempty body serial, with matching
-focal and maximum aperture ranges. Show the dates and counts of those other
-items so a photographer can judge the match. Suggestions and personal
-decisions cannot seed further suggestions. Never assign a placeholder.
+including items outside dashboard filters. **Needs review** omits missing
+descriptions, saved decisions and a single consistent report from a fixed
+lens camera. A missing brand alone on that camera is insufficient evidence
+to ask the photographer for an identification. **All groups** remains
+available for inspecting or correcting it.
+
+**Same body** requires a named, confirmed lens on the same recorded
+camera and nonempty body serial, with matching focal and maximum aperture
+ranges. Show the dates and counts of those other items so a photographer
+can judge the match. Only one distinct model and brand can qualify for
+**Decide now**. Competing identities still matter when reopening a decision.
+
+**Possible matches** uses [optical comparisons](../src/lib/lensSuggestions.ts)
+with other confirmed models and the bundled Lensfun reference. A matching
+mount improves rank. Other mounts remain possible with adapters. Where a
+verified marketed month exists, show it for context. **All lenses** searches
+the full reference, including lenses an adapter may describe differently.
+Personal decisions provide completion text and **Used by you** results.
+They never count as independent evidence. Opening review cannot alter
+chart totals. Never assign a placeholder.
 
 A decision matches the exact raw camera and lens, optionally a body serial
 and inclusive local dates. Undated items match only unbounded dates. The
@@ -463,8 +478,8 @@ decision to see the underlying rules again.
 
 The browser stores named profiles with the workspace. A local SHA-256 of
 the exact snapshot bytes reconnects a profile on reload, even after a file
-rename. A fresh export may have different bytes. Use **Reuse profile** to
-preview and copy selected decisions explicitly. If Web Crypto is unavailable,
+rename. A fresh export may have different bytes. Use **Reuse decisions**
+to compare and copy selected decisions explicitly. If Web Crypto is unavailable,
 leave profiles detached. Workspace JSON includes the decisions and any
 body serials used in them. A downloaded `.lrstat` contains no profile.
 
