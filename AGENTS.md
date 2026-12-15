@@ -49,6 +49,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 - **Browser Support Policy:** Baseline Widely Available defaults with lightweight progressive enhancement fallbacks (no heavy polyfills; avoid requiring `SharedArrayBuffer` / strict COOP+COEP headers).
 
 ## Development Workflow
+- Follow the [CI guide](docs/ci.md) to reproduce PR checks. Run `npm run check:privacy -- --staged` before committing. Keep admin commands out of workflows.
 - The [maintenance guide](docs/maintenance.md) maps session operations, metric definitions and the two stages of the Lightroom schema to their owning modules and regression tests.
 - [Analytics definitions and verification](docs/analytics-semantics.md) records the reasoning behind population, chart, photographic metadata and map decisions.
 - Before changing import or restore, check [snapshot publication](docs/snapshot-storage.md), the [SQLite fixture](docs/ingestion-test.md) and [local Parquet modules](docs/offline-parquet.md). Keep new rule and lens edits on the [shared cleanup path](docs/cleanup-safety.md) so failed saves preserve the current catalog.

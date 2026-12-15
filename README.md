@@ -184,12 +184,21 @@ See [Analytics definitions and verification](docs/analytics-semantics.md) for
 the populations behind the dashboard counts, sample expectations and how to
 compare query timings.
 
+The [CI guide](docs/ci.md) covers the checks on each PR, reproducing the
+performance report and enabling the repository rules after the first run.
+
 | Command | Description |
 | --- | --- |
 | `npm run dev` | Start the local Vite development server |
 | `npm run build` | Run TypeScript type-checking (`tsc --noEmit`) and build `dist/` |
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
+| `npm run test:ci` | Exercise the CI tools with fixtures and a simulated GitHub API |
+| `npm run test:browser` | Run all six browser suites in installed Google Chrome |
+| `npm run check:privacy` | Scan tracked paths and indexed text. Append `-- --staged` to check only staged changes. |
+| `npm run check:assets` | Verify the local Parquet modules and compare welcome charts with the sample without rewriting them |
+| `npm run github:settings` | Audit repository settings using an administrator's GitHub CLI login. Read-only by default. |
+| `npm run --silent report:performance -- measure` | Measure the bundled sample against an existing production build and print JSON |
 | `npm run check:exports` | Find unused named declarations with TypeScript across source, tests and scripts. See [maintenance checks](docs/maintenance.md). |
 | `npm run generate:sample -- --showcase-only` | Rebuild all ten welcome charts from the existing bundled snapshot. Check the captions against the [sample tests](src/lib/__tests__/sampleAnalytics.test.ts). |
 | `npm run generate:sample` | Regenerate the bundled snapshot and welcome chart data locally. This rewrites both tracked sample assets. |
