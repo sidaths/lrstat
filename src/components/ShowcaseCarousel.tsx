@@ -358,8 +358,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   const previewStatus = usePreviewMap(slides, activeIdx);
   const [outgoingNeighbour, setOutgoingNeighbour] = useState<number | null>(null);
   const [paused, setPaused] = useState(false);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(getInitialReducedMotion);
   const [announcement, setAnnouncement] = useState('');
   const [interactionTick, setInteractionTick] = useState(0);
@@ -709,29 +708,25 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     ]
   );
 
+  // Focus stays on the track or navigation buttons after an interaction.
+  // Only a pointer over the live chart should temporarily stop autoplay.
+  const chartHovered = hoveredIdx === activeIdx &&
+    (!slides[activeIdx].previewMap || previewStatus === 'ready');
   useEffect(() => {
-    if (paused || hovered || focused || prefersReducedMotion) return;
+    if (paused || chartHovered || prefersReducedMotion) return;
 
     const timer = window.setInterval(() => {
       goToSlide(activeIdxRef.current + 1, 'auto');
     }, AUTO_ADVANCE_MS);
 
     return () => window.clearInterval(timer);
-  }, [paused, hovered, focused, prefersReducedMotion, interactionTick, goToSlide]);
+  }, [paused, chartHovered, prefersReducedMotion, interactionTick, goToSlide]);
 
   return (
     <section
       className="showcase-carousel"
       aria-roledescription="carousel"
       aria-label="Example LRStat charts"
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) {
-          setFocused(false);
-        }
-      }}
     >
       <div className="carousel-stage">
         <div
@@ -777,7 +772,17 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                     </div>
                     <span className="badge">Sample Data</span>
                   </div>
-                  <div className="carousel-chart-wrap" style={{ blockSize: CHART_HEIGHT }} inert={!isActive}>
+                  <div
+                    className="carousel-chart-wrap"
+                    style={{ blockSize: CHART_HEIGHT }}
+                    inert={!isActive}
+                    onPointerEnter={e => {
+                      if (isActive && e.pointerType !== 'touch') setHoveredIdx(idx);
+                    }}
+                    onPointerLeave={e => {
+                      if (e.pointerType !== 'touch') setHoveredIdx(current => current === idx ? null : current);
+                    }}
+                  >
                     {(nearby || idx === outgoingNeighbour) && (
                       <SlideChart slide={slide} status={previewStatus} />
                     )}
