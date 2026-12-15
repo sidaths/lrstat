@@ -94,3 +94,73 @@ test('a failed Parquet request releases the worker and allows retry without relo
   assert.ok(!page.workers().includes(await worker));
   assert.deepEqual(blocked, []);
 });
+
+test('the welcome carousel renders the current chart and both cyclic neighbours', async t => {
+  const { page, button } = await localPage(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  await page.goto(origin);
+  const track = page.getByRole('group', { name: 'Chart slides' });
+  const slots = track.locator('.carousel-slide');
+  const markers = page.locator('.carousel-marker');
+  async function checkSlide(number) {
+    const current = slots.nth(number - 1);
+    await current.locator('canvas').first().waitFor();
+    assert.equal(await current.getAttribute('data-active'), 'true');
+    assert.equal(await markers.nth(number - 1).getAttribute('aria-current'), 'true');
+    const mounted = await slots.evaluateAll(slides =>
+      slides.flatMap((slide, i) => slide.querySelector('.chart-host, .gps-map-host') ? [i + 1] : []));
+    const count = await slots.count();
+    assert.deepEqual(mounted, [(number + count - 2) % count + 1, number, number % count + 1]
+      .sort((a, b) => a - b));
+    const offset = await current.evaluate(el => {
+      const track = el.parentElement.getBoundingClientRect();
+      const slide = el.getBoundingClientRect();
+      return Math.abs(slide.left + slide.right - track.left - track.right);
+    });
+    assert.ok(offset < 4, 'active slide should stay centred');
+  }
+  await checkSlide(1);
+  await page.clock.fastForward(5000);
+  await checkSlide(1);
+  await track.press('ArrowLeft');
+  await checkSlide(12);
+  await button('Next chart').click();
+  await checkSlide(1);
+  await markers.nth(7).click();
+  await checkSlide(8);
+  await button('Previous chart').click();
+  await checkSlide(7);
+  await track.press('ArrowRight');
+  await checkSlide(8);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.carousel-slide[data-active=true]');
+    const rect = el.getBoundingClientRect();
+    return Math.abs(rect.left + rect.right - innerWidth) < 5;
+  });
+  await checkSlide(8);
+});
+
+test('rapid arrow presses keep the visible charts mounted during a transition', async t => {
+  const { page } = await localPage(t);
+  await page.clock.install({ time: new Date('2026-01-01T12:00Z') });
+  await page.goto(origin);
+  const track = page.locator('.carousel-track');
+  await track.locator('canvas').first().waitFor();
+  await track.focus();
+  await page.clock.pauseAt(new Date('2026-01-01T12:01Z'));
+  // Hold animation frames at the starting position while sending two keys.
+  for (let step = 0; step < 2; step++) {
+    await page.keyboard.press('ArrowLeft');
+    const empty = await track.locator('.carousel-slide').evaluateAll(slides =>
+      slides.filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.right > 50 && rect.left < innerWidth - 50 && !el.querySelector('canvas');
+      }).map(el => el.getAttribute('aria-label')));
+    assert.deepEqual(empty, []);
+  }
+  await page.clock.runFor(500);
+  assert.equal(await track.locator('[data-active=true]').getAttribute('aria-label'), '11 of 12');
+  assert.equal(await track.locator('.carousel-slide:has(canvas)').count(), 3);
+});
