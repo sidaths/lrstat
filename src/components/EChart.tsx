@@ -160,6 +160,7 @@ export function EChartCard({
   const legendSelectedRef = useRef<Record<string, boolean>>({});
   const legendNamesKeyRef = useRef('');
   const activeMedianSeriesRef = useRef<string | null>(null);
+  const lastMedianSeriesRef = useRef<string | null>(null);
   const clearMedianRafRef = useRef<number | null>(null);
   const internalHighlightRef = useRef(false);
   const mapRef = useRef<WorldMapHandle | null>(null);
@@ -229,8 +230,11 @@ export function EChartCard({
         return;
       }
       activeMedianSeriesRef.current = nextSeries;
+      if (nextSeries !== null && seriesMedianLabels(optionRef.current).some(item => item.name === nextSeries)) {
+        lastMedianSeriesRef.current = nextSeries;
+      }
       const medianPatch = buildActiveMedianPatch(optionRef.current, nextSeries, {
-        selected: legendSelectedRef.current, previous: prevSeries, containerWidth: hostWidthRef.current,
+        selected: legendSelectedRef.current, previous: lastMedianSeriesRef.current, containerWidth: hostWidthRef.current,
       });
       const legendPatch = buildActiveLegendPatch(
         optionRef.current,
@@ -319,6 +323,10 @@ export function EChartCard({
       const sel = (params as { selected?: Record<string, boolean> })?.selected;
       if (sel) {
         legendSelectedRef.current = { ...legendSelectedRef.current, ...sel };
+        const last = lastMedianSeriesRef.current;
+        if (last !== null && legendSelectedRef.current[last] === false) {
+          lastMedianSeriesRef.current = null;
+        }
         const current = activeMedianSeriesRef.current;
         if (current !== null && legendSelectedRef.current[current] === false) {
           applyActiveMedianSeries(null, true);
@@ -425,13 +433,15 @@ export function EChartCard({
               optionRef.current,
               w,
               legendPageRef.current,
-              legendSelectedRef.current
+              legendSelectedRef.current,
+              lastMedianSeriesRef.current
             );
             legendPageRef.current = resolved.page;
             setLegendPage(resolved.page);
             setLegendTotalPages(resolved.totalPages);
             cancelPendingMedianClear();
             activeMedianSeriesRef.current = null;
+            if (medianStatusRef.current) medianStatusRef.current.textContent = '';
             chart.setOption(
               applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
               mergeOptionRef.current
@@ -466,6 +476,7 @@ export function EChartCard({
       }
       cancelPendingMedianClear();
       activeMedianSeriesRef.current = null;
+      lastMedianSeriesRef.current = null;
       ro.disconnect();
       hasAppliedOptionRef.current = false;
       chartReadyRef.current?.(null);
@@ -509,6 +520,7 @@ export function EChartCard({
       clearMedianRafRef.current = null;
     }
     activeMedianSeriesRef.current = null;
+    lastMedianSeriesRef.current = null;
     if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     chartRef.current.setOption(
       applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
@@ -543,6 +555,7 @@ export function EChartCard({
       clearMedianRafRef.current = null;
     }
     activeMedianSeriesRef.current = null;
+    if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     legendPageRef.current = clamped;
     setLegendPage(clamped);
     const resolved = resolveResponsiveLegend(
@@ -555,7 +568,7 @@ export function EChartCard({
       {
         legend: resolved.option.legend,
         ...buildActiveMedianPatch(optionRef.current, null, {
-          selected: legendSelectedRef.current, containerWidth: hostWidthRef.current,
+          selected: legendSelectedRef.current, previous: lastMedianSeriesRef.current, containerWidth: hostWidthRef.current,
         }),
       },
       { notMerge: false, replaceMerge: ['legend'] }

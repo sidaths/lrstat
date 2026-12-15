@@ -814,3 +814,59 @@ test('fullscreen card titles and toolbars stay separate at phone widths', async 
   await page.getByRole('link', { name: 'Custom Board' }).click();
   await checkHeader('A deliberately long custom chart title');
 });
+
+test('Explorer keeps the inspected horizontal median across chart layouts', async t => {
+  const route = '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=camera&e.m=avg_focal_length_35mm&e.median=y';
+  const page = await openApp(t, route);
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const plot = page.locator('.chart-host');
+  const full = page.getByTitle('Full screen', { exact: true });
+  const defaultSeries = 'iPhone XS';
+  const inspectedSeries = 'Hasselblad DJI Mavic 2 Pro';
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const expectLine = (name, reading, labelShown, minWidth = 0, maxWidth = Infinity) =>
+    page.waitForFunction(({ echarts, name, reading, labelShown, minWidth, maxWidth }) => {
+      const plot = document.querySelector('.chart-host');
+      const chart = plot && echarts.getInstanceByDom(plot);
+      if (!chart || chart.getWidth() < minWidth || chart.getWidth() > maxWidth) return false;
+      const visibleLines = chart.getOption()?.series?.filter(({ markLine }) =>
+        markLine?.data[0]?.lineStyle.opacity === 1) ?? [];
+      if (visibleLines.length !== 1) return false;
+      const [series] = visibleLines;
+      const marker = series.markLine.data[0];
+      return series.name === name && marker.yAxis === reading && marker.label.show === labelShown;
+    }, { echarts, name, reading, labelShown, minWidth, maxWidth });
+  const inspect = async () => {
+    await plot.press('ArrowDown');
+    await plot.press('ArrowDown');
+    await expectLine(inspectedSeries, 28, true);
+    await full.focus();
+    await expectLine(inspectedSeries, 28, false);
+  };
+
+  await expectLine(defaultSeries, 39, false);
+  await inspect();
+  await full.click();
+  await expectLine(inspectedSeries, 28, false, 1200);
+  await page.keyboard.press('Escape');
+  await expectLine(inspectedSeries, 28, false, 0, 1000);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectLine(inspectedSeries, 28, false, 0, 390);
+  await page.getByRole('button', { name: 'Next legend page' }).click();
+  await expectLine(inspectedSeries, 28, false);
+  await page.getByRole('button', { name: 'Previous legend page' }).click();
+
+  const toggleSeries = name => plot.evaluate(async (el, seriesName) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    echarts.getInstanceByDom(el).dispatchAction({ type: 'legendToggleSelect', name: seriesName });
+  }, name);
+  await toggleSeries(inspectedSeries);
+  await expectLine(defaultSeries, 39, false);
+  await toggleSeries(inspectedSeries);
+  await expectLine(defaultSeries, 39, false);
+
+  await inspect();
+  await page.evaluate(fragment => { location.hash = fragment; }, route.replace('avg_focal_length_35mm', 'avg_iso'));
+  await expectLine(defaultSeries, 400, false);
+});
