@@ -298,13 +298,16 @@ test('Explorer keeps a single median label visible and reveals breakdown labels 
 
 test('manual fragment edits and history restore Cleanup without transferring a draft', async t => {
   const page = await start(t, '#/cleanup?sample=1&v.field=country');
-  await page.getByPlaceholder('Search country...').waitFor();
+  const countries = page.getByRole('region', { name: 'Countries', exact: true });
+  const search = countries.getByRole('searchbox', { name: 'Search countries', exact: true });
+  await search.waitFor();
   await page.evaluate(() => { location.hash = '#/cleanup?sample=1&v.field=lens'; });
   await page.getByPlaceholder('Search lens...').waitFor();
   const pattern = page.getByPlaceholder(/^Regex pattern/).first();
   await pattern.fill('PRIVATE draft');
   await page.goBack();
-  await page.getByPlaceholder('Search country...').waitFor();
+  await search.waitFor();
+  await button(countries, 'Country rules').click();
   assert.equal(await pattern.inputValue(), '');
   await page.goForward();
   await page.getByPlaceholder('Search lens...').waitFor();

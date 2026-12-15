@@ -80,6 +80,70 @@ of hosting requests, but anyone with the link or access to browser history
 can read labels and precise coordinates. In Travel, Clusters can also request
 street tiles for the visible area from OpenFreeMap.
 
+### Find values to review
+
+A dot on the **Cleanup** wrench means at least one category has values to
+review. Each category badge counts rows across the open snapshot. Choose
+**Needs review** in a category to see those rows and why they were flagged.
+Counts in both selectors cover the full queue even when search narrows
+the table.
+One lens report can need both identification and a brand, so the categories
+can overlap. Skipping a lens leaves it pending.
+
+Click a data column heading to sort ascending, descending, then back to
+the original order. Open the funnel beside a heading to filter that column.
+Filters combine with each other and with search. Try `>=100` in **Items**
+or `<1.5` in **Crop factor**. Press Escape in a filter to remove it.
+Sorting or filtering a rule list leaves the saved processing order intact.
+
+To edit a saved rule, select the pencil beside Delete. Change the match
+or result in the form above the table, then choose **Save edit**. The rule
+keeps its position and enabled state. **Cancel** or Escape returns to the
+add form, including any values you had already typed there.
+
+### Review names, brands and crop factors
+
+Open **Cleanup Rules → Camera Models** and choose **Rename** next to a
+recorded camera. Preview the resulting name, brand, crop factor and any
+merge with another camera. Counts include the whole open snapshot, even
+when search hides some rows. **Save global rename** applies to all catalogs
+in this browser workspace, including when working on the sample.
+
+In **Camera list**, select the source below a name to see how the recorded
+text became the chart label. Select any step to open it in **Camera rules**.
+Red **Changed** steps altered the name. Purple **Overridden** shows an
+alternative database name displaced by a rule. Steps that made no change
+stay clear. **Rename** creates or updates an exact alias after initial
+replacements. **Global rename** marks every recorded spelling using a
+custom mapping, including after a reload.
+
+Four other categories have the same list, rule steps and full-screen editor.
+
+- **Countries** previews all spellings that share the exact match after
+  replacements. Confirm a merge before saving. The map needs a recognized
+  country name for shading. GPS coordinates stay unchanged.
+- **Camera Brands** maps every camera sharing the displayed name.
+- **Crop Factors** starts with the recorded camera. Choose the displayed
+  name to target a shared label. Check the preview if another override
+  already matches one of those cameras.
+- **Lens Brands** shows the camera and any decision scope for each lens
+  group. Use **Brand rules → 4. Final formatting** to change the displayed
+  spelling after identification, for example `^Sigma$` to `SIGMA`. Lensfun
+  suggestions still use the original maker. Unknown makers, assigned
+  brands and deliberate unresolved decisions stay unchanged. Edit
+  snapshot decisions in **Lenses**.
+
+After a save, use **View changed** to clear search and isolate affected
+rows. **Last edit** shows the old and new values. **Undo** and **Redo**
+are available in the edited category, in both views, even after a trip to
+a chart. One edit is kept across the workspace. Another successful edit
+replaces it, including a lens decision. Reloading, changing catalogs,
+importing a workspace or resetting rules clears this history.
+
+**Reset all cleanup rules** lists the categories it would restore to their
+defaults across every catalog in this workspace. The reset keeps snapshot
+lens decisions and cannot be undone. See [cleanup safety](docs/cleanup-safety.md).
+
 ### Review ambiguous lenses
 
 Open **Cleanup Rules → Lenses** to compare descriptions with named lenses

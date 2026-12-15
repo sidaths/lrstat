@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { buildCleanupNeeds } from '../../lib/cleanupNeeds';
 import { createDefaultCleanupRules } from '../../lib/defaultCleanupRules';
 import { DEFAULT_EXPLORER_CONFIG } from '../../lib/explorerOptions';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
@@ -40,11 +41,15 @@ it('shows the requested chart modes on first render', () => {
 it('opens the requested Cleanup field without editing any rules', () => {
   const html = renderToStaticMarkup(createElement(CleanupManagerView, {
     rules: createDefaultCleanupRules(),
+    needs: buildCleanupNeeds([], [], [{ raw: 'Atlantis', name: 'Atlantis' }]),
     lensReview: { snapshotId: '', defaultName: '', profiles: [], onChange: async () => {} },
+    cleanupReceipt: undefined, reverseCleanupEdit: async () => {},
     field: 'country', onChangeField: () => {}, onChangeRules: async () => {},
   }));
-  expect(html).toContain('Search country...');
-  expect(html).not.toContain('Search camera model...');
+  expect(html).toContain('aria-label="Search countries"');
+  expect(html).toContain('Needs review (1)');
+  expect(html.match(/class="cleanup-badge" aria-hidden="true">1<\/span>/g)).toHaveLength(2);
+  expect(html).not.toContain('aria-label="Search cameras"');
 });
 
 it('restores the Explorer percentile for both its label and range input', () => {

@@ -336,13 +336,10 @@ function aliasListsEqual(
   );
 }
 
-/**
- * Returns `true` when any field in `rules` differs in rule entries or enabled
- * state from `createDefaultCleanupRules()`, ignoring rule IDs and empty/undefined `postRegexes`.
- */
-export function hasCleanupModifications(rules: CleanupRules): boolean {
+/** Reset affects rule entries and enabled states. Ignore IDs and absent empty lists. */
+export function modifiedCleanupFields(rules: CleanupRules) {
   const defaults = createDefaultCleanupRules();
-  return CLEANUP_RULE_FIELDS.some((field) => {
+  return CLEANUP_RULE_FIELDS.filter((field) => {
     const current = rules[field];
     const baseline = defaults[field];
     if (!current) return true;
