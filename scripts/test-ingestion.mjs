@@ -127,7 +127,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const origin = new URL(server.resolvedUrls.local[0]).origin;
   browser = await chromium.launch({ channel: 'chrome' });
   const errors = [];
-  async function importFile(path) {
+  async function importFile(path, recover = false) {
     const page = await browser.newPage({ serviceWorkers: 'block', locale: 'en-GB' });
     page.on('pageerror', error => errors.push(error.message));
     await page.context().route('**/*', route => {
@@ -136,10 +136,33 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
       errors.push(`Unexpected external request to ${url.href}`);
       return route.abort();
     });
+    const scans = [];
+    page.on('worker', worker => {
+      if (worker.url().includes('lrcatWorker')) scans.push(worker.url());
+    });
     await page.goto(origin);
+    if (recover) {
+      await page.locator('.welcome-actions').waitFor();
+      await page.evaluate(() => {
+        const saved = JSON.parse(localStorage.getItem('lrstat.workspace.v1'));
+        saved.cleanupRules.camera.regexes.push({
+          id: 'bad', pattern: '(?=Fixture)', replacement: 'X', enabled: true,
+        });
+        localStorage.setItem('lrstat.workspace.v1', JSON.stringify(saved));
+      });
+      await page.reload();
+    }
     await page.getByRole('button', { name: 'Import .lrcat or Open .lrstat' }).click();
     const dialog = page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' });
     await dialog.locator('input[type=file]').setInputFiles(path);
+    if (recover) {
+      const retry = page.getByRole('button', { name: 'Open temporarily' });
+      await retry.waitFor();
+      assert.equal(scans.length, 0, 'detect unusable saved patterns before reading Lightroom');
+      await retry.click();
+      await page.getByRole('button', { name: 'Save recovered workspace' }).waitFor();
+      assert.equal(scans.length, 1, 'scan the selected catalog once');
+    }
     const error = dialog.locator('.error-banner');
     await page.locator('.brand-title').or(error).waitFor();
     if (await error.isVisible()) assert.fail(await error.innerText());
@@ -161,6 +184,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await writeFile(snapshot, bytes);
   const fresh = await importFile(snapshot);
   assert.deepEqual(await checkCatalog(fresh), bytes);
+  await fresh.close();
+  const recovered = await importFile(catalog, true);
+  checkSnapshot(await checkCatalog(recovered));
   assert.equal(await hash(), before);
   assert.deepEqual(errors, []);
 });

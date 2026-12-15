@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const stored = page => page.evaluate(() => localStorage.getItem('lrstat.workspace.v1'));
+
+export function registerWorkspaceRecoveryTests({
+  test, openApp, selectFile, snapshot, checkCatalog, readWorkspace, failNextWorkspaceWrite,
+}) {
+  // Persist a rule from an earlier workspace, bypassing today's editor validation.
+  async function seed(page, withLensError = false) {
+    const original = await readWorkspace(page);
+    assert.equal(original.version, 4);
+    original.savedCharts[0].title = 'Personal chart';
+    original.lensProfiles.push({
+      snapshotId: 'a'.repeat(64), name: 'Other catalog',
+      decisions: [{ id: 'kept', cameraRaw: 'A', lensRaw: '35mm', model: 'Prime', enabled: true }],
+    });
+    const { camera, lens } = original.cleanupRules;
+    lens.aliases.push(
+      { id: 'legacy', from: '35mm', to: 'Custom prime', enabled: true },
+      { id: 'off', from: '50mm', to: 'Another prime', enabled: false },
+    );
+    camera.regexes.push({ id: 'valid', pattern: '^.+$', replacement: 'Single model', enabled: true });
+    camera.regexes.push({ id: 'lookahead', pattern: '(?=Canon)', replacement: 'X', enabled: true });
+    if (withLensError) {
+      lens.regexes.splice(1, 0, { id: 'broken', pattern: '[', replacement: 'Y', enabled: true });
+    }
+    const raw = JSON.stringify(original, null, 2);
+    await page.evaluate(value => localStorage.setItem('lrstat.workspace.v1', value), raw);
+    await page.reload();
+    return { raw, original };
+  }
+
+  async function openTemporarily(page, raw, pattern) {
+    const open = button(page, 'Open temporarily');
+    await open.waitFor({ timeout: 8000 });
+    await page.getByRole('alert').filter({ hasText: pattern }).first().waitFor();
+    assert.equal(await stored(page), raw);
+    await open.click();
+    await button(page, 'Save recovered workspace').waitFor();
+    // The good rename still applies, so falling back to defaults would fail.
+    const models = page.locator('.kpi-card').filter({ hasText: 'Camera Models' }).locator('.kpi-value');
+    await models.filter({ hasText: /^1$/ }).waitFor();
+    assert.equal(await stored(page), raw);
+  }
+
+  // Only theme changes are applied live in other tabs. Keep the invalid
+  // rules identical to check that recovery also protects unrelated edits.
+  async function renameChartInOtherTab(page) {
+    const other = await page.context().newPage();
+    await other.goto(new URL(page.url()).origin);
+    await other.locator('.welcome-actions').waitFor();
+    const latest = await readWorkspace(other);
+    latest.savedCharts[0].title = 'New title from another tab';
+    const raw = JSON.stringify(latest);
+    await other.evaluate(value => localStorage.setItem('lrstat.workspace.v1', value), raw);
+    await other.close();
+    return raw;
+  }
+
+  test('workspace recovery preserves a chart renamed before choosing the file', async t => {
+    const page = await openApp(t);
+    await seed(page);
+    await page.locator('.welcome-actions').waitFor();
+    const raw = await renameChartInOtherTab(page);
+    await selectFile(page, snapshot('Selected.lrstat', 3));
+    await openTemporarily(page, raw, '(?=Canon)');
+    const save = button(page, 'Save recovered workspace');
+    await save.click();
+    await save.waitFor({ state: 'hidden' });
+    const saved = await readWorkspace(page);
+    assert.deepEqual(saved.savedCharts, JSON.parse(raw).savedCharts);
+    assert.equal(saved.cleanupRules.camera.regexes[1].enabled, false);
+  });
+
+  test('workspace recovery refuses to replace a workspace changed after the prompt', async t => {
+    const page = await openApp(t);
+    await seed(page);
+    await selectFile(page, snapshot('Selected.lrstat', 3));
+    await button(page, 'Open temporarily').waitFor();
+    const raw = await renameChartInOtherTab(page);
+    await openTemporarily(page, raw, '(?=Canon)');
+    await button(page, 'Save recovered workspace').click();
+    await page.getByRole('alert').filter({ hasText: /another tab|workspace changed/i }).first().waitFor();
+    assert.equal(await stored(page), raw);
+    assert.equal(await button(page, 'Save recovered workspace').isVisible(), true);
+  });
+
+  test('workspace recovery keeps a cached catalog usable across a failed save and two reloads', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Cached.lrstat', 3);
+    await selectFile(page, file);
+    await checkCatalog(page, file, 3);
+    const { raw, original } = await seed(page, true);
+    await openTemporarily(page, raw, '[');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), button(page, 'Download original workspace').click(),
+    ]);
+    assert.equal(await readFile(await download.path(), 'utf8'), raw);
+
+    const save = button(page, 'Save recovered workspace');
+    await failNextWorkspaceWrite(page);
+    await save.click();
+    await page.getByRole('alert').filter({ hasText: /storage/i }).first().waitFor();
+    assert.equal(await stored(page), raw);
+    await save.click();
+    await save.waitFor({ state: 'hidden' });
+    const repaired = structuredClone(original);
+    repaired.cleanupRules.lens.regexes[1].enabled = false;
+    repaired.cleanupRules.camera.regexes[1].enabled = false;
+    assert.deepEqual(await readWorkspace(page), repaired);
+    for (let i = 0; i < 2; i++) {
+      await page.reload();
+      await checkCatalog(page, file, 3);
+      assert.deepEqual(await readWorkspace(page), repaired);
+    }
+  });
+
+  test('workspace recovery retries the selected file and keeps a rule repair temporary until saved', async t => {
+    const page = await openApp(t);
+    const { raw, original } = await seed(page);
+    const file = snapshot('Selected.lrstat', 3);
+    await selectFile(page, file);
+    await openTemporarily(page, raw, '(?=Canon)');
+    await checkCatalog(page, file, 3);
+
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    await button(page, 'Camera rules').click();
+    await button(page, 'Edit regex (?=Canon)').click();
+    const form = page.getByRole('form', { name: 'Edit rule' });
+    await form.getByLabel('Pattern', { exact: true }).fill('^Single model$');
+    await form.getByLabel('Replacement', { exact: true }).fill('Recovered camera');
+    await button(form, 'Save edit').click();
+    const toggle = page.getByRole('checkbox', { name: 'Toggle regex ^Single model$' });
+    assert.equal(await toggle.isChecked(), false);
+    await toggle.click();
+    await button(page, 'Camera list').click();
+    await page.getByText('Recovered camera', { exact: true }).first().waitFor();
+    assert.equal(await stored(page), raw);
+
+    const save = button(page, 'Save recovered workspace');
+    await save.click();
+    await save.waitFor({ state: 'hidden' });
+    const expected = structuredClone(original);
+    Object.assign(expected.cleanupRules.camera.regexes[1], {
+      pattern: '^Single model$', replacement: 'Recovered camera',
+    });
+    assert.deepEqual(await readWorkspace(page), expected);
+  });
+
+  test('workspace recovery on Try Sample handles a pattern unsupported only in DuckDB', async t => {
+    const page = await openApp(t);
+    const { raw } = await seed(page);
+    await button(page, 'Try Sample Catalog').click();
+    await openTemporarily(page, raw, '(?=Canon)');
+    assert.equal(await page.locator('.kpi-value').first().innerText(), '3,415');
+    // A preference edit usually saves the entire workspace immediately.
+    await page.getByRole('button', { name: /^Theme: System/ }).click();
+    await page.locator('html[data-theme="dark"]').waitFor();
+    assert.equal(await stored(page), raw);
+    // Exit Sample reloads the app. Cancel it and verify the unsaved edit
+    // remains available before choosing to reload the page explicitly.
+    const warnings = [];
+    page.once('dialog', async dialog => {
+      warnings.push(dialog.message());
+      await dialog.dismiss();
+    });
+    await button(page, 'Exit Sample').click();
+    assert.match(warnings[0] ?? '', /temporary|unsaved|discard/i);
+    assert.equal(await button(page, 'Save recovered workspace').isVisible(), true);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+    assert.equal(await stored(page), raw);
+    await page.reload();
+    await button(page, 'Open temporarily').waitFor();
+    assert.equal(await stored(page), raw);
+  });
+}
