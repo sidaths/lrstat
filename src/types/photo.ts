@@ -212,6 +212,7 @@ export interface ExplorerChartConfig {
   sortOrder: SortOrder;
   hideUnknown: boolean;
   colorScale?: ColorScaleMode;
+  median?: 'off' | 'x' | 'y';
 }
 
 export type SavedChartWidth = 'third' | 'half' | 'two_thirds' | 'full';

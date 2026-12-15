@@ -6,6 +6,7 @@ import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { normalizeLensProfiles } from './lensProfiles';
+import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 
 export const WORKSPACE_VERSION = 4;
@@ -68,6 +69,7 @@ function readableChart(chart: SavedChart): boolean {
     && DIMENSIONS.includes(config.yDim)
     && (config.breakdownDim === 'none' || DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
+    && (config.median === undefined || isMedianChoice(config, config.median))
     && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN);
 }
 

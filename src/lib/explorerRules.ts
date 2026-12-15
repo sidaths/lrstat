@@ -1,4 +1,5 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey } from '../types/photo';
+import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
@@ -62,5 +63,6 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   if (next.chartType === 'world_map') next.xDim = 'country';
   if (!supportsBreakdown(next.chartType) || next.breakdownDim === next.xDim) next.breakdownDim = 'none';
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
+  if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
   return next;
 }
