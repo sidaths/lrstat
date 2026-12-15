@@ -30,16 +30,43 @@ it('checks enabled patterns in DuckDB even when no current camera needs them', a
 
 it('accepts patterns specific to the engine that actually applies the rule', async () => {
   const rules = createDefaultCleanupRules();
+  rules.camera.regexes.push({ id: 'body', pattern: '(?i)^canon ', replacement: 'Kit ', enabled: true });
+  rules.camera.postRegexes!.push({ id: 'finish', pattern: '(?i)^kit ', replacement: 'Lab ', enabled: true });
+  rules.cameraBrand.regexes.unshift({ id: 'brand', pattern: '(?i)^lab ', replacement: 'Test', enabled: true });
   rules.country.regexes.push({ id: 'sql', pattern: '(?i)^unknown$', replacement: 'Unspecified', enabled: true });
   rules.lens.postRegexes!.push({ id: 'post', pattern: '(?i)^rf50.*', replacement: 'Prime', enabled: true });
   rules.cropFactor.regexes.push({ id: 'js', pattern: '^Canon(?= EOS)', replacement: '1.5', enabled: true });
   await engine.applyCleanupRules(rules);
   expect((await engine.queryRawValueAudit('country'))[0].cleaned_value).toBe('Unspecified');
   expect((await engine.queryRawValueAudit('lens')).map(r => r.cleaned_value)).toContain('Prime');
+  expect(await engine.queryCameraValues()).toContainEqual(
+    expect.objectContaining({ raw: 'Canon EOS R5', key: 'Kit EOS R5', name: 'Lab EOS R5', brand: 'Test' })
+  );
   expect(await engine.queryRawValueAudit('cropFactor')).toContainEqual(
-    expect.objectContaining({ raw_value: 'Canon EOS R5', crop_factor: 1.5, source: 'override' })
+    expect.objectContaining({ raw_value: 'Lab EOS R5', crop_factor: 1.5, source: 'override' })
   );
   await engine.applyCleanupRules(createDefaultCleanupRules());
+});
+
+it('keeps each crop factor with its own source when camera names merge', async () => {
+  const rules = createDefaultCleanupRules();
+  rules.camera.aliases.push({ id: 'merge', from: 'NIKON Z 6', to: 'Canon EOS R5', enabled: true });
+  rules.cropFactor.aliases.push({ id: 'crop', from: 'NIKON Z 6', to: '0.833', enabled: true });
+  await engine.applyCleanupRules(rules);
+  try {
+    expect(await engine.queryRawValueAudit('cropFactor')).toEqual([
+      {
+        camera_raw: 'Canon EOS R5', raw_value: 'Canon EOS R5', photo_count: 9,
+        cleaned_value: '1×', crop_factor: 1, source: 'database',
+      },
+      {
+        camera_raw: 'NIKON Z 6', raw_value: 'Canon EOS R5', photo_count: 8,
+        cleaned_value: '0.833×', crop_factor: 0.833, source: 'override',
+      },
+    ]);
+  } finally {
+    await engine.applyCleanupRules(createDefaultCleanupRules());
+  }
 });
 
 it('rejects invalid crop factors and malformed lists before publishing', async () => {

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import {
   buildAreaExactMedianQuery,
+  buildCameraInputsSql,
+  buildCameraNamesSql,
   buildCleanupViewSql,
   buildLensContextSql,
   buildExplorerQuery,
@@ -15,20 +17,19 @@ describe('sqlQueryBuilder', () => {
   it('generates materialized cleanup table SQL with distinct-value CTEs and aliases', () => {
     const sql = buildCleanupViewSql(createDefaultCleanupRules());
     expect(sql).toContain('CREATE OR REPLACE TABLE photos_clean AS');
-    expect(sql).toContain('distinct_cam AS');
-    expect(sql).toContain('alias_camera');
+    const cameras = buildCameraNamesSql(createDefaultCleanupRules(), [{ raw: 'A', mid: 'A' }]);
+    expect(buildCameraInputsSql(createDefaultCleanupRules())).toContain('distinct_cam AS');
+    expect(sql).toContain('LEFT JOIN camera_metadata');
     const lensSql = buildLensContextSql(createDefaultCleanupRules());
     expect(lensSql).toContain('alias_lens');
     expect(sql).toContain('alias_country');
-    expect(sql).toContain('alias_camera_brand');
+    expect(cameras).toContain('AS "brandIndex"');
     expect(lensSql).toContain('alias_lens_brand');
-    expect(sql).toContain('AS camera_brand');
+    expect(sql).toContain('cm_db.camera_brand');
     expect(sql).toContain('lm.lens_brand');
-    expect(sql).toContain('regexp_replace');
-    expect(sql).toContain('regexp_matches');
-    expect(sql).toContain('cam_mid AS');
+    expect(cameras).toContain('regexp_matches');
     expect(lensSql).toContain('lens_mid AS');
-    expect(sql).toContain("regexp_replace(mid_camera, '^Sony Alpha\\s+', 'Sony α', 'g')");
+    expect(cameras).toContain("regexp_replace(mid_camera, '^Sony Alpha\\s+', 'Sony α', 'g')");
 
     const customRules = createDefaultCleanupRules();
     customRules.lens.postRegexes = [

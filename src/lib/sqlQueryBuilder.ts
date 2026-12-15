@@ -150,15 +150,16 @@ function buildRegexListSql(
     : expr;
 }
 
-function buildBrandCaseSql(cleanedCol: string, rules?: FieldCleanupRules, fallback = "'Unknown'"): string {
-  const enabledRegexes = (rules?.regexes ?? []).filter((rx) => rx.enabled && rx.pattern);
-  if (enabledRegexes.length === 0) return fallback;
-  return `CASE ${enabledRegexes
-    .map(
-      (rx) =>
-        `WHEN regexp_matches(${cleanedCol}, ${sqlQuote(rx.pattern)}, 'i') THEN ${sqlQuote(rx.replacement.trim() || 'Unknown')}`
-    )
-    .join(' ')} ELSE ${fallback} END`;
+function buildBrandCaseSql(
+  cleanedCol: string, rules: FieldCleanupRules, result: (rx: RegexRule, index: number) => string
+): string {
+  const cases: string[] = [];
+  rules.regexes.forEach((rx, index) => {
+    if (rx.enabled && rx.pattern) {
+      cases.push(`WHEN regexp_matches(${cleanedCol}, ${sqlQuote(rx.pattern)}, 'i') THEN ${result(rx, index)}`);
+    }
+  });
+  return cases.length ? `CASE ${cases.join(' ')} END` : 'NULL';
 }
 
 /**
@@ -256,11 +257,43 @@ function validatedCaptureSql() {
   )`;
 }
 
+function lensExpressions(rules: CleanupRules, forReview: boolean) {
+  return {
+    model: buildRegexListSql('mid_lens', rules.lens.postRegexes, false),
+    brand: buildBrandCaseSql('lm.lens', rules.lensBrand, (rx, i) =>
+      forReview ? String(i) : sqlQuote(rx.replacement.trim() || 'Unknown')),
+  };
+}
+
+// Run final replacements on distinct resolved brands with the same flags,
+// capture groups and whitespace handling as camera names.
+export function buildLensBrandNamesSql(rules: CleanupRules, brands: string[]): string {
+  const values = brands.map(brand => `(${sqlQuote(brand)})`).join(', ');
+  return `SELECT brand, ${buildRegexListSql('brand', rules.lensBrand.postRegexes, false)} AS formatted
+    FROM (VALUES ${values}) AS labels(brand)`;
+}
+
+// Every spelling with this exact key receives the same alias target. Run
+// the SQL stages on that one new string, without reading any photo rows.
+export function buildLensRenameSql(rules: CleanupRules, mid: string): string {
+  const { model, brand } = lensExpressions(rules, true);
+  return `WITH lens_mid AS (SELECT ${sqlQuote(mid)} AS mid_lens),
+    lens_clean AS (SELECT ${model} AS lens FROM lens_mid)
+    SELECT lm.lens AS model, ${brand} AS "patternIndex" FROM lens_clean lm`;
+}
+
 // Run the user's regexes in DuckDB once per spelling. The resolver also
 // needs the camera, so expand the result to observed pairs only.
-export function buildLensContextSql(rules: CleanupRules, decisions: readonly LensDecision[] = []): string {
+export function buildLensContextSql(
+  rules: CleanupRules, decisions: readonly LensDecision[] = [], forReview = false
+): string {
   const choices = decisions.filter(d => d.enabled);
-  const observed = choices.length
+  // In review the committed decision IDs already include body and date
+  // scope. Count those groups once, independently of any pending mapping.
+  const observed = forReview
+    ? `SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
+         lens_decision_id AS choice_id, COUNT(*) AS n FROM photos_clean GROUP BY ALL`
+    : choices.length
     ? `WITH ${validatedCaptureSql()}
        SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
          COALESCE(lens_raw, '') AS lens_raw, scope.choice_id
@@ -268,8 +301,7 @@ export function buildLensContextSql(rules: CleanupRules, decisions: readonly Len
     : `SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
          COALESCE(lens_raw, '') AS lens_raw, NULL::VARCHAR AS choice_id FROM photos_raw`;
   const lensRxExpr = buildRegexListSql('lens_raw', rules.lens.regexes);
-  const lensPostRxExpr = buildRegexListSql('mid_lens', rules.lens.postRegexes, false);
-  const brand = buildBrandCaseSql('lm.lens', rules.lensBrand, 'NULL');
+  const { model, brand } = lensExpressions(rules, forReview);
   return `WITH
   distinct_lens AS (
     SELECT DISTINCT COALESCE(lens_raw, '') AS lens_raw FROM photos_raw
@@ -279,7 +311,7 @@ export function buildLensContextSql(rules: CleanupRules, decisions: readonly Len
   ),
   lens_mid AS (
     SELECT
-      l.lens_raw,
+      l.lens_raw, l.rx_val,
       COALESCE(a.to_val, NULLIF(TRIM(l.rx_val), ''), 'Unknown') AS mid_lens
     FROM lens_rx l
     LEFT JOIN (
@@ -288,8 +320,8 @@ export function buildLensContextSql(rules: CleanupRules, decisions: readonly Len
   ),
   lens_clean AS (
     SELECT
-      lens_raw,
-      ${lensPostRxExpr} AS lens
+      lens_raw, rx_val, mid_lens,
+      ${model} AS lens
     FROM lens_mid
   )
 SELECT
@@ -297,10 +329,14 @@ SELECT
   p.lens_raw AS "lensRaw",
   p.choice_id AS "decisionId",
   lm.lens AS model,
-  COALESCE(ab.to_val, ${brand}) AS brand
+  ${forReview
+    ? `lm.rx_val AS key, lm.mid_lens AS mid, ${brand} AS "patternIndex", p.n AS count`
+    : `COALESCE(ab.to_val, ${brand}) AS brand`}
 FROM (${observed}) p
 JOIN lens_clean lm ON lm.lens_raw = p.lens_raw
-LEFT JOIN alias_lens_brand ab ON ab.from_val = lm.lens`;
+${forReview
+    ? 'ORDER BY p.n DESC, p.camera_raw, p.lens_raw, p.choice_id'
+    : 'LEFT JOIN alias_lens_brand ab ON ab.from_val = lm.lens'}`;
 }
 
 // Preview and materialization must agree on missing serials, invalid
@@ -318,6 +354,45 @@ export function buildLensScopeJoin(choices: readonly LensDecision[], date: strin
     AND (scope.last_day IS NULL OR ${date} <= scope.last_day)`;
 }
 
+// Group first so camera rules run once per recorded spelling. Keep the
+// real DuckDB replacement (including capture groups) for exact matches.
+export function buildCameraInputsSql(rules: CleanupRules): string {
+  return `WITH distinct_cam AS (
+    SELECT COALESCE(camera_raw, '') AS camera_raw, COUNT(*) AS count
+    FROM photos_raw GROUP BY 1
+  )
+  SELECT camera_raw AS raw, ${buildRegexListSql('camera_raw', rules.camera.regexes)} AS key, count
+  FROM distinct_cam`;
+}
+
+// Keep DuckDB's first matching pattern even when an exact mapping wins.
+// A later mapping preview can use the saved match without repeating the
+// regexes in JavaScript, where DuckDB patterns can have different meanings.
+export function buildCameraNamesSql(
+  rules: CleanupRules, rows: readonly { raw: string; mid: string }[]
+): string {
+  const values = rows.map(({ raw, mid }) => `(${sqlQuote(raw)}, ${sqlQuote(mid)})`);
+  const brandIndex = buildBrandCaseSql('camera', rules.cameraBrand, (_, index) => String(index));
+  return `WITH cam_mid(raw, mid_camera) AS (VALUES ${values.join(', ')}),
+  cam_clean AS (
+    SELECT raw, ${buildRegexListSql('mid_camera', rules.camera.postRegexes, false)} AS camera
+    FROM cam_mid
+  )
+  SELECT raw, camera AS name, CASE WHEN camera <> 'Unknown' THEN ${brandIndex} END AS "brandIndex"
+  FROM cam_clean`;
+}
+
+// Preserve individual spellings even if a replacement makes them share a
+// key. DuckDB capture syntax must agree with the committed country rules.
+export function buildCountryInputsSql(rules: CleanupRules): string {
+  return `WITH distinct_ctry AS (
+    SELECT COALESCE(country_raw, '') AS country_raw, COUNT(*) AS count
+    FROM photos_raw GROUP BY 1
+  )
+  SELECT country_raw AS raw, ${buildRegexListSql('country_raw', rules.country.regexes)} AS key, count
+  FROM distinct_ctry ORDER BY count DESC, country_raw`;
+}
+
 /**
  * Builds SQL that materializes `photos_clean` as a DuckDB table using
  * distinct-value lookup CTEs so regexes and alias joins evaluate once per
@@ -328,10 +403,10 @@ export function buildCleanupViewSql(
   options?: { hasNativeFocal35?: boolean; decisions?: readonly LensDecision[] }
 ): string {
   const choices = options?.decisions?.filter(d => d.enabled) ?? [];
-  const camRxExpr = buildRegexListSql('camera_raw', rules.camera.regexes);
-  const camPostRxExpr = buildRegexListSql('mid_camera', rules.camera.postRegexes, false);
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
-  const camBrandCase = buildBrandCaseSql('cm.camera', rules.cameraBrand);
+  // As in canRenameCountry, never alias a missing spelling or a pattern
+  // result stripped to Unknown. A deliberate replacement label survives.
+  const missingCountry = '[\\s\\p{Z}]*(unknown)?[\\s\\p{Z}]*';
   const computedFocal35Expr =
     'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.focal_length * cm_db.crop_factor, 1) ELSE NULL END';
   const nativeFocal35 = options?.hasNativeFocal35
@@ -343,47 +418,6 @@ export function buildCleanupViewSql(
   return `
 CREATE OR REPLACE TABLE photos_clean AS
 WITH
-  distinct_cam AS (
-    SELECT DISTINCT camera_raw FROM photos_raw
-  ),
-  cam_rx AS (
-    SELECT camera_raw, ${camRxExpr} AS rx_val FROM distinct_cam
-  ),
-  cam_mid AS (
-    SELECT
-      c.camera_raw,
-      CASE
-        WHEN a.to_val IS NOT NULL THEN a.to_val
-        WHEN c.rx_val != COALESCE(NULLIF(TRIM(c.camera_raw), ''), 'Unknown')
-          THEN COALESCE(NULLIF(TRIM(c.rx_val), ''), 'Unknown')
-        ELSE COALESCE(cm_db.db_name, NULLIF(TRIM(c.rx_val), ''), 'Unknown')
-      END AS mid_camera
-    FROM cam_rx c
-    LEFT JOIN (
-      SELECT from_val, FIRST(to_val) AS to_val FROM alias_camera GROUP BY from_val
-    ) a ON a.from_val = c.rx_val
-    LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM c.camera_raw
-  ),
-  cam_clean AS (
-    SELECT
-      camera_raw,
-      ${camPostRxExpr} AS camera
-    FROM cam_mid
-  ),
-  cam_map AS (
-    SELECT
-      cm.camera_raw,
-      cm.camera,
-      CASE
-        WHEN cm.camera = 'Unknown' THEN 'Unknown'
-        ELSE COALESCE(ab.to_val, NULLIF(${camBrandCase}, 'Unknown'), cm_db.db_brand, 'Unknown')
-      END AS camera_brand
-    FROM cam_clean cm
-    LEFT JOIN (
-      SELECT from_val, FIRST(to_val) AS to_val FROM alias_camera_brand GROUP BY from_val
-    ) ab ON ab.from_val = cm.camera
-    LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM cm.camera_raw
-  ),
   distinct_ctry AS (
     SELECT DISTINCT country_raw FROM photos_raw
   ),
@@ -398,6 +432,8 @@ WITH
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
+      AND NOT regexp_full_match(c.country_raw, '${missingCountry}', 'i')
+      AND NOT regexp_full_match(c.rx_val, '${missingCountry}', 'i')
   ),
   ${validatedCaptureSql()},
   enriched AS (
@@ -428,7 +464,7 @@ SELECT
   CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
   COALESCE(p.is_video AND p.capture_date = DATE '1970-01-01' AND p.clock_seconds = 0, FALSE)
     AS suspected_clock_reset,
-  cm.camera,
+  cm_db.camera,
   lm.lens,
   lm.model AS lens_model,
   lm.model_source AS lens_model_source,
@@ -436,7 +472,7 @@ SELECT
   lm.reason AS lens_reason,
   lm.decision_id AS lens_decision_id,
   ctm.country,
-  cm.camera_brand,
+  cm_db.camera_brand,
   lm.lens_brand,
   cm_db.crop_factor AS sensor_crop_factor,
   COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source,
@@ -449,13 +485,12 @@ SELECT
   END AS focal_length_35mm_source,
   ${aperture35Expr} AS aperture_35mm
 FROM validated_capture p
-LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
 ${choices.length ? 'LEFT ' + buildLensScopeJoin(choices, 'p.capture_date') : ''}
 LEFT JOIN lens_map lm ON lm.lens_raw = COALESCE(p.lens_raw, '')
   AND lm.camera_raw = COALESCE(p.camera_raw, '')
   AND lm.decision_id IS NOT DISTINCT FROM ${choices.length ? 'scope.choice_id' : 'NULL'}
 LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
-LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw IS NOT DISTINCT FROM p.camera_raw
+LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw = COALESCE(p.camera_raw, '')
   )
 SELECT
   *,

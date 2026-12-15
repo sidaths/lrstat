@@ -13,12 +13,15 @@ import type {
 import {
   buildAreaExactMedianQuery,
   buildCleanupViewSql,
+  buildCountryInputsSql,
   buildExplorerQuery,
   buildFacetCondition,
   buildGpsBoundsClause,
   buildGpsPresenceSql,
   buildHeatmapQuery,
+  buildLensBrandNamesSql,
   buildLensContextSql,
+  buildLensRenameSql,
   buildLensScopeJoin,
   buildPopulationClauses,
   buildWhereClause,
@@ -30,18 +33,29 @@ import {
 import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
+import { projectCountryAliases, type CountryValue } from './countryPreview';
 import { perfMonitor } from './perfMonitor';
+import { loadCameraSensorDb } from './cameraSensors';
+import { cameraMetadataValues, resolveCameras } from './cameraMetadata';
 import {
-  applyBrandLookup,
-  applyCropFactorOverride,
-  applyExactAlias,
-  applyRegexList,
-} from './defaultCleanupRules';
-import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
+  withCameraRename,
+  summarizeCameraRename,
+  type CameraValue,
+  type CameraRenamePreview,
+} from './cameraPreview';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
-import { groupLensReview, resolveLenses, type LensContext, type LensBodyGroup } from './lensReview';
+import type { LensBrandInput } from './lensBrandPreview';
+import {
+  canFormatBrand, groupLensReview, labelLenses, resolveLenses,
+  type LensContext, type LensBodyGroup, type LensLabelInput,
+} from './lensReview';
+
+export interface LensReviewInput extends LensBrandInput {
+  key: string;
+  mid: string;
+}
 
 export interface SummaryKpis {
   totalShots: number;
@@ -694,22 +708,17 @@ export class DuckDbEngine {
         await conn.query(`INSERT INTO ${tableName} VALUES ${values}`);
       };
 
-      await populateAliasTable('alias_camera', rules.camera.aliases);
       await populateAliasTable('alias_lens', rules.lens.aliases);
       await populateAliasTable('alias_country', rules.country.aliases);
-      await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
-      const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
-        this.getSensorDb(),
+      const [schemaRows, cameras] = await Promise.all([
         this.executeRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
         ).catch(() => [] as { column_name: string }[]),
-        this.executeRows<{ camera_raw: string }>(
-          'SELECT DISTINCT camera_raw FROM photos_raw WHERE camera_raw IS NOT NULL',
-          'distinct:camera_raw'
-        ),
+        // The resolver runs inside this transaction. Only previews wait for it.
+        resolveCameras(rules, this.getSensorDb(), this.executeRows.bind(this)),
       ]);
 
       const hasNativeFocal35 = schemaRows.some(
@@ -717,78 +726,33 @@ export class DuckDbEngine {
       );
 
       await conn.query(
-        'CREATE OR REPLACE TABLE camera_metadata (camera_raw VARCHAR, db_name VARCHAR, db_brand VARCHAR, camera_mount VARCHAR, camera_type VARCHAR, crop_factor DOUBLE, crop_factor_source VARCHAR)'
+        `CREATE OR REPLACE TABLE camera_metadata (
+          camera_raw VARCHAR, alias_key VARCHAR, item_count BIGINT,
+          database_name VARCHAR, mid_camera VARCHAR, name_source VARCHAR,
+          camera VARCHAR, camera_brand VARCHAR,
+          camera_mount VARCHAR, camera_type VARCHAR, crop_factor DOUBLE, crop_factor_source VARCHAR,
+          brand_alias_id VARCHAR, brand_pattern VARCHAR, brand_pattern_id VARCHAR, database_brand VARCHAR,
+          crop_key VARCHAR, crop_alias_id VARCHAR, crop_pattern DOUBLE, crop_pattern_id VARCHAR, database_crop DOUBLE
+        )`
       );
 
-      const sqlNullableStr = (val: string | null | undefined) =>
-        val ? sqlQuote(val) : 'NULL';
-      const metaRows: string[] = [];
-      for (const row of distinctCameras) {
-        const rawCam = String(row.camera_raw ?? '');
-        if (!rawCam || rawCam === 'Unknown') continue;
-        const userPre = applyRegexList(rawCam, rules.camera.regexes);
-        const userAlias = applyExactAlias(userPre, rules.camera.aliases);
-        const userRenamed =
-          userAlias !== null || userPre !== (rawCam.trim() || 'Unknown');
-        const userCleaned = userAlias ?? userPre;
-        const meta = lookupCameraMetadata(
-          sensorDb,
-          rawCam,
-          userRenamed ? userCleaned : undefined
-        );
-        const midName = userRenamed
-          ? userCleaned
-          : (meta?.displayName ?? userCleaned);
-        const resolvedName = applyRegexList(midName, rules.camera.postRegexes);
-        const overrideBrand = applyBrandLookup(resolvedName, rules.cameraBrand);
-        const isSmartphone = !meta && /^(iPhone|iPad)/i.test(resolvedName);
-        const cameraType = meta?.type ?? (isSmartphone ? 'Smartphone' : null);
-        const cameraMount = meta?.mount ?? (isSmartphone ? 'Fixed Lens' : null);
-
-        const overrideCf = applyCropFactorOverride(
-          rawCam,
-          resolvedName,
-          rules.cropFactor
-        );
-        const cropFactor =
-          overrideCf ??
-          (meta && Number.isFinite(meta.cropFactor) && meta.cropFactor > 0
-            ? meta.cropFactor
-            : null);
-        const cropSource =
-          overrideCf !== null
-            ? 'override'
-            : cropFactor !== null
-              ? 'database'
-              : 'unmatched';
-
-        if (
-          meta !== null ||
-          overrideCf !== null ||
-          isSmartphone ||
-          overrideBrand !== 'Unknown'
-        ) {
-          metaRows.push(
-            `(${sqlQuote(rawCam)}, ${sqlNullableStr(meta?.displayName)}, ${sqlNullableStr(meta?.brand)}, ${sqlNullableStr(cameraMount)}, ${sqlNullableStr(cameraType)}, ${cropFactor !== null ? cropFactor : 'NULL'}, ${sqlQuote(cropSource)})`
-          );
-        }
-      }
-      if (metaRows.length > 0) {
-        await conn.query(
-          `INSERT INTO camera_metadata VALUES ${metaRows.join(', ')}`
-        );
+      const metaRows = cameraMetadataValues(cameras);
+      if (metaRows) {
+        await conn.query(`INSERT INTO camera_metadata VALUES ${metaRows}`);
       }
 
       const contexts = await this.executeRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
-      const identities = resolveLenses(contexts, rules, decisions);
+      const identities = await this.resolveLensLabels(
+        resolveLenses(contexts, rules, decisions), rules, this.executeRows.bind(this),
+      );
       await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
         camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
-        model VARCHAR, lens_brand VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR
+        model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR
       )`);
       if (identities.length) {
         const values = identities.map(row => [
-          row.cameraRaw, row.lensRaw, row.decisionId, row.key, row.model,
-          row.brand, row.modelSource, row.brandSource, row.reason,
+          row.cameraRaw, row.lensRaw, row.decisionId, row.chartName, row.model,
+          row.brand, row.beforeFormatting, row.modelSource, row.brandSource, row.reason,
         ].map(s => s === null ? 'NULL' : sqlQuote(s)).join(', '));
         await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
       }
@@ -1351,16 +1315,58 @@ export class DuckDbEngine {
     return rows[0] ?? empty;
   }
 
+  labelLenses<T extends LensLabelInput>(rows: T[], rules: CleanupRules) {
+    return this.resolveLensLabels(rows, rules, this.runRows.bind(this));
+  }
+
+  // Editors wait for pending changes. The transaction itself must use
+  // executeRows for the same formatting query or it would wait for itself.
+  private async resolveLensLabels<T extends LensLabelInput>(
+    rows: T[], rules: CleanupRules, query: <R>(sql: string, label: string) => Promise<R[]>,
+  ) {
+    const formatted = new Map<string, string>();
+    if (rules.lensBrand.postRegexes?.some(rx => rx.enabled)) {
+      const brands = [...new Set(rows.filter(canFormatBrand).map(row => row.brand))];
+      if (brands.length) {
+        const values = await query<{ brand: string; formatted: string }>(
+          buildLensBrandNamesSql(rules, brands), 'lens:brandNames',
+        );
+        for (const row of values) formatted.set(row.brand, row.formatted);
+      }
+    }
+    return labelLenses(rows, formatted);
+  }
+
+  async queryLensBrandInputs(rules: CleanupRules): Promise<LensReviewInput[]> {
+    if (!this.hasData) return [];
+    return this.runRows<LensReviewInput>(buildLensContextSql(rules, [], true), 'lens:brandInputs');
+  }
+
+  async previewLensName(rules: CleanupRules, mid: string) {
+    const [draft] = await this.runRows<Pick<LensBrandInput, 'model' | 'patternIndex'>>(
+      buildLensRenameSql(rules, mid), 'lens:rename',
+    );
+    return draft;
+  }
+
   async queryLensReview() {
     if (!this.hasData) return [];
+    // Only the small lookup needs both maker spellings. Join after grouping
+    // so a formatting rule never changes the evidence for a suggestion.
     const rows = await this.runRows<LensBodyGroup>(`
-      SELECT COALESCE(camera_raw, '') AS "cameraRaw", COALESCE(lens_raw, '') AS "lensRaw", camera_mount AS mount,
-        COALESCE(camera_sn, '') AS body, lens_model AS model, lens_brand AS brand,
-        lens_model_source AS "modelSource", lens_brand_source AS "brandSource",
-        lens_reason AS reason, lens_decision_id AS "decisionId", COUNT(*) AS count,
-        MIN(capture_date)::VARCHAR AS "firstDate",
-        MAX(capture_date)::VARCHAR AS "lastDate"
-      FROM photos_clean GROUP BY ALL ORDER BY body`, 'lens:review');
+      WITH usage AS (
+        SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
+          lens_decision_id, camera_mount AS mount, COALESCE(camera_sn, '') AS body, COUNT(*) AS count,
+          MIN(capture_date)::VARCHAR AS "firstDate", MAX(capture_date)::VARCHAR AS "lastDate"
+        FROM photos_clean GROUP BY ALL
+      )
+      SELECT u.camera_raw AS "cameraRaw", u.lens_raw AS "lensRaw", u.mount, u.body,
+        u.count, u."firstDate", u."lastDate", lm.model, lm.lens_brand AS brand, lm.maker,
+        lm.model_source AS "modelSource", lm.brand_source AS "brandSource",
+        lm.reason, lm.decision_id AS "decisionId"
+      FROM usage u JOIN lens_map lm ON lm.camera_raw = u.camera_raw AND lm.lens_raw = u.lens_raw
+        AND lm.decision_id IS NOT DISTINCT FROM u.lens_decision_id
+      ORDER BY u.body`, 'lens:review');
     return groupLensReview(rows);
   }
 
@@ -1375,52 +1381,53 @@ export class DuckDbEngine {
     return counts;
   }
 
+  async queryCountryValues(rules: CleanupRules): Promise<CountryValue[]> {
+    if (!this.hasData) return [];
+    const values = await this.runRows<Omit<CountryValue, 'name'>>(buildCountryInputsSql(rules), 'country:values');
+    return projectCountryAliases(rules, values);
+  }
+
+  async queryCameraValues(): Promise<CameraValue[]> {
+    if (!this.hasData) return [];
+    return this.runRows<CameraValue>(`
+      SELECT camera_raw AS raw, alias_key AS key, item_count AS count,
+        database_name AS "databaseName", mid_camera AS mid, name_source AS "nameSource", camera AS name,
+        camera_brand AS brand, camera_mount AS mount, camera_type AS type,
+        crop_factor AS crop, crop_factor_source AS source,
+        brand_alias_id AS "brandAliasId", brand_pattern AS "brandPattern",
+        brand_pattern_id AS "brandPatternId", database_brand AS "databaseBrand",
+        crop_key AS "cropKey", crop_alias_id AS "cropAliasId", crop_pattern AS "cropPattern",
+        crop_pattern_id AS "cropPatternId", database_crop AS "databaseCrop"
+      FROM camera_metadata ORDER BY item_count DESC, camera_raw
+    `, 'camera:values');
+  }
+
+  async previewCameraRename(
+    rules: CleanupRules, values: readonly CameraValue[], key: string, name: string
+  ): Promise<CameraRenamePreview> {
+    const draft = withCameraRename(rules, key, name);
+    if (!this.hasData || !values.length) throw new Error('No camera values to preview.');
+    // Re-evaluate all recorded spellings, including those that would join a
+    // second group. Never replace tables or publish the draft during preview.
+    const projected = await resolveCameras(draft, this.getSensorDb(), this.runRows.bind(this), values);
+    return summarizeCameraRename(draft, values, key, projected);
+  }
+
   async queryRawValueAudit(
     field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand' | 'cropFactor'
   ): Promise<RawAuditRow[]> {
     if (!this.hasData) return [];
     if (field === 'cropFactor') {
-      const rows = await this.runRows<{
-        raw_value: string;
-        crop_factor: number | null;
-        source: string;
-        photo_count: number;
-      }>(
-        `
-      SELECT
-        camera AS raw_value,
-        MAX(sensor_crop_factor) AS crop_factor,
-        CASE
-          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 2 THEN 'override'
-          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 1 THEN 'database'
-          ELSE 'unmatched'
-        END AS source,
-        COUNT(*) AS photo_count
-      FROM photos_clean
-      GROUP BY camera
-      ORDER BY photo_count DESC
-    `,
-        'rawAudit:cropFactor'
-      );
-      return rows.map((r) => {
-        const cf =
-          r.crop_factor !== null && r.crop_factor !== undefined
-            ? Number(r.crop_factor)
-            : null;
-        const src: RawAuditRow['source'] =
-          r.source === 'override'
-            ? 'override'
-            : r.source === 'database'
-              ? 'database'
-              : 'unmatched';
-        return {
-          raw_value: String(r.raw_value ?? 'Unknown'),
-          cleaned_value: cf !== null ? `${Number(cf.toFixed(2))}×` : 'Unmatched',
-          crop_factor: cf,
-          source: src,
-          photo_count: Number(r.photo_count ?? 0),
-        };
-      });
+      // Several recorded cameras can share a label. Taking separate maxima
+      // for factor and source can report one body's factor as another's override.
+      return (await this.queryCameraValues()).map(row => ({
+        raw_value: row.name,
+        camera_raw: row.raw,
+        cleaned_value: row.crop === null ? 'Unmatched' : `${Number(row.crop.toFixed(3))}×`,
+        crop_factor: row.crop,
+        source: row.source,
+        photo_count: row.count,
+      }));
     }
     const rawCol =
       field === 'camera'

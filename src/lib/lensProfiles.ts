@@ -30,6 +30,15 @@ const decisionFields = new Set([
   'id', 'cameraRaw', 'lensRaw', 'body', 'from', 'to', 'model', 'brand', 'unresolved', 'enabled',
 ]);
 
+// Keep validation, inline warnings and the reuse comparison in agreement.
+// Callers choose active decisions. Bodies are optional and dates inclusive.
+export function lensScopesOverlap(a: LensDecision, b: LensDecision): boolean {
+  return a.cameraRaw === b.cameraRaw && a.lensRaw === b.lensRaw
+    && (!a.body || !b.body || a.body === b.body)
+    && (!a.from || !b.to || a.from <= b.to)
+    && (!a.to || !b.from || a.to >= b.from);
+}
+
 // Validate imported JSON as strictly as new decisions. In particular, a
 // misspelled scope field must never widen an assignment to the entire group.
 export function validateLensDecisions(decisions: readonly LensDecision[]): void {
@@ -68,11 +77,7 @@ export function validateLensDecisions(decisions: readonly LensDecision[]): void 
     if (!d.enabled) continue;
     const key = JSON.stringify([d.cameraRaw, d.lensRaw]);
     const group = active.get(key) ?? [];
-    if (group.some(other =>
-      (!d.body || !other.body || d.body === other.body)
-      && (!d.from || !other.to || d.from <= other.to)
-      && (!d.to || !other.from || d.to >= other.from)
-    )) {
+    if (group.some(other => lensScopesOverlap(d, other))) {
       throw new Error(`Lens decisions overlap for ${d.lensRaw} on ${d.cameraRaw}. Narrow the body or dates.`);
     }
     group.push(d);
