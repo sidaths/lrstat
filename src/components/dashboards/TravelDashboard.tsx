@@ -215,6 +215,7 @@ export function TravelDashboard({
   const worldCardFullscreen = usePanelFullscreen();
   const basemap = useClusterBasemap(mapMode === 'gps' && !useCanvas, theme);
   const [worldRows, setWorldRows] = useState<ExplorerRow[]>([]);
+  const [worldQueryFilters, setWorldQueryFilters] = useState<GlobalFilters | null>(null);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
   const [gpsCount, setGpsCount] = useState<{
     filters: GlobalFilters;
@@ -358,7 +359,9 @@ export function TravelDashboard({
     let cancelled = false;
     setMapLoading(true);
     void duckdbEngine.queryExplorer(WORLD_CHOROPLETH_CONFIG, filters).then(rows => {
-      if (!cancelled) setWorldRows(rows);
+      if (cancelled) return;
+      setWorldRows(rows);
+      setWorldQueryFilters(filters);
     }).finally(() => {
       if (!cancelled) setMapLoading(false);
     });
@@ -687,33 +690,37 @@ export function TravelDashboard({
 
   const activeBreakdownConfig =
     breakdownMode === 'gps' ? GPS_BREAKDOWN_CONFIG : LOCATION_SOURCE_CONFIG;
+  const breakdownRows = breakdownMode === 'gps' ? gpsBreakdownRows : locSourceRows;
 
   const breakdownOption = useMemo(
-    () =>
-      buildSeriesOption(
-        activeBreakdownConfig,
-        breakdownMode === 'gps' ? gpsBreakdownRows : locSourceRows,
-        theme
-      ),
-    [activeBreakdownConfig, breakdownMode, gpsBreakdownRows, locSourceRows, theme]
+    () => buildSeriesOption(activeBreakdownConfig, breakdownRows, theme),
+    [activeBreakdownConfig, breakdownRows, theme]
   );
 
   const pctOfTotal = (n: number) =>
     locStats.total > 0 ? ((n / locStats.total) * 100).toFixed(1) : '0.0';
 
+  const zoomLabel = gpsZoom.toFixed(1).replace(/^-0\.0$/, '0.0');
+  const countryMapLoading = mapLoading || worldQueryFilters !== filters;
+  const mapPngDisabled = mapMode === 'choropleth'
+    ? countryMapLoading || worldRows.length === 0
+    : mapLoading || !visibleGpsStats?.items;
+  const countrySubtitle = countryMapLoading ? 'Loading countries…'
+    : worldRows.length === 0 ? 'No matching items with country names'
+    : `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · click a country to filter`;
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
-      `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · click a country to filter`
+      countrySubtitle
     ) : (
       <>
-        {visibleGpsStats ? (
+        {visibleGpsStats?.items === 0 ? 'No matching items with GPS in this view' : visibleGpsStats ? (
           <>
             {visibleGpsStats.clusters.toLocaleString()} {visibleGpsStats.clusters === 1 ? 'cluster' : 'clusters'}
             {' · '}{visibleGpsStats.items.toLocaleString()} {visibleGpsStats.items === 1 ? 'item' : 'items'} in view
           </>
         ) : 'Counting items in view…'}
         {' · '}
-        {useCanvas ? `${gpsZoom.toFixed(1)}×` : `z${gpsZoom.toFixed(1)}`}
+        {useCanvas ? `${zoomLabel}×` : `z${zoomLabel}`}
         {` (${gpsStepDeg}° grid)`}
         {!basemap.style && (basemap.loading ? ' · Loading streets…' : ' · Offline vector map')}
         {basemap.canRetry && (
@@ -869,6 +876,7 @@ export function TravelDashboard({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                disabled={mapPngDisabled}
                 onClick={() => void handleDownloadMapPng()}
                 title="Save map screenshot (PNG)"
                 aria-label="Save World Photo Coverage screenshot as PNG"
@@ -934,6 +942,7 @@ export function TravelDashboard({
         title="GPS Coverage by Year"
         subtitle="Items with and without GPS coordinates each year; click a bar to filter year"
         loading={chartsLoading}
+        emptyMessage={!chartsLoading && gpsYearRows.length === 0 ? 'No matching items with capture years' : undefined}
         option={gpsYearOption}
         headerRight={
           <div className="segmented" role="group" aria-label="GPS year scale">
@@ -971,6 +980,7 @@ export function TravelDashboard({
             : 'How place names were populated'
         }
         loading={chartsLoading}
+        emptyMessage={!chartsLoading && breakdownRows.length === 0 ? 'No matching items' : undefined}
         option={breakdownOption}
         headerRight={
           <div className="segmented" role="group" aria-label="Breakdown mode">
@@ -1006,6 +1016,7 @@ export function TravelDashboard({
         title="Top Countries"
         subtitle="Click a bar to filter by country"
         loading={chartsLoading}
+        emptyMessage={!chartsLoading && countryRows.length === 0 ? 'No matching items with country names' : undefined}
         option={countriesOption}
         onPointClick={(p) => {
           if (p.name) onCrossFilter({ countries: [p.name] });
@@ -1017,6 +1028,7 @@ export function TravelDashboard({
         className="col-6"
         title="Top Cities"
         loading={chartsLoading}
+        emptyMessage={!chartsLoading && cityRows.length === 0 ? 'No matching items with city names' : undefined}
         option={citiesOption}
         onOpenInExplorer={() => onOpenInExplorer(TOP_CITIES_CONFIG)}
       />
@@ -1025,6 +1037,7 @@ export function TravelDashboard({
         className="col-8"
         title="Countries Visited by Year"
         loading={chartsLoading}
+        emptyMessage={!chartsLoading && yearCountryRows.length === 0 ? 'No matching items with capture years and country names' : undefined}
         option={yearCountryOption}
         onOpenInExplorer={() => onOpenInExplorer(COUNTRIES_BY_YEAR_CONFIG)}
       />
@@ -1034,6 +1047,7 @@ export function TravelDashboard({
         title="Top Shoots / Trips"
         subtitle="Click a bar to filter by shoot"
         loading={chartsLoading}
+        emptyMessage={!chartsLoading && shootRows.length === 0 ? 'No matching items with shoot names' : undefined}
         option={shootsOption}
         onPointClick={(p) => {
           if (p.name) onCrossFilter({ shootName: p.name });

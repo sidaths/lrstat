@@ -656,6 +656,7 @@ export function EChartCard({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
+              disabled={loading || Boolean(emptyMessage)}
               onClick={handleDownloadPng}
               title="Save chart screenshot (PNG)"
               aria-label={`Save ${title} screenshot as PNG`}

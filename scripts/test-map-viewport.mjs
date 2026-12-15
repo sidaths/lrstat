@@ -241,3 +241,67 @@ test('ECharts draws both date-line spellings on the visible edge of a cached gri
   assert.equal(drawn, 2);
   assert.deepEqual(errors, []);
 });
+
+test('Travel explains empty charts and restores PNG export when filters are cleared', async t => {
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  t.after(() => page.close());
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+  );
+  await page.goto(origin + '/#/travel?sample=1');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const card = title => page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: title, exact: true }),
+  });
+  const titles = [
+    ['GPS Coverage by Year', 'No matching items with capture years'],
+    ['GPS & Location Breakdown', 'No matching items'],
+    ['Top Countries', 'No matching items with country names'],
+    ['Top Cities', 'No matching items with city names'],
+    ['Countries Visited by Year', 'No matching items with capture years and country names'],
+    ['Top Shoots / Trips', 'No matching items with shoot names'],
+  ];
+  const png = title => button(`Save ${title} screenshot as PNG`);
+  const enabled = page.locator('button:enabled');
+  const disabled = page.locator('button:disabled');
+  const mapTitle = 'World Photo Coverage';
+  const waitForCharts = async () => {
+    await png(mapTitle).and(enabled).waitFor();
+    for (const [title] of titles) {
+      await png(title).and(enabled).waitFor();
+      await card(title).locator('canvas').first().waitFor();
+    }
+  };
+  await waitForCharts();
+
+  await page.locator('[data-filter-id="media"] .sfd-trigger').click();
+  const filter = page.getByRole('dialog');
+  await filter.getByText('Videos only', { exact: true }).click();
+  await filter.getByText('DNG', { exact: true }).click();
+  await button('Apply').click();
+
+  for (const [title, empty] of titles) {
+    await card(title).getByText(empty, { exact: true }).waitFor();
+    await png(title).and(disabled).waitFor();
+    assert.equal(await card(title).locator('canvas').count(), 0);
+  }
+  await card(mapTitle).getByText('No matching items with country names', { exact: true }).waitFor();
+  await png(mapTitle).and(disabled).waitFor();
+  await button('Location Names').click();
+  await card('GPS & Location Breakdown').getByText('No matching items', { exact: true }).waitFor();
+  await button('Clusters').click();
+  await card(mapTitle).getByText(/No matching items with GPS in this view/).waitFor();
+  await png(mapTitle).and(disabled).waitFor();
+
+  await button('Countries').click();
+  await button('Reset all filters').click();
+  await waitForCharts();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    png('GPS Coverage by Year').click(),
+  ]);
+  assert.equal(download.suggestedFilename(), 'gps-coverage-by-year.png');
+  assert.deepEqual(errors, []);
+});
