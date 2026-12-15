@@ -1,30 +1,50 @@
 import type { Orientation } from '../types/photo';
 
+// Store the inclusive upper limits alongside the labels. The chart uses
+// these same limits when mapping exact medians inside their buckets.
+export type BucketLimits = readonly (readonly [string, number])[];
+
+function bucketByLimit(value: number, limits: BucketLimits): string {
+  for (let i = 0; i < limits.length; i++) {
+    if (value <= limits[i][1]) return limits[i][0];
+  }
+  return 'Unknown';
+}
+
+// Focal lengths are rounded to the nearest mm before classification.
+export const FOCAL_LENGTH_BUCKET_LIMITS = [
+  ['0–14 mm', 14],
+  ['15–24 mm', 24],
+  ['25–34 mm', 34],
+  ['35–49 mm', 49],
+  ['50–69 mm', 69],
+  ['70–99 mm', 99],
+  ['100–150 mm', 150],
+  ['151–200 mm', 200],
+  ['201–300 mm', 300],
+  ['301–400 mm', 400],
+  ['400+ mm', Infinity],
+] as const;
+
 export const FOCAL_LENGTH_BUCKET_ORDER = [
-  '0–14 mm',
-  '15–24 mm',
-  '25–34 mm',
-  '35–49 mm',
-  '50–69 mm',
-  '70–99 mm',
-  '100–150 mm',
-  '151–200 mm',
-  '201–300 mm',
-  '301–400 mm',
-  '400+ mm',
+  ...FOCAL_LENGTH_BUCKET_LIMITS.map(([label]) => label),
   'Unknown',
 ] as const;
 
+export const APERTURE_BUCKET_LIMITS = [
+  ['<=f/1.4', 1.55],
+  ['f/1.8–2.0', 2.1],
+  ['f/2.2–2.8', 3],
+  ['f/3.2–4.0', 4.2],
+  ['f/4.5–5.6', 5.9],
+  ['f/6.3–8.0', 8.5],
+  ['f/9–11', 12],
+  ['f/13–16', 17],
+  ['f/18+', Infinity],
+] as const;
+
 export const APERTURE_BUCKET_ORDER = [
-  '<=f/1.4',
-  'f/1.8–2.0',
-  'f/2.2–2.8',
-  'f/3.2–4.0',
-  'f/4.5–5.6',
-  'f/6.3–8.0',
-  'f/9–11',
-  'f/13–16',
-  'f/18+',
+  ...APERTURE_BUCKET_LIMITS.map(([label]) => label),
   'Unknown',
 ] as const;
 
@@ -78,15 +98,19 @@ export const SHUTTER_BUCKET_ORDER = [
   'Unknown',
 ] as const;
 
+export const ISO_BUCKET_LIMITS = [
+  ['<=100', 100],
+  ['125–200', 200],
+  ['250–400', 400],
+  ['500–800', 800],
+  ['1000–1600', 1600],
+  ['2000–3200', 3200],
+  ['4000–6400', 6400],
+  ['8000+', Infinity],
+] as const;
+
 export const ISO_BUCKET_ORDER = [
-  '<=100',
-  '125–200',
-  '250–400',
-  '500–800',
-  '1000–1600',
-  '2000–3200',
-  '4000–6400',
-  '8000+',
+  ...ISO_BUCKET_LIMITS.map(([label]) => label),
   'Unknown',
 ] as const;
 
@@ -100,15 +124,7 @@ export function decodeApexAperture(av: number | null | undefined): number | null
 
 export function bucketAperture(fStop: number | null): string {
   if (fStop === null || !Number.isFinite(fStop) || fStop <= 0) return 'Unknown';
-  if (fStop <= 1.55) return '<=f/1.4';
-  if (fStop <= 2.1) return 'f/1.8–2.0';
-  if (fStop <= 3.0) return 'f/2.2–2.8';
-  if (fStop <= 4.2) return 'f/3.2–4.0';
-  if (fStop <= 5.9) return 'f/4.5–5.6';
-  if (fStop <= 8.5) return 'f/6.3–8.0';
-  if (fStop <= 12.0) return 'f/9–11';
-  if (fStop <= 17.0) return 'f/13–16';
-  return 'f/18+';
+  return bucketByLimit(fStop, APERTURE_BUCKET_LIMITS);
 }
 
 /** Decode Lightroom APEX Tv value to exposure duration in seconds (supports long exposures > 1s). */
@@ -144,30 +160,12 @@ export function bucketShutter(seconds: number | null): string {
 /** Matches the 11 focal-length buckets used in the user's Looker Studio report. */
 export function bucketFocalLength(mm: number | null | undefined): string {
   if (mm === null || mm === undefined || !Number.isFinite(mm) || mm <= 0) return 'Unknown';
-  const rounded = Math.round(mm);
-  if (rounded <= 14) return '0–14 mm';
-  if (rounded <= 24) return '15–24 mm';
-  if (rounded <= 34) return '25–34 mm';
-  if (rounded <= 49) return '35–49 mm';
-  if (rounded <= 69) return '50–69 mm';
-  if (rounded <= 99) return '70–99 mm';
-  if (rounded <= 150) return '100–150 mm';
-  if (rounded <= 200) return '151–200 mm';
-  if (rounded <= 300) return '201–300 mm';
-  if (rounded <= 400) return '301–400 mm';
-  return '400+ mm';
+  return bucketByLimit(Math.round(mm), FOCAL_LENGTH_BUCKET_LIMITS);
 }
 
 export function bucketIso(iso: number | null | undefined): string {
   if (iso === null || iso === undefined || !Number.isFinite(iso) || iso <= 0) return 'Unknown';
-  if (iso <= 100) return '<=100';
-  if (iso <= 200) return '125–200';
-  if (iso <= 400) return '250–400';
-  if (iso <= 800) return '500–800';
-  if (iso <= 1600) return '1000–1600';
-  if (iso <= 3200) return '2000–3200';
-  if (iso <= 6400) return '4000–6400';
-  return '8000+';
+  return bucketByLimit(iso, ISO_BUCKET_LIMITS);
 }
 
 export function classifyOrientation(width: number | null, height: number | null): Orientation {

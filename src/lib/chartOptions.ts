@@ -7,13 +7,17 @@ import {
 } from './echartsCore';
 import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
 import {
+  APERTURE_BUCKET_LIMITS,
   APERTURE_BUCKET_ORDER,
   bucketAperture,
   bucketFocalLength,
   bucketIso,
+  type BucketLimits,
   bucketShutter,
+  FOCAL_LENGTH_BUCKET_LIMITS,
   FOCAL_LENGTH_BUCKET_ORDER,
   formatShutterLabel,
+  ISO_BUCKET_LIMITS,
   ISO_BUCKET_ORDER,
   SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
@@ -27,7 +31,7 @@ import {
   ECHARTS_MERCATOR_WORLD_CENTER,
   projectWorldGeoJsonToMercator,
 } from './gpsMapUtils';
-import type { ColorScaleMode, DimensionKey, ExplorerChartConfig } from '../types/photo';
+import type { ColorScaleMode, DimensionKey, ExplorerChartConfig, SortOrder } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
   '#f59e0b',
@@ -1007,43 +1011,26 @@ const BUCKETED_DIM_SET = new Set<DimensionKey>([
   'iso_bucket',
 ]);
 
-const FOCAL_BUCKET_RANGES: Record<string, readonly [number, number]> = {
-  '0–14 mm': [0, 14],
-  '15–24 mm': [15, 24],
-  '25–34 mm': [25, 34],
-  '35–49 mm': [35, 49],
-  '50–69 mm': [50, 69],
-  '70–99 mm': [70, 99],
-  '100–150 mm': [100, 150],
-  '151–200 mm': [151, 200],
-  '201–300 mm': [201, 300],
-  '301–400 mm': [301, 400],
-};
+// The printed endpoints describe common settings, e.g. ISO 250–400
+// actually covers (200, 400]. Logarithmic scales have no lower edge at
+// zero. Leave an open interval without a range so its tick is centred.
+function bucketRanges(limits: BucketLimits, roundedMillimetres = false) {
+  const ranges: Record<string, readonly [number, number]> = {};
+  let lower = 0;
+  for (const [label, limit] of limits) {
+    const upper = roundedMillimetres ? limit + 0.5 : limit;
+    if (Number.isFinite(upper) && (lower > 0 || roundedMillimetres)) {
+      ranges[label] = [lower, upper];
+    }
+    lower = upper;
+  }
+  return ranges;
+}
 
-const APERTURE_BUCKET_RANGES: Record<string, readonly [number, number]> = {
-  'f/1.8–2.0': [1.8, 2.0],
-  'f/2.2–2.8': [2.2, 2.8],
-  'f/3.2–4.0': [3.2, 4.0],
-  'f/4.5–5.6': [4.5, 5.6],
-  'f/6.3–8.0': [6.3, 8.0],
-  'f/9–11': [9, 11],
-  'f/13–16': [13, 16],
-};
-
-const SHUTTER_BUCKET_RANGES: Record<string, readonly [number, number]> = Object.fromEntries(
-  SHUTTER_BUCKET_LIMITS.slice(1).map(([label, upper], index) => [
-    label, [SHUTTER_BUCKET_LIMITS[index][1], upper],
-  ])
-);
-
-const ISO_BUCKET_RANGES: Record<string, readonly [number, number]> = {
-  '125–200': [125, 200],
-  '250–400': [250, 400],
-  '500–800': [500, 800],
-  '1000–1600': [1000, 1600],
-  '2000–3200': [2000, 3200],
-  '4000–6400': [4000, 6400],
-};
+const FOCAL_BUCKET_RANGES = bucketRanges(FOCAL_LENGTH_BUCKET_LIMITS, true);
+const APERTURE_BUCKET_RANGES = bucketRanges(APERTURE_BUCKET_LIMITS);
+const SHUTTER_BUCKET_RANGES = bucketRanges(SHUTTER_BUCKET_LIMITS);
+const ISO_BUCKET_RANGES = bucketRanges(ISO_BUCKET_LIMITS);
 
 const FOCAL_ORDER_SET = new Set<string>(
   FOCAL_LENGTH_BUCKET_ORDER.filter((b) => b !== 'Unknown')
@@ -1123,20 +1110,6 @@ function formatBucketedMedianValue(dim: BucketedNumericDim, value: number): stri
   }
 }
 
-function isBucketOrderDescending(
-  categories: readonly string[],
-  order: readonly string[]
-): boolean {
-  const rank = new Map(order.map((label, idx) => [label, idx]));
-  const indices: number[] = [];
-  for (const cat of categories) {
-    if (cat === 'Unknown') continue;
-    const idx = rank.get(cat);
-    if (idx !== undefined) indices.push(idx);
-  }
-  return indices.length >= 2 && indices[0] > indices[indices.length - 1];
-}
-
 export const ORDERED_AREA_MEDIAN_DIMS: ReadonlySet<DimensionKey> = new Set<DimensionKey>([
   'year',
   'year_month',
@@ -1156,7 +1129,7 @@ export const ORDERED_AREA_MEDIAN_DIMS: ReadonlySet<DimensionKey> = new Set<Dimen
 ]);
 
 const STAR_RATING_RE = /^([1-5])\s*★$/;
-const YEAR_CATEGORY_RE = /^(\d{4})$/;
+const YEAR_CATEGORY_RE = /^(\d{1,4})$/;
 const YEAR_MONTH_CATEGORY_RE = /^(\d{4})-(\d{2})$/;
 const MS_PER_DAY = 86_400_000;
 
@@ -1180,51 +1153,44 @@ function parseCalendarSpanDays(
   dim: 'year' | 'year_month',
   category: string
 ): readonly [number, number] | null {
-  if (dim === 'year') {
-    const m = YEAR_CATEGORY_RE.exec(category);
-    if (!m) return null;
-    const yr = Number(m[1]);
-    return [Date.UTC(yr, 0, 1) / MS_PER_DAY, Date.UTC(yr + 1, 0, 1) / MS_PER_DAY];
-  }
-  const m = YEAR_MONTH_CATEGORY_RE.exec(category);
-  if (!m) return null;
-  const yr = Number(m[1]);
-  const mo = Number(m[2]);
-  if (mo < 1 || mo > 12) return null;
-  return [Date.UTC(yr, mo - 1, 1) / MS_PER_DAY, Date.UTC(yr, mo, 1) / MS_PER_DAY];
+  const match = (dim === 'year' ? YEAR_CATEGORY_RE : YEAR_MONTH_CATEGORY_RE).exec(category);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = dim === 'year' ? 1 : Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  // Date.UTC maps years 1–99 to 1901–1999. Historical scans can carry
+  // earlier dates, and DuckDB emits unpadded years on the year axis.
+  const date = new Date(0);
+  const start = date.setUTCFullYear(year, month - 1, 1);
+  const end = date.setUTCFullYear(year, dim === 'year' ? 12 : month, 1);
+  return [start / MS_PER_DAY, end / MS_PER_DAY];
 }
 
-function isCalendarOrderDescending(
-  dim: 'year' | 'year_month',
-  categories: readonly string[]
-): boolean {
-  const starts: number[] = [];
-  for (const cat of categories) {
-    const span = parseCalendarSpanDays(dim, cat);
-    if (span) starts.push(span[0]);
-  }
-  return starts.length >= 2 && starts[0] > starts[starts.length - 1];
-}
-
-// If the middle two observations fall in different buckets, the midpoint
-// of the tick indices can be far from the bucket of their arithmetic mean.
-// Find the exact tick, or the gap that contains it on a sparse axis.
-function splitMedianPosition(
+// An exact median can fall in a bucket with no photos from this series.
+// Every series uses the same tick positions, including empty buckets
+// contributed by another series. Missing ticks share the gap between
+// the nearest displayed neighbours.
+function exactBucketMedian(
   categories: readonly string[],
-  first: number,
-  last: number,
+  rank: (tick: string) => number,
   target: string,
-  order?: readonly string[]
-): number {
-  const rank = (tick: string) => order ? order.indexOf(tick) : Number(tick.replace('-', ''));
+  offset: number,
+  label: string
+): AreaMedianResult | null {
   const targetRank = rank(target);
-  const startsBelow = rank(categories[first]) < targetRank;
-  for (let i = first; i <= last; i++) {
+  let previous = -1;
+  let previousRank = 0;
+  for (let i = 0; i < categories.length; i++) {
+    if (categories[i] === 'Unknown') continue;
     const current = rank(categories[i]);
-    if (current === targetRank) return i;
-    if ((current < targetRank) !== startsBelow) return i - 0.5;
+    if (current === targetRank) return { xCoord: i + offset, label };
+    if (previous >= 0 && (previousRank < targetRank) !== (current < targetRank)) {
+      return { xCoord: (previous + i) / 2, label };
+    }
+    previous = i;
+    previousRank = current;
   }
-  return (first + last) / 2;
+  return null;
 }
 
 /**
@@ -1238,7 +1204,8 @@ export function computeAreaMedian(
   categories: readonly string[],
   weights: readonly number[],
   xDim?: DimensionKey,
-  exactMedian?: number | null
+  exactMedian?: number | null,
+  sortOrder?: SortOrder
 ): AreaMedianResult | null {
   // A null from DuckDB means there is no measurement. Only omitted
   // medians (such as precomputed charts) can use a bucket estimate.
@@ -1302,21 +1269,46 @@ export function computeAreaMedian(
 
   const bucketDim = resolveBucketedDim(categories, xDim);
   const bucketMeta = bucketDim ? getBucketOrderAndRanges(bucketDim) : null;
-  const bucketDescending = bucketMeta
-    ? isBucketOrderDescending(categories, bucketMeta.order)
-    : false;
-  const hasExactMedian =
-    exactMedian !== undefined &&
-    Number.isFinite(exactMedian) &&
-    exactMedian > 0;
   const isDateSeries = xDim === 'year' || xDim === 'year_month';
-  const hasExactDateMedian =
-    isDateSeries &&
-    exactMedian !== undefined &&
-    Number.isFinite(exactMedian);
-  const dateDescending = isDateSeries
-    ? isCalendarOrderDescending(xDim, categories)
-    : false;
+  const rank = (tick: string) => bucketMeta ? bucketMeta.order.indexOf(tick) : Number(tick.replace('-', ''));
+  const descending = sortOrder === undefined
+    ? rank(nonUnknown[0]) > rank(nonUnknown[nonUnknown.length - 1])
+    : sortOrder === 'dim_desc';
+
+  // Use the value itself even when the middle pair spans several buckets.
+  // Counts determine the fallback estimate only when no value was supplied.
+  if (exactMedian !== undefined) {
+    if (!Number.isFinite(exactMedian)) return null;
+    const direction = descending ? -1 : 1;
+    if (isDateSeries) {
+      const label = formatEpochDaysDate(exactMedian);
+      const tick = label.slice(0, xDim === 'year' ? 4 : 7);
+      const span = parseCalendarSpanDays(xDim, tick);
+      if (!span) return null;
+      // The day occupies a full cell around its integer epoch day. The
+      // midpoint of Jan 31 and Feb 1 falls exactly on the shared edge.
+      const fraction = (exactMedian - span[0] + 0.5) / (span[1] - span[0]);
+      return exactBucketMedian(categories, rank, tick, direction * (fraction - 0.5), label);
+    }
+    if (bucketDim && bucketMeta) {
+      if (exactMedian <= 0) return null;
+      const tick = bucketMeta.bucket(exactMedian);
+      const range = bucketMeta.ranges[tick];
+      let fraction = 0.5;
+      if (range) {
+        const [low, high] = range;
+        // Shutter classification tolerates a small APEX rounding error at
+        // an inclusive edge. Keep the position inside the nominal interval.
+        const value = Math.min(exactMedian, high);
+        fraction = bucketMeta.linear
+          ? (value - low) / (high - low)
+          : Math.log(value / low) / Math.log(high / low);
+      }
+      const label = formatBucketedMedianValue(bucketDim, exactMedian);
+      return exactBucketMedian(categories, rank, tick, direction * (fraction - 0.5), label);
+    }
+  }
+
   const isRatingSeries =
     xDim === 'rating' ||
     (xDim === undefined && categories.every((c) => parseStarRating(c) !== null));
@@ -1332,16 +1324,12 @@ export function computeAreaMedian(
       const xCoord = Math.max(-0.5, Math.min(categories.length - 0.5, i + (frac - 0.5)));
       let label = categories[i];
       if (isDateSeries) {
-        if (hasExactDateMedian) {
-          label = formatEpochDaysDate(exactMedian!);
-        } else {
-          const span = parseCalendarSpanDays(xDim, label);
-          if (span) {
-            const t = dateDescending ? 1 - frac : frac;
-            const days = span[1] - span[0];
-            const dayOffset = Math.min(days - 1, Math.max(0, Math.floor(t * days)));
-            label = formatEpochDaysDate(span[0] + dayOffset);
-          }
+        const span = parseCalendarSpanDays(xDim, label);
+        if (span) {
+          const t = descending ? 1 - frac : frac;
+          const days = span[1] - span[0];
+          const dayOffset = Math.min(days - 1, Math.max(0, Math.floor(t * days)));
+          label = formatEpochDaysDate(span[0] + dayOffset);
         }
       } else if (isRatingSeries) {
         const starVal = parseStarRating(label);
@@ -1349,20 +1337,16 @@ export function computeAreaMedian(
           label = `${starVal} ★`;
         }
       } else if (bucketDim && bucketMeta) {
-        if (hasExactMedian) {
-          label = formatBucketedMedianValue(bucketDim, exactMedian!);
-        } else {
-          const range = bucketMeta.ranges[label];
-          if (range) {
-            const t = bucketDescending ? 1 - frac : frac;
-            const interpolated = bucketMeta.linear
-              ? range[0] + t * (range[1] - range[0])
-              : range[0] * (range[1] / range[0]) ** t;
-            label = formatBucketedMedianValue(bucketDim, interpolated);
-          }
+        const range = bucketMeta.ranges[label];
+        if (range) {
+          const t = descending ? 1 - frac : frac;
+          const interpolated = bucketMeta.linear
+            ? range[0] + t * (range[1] - range[0])
+            : range[0] * (range[1] / range[0]) ** t;
+          label = formatBucketedMedianValue(bucketDim, interpolated);
         }
       }
-      return { xCoord, label };
+      return { xCoord, label: isDateSeries || bucketDim ? `≈ ${label}` : label };
     }
     if (nextCum === half) {
       let nextIdx = -1;
@@ -1372,21 +1356,14 @@ export function computeAreaMedian(
           break;
         }
       }
-      let xCoord = nextIdx !== -1 ? (i + nextIdx) / 2 : i;
+      const xCoord = nextIdx !== -1 ? (i + nextIdx) / 2 : i;
       let label = categories[i];
       if (isDateSeries) {
-        if (hasExactDateMedian && nextIdx !== -1) {
-          label = formatEpochDaysDate(exactMedian!);
-          const tick = label.slice(0, xDim === 'year' ? 4 : 7);
-          xCoord = splitMedianPosition(categories, i, nextIdx, tick);
-        } else if (nextIdx !== -1) {
-          const spanA = parseCalendarSpanDays(xDim, categories[i]);
-          const spanB = parseCalendarSpanDays(xDim, categories[nextIdx]);
-          if (spanA && spanB) {
-            const [lowSpan, highSpan] =
-              spanA[0] <= spanB[0] ? [spanA, spanB] : [spanB, spanA];
-            label = formatEpochDaysDate((lowSpan[1] + highSpan[0]) / 2);
-          }
+        const spanA = parseCalendarSpanDays(xDim, categories[i]);
+        const spanB = nextIdx !== -1 ? parseCalendarSpanDays(xDim, categories[nextIdx]) : null;
+        if (spanA && spanB) {
+          const [lowSpan, highSpan] = spanA[0] <= spanB[0] ? [spanA, spanB] : [spanB, spanA];
+          label = formatEpochDaysDate((lowSpan[1] - 1 + highSpan[0]) / 2);
         }
       } else if (isRatingSeries) {
         const starA = parseStarRating(categories[i]);
@@ -1397,25 +1374,18 @@ export function computeAreaMedian(
         } else if (starA !== null) {
           label = `${starA} ★`;
         }
-      } else if (bucketDim && bucketMeta) {
-        if (hasExactMedian && nextIdx !== -1) {
-          label = formatBucketedMedianValue(bucketDim, exactMedian!);
-          const tick = bucketMeta.bucket(exactMedian!);
-          xCoord = splitMedianPosition(categories, i, nextIdx, tick, bucketMeta.order);
-        } else if (nextIdx !== -1) {
-          const rangeA = bucketMeta.ranges[categories[i]];
-          const rangeB = bucketMeta.ranges[categories[nextIdx]];
-          if (rangeA && rangeB) {
-            const [lowRange, highRange] =
-              rangeA[0] <= rangeB[0] ? [rangeA, rangeB] : [rangeB, rangeA];
-            const boundary = bucketMeta.linear
-              ? (lowRange[1] + highRange[0]) / 2
-              : Math.sqrt(lowRange[1] * highRange[0]);
-            label = formatBucketedMedianValue(bucketDim, boundary);
-          }
+      } else if (bucketDim && bucketMeta && nextIdx !== -1) {
+        const rangeA = bucketMeta.ranges[categories[i]];
+        const rangeB = bucketMeta.ranges[categories[nextIdx]];
+        if (rangeA && rangeB) {
+          const [lowRange, highRange] = rangeA[0] <= rangeB[0] ? [rangeA, rangeB] : [rangeB, rangeA];
+          const boundary = bucketMeta.linear
+            ? (lowRange[1] + highRange[0]) / 2
+            : Math.sqrt(lowRange[1] * highRange[0]);
+          label = formatBucketedMedianValue(bucketDim, boundary);
         }
       }
-      return { xCoord, label };
+      return { xCoord, label: isDateSeries || bucketDim ? `≈ ${label}` : label };
     }
     cum = nextCum;
   }
@@ -1905,7 +1875,8 @@ export function buildSeriesOption(
         orderedCategories,
         weights,
         config.xDim,
-        exactMedian
+        exactMedian,
+        config.sortOrder
       );
       if (singleMedian !== null) {
         const normX = (singleMedian.xCoord + 0.5) / orderedCategories.length;
@@ -1998,7 +1969,8 @@ export function buildSeriesOption(
           orderedCategories,
           item.weights,
           config.xDim,
-          exactMedian
+          exactMedian,
+          config.sortOrder
         );
         if (!median) continue;
 
