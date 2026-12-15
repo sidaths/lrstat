@@ -289,7 +289,9 @@ export function OverviewDashboard({
 
       <section className="kpi-grid" aria-label="Catalog Summary KPIs">
         <article className="kpi-card">
-          <span className="kpi-label">Total Shots</span>
+          <span className="kpi-label">
+            {filters.media === 'photos' ? 'Total Shots' : filters.media === 'videos' ? 'Total Videos' : 'Total Items'}
+          </span>
           <span className="kpi-value">{kpis.totalShots.toLocaleString()}</span>
           <span className="kpi-sub">{yearSpanLabel}</span>
         </article>
@@ -323,7 +325,7 @@ export function OverviewDashboard({
           <span className="kpi-value">
             {kpis.medianIso !== null ? kpis.medianIso.toLocaleString() : '—'}
           </span>
-          <span className="kpi-sub">catalog median</span>
+          <span className="kpi-sub">matching filters</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Edited %</span>
@@ -425,7 +427,7 @@ export function OverviewDashboard({
         <PanelCard
           className="col-12"
           title="Parameter Averages by Year"
-          subtitle="Annual photo count with average aperture, ISO, and 35mm-equivalent focal length"
+          subtitle="35mm equivalents use native EXIF where available, then a user crop factor or camera database estimate. Missing measurements are excluded."
         >
           {paramRows.length === 0 && !loading ? (
             <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -441,6 +443,7 @@ export function OverviewDashboard({
                     <th className="num">Avg Aperture</th>
                     <th className="num">Avg ISO</th>
                     <th className="num">Avg Focal Length (35mm)</th>
+                    <th className="num">35mm sources (EXIF / Database / Override)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -454,19 +457,14 @@ export function OverviewDashboard({
                       <td className="num">
                         {row.avg_iso !== null ? Math.round(row.avg_iso).toLocaleString() : '—'}
                       </td>
-                      <td
-                        className="num"
-                        title={
-                          row.avg_focal_length !== null
-                            ? `Actual (unscaled): ${row.avg_focal_length.toFixed(1)} mm`
-                            : undefined
-                        }
-                      >
+                      <td className="num">
                         {row.avg_focal_length_35mm !== null
                           ? `${row.avg_focal_length_35mm.toFixed(1)} mm`
-                          : row.avg_focal_length !== null
-                            ? `${row.avg_focal_length.toFixed(1)} mm`
-                            : '—'}
+                          : '—'}
+                      </td>
+                      <td className="num">
+                        {row.focal35Native.toLocaleString()} / {row.focal35Database.toLocaleString()} /{' '}
+                        {row.focal35Override.toLocaleString()}
                       </td>
                     </tr>
                   ))}
@@ -542,7 +540,7 @@ export function OverviewDashboard({
                 <dd className="catalog-info-sub">
                   {metadata.withoutGpsCount.toLocaleString()} without (
                   {metadata.totalRows > 0
-                    ? ((metadata.withGpsCount / metadata.totalRows) * 100).toFixed(1)
+                    ? ((metadata.withoutGpsCount / metadata.totalRows) * 100).toFixed(1)
                     : '0.0'}
                   %)
                 </dd>

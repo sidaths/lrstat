@@ -188,8 +188,25 @@ describe('chartOptions theming', () => {
     expect(treeLight.series[0].label.textShadowColor).toBe(light.treemapLabelShadow);
   });
 
+  it('leaves missing heatmap measurements blank and still plots measured zeroes', () => {
+    const option = buildHeatmapEChartOption([
+      { x_val: '2023', y_val: 'Jan', metric_val: null },
+      { x_val: '2023', y_val: 'Feb', metric_val: 0 },
+      { x_val: '2023', y_val: 'Mar', metric_val: 16.67 },
+    ], 'dark') as {
+      yAxis: { data: string[] };
+      series: Array<{ data: number[][] }>;
+      visualMap: { formatter: (v: number) => string };
+    };
+    expect(option.yAxis.data).toEqual(['Jan', 'Feb', 'Mar']);
+    expect(option.series[0].data.map(point => point.slice(0, 3))).toEqual([
+      [0, 1, 0], [0, 2, 16.67],
+    ]);
+    expect(option.visualMap.formatter(1)).toBe('16.67');
+  });
+
   it('uses distribution-adaptive power scaling for skewed world maps and heatmaps while showing raw tooltips', () => {
-    const skewedRows: ExplorerRow[] = [
+    const skewedRows = [
       { x_val: 'United Kingdom', series_val: 'Total', metric_val: 100000, row_count: 100000 },
       { x_val: 'Japan', series_val: 'Total', metric_val: 1000, row_count: 1000 },
       { x_val: 'Italy', series_val: 'Total', metric_val: 400, row_count: 400 },

@@ -1,0 +1,169 @@
+# Analytics definitions and verification
+
+Use these rules when changing the SQL, filters, dashboard labels or sample.
+A single catalog can legitimately have several totals. Each number should make
+clear which entries it describes.
+
+## Counting entries
+
+| Question | Population | Bundled sample |
+| --- | --- | ---: |
+| How many entries were imported? | All original and virtual photo and video rows, including invalid dates | 3,600 |
+| How many entries are photos? | All photo rows, including copies | 3,468 |
+| How many are videos? | All video rows | 132 |
+| How many match Photos + Videos by default? | Dated originals of either kind | 3,547 |
+| How many shots are in the default view? | Dated original photos | 3,415 |
+| How many matching photo entries are copies? | Dated virtual photos divided by all dated photo entries | 53 / 3,468 (1.5%) |
+
+- The header and catalog information describe the whole snapshot. Filter
+  changes leave those numbers alone. GPS presence and the source of location
+  names are separate attributes. The percentage labelled “without GPS” uses
+  entries without coordinates divided by all catalog entries.
+- The filter preview counts the proposed selection. After Apply, its total
+  should agree with Overview, Culling, Develop and Travel for the same filters.
+  The default view uses the stored date validity flag, excludes copies and
+  selects photos. A video is one entry regardless of its duration.
+- Virtual copies can have their own ratings, labels and edits. Count each copy
+  using its own metadata and all active filters except the copy exclusion.
+  The percentage answers “what fraction of these matching entries are copies?”
+  A copy can match even if its original does not. Include each matching original
+  and copy once in the denominator, even when copies are already visible.
+  Other Develop statistics and face counts keep the ordinary filtered total.
+- A keeper is picked **or** rated at least three stars. An entry satisfying
+  both contributes once. The current definition gives a high rating the same
+  effect regardless of flag. The rate uses all matching entries.
+- Counts of distinct cameras, lenses and countries exclude `Unknown`.
+  Shooting days use distinct valid capture dates. The ISO median uses the
+  recorded values, skipping missing ISO. An empty selection has zero entries
+  and no ISO median.
+
+## Filter options
+
+Each facet shows counts with its own selection removed and the other filters
+retained. This keeps alternative values selectable, even after choosing none.
+Camera and brand form one facet, as do lens and lens brand. A single-value
+facet such as Media can therefore show more items in total than the selected
+view. Year choices span the available years independently of the selected
+range.
+
+The option list and its `totalCount` start with the date and copy exclusions
+alone. Applying media or gear criteria to that list would hide alternatives.
+For example, the sample has 3,547 dated originals, of which 3,415 are photos.
+When the copy exclusion is lifted those counts become 3,600 and 3,468.
+
+## Timelines and rankings
+
+Year and Year-Month return every observed period. A timeline with 96 populated
+months should still have 96 months when the user changes Top N. Empty calendar
+months are not synthesized. With a breakdown, rank series by volume across
+the filtered data and group the rest into `Other`. A camera breakdown on the
+sample should still account for 3,415 shots when all cameras are included.
+
+For a single ranked dimension such as lens, Top N limits the result to N
+categories in the selected sort order. This lets dashboard cards, Explorer
+and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
+have their own ordering and ignore the ranking control.
+
+## Heatmaps
+
+Each cell has a metric and a separate row count. For two entries at ISO 100
+and 300, the table and CSV must show an average of 200 and a count of 2.
+Missing values do not contribute to the average. When a cell contains entries
+but no measurements, keep its count, leave its color and CSV value blank and
+show a dash in the table. A measured zero remains a value.
+
+For **% of Total**, divide the cell count by the sum of all cell counts after
+the filters and Hide Unknown setting. This makes each percentage a share of
+the displayed grid. Rounding to two decimals may leave a small difference
+from 100%. On keyword and collection axes a photo can contribute to several
+cells, so these shares describe memberships.
+
+## How to verify changes
+
+Run `npm test` after installing dependencies. The integration tests execute
+production cleanup and queries in the Node binding of DuckDB-WASM with
+extension downloads disabled.
+
+- [The small catalog](../src/lib/__tests__/fixtures/analyticsCatalog.ts) goes
+  through the Lightroom row normalizer and worker Arrow encoder. Its 17 rows
+  include 11 dated original photos, two dated photo copies, a video and its
+  copy, and an undated photo and copy. The small counts can be checked by hand.
+- [Sample tests](../src/lib/__tests__/sampleAnalytics.test.ts) open the actual
+  `public/sample.lrstat`. A development-only Parquet decoder supplies Arrow
+  because the Node bundle lacks an offline Parquet extension. This checks the
+  data in the published file and its query results. Browser worker startup,
+  SQLite file reads, DuckDB Parquet import/export and persistence need separate
+  checks. When regenerating the sample, explain intentional changes to expected
+  results in the same change.
+
+## Local performance baseline
+
+Run `npm run bench:analytics` for the sample or
+`npm run bench:analytics -- /path/to/catalog.lrstat` for a local snapshot.
+The script reads the file locally and prints aggregate counts and timings.
+Keep personal snapshots outside the repository.
+
+Compare the same file and Node version on the same machine. Check the totals
+first. A faster timeline that omitted months would be a regression. The camera
+timeline includes unknown cameras so its represented rows can be checked
+against the default photo count. Cleanup is measured separately from queries.
+Each operation runs once to warm up, then five times to report a median and
+range. These are observations for local comparisons. They exclude initial
+file decoding, browser rendering and storage, and have no CI timing threshold.
+
+## Missing measurements and 35mm equivalents
+
+An absent measurement has no numeric value. Explorer and Custom Board leave
+a chart gap, the table shows a dash and CSV leaves the metric empty. Counts
+still describe the contributing rows. A missing series in an observed period
+means zero entries, but it cannot establish an average, median or keeper rate.
+
+Overview reports the source counts behind each annual 35mm average. Native
+EXIF takes precedence, even for a camera with a crop override. Otherwise
+multiply the actual focal length by the user override or the database crop
+factor, in that order. Without either source, leave the equivalent absent.
+Mixing optical and equivalent values in one average would make comparisons
+between formats unreliable. The three counts sum to the denominator.
+
+## Breakdowns and running totals
+
+Calculate each series in ascending dimension order, including `Other`, before
+applying display order. A period with entries in other series still has a
+running value for this series. Carry the preceding total forward or use zero
+if the series has yet to start. The row count for that period stays zero.
+For example, counts 2, 0, 3 produce totals 2, 2, 5. Reversing the axis shows
+5, 2, 2. Omitting periods before the running sum would undercount later totals.
+
+For a metric sort, compute the metric across the contributing rows of each
+X value. Averaging subgroup averages gives small groups too much weight.
+Median, distinct days and keeper rate also need the original observations.
+Missing values sort last. Breakdown percentages describe the mix within
+each X, so ordering X by share of the entire selection uses its volume.
+Series ranking remains independent of the display order.
+
+## Explorer compatibility
+
+[Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on
+Custom Board. Keep charts, the underlying table and exports at the same
+level of aggregation. A percentage or median calculated per camera cannot
+be summed to recover a year's value.
+
+| Chart | Dimensions | Eligible metrics |
+| --- | --- | --- |
+| Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
+| Stacked bars | X and optional breakdown, required for 100% | Count, total megapixels, within-X shares |
+| Pie and treemap | One category | Count or total megapixels |
+| World map | Country, one value per country | All except cumulative |
+| Heatmap | Two different axes | All except cumulative |
+
+A pie's percentages describe the displayed slices, including any category
+limit. Select a grouped bar or table to compare rates, averages or medians.
+A running count requires a time dimension, an exposure or focal length
+bucket, rating, crop factor or sensor format. Metric sorting would destroy
+that sequence, so the editor allows either dimension direction.
+
+When changing charts the editor removes inapplicable breakdowns and fixes
+the map dimension to Country. An unsupported metric remains visible with
+an explanation. Saving and exporting resume after a valid choice. An
+incompatible saved chart shows guidance and keeps its original settings
+until the user edits it.

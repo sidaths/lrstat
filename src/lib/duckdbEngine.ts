@@ -19,6 +19,7 @@ import {
   buildExplorerQuery,
   buildFacetCondition,
   buildHeatmapQuery,
+  buildPopulationClauses,
   buildWhereClause,
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
@@ -121,7 +122,7 @@ export function createEmptyFilterOptions(): FilterOptions {
 export interface ExplorerRow {
   x_val: string;
   series_val: string;
-  metric_val: number;
+  metric_val: number | null;
   row_count: number;
   x_median?: number | null;
 }
@@ -129,7 +130,11 @@ export interface ExplorerRow {
 export interface HeatmapCell {
   x_val: string;
   y_val: string;
-  metric_val: number;
+  metric_val: number | null;
+}
+
+export interface HeatmapResult extends HeatmapCell {
+  row_count: number;
 }
 
 export interface ParameterAverageRow {
@@ -139,6 +144,9 @@ export interface ParameterAverageRow {
   avg_iso: number | null;
   avg_focal_length: number | null;
   avg_focal_length_35mm: number | null;
+  focal35Native: number;
+  focal35Database: number;
+  focal35Override: number;
 }
 
 export interface RawAuditRow {
@@ -175,6 +183,7 @@ export interface DevelopStats {
   rawDetails: number;
   externalEdit: number;
   virtualCopies: number;
+  totalIncludingVirtualCopies: number;
   profileCorrections: number;
   caRemoval: number;
   withFaces: number;
@@ -242,9 +251,17 @@ export type ParquetLoadStage =
   | 'applying_rules'
   | 'finalizing';
 
-class DuckDbEngine {
-  private db: duckdb.AsyncDuckDB | null = null;
-  private conn: duckdb.AsyncDuckDBConnection | null = null;
+interface EngineSession {
+  db: Pick<duckdb.AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'>;
+  conn: Pick<duckdb.AsyncDuckDBConnection, 'query' | 'insertArrowFromIPCStream'>;
+}
+
+export class DuckDbEngine {
+  constructor(
+    private session: EngineSession | null = null,
+    private readonly getSensorDb = loadCameraSensorDb
+  ) {}
+
   private initPromise: Promise<void> | null = null;
   private hasData = false;
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
@@ -273,7 +290,7 @@ class DuckDbEngine {
   }
 
   async init(): Promise<void> {
-    if (this.db && this.conn) return;
+    if (this.session) return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = perfMonitor.measureAsync('duckdb', 'duckdb:init', async () => {
@@ -293,22 +310,18 @@ class DuckDbEngine {
       const conn = await perfMonitor.measureAsync('duckdb', 'duckdb:connect', () =>
         db.connect()
       );
-      this.db = db;
-      this.conn = conn;
+      this.session = { db, conn };
     });
 
     return this.initPromise;
   }
 
-  private async ensureConn(): Promise<{
-    db: duckdb.AsyncDuckDB;
-    conn: duckdb.AsyncDuckDBConnection;
-  }> {
+  private async ensureConn(): Promise<EngineSession> {
     await this.init();
-    if (!this.db || !this.conn) {
+    if (!this.session) {
       throw new Error('DuckDB failed to initialize');
     }
-    return { db: this.db, conn: this.conn };
+    return this.session;
   }
 
   private async runRows<T = Record<string, unknown>>(
@@ -344,16 +357,13 @@ class DuckDbEngine {
     }
   }
 
-  /**
-   * Loads Arrow IPC bytes emitted by the SQLite ingestion worker into `photos_raw`,
-   * exports a ZSTD-compressed `.parquet` snapshot buffer, and applies cleanup rules.
-   */
+  /** Loads the ingestion worker's Arrow stream and materializes the cleaned catalog. */
   async loadFromArrowIPC(
     ipcBytes: Uint8Array,
     rules: CleanupRules,
     embeddedMeta?: EmbeddedSnapshotMetadata
-  ): Promise<Uint8Array> {
-    const { db, conn } = await this.ensureConn();
+  ): Promise<void> {
+    const { conn } = await this.ensureConn();
     await conn.query('DROP TABLE IF EXISTS photos_raw');
     await conn.insertArrowFromIPCStream(ipcBytes, {
       name: 'photos_raw',
@@ -362,15 +372,6 @@ class DuckDbEngine {
     this.hasData = true;
     this.lastEmbeddedMetadata = embeddedMeta ?? null;
     await this.applyCleanupRules(rules);
-
-    const copyOpts = this.buildParquetCopyOptions(embeddedMeta);
-    const tempFile = this.nextVirtualParquetName('lrstat_write');
-    try {
-      await conn.query(`COPY photos_raw TO '${tempFile}' (${copyOpts})`);
-      return await db.copyFileToBuffer(tempFile);
-    } finally {
-      await db.dropFile(tempFile).catch(() => {});
-    }
   }
 
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
@@ -480,11 +481,12 @@ class DuckDbEngine {
 
   /** Clears in-memory DuckDB tables/views without initializing if unused. */
   async clear(): Promise<void> {
-    if (this.conn) {
-      await this.conn.query('DROP TABLE IF EXISTS photos_clean');
-      await this.conn.query('DROP TABLE IF EXISTS camera_metadata');
-      await this.conn.query('DROP TABLE IF EXISTS camera_crop_factor');
-      await this.conn.query('DROP TABLE IF EXISTS photos_raw');
+    if (this.session) {
+      const { conn } = this.session;
+      await conn.query('DROP TABLE IF EXISTS photos_clean');
+      await conn.query('DROP TABLE IF EXISTS camera_metadata');
+      await conn.query('DROP TABLE IF EXISTS camera_crop_factor');
+      await conn.query('DROP TABLE IF EXISTS photos_raw');
     }
     this.hasData = false;
     this.lastEmbeddedMetadata = null;
@@ -524,7 +526,7 @@ class DuckDbEngine {
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
       const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
-        loadCameraSensorDb(),
+        this.getSensorDb(),
         this.runRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
@@ -701,7 +703,7 @@ class DuckDbEngine {
     }
 
     return perfMonitor.measureAsync('query', 'queryFilterOptions:total', async () => {
-      const baseScope = 'date_valid = TRUE AND is_virtual_copy = FALSE';
+      const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
       const cameraCond = buildFacetCondition(filters, {
         cameras: [],
         cameraBrands: [],
@@ -984,7 +986,7 @@ class DuckDbEngine {
       return {
         x_val: String(r.x_val ?? 'Unknown'),
         series_val: seriesVal,
-        metric_val: Number(r.metric_val ?? 0),
+        metric_val: r.metric_val === null ? null : Number(r.metric_val),
         row_count: Number(r.row_count ?? 0),
         ...(rowMedian !== undefined ? { x_median: rowMedian } : {}),
       };
@@ -995,15 +997,17 @@ class DuckDbEngine {
     xDim: DimensionKey,
     yDim: DimensionKey,
     metric: MetricKey,
-    filters: GlobalFilters
-  ): Promise<HeatmapCell[]> {
+    filters: GlobalFilters,
+    hideUnknown = true
+  ): Promise<HeatmapResult[]> {
     if (!this.hasData) return [];
-    const sql = buildHeatmapQuery(xDim, yDim, metric, filters);
-    const rows = await this.runRows<HeatmapCell>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
+    const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown);
+    const rows = await this.runRows<HeatmapResult>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
     return rows.map((r) => ({
       x_val: String(r.x_val ?? 'Unknown'),
       y_val: String(r.y_val ?? 'Unknown'),
-      metric_val: Number(r.metric_val ?? 0),
+      metric_val: r.metric_val === null ? null : Number(r.metric_val),
+      row_count: Number(r.row_count),
     }));
   }
 
@@ -1018,7 +1022,10 @@ class DuckDbEngine {
         ROUND(AVG(aperture), 2) AS avg_aperture,
         ROUND(AVG(iso), 0) AS avg_iso,
         ROUND(AVG(focal_length), 1) AS avg_focal_length,
-        ROUND(AVG(focal_length_35mm), 1) AS avg_focal_length_35mm
+        ROUND(AVG(focal_length_35mm), 1) AS avg_focal_length_35mm,
+        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'native') AS focal35Native,
+        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'database') AS focal35Database,
+        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'override') AS focal35Override
       FROM photos_clean
       ${cond}
       GROUP BY year
@@ -1032,6 +1039,9 @@ class DuckDbEngine {
       avg_aperture: r.avg_aperture !== null ? Number(r.avg_aperture) : null,
       avg_iso: r.avg_iso !== null ? Number(r.avg_iso) : null,
       avg_focal_length: r.avg_focal_length !== null ? Number(r.avg_focal_length) : null,
+      focal35Native: Number(r.focal35Native),
+      focal35Database: Number(r.focal35Database),
+      focal35Override: Number(r.focal35Override),
       avg_focal_length_35mm:
         r.avg_focal_length_35mm !== null ? Number(r.avg_focal_length_35mm) : null,
     }));
@@ -1262,12 +1272,20 @@ class DuckDbEngine {
         rawDetails: 0,
         externalEdit: 0,
         virtualCopies: 0,
+        totalIncludingVirtualCopies: 0,
         profileCorrections: 0,
         caRemoval: 0,
         withFaces: 0,
       };
     }
     const whereSql = buildWhereClause(filters);
+    // A copy may match even when its original does not. Only relax the copy
+    // exclusion, leaving the main aggregate and all other filters intact.
+    const copyCountSql = filters.excludeVirtualCopies
+      ? `(SELECT COUNT(*) FROM photos_clean WHERE is_virtual_copy AND ${buildFacetCondition(filters, {
+          excludeVirtualCopies: false,
+        })})`
+      : 'COUNT(*) FILTER (WHERE is_virtual_copy)';
     const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
@@ -1294,7 +1312,7 @@ class DuckDbEngine {
         SUM(CASE WHEN is_super_res THEN 1 ELSE 0 END) AS super_res,
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
         SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
-        SUM(CASE WHEN is_virtual_copy THEN 1 ELSE 0 END) AS virtual_copies,
+        ${copyCountSql} AS virtual_copies,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
         SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal,
         SUM(CASE WHEN face_count > 0 THEN 1 ELSE 0 END) AS with_faces
@@ -1305,8 +1323,10 @@ class DuckDbEngine {
     );
     const r = rows[0] ?? {};
     const num = (k: string) => Number(r[k] ?? 0);
+    const total = num('total');
+    const virtualCopies = num('virtual_copies');
     return {
-      total: num('total'),
+      total,
       adjusted: num('adjusted'),
       reset: num('reset_cnt'),
       untouched: num('untouched'),
@@ -1330,7 +1350,8 @@ class DuckDbEngine {
       superRes: num('super_res'),
       rawDetails: num('raw_details'),
       externalEdit: num('external_edit'),
-      virtualCopies: num('virtual_copies'),
+      virtualCopies,
+      totalIncludingVirtualCopies: filters.excludeVirtualCopies ? total + virtualCopies : total,
       profileCorrections: num('profile_corrections'),
       caRemoval: num('ca_removal'),
       withFaces: num('with_faces'),

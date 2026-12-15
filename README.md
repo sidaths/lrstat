@@ -64,12 +64,17 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 
 ## Development Scripts
 
+See [Analytics definitions and verification](docs/analytics-semantics.md) for
+the populations behind the dashboard counts, sample expectations and how to
+compare query timings.
+
 | Command | Description |
 | --- | --- |
 | `npm run dev` | Start the local Vite development server |
 | `npm run build` | Run TypeScript type-checking (`tsc --noEmit`) and build `dist/` |
 | `npm run preview` | Preview the production build locally |
-| `npm run test` | Run the Vitest unit test suite once |
+| `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
+| `npm run bench:analytics` | Time local queries on the sample or pass `-- path/to/catalog.lrstat` |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |
 | `npm run update:iphone-db` | Fetch latest Apple iPhone EXIF identifier mappings and rebuild `src/lib/iphoneModelAliases.ts` |

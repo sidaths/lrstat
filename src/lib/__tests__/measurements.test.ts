@@ -1,0 +1,71 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { ExplorerChartConfig } from '../../types/photo';
+import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import { buildSeriesOption } from '../chartOptions';
+import { createDefaultCleanupRules } from '../defaultCleanupRules';
+import type { DuckDbEngine } from '../duckdbEngine';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+import { openAnalyticsCatalog } from './analyticsHarness';
+import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
+
+const monthly: ExplorerChartConfig = {
+  chartType: 'line', xDim: 'year_month', yDim: 'month', breakdownDim: 'none',
+  metric: 'avg_iso', topN: 10, sortOrder: 'dim_asc', hideUnknown: true,
+};
+
+describe('photographic measurements', () => {
+  const filters = createDefaultFilters();
+  let engine: DuckDbEngine;
+
+  beforeAll(async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const rows = createAnalyticsCatalog();
+    encoder.append(rows[0]); // 50 mm, Canon crop factor from the database
+    encoder.append(rows[1]); // 35 mm, native equivalent of 55 mm
+    encoder.append(rows[3]); // 35 mm, Nikon crop override of 2
+    encoder.append({ ...rows[8], megapixels: null }); // Missing numeric EXIF
+    encoder.append({ ...rows[9], camera_raw: 'Unidentified body' }); // 50 mm, no crop factor
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    const rules = createDefaultCleanupRules();
+    rules.cropFactor.aliases.push({ id: 'test', from: 'NIKON Z 6', to: '2', enabled: true });
+    await engine.applyCleanupRules(rules);
+    return catalog.close;
+  });
+
+  it.each(['avg_iso', 'median_iso', 'avg_focal_length', 'avg_aperture', 'total_megapixels'] as const)(
+    'keeps missing %s distinct from zero', async (metric) => {
+      const rows = await engine.queryExplorer({ ...monthly, metric }, filters);
+      expect(rows.find(r => r.x_val === '2023-11')).toMatchObject({ row_count: 1, metric_val: null });
+    }
+  );
+
+  it('retains missing EXIF as a gap in a chart, while count gaps are zero', async () => {
+    const rows = await engine.queryExplorer(monthly, filters);
+    const chart = buildSeriesOption(monthly, rows, 'light') as { series: { data: unknown[] }[] };
+    expect(chart.series[0].data).toEqual([200, 800, '-', 400]);
+    const sparse = [
+      { x_val: '2022', series_val: 'A', metric_val: 0, row_count: 1 },
+      { x_val: '2023', series_val: 'B', metric_val: 1, row_count: 1 },
+    ];
+    for (const metric of ['keeper_rate', 'count'] as const) {
+      const config = { ...monthly, metric };
+      const option = buildSeriesOption(config, sparse, 'light') as { series: { data: unknown[] }[] };
+      expect(option.series[0].data).toEqual([0, metric === 'count' ? 0 : '-']);
+    }
+  });
+
+  it('accounts separately for native, database and override equivalents', async () => {
+    const years = await engine.queryParameterAverages(filters);
+    expect(years[0]).toMatchObject({
+      year: 2022, photos: 3, avg_focal_length_35mm: 58.3,
+      focal35Native: 1, focal35Database: 1, focal35Override: 1,
+    });
+    expect(years[2]).toMatchObject({
+      year: 2024, avg_focal_length: 50, avg_focal_length_35mm: null,
+      focal35Native: 0, focal35Database: 0, focal35Override: 0,
+    });
+    const rows = await engine.queryExplorer({ ...monthly, metric: 'avg_focal_length_35mm' }, filters);
+    expect(rows.at(-1)).toMatchObject({ metric_val: null, row_count: 1 });
+  });
+});

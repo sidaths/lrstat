@@ -1,0 +1,34 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { createDefaultFilters } from '../../../lib/sqlQueryBuilder';
+import type { MediaFilter } from '../../../types/photo';
+import { OverviewDashboard } from '../OverviewDashboard';
+
+function renderOverview(media: MediaFilter) {
+  return renderToStaticMarkup(createElement(OverviewDashboard, {
+    theme: 'light',
+    filters: { ...createDefaultFilters(), media },
+    metadata: {
+      sourceFileName: 'example.lrcat', ingestedAt: '2026-01-01T00:00:00Z', parquetBytes: 123,
+      totalRows: 10, photoCount: 8, videoCount: 2,
+      withGpsCount: 7, withoutGpsCount: 3, lightroomLocationCount: 5, offlineGpsFilled: 2,
+    },
+    onCrossFilter: () => {},
+    onOpenInExplorer: () => {},
+  }));
+}
+
+describe('Overview population labels', () => {
+  it('pairs the catalog count without GPS with its own share, even in a filtered view', () => {
+    expect(renderOverview('videos')).toContain('3 without (30.0%)');
+  });
+
+  it.each<[MediaFilter, string]>([
+    ['photos', 'Total Shots'], ['videos', 'Total Videos'], ['all', 'Total Items'],
+  ])('labels the headline count for %s and describes the ISO median as filtered', (media, label) => {
+    const html = renderOverview(media);
+    expect(html).toContain(label);
+    expect(html).toMatch(/Median ISO[^]*?matching filters/);
+  });
+});

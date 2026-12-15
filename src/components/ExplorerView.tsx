@@ -18,7 +18,9 @@ import {
   ensureWorldMapRegistered,
   formatChartDataSummary,
 } from '../lib/chartOptions';
-import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
+import { chartIssue, configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
+import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
+import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
 import {
   getPresetChartTone,
   type SelectOptionGroup,
@@ -459,9 +461,9 @@ export function ExplorerView({
   seedConfig,
   onSaveChart,
 }: ExplorerViewProps) {
-  const [config, setConfig] = useState<ExplorerChartConfig>(() => seedConfig ?? DEFAULT_CONFIG);
+  const [config, setConfig] = useState<ExplorerChartConfig>(() => configureExplorer(seedConfig ?? DEFAULT_CONFIG));
   const [rows, setRows] = useState<ExplorerRow[]>([]);
-  const [heatCells, setHeatCells] = useState<HeatmapCell[]>([]);
+  const [heatCells, setHeatCells] = useState<HeatmapResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
@@ -470,7 +472,7 @@ export function ExplorerView({
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (seedConfig) setConfig(seedConfig);
+    if (seedConfig) setConfig(configureExplorer(seedConfig));
   }, [seedConfig]);
 
   const queryConfig = useMemo<ExplorerChartConfig>(
@@ -500,7 +502,14 @@ export function ExplorerView({
     ]
   );
 
+  const issue = chartIssue(queryConfig);
   useEffect(() => {
+    if (issue) {
+      setLoading(false);
+      setRows([]);
+      setHeatCells([]);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     (async () => {
@@ -510,18 +519,12 @@ export function ExplorerView({
             queryConfig.xDim,
             queryConfig.yDim,
             queryConfig.metric,
-            filters
+            filters,
+            queryConfig.hideUnknown
           );
           if (!cancelled) {
             setHeatCells(cells);
-            setRows(
-              cells.map((c) => ({
-                x_val: c.x_val,
-                series_val: c.y_val,
-                metric_val: c.metric_val,
-                row_count: c.metric_val,
-              }))
-            );
+            setRows([]);
           }
         } else {
           const data =
@@ -533,7 +536,10 @@ export function ExplorerView({
                   ])
                 )[0]
               : await duckdbEngine.queryExplorer(queryConfig, filters);
-          if (!cancelled) setRows(data);
+          if (!cancelled) {
+            setRows(data);
+            setHeatCells([]);
+          }
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -542,8 +548,17 @@ export function ExplorerView({
     return () => {
       cancelled = true;
     };
-  }, [queryConfig, filters]);
+  }, [queryConfig, filters, issue]);
 
+  const limitTarget = config.metric === 'cumulative' && config.breakdownDim === 'none'
+    ? null : explorerLimitTarget(config);
+  const metrics = METRIC_GROUPS.map(group => ({
+    ...group,
+    options: group.options.map(option => {
+      const reason = metricIssue(config, option.value);
+      return reason ? { ...option, disabled: true, description: reason } : option;
+    }),
+  }));
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
   const mLabel = METRIC_LABELS.get(config.metric) ?? config.metric;
@@ -560,6 +575,7 @@ export function ExplorerView({
         : `${mLabel} by ${xLabel}`;
 
   const chartOption = useMemo(() => {
+    if (issue) return {};
     if (config.chartType === 'heatmap') {
       return buildHeatmapEChartOption(
         heatCells,
@@ -572,15 +588,24 @@ export function ExplorerView({
     }
     if (config.chartType === 'table') return {};
     return buildSeriesOption(config, rows, theme);
-  }, [config, heatCells, rows, theme]);
+  }, [config, heatCells, rows, theme, issue]);
+
+  const tableRows = useMemo(
+    () => config.chartType === 'heatmap'
+      ? heatCells.map(({ x_val, y_val, metric_val, row_count }) => ({
+          x_val, series_val: y_val, metric_val, row_count,
+        }))
+      : rows,
+    [config.chartType, heatCells, rows]
+  );
 
   const handleExportCsv = () => {
     const header = ['x_value', 'series', 'metric_value', 'row_count'].join(',');
-    const lines = rows.map((r) =>
+    const lines = tableRows.map((r) =>
       [
         `"${r.x_val.replace(/"/g, '""')}"`,
         `"${r.series_val.replace(/"/g, '""')}"`,
-        r.metric_val,
+        r.metric_val ?? '',
         r.row_count,
       ].join(',')
     );
@@ -608,7 +633,7 @@ export function ExplorerView({
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
-  const patch = (p: Partial<ExplorerChartConfig>) => setConfig((c) => ({ ...c, ...p }));
+  const patch = (p: Partial<ExplorerChartConfig>) => setConfig((c) => configureExplorer({ ...c, ...p }));
 
   return (
     <div className="explorer-layout">
@@ -654,20 +679,22 @@ export function ExplorerView({
           />
         </div>
 
-        <div className="form-group">
-          <label htmlFor="exp-x-dim">
-            {config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
-          </label>
-          <SearchableSelectDropdown
-            id="exp-x-dim"
-            ariaLabel={config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
-            groups={DIMENSION_GROUPS}
-            value={config.xDim}
-            searchPlaceholder="Search dimensions..."
-            popoverWidth={340}
-            onChange={(xDim) => patch({ xDim })}
-          />
-        </div>
+        {config.chartType !== 'world_map' ? (
+          <div className="form-group">
+            <label htmlFor="exp-x-dim">
+              {config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
+            </label>
+            <SearchableSelectDropdown
+              id="exp-x-dim"
+              ariaLabel={config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
+              groups={DIMENSION_GROUPS}
+              value={config.xDim}
+              searchPlaceholder="Search dimensions..."
+              popoverWidth={340}
+              onChange={(xDim) => patch({ xDim })}
+            />
+          </div>
+        ) : <span>Dimension · Country</span>}
 
         {config.chartType === 'heatmap' ? (
           <div className="form-group">
@@ -682,7 +709,7 @@ export function ExplorerView({
               onChange={(yDim) => patch({ yDim })}
             />
           </div>
-        ) : (
+        ) : supportsBreakdown(config.chartType) && (
           <div className="form-group">
             <label htmlFor="exp-breakdown">Breakdown / Color By</label>
             <SearchableSelectDropdown
@@ -702,7 +729,7 @@ export function ExplorerView({
           <SearchableSelectDropdown
             id="exp-metric"
             ariaLabel="Metric (Y)"
-            groups={METRIC_GROUPS}
+            groups={metrics}
             value={config.metric}
             searchPlaceholder="Search metrics..."
             popoverWidth={340}
@@ -742,82 +769,86 @@ export function ExplorerView({
           </div>
         )}
 
-        <div className="form-group">
-          <label htmlFor="exp-sort">Sort Order</label>
-          <SearchableSelectDropdown
-            id="exp-sort"
-            ariaLabel="Sort Order"
-            groups={SORT_ORDER_GROUPS}
-            value={config.sortOrder}
-            searchPlaceholder="Search sort orders..."
-            popoverWidth={310}
-            onChange={(sortOrder) => patch({ sortOrder })}
-          />
-        </div>
-
-        <div className="form-group">
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 6,
-            }}
-          >
-            <label htmlFor="exp-topn">
-              {config.topMode === 'percentile'
-                ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`
-                : `Top N Series / Categories (${config.topN})`}
-            </label>
-            <div className="segmented" role="group" aria-label="Series limit mode">
-              <button
-                type="button"
-                aria-pressed={config.topMode !== 'percentile'}
-                onClick={() => patch({ topMode: 'count' })}
-              >
-                Top N
-              </button>
-              <button
-                type="button"
-                aria-pressed={config.topMode === 'percentile'}
-                onClick={() =>
-                  patch({
-                    topMode: 'percentile',
-                    topPercentile: config.topPercentile ?? 90,
-                  })
-                }
-              >
-                Percentile
-              </button>
-            </div>
+        {config.chartType !== 'heatmap' && config.chartType !== 'world_map' && (
+          <div className="form-group">
+            <label htmlFor="exp-sort">Sort Order</label>
+            <SearchableSelectDropdown
+              id="exp-sort"
+              ariaLabel="Sort Order"
+              groups={config.metric === 'cumulative' ? [SORT_ORDER_GROUPS[1]] : SORT_ORDER_GROUPS}
+              value={config.sortOrder}
+              searchPlaceholder="Search sort orders..."
+              popoverWidth={310}
+              onChange={(sortOrder) => patch({ sortOrder })}
+            />
           </div>
-          {config.topMode === 'percentile' ? (
-            <>
+        )}
+
+        {limitTarget && (
+          <div className="form-group">
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+              }}
+            >
+              <label htmlFor="exp-topn">
+                {config.topMode === 'percentile'
+                  ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`
+                  : `Top N ${limitTarget} (${config.topN})`}
+              </label>
+              <div className="segmented" role="group" aria-label="Series limit mode">
+                <button
+                  type="button"
+                  aria-pressed={config.topMode !== 'percentile'}
+                  onClick={() => patch({ topMode: 'count' })}
+                >
+                  Top N
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={config.topMode === 'percentile'}
+                  onClick={() =>
+                    patch({
+                      topMode: 'percentile',
+                      topPercentile: config.topPercentile ?? 90,
+                    })
+                  }
+                >
+                  Percentile
+                </button>
+              </div>
+            </div>
+            {config.topMode === 'percentile' ? (
+              <>
+                <input
+                  id="exp-topn"
+                  type="range"
+                  min={50}
+                  max={99}
+                  step={1}
+                  value={config.topPercentile ?? 90}
+                  onChange={(e) => patch({ topPercentile: Number(e.target.value) })}
+                />
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Includes top {limitTarget} covering {config.topPercentile ?? 90}% of shots (max 50)
+                </span>
+              </>
+            ) : (
               <input
                 id="exp-topn"
                 type="range"
-                min={50}
-                max={99}
-                step={1}
-                value={config.topPercentile ?? 90}
-                onChange={(e) => patch({ topPercentile: Number(e.target.value) })}
+                min={3}
+                max={50}
+                value={config.topN}
+                onChange={(e) => patch({ topN: Number(e.target.value) })}
               />
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                Includes top series covering {config.topPercentile ?? 90}% of shots (max 50)
-              </span>
-            </>
-          ) : (
-            <input
-              id="exp-topn"
-              type="range"
-              min={3}
-              max={50}
-              value={config.topN}
-              onChange={(e) => patch({ topN: Number(e.target.value) })}
-            />
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         <label className="filter-toggle">
           <input
@@ -865,6 +896,7 @@ export function ExplorerView({
             <button
               type="button"
               className="btn btn-primary"
+              disabled={Boolean(issue)}
               onClick={handleSave}
               style={{ flex: '1 0 100%' }}
             >
@@ -879,7 +911,8 @@ export function ExplorerView({
       </aside>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minInlineSize: 0 }}>
-        {config.chartType !== 'table' && (
+        {issue && <div className="error-banner" role="status">{issue}</div>}
+        {!issue && config.chartType !== 'table' && (
           <EChartCard
             title={autoTitle}
             subtitle={formatChartDataSummary(config, rows, heatCells)}
@@ -887,7 +920,7 @@ export function ExplorerView({
             height={saveHeight === 'full' ? 680 : 440}
             className="col-12"
             loading={loading}
-            emptyMessage={rows.length === 0 && !loading ? 'No matching data' : undefined}
+            emptyMessage={tableRows.length === 0 && !loading ? 'No matching data' : undefined}
             headerRight={
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
@@ -903,6 +936,7 @@ export function ExplorerView({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
+                  disabled={loading}
                   onClick={handleExportCsv}
                   title="Download CSV"
                   aria-label="Download underlying data as CSV"
@@ -914,14 +948,15 @@ export function ExplorerView({
           />
         )}
 
-        {(showTable || config.chartType === 'table') && (
+        {!issue && (showTable || config.chartType === 'table') && (
           <PanelCard
             title={`${autoTitle} — Underlying Data`}
-            subtitle={`${rows.length.toLocaleString()} rows`}
+            subtitle={`${tableRows.length.toLocaleString()} rows`}
             headerRight={
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                disabled={loading}
                 onClick={handleExportCsv}
                 title="Download CSV"
                 aria-label="Download underlying data as CSV"
@@ -941,11 +976,11 @@ export function ExplorerView({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r, i) => (
+                  {tableRows.map((r, i) => (
                     <tr key={`${r.x_val}-${r.series_val}-${i}`}>
                       <td>{r.x_val}</td>
                       <td>{r.series_val}</td>
-                      <td className="num">{r.metric_val.toLocaleString()}</td>
+                      <td className="num">{r.metric_val?.toLocaleString() ?? '—'}</td>
                       <td className="num">{r.row_count.toLocaleString()}</td>
                     </tr>
                   ))}

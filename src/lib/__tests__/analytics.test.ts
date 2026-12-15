@@ -1,0 +1,173 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import { createDefaultCleanupRules } from '../defaultCleanupRules';
+import type { DuckDbEngine } from '../duckdbEngine';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+import { openAnalyticsCatalog } from './analyticsHarness';
+import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
+
+const annual: ExplorerChartConfig = {
+  chartType: 'bar', xDim: 'year', yDim: 'month', breakdownDim: 'none',
+  metric: 'count', topN: 10, sortOrder: 'dim_asc', hideUnknown: false,
+};
+
+describe('analytics on a small catalog', () => {
+  let engine: DuckDbEngine;
+  const defaults = createDefaultFilters();
+
+  beforeAll(async () => {
+    const encoder = createPhotoArrowAccumulator();
+    for (const row of createAnalyticsCatalog()) encoder.append(row);
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it('counts picks and high ratings once and ignores absent ISO values in medians', async () => {
+    expect(await engine.querySummaryKpis(defaults)).toEqual({
+      totalShots: 11, keeperCount: 6, keeperRate: 54.5,
+      camerasCount: 2, lensesCount: 2, countriesCount: 0, shootingDays: 11,
+      medianIso: 350, editedPct: 0, minYear: 2022, maxYear: 2024,
+    });
+    const rows = await engine.queryExplorer(annual, defaults);
+    expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
+      ['2022', 5, 5], ['2023', 4, 4], ['2024', 2, 2],
+    ]);
+  });
+
+  it.each<[Partial<GlobalFilters>, number]>([
+    [{ media: 'all', excludeInvalidDates: false, excludeVirtualCopies: false }, 17],
+    [{ media: 'all' }, 12],
+    [{ media: 'videos' }, 1],
+    [{ excludeVirtualCopies: false }, 13],
+    [{ excludeInvalidDates: false }, 12],
+    [{ yearFrom: 2022, yearTo: 2023, cameras: ['Nikon Z 6'] }, 4],
+    [{ ratings: [3, 4], picks: ['picked', 'unflagged'] }, 4],
+    [{ keyword: 'Travel' }, 4],
+    [{ collection: 'Portfolio' }, 4],
+    [{ keyword: 'Travel', collection: 'Portfolio' }, 2],
+    [{ camerasMatchNone: true }, 0],
+  ])('agrees across preview, Overview, Develop and Travel for %j', async (changes, total) => {
+    const filters = { ...defaults, ...changes };
+    expect(await engine.queryFilterCount(filters)).toBe(total);
+    expect((await engine.querySummaryKpis(filters)).totalShots).toBe(total);
+    expect((await engine.queryDevelopStats(filters)).total).toBe(total);
+    expect((await engine.queryLocationStats(filters)).total).toBe(total);
+  });
+
+  it('omits only the facet being counted and keeps the full year range available', async () => {
+    const options = await engine.queryFilterOptions({
+      ...defaults, cameras: ['Canon EOS R5'], yearTo: 2022, ratings: [5],
+    });
+    expect(options.years).toEqual([2022, 2023, 2024]);
+    expect(options.cameras.map(c => [c.value, c.count])).toEqual([
+      ['Canon EOS R5', 1], ['Nikon Z 6', 0],
+    ]);
+    expect(options.ratingCounts).toEqual({ 0: 0, 1: 0, 2: 1, 3: 0, 4: 1, 5: 1 });
+    expect(options.pickCounts).toEqual({ picked: 1, unflagged: 0, rejected: 0 });
+  });
+
+  it('lets an empty selection recover via its own facet', async () => {
+    const options = await engine.queryFilterOptions({ ...defaults, camerasMatchNone: true });
+    expect(options.cameras.map(c => c.count)).toEqual([6, 5]);
+    expect(options.mediaCounts.all).toBe(0);
+    expect(options.editCounts.all).toBe(0);
+  });
+
+  it('reapplies user aliases and crop factors while preserving native 35 mm EXIF', async () => {
+    const rules = createDefaultCleanupRules();
+    rules.camera.aliases.push({ id: 'z6', from: 'NIKON Z 6', to: 'My Nikon', enabled: true });
+    rules.cropFactor.aliases.push({ id: 'crop', from: 'My Nikon', to: '2', enabled: true });
+    try {
+      await engine.applyCleanupRules(rules);
+      const rows = await engine.queryExplorer(
+        { ...annual, metric: 'avg_focal_length_35mm' },
+        { ...defaults, yearTo: 2022, cameras: ['My Nikon'] }
+      );
+      // Row 2 has native 55 mm. Row 4 uses 35 mm × the override of 2.
+      expect(rows).toMatchObject([{ row_count: 2, metric_val: 62.5 }]);
+    } finally {
+      await engine.applyCleanupRules(createDefaultCleanupRules());
+    }
+  });
+
+  it.each([
+    // Date exclusion, copy exclusion, eligible photos, eligible videos.
+    [true, true, 11, 1],
+    [true, false, 13, 2],
+    [false, true, 12, 1],
+    [false, false, 15, 2],
+  ] as const)('scopes facets with excludeInvalidDates=%s and excludeVirtualCopies=%s',
+    async (excludeInvalidDates, excludeVirtualCopies, photos, videos) => {
+      const filters = { ...defaults, excludeInvalidDates, excludeVirtualCopies };
+      const options = await engine.queryFilterOptions(filters);
+      expect(options.totalCount).toBe(photos + videos);
+      expect(options.mediaCounts).toEqual({ photos, videos, all: photos + videos });
+      expect(options.editCounts.all).toBe(photos);
+      expect(options.cameras.reduce((sum, c) => sum + c.count, 0)).toBe(photos);
+      expect(options.colorLabels).toEqual(excludeVirtualCopies ? [] : [{ value: 'Red', count: 1 }]);
+    }
+  );
+
+  it('keeps other filters active when counting alternatives that include copies', async () => {
+    const filters = {
+      ...defaults, excludeVirtualCopies: false, yearTo: 2022, cameras: ['Nikon Z 6'],
+    };
+    const options = await engine.queryFilterOptions(filters);
+    expect(options.cameras.map(c => [c.value, c.count])).toEqual([
+      ['Canon EOS R5', 4], ['Nikon Z 6', 2],
+    ]);
+    expect(options.mediaCounts).toEqual({ photos: 2, videos: 0, all: 2 });
+    expect(options.colorLabels).toEqual([{ value: 'Red', count: 0 }]);
+  });
+
+  it.each<[Partial<GlobalFilters>, number, number, number]>([
+    // Active filters, ordinary Develop total, copies, entries including copies.
+    [{}, 11, 2, 13],
+    [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4],
+    [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4],
+    [{ colorLabels: ['Red'] }, 0, 1, 1],
+    [{ keyword: 'Travel' }, 4, 0, 4],
+    [{ media: 'videos' }, 1, 1, 2],
+    [{ excludeInvalidDates: false }, 12, 3, 15],
+    [{ excludeVirtualCopies: false }, 13, 2, 13],
+    [{ media: 'all', excludeVirtualCopies: false, excludeInvalidDates: false }, 17, 4, 17],
+    [{ camerasMatchNone: true }, 0, 0, 0],
+  ])('counts matching copies independently of the Develop total for %j',
+    async (changes, total, virtualCopies, totalIncludingVirtualCopies) => {
+      const stats = await engine.queryDevelopStats({ ...defaults, ...changes });
+      expect(stats).toMatchObject({ total, virtualCopies, totalIncludingVirtualCopies });
+      expect(stats.adjusted + stats.reset + stats.untouched).toBe(total);
+    }
+  );
+
+  it('keeps the heatmap row count independent of the ISO average', async () => {
+    const cells = await engine.queryHeatmap('year', 'month', 'avg_iso', defaults);
+    // Two photos at ISO 100 and 300 make an average of 200.
+    expect(cells).toContainEqual({ x_val: '2022', y_val: 'Jan', metric_val: 200, row_count: 2 });
+  });
+
+  it('retains an empty measurement for a populated cell without EXIF', async () => {
+    const cells = await engine.queryHeatmap('year', 'month', 'avg_iso', defaults);
+    expect(cells).toContainEqual({ x_val: '2023', y_val: 'Nov', metric_val: null, row_count: 1 });
+  });
+
+  it('shares a denominator across all heatmap cells after filtering', async () => {
+    const cells = await engine.queryHeatmap('year', 'month', 'pct', {
+      ...defaults, yearFrom: 2023,
+    });
+    // Four shots in 2023 and two in 2024. Two of the six were in February 2023.
+    expect(cells).toContainEqual({ x_val: '2023', y_val: 'Feb', metric_val: 33.33, row_count: 2 });
+    expect(cells).toContainEqual({ x_val: '2024', y_val: 'Jun', metric_val: 16.67, row_count: 1 });
+  });
+
+  it('applies Hide Unknown before calculating the heatmap denominator', async () => {
+    const known = await engine.queryHeatmap('year', 'iso_bucket', 'pct', defaults, true);
+    const all = await engine.queryHeatmap('year', 'iso_bucket', 'pct', defaults, false);
+    expect(known.reduce((sum, c) => sum + c.row_count, 0)).toBe(10);
+    expect(all.reduce((sum, c) => sum + c.row_count, 0)).toBe(11);
+    expect(all).toContainEqual({ x_val: '2023', y_val: 'Unknown', metric_val: 9.09, row_count: 1 });
+    expect(known).toContainEqual({ x_val: '2023', y_val: '<=100', metric_val: 10, row_count: 1 });
+  });
+});

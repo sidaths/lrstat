@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { formatPercentSigFigs } from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import {
@@ -205,6 +206,8 @@ export function CullingDashboard({
   );
 
   const virtualCopies = devStats?.virtualCopies ?? 0;
+  const entries = devStats?.totalIncludingVirtualCopies ?? 0;
+  const copyShare = formatPercentSigFigs(virtualCopies, entries);
   const withFaces = devStats?.withFaces ?? 0;
   const filteredTotal = devStats?.total ?? kpis.totalShots;
 
@@ -222,7 +225,9 @@ export function CullingDashboard({
     {
       label: 'Virtual Copies',
       value: virtualCopies.toLocaleString(),
-      sub: `${formatPct(virtualCopies, filteredTotal)} of filtered`,
+      sub: copyShare
+        ? `${copyShare} of ${entries.toLocaleString()} matching entries`
+        : 'No matching entries',
     },
     {
       label: 'Photos with Detected Faces',

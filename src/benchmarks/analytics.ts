@@ -1,0 +1,47 @@
+import { openSnapshot } from '../lib/__tests__/analyticsHarness';
+import { createDefaultCleanupRules } from '../lib/defaultCleanupRules';
+import { createDefaultFilters } from '../lib/sqlQueryBuilder';
+import type { ExplorerChartConfig } from '../types/photo';
+
+async function measure(name: string, run: () => Promise<unknown>) {
+  await run();
+  const times: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const start = performance.now();
+    await run();
+    times.push(performance.now() - start);
+  }
+  times.sort((a, b) => a - b);
+  const [min, , median, , max] = times.map(ms => ms.toFixed(2));
+  console.log(`${name.padEnd(20)} ${median} ms median (${min}–${max} ms)`);
+}
+
+const filters = createDefaultFilters();
+const rules = createDefaultCleanupRules();
+const monthly: ExplorerChartConfig = {
+  chartType: 'line', xDim: 'year_month', yDim: 'month', breakdownDim: 'camera',
+  metric: 'count', topN: 10, sortOrder: 'dim_asc', hideUnknown: false,
+};
+
+const { engine, close } = await openSnapshot(process.argv[2]);
+try {
+  const catalog = await engine.queryFilterCount({
+    ...filters, media: 'all', excludeInvalidDates: false, excludeVirtualCopies: false,
+  });
+  const summary = await engine.querySummaryKpis(filters);
+  const develop = await engine.queryDevelopStats(filters);
+  const timeline = await engine.queryExplorer(monthly, filters);
+  const months = new Set(timeline.map(row => row.x_val)).size;
+  const represented = timeline.reduce((sum, row) => sum + row.row_count, 0);
+  console.log(`Node ${process.version} · ${catalog} entries · ${summary.totalShots} default photos`);
+  console.log(`${summary.keeperCount} keepers · ${develop.virtualCopies} virtual copies`);
+  console.log(`Camera timeline · ${months} months · ${represented} photos represented`);
+  console.log('One warm-up and five timed runs per operation');
+  await measure('Reapply cleanup', () => engine.applyCleanupRules(rules));
+  await measure('Overview KPIs', () => engine.querySummaryKpis(filters));
+  await measure('Filter options', () => engine.queryFilterOptions(filters));
+  await measure('Develop statistics', () => engine.queryDevelopStats(filters));
+  await measure('Monthly by camera', () => engine.queryExplorer(monthly, filters));
+} finally {
+  close();
+}

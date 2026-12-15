@@ -27,6 +27,7 @@ import {
   packChartsIntoRows,
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
+import { chartIssue } from '../lib/explorerRules';
 import { duckdbEngine, type ExplorerRow, type HeatmapCell } from '../lib/duckdbEngine';
 import type {
   DimensionKey,
@@ -139,8 +140,10 @@ function SavedChartCard({
   const [error, setError] = useState<string | null>(null);
 
   const { config } = chart;
+  const issue = chartIssue(config);
 
   useEffect(() => {
+    if (issue) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -152,7 +155,8 @@ function SavedChartCard({
             config.xDim,
             config.yDim,
             config.metric,
-            filters
+            filters,
+            config.hideUnknown
           );
           if (!cancelled) {
             setHeatCells(cells);
@@ -185,7 +189,7 @@ function SavedChartCard({
     return () => {
       cancelled = true;
     };
-  }, [config, filters]);
+  }, [config, filters, issue]);
 
   const xLabel = DIMENSION_LABELS[config.xDim];
   const mLabel = METRIC_LABELS[config.metric];
@@ -199,6 +203,7 @@ function SavedChartCard({
   const gridClass = 'col-12';
 
   const chartOption = useMemo(() => {
+    if (issue) return {};
     if (config.chartType === 'heatmap') {
       return buildHeatmapEChartOption(
         heatCells,
@@ -213,7 +218,7 @@ function SavedChartCard({
       return {};
     }
     return buildSeriesOption(config, rows, theme);
-  }, [config, heatCells, rows, theme]);
+  }, [config, heatCells, rows, theme, issue]);
 
   const nextWidthLabel: Record<SavedChart['width'], string> = {
     third: '1/2 width',
@@ -352,7 +357,7 @@ function SavedChartCard({
                   <tr key={`${r.x_val}-${r.series_val}-${i}`}>
                     <td>{r.x_val}</td>
                     <td>{r.series_val}</td>
-                    <td className="num">{r.metric_val.toLocaleString()}</td>
+                    <td className="num">{r.metric_val?.toLocaleString() ?? '—'}</td>
                     <td className="num">{r.row_count.toLocaleString()}</td>
                   </tr>
                 ))}
@@ -374,8 +379,8 @@ function SavedChartCard({
       option={chartOption}
       height={cardHeight}
       className={gridClass}
-      loading={loading}
-      emptyMessage={error ?? (isEmpty && !loading ? 'No matching data' : undefined)}
+      loading={!issue && loading}
+      emptyMessage={issue ?? error ?? (isEmpty && !loading ? 'No matching data' : undefined)}
       headerRight={headerButtons}
       onOpenInExplorer={() => onEditInExplorer(config)}
     />
