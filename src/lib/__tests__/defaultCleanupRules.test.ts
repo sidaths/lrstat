@@ -160,6 +160,9 @@ describe('defaultCleanupRules', () => {
     expect(parseCropFactorValue('2.73×')).toBe(2.73);
     expect(parseCropFactorValue('0.79x')).toBe(0.79);
     expect(parseCropFactorValue('0')).toBeNull();
+    // A normalized override must still be valid when the workspace is read.
+    expect(parseCropFactorValue('0.1004')).toBeNull();
+    expect(parseCropFactorValue('0.1006')).toBe(0.101);
     expect(parseCropFactorValue('35')).toBeNull();
     expect(parseCropFactorValue('abc')).toBeNull();
 

@@ -62,7 +62,7 @@ export async function validateCleanupRules(
   for (const key of Object.keys(fields) as (keyof CleanupRules)[]) {
     const field = rules[key];
     for (const group of ['regexes', 'postRegexes'] as const) {
-      const usesJS = key !== 'country' && !(key === 'lens' && group === 'postRegexes');
+      const usesJS = key === 'cropFactor' || key === 'lensBrand' || (key === 'lens' && group === 'regexes');
       for (const rule of field[group] ?? []) {
         if (!rule.enabled) continue;
         const label = `${fields[key]} pattern "${rule.pattern}"`;

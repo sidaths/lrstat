@@ -33,13 +33,14 @@ import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { projectCountryAliases, type CountryValue } from './countryPreview';
 import { perfMonitor } from './perfMonitor';
+import { loadCameraSensorDb } from './cameraSensors';
+import { cameraMetadataValues, resolveCameras } from './cameraMetadata';
 import {
-  applyBrandLookup,
-  applyCropFactorOverride,
-  applyExactAlias,
-  applyRegexList,
-} from './defaultCleanupRules';
-import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
+  withCameraRename,
+  summarizeCameraRename,
+  type CameraValue,
+  type CameraRenamePreview,
+} from './cameraPreview';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
@@ -696,22 +697,17 @@ export class DuckDbEngine {
         await conn.query(`INSERT INTO ${tableName} VALUES ${values}`);
       };
 
-      await populateAliasTable('alias_camera', rules.camera.aliases);
       await populateAliasTable('alias_lens', rules.lens.aliases);
       await populateAliasTable('alias_country', rules.country.aliases);
-      await populateAliasTable('alias_camera_brand', rules.cameraBrand?.aliases ?? []);
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
-      const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
-        this.getSensorDb(),
+      const [schemaRows, cameras] = await Promise.all([
         this.executeRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
         ).catch(() => [] as { column_name: string }[]),
-        this.executeRows<{ camera_raw: string }>(
-          'SELECT DISTINCT camera_raw FROM photos_raw WHERE camera_raw IS NOT NULL',
-          'distinct:camera_raw'
-        ),
+        // The resolver runs inside this transaction. Only previews wait for it.
+        resolveCameras(rules, this.getSensorDb(), this.executeRows.bind(this)),
       ]);
 
       const hasNativeFocal35 = schemaRows.some(
@@ -719,66 +715,19 @@ export class DuckDbEngine {
       );
 
       await conn.query(
-        'CREATE OR REPLACE TABLE camera_metadata (camera_raw VARCHAR, db_name VARCHAR, db_brand VARCHAR, camera_mount VARCHAR, camera_type VARCHAR, crop_factor DOUBLE, crop_factor_source VARCHAR)'
+        `CREATE OR REPLACE TABLE camera_metadata (
+          camera_raw VARCHAR, alias_key VARCHAR, item_count BIGINT,
+          database_name VARCHAR, mid_camera VARCHAR, name_source VARCHAR,
+          camera VARCHAR, camera_brand VARCHAR,
+          camera_mount VARCHAR, camera_type VARCHAR, crop_factor DOUBLE, crop_factor_source VARCHAR,
+          brand_alias_id VARCHAR, brand_pattern VARCHAR, brand_pattern_id VARCHAR, database_brand VARCHAR,
+          crop_key VARCHAR, crop_alias_id VARCHAR, crop_pattern DOUBLE, crop_pattern_id VARCHAR, database_crop DOUBLE
+        )`
       );
 
-      const sqlNullableStr = (val: string | null | undefined) =>
-        val ? sqlQuote(val) : 'NULL';
-      const metaRows: string[] = [];
-      for (const row of distinctCameras) {
-        const rawCam = String(row.camera_raw ?? '');
-        if (!rawCam || rawCam === 'Unknown') continue;
-        const userPre = applyRegexList(rawCam, rules.camera.regexes);
-        const userAlias = applyExactAlias(userPre, rules.camera.aliases);
-        const userRenamed =
-          userAlias !== null || userPre !== (rawCam.trim() || 'Unknown');
-        const userCleaned = userAlias ?? userPre;
-        const meta = lookupCameraMetadata(
-          sensorDb,
-          rawCam,
-          userRenamed ? userCleaned : undefined
-        );
-        const midName = userRenamed
-          ? userCleaned
-          : (meta?.displayName ?? userCleaned);
-        const resolvedName = applyRegexList(midName, rules.camera.postRegexes);
-        const overrideBrand = applyBrandLookup(resolvedName, rules.cameraBrand);
-        const isSmartphone = !meta && /^(iPhone|iPad)/i.test(resolvedName);
-        const cameraType = meta?.type ?? (isSmartphone ? 'Smartphone' : null);
-        const cameraMount = meta?.mount ?? (isSmartphone ? 'Fixed Lens' : null);
-
-        const overrideCf = applyCropFactorOverride(
-          rawCam,
-          resolvedName,
-          rules.cropFactor
-        );
-        const cropFactor =
-          overrideCf ??
-          (meta && Number.isFinite(meta.cropFactor) && meta.cropFactor > 0
-            ? meta.cropFactor
-            : null);
-        const cropSource =
-          overrideCf !== null
-            ? 'override'
-            : cropFactor !== null
-              ? 'database'
-              : 'unmatched';
-
-        if (
-          meta !== null ||
-          overrideCf !== null ||
-          isSmartphone ||
-          overrideBrand !== 'Unknown'
-        ) {
-          metaRows.push(
-            `(${sqlQuote(rawCam)}, ${sqlNullableStr(meta?.displayName)}, ${sqlNullableStr(meta?.brand)}, ${sqlNullableStr(cameraMount)}, ${sqlNullableStr(cameraType)}, ${cropFactor !== null ? cropFactor : 'NULL'}, ${sqlQuote(cropSource)})`
-          );
-        }
-      }
-      if (metaRows.length > 0) {
-        await conn.query(
-          `INSERT INTO camera_metadata VALUES ${metaRows.join(', ')}`
-        );
+      const metaRows = cameraMetadataValues(cameras);
+      if (metaRows) {
+        await conn.query(`INSERT INTO camera_metadata VALUES ${metaRows}`);
       }
 
       const contexts = await this.executeRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
@@ -1383,52 +1332,47 @@ export class DuckDbEngine {
     return projectCountryAliases(rules, values);
   }
 
+  async queryCameraValues(): Promise<CameraValue[]> {
+    if (!this.hasData) return [];
+    return this.runRows<CameraValue>(`
+      SELECT camera_raw AS raw, alias_key AS key, item_count AS count,
+        database_name AS "databaseName", mid_camera AS mid, name_source AS "nameSource", camera AS name,
+        camera_brand AS brand, camera_mount AS mount, camera_type AS type,
+        crop_factor AS crop, crop_factor_source AS source,
+        brand_alias_id AS "brandAliasId", brand_pattern AS "brandPattern",
+        brand_pattern_id AS "brandPatternId", database_brand AS "databaseBrand",
+        crop_key AS "cropKey", crop_alias_id AS "cropAliasId", crop_pattern AS "cropPattern",
+        crop_pattern_id AS "cropPatternId", database_crop AS "databaseCrop"
+      FROM camera_metadata ORDER BY item_count DESC, camera_raw
+    `, 'camera:values');
+  }
+
+  async previewCameraRename(
+    rules: CleanupRules, values: readonly CameraValue[], key: string, name: string
+  ): Promise<CameraRenamePreview> {
+    const draft = withCameraRename(rules, key, name);
+    if (!this.hasData || !values.length) throw new Error('No camera values to preview.');
+    // Re-evaluate all recorded spellings, including those that would join a
+    // second group. Never replace tables or publish the draft during preview.
+    const projected = await resolveCameras(draft, this.getSensorDb(), this.runRows.bind(this), values);
+    return summarizeCameraRename(draft, values, key, projected);
+  }
+
   async queryRawValueAudit(
     field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand' | 'cropFactor'
   ): Promise<RawAuditRow[]> {
     if (!this.hasData) return [];
     if (field === 'cropFactor') {
-      const rows = await this.runRows<{
-        raw_value: string;
-        crop_factor: number | null;
-        source: string;
-        photo_count: number;
-      }>(
-        `
-      SELECT
-        camera AS raw_value,
-        MAX(sensor_crop_factor) AS crop_factor,
-        CASE
-          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 2 THEN 'override'
-          WHEN MAX(CASE sensor_crop_factor_source WHEN 'override' THEN 2 WHEN 'database' THEN 1 ELSE 0 END) = 1 THEN 'database'
-          ELSE 'unmatched'
-        END AS source,
-        COUNT(*) AS photo_count
-      FROM photos_clean
-      GROUP BY camera
-      ORDER BY photo_count DESC
-    `,
-        'rawAudit:cropFactor'
-      );
-      return rows.map((r) => {
-        const cf =
-          r.crop_factor !== null && r.crop_factor !== undefined
-            ? Number(r.crop_factor)
-            : null;
-        const src: RawAuditRow['source'] =
-          r.source === 'override'
-            ? 'override'
-            : r.source === 'database'
-              ? 'database'
-              : 'unmatched';
-        return {
-          raw_value: String(r.raw_value ?? 'Unknown'),
-          cleaned_value: cf !== null ? `${Number(cf.toFixed(2))}×` : 'Unmatched',
-          crop_factor: cf,
-          source: src,
-          photo_count: Number(r.photo_count ?? 0),
-        };
-      });
+      // Several recorded cameras can share a label. Taking separate maxima
+      // for factor and source can report one body's factor as another's override.
+      return (await this.queryCameraValues()).map(row => ({
+        raw_value: row.name,
+        camera_raw: row.raw,
+        cleaned_value: row.crop === null ? 'Unmatched' : `${Number(row.crop.toFixed(3))}×`,
+        crop_factor: row.crop,
+        source: row.source,
+        photo_count: row.count,
+      }));
     }
     const rawCol =
       field === 'camera'

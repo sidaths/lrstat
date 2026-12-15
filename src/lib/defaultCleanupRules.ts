@@ -156,6 +156,23 @@ export function applyRegexList(rawValue: string, regexes?: readonly RegexRule[])
   return value.trim() || 'Unknown';
 }
 
+// Imported lists can have a disabled duplicate before the effective rule.
+// Row edits and the manual editor must update the same entry in place.
+export function editableAlias(rules: FieldCleanupRules, key: string) {
+  const matches = rules.aliases.filter(a => a.from === key);
+  return matches.find(a => a.enabled) ?? matches[0];
+}
+
+export function withExactMapping(
+  rules: CleanupRules, field: keyof CleanupRules, key: string, to: string,
+): CleanupRules {
+  const existing = editableAlias(rules[field], key);
+  const aliases = existing
+    ? rules[field].aliases.map(a => a === existing ? { ...a, to, enabled: true } : a)
+    : [{ id: `${field}-alias-${Date.now()}`, from: key, to, enabled: true }, ...rules[field].aliases];
+  return { ...rules, [field]: { ...rules[field], aliases } };
+}
+
 /** Returns the target string for the first enabled exact alias match, or `null`. */
 export function applyExactAlias(
   value: string,
@@ -225,20 +242,13 @@ export function parseCropFactorValue(raw: string): number | null {
   if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
   const num = Number.parseFloat(cleaned);
   if (!Number.isFinite(num) || num <= 0.1 || num > 30) return null;
-  return Math.round(num * 1000) / 1000;
+  const rounded = Math.round(num * 1000) / 1000;
+  return rounded > 0.1 ? rounded : null;
 }
 
-/**
- * Resolves a user-configured crop factor override for a camera body:
- * 1) Exact enabled alias match on cleaned or raw camera name,
- * 2) Case-insensitive enabled regex match on cleaned or raw camera name.
- */
-export function applyCropFactorOverride(
-  rawCamera: string,
-  cleanedCamera: string,
-  rules?: FieldCleanupRules
-): number | null {
-  if (!rules) return null;
+// Both spellings are candidates. List order decides when they match
+// different rules, even for an override specific to the recorded name.
+export function matchCropAlias(rawCamera: string, cleanedCamera: string, rules: FieldCleanupRules) {
   const rawTrim = rawCamera.trim();
   const cleanTrim = cleanedCamera.trim();
 
@@ -246,17 +256,23 @@ export function applyCropFactorOverride(
     if (!alias.enabled || !alias.from) continue;
     if (alias.from === cleanTrim || alias.from === rawTrim) {
       const parsed = parseCropFactorValue(alias.to);
-      if (parsed !== null) return parsed;
+      if (parsed !== null) return { id: alias.id, key: alias.from, value: parsed };
     }
   }
 
+  return null;
+}
+
+export function matchCropPattern(rawCamera: string, cleanedCamera: string, rules: FieldCleanupRules) {
+  const rawTrim = rawCamera.trim();
+  const cleanTrim = cleanedCamera.trim();
   for (const rx of rules.regexes) {
     if (!rx.enabled || !rx.pattern) continue;
     try {
       const re = new RegExp(rx.pattern, 'i');
       if ((cleanTrim && re.test(cleanTrim)) || (rawTrim && re.test(rawTrim))) {
         const parsed = parseCropFactorValue(rx.replacement);
-        if (parsed !== null) return parsed;
+        if (parsed !== null) return { id: rx.id, value: parsed };
       }
     } catch {
       // Ignore invalid user-entered regex patterns
@@ -264,6 +280,15 @@ export function applyCropFactorOverride(
   }
 
   return null;
+}
+
+/** Exact aliases take priority over the first case-insensitive pattern. */
+export function applyCropFactorOverride(
+  rawCamera: string, cleanedCamera: string, rules?: FieldCleanupRules
+): number | null {
+  if (!rules) return null;
+  return matchCropAlias(rawCamera, cleanedCamera, rules)?.value ??
+    matchCropPattern(rawCamera, cleanedCamera, rules)?.value ?? null;
 }
 
 const CLEANUP_RULE_FIELDS = [
