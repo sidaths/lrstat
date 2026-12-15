@@ -18,6 +18,23 @@ the app and its assets. The Countries map and GPS points use local data.
 Detailed street tiles in Clusters come from OpenFreeMap and require a
 connection.
 
+## First database use
+
+The welcome charts use precomputed rows. Keep the DuckDB wrapper and its
+worker and WASM URL imports together in `duckdbBrowser.ts`. Vite puts those
+URLs in the vendor chunk, so even a static import of a URL from the engine
+would pull the wrapper back into the welcome page.
+
+The first database operation, including workspace validation without a
+catalogue, loads that module. With performance recording enabled,
+`duckdb:loadWrapper` measures this import separately from bundle selection,
+worker instantiation and Parquet loading. The browser reuses the module
+when a replacement catalogue needs a new worker.
+
+Keep both EH and MVP. The package's smaller COI build needs cross-origin
+isolation, threads and a corresponding Parquet extension. LRStat only ships
+the signed extensions for EH and MVP.
+
 ## Pinned files
 
 `@duckdb/duckdb-wasm` 1.32.0 ships DuckDB v1.4.3. The two version numbers
