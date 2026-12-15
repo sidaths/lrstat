@@ -78,12 +78,12 @@ it('ranks cameras before dropping missing readings and recomputes Other after Hi
   });
 });
 
-it('excludes X categories outside the displayed breakdown limit', async () => {
+it('ranks the breakdown series without dropping cities from the median', async () => {
   const rows = await engine.queryExplorer({
     ...config, xDim: 'city', breakdownDim: 'camera', sortOrder: 'metric_desc',
   }, { ...filters, yearFrom: 2025, yearTo: 2025 });
-  expect(rows).toHaveLength(50);
-  expect(new Set(rows.map(row => row.y_median))).toEqual(new Set([26.5])); // ISO 2 through 51
+  expect(rows).toHaveLength(51);
+  expect(new Set(rows.map(row => row.y_median))).toEqual(new Set([26])); // ISO 1 through 51
 });
 
 it.each(['keyword', 'collection'] as const)('counts a photo once per displayed series across %s labels', async dim => {
