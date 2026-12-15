@@ -26,6 +26,7 @@ import {
 import {
   boundsContained,
   boundsNearlyEqual,
+  clipEChartsViewportBounds,
   computeEChartsGeoViewFromBounds,
   DEFAULT_ECHARTS_WORLD_ZOOM,
   DEFAULT_OPENFREEMAP_ZOOM,
@@ -36,8 +37,10 @@ import {
   gridStepForMercatorZoom,
   isSubGlobalBounds,
   padBounds,
+  pointInGpsBounds,
   probeOpenFreeMapStyle,
   projectMercatorY,
+  toEChartsGpsBounds,
   unprojectMercatorY,
 } from '../../lib/gpsMapUtils';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
@@ -193,8 +196,7 @@ export function TravelDashboard({
 
   const [worldRows, setWorldRows] = useState<ExplorerRow[]>([]);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
-  const [gpsTotalPadded, setGpsTotalPadded] = useState(0);
-  const [loadedTruncated, setLoadedTruncated] = useState(false);
+  const [gpsPhotosInView, setGpsPhotosInView] = useState(0);
   const [gpsZoom, setGpsZoom] = useState(1);
   const [gpsStepDeg, setGpsStepDeg] = useState(1.5);
   const [gpsVisibleBounds, setGpsVisibleBounds] = useState<GpsViewportBounds | undefined>(
@@ -238,7 +240,6 @@ export function TravelDashboard({
     zoom: 1,
     bounds: undefined,
   });
-  const initialGpsBoundsRef = useRef<GpsViewportBounds | undefined>(undefined);
   const choroplethViewRef = useRef<{
     zoom: number;
     center?: [number, number];
@@ -254,6 +255,25 @@ export function TravelDashboard({
   const gpsRequestIdRef = useRef(0);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
+
+  const restoreOfflineGpsView = useCallback(() => {
+    loadedQueryRef.current = null;
+    let view = pendingEChartsGeoViewRef.current;
+    const bounds = latestGeoViewRef.current.bounds;
+    if (!view && bounds && isSubGlobalBounds(bounds)) {
+      const stage = mapStageRef.current;
+      const fit = computeEChartsGeoViewFromBounds(
+        bounds, stage?.clientWidth || 900, stage?.clientHeight || 450
+      );
+      if (fit) view = { ...fit, bounds: toEChartsGpsBounds(bounds) };
+    }
+    pendingEChartsGeoViewRef.current = view;
+    const zoom = view?.zoom ?? DEFAULT_ECHARTS_WORLD_ZOOM;
+    latestGeoViewRef.current = { zoom, bounds: view?.bounds };
+    setGpsZoom(zoom);
+    setGpsVisibleBounds(view?.bounds);
+    setShouldResetMerge(true);
+  }, []);
 
   const targetLayer: MapLayerKind =
     mapMode === 'choropleth'
@@ -296,33 +316,26 @@ export function TravelDashboard({
       fallbackReasonRef.current = 'offline';
       setFallbackReason('offline');
       setGpsProvider('fallback');
-      const pending = pendingEChartsGeoViewRef.current;
-      if (pending?.bounds && isSubGlobalBounds(pending.bounds)) {
-        latestGeoViewRef.current = { zoom: pending.zoom, bounds: pending.bounds };
-        setGpsZoom(pending.zoom);
-        setGpsVisibleBounds(pending.bounds);
-      } else {
-        latestGeoViewRef.current = { zoom: 1, bounds: undefined };
-        setGpsZoom(1);
-        setGpsVisibleBounds(undefined);
-      }
-      setShouldResetMerge(true);
+      restoreOfflineGpsView();
       return;
     }
 
-    if (openFreeMapReachableRef.current && probeNonce === 0) {
-      const carried = initialGpsBoundsRef.current;
-      if (isSubGlobalBounds(carried)) {
-        const estZoom = estimateMercatorZoomFromBounds(carried);
-        latestGeoViewRef.current = { zoom: estZoom, bounds: carried };
-        setGpsZoom(estZoom);
-        setGpsVisibleBounds(carried);
-      } else {
-        latestGeoViewRef.current = { zoom: DEFAULT_OPENFREEMAP_ZOOM, bounds: undefined };
-        setGpsZoom(DEFAULT_OPENFREEMAP_ZOOM);
-        setGpsVisibleBounds(undefined);
-      }
+    const showOnlineMap = () => {
+      // Reconnect at the last offline viewport, even after a pan or zoom.
+      const current = latestGeoViewRef.current.bounds;
+      const bounds = isSubGlobalBounds(current) ? current : undefined;
+      const stage = mapStageRef.current;
+      const zoom = bounds
+        ? estimateMercatorZoomFromBounds(bounds, stage?.clientWidth, stage?.clientHeight)
+        : DEFAULT_OPENFREEMAP_ZOOM;
+      setInitialGpsBounds(bounds);
+      latestGeoViewRef.current = { zoom, bounds };
+      setGpsZoom(zoom);
+      setGpsVisibleBounds(bounds);
       setGpsProvider('openfreemap');
+    };
+    if (openFreeMapReachableRef.current && probeNonce === 0) {
+      showOnlineMap();
       return;
     }
 
@@ -341,31 +354,10 @@ export function TravelDashboard({
 
       if (result.ok) {
         openFreeMapReachableRef.current = true;
-        const carried = initialGpsBoundsRef.current;
-        if (isSubGlobalBounds(carried)) {
-          const estZoom = estimateMercatorZoomFromBounds(carried);
-          latestGeoViewRef.current = { zoom: estZoom, bounds: carried };
-          setGpsZoom(estZoom);
-          setGpsVisibleBounds(carried);
-        } else {
-          latestGeoViewRef.current = { zoom: DEFAULT_OPENFREEMAP_ZOOM, bounds: undefined };
-          setGpsZoom(DEFAULT_OPENFREEMAP_ZOOM);
-          setGpsVisibleBounds(undefined);
-        }
-        setGpsProvider('openfreemap');
+        showOnlineMap();
       } else {
         openFreeMapReachableRef.current = false;
-        const pending = pendingEChartsGeoViewRef.current;
-        if (pending?.bounds && isSubGlobalBounds(pending.bounds)) {
-          latestGeoViewRef.current = { zoom: pending.zoom, bounds: pending.bounds };
-          setGpsZoom(pending.zoom);
-          setGpsVisibleBounds(pending.bounds);
-        } else {
-          latestGeoViewRef.current = { zoom: 1, bounds: undefined };
-          setGpsZoom(1);
-          setGpsVisibleBounds(undefined);
-        }
-        setShouldResetMerge(true);
+        restoreOfflineGpsView();
         fallbackReasonRef.current = result.reason;
         setFallbackReason(result.reason);
         setGpsProvider('fallback');
@@ -376,7 +368,7 @@ export function TravelDashboard({
       cancelled = true;
       controller.abort();
     };
-  }, [mapMode, isOnline, probeNonce]);
+  }, [mapMode, isOnline, probeNonce, restoreOfflineGpsView]);
 
   const handleOpenFreeMapFallback = useCallback((reason: 'webgl' | 'network') => {
     if (roamTimerRef.current !== null) {
@@ -388,18 +380,8 @@ export function TravelDashboard({
     setFallbackReason(reason);
     setIncomingVisualReady(false);
     setGpsProvider('fallback');
-    const pending = pendingEChartsGeoViewRef.current;
-    if (pending?.bounds && isSubGlobalBounds(pending.bounds)) {
-      latestGeoViewRef.current = { zoom: pending.zoom, bounds: pending.bounds };
-      setGpsZoom(pending.zoom);
-      setGpsVisibleBounds(pending.bounds);
-    } else {
-      latestGeoViewRef.current = { zoom: 1, bounds: undefined };
-      setGpsZoom(1);
-      setGpsVisibleBounds(undefined);
-    }
-    setShouldResetMerge(true);
-  }, []);
+    restoreOfflineGpsView();
+  }, [restoreOfflineGpsView]);
 
   const fetchGps = useCallback(
     async (
@@ -412,38 +394,41 @@ export function TravelDashboard({
         engine === 'openfreemap' ? gridStepForMercatorZoom(zoom) : gridStepForZoom(zoom);
       const activeFilters = filtersRef.current;
       const cached = loadedQueryRef.current;
-      if (
-        !force &&
-        cached &&
+      const reqId = ++gpsRequestIdRef.current;
+      const reusePoints = !force && cached &&
         cached.filters === activeFilters &&
         cached.gridStepDeg === step &&
         ((!cached.truncated && boundsContained(bounds, cached.paddedBounds)) ||
-          boundsNearlyEqual(bounds, cached.requestedBounds, 0.05) ||
-          (!isSubGlobalBounds(cached.requestedBounds) && !isSubGlobalBounds(bounds)))
-      ) {
-        return;
-      }
+          boundsNearlyEqual(bounds, cached.requestedBounds, 0));
+      const paddedBounds = bounds ? padBounds(bounds, 0.5, engine === 'openfreemap') : undefined;
 
-      const paddedBounds = bounds ? padBounds(bounds, 0.5) : undefined;
-      const reqId = ++gpsRequestIdRef.current;
-      const res = await duckdbEngine.queryGpsPoints(activeFilters, {
-        bounds: paddedBounds,
-        gridStepDeg: step,
-        limit: 3500,
-      });
+      // A pan can finish before the initial map request. Whichever request
+      // wins must publish the exact count and signal readiness to the layer.
+      const [, result] = await Promise.all([
+        engine === 'echarts' ? ensureWorldMapRegistered() : Promise.resolve(),
+        reusePoints
+          ? duckdbEngine.queryGpsPhotoCount(activeFilters, bounds)
+          : duckdbEngine.queryGpsPoints(activeFilters, {
+              bounds: paddedBounds, countBounds: bounds, gridStepDeg: step, limit: 3500,
+            }),
+      ]);
       if (reqId !== gpsRequestIdRef.current) return;
-
-      loadedQueryRef.current = {
-        filters: activeFilters,
-        gridStepDeg: res.gridStepDeg,
-        paddedBounds,
-        requestedBounds: bounds,
-        truncated: res.truncated,
-      };
-      setGpsPoints(res.points);
-      setGpsTotalPadded(res.totalPhotosInView);
-      setLoadedTruncated(res.truncated);
-      setGpsStepDeg(res.gridStepDeg);
+      if (typeof result === 'number') {
+        setGpsPhotosInView(result);
+      } else {
+        loadedQueryRef.current = {
+          filters: activeFilters,
+          gridStepDeg: result.gridStepDeg,
+          paddedBounds,
+          requestedBounds: bounds,
+          truncated: result.truncated,
+        };
+        setGpsPoints(result.points);
+        setGpsPhotosInView(result.totalPhotosInView);
+        setGpsStepDeg(result.gridStepDeg);
+      }
+      if (engine === 'echarts') setShouldResetMerge(false);
+      setIncomingDataReady(true);
     },
     []
   );
@@ -476,16 +461,7 @@ export function TravelDashboard({
       Number.isFinite(tl[1]) &&
       Number.isFinite(br[0]) &&
       Number.isFinite(br[1])
-        ? (() => {
-            const latA = unprojectMercatorY(tl[1]);
-            const latB = unprojectMercatorY(br[1]);
-            return {
-              minLat: Math.max(-90, Math.min(latA, latB)),
-              maxLat: Math.min(90, Math.max(latA, latB)),
-              minLon: Math.max(-180, Math.min(tl[0], br[0])),
-              maxLon: Math.min(180, Math.max(tl[0], br[0])),
-            };
-          })()
+        ? clipEChartsViewportBounds(tl[0], unprojectMercatorY(tl[1]), br[0], unprojectMercatorY(br[1]))
         : undefined;
     return { zoom, center, bounds };
   };
@@ -518,7 +494,6 @@ export function TravelDashboard({
       const estZoom = estimateMercatorZoomFromBounds(carriedBounds, stageW, stageH);
 
       if (carriedBounds) {
-        initialGpsBoundsRef.current = carriedBounds;
         setInitialGpsBounds(carriedBounds);
         pendingEChartsGeoViewRef.current = {
           zoom: live?.zoom ?? 1,
@@ -529,7 +504,6 @@ export function TravelDashboard({
         setGpsZoom(estZoom);
         setGpsVisibleBounds(carriedBounds);
       } else {
-        initialGpsBoundsRef.current = undefined;
         setInitialGpsBounds(undefined);
         pendingEChartsGeoViewRef.current = null;
         latestGeoViewRef.current = { zoom: estZoom, bounds: undefined };
@@ -557,9 +531,9 @@ export function TravelDashboard({
             nextChoroplethView = {
               zoom: computed.zoom,
               center: computed.center,
-              bounds: carriedBounds,
+              bounds: toEChartsGpsBounds(carriedBounds),
             };
-            nextChoroplethBounds = carriedBounds;
+            nextChoroplethBounds = nextChoroplethView.bounds;
           }
         }
       } else {
@@ -577,7 +551,6 @@ export function TravelDashboard({
       choroplethViewRef.current = nextChoroplethView;
       setChoroplethBounds(nextChoroplethBounds);
 
-      initialGpsBoundsRef.current = undefined;
       setInitialGpsBounds(undefined);
       pendingEChartsGeoViewRef.current = null;
       latestGeoViewRef.current = { zoom: 1, bounds: undefined };
@@ -594,10 +567,6 @@ export function TravelDashboard({
     }
     setMapMode(next);
   };
-
-  useEffect(() => {
-    loadedQueryRef.current = null;
-  }, [filters]);
 
   useEffect(() => {
     if (targetLayer === visibleLayer) return;
@@ -626,7 +595,7 @@ export function TravelDashboard({
   }, [outgoingLayer]);
 
   useEffect(() => {
-    if (mapMode === 'gps' && gpsProvider === 'idle') {
+    if (mapMode === 'gps' && (gpsProvider === 'idle' || gpsProvider === 'probing')) {
       setMapLoading(true);
       return;
     }
@@ -648,59 +617,8 @@ export function TravelDashboard({
           }
         } else {
           const view = latestGeoViewRef.current;
-          const step =
-            gpsProvider === 'openfreemap'
-              ? gridStepForMercatorZoom(view.zoom)
-              : gridStepForZoom(view.zoom);
-          const paddedBounds = view.bounds ? padBounds(view.bounds, 0.5) : undefined;
-          const cached = loadedQueryRef.current;
-          const isCacheHit =
-            cached !== null &&
-            cached.filters === filters &&
-            !cached.truncated &&
-            cached.gridStepDeg === step &&
-            boundsContained(view.bounds, cached.paddedBounds);
-
-          const worldMapPromise =
-            gpsProvider === 'fallback' ? ensureWorldMapRegistered() : Promise.resolve();
-
-          if (isCacheHit) {
-            await worldMapPromise;
-            if (!cancelled && gpsProvider === 'fallback') {
-              setShouldResetMerge(false);
-            }
-            if (!cancelled) {
-              setIncomingDataReady(true);
-            }
-            return;
-          }
-
-          const reqId = ++gpsRequestIdRef.current;
-          const [, res] = await Promise.all([
-            worldMapPromise,
-            duckdbEngine.queryGpsPoints(filters, {
-              bounds: paddedBounds,
-              gridStepDeg: step,
-              limit: 3500,
-            }),
-          ]);
-          if (!cancelled && reqId === gpsRequestIdRef.current) {
-            loadedQueryRef.current = {
-              filters,
-              gridStepDeg: res.gridStepDeg,
-              paddedBounds,
-              requestedBounds: view.bounds,
-              truncated: res.truncated,
-            };
-            setGpsPoints(res.points);
-            setGpsTotalPadded(res.totalPhotosInView);
-            setLoadedTruncated(res.truncated);
-            setGpsStepDeg(res.gridStepDeg);
-            if (gpsProvider === 'fallback') {
-              setShouldResetMerge(false);
-            }
-            setIncomingDataReady(true);
-          }
+          await fetchGps(view.zoom, view.bounds, false,
+            gpsProvider === 'openfreemap' ? 'openfreemap' : 'echarts');
         }
       } finally {
         if (!cancelled) setMapLoading(false);
@@ -710,8 +628,10 @@ export function TravelDashboard({
     void loadMap();
     return () => {
       cancelled = true;
+      // Do not let a previous filter, mode or provider publish results.
+      gpsRequestIdRef.current++;
     };
-  }, [filters, mapMode, gpsProvider]);
+  }, [filters, mapMode, gpsProvider, fetchGps]);
 
   useEffect(() => {
     return () => {
@@ -768,12 +688,13 @@ export function TravelDashboard({
   const handleGpsEChartsGeoRoam = useCallback(
     (info: GeoRoamInfo) => {
       latestGeoViewRef.current = { zoom: info.zoom, bounds: info.bounds };
-      pendingEChartsGeoViewRef.current = null;
+      pendingEChartsGeoViewRef.current = info;
       if (roamTimerRef.current !== null) {
         window.clearTimeout(roamTimerRef.current);
       }
       roamTimerRef.current = window.setTimeout(() => {
         roamTimerRef.current = null;
+        if (targetLayerRef.current !== 'echarts_gps') return;
         const view = latestGeoViewRef.current;
         setGpsZoom(view.zoom);
         setGpsVisibleBounds(view.bounds);
@@ -793,6 +714,7 @@ export function TravelDashboard({
       }
       roamTimerRef.current = window.setTimeout(() => {
         roamTimerRef.current = null;
+        if (targetLayerRef.current !== 'openfreemap') return;
         const view = latestGeoViewRef.current;
         setGpsZoom(view.zoom);
         setGpsVisibleBounds(view.bounds);
@@ -849,7 +771,6 @@ export function TravelDashboard({
       if (factor === 'reset') {
         const targetZoom = handle.resetView() ?? DEFAULT_OPENFREEMAP_ZOOM;
         loadedQueryRef.current = null;
-        initialGpsBoundsRef.current = undefined;
         setInitialGpsBounds(undefined);
         pendingEChartsGeoViewRef.current = null;
         latestGeoViewRef.current = { zoom: targetZoom, bounds: undefined };
@@ -869,7 +790,6 @@ export function TravelDashboard({
 
     if (factor === 'reset') {
       loadedQueryRef.current = null;
-      initialGpsBoundsRef.current = undefined;
       setInitialGpsBounds(undefined);
       pendingEChartsGeoViewRef.current = null;
       choroplethViewRef.current = null;
@@ -909,9 +829,9 @@ export function TravelDashboard({
     const nextZoom = Math.max(1, Math.min(180, Math.round(currZoom * factor * 100) / 100));
 
     if (mapMode === 'gps') {
-      pendingEChartsGeoViewRef.current = null;
       chart.setOption({ geo: { zoom: nextZoom } }, { notMerge: false });
       const live = readEChartsMapView(chart, { geoIndex: 0 });
+      pendingEChartsGeoViewRef.current = live;
       const bounds = live?.bounds;
       latestGeoViewRef.current = { zoom: nextZoom, bounds };
       setGpsZoom(nextZoom);
@@ -928,24 +848,14 @@ export function TravelDashboard({
   };
 
   const visibleGpsStats = useMemo(() => {
-    const b = gpsVisibleBounds;
-    if (!b) {
-      const sum = gpsPoints.reduce((acc, p) => acc + p.cnt, 0);
-      return {
-        clusters: gpsPoints.length,
-        photos: loadedTruncated ? Math.max(gpsTotalPadded, sum) : sum,
-      };
-    }
-    let clusters = 0;
-    let photos = 0;
-    for (const p of gpsPoints) {
-      if (p.lat >= b.minLat && p.lat <= b.maxLat && p.lon >= b.minLon && p.lon <= b.maxLon) {
-        clusters += 1;
-        photos += p.cnt;
-      }
-    }
-    return { clusters, photos };
-  }, [gpsPoints, gpsVisibleBounds, gpsTotalPadded, loadedTruncated]);
+    const bounds = gpsVisibleBounds;
+    return {
+      clusters: bounds
+        ? gpsPoints.filter(p => pointInGpsBounds(p.lat, p.lon, bounds)).length
+        : gpsPoints.length,
+      items: gpsPhotosInView,
+    };
+  }, [gpsPoints, gpsVisibleBounds, gpsPhotosInView]);
 
   const choroplethOption = useMemo<EChartsOption>(() => {
     const base = buildSeriesOption(WORLD_CHOROPLETH_CONFIG, worldRows, theme);
@@ -989,7 +899,7 @@ export function TravelDashboard({
           const city = p.data?.city ? ` · ${escapeHtml(p.data.city)}` : '';
           const coords = Array.isArray(p.value) ? p.value : [];
           const cnt = Number(coords[2] ?? 0);
-          return `${country}${city}<br/>Photos: <b>${cnt.toLocaleString()}</b>`;
+          return `${country}${city}<br/>Items: <b>${cnt.toLocaleString()}</b>`;
         },
       },
       geo: {
@@ -1018,11 +928,18 @@ export function TravelDashboard({
           coordinateSystem: 'geo',
           animation: false,
           progressive: 0,
-          data: gpsPoints.map((pt) => ({
-            name: pt.country,
-            city: pt.city,
-            value: [pt.lon, projectMercatorY(pt.lat), pt.cnt],
-          })),
+          data: gpsPoints.map((pt) => {
+            let lon = pt.lon;
+            if (Math.abs(lon) === 180 && gpsVisibleBounds) {
+              if (gpsVisibleBounds.maxLon === 180 && gpsVisibleBounds.minLon > -180) lon = 180;
+              if (gpsVisibleBounds.minLon === -180 && gpsVisibleBounds.maxLon < 180) lon = -180;
+            }
+            return {
+              name: pt.country,
+              city: pt.city,
+              value: [lon, projectMercatorY(pt.lat), pt.cnt],
+            };
+          }),
           symbolSize: (val: unknown) => {
             const coords = Array.isArray(val) ? val : [];
             const cnt = Math.max(0, Number(coords[2] ?? 0));
@@ -1046,7 +963,7 @@ export function TravelDashboard({
         },
       ],
     };
-  }, [gpsPoints, theme, gpsViewRev]);
+  }, [gpsPoints, gpsVisibleBounds, theme, gpsViewRev]);
 
   const countriesOption = useMemo(
     () => buildSeriesOption(TOP_COUNTRIES_CONFIG, countryRows, theme),
@@ -1096,7 +1013,7 @@ export function TravelDashboard({
 
   const activeMapBounds = mapMode === 'gps' ? gpsVisibleBounds : choroplethBounds;
   const isSubGlobalView = isSubGlobalBounds(activeMapBounds);
-  const isCurrentViewportFiltered = boundsNearlyEqual(activeMapBounds, filters.locationBounds);
+  const isCurrentViewportFiltered = boundsNearlyEqual(activeMapBounds, filters.locationBounds, 1e-6);
   const showViewportFilterBtn = isSubGlobalView || isCurrentViewportFiltered;
 
   const handleToggleViewportFilter = () => {
@@ -1104,8 +1021,9 @@ export function TravelDashboard({
       onCrossFilter({ locationBounds: null });
       return;
     }
-    if (activeMapBounds && isSubGlobalBounds(activeMapBounds)) {
-      onCrossFilter({ locationBounds: activeMapBounds });
+    const latestBounds = mapMode === 'gps' ? latestGeoViewRef.current.bounds : activeMapBounds;
+    if (latestBounds && isSubGlobalBounds(latestBounds)) {
+      onCrossFilter({ locationBounds: latestBounds });
     }
   };
 
@@ -1113,12 +1031,12 @@ export function TravelDashboard({
     mapMode === 'choropleth' ? (
       `${worldRows.length.toLocaleString()} countries · click a country to filter`
     ) : gpsProvider === 'openfreemap' ? (
-      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · z${gpsZoom.toFixed(1)} (${gpsStepDeg}° grid)`
+      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.items.toLocaleString()} items in view · z${gpsZoom.toFixed(1)} (${gpsStepDeg}° grid)`
     ) : gpsProvider === 'probing' ? (
-      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · Loading map…`
+      `${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.items.toLocaleString()} items in view · Loading map…`
     ) : (
       <>
-        {`${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.photos.toLocaleString()} photos in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid) · Offline vector map`}
+        {`${visibleGpsStats.clusters.toLocaleString()} clusters · ${visibleGpsStats.items.toLocaleString()} items in view · ${gpsZoom.toFixed(1)}× (${gpsStepDeg}° grid) · Offline vector map`}
         {isOnline && fallbackReason === 'network' && (
           <>
             {' · '}
@@ -1145,12 +1063,12 @@ export function TravelDashboard({
             title={
               isCurrentViewportFiltered
                 ? 'Clear map viewport location filter'
-                : 'Filter catalog to photos taken within this map view'
+                : 'Filter catalog to items captured within this map view'
             }
             aria-label={
               isCurrentViewportFiltered
                 ? 'Clear map viewport location filter'
-                : 'Filter catalog to photos in current map view'
+                : 'Filter catalog to items in current map view'
             }
             onClick={handleToggleViewportFilter}
           >
@@ -1350,6 +1268,15 @@ export function TravelDashboard({
                       onRendered={() => {
                         if (targetLayerRef.current === 'choropleth') {
                           setIncomingVisualReady(true);
+                          const carried = choroplethViewRef.current;
+                          const actual = carried && readEChartsMapView(choroplethChartRef.current, { seriesIndex: 0 });
+                          if (actual?.bounds && !boundsNearlyEqual(actual.bounds, carried?.bounds, 1e-6)) {
+                            handleChoroplethGeoRoam({
+                              ...actual,
+                              center: actual.center ?? ECHARTS_MERCATOR_WORLD_CENTER,
+                              bounds: actual.bounds,
+                            });
+                          }
                         }
                       }}
                       onGeoRoam={handleChoroplethGeoRoam}
@@ -1412,6 +1339,15 @@ export function TravelDashboard({
                       onRendered={() => {
                         if (targetLayerRef.current === 'echarts_gps') {
                           setIncomingVisualReady(true);
+                          const previous = latestGeoViewRef.current.bounds;
+                          const actual = previous && readEChartsMapView(gpsEChartsRef.current, { geoIndex: 0 });
+                          if (actual?.bounds && !boundsNearlyEqual(actual.bounds, previous, 1e-6)) {
+                            handleGpsEChartsGeoRoam({
+                              ...actual,
+                              center: actual.center ?? ECHARTS_MERCATOR_WORLD_CENTER,
+                              bounds: actual.bounds,
+                            });
+                          }
                         }
                       }}
                       onGeoRoam={handleGpsEChartsGeoRoam}

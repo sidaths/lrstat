@@ -684,115 +684,134 @@ export const SAMPLE_HOUR_ROWS: ExplorerRow[] = [
     "x_val": "05:00",
     "series_val": "Total",
     "metric_val": 70,
-    "row_count": 70
+    "row_count": 70,
+    "x_median": 57982
   },
   {
     "x_val": "06:00",
     "series_val": "Total",
     "metric_val": 209,
-    "row_count": 209
+    "row_count": 209,
+    "x_median": 57982
   },
   {
     "x_val": "07:00",
     "series_val": "Total",
     "metric_val": 265,
-    "row_count": 265
+    "row_count": 265,
+    "x_median": 57982
   },
   {
     "x_val": "08:00",
     "series_val": "Total",
     "metric_val": 228,
-    "row_count": 228
+    "row_count": 228,
+    "x_median": 57982
   },
   {
     "x_val": "09:00",
     "series_val": "Total",
     "metric_val": 169,
-    "row_count": 169
+    "row_count": 169,
+    "x_median": 57982
   },
   {
     "x_val": "10:00",
     "series_val": "Total",
     "metric_val": 133,
-    "row_count": 133
+    "row_count": 133,
+    "x_median": 57982
   },
   {
     "x_val": "11:00",
     "series_val": "Total",
     "metric_val": 133,
-    "row_count": 133
+    "row_count": 133,
+    "x_median": 57982
   },
   {
     "x_val": "12:00",
     "series_val": "Total",
     "metric_val": 90,
-    "row_count": 90
+    "row_count": 90,
+    "x_median": 57982
   },
   {
     "x_val": "13:00",
     "series_val": "Total",
     "metric_val": 93,
-    "row_count": 93
+    "row_count": 93,
+    "x_median": 57982
   },
   {
     "x_val": "14:00",
     "series_val": "Total",
     "metric_val": 140,
-    "row_count": 140
+    "row_count": 140,
+    "x_median": 57982
   },
   {
     "x_val": "15:00",
     "series_val": "Total",
     "metric_val": 152,
-    "row_count": 152
+    "row_count": 152,
+    "x_median": 57982
   },
   {
     "x_val": "16:00",
     "series_val": "Total",
     "metric_val": 248,
-    "row_count": 248
+    "row_count": 248,
+    "x_median": 57982
   },
   {
     "x_val": "17:00",
     "series_val": "Total",
     "metric_val": 346,
-    "row_count": 346
+    "row_count": 346,
+    "x_median": 57982
   },
   {
     "x_val": "18:00",
     "series_val": "Total",
     "metric_val": 396,
-    "row_count": 396
+    "row_count": 396,
+    "x_median": 57982
   },
   {
     "x_val": "19:00",
     "series_val": "Total",
     "metric_val": 343,
-    "row_count": 343
+    "row_count": 343,
+    "x_median": 57982
   },
   {
     "x_val": "20:00",
     "series_val": "Total",
     "metric_val": 202,
-    "row_count": 202
+    "row_count": 202,
+    "x_median": 57982
   },
   {
     "x_val": "21:00",
     "series_val": "Total",
     "metric_val": 108,
-    "row_count": 108
+    "row_count": 108,
+    "x_median": 57982
   },
   {
     "x_val": "22:00",
     "series_val": "Total",
     "metric_val": 62,
-    "row_count": 62
+    "row_count": 62,
+    "x_median": 57982
   },
   {
     "x_val": "23:00",
     "series_val": "Total",
     "metric_val": 28,
-    "row_count": 28
+    "row_count": 28,
+    "x_median": 57982
   }
 ];
 
@@ -1761,7 +1780,7 @@ export const SAMPLE_SENSOR_FORMAT_YEAR_ROWS: ExplorerRow[] = [
 
 export const SAMPLE_SHUTTER_ISO_CELLS: HeatmapCell[] = [
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "250–400",
     "metric_val": 139
   },
@@ -1771,22 +1790,22 @@ export const SAMPLE_SHUTTER_ISO_CELLS: HeatmapCell[] = [
     "metric_val": 123
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "125–200",
     "metric_val": 246
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "2000–3200",
     "metric_val": 119
   },
   {
-    "x_val": "2–10s",
+    "x_val": ">1–10s",
     "y_val": "250–400",
     "metric_val": 23
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "125–200",
     "metric_val": 53
   },
@@ -1796,92 +1815,92 @@ export const SAMPLE_SHUTTER_ISO_CELLS: HeatmapCell[] = [
     "metric_val": 107
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "<=100",
     "metric_val": 186
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "500–800",
     "metric_val": 97
   },
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "125–200",
     "metric_val": 82
   },
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "2000–3200",
     "metric_val": 86
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "<=100",
     "metric_val": 25
   },
   {
-    "x_val": "1/1000–1/500s",
+    "x_val": ">1/2000–1/500s",
     "y_val": "250–400",
     "metric_val": 162
   },
   {
-    "x_val": "1/1000–1/500s",
+    "x_val": ">1/2000–1/500s",
     "y_val": "<=100",
     "metric_val": 248
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "2000–3200",
     "metric_val": 70
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "4000–6400",
     "metric_val": 38
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "1000–1600",
     "metric_val": 137
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "8000+",
     "metric_val": 33
   },
   {
-    "x_val": "1/1000–1/500s",
+    "x_val": ">1/2000–1/500s",
     "y_val": "500–800",
     "metric_val": 81
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "4000–6400",
     "metric_val": 34
   },
   {
-    "x_val": "1/1000–1/500s",
+    "x_val": ">1/2000–1/500s",
     "y_val": "125–200",
     "metric_val": 257
   },
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "1000–1600",
     "metric_val": 95
   },
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "500–800",
     "metric_val": 75
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "250–400",
     "metric_val": 87
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "250–400",
     "metric_val": 207
   },
@@ -1891,97 +1910,97 @@ export const SAMPLE_SHUTTER_ISO_CELLS: HeatmapCell[] = [
     "metric_val": 34
   },
   {
-    "x_val": "1/250–1/125s",
+    "x_val": ">1/500–1/125s",
     "y_val": "8000+",
     "metric_val": 21
   },
   {
-    "x_val": "2–10s",
+    "x_val": ">1–10s",
     "y_val": "1000–1600",
     "metric_val": 28
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "1000–1600",
     "metric_val": 77
   },
   {
-    "x_val": "0.5–1s",
+    "x_val": ">1/4–1s",
     "y_val": "4000–6400",
     "metric_val": 25
   },
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "<=100",
     "metric_val": 50
   },
   {
-    "x_val": "0.5–1s",
+    "x_val": ">1/4–1s",
     "y_val": "250–400",
     "metric_val": 11
   },
   {
-    "x_val": "0.5–1s",
+    "x_val": ">1/4–1s",
     "y_val": "2000–3200",
     "metric_val": 17
   },
   {
-    "x_val": "2–10s",
+    "x_val": ">1–10s",
     "y_val": "8000+",
     "metric_val": 17
   },
   {
-    "x_val": "2–10s",
+    "x_val": ">1–10s",
     "y_val": "2000–3200",
     "metric_val": 39
   },
   {
-    "x_val": "2–10s",
+    "x_val": ">1–10s",
     "y_val": "4000–6400",
     "metric_val": 43
   },
   {
-    "x_val": "1/1000–1/500s",
+    "x_val": ">1/2000–1/500s",
     "y_val": "1000–1600",
     "metric_val": 37
   },
   {
-    "x_val": "1/1000–1/500s",
+    "x_val": ">1/2000–1/500s",
     "y_val": "2000–3200",
     "metric_val": 54
   },
   {
-    "x_val": "0.5–1s",
+    "x_val": ">1/4–1s",
     "y_val": "500–800",
     "metric_val": 8
   },
   {
-    "x_val": "1/15–1/4s",
+    "x_val": ">1/30–1/4s",
     "y_val": "500–800",
     "metric_val": 47
   },
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "4000–6400",
     "metric_val": 32
   },
   {
-    "x_val": "1/60–1/30s",
+    "x_val": ">1/125–1/30s",
     "y_val": "8000+",
     "metric_val": 17
   },
   {
-    "x_val": "0.5–1s",
+    "x_val": ">1/4–1s",
     "y_val": "1000–1600",
     "metric_val": 18
   },
   {
-    "x_val": "0.5–1s",
+    "x_val": ">1/4–1s",
     "y_val": "8000+",
     "metric_val": 11
   },
   {
-    "x_val": "2–10s",
+    "x_val": ">1–10s",
     "y_val": "500–800",
     "metric_val": 19
   }

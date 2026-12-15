@@ -18,6 +18,8 @@ import {
   buildCleanupViewSql,
   buildExplorerQuery,
   buildFacetCondition,
+  buildGpsBoundsClause,
+  buildGpsPresenceSql,
   buildHeatmapQuery,
   buildPopulationClauses,
   buildWhereClause,
@@ -446,8 +448,8 @@ export class DuckDbEngine {
           COUNT(*) AS total_rows,
           SUM(CASE WHEN is_video = FALSE THEN 1 ELSE 0 END) AS photo_count,
           SUM(CASE WHEN is_video = TRUE THEN 1 ELSE 0 END) AS video_count,
-          SUM(CASE WHEN has_gps THEN 1 ELSE 0 END) AS with_gps_count,
-          SUM(CASE WHEN NOT has_gps THEN 1 ELSE 0 END) AS without_gps_count,
+          COUNT(*) FILTER (WHERE ${buildGpsPresenceSql()}) AS with_gps_count,
+          COUNT(*) FILTER (WHERE NOT ${buildGpsPresenceSql()}) AS without_gps_count,
           SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
           SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled
         FROM photos_raw
@@ -1047,36 +1049,39 @@ export class DuckDbEngine {
     }));
   }
 
+  async queryGpsPhotoCount(filters: GlobalFilters, bounds?: GpsViewportBounds): Promise<number> {
+    if (!this.hasData) return 0;
+    const condition = this.buildGpsMapWhere(filters, bounds);
+    const rows = await this.runRows<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM photos_clean ${condition}`,
+      'gps:count'
+    );
+    return Number(rows[0]?.total ?? 0);
+  }
+
+  private buildGpsMapWhere(filters: GlobalFilters, bounds?: GpsViewportBounds): string {
+    const where = buildWhereClause(filters);
+    const gps = bounds ? buildGpsBoundsClause(bounds) : 'has_gps';
+    return where ? `${where} AND ${gps}` : `WHERE ${gps}`;
+  }
+
   async queryGpsPoints(
     filters: GlobalFilters,
-    options?: { bounds?: GpsViewportBounds; gridStepDeg?: number; limit?: number }
+    options?: {
+      bounds?: GpsViewportBounds;
+      countBounds?: GpsViewportBounds;
+      gridStepDeg?: number;
+      limit?: number;
+    }
   ): Promise<GpsQueryResult> {
     const gridStepDeg = Math.max(0.00005, options?.gridStepDeg ?? 1.5);
     if (!this.hasData) {
       return { points: [], totalPhotosInView: 0, gridStepDeg, truncated: false };
     }
-    const whereSql = buildWhereClause(filters);
-    const clauses: string[] = [];
-    if (whereSql) {
-      clauses.push(whereSql.replace(/^WHERE\s+/i, ''));
-    }
-    clauses.push('lat IS NOT NULL', 'lon IS NOT NULL');
-
-    if (options?.bounds) {
-      const minLat = Math.max(-90, Math.min(90, options.bounds.minLat));
-      const maxLat = Math.max(-90, Math.min(90, options.bounds.maxLat));
-      const minLon = Math.max(-180, Math.min(180, options.bounds.minLon));
-      const maxLon = Math.max(-180, Math.min(180, options.bounds.maxLon));
-      if (minLat < maxLat && minLon < maxLon) {
-        clauses.push(`lat BETWEEN ${minLat} AND ${maxLat}`);
-        clauses.push(`lon BETWEEN ${minLon} AND ${maxLon}`);
-      }
-    }
-
-    const cond = `WHERE ${clauses.join(' AND ')}`;
+    const cond = this.buildGpsMapWhere(filters, options?.bounds);
     const limit = Math.max(100, Math.min(8000, options?.limit ?? 3500));
 
-    const [rows, totalRows] = await Promise.all([
+    const [rows, totalPhotosInView] = await Promise.all([
       this.runRows<GpsPointRow>(`
         SELECT
           AVG(lat) AS lat,
@@ -1092,10 +1097,7 @@ export class DuckDbEngine {
       `,
         'gps:points'
       ),
-      this.runRows<{ total: number }>(
-        `SELECT COUNT(*) AS total FROM photos_clean ${cond}`,
-        'gps:count'
-      ),
+      this.queryGpsPhotoCount(filters, options?.countBounds ?? options?.bounds),
     ]);
 
     return {
@@ -1106,7 +1108,7 @@ export class DuckDbEngine {
         country: String(r.country ?? 'Unknown'),
         city: String(r.city ?? ''),
       })),
-      totalPhotosInView: Number(totalRows[0]?.total ?? 0),
+      totalPhotosInView,
       gridStepDeg,
       truncated: rows.length >= limit,
     };

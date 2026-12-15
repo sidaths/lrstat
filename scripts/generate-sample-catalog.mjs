@@ -96,13 +96,13 @@ function formatShutterLabel(seconds) {
 
 function bucketShutter(seconds) {
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return 'Unknown';
-  if (seconds <= 1 / 1500) return '<=1/2000s';
-  if (seconds <= 1 / 360) return '1/1000–1/500s';
-  if (seconds <= 1 / 90) return '1/250–1/125s';
-  if (seconds <= 1 / 22) return '1/60–1/30s';
-  if (seconds <= 0.35) return '1/15–1/4s';
-  if (seconds <= 1.5) return '0.5–1s';
-  if (seconds <= 10.5) return '2–10s';
+  if (seconds <= 1 / 2000) return '<=1/2000s';
+  if (seconds <= 1 / 500) return '>1/2000–1/500s';
+  if (seconds <= 1 / 125) return '>1/500–1/125s';
+  if (seconds <= 1 / 30) return '>1/125–1/30s';
+  if (seconds <= 1 / 4) return '>1/30–1/4s';
+  if (seconds <= 1) return '>1/4–1s';
+  if (seconds <= 10) return '>1–10s';
   return '>10s';
 }
 
@@ -801,6 +801,7 @@ async function main() {
         cleanProjection.push({
           year,
           hour,
+          captureSeconds: hour * 3600 + minute * 60 + second,
           camera: canonicalCameraName(sensorDb, cam.camera_raw),
           sensorFormat: classifySensorFormat(cam.cropFactor),
           lens: lens.name,
@@ -881,7 +882,7 @@ async function main() {
   const focalApMap = new Map();
   const countryMap = new Map();
   const hourMap = new Map();
-  const hourValues = [];
+  const captureSeconds = [];
   const lensMap = new Map();
   const lensBrandLensMap = new Map();
   const focalCamMap = new Map();
@@ -911,7 +912,7 @@ async function main() {
     }
 
     hourMap.set(p.hour, (hourMap.get(p.hour) ?? 0) + 1);
-    hourValues.push(p.hour);
+    captureSeconds.push(p.captureSeconds);
 
     const ls = lensMap.get(p.lens) ?? { total: 0, keepers: 0 };
     ls.total += 1;
@@ -960,8 +961,8 @@ async function main() {
     }
   }
 
-  hourValues.sort((a, b) => a - b);
-  const hourMedian = medianNumeric(hourValues);
+  captureSeconds.sort((a, b) => a - b);
+  const medianSeconds = medianNumeric(captureSeconds);
 
   // Sort cameras by total descending for consistent legend ordering
   const camTotals = new Map();
@@ -1010,6 +1011,7 @@ async function main() {
       series_val: 'Total',
       metric_val: cnt,
       row_count: cnt,
+      x_median: medianSeconds,
     }));
 
   const topLensesKeeperRows = Array.from(lensMap.entries())

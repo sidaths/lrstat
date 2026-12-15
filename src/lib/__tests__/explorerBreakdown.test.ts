@@ -101,3 +101,57 @@ describe('Explorer breakdown analytics', () => {
     expect(rows.find(row => row.x_val === '2022-10')?.metric_val).toBe(100);
   });
 });
+
+describe('Explorer sorting with multi-valued breakdowns', () => {
+  let engine: DuckDbEngine;
+  const filters = { ...createDefaultFilters(), minRating: 3 };
+
+  beforeAll(async () => {
+    const fixture = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    const photos = [
+      { index: 0, iso: 100, tags: ['Featured', 'Sunrise', 'Forest', 'Walk', ''], rating: 4 },
+      { index: 1, iso: 500, tags: ['Featured'], rating: 4 },
+      { index: 2, iso: 10, tags: [''], rating: 4 }, // Hidden series
+      { index: 3, iso: 10, tags: ['Featured'], rating: 1 }, // Filtered out
+      { index: 5, iso: 250, tags: ['Featured'], rating: 4 },
+      { index: 6, iso: 250, tags: ['Featured'], rating: 4 },
+      { index: 7, iso: 250, tags: ['Featured'], rating: 4 },
+    ];
+    for (const { index, iso, tags, rating } of photos) {
+      encoder.append({ ...fixture[index], iso, keywords: tags, collections: tags, rating });
+    }
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it.each(['keyword', 'collection'] as const)(
+    'sorts X by its per-photo average when a photo contributes to multiple %s series',
+    async breakdownDim => {
+      const rows = await engine.queryExplorer({
+        ...monthly, xDim: 'year', breakdownDim, metric: 'avg_iso',
+        sortOrder: 'metric_desc', hideUnknown: true,
+      }, filters);
+      // The per-photo means are 300 and 250. Memberships would lower 2022 to 180.
+      expect(categories(rows)).toEqual(['2022', '2023']);
+      expect(rows.filter(row => row.x_val === '2022').map(row => [row.metric_val, row.row_count])).toEqual([
+        [300, 2], [100, 2], [100, 1],
+      ]);
+    }
+  );
+
+  it('sorts count and share by photos while preserving within-X membership percentages', async () => {
+    const config: ExplorerChartConfig = {
+      ...monthly, xDim: 'year', breakdownDim: 'keyword',
+      metric: 'count', sortOrder: 'metric_desc', hideUnknown: true,
+    };
+    const counts = await engine.queryExplorer(config, filters);
+    const shares = await engine.queryExplorer({ ...config, metric: 'pct' }, filters);
+    expect(categories(counts)).toEqual(['2023', '2022']);
+    expect(categories(shares)).toEqual(['2023', '2022']);
+    expect(shares.filter(row => row.x_val === '2022').map(row => [row.metric_val, row.row_count])).toEqual([
+      [40, 2], [40, 2], [20, 1],
+    ]);
+  });
+});

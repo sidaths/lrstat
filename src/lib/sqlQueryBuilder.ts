@@ -5,14 +5,19 @@ import type {
   ExplorerChartConfig,
   FieldCleanupRules,
   GlobalFilters,
+  GpsViewportBounds,
   MetricKey,
   RegexRule,
 } from '../types/photo';
 import {
   APERTURE_BUCKET_ORDER,
+  CAPTURE_CLOCK_SENTINEL_DATE,
+  CAPTURE_MAX_YEAR,
+  CAPTURE_TIME_PATTERN,
   FOCAL_LENGTH_BUCKET_ORDER,
   ISO_BUCKET_ORDER,
   SENSOR_FORMAT_ORDER,
+  SHUTTER_BUCKET_CUTOFFS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 
@@ -195,6 +200,16 @@ export function buildSensorFormatSql(colExpr: string): string {
   END`;
 }
 
+function buildShutterBucketSql(colExpr: string): string {
+  return `CASE
+    WHEN ${colExpr} IS NULL OR NOT isfinite(${colExpr}) OR ${colExpr} <= 0 THEN 'Unknown'
+    ${SHUTTER_BUCKET_CUTOFFS.map(([label, maxSeconds]) =>
+      `WHEN ${colExpr} <= ${maxSeconds} THEN ${sqlQuote(label)}`
+    ).join('\n    ')}
+    ELSE '>10s'
+  END`;
+}
+
 /**
  * Builds SQL that materializes `photos_clean` as a DuckDB table using
  * distinct-value lookup CTEs so regexes and alias joins evaluate once per
@@ -312,9 +327,39 @@ WITH
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
   ),
+  capture_parts AS (
+    SELECT *, regexp_extract(TRIM(capture_time), ${sqlQuote(CAPTURE_TIME_PATTERN)}, ['date_text', 'clock']) AS capture_parts
+    FROM photos_raw
+  ),
+  parsed_capture AS (
+    SELECT * EXCLUDE (capture_parts),
+      TRY_CAST(capture_parts.date_text AS DATE) AS parsed_date,
+      3600 * TRY_CAST(split_part(capture_parts.clock, ':', 1) AS INTEGER)
+        + 60 * TRY_CAST(split_part(capture_parts.clock, ':', 2) AS INTEGER)
+        + COALESCE(TRY_CAST(split_part(capture_parts.clock, ':', 3) AS DOUBLE), 0) AS clock_seconds
+    FROM capture_parts
+  ),
+  validated_capture AS (
+    SELECT * EXCLUDE (parsed_date),
+      CASE WHEN YEAR(parsed_date) BETWEEN 1 AND ${CAPTURE_MAX_YEAR}
+        AND NOT (parsed_date = DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)} AND clock_seconds IS NOT DISTINCT FROM 0)
+        THEN parsed_date
+      END AS capture_date
+    FROM parsed_capture
+  ),
   enriched AS (
 SELECT
-  p.*,
+  p.* EXCLUDE (capture_date, clock_seconds) REPLACE (
+    ${buildGpsPresenceSql('p.')} AS has_gps,
+    p.capture_date IS NOT NULL AS date_valid,
+    YEAR(p.capture_date)::INTEGER AS year,
+    MONTH(p.capture_date)::INTEGER AS month,
+    DAY(p.capture_date)::INTEGER AS day,
+    CASE WHEN p.capture_date IS NOT NULL THEN FLOOR(p.clock_seconds / 3600)::INTEGER END AS hour,
+    DAYOFWEEK(p.capture_date)::INTEGER AS day_of_week,
+    ${buildShutterBucketSql('p.shutter_seconds')} AS shutter_bucket
+  ),
+  CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
   cm.camera,
   lm.lens,
   ctm.country,
@@ -365,13 +410,13 @@ SELECT
     ELSE 'None'
   END AS enhance_type,
   CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
-  CASE WHEN p.has_gps THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
+  CASE WHEN ${buildGpsPresenceSql('p.')} THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
   CASE p.location_source
     WHEN 'lightroom' THEN 'Included in Lightroom'
     WHEN 'offline_gps' THEN 'Filled by LRStat'
     ELSE 'No Location Name'
   END AS location_source_label
-FROM photos_raw p
+FROM validated_capture p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
 LEFT JOIN lens_map lm ON lm.lens_raw IS NOT DISTINCT FROM p.lens_raw
 LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
@@ -397,6 +442,34 @@ export function buildPopulationClauses(filters: GlobalFilters): string[] {
     clauses.push('is_virtual_copy = FALSE');
   }
   return clauses;
+}
+
+export function buildGpsPresenceSql(prefix = ''): string {
+  return `COALESCE(${prefix}has_gps AND ${prefix}lat BETWEEN -90 AND 90 AND ${prefix}lon BETWEEN -180 AND 180, FALSE)`;
+}
+
+export function buildGpsBoundsClause(bounds: GpsViewportBounds): string {
+  if (![bounds.minLat, bounds.maxLat, bounds.minLon, bounds.maxLon].every(Number.isFinite)) {
+    return 'FALSE';
+  }
+  const minLat = Math.max(-90, Math.min(90, bounds.minLat));
+  const maxLat = Math.max(-90, Math.min(90, bounds.maxLat));
+  const minLon = Math.max(-180, Math.min(180, bounds.minLon));
+  const maxLon = Math.max(-180, Math.min(180, bounds.maxLon));
+  if (minLat >= maxLat || minLon === maxLon || (minLon === 180 && maxLon === -180)) {
+    return 'FALSE';
+  }
+
+  const minMaxLon = `lon BETWEEN ${minLon} AND ${maxLon}`;
+  let longitude = minMaxLon;
+  if (minLon > maxLon) {
+    longitude = `(lon >= ${minLon} OR lon <= ${maxLon})`;
+  } else if (minLon === -180 && maxLon !== 180) {
+    longitude = `(${minMaxLon} OR lon = 180)`;
+  } else if (maxLon === 180 && minLon !== -180) {
+    longitude = `(${minMaxLon} OR lon = -180)`;
+  }
+  return `has_gps AND lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN ${minLat} AND ${maxLat} AND ${longitude}`;
 }
 
 export function buildWhereClause(filters: GlobalFilters): string {
@@ -498,24 +571,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push(`location_source != 'offline_gps'`);
   }
   if (filters.locationBounds) {
-    const { minLat: rawMinLat, maxLat: rawMaxLat, minLon: rawMinLon, maxLon: rawMaxLon } =
-      filters.locationBounds;
-    if (
-      Number.isFinite(rawMinLat) &&
-      Number.isFinite(rawMaxLat) &&
-      Number.isFinite(rawMinLon) &&
-      Number.isFinite(rawMaxLon)
-    ) {
-      const minLat = Math.max(-90, Math.min(90, rawMinLat));
-      const maxLat = Math.max(-90, Math.min(90, rawMaxLat));
-      const minLon = Math.max(-180, Math.min(180, rawMinLon));
-      const maxLon = Math.max(-180, Math.min(180, rawMaxLon));
-      if (minLat < maxLat && minLon < maxLon) {
-        clauses.push(
-          `lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN ${minLat} AND ${maxLat} AND lon BETWEEN ${minLon} AND ${maxLon}`
-        );
-      }
-    }
+    clauses.push(buildGpsBoundsClause(filters.locationBounds));
   }
   if (filters.focalLengthBucket) {
     clauses.push(`focal_length_bucket = ${sqlQuote(filters.focalLengthBucket)}`);
@@ -1061,18 +1117,20 @@ ${limitSql}
   const topN = Math.max(2, Math.min(50, config.topN));
 
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
-  // A percentage series is its share within X. Sort X by its own share of all rows.
+  // A percentage series is its share within X. Sort X by its own share of all entries.
   const aggregateSortMetric = sortByMetric && config.metric !== 'count' && config.metric !== 'pct';
   const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
   const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
   const topSeriesCtes = buildTopSeriesCtesSql(topMode, topN, topFraction);
+  const rankUniqueEntries = bSpec.unnestColumn !== undefined && !isCumulative &&
+    (sortByMetric || !isCalendarAxis(config.xDim));
 
   const breakdownCtes = `
 WITH base AS (
   SELECT
     ${xSpec.selectExpr} AS x_val,
     ${bSpec.selectExpr} AS b_raw,
-    iso,
+    ${rankUniqueEntries ? 'id,\n    ' : ''}iso,
     focal_length,
     focal_length_35mm,
     aperture,
@@ -1122,11 +1180,16 @@ ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, s.series_val ASC
   }
 
   const xLimitOrder = sortByMetric ? metricOrder : 'x_total DESC';
+  // Keyword and collection breakdowns can repeat an entry within one X value.
+  // Keep those memberships in the series while ranking X by unique entries.
+  const xRankSource = rankUniqueEntries
+    ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
+    : 'base';
   return `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
-  FROM base
+  FROM ${xRankSource}
   GROUP BY x_val
   ${isCalendarAxis(config.xDim) ? '' : `ORDER BY ${xLimitOrder}, x_val ASC NULLS LAST LIMIT 50`}
 )
@@ -1135,7 +1198,7 @@ SELECT
   b.series_val,
   ${
     config.metric === 'pct'
-      ? 'ROUND(100.0 * COUNT(*) / NULLIF(MAX(t.x_total), 0), 2)'
+      ? 'ROUND(100.0 * COUNT(*) / NULLIF(SUM(COUNT(*)) OVER (PARTITION BY b.x_val), 0), 2)'
       : metricExpr
   } AS metric_val,
   CAST(COUNT(*) AS DOUBLE) AS row_count
@@ -1151,8 +1214,11 @@ const DATE_MEDIAN_EXPR =
 const DATE_MEDIAN_FILTER = 'year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL';
 
 const EXACT_MEDIAN_SPECS: Partial<
-  Record<DimensionKey, { expr: string; filterExpr: string }>
+  Record<DimensionKey, { expr: string; filterExpr?: string }>
 > = {
+  // MEDIAN ignores missing clocks. Keep those rows in the series ranking
+  // when Unknown is visible, as the main breakdown query does.
+  hour: { expr: 'capture_seconds' },
   year: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
   year_month: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
   focal_length_35mm_bucket: {
@@ -1211,7 +1277,7 @@ export function buildAreaExactMedianQuery(
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
   const specs: DimensionSpec[] = [xSpec];
-  const extraConds: string[] = [spec.filterExpr];
+  const extraConds: string[] = spec.filterExpr ? [spec.filterExpr] : [];
   if (
     config.hideUnknown &&
     xSpec.unknownFilterExpr &&

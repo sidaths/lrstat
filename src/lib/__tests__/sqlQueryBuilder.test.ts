@@ -85,7 +85,7 @@ describe('sqlQueryBuilder', () => {
     viewport.locationBounds = { minLat: -95, maxLat: 42.5, minLon: -10.25, maxLon: 190 };
     const viewportWhere = buildWhereClause(viewport);
     expect(viewportWhere).toContain(
-      'lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN -90 AND 42.5 AND lon BETWEEN -10.25 AND 180'
+      'lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN -90 AND 42.5 AND (lon BETWEEN -10.25 AND 180 OR lon = -180)'
     );
 
     const invalidViewport = createDefaultFilters();
@@ -722,7 +722,7 @@ describe('sqlQueryBuilder', () => {
         },
         filters
       )
-    ).toBeNull();
+    ).toContain('MEDIAN(capture_seconds)');
     expect(
       buildAreaExactMedianQuery(
         {

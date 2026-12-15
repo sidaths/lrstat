@@ -11,6 +11,7 @@ import {
   FOCAL_LENGTH_BUCKET_ORDER,
   formatShutterLabel,
   ISO_BUCKET_ORDER,
+  SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
@@ -1023,14 +1024,11 @@ const APERTURE_BUCKET_RANGES: Record<string, readonly [number, number]> = {
   'f/13–16': [13, 16],
 };
 
-const SHUTTER_BUCKET_RANGES: Record<string, readonly [number, number]> = {
-  '1/1000–1/500s': [1 / 1000, 1 / 500],
-  '1/250–1/125s': [1 / 250, 1 / 125],
-  '1/60–1/30s': [1 / 60, 1 / 30],
-  '1/15–1/4s': [1 / 15, 1 / 4],
-  '0.5–1s': [0.5, 1],
-  '2–10s': [2, 10],
-};
+const SHUTTER_BUCKET_RANGES: Record<string, readonly [number, number]> = Object.fromEntries(
+  SHUTTER_BUCKET_LIMITS.slice(1).map(([label, upper], index) => [
+    label, [SHUTTER_BUCKET_LIMITS[index][1], upper],
+  ])
+);
 
 const ISO_BUCKET_RANGES: Record<string, readonly [number, number]> = {
   '125–200': [125, 200],
@@ -1226,90 +1224,30 @@ export function computeAreaMedian(
       }));
 
   if (isHourSeries) {
-    const validBins: Array<{ hour: number; axisIndex: number; weight: number }> = [];
-    for (let i = 0; i < categories.length; i++) {
-      const m = HOUR_CATEGORY_RE.exec(categories[i]);
-      if (!m) continue;
-      const hour = Number(m[1]);
-      if (!Number.isInteger(hour) || hour < 0 || hour > 23) continue;
-      const rawWeight = weights[i] ?? 0;
-      const weight = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 0;
-      validBins.push({ hour, axisIndex: i, weight });
+    // Clock seconds are computed over captures in DuckDB. Interpolate only
+    // the marker position between visible hour ticks, never the clock value.
+    if (exactMedian == null || !Number.isFinite(exactMedian) || exactMedian < 0 || exactMedian >= 86400) {
+      return null;
     }
-
-    if (validBins.length > 0) {
-      let isAscending = true;
-      let isDescending = true;
-      for (let i = 1; i < validBins.length; i++) {
-        if (validBins[i].hour <= validBins[i - 1].hour) isAscending = false;
-        if (validBins[i].hour >= validBins[i - 1].hour) isDescending = false;
-      }
-
-      if (validBins.length === 1 || isAscending || isDescending) {
-        const ascBins = [...validBins].sort((a, b) => a.hour - b.hour);
-        const totalWeight = ascBins.reduce((sum, b) => sum + b.weight, 0);
-        if (totalWeight <= 0) {
-          return null;
-        }
-
-        const half = totalWeight / 2;
-        let cum = 0;
-        let medianHour = ascBins[0].hour;
-        for (let i = 0; i < ascBins.length; i++) {
-          const bin = ascBins[i];
-          if (bin.weight <= 0) continue;
-          const nextCum = cum + bin.weight;
-          if (nextCum > half) {
-            medianHour = bin.hour + (half - cum) / bin.weight;
-            break;
-          }
-          if (nextCum === half) {
-            let nextIdx = -1;
-            for (let j = i + 1; j < ascBins.length; j++) {
-              if (ascBins[j].weight > 0) {
-                nextIdx = j;
-                break;
-              }
-            }
-            medianHour =
-              nextIdx !== -1 ? (bin.hour + 1 + ascBins[nextIdx].hour) / 2 : bin.hour + 1;
-            break;
-          }
-          cum = nextCum;
-        }
-
-        const totalMinutes = Math.min(23 * 60 + 59, Math.max(0, Math.round(medianHour * 60)));
-        const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
-        const mm = String(totalMinutes % 60).padStart(2, '0');
-        const label = `${hh}:${mm}`;
-
-        let xCoord: number;
-        if (ascBins.length === 1) {
-          xCoord = ascBins[0].axisIndex;
-        } else if (medianHour <= ascBins[0].hour) {
-          xCoord = ascBins[0].axisIndex;
-        } else if (medianHour >= ascBins[ascBins.length - 1].hour) {
-          const prev = ascBins[ascBins.length - 2];
-          const last = ascBins[ascBins.length - 1];
-          const slope = (last.axisIndex - prev.axisIndex) / (last.hour - prev.hour);
-          xCoord = last.axisIndex + (medianHour - last.hour) * slope;
-        } else {
-          xCoord = ascBins[0].axisIndex;
-          for (let i = 0; i < ascBins.length - 1; i++) {
-            const left = ascBins[i];
-            const right = ascBins[i + 1];
-            if (medianHour >= left.hour && medianHour <= right.hour) {
-              const t = (medianHour - left.hour) / (right.hour - left.hour);
-              xCoord = left.axisIndex + t * (right.axisIndex - left.axisIndex);
-              break;
-            }
-          }
-        }
-
-        xCoord = Math.max(-0.5, Math.min(categories.length - 0.5, xCoord));
-        return { xCoord, label, medianHour };
-      }
+    const bins = categories.flatMap((category, index) => {
+      const match = HOUR_CATEGORY_RE.exec(category);
+      return match && Number(match[1]) < 24 ? [{ hour: Number(match[1]), index }] : [];
+    }).sort((a, b) => a.hour - b.hour);
+    if (bins.length === 0) return null;
+    const medianHour = exactMedian / 3600;
+    const minutes = Math.min(1439, Math.round(exactMedian / 60));
+    const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+    const mm = String(minutes % 60).padStart(2, '0');
+    let xCoord = bins[0].index;
+    if (bins.length > 1) {
+      const next = bins.findIndex(bin => bin.hour >= medianHour);
+      const right = next === -1 ? bins.length - 1 : Math.max(1, next);
+      const a = bins[right - 1];
+      const b = bins[right];
+      xCoord = a.index + (medianHour - a.hour) * (b.index - a.index) / (b.hour - a.hour);
+      xCoord = Math.max(-0.5, Math.min(categories.length - 0.5, xCoord));
     }
+    return { xCoord, label: `${hh}:${mm}`, medianHour };
   }
 
   let totalWeight = 0;

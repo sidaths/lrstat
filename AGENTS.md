@@ -37,7 +37,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 ## Chart Rendering & Median Reference Lines
 - `src/lib/echartsCore.ts` registers `MarkLineComponent`, and `buildSeriesOption` pairs vertical median `markLine`s on `line` / `area` charts with a hidden secondary `'value'` `xAxis` (`min: -0.5, max: N - 0.5`) because ECharts `OrdinalScale.parse` rounds category indices.
 - Median reference lines render only on `line` and `area` charts for inherently ordered dimensions (`ORDERED_AREA_MEDIAN_DIMS`, treating `Unrated` as `0 ★`) and are omitted when sorted by metric (`metric_desc` / `metric_asc`) or on nominal categories.
-- Exact unbucketed medians come from DuckDB (`buildAreaExactMedianQuery`) using raw EXIF numeric columns (the 6 bucketed EXIF dimensions) and `DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))` for `year` / `year_month` (`YYYY-MM-DD`). Always use `TRY_CAST` rather than `MAKE_DATE` because `parseCaptureTime` allows `day <= 31`.
+- Exact unbucketed medians come from DuckDB (`buildAreaExactMedianQuery`) using local `capture_seconds` for `hour`, raw EXIF numeric columns (the 6 bucketed EXIF dimensions) and `DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))` for `year` / `year_month` (`YYYY-MM-DD`). Always use `TRY_CAST` rather than `MAKE_DATE` because raw snapshot strings may contain impossible calendar dates.
 - Multi-series `line` / `area` charts render dotted series-colored medians for up to 10 top-volume series (`__lrstat_median__:<name>`) whose top `Median: <value>` badge reveals only on active hover (via data stroke/area, median line `markLine`, or legend highlight) while dimming other medians to `0.1`, synchronized via `buildActiveMultiSeriesMedianPatch` in `EChart.tsx`.
 
 ## Modern Web Guidance Standards
@@ -46,6 +46,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 - **Browser Support Policy:** Baseline Widely Available defaults with lightweight progressive enhancement fallbacks (no heavy polyfills; avoid requiring `SharedArrayBuffer` / strict COOP+COEP headers).
 
 ## Development Workflow
+- [Analytics definitions and verification](docs/analytics-semantics.md) records the reasoning behind population, chart, photographic metadata and map decisions.
 - Delegate bounded, non-complex implementation or data-gathering tasks to `flash` subagents (`ui-builder` / `research`) for token efficiency.
 
 ## Git Commit Rules (in `source/`)

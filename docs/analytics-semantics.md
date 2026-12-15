@@ -21,7 +21,7 @@ clear which entries it describes.
   entries without coordinates divided by all catalog entries.
 - The filter preview counts the proposed selection. After Apply, its total
   should agree with Overview, Culling, Develop and Travel for the same filters.
-  The default view uses the stored date validity flag, excludes copies and
+  The default view uses validated capture dates, excludes copies and
   selects photos. A video is one entry regardless of its duration.
 - Virtual copies can have their own ratings, labels and edits. Count each copy
   using its own metadata and all active filters except the copy exclusion.
@@ -141,6 +141,14 @@ Missing values sort last. Breakdown percentages describe the mix within
 each X, so ordering X by share of the entire selection uses its volume.
 Series ranking remains independent of the display order.
 
+For a keyword or collection breakdown, one photo may enter several series.
+For ranking X, count the entry once per X value after filters and Hide
+Unknown. Otherwise adding a tag to a low-ISO photo can lower the year's
+average and reorder the years. Within a series, each membership still
+contributes. Divide within-X percentages by the total memberships so the
+shares sum to 100% before rounding. This also applies when several labels
+have been grouped into `Other`.
+
 ## Explorer compatibility
 
 [Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on
@@ -167,3 +175,77 @@ the map dimension to Country. An unsupported metric remains visible with
 an explanation. Saving and exporting resume after a valid choice. An
 incompatible saved chart shows guidance and keeps its original settings
 until the user edits it.
+
+## Calendar dates and exposures
+
+Treat capture times as local camera readings. A timezone conversion would
+change the hour and sometimes the shooting day. Require a real Gregorian
+date and a valid clock if supplied. Retain historical scans before 1980.
+Reject the known 1904-01-01 clock reset at explicit midnight, year zero
+and years beyond next year. A date alone has no hour. A clock reading
+of midnight contributes zero seconds. The worker and DuckDB cleanup use
+the same format pattern. Cleanup derives dimensions again from the stored
+capture string so stale day and hour fields cannot disagree with medians.
+
+Shutter ranges include the longer endpoint. A nominal 1/2000 second
+exposure belongs in the first bucket. At six decimal places its APEX Tv
+value is 10.965784, which decodes to 0.000500000098656 seconds. A strict
+comparison would put it in the next bucket.
+
+Use half a unit in the last recorded decimal place (0.0000005 stops)
+as the rounding allowance. Since seconds equal `2^(-Tv)`, multiply each
+nominal upper limit by `2^0.0000005` plus a guard for floating-point error.
+Use these precomputed `SHUTTER_BUCKET_CUTOFFS` for comparisons in the worker
+and DuckDB. Keep the original seconds for medians and the nominal limits
+for chart scales. Grouping by the rounded display string would also move
+genuinely longer exposures. The sample generator uses exact durations.
+The sample test checks the landing heatmap against the query result.
+
+## Time of day
+
+Compute the median of local seconds since midnight for each displayed series.
+For example, 14:01 and 14:03 have a median of 14:02. The count in the 14:00
+bucket cannot recover this. Omit missing clocks, retain fractional seconds
+and round only the badge to the nearest minute, capped at 23:59. Like the
+axis, the calculation orders times from midnight onward. Interpolation places
+the marker between visible ticks even when some hours are missing. Without
+an exact value, omit the marker. The landing page uses the same calculation.
+
+## Lens identification
+
+A bare focal length, an aperture range or an E-mount label can match several
+lenses. Preserve that description and show an unknown brand unless the
+manufacturer name or distinctive model codes justify a match. For example,
+a bare 35mm stays 35mm. Keep model identifiers like Contemporary 020, even
+when the brand can already be determined.
+
+The bundled rules apply to new workspaces and explicit resets. A saved rule
+set contains both defaults and personal edits. Replacing it automatically
+could undo a deliberate identification. Review or disable individual old
+aliases in existing workspaces to keep any personal mappings.
+
+## Map selections and GPS coverage
+
+GPS coverage requires a complete coordinate pair within latitude ±90° and
+longitude ±180°. Keep explicit GPS at (0, 0). Ignore the unflagged zero
+placeholder. A location name can exist independently of GPS. Preserve
+Lightroom names and permit offline inference only when enabled. The local
+lookup can identify land and nearby coastlines. Open ocean can stay unnamed.
+
+Treat the two longitude fields as west and east edges. West greater than
+east crosses the date line. For example, 170°E through 170°W covers a
+20° strip that excludes Greenwich. Both edges are inclusive and ±180°
+represent the same meridian. An empty or invalid viewport matches nothing.
+Use the same SQL for GPS queries and the applied catalog filter.
+
+Cluster requests include a padded area for smooth panning. A cluster can
+straddle the viewport boundary and the query can cap the number of clusters.
+Count items from the underlying rows within the exact viewport, even on a
+cache hit. Use cluster centres only for the displayed cluster count. When
+the initial load and a pan overlap, only the newest request can publish
+points, counts and readiness.
+
+MapLibre can display adjacent copies of the world. The offline ECharts map
+has one copy. Clip blank margins and, when falling back from a wrapped
+viewport, fit the wider of the two visible strips. Preserve any applied
+catalog filter until the user changes it.

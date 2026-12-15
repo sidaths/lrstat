@@ -409,7 +409,7 @@ export function OpenFreeMapGpsView({
       const titleLine = document.createElement('div');
       titleLine.textContent = `${country}${city ? ` · ${city}` : ''}`;
       const countLine = document.createElement('div');
-      countLine.textContent = 'Photos: ';
+      countLine.textContent = 'Items: ';
       const countStrong = document.createElement('strong');
       countStrong.textContent = (Number.isFinite(cnt) ? cnt : 0).toLocaleString();
       countLine.appendChild(countStrong);
