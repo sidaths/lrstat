@@ -130,6 +130,35 @@ describe('geoLookup', () => {
     expect(lookup(0.5, 1.5)).toBe('West');
   });
 
+  it('keeps crossings between long runs, hole edges and coastal sources distinct', async () => {
+    // Each vertical edge joins two runs of 64 horizontal vertices. Missing
+    // the previous endpoint of a run would lose the only crossing on a side.
+    const square = (lo: number, hi: number) => [
+      ...Array.from({ length: 64 }, (_, i) => [lo + (hi - lo) * i / 63, lo]),
+      ...Array.from({ length: 64 }, (_, i) => [hi - (hi - lo) * i / 63, hi]),
+      [lo, lo],
+    ];
+    const { lookupCountryMatch: match } = await freshCountryLookup(JSON.stringify({
+      type: 'Topology',
+      objects: {
+        countries: {
+          type: 'GeometryCollection',
+          geometries: [{ type: 'Polygon', properties: { name: 'Island' }, arcs: [[0], [1]] }],
+        },
+      },
+      arcs: [square(0, 4), square(1, 3)],
+    }));
+    const land = { country: 'Island', source: 'polygon' };
+    const coast = { country: 'Island', source: 'coastal' };
+    expect(match(2, 0.5)).toEqual(land);
+    expect(match(2, 2)).toBeNull();
+    expect(match(2, 2.9)).toEqual(coast);
+    expect(match(0, 2)).toEqual(land);
+    expect(match(4, 2)).toEqual(coast);
+    expect(match(1, 2)).toEqual(coast);
+    expect(match(3, 2)).toEqual(land);
+  });
+
   it('recovers coastal, lagoon, and territorial-sea shots via 10m boundaries and 12 NM snap while keeping international waters null', async () => {
     await preloadTestCountryLookup();
 
