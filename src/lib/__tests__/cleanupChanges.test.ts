@@ -58,6 +58,7 @@ it('identifies the field and exact rule when a post-cleanup pattern fails', asyn
 
 it('rolls back materialized rows and lens decisions on a failed workspace save', async () => {
   const before = await engine.queryFilterOptions(filters);
+  const gearBefore = engine.gearBrands;
   const lenses = await engine.queryLensReview();
   const next = createDefaultCleanupRules();
   next.camera.aliases.push({ id: 'alias', from: 'Canon EOS R5', to: 'New camera', enabled: true });
@@ -68,10 +69,12 @@ it('rolls back materialized rows and lens decisions on a failed workspace save',
     throw new Error('Storage full');
   })).rejects.toThrow('Storage full');
   expect(await engine.queryFilterOptions(filters)).toEqual(before);
+  expect(engine.gearBrands).toBe(gearBefore);
   expect(await engine.queryLensReview()).toEqual(lenses);
 
   // A subsequent valid edit must still work on this connection.
   await engine.applyCleanupRules(next, [decision]);
+  expect(engine.gearBrands.cameras.has('New camera')).toBe(true);
   expect((await engine.queryFilterOptions(filters)).cameras.map(c => c.value)).toContain('New camera');
   expect((await engine.queryLensReview()).some(row => row.model === 'New lens')).toBe(true);
 });

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   bulkUpdateShown,
   createDefaultDropdownValue,
-  getLinkedGroupCheckState,
+  withMissingSelections,
+  gearSelection,
+  toggleModelExclusion,
   isDropdownValueActive,
   resolveSearchEnter,
   selectOnlyOption,
@@ -13,16 +15,12 @@ import {
   type FilterSectionConfig,
 } from '../filterDropdownState';
 
-const LINKED_SECTIONS: FilterSectionConfig[] = [
+const GEAR_SECTIONS: FilterSectionConfig[] = [
   {
     id: 'brands',
     kind: 'checkbox',
     label: 'Brands',
-    linkedTargetSectionId: 'models',
-    linkedMembersByGroup: {
-      Sony: ['Sony A7 IV', 'Sony A7R V'],
-      Canon: ['Canon R5'],
-    },
+    gear: 'brand',
     options: [
       { value: 'Sony', label: 'Sony', count: 200 },
       { value: 'Canon', label: 'Canon', count: 50 },
@@ -32,10 +30,15 @@ const LINKED_SECTIONS: FilterSectionConfig[] = [
     id: 'models',
     kind: 'checkbox',
     label: 'Models',
+    gear: 'model',
+    modelBrands: new Map([
+      ['Sony A7 IV', ['Sony']], ['Sony A7R V', ['Sony']], ['Canon R5', ['Canon']],
+      ['Shared', ['Sony', 'Canon']],
+    ]),
     options: [
-      { value: 'Sony A7 IV', label: 'Sony A7 IV', count: 120, keywords: ['Sony'] },
-      { value: 'Sony A7R V', label: 'Sony A7R V', count: 80, keywords: ['Sony'] },
-      { value: 'Canon R5', label: 'Canon R5', count: 50, keywords: ['Canon'] },
+      { value: 'Sony A7 IV', label: 'Sony A7 IV', count: 120, brands: ['Sony'] },
+      { value: 'Sony A7R V', label: 'Sony A7R V', count: 80, brands: ['Sony'] },
+      { value: 'Canon R5', label: 'Canon R5', count: 50, brands: ['Canon'] },
     ],
   },
 ];
@@ -91,35 +94,83 @@ const INDEPENDENT_SECTIONS: FilterSectionConfig[] = [
 ];
 
 describe('filterDropdownState', () => {
-  it('handles linked parent groups with checked, unchecked, and mixed states', () => {
-    let val = createDefaultDropdownValue(LINKED_SECTIONS);
-    expect(isDropdownValueActive(LINKED_SECTIONS, val)).toBe(false);
+  it('keeps explicit brands distinct from all known models or an empty choice', () => {
+    let val = createDefaultDropdownValue(GEAR_SECTIONS);
+    expect(gearSelection(val)).toEqual({ brands: [], models: [], excluded: [], matchNone: false });
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'models', 'Canon R5');
+    expect(gearSelection(val)).toEqual({
+      brands: ['Sony'], models: ['Canon R5'], excluded: [], matchNone: false,
+    });
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'models', 'Canon R5');
+    expect(gearSelection(val).matchNone).toBe(true);
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Sony A7 IV', 'Sony A7R V'], 'select');
+    expect(gearSelection(val)).toMatchObject({
+      brands: [], models: ['Sony A7 IV', 'Sony A7R V'], matchNone: false,
+    });
+  });
 
-    // Selecting Sony checks both Sony models
-    val = toggleCheckboxOption(LINKED_SECTIONS, val, 'brands', 'Sony');
-    expect(isDropdownValueActive(LINKED_SECTIONS, val)).toBe(true);
-    let models = val.models as CheckboxSectionValue;
-    expect(models).toEqual({ kind: 'checkbox', mode: 'custom', selected: ['Sony A7 IV', 'Sony A7R V'] });
-    expect(getLinkedGroupCheckState(models, ['Sony A7 IV', 'Sony A7R V'])).toBe('checked');
-    expect(getLinkedGroupCheckState(models, ['Canon R5'])).toBe('unchecked');
+  it('absorbs covered models in both selection orders and keeps exclusions', () => {
+    let val = createDefaultDropdownValue(GEAR_SECTIONS);
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Sony A7 IV', 'Canon R5'], 'select');
+    val = toggleModelExclusion(val, 'Sony A7R V');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val)).toEqual({
+      brands: ['Sony'], models: ['Canon R5'], excluded: ['Sony A7R V'], matchNone: false,
+    });
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Sony A7 IV', 'Sony A7R V'], 'select');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val)).toEqual({
+      brands: [], models: ['Canon R5'], excluded: ['Sony A7R V'], matchNone: false,
+    });
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'brands', ['Canon'], 'select');
+    expect(gearSelection(val).models).toEqual([]);
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Canon');
+    expect(gearSelection(val).matchNone).toBe(true);
+  });
 
-    // Unchecking one Sony model turns Sony into mixed
-    val = toggleCheckboxOption(LINKED_SECTIONS, val, 'models', 'Sony A7R V');
-    models = val.models as CheckboxSectionValue;
-    expect(models.selected).toEqual(['Sony A7 IV']);
-    expect(getLinkedGroupCheckState(models, ['Sony A7 IV', 'Sony A7R V'])).toBe('mixed');
+  it('keeps stale and shared names until all their brands are covered', () => {
+    let val = createDefaultDropdownValue(GEAR_SECTIONS);
+    val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Shared', 'Canon renamed'], 'select');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Canon');
+    expect(gearSelection(val).models).toEqual(['Shared', 'Canon renamed']);
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val).models).toEqual(['Canon renamed']);
+  });
 
-    // Clicking mixed Sony checks all Sony models again
-    val = toggleCheckboxOption(LINKED_SECTIONS, val, 'brands', 'Sony');
-    models = val.models as CheckboxSectionValue;
-    expect(models.selected).toEqual(['Sony A7 IV', 'Sony A7R V']);
-    expect(getLinkedGroupCheckState(models, ['Sony A7 IV', 'Sony A7R V'])).toBe('checked');
+  it('subtracts from all or a brand and clears both sections on only', () => {
+    let val = createDefaultDropdownValue(GEAR_SECTIONS);
+    val = toggleModelExclusion(val, 'Sony A7 IV');
+    expect(isDropdownValueActive(GEAR_SECTIONS, val)).toBe(true);
+    expect(gearSelection(val)).toMatchObject({ matchNone: false, excluded: ['Sony A7 IV'] });
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    val = toggleCheckboxOption(GEAR_SECTIONS, val, 'models', 'Canon R5');
+    expect(gearSelection(val)).toEqual({
+      brands: ['Sony'], models: ['Canon R5'], excluded: ['Sony A7 IV'], matchNone: false,
+    });
+    expect(gearSelection(toggleModelExclusion(val, 'Sony A7 IV')).excluded).toEqual([]);
+    expect(gearSelection(selectOnlyOption(GEAR_SECTIONS, val, 'brands', 'Canon'))).toEqual({
+      brands: ['Canon'], models: [], excluded: [], matchNone: false,
+    });
+    expect(gearSelection(selectOnlyOption(GEAR_SECTIONS, val, 'models', 'Sony A7 IV'))).toEqual({
+      brands: [], models: ['Sony A7 IV'], excluded: [], matchNone: false,
+    });
+  });
 
-    // Clicking checked Sony unchecks all Sony models, leaving an explicitly empty custom selection
-    val = toggleCheckboxOption(LINKED_SECTIONS, val, 'brands', 'Sony');
-    models = val.models as CheckboxSectionValue;
-    expect(models).toEqual({ kind: 'checkbox', mode: 'custom', selected: [] });
-    expect(isDropdownValueActive(LINKED_SECTIONS, val)).toBe(true);
+  it('retains missing or renamed selections and exclusions once each for removal', () => {
+    const sections = withMissingSelections(GEAR_SECTIONS, {
+      brands: { kind: 'checkbox', mode: 'custom', selected: ['Sony', 'Lost'] },
+      models: { kind: 'checkbox', mode: 'custom', selected: ['Old'], excluded: ['Old', 'Gone'] },
+    });
+    expect(sections[0]).toMatchObject({ options: expect.arrayContaining([
+      expect.objectContaining({ value: 'Lost', count: 0 }),
+      expect.objectContaining({ value: 'Sony', count: 200 }),
+    ]) });
+    const models = sections[1];
+    expect(models.kind === 'checkbox' && models.options.map(o => o.value)).toEqual(
+      ['Old', 'Gone', 'Sony A7 IV', 'Sony A7R V', 'Canon R5']
+    );
   });
 
   it('switches modes between alternative radio and checkbox sections', () => {
@@ -141,6 +192,20 @@ describe('filterDropdownState', () => {
     expect(val.features).toEqual({ kind: 'checkbox', mode: 'all', selected: [] });
   });
 
+  it('keeps a brand search narrow when a model belongs to two brands', () => {
+    const sections = structuredClone(GEAR_SECTIONS);
+    const models = sections[1];
+    if (models.kind !== 'checkbox') throw new Error('Expected models');
+    models.options.push({ value: 'Shared', label: 'Shared', brands: ['Canon', 'Sony'] });
+    const value = createDefaultDropdownValue(sections);
+    expect(gearSelection(resolveSearchEnter(sections, value, 'Sony').nextValue)).toMatchObject({
+      brands: ['Sony'], models: [],
+    });
+    expect(gearSelection(resolveSearchEnter(sections, value, 'Shared').nextValue)).toMatchObject({
+      brands: [], models: ['Shared'],
+    });
+  });
+
   it('preserves hidden selections during bulk select/deselect shown and narrows on (only)', () => {
     let val = createDefaultDropdownValue(INDEPENDENT_SECTIONS);
     // Select Italy first
@@ -153,28 +218,29 @@ describe('filterDropdownState', () => {
     val = bulkUpdateShown(INDEPENDENT_SECTIONS, val, 'countries', ['Japan'], 'deselect');
     expect((val.countries as CheckboxSectionValue).selected).toEqual(['Italy']);
 
-    // (only) on a linked brand narrows to just that brand's models
+    // (only) always records the selected brand, even a single-model brand.
     const onlySony = selectOnlyOption(
-      LINKED_SECTIONS,
-      createDefaultDropdownValue(LINKED_SECTIONS),
+      GEAR_SECTIONS,
+      createDefaultDropdownValue(GEAR_SECTIONS),
       'brands',
       'Sony'
     );
-    expect((onlySony.models as CheckboxSectionValue).selected).toEqual(['Sony A7 IV', 'Sony A7R V']);
+    expect(gearSelection(onlySony)).toMatchObject({ brands: ['Sony'], models: [] });
   });
 
   it('applies Enter-in-search rules for checkboxes vs single vs multiple radio matches', () => {
-    // Checkbox match applies matching models (and expands brand matches)
+    // A brand match includes that brand without enumerating its models.
     const sonyEnter = resolveSearchEnter(
-      LINKED_SECTIONS,
-      createDefaultDropdownValue(LINKED_SECTIONS),
+      GEAR_SECTIONS,
+      createDefaultDropdownValue(GEAR_SECTIONS),
       'Sony'
     );
     expect(sonyEnter.applied).toBe(true);
-    expect((sonyEnter.nextValue.models as CheckboxSectionValue).selected).toEqual([
-      'Sony A7 IV',
-      'Sony A7R V',
-    ]);
+    expect(gearSelection(sonyEnter.nextValue)).toMatchObject({ brands: ['Sony'], models: [] });
+    const modelEnter = resolveSearchEnter(GEAR_SECTIONS, sonyEnter.nextValue, 'A7');
+    expect(gearSelection(modelEnter.nextValue)).toMatchObject({
+      brands: [], models: ['Sony A7 IV', 'Sony A7R V'],
+    });
 
     // Zero checkbox matches + single radio match applies that radio
     const noGpsEnter = resolveSearchEnter(

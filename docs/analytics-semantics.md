@@ -66,6 +66,25 @@ alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
 
+A camera or lens matches if its model **or** its brand is selected. An
+explicit model exclusion then removes that model from either group. With
+no positive selection, exclusions apply to all models. Camera and lens
+filters still both have to match. In the sample, selecting Sony lenses
+(465 photos) and the Canon EF 50mm f/1.2L USM (178) and excluding the Sony
+FE 35mm F1.4 ZA (123) leaves 520 photos.
+
+Selecting a brand includes its future models and removes individual selections
+already covered by that brand. Unticking the brand removes those models too.
+Use **Exclude** to omit specific models, or **Clear** for an unrestricted
+facet. An explicit empty selection matches zero rows. Selecting all the models
+individually keeps their names in the link until you select the brand.
+
+Cleanup can give models from several brands the same name. LRStat removes a
+model from a link only when every brand associated with that name is selected.
+It checks the entire cleaned catalog, including virtual copies and undated
+items. Names missing after cleanup or import remain editable. This applies
+to both camera and lens pickers, pasted bookmarks and browser history.
+
 ## Timelines and rankings
 
 Year and Year-Month return every observed period. A timeline with 96 populated

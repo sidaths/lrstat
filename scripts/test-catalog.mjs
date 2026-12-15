@@ -66,6 +66,9 @@ test('a failed save leaves the live database, download and subsequent boot on A'
   await selectFile(page, a);
   await checkCatalog(page, a, 3);
 
+  await page.getByRole('link', { name: 'Gear & Optics' }).click();
+  const before = page.url();
+  assert.equal(new URL(before).hash, '#/gear');
   // Observe an ordinary reader during the save, then reject publication.
   await page.evaluate(async () => {
     const { localSnapshotStore } = await import('/src/lib/snapshotStore.ts');
@@ -81,11 +84,21 @@ test('a failed save leaves the live database, download and subsequent boot on A'
   await page.getByText('Simulated storage failure', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Close dialog' }).click();
   assert.deepEqual(await page.evaluate(async () => [window.duringSave, await window.liveCount()]), [3, 3]);
+  assert.equal(page.url(), before);
+  await page.getByRole('link', { name: 'Overview' }).click();
   await checkCatalog(page, a, 3);
   await page.reload();
   await checkCatalog(page, a, 3);
+  await page.getByRole('link', { name: 'Gear & Optics' }).click();
   await selectFile(page, b);
   await checkCatalog(page, b, 7);
+  assert.equal(new URL(page.url()).hash, '');
+  // Replacing while on Gear can leave two adjacent Overview URLs.
+  await page.goBack();
+  await page.getByText(/history entry used a different catalog/).waitFor();
+  await checkCatalog(page, b, 7);
+  await page.goForward();
+  await page.getByText(/history entry used a different catalog/).waitFor({ state: 'hidden' });
   await page.reload();
   await checkCatalog(page, b, 7);
 });
@@ -139,7 +152,7 @@ test('an incomplete import or a theme notification in another tab cannot reset r
 test('sample actions cannot retire the worker during a pending cleanup edit', async t => {
   const page = await openApp(t);
   await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
-  await page.getByRole('button', { name: 'Cleanup Rules', exact: true }).click();
+  await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
   await page.evaluate(async () => {
     const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
     const apply = db.applyCleanupRules.bind(db);
@@ -166,7 +179,7 @@ test('a bad pattern or failed workspace write keeps the last good rules and rows
   const a = snapshot('A.lrstat', 3);
   await selectFile(page, a);
   await checkCatalog(page, a, 3);
-  await page.getByRole('button', { name: 'Cleanup Rules', exact: true }).click();
+  await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
   const pattern = page.getByPlaceholder(/^Regex pattern/).first();
   const replacement = page.getByPlaceholder('Replacement (empty to strip)').first();
   const add = page.getByRole('button', { name: 'Add Regex', exact: true });
@@ -196,6 +209,8 @@ test('a bad pattern or failed workspace write keeps the last good rules and rows
   assert.ok(!(await cameras()).includes('Unsaved camera'));
   assert.deepEqual(await readWorkspace(page), good);
   await page.reload();
+  await page.getByPlaceholder(/^Regex pattern/).first().waitFor();
+  await page.getByRole('link', { name: 'Overview' }).click();
   await checkCatalog(page, a, 3);
   assert.ok((await cameras()).includes('Working camera'));
   assert.deepEqual(await readWorkspace(page), good);
@@ -233,7 +248,7 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   await choices.getByText('One model', { exact: true }).waitFor();
   assert.equal(await models.innerText(), '1');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Chart Explorer', exact: true }).click();
+  await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
   await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();

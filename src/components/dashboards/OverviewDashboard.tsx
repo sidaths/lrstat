@@ -100,17 +100,23 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
+type YearCameraMode = 'stacked_bar' | 'stacked_bar_100';
+
+interface OverviewDashboardProps extends DashboardProps {
+  yearCameraMode: YearCameraMode;
+  onChangeYearCameraMode: (mode: YearCameraMode) => void;
+}
+
 export function OverviewDashboard({
+  yearCameraMode,
+  onChangeYearCameraMode,
   filters,
   theme,
   metadata,
   onCrossFilter,
   onOpenInExplorer,
-}: DashboardProps) {
+}: OverviewDashboardProps) {
   const [kpis, setKpis] = useState(EMPTY_SUMMARY_KPIS);
-  const [yearCameraMode, setYearCameraMode] = useState<'stacked_bar' | 'stacked_bar_100'>(
-    'stacked_bar'
-  );
   const [yearCameraRows, setYearCameraRows] = useState<ExplorerRow[]>([]);
   const [heatmapCells, setHeatmapCells] = useState<HeatmapCell[]>([]);
   const [hourRows, setHourRows] = useState<ExplorerRow[]>([]);
@@ -336,14 +342,14 @@ export function OverviewDashboard({
               <button
                 type="button"
                 aria-pressed={yearCameraMode === 'stacked_bar'}
-                onClick={() => setYearCameraMode('stacked_bar')}
+                onClick={() => onChangeYearCameraMode('stacked_bar')}
               >
                 Count
               </button>
               <button
                 type="button"
                 aria-pressed={yearCameraMode === 'stacked_bar_100'}
-                onClick={() => setYearCameraMode('stacked_bar_100')}
+                onClick={() => onChangeYearCameraMode('stacked_bar_100')}
               >
                 100%
               </button>

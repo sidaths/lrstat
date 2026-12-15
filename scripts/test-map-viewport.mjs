@@ -47,13 +47,101 @@ async function openMap(t, canvas, query = '') {
     await page.waitForFunction(async () => {
       const { echarts } = await import('/src/lib/echartsCore.ts');
       window.getChart = () => echarts.getInstanceByDom(document.querySelector('.gps-map-stage .chart-host'));
-      return window.getChart()?.getOption()?.series?.[0]?.map === 'world';
+      const option = window.getChart()?.getOption();
+      return (option?.geo?.[0] ?? option?.series?.[0])?.map === 'world';
     });
   }
   return { page, errors, stage, button, subtitle, waitForItems };
 }
 
 for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} restores Travel history without recording layout changes`, async t => {
+    const canvas = renderer === 'ECharts';
+    const { page, errors, stage, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark');
+    const changes = () => page.evaluate(() => window.travelChanges);
+    const pressed = name => button(name).getAttribute('aria-pressed');
+    assert.equal(await pressed('Clusters'), 'true');
+    assert.equal(await pressed('Count'), 'true');
+    assert.equal(await pressed('Location Names'), 'true');
+    await waitForItems(2);
+    await button('View World Photo Coverage full screen').click();
+    await button('Exit full screen for World Photo Coverage').click();
+    await waitForItems(2);
+    assert.deepEqual(await changes(), []);
+
+    await button('Reset map zoom').click();
+    await waitForItems(3);
+    await button('Countries').click();
+    await page.goBack();
+    await waitForItems(3);
+    await page.goBack();
+    await waitForItems(2);
+    await page.goForward();
+    await waitForItems(3);
+    assert.deepEqual(await changes(), [{ bounds: null }, { mode: 'choropleth' }]);
+
+    await button('Zoom in map').click();
+    await page.waitForFunction(() => window.travelChanges.length >= 3);
+    const zoomed = (await changes())[2].bounds;
+    assert.ok(zoomed && zoomed.maxLat > zoomed.minLat);
+    await button('Filter catalog to items in current map view').click();
+    const selection = () => page.locator('main').getAttribute('data-selection');
+    const applied = await selection();
+    assert.ok(applied);
+    await page.goBack();
+    await page.waitForFunction(() => history.state.bounds === null);
+    await page.goForward();
+    await page.waitForFunction(() => history.state.bounds !== null);
+    assert.equal(await selection(), applied);
+    assert.equal((await changes()).length, 3);
+
+    // A drag can span many move events. The destination is one history
+    // entry, while the selection remains the pre-drag rectangle.
+    await stage.scrollIntoViewIfNeeded();
+    const rect = await stage.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width * 0.65, rect.y + rect.height / 2, { steps: 8 });
+    assert.equal((await changes()).length, 3);
+    await page.mouse.up();
+    await page.waitForFunction(() => window.travelChanges.length >= 4);
+    await page.goBack();
+    assert.deepEqual(await page.evaluate(() => history.state.bounds), zoomed);
+    assert.equal(await selection(), applied);
+
+    if (canvas) {
+      // Traverse before the wheel debounce can commit. A stale timer
+      // would overwrite the new camera and remove Forward.
+      await page.evaluate(() => {
+        window.getChart().dispatchAction({
+          type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: 30, dy: 0,
+        });
+        history.back();
+      });
+      await page.waitForFunction(() => history.state.bounds === null);
+      // The count query settles after the wheel timer would have run.
+      await page.waitForFunction(() =>
+        window.getChart().getOption().geo[0].zoom < 1.2 &&
+        document.querySelector('.world-map-card .card-subtitle').textContent.includes(' in view')
+      );
+      await page.goForward();
+      assert.deepEqual(await page.evaluate(() => history.state.bounds), zoomed);
+    }
+    assert.equal((await changes()).length, 4);
+    if (canvas) {
+      // Applying a filter within a wheel burst must record the camera first.
+      const count = await page.evaluate(() => {
+        window.getChart().dispatchAction({
+          type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: 40, dy: 0,
+        });
+        document.querySelector('.map-viewport-filter-btn').click();
+        return window.travelChanges.length;
+      });
+      assert.equal(count, 5);
+    }
+    assert.deepEqual(errors, []);
+  });
+
   test(`${renderer} keeps counts and the applied selection aligned with the map`, async t => {
     const canvas = renderer === 'ECharts';
     const { page, errors, stage, button, subtitle, waitForItems } = await openMap(t, canvas);

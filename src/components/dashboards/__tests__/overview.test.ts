@@ -8,6 +8,8 @@ import { OverviewDashboard } from '../OverviewDashboard';
 function renderOverview(media: MediaFilter) {
   return renderToStaticMarkup(createElement(OverviewDashboard, {
     theme: 'light',
+    yearCameraMode: 'stacked_bar',
+    onChangeYearCameraMode: () => {},
     filters: { ...createDefaultFilters(), media },
     metadata: {
       sourceFileName: 'example.lrcat', ingestedAt: '2026-01-01T00:00:00Z', parquetBytes: 123,

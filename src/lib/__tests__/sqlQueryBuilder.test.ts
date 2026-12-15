@@ -95,6 +95,18 @@ describe('sqlQueryBuilder', () => {
     expect(buildWhereClause(invalidViewport)).not.toContain('lat BETWEEN');
   });
 
+  it('unions models and brands within each picker before excluding individual models', () => {
+    const sql = buildWhereClause({
+      ...createDefaultFilters(),
+      cameras: ['Body'], cameraBrands: ['A'], excludedCameras: ["A's old body"],
+      lenses: ['50mm'], lensBrands: ['B'], excludedLenses: ["B's zoom"],
+    });
+    expect(sql).toContain(
+      "(camera IN ('Body') OR camera_brand IN ('A')) AND camera NOT IN ('A''s old body')" +
+      " AND (lens IN ('50mm') OR lens_brand IN ('B')) AND lens NOT IN ('B''s zoom')"
+    );
+  });
+
   it('builds parenthesized facet conditions omitting the target facet', () => {
     const f = createDefaultFilters();
     f.cameras = ['Sony A7 IV'];

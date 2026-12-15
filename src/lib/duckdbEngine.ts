@@ -43,6 +43,7 @@ import {
 } from './defaultCleanupRules';
 import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
+import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
 import { groupLensReview, resolveLenses, type LensContext, type LensBodyGroup } from './lensReview';
 
@@ -76,8 +77,31 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
 
 export interface BrandedFilterOption {
   value: string;
-  brand: string;
+  brands: string[];
   count: number;
+}
+
+// Cleanup can give two brands a shared display name. Count brand and
+// model alternatives separately so each matches its own SQL predicate.
+function gearOptions(rows: { value: string; brand: string; count: number }[]) {
+  const byModel = new Map<string, BrandedFilterOption>();
+  const byBrand = new Map<string, number>();
+  for (const row of rows) {
+    const value = String(row.value);
+    const brand = String(row.brand ?? 'Unknown');
+    const count = Number(row.count);
+    const model = byModel.get(value) ?? { value, brands: [] as string[], count: 0 };
+    model.brands.push(brand);
+    model.count += count;
+    byModel.set(value, model);
+    byBrand.set(brand, (byBrand.get(brand) ?? 0) + count);
+  }
+  const byCount = (a: { value: string; count: number }, b: { value: string; count: number }) =>
+    b.count - a.count || a.value.localeCompare(b.value);
+  return {
+    models: [...byModel.values()].sort(byCount),
+    brands: Array.from(byBrand, ([value, count]) => ({ value, count })).sort(byCount),
+  };
 }
 
 export interface FilterOptions {
@@ -292,6 +316,8 @@ export class DuckDbEngine {
 
   private initPromise: Promise<void> | null = null;
   private hasData = false;
+  private brandIndex = indexGearBrands([]);
+  get gearBrands() { return this.brandIndex; }
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
@@ -413,6 +439,7 @@ export class DuckDbEngine {
       this.clear();
       this.session = candidate.session;
       this.hasData = candidate.hasData;
+      this.brandIndex = candidate.brandIndex;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
       return result;
     } catch (error) {
@@ -549,6 +576,7 @@ export class DuckDbEngine {
     const retired = this.session;
     this.session = null;
     this.hasData = false;
+    this.brandIndex = indexGearBrands([]);
     this.lastEmbeddedMetadata = null;
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
@@ -567,8 +595,16 @@ export class DuckDbEngine {
     await conn.query('BEGIN TRANSACTION');
     try {
       await this.materializeCleanup(rules, decisions);
+      // Facets omit some dates and copies. A model can also belong to
+      // another brand on those rows. Publish the full index only on success.
+      const brands = indexGearBrands(await this.runRows<GearBrandRow>(`
+        SELECT DISTINCT 'cameras' AS kind, camera AS model, camera_brand AS brand FROM photos_clean
+        UNION ALL
+        SELECT DISTINCT 'lenses', lens, lens_brand FROM photos_clean
+      `, 'gear:brands'));
       persist?.();
       await conn.query('COMMIT');
+      this.brandIndex = brands;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
@@ -793,6 +829,7 @@ export class DuckDbEngine {
           })})`;
       const cameraCond = buildFacetCondition(filters, {
         cameras: [],
+        excludedCameras: [],
         cameraBrands: [],
         camerasMatchNone: false,
       });
@@ -810,6 +847,7 @@ export class DuckDbEngine {
       });
       const lensCond = buildFacetCondition(filters, {
         lenses: [],
+        excludedLenses: [],
         lensBrands: [],
         lensesMatchNone: false,
       });
@@ -866,7 +904,7 @@ export class DuckDbEngine {
           'filterOpts:years'
         ),
         this.runRows<{ value: string; brand: string; count: number }>(
-          `SELECT camera AS value, ANY_VALUE(camera_brand) AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          `SELECT camera AS value, camera_brand AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:cameras'
         ),
         this.runRows<{ value: string; count: number }>(
@@ -882,7 +920,7 @@ export class DuckDbEngine {
           'filterOpts:cameraMounts'
         ),
         this.runRows<{ value: string; brand: string; count: number }>(
-          `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY count DESC, value ASC`,
+          `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:lenses'
         ),
         this.runRows<{ value: string; count: number }>(
@@ -926,31 +964,8 @@ export class DuckDbEngine {
         ),
       ]);
 
-      const cameras = cameraRows.map((r) => ({
-        value: String(r.value),
-        brand: String(r.brand ?? 'Unknown'),
-        count: Number(r.count),
-      }));
-      const cameraBrandMap = new Map<string, number>();
-      for (const c of cameras) {
-        cameraBrandMap.set(c.brand, (cameraBrandMap.get(c.brand) ?? 0) + c.count);
-      }
-      const cameraBrands = Array.from(cameraBrandMap.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
-
-      const lenses = lensRows.map((r) => ({
-        value: String(r.value),
-        brand: String(r.brand ?? 'Unknown'),
-        count: Number(r.count),
-      }));
-      const lensBrandMap = new Map<string, number>();
-      for (const l of lenses) {
-        lensBrandMap.set(l.brand, (lensBrandMap.get(l.brand) ?? 0) + l.count);
-      }
-      const lensBrands = Array.from(lensBrandMap.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+      const { models: cameras, brands: cameraBrands } = gearOptions(cameraRows);
+      const { models: lenses, brands: lensBrands } = gearOptions(lensRows);
 
       const s = summaryRows[0] ?? {};
       const features = Object.fromEntries(

@@ -120,6 +120,7 @@
 }
 
 .nav-tab {
+  text-decoration: none;
   display: inline-grid;
   grid-template-columns: auto 0fr;
   align-items: center;
@@ -2659,13 +2660,22 @@
 
 .form-group select,
 .form-group input[type='text'],
-.form-group input[type='number'] {
+.form-group input[type='number'],
+.form-group #view-link {
   inline-size: 100%;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 7px 10px;
   font-size: 13px;
+}
+
+#view-link {
+  field-sizing: content;
+  min-block-size: 3em;
+  max-block-size: 9em;
+  overflow-wrap: anywhere;
+  resize: vertical;
 }
 
 .preset-list {

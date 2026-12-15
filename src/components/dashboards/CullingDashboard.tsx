@@ -73,13 +73,25 @@ function filteredShare(part: number, total: number): string {
   return pct ? `${pct} of filtered items` : 'No matching items';
 }
 
+type CullingRate = keyof typeof CULLING_RATE_LABELS;
+
+interface CullingDashboardProps extends DashboardProps {
+  cameraRate: CullingRate;
+  lensRate: CullingRate;
+  onChangeCameraRate: (metric: CullingRate) => void;
+  onChangeLensRate: (metric: CullingRate) => void;
+}
+
 type RateChartProps = Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
   dimension: 'camera' | 'lens';
+  metric: CullingRate;
+  onChangeMetric: (metric: CullingRate) => void;
   onSelect: (name: string) => void;
 };
 
-function CullingRateChart({ dimension, filters, theme, onOpenInExplorer, onSelect }: RateChartProps) {
-  const [metric, setMetric] = useState<keyof typeof CULLING_RATE_LABELS>('pick_rate');
+function CullingRateChart({
+  dimension, metric, onChangeMetric, filters, theme, onOpenInExplorer, onSelect,
+}: RateChartProps) {
   const config = useMemo<ExplorerChartConfig>(() => ({
     chartType: 'hbar', xDim: dimension, yDim: dimension, breakdownDim: 'none',
     metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
@@ -99,8 +111,8 @@ function CullingRateChart({ dimension, filters, theme, onOpenInExplorer, onSelec
       option={option}
       headerRight={
         <div className="segmented" role="group" aria-label={`${label} rate`}>
-          <button type="button" aria-pressed={picks} onClick={() => setMetric('pick_rate')}>Picks</button>
-          <button type="button" aria-pressed={!picks} onClick={() => setMetric('rated_3_plus_rate')}>3★+</button>
+          <button type="button" aria-pressed={picks} onClick={() => onChangeMetric('pick_rate')}>Picks</button>
+          <button type="button" aria-pressed={!picks} onClick={() => onChangeMetric('rated_3_plus_rate')}>3★+</button>
         </div>
       }
       onPointClick={p => onSelect(p.name)}
@@ -110,11 +122,15 @@ function CullingRateChart({ dimension, filters, theme, onOpenInExplorer, onSelec
 }
 
 export function CullingDashboard({
+  cameraRate,
+  lensRate,
+  onChangeCameraRate,
+  onChangeLensRate,
   filters,
   theme,
   onCrossFilter,
   onOpenInExplorer,
-}: DashboardProps) {
+}: CullingDashboardProps) {
   const [loading, setLoading] = useState(true);
   const [kpis, setKpis] = useState(EMPTY_SUMMARY_KPIS);
   const [devStats, setDevStats] = useState<DevelopStats | null>(null);
@@ -242,6 +258,8 @@ export function CullingDashboard({
       <div className="dashboard-grid">
         <CullingRateChart
           dimension="camera"
+          metric={cameraRate}
+          onChangeMetric={onChangeCameraRate}
           filters={filters}
           theme={theme}
           onOpenInExplorer={onOpenInExplorer}
@@ -251,6 +269,8 @@ export function CullingDashboard({
         />
         <CullingRateChart
           dimension="lens"
+          metric={lensRate}
+          onChangeMetric={onChangeLensRate}
           filters={filters}
           theme={theme}
           onOpenInExplorer={onOpenInExplorer}

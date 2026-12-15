@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { configureExplorer } from '../../lib/explorerRules';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import type { ExplorerChartConfig, MetricKey } from '../../types/photo';
@@ -15,7 +16,8 @@ const base: ExplorerChartConfig = {
 const shared = { filters: createDefaultFilters(), theme: 'light' as const };
 function render(changes: Partial<ExplorerChartConfig>) {
   return renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, seedConfig: { ...base, ...changes }, onSaveChart: () => {},
+    ...shared, config: configureExplorer({ ...base, ...changes }),
+    onChangeConfig: () => {}, onSaveChart: () => {},
   }));
 }
 

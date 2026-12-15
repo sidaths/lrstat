@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:navigation": "node --test scripts/test-navigation.mjs",
     "test:viewport": "node --test scripts/test-map-viewport.mjs",
     "test:offline": "node --test scripts/test-offline.mjs",
     "test:ingestion": "node --test scripts/test-ingestion.mjs",

@@ -1,3 +1,4 @@
+import { coveredByBrand } from '../lib/gearBrands';
 import {
   useCallback,
   useEffect,
@@ -13,7 +14,6 @@ import { ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
   createDefaultDropdownValue,
-  getLinkedGroupCheckState,
   isDropdownValueActive,
   matchesSearch,
   resolveSearchEnter,
@@ -22,8 +22,9 @@ import {
   setRangeBounds,
   setToggleValue,
   toggleCheckboxOption,
+  toggleModelExclusion,
+  withMissingSelections,
   type CheckboxSectionConfig,
-  type CheckboxSectionValue,
   type FilterDropdownValue,
   type FilterOptionItem,
   type FilterSectionConfig,
@@ -85,7 +86,7 @@ export function SearchableFilterDropdown({
   headerLabel,
   defaultSummary,
   summary,
-  sections,
+  sections: suppliedSections,
   value,
   onApply,
   onReset,
@@ -94,6 +95,10 @@ export function SearchableFilterDropdown({
   searchPlaceholder = 'Search...',
   popoverWidth = 360,
 }: SearchableFilterDropdownProps) {
+  const sections = useMemo(
+    () => withMissingSelections(suppliedSections, value),
+    [suppliedSections, value]
+  );
   const reactId = useId();
   const popoverId = `sfd-popover-${id}-${reactId}`;
 
@@ -262,10 +267,15 @@ export function SearchableFilterDropdown({
       }
     };
 
+    const onTraverse = () => closeDiscard(false);
+    window.addEventListener('popstate', onTraverse);
+    window.addEventListener('hashchange', onTraverse);
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
       cancelAnimationFrame(focusTimer);
+      window.removeEventListener('popstate', onTraverse);
+      window.removeEventListener('hashchange', onTraverse);
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
@@ -289,6 +299,9 @@ export function SearchableFilterDropdown({
     };
   }, [draft, getDraftCount, open]);
 
+  const reversedRange = Object.values(draft).some(v =>
+    v.kind === 'range' && v.from !== null && v.to !== null && v.from > v.to
+  );
   const queryActive = searchQuery.trim().length > 0;
 
   const visibleSections = useMemo<
@@ -335,14 +348,10 @@ export function SearchableFilterDropdown({
   ) => {
     if (queryActive && filteredOptions.length === 0) return null;
 
-    const isLinkedParent = Boolean(sec.linkedTargetSectionId);
-    const targetSecId = sec.linkedTargetSectionId ?? sec.id;
-    const targetVal = draft[targetSecId];
-    const targetCheckboxState: CheckboxSectionValue | undefined =
-      targetVal?.kind === 'checkbox' ? targetVal : undefined;
-    const selectedSet = new Set(
-      targetCheckboxState?.mode === 'custom' ? targetCheckboxState.selected : []
-    );
+    const state = draft[sec.id];
+    const selected = new Set(state?.kind === 'checkbox' ? state.selected : []);
+    const excluded = new Set(state?.kind === 'checkbox' ? state.excluded : []);
+    const brands = new Set(draft.brands?.kind === 'checkbox' ? draft.brands.selected : []);
 
     const shownEnabledValues = filteredOptions
       .filter((o) => !o.disabled)
@@ -385,12 +394,9 @@ export function SearchableFilterDropdown({
 
         <div className="sfd-option-list">
           {filteredOptions.map((opt) => {
-            const members = sec.linkedMembersByGroup?.[opt.value] ?? [];
-            const linkedState = isLinkedParent
-              ? getLinkedGroupCheckState(targetCheckboxState, members)
-              : selectedSet.has(opt.value)
-                ? 'checked'
-                : 'unchecked';
+            const isExcluded = excluded.has(opt.value);
+            const covered = sec.modelBrands && coveredByBrand(opt.value, brands, sec.modelBrands);
+            const viaBrand = covered && !isExcluded;
 
             return (
               <div
@@ -400,12 +406,8 @@ export function SearchableFilterDropdown({
                 <label className="sfd-option">
                   <input
                     type="checkbox"
-                    disabled={opt.disabled}
-                    checked={linkedState === 'checked'}
-                    aria-checked={linkedState === 'mixed' ? 'mixed' : linkedState === 'checked'}
-                    ref={(el) => {
-                      if (el) el.indeterminate = linkedState === 'mixed';
-                    }}
+                    disabled={opt.disabled || covered}
+                    checked={viaBrand || selected.has(opt.value)}
                     onChange={() =>
                       setDraft((prev) => toggleCheckboxOption(sections, prev, sec.id, opt.value))
                     }
@@ -413,10 +415,21 @@ export function SearchableFilterDropdown({
                   <span className="sfd-option-label" title={opt.label}>
                     {opt.label}
                   </span>
+                  {viaBrand && <span className="sfd-count">via brand</span>}
                   {opt.count !== undefined && (
                     <span className="sfd-count">{opt.count.toLocaleString()}</span>
                   )}
                 </label>
+                {sec.gear === 'model' && !opt.disabled && (
+                  <button
+                    type="button"
+                    className="sfd-link-btn"
+                    aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
+                    onClick={() => setDraft(prev => toggleModelExclusion(prev, opt.value))}
+                  >
+                    {isExcluded ? 'Excluded ×' : 'Exclude'}
+                  </button>
+                )}
                 {!opt.disabled && (
                   <button
                     type="button"
@@ -732,7 +745,7 @@ export function SearchableFilterDropdown({
 
             <div className="sfd-footer">
               <span className="sfd-footer-meta" aria-live="polite">
-                {liveCount !== null ? `${liveCount.toLocaleString()} matching` : '\u00A0'}
+                {reversedRange ? 'Start must come first' : liveCount !== null ? `${liveCount.toLocaleString()} matching` : '\u00A0'}
               </span>
               <div className="sfd-footer-actions">
                 <button
@@ -755,6 +768,7 @@ export function SearchableFilterDropdown({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={reversedRange}
                   onClick={() => commitAndClose(draft)}
                 >
                   Apply

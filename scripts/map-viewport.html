@@ -3,7 +3,7 @@
 <title>Travel viewport test</title>
 <main class="app-main"></main>
 <script type="module">
-  import { createElement, useState } from 'react';
+  import { createElement, useEffect, useState } from 'react';
   import { createRoot } from 'react-dom/client';
   import '/src/styles/global.css';
   import '/src/styles/app.css';
@@ -24,10 +24,35 @@
   });
   await duckdbEngine.loadFromArrowIPC(encoder.finish(), createDefaultCleanupRules());
 
+  // Exercise controlled navigation separately from the uncontrolled map.
+  // This fixture uses the browser history directly, with no URL codec.
+  const bookmark = location.hash === '#bookmark';
+  if (bookmark) {
+    history.replaceState({
+      mode: 'gps', gpsYearMode: 'stacked_bar', breakdownMode: 'source',
+      bounds: { minLat: 39, maxLat: 43, minLon: 170, maxLon: -170 },
+    }, '');
+    window.travelChanges = [];
+  }
+
   function Fixture() {
     const [filters, setFilters] = useState(createDefaultFilters);
+    const [travel, setTravel] = useState(() => history.state);
+    useEffect(() => {
+      if (!bookmark) return;
+      const restore = event => setTravel(event.state);
+      window.addEventListener('popstate', restore);
+      return () => window.removeEventListener('popstate', restore);
+    }, []);
     return createElement(TravelDashboard, {
       filters, theme: 'light', onOpenInExplorer() {},
+      travel: bookmark ? travel : undefined,
+      onTravelChange: bookmark ? patch => {
+        window.travelChanges.push(patch);
+        const next = { ...history.state, ...patch };
+        history.pushState(next, '');
+        setTravel(next);
+      } : undefined,
       onCrossFilter(patch) {
         document.querySelector('main').dataset.selection = JSON.stringify(patch.locationBounds);
         setFilters(current => ({ ...current, ...patch }));

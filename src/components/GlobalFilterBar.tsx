@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
 import { X } from 'lucide-react';
+import type { ModelBrands } from '../lib/gearBrands';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
-import type {
-  CheckboxSectionValue,
-  FilterDropdownValue,
-  FilterSectionConfig,
+import {
+  gearSelection,
+  type CheckboxSectionValue,
+  type FilterDropdownValue,
+  type FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { createDefaultFilters, EDIT_FEATURE_DEFS } from '../lib/sqlQueryBuilder';
 import { formatBoundsShort } from '../lib/gpsMapUtils';
@@ -32,61 +34,46 @@ const PICK_OPTIONS: { value: Exclude<PickFilter, 'all'>; label: string }[] = [
   { value: 'rejected', label: 'Rejected' },
 ];
 
-function buildBrandMembersMap(
-  brands: readonly { value: string }[],
-  items: readonly { value: string; brand: string }[]
-): Record<string, string[]> {
-  const map: Record<string, string[]> = {};
-  for (const b of brands) {
-    map[b.value] = [];
-  }
-  for (const item of items) {
-    if (!map[item.brand]) map[item.brand] = [];
-    map[item.brand].push(item.value);
-  }
-  return map;
-}
-
-function summarizeGroupedGear(
+function gearPicker(
   gear: 'camera' | 'lens',
-  selectedItems: readonly string[],
-  matchNone: boolean,
-  selectedBrands: readonly string[],
-  brandMembers: Record<string, string[]>
-): string {
-  const pluralNoun = gear === 'camera' ? 'camera models' : 'lenses';
-  if (matchNone) return `No ${pluralNoun} (0)`;
-  if (selectedBrands.length > 0 && selectedItems.length === 0) {
-    return selectedBrands.length === 1
-      ? selectedBrands[0]
-      : `${selectedBrands.length} ${gear} brands`;
-  }
-  if (selectedItems.length === 0) return `All ${pluralNoun}`;
-  if (selectedItems.length === 1) return selectedItems[0];
-
-  const selectedSet = new Set(selectedItems);
-  const fullBrands = Object.entries(brandMembers)
-    .filter(([, members]) => members.length > 0 && members.every((m) => selectedSet.has(m)))
-    .map(([brand, members]) => ({ brand, count: members.length }));
-
-  if (fullBrands.length === 1 && fullBrands[0].count === selectedItems.length) {
-    return `${fullBrands[0].brand} (${selectedItems.length})`;
-  }
-  return `${selectedItems.length} ${pluralNoun}`;
+  brandOptions: FilterOptions['cameraBrands'],
+  modelOptions: FilterOptions['cameras'],
+  modelBrands: ModelBrands,
+  brands: string[],
+  models: string[],
+  excluded: string[],
+  matchNone: boolean
+) {
+  const label = gear === 'camera' ? 'Camera Models' : 'Lens Models';
+  const sections: FilterSectionConfig[] = [
+    {
+      id: 'brands', kind: 'checkbox', gear: 'brand', label: 'Brands',
+      options: brandOptions.map(b => ({ ...b, label: b.value })),
+    },
+    {
+      id: 'models', kind: 'checkbox', gear: 'model', label, modelBrands,
+      options: modelOptions.map(m => ({ ...m, label: m.value })),
+    },
+  ];
+  const value: FilterDropdownValue = {
+    brands: { kind: 'checkbox', mode: brands.length ? 'custom' : 'all', selected: brands },
+    models: {
+      kind: 'checkbox', mode: models.length || matchNone ? 'custom' : 'all',
+      selected: models, excluded,
+    },
+  };
+  const noun = gear === 'camera' ? 'camera models' : 'lenses';
+  const parts = [];
+  if (brands.length) parts.push(brands.length === 1 ? brands[0] : `${brands.length} brands`);
+  if (models.length) parts.push(models.length === 1 ? models[0] : `${models.length} ${noun}`);
+  const included = parts.join(' + ') || `All ${noun}`;
+  const summary = matchNone ? `No ${noun} (0)`
+    : excluded.length ? `${included} · ${excluded.length} excluded` : included;
+  return { sections, value, summary };
 }
 
 export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarProps) {
   const patch = (partial: Partial<GlobalFilters>) => onChange({ ...filters, ...partial });
-
-  const cameraBrandMembers = useMemo(
-    () => buildBrandMembersMap(options.cameraBrands, options.cameras),
-    [options.cameraBrands, options.cameras]
-  );
-
-  const lensBrandMembers = useMemo(
-    () => buildBrandMembersMap(options.lensBrands, options.lenses),
-    [options.lensBrands, options.lenses]
-  );
 
   // 1. Years
   const yearSections = useMemo<FilterSectionConfig[]>(
@@ -243,143 +230,35 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     filters.sensorFormatsMatchNone,
   ]);
 
-  // 3. Camera (Brands + Models linked)
-  const cameraSections = useMemo<FilterSectionConfig[]>(
-    () => [
-      {
-        id: 'brands',
-        kind: 'checkbox',
-        label: 'Brands',
-        linkedTargetSectionId: 'models',
-        linkedMembersByGroup: cameraBrandMembers,
-        options: options.cameraBrands.map((b) => ({
-          value: b.value,
-          label: b.value,
-          count: b.count,
-        })),
-      },
-      {
-        id: 'models',
-        kind: 'checkbox',
-        label: 'Camera Models',
-        options: options.cameras.map((c) => ({
-          value: c.value,
-          label: c.value,
-          count: c.count,
-          keywords: [c.brand],
-        })),
-      },
-    ],
-    [cameraBrandMembers, options.cameraBrands, options.cameras]
-  );
+  // 3. A brand follows new catalog members. An explicit model list stays fixed.
+  const { gearBrands } = duckdbEngine;
+  const camera = useMemo(() => gearPicker(
+    'camera', options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
+    filters.cameras, filters.excludedCameras, filters.camerasMatchNone
+  ), [options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
+    filters.cameras, filters.excludedCameras, filters.camerasMatchNone]);
 
-  const cameraValue = useMemo<FilterDropdownValue>(() => {
-    let modelsState: CheckboxSectionValue = { kind: 'checkbox', mode: 'all', selected: [] };
-    if (filters.camerasMatchNone) {
-      modelsState = { kind: 'checkbox', mode: 'custom', selected: [] };
-    } else if (filters.cameras.length > 0) {
-      modelsState = { kind: 'checkbox', mode: 'custom', selected: filters.cameras };
-    } else if (filters.cameraBrands.length > 0) {
-      const expanded = filters.cameraBrands.flatMap((b) => cameraBrandMembers[b] ?? []);
-      modelsState = { kind: 'checkbox', mode: 'custom', selected: expanded };
-    }
-    return {
-      brands: { kind: 'checkbox', mode: 'all', selected: [] },
-      models: modelsState,
-    };
-  }, [cameraBrandMembers, filters.cameraBrands, filters.cameras, filters.camerasMatchNone]);
+  const lens = useMemo(() => gearPicker(
+    'lens', options.lensBrands, options.lenses, gearBrands.lenses, filters.lensBrands,
+    filters.lenses, filters.excludedLenses, filters.lensesMatchNone
+  ), [options.lensBrands, options.lenses, gearBrands.lenses, filters.lensBrands,
+    filters.lenses, filters.excludedLenses, filters.lensesMatchNone]);
 
   const applyCameraDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const m = draft.models;
-    if (m?.kind !== 'checkbox' || m.mode === 'all') {
-      return { ...filters, cameras: [], camerasMatchNone: false, cameraBrands: [] };
-    }
-    if (m.selected.length === 0) {
-      return { ...filters, cameras: [], camerasMatchNone: true, cameraBrands: [] };
-    }
-    return { ...filters, cameras: m.selected, camerasMatchNone: false, cameraBrands: [] };
-  };
-
-  const cameraSummary = useMemo(
-    () =>
-      summarizeGroupedGear(
-        'camera',
-        filters.cameras,
-        filters.camerasMatchNone,
-        filters.cameraBrands,
-        cameraBrandMembers
-      ),
-    [cameraBrandMembers, filters.cameraBrands, filters.cameras, filters.camerasMatchNone]
-  );
-
-  // 3. Lens (Brands + Models linked)
-  const lensSections = useMemo<FilterSectionConfig[]>(
-    () => [
-      {
-        id: 'brands',
-        kind: 'checkbox',
-        label: 'Brands',
-        linkedTargetSectionId: 'models',
-        linkedMembersByGroup: lensBrandMembers,
-        options: options.lensBrands.map((b) => ({
-          value: b.value,
-          label: b.value,
-          count: b.count,
-        })),
-      },
-      {
-        id: 'models',
-        kind: 'checkbox',
-        label: 'Lens Models',
-        options: options.lenses.map((l) => ({
-          value: l.value,
-          label: l.value,
-          count: l.count,
-          keywords: [l.brand],
-        })),
-      },
-    ],
-    [lensBrandMembers, options.lensBrands, options.lenses]
-  );
-
-  const lensValue = useMemo<FilterDropdownValue>(() => {
-    let modelsState: CheckboxSectionValue = { kind: 'checkbox', mode: 'all', selected: [] };
-    if (filters.lensesMatchNone) {
-      modelsState = { kind: 'checkbox', mode: 'custom', selected: [] };
-    } else if (filters.lenses.length > 0) {
-      modelsState = { kind: 'checkbox', mode: 'custom', selected: filters.lenses };
-    } else if (filters.lensBrands.length > 0) {
-      const expanded = filters.lensBrands.flatMap((b) => lensBrandMembers[b] ?? []);
-      modelsState = { kind: 'checkbox', mode: 'custom', selected: expanded };
-    }
+    const { brands, models, excluded, matchNone } = gearSelection(draft);
     return {
-      brands: { kind: 'checkbox', mode: 'all', selected: [] },
-      models: modelsState,
+      ...filters, cameras: models, cameraBrands: brands,
+      excludedCameras: excluded, camerasMatchNone: matchNone,
     };
-  }, [filters.lensBrands, filters.lenses, filters.lensesMatchNone, lensBrandMembers]);
+  };
 
   const applyLensDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const m = draft.models;
-    if (m?.kind !== 'checkbox' || m.mode === 'all') {
-      return { ...filters, lenses: [], lensesMatchNone: false, lensBrands: [] };
-    }
-    if (m.selected.length === 0) {
-      return { ...filters, lenses: [], lensesMatchNone: true, lensBrands: [] };
-    }
-    return { ...filters, lenses: m.selected, lensesMatchNone: false, lensBrands: [] };
+    const { brands, models, excluded, matchNone } = gearSelection(draft);
+    return {
+      ...filters, lenses: models, lensBrands: brands,
+      excludedLenses: excluded, lensesMatchNone: matchNone,
+    };
   };
-
-  const lensSummary = useMemo(
-    () =>
-      summarizeGroupedGear(
-        'lens',
-        filters.lenses,
-        filters.lensesMatchNone,
-        filters.lensBrands,
-        lensBrandMembers
-      ),
-    [filters.lensBrands, filters.lenses, filters.lensesMatchNone, lensBrandMembers]
-  );
 
   // 4. Location (Optional Custom Map Area + GPS radio + Countries checkboxes + Offline GPS toggle)
   const locationSections = useMemo<FilterSectionConfig[]>(() => {
@@ -502,6 +381,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   ]);
 
   // 5. Rating (Star ratings + Pick flags + Color labels)
+  const showColors = options.colorLabels.length > 0 || filters.colorLabels.length > 0 || filters.colorLabelsMatchNone;
   const ratingSections = useMemo<FilterSectionConfig[]>(() => {
     const secs: FilterSectionConfig[] = [
       {
@@ -527,7 +407,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
       },
     ];
 
-    if (options.colorLabels.length > 0) {
+    if (showColors) {
       secs.push({
         id: 'colorLabels',
         kind: 'checkbox',
@@ -540,7 +420,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
       });
     }
     return secs;
-  }, [options.colorLabels, options.pickCounts, options.ratingCounts]);
+  }, [options.colorLabels, options.pickCounts, options.ratingCounts, showColors]);
 
   const ratingValue = useMemo<FilterDropdownValue>(() => {
     let stars: CheckboxSectionValue = { kind: 'checkbox', mode: 'all', selected: [] };
@@ -566,7 +446,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     }
 
     const res: FilterDropdownValue = { stars, flags };
-    if (options.colorLabels.length > 0) {
+    if (showColors) {
       res.colorLabels = filters.colorLabelsMatchNone
         ? { kind: 'checkbox', mode: 'custom', selected: [] }
         : filters.colorLabels.length > 0
@@ -583,7 +463,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     filters.picksMatchNone,
     filters.ratings,
     filters.ratingsMatchNone,
-    options.colorLabels.length,
+    showColors,
   ]);
 
   const applyRatingDraft = (draft: FilterDropdownValue): GlobalFilters => {
@@ -613,10 +493,12 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     return {
       ...filters,
       minRating: 0,
-      ratings,
+      // Only these two facets have a fixed, exhaustive set of choices.
+      ratings: STAR_VALUES.every(r => ratings.includes(r)) ? [] : ratings,
       ratingsMatchNone,
-      pick: 'all',
-      picks,
+      // The pie chart toggles the same single flag before and after a reload.
+      pick: picks.length === 1 ? picks[0] : 'all',
+      picks: picks.length === 1 || PICK_OPTIONS.every(p => picks.includes(p.value)) ? [] : picks,
       picksMatchNone,
       colorLabels,
       colorLabelsMatchNone,
@@ -826,8 +708,32 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   const showClockResets = filters.media !== 'photos' && filters.excludeInvalidDates
     && (options.suspectedClockResetCount > 0 || filters.includeSuspectedClockResets);
 
-  // Chart-only cross-filter chips
+  // Filters without a permanent picker and model exclusions.
   const crossFilterChips: { label: string; clear: () => void }[] = [];
+  if (!filters.excludeInvalidDates) {
+    crossFilterChips.push({
+      label: 'Include invalid dates',
+      clear: () => patch({ excludeInvalidDates: true }),
+    });
+  }
+  if (!filters.excludeVirtualCopies) {
+    crossFilterChips.push({
+      label: 'Include virtual copies',
+      clear: () => patch({ excludeVirtualCopies: true }),
+    });
+  }
+  for (const name of filters.excludedCameras) {
+    crossFilterChips.push({
+      label: `Exclude camera · ${name}`,
+      clear: () => patch({ excludedCameras: filters.excludedCameras.filter(c => c !== name) }),
+    });
+  }
+  for (const name of filters.excludedLenses) {
+    crossFilterChips.push({
+      label: `Exclude lens · ${name}`,
+      clear: () => patch({ excludedLenses: filters.excludedLenses.filter(l => l !== name) }),
+    });
+  }
   if (filters.focalLength35mmBucket) {
     crossFilterChips.push({
       label: `Focal (35mm): ${filters.focalLength35mmBucket}`,
@@ -890,10 +796,11 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   }
 
   const hasAnyActiveFilter =
+    filters.includeSuspectedClockResets ||
     yearSummary !== 'All years' ||
     cameraSpecsSummary !== 'All specs' ||
-    cameraSummary !== 'All camera models' ||
-    lensSummary !== 'All lenses' ||
+    camera.summary !== 'All camera models' ||
+    lens.summary !== 'All lenses' ||
     locationSummary !== 'All locations' ||
     ratingSummary !== 'All ratings' ||
     editSummary !== 'All edits' ||
@@ -936,9 +843,9 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           label="Camera Models"
           headerLabel="Camera Models"
           defaultSummary="All camera models"
-          summary={cameraSummary}
-          sections={cameraSections}
-          value={cameraValue}
+          summary={camera.summary}
+          sections={camera.sections}
+          value={camera.value}
           searchPlaceholder="Search camera brands or models..."
           onApply={(d) => onChange(applyCameraDraft(d))}
           getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraDraft(d))}
@@ -949,9 +856,9 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
           label="Lenses"
           headerLabel="Lenses"
           defaultSummary="All lenses"
-          summary={lensSummary}
-          sections={lensSections}
-          value={lensValue}
+          summary={lens.summary}
+          sections={lens.sections}
+          value={lens.value}
           searchPlaceholder="Search brands or lenses..."
           onApply={(d) => onChange(applyLensDraft(d))}
           getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensDraft(d))}

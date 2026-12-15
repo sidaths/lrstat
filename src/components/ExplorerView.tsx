@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BarChartHorizontal,
@@ -13,7 +13,17 @@ import { buildExplorerCardOptions, EChartCard } from './EChart';
 import { PanelCard } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { formatChartDataSummary } from '../lib/chartOptions';
-import { CULLING_RATE_LABELS, configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
+import {
+  BREAKDOWN_GROUPS,
+  CHART_TYPE_GROUPS,
+  DEFAULT_EXPLORER_CONFIG,
+  DIMENSION_GROUPS,
+  DIMENSION_LABELS,
+  METRIC_GROUPS,
+  METRIC_LABELS,
+  SORT_ORDER_GROUPS,
+} from '../lib/explorerOptions';
+import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
 import {
@@ -22,219 +32,20 @@ import {
 } from '../lib/selectDropdownState';
 import type {
   ChartKind,
-  DimensionKey,
   ExplorerChartConfig,
   GlobalFilters,
-  MetricKey,
   SavedChart,
   SavedChartHeight,
   SavedChartWidth,
-  SortOrder,
 } from '../types/photo';
 
 interface ExplorerViewProps {
   filters: GlobalFilters;
   theme: 'dark' | 'light';
-  seedConfig: ExplorerChartConfig | null;
+  config: ExplorerChartConfig;
+  onChangeConfig: (config: ExplorerChartConfig) => void;
   onSaveChart: (chart: SavedChart) => void;
 }
-
-const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
-  {
-    id: 'bar',
-    label: 'Bar Charts',
-    options: [
-      { value: 'bar', label: 'Bar (Vertical)', keywords: ['column', 'vertical'] },
-      { value: 'hbar', label: 'Bar (Horizontal)', keywords: ['row', 'ranking'] },
-      { value: 'stacked_bar', label: 'Stacked Bar (Vertical)', keywords: ['series', 'breakdown'] },
-      { value: 'stacked_bar_100', label: '100% Stacked Bar (Vertical)', keywords: ['share', 'percent', 'mix'] },
-      { value: 'stacked_hbar', label: 'Stacked Bar (Horizontal)', keywords: ['series', 'breakdown'] },
-      { value: 'stacked_hbar_100', label: '100% Stacked Bar (Horizontal)', keywords: ['share', 'percent', 'mix'] },
-    ],
-  },
-  {
-    id: 'trend',
-    label: 'Trend & Distribution',
-    options: [
-      { value: 'line', label: 'Line', keywords: ['trend', 'median', 'series'] },
-      { value: 'area', label: 'Area', keywords: ['distribution', 'median', 'filled'] },
-    ],
-  },
-  {
-    id: 'spatial',
-    label: 'Part-to-Whole & Spatial',
-    options: [
-      { value: 'pie', label: 'Donut / Pie', keywords: ['share', 'proportion', 'ring'] },
-      { value: 'treemap', label: 'Treemap', keywords: ['hierarchy', 'proportion'] },
-      { value: 'heatmap', label: '2D Heatmap', keywords: ['matrix', 'grid', 'x y'] },
-      { value: 'world_map', label: 'World Map', keywords: ['geo', 'country', 'choropleth'] },
-    ],
-  },
-  {
-    id: 'data',
-    label: 'Raw Data',
-    options: [
-      { value: 'table', label: 'Data Table', keywords: ['rows', 'csv', 'grid'] },
-    ],
-  },
-];
-
-const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
-  {
-    id: 'time',
-    label: 'Time & Cadence',
-    options: [
-      { value: 'year', label: 'Year', keywords: ['annual', 'timeline'] },
-      { value: 'year_month', label: 'Year-Month', keywords: ['monthly', 'timeline'] },
-      { value: 'month', label: 'Month of Year', keywords: ['seasonal', 'calendar'] },
-      { value: 'day_of_week', label: 'Day of Week', keywords: ['weekday', 'weekend'] },
-      { value: 'hour', label: 'Hour of Day', keywords: ['time', 'cadence', '24h'] },
-    ],
-  },
-  {
-    id: 'camera',
-    label: 'Camera & Sensor',
-    options: [
-      { value: 'camera', label: 'Camera Model', keywords: ['body', 'model'] },
-      { value: 'camera_brand', label: 'Camera Brand', keywords: ['make', 'manufacturer'] },
-      { value: 'sensor_format', label: 'Sensor Format', keywords: ['full frame', 'aps-c', 'mft'] },
-      { value: 'camera_type', label: 'Camera Type', keywords: ['mirrorless', 'dslr', 'phone'] },
-      { value: 'camera_mount', label: 'Lens Mount', keywords: ['mount', 'ef', 'rf', 'fe'] },
-      { value: 'crop_factor', label: 'Crop Factor', keywords: ['multiplier', 'sensor'] },
-    ],
-  },
-  {
-    id: 'optics',
-    label: 'Lens & Optics',
-    options: [
-      { value: 'lens', label: 'Lens', keywords: ['glass', 'optic'] },
-      { value: 'lens_brand', label: 'Lens Brand', keywords: ['sigma', 'tamron', 'zeiss'] },
-      { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
-      { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
-      { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },
-      { value: 'aperture_35mm_bucket', label: 'Aperture (35mm DoF Eq.)', keywords: ['dof', 'depth of field', 'equivalent'] },
-    ],
-  },
-  {
-    id: 'exposure',
-    label: 'Exposure',
-    options: [
-      { value: 'shutter_bucket', label: 'Shutter Speed Bucket', keywords: ['exposure', 'seconds'] },
-      { value: 'iso_bucket', label: 'ISO Bucket', keywords: ['sensitivity', 'gain'] },
-    ],
-  },
-  {
-    id: 'location',
-    label: 'Location & Folders',
-    options: [
-      { value: 'country', label: 'Country', keywords: ['travel', 'nation', 'geo'] },
-      { value: 'state', label: 'State / Region', keywords: ['province', 'geo'] },
-      { value: 'city', label: 'City', keywords: ['town', 'place', 'geo'] },
-      { value: 'gps_status', label: 'GPS Status', keywords: ['coordinates', 'geotag'] },
-      { value: 'location_source', label: 'Location Source', keywords: ['lightroom', 'offline', 'natural earth'] },
-      { value: 'shoot_name', label: 'Shoot / Trip Folder', keywords: ['trip', 'session', 'event'] },
-      { value: 'root_folder', label: 'Root Folder', keywords: ['directory', 'disk', 'path'] },
-    ],
-  },
-  {
-    id: 'culling',
-    label: 'Culling & File',
-    options: [
-      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg', 'cr3'] },
-      { value: 'rating', label: 'Star Rating', keywords: ['stars', 'favorite'] },
-      { value: 'pick_label', label: 'Pick Flag', keywords: ['picked', 'rejected', 'flag'] },
-      { value: 'color_label', label: 'Color Label', keywords: ['red', 'yellow', 'green', 'blue'] },
-      { value: 'orientation', label: 'Orientation', keywords: ['portrait', 'landscape', 'square'] },
-    ],
-  },
-  {
-    id: 'develop',
-    label: 'Develop & AI',
-    options: [
-      { value: 'edit_status', label: 'Edit Status', keywords: ['edited', 'unedited'] },
-      { value: 'edit_state', label: 'Develop State', keywords: ['adjusted', 'reset', 'untouched'] },
-      { value: 'merge_type', label: 'Photo Merge (HDR/Pano)', keywords: ['hdr', 'panorama', 'stitch'] },
-      { value: 'retouch_type', label: 'Retouch / Generative Tool', keywords: ['heal', 'clone', 'generative'] },
-      { value: 'enhance_type', label: 'AI Enhance / Denoise', keywords: ['denoise', 'super resolution'] },
-      { value: 'white_balance', label: 'White Balance', keywords: ['as shot', 'custom', 'wb'] },
-      { value: 'process_version', label: 'Process Version', keywords: ['pv', 'engine'] },
-      { value: 'crop_status', label: 'Crop Status', keywords: ['cropped', 'uncropped', 'aspect'] },
-    ],
-  },
-  {
-    id: 'organization',
-    label: 'Tags & Collections',
-    options: [
-      { value: 'keyword', label: 'Keyword (UNNEST)', keywords: ['tag', 'iptc'] },
-      { value: 'collection', label: 'Collection (UNNEST)', keywords: ['album', 'set'] },
-    ],
-  },
-];
-
-const BREAKDOWN_GROUPS: SelectOptionGroup<DimensionKey | 'none'>[] = [
-  {
-    id: 'none',
-    label: 'Series Mode',
-    options: [
-      { value: 'none', label: 'None (Single Series)', keywords: ['single', 'total', 'flat'] },
-    ],
-  },
-  ...DIMENSION_GROUPS,
-];
-
-const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
-  {
-    id: 'volume',
-    label: 'Volume & Activity',
-    options: [
-      { value: 'count', label: 'Photo Count', keywords: ['total', 'shots', 'number'] },
-      { value: 'pct', label: '% of Total', keywords: ['percent', 'share', 'ratio'] },
-      { value: 'cumulative', label: 'Cumulative Count', keywords: ['running total', 'growth'] },
-      { value: 'distinct_days', label: 'Distinct Shooting Days', keywords: ['active days', 'calendar'] },
-      { value: 'total_megapixels', label: 'Total Megapixels (MP)', keywords: ['resolution', 'pixels'] },
-    ],
-  },
-  {
-    id: 'culling',
-    label: 'Culling & Quality',
-    options: [
-      { value: 'pick_rate', label: CULLING_RATE_LABELS.pick_rate, keywords: ['flag', 'picked', 'selection'] },
-      { value: 'rated_3_plus_rate', label: CULLING_RATE_LABELS.rated_3_plus_rate, keywords: ['stars', 'rating', 'rate'] },
-    ],
-  },
-  {
-    id: 'exif',
-    label: 'Exposure & Optics',
-    options: [
-      { value: 'avg_iso', label: 'Average ISO', keywords: ['sensitivity', 'mean'] },
-      { value: 'median_iso', label: 'Median ISO', keywords: ['sensitivity', 'middle'] },
-      { value: 'avg_focal_length_35mm', label: 'Average Focal Length (35mm)', keywords: ['equivalent', 'mm'] },
-      { value: 'avg_focal_length', label: 'Average Focal Length (Actual)', keywords: ['native', 'mm'] },
-      { value: 'avg_crop_factor', label: 'Average Crop Factor', keywords: ['sensor', 'multiplier'] },
-      { value: 'avg_aperture', label: 'Average Aperture (f/)', keywords: ['f-stop', 'actual'] },
-      { value: 'avg_aperture_35mm', label: 'Average Aperture (35mm DoF Eq.)', keywords: ['dof', 'equivalent'] },
-    ],
-  },
-];
-
-const SORT_ORDER_GROUPS: SelectOptionGroup<SortOrder>[] = [
-  {
-    id: 'metric',
-    label: 'By Metric Value',
-    options: [
-      { value: 'metric_desc', label: 'Metric Descending', keywords: ['highest', 'top'] },
-      { value: 'metric_asc', label: 'Metric Ascending', keywords: ['lowest', 'bottom'] },
-    ],
-  },
-  {
-    id: 'dimension',
-    label: 'By Dimension Order',
-    options: [
-      { value: 'dim_asc', label: 'Dimension Ascending', keywords: ['chronological', 'a-z', 'ascending'] },
-      { value: 'dim_desc', label: 'Dimension Descending', keywords: ['reverse', 'z-a', 'newest'] },
-    ],
-  },
-];
 
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
@@ -259,14 +70,6 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
     ],
   },
 ];
-
-const DIMENSION_LABELS = new Map<DimensionKey, string>(
-  DIMENSION_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
-);
-
-const METRIC_LABELS = new Map<MetricKey, string>(
-  METRIC_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
-);
 
 function renderPresetIcon(chartType: ChartKind) {
   switch (chartType) {
@@ -293,16 +96,7 @@ function renderPresetIcon(chartType: ChartKind) {
 const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
   {
     label: 'Camera Models / Year (100%)',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'camera',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
+    config: DEFAULT_EXPLORER_CONFIG,
   },
   {
     label: 'Lenses / Year',
@@ -449,24 +243,112 @@ const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
   },
 ];
 
-const DEFAULT_CONFIG: ExplorerChartConfig = STARTER_PRESETS[0].config;
+const RANGE_KEYS = [
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
+];
+
+interface ExplorerLimitProps {
+  config: ExplorerChartConfig;
+  target: NonNullable<ReturnType<typeof explorerLimitTarget>>;
+  patch: (changes: Partial<ExplorerChartConfig>) => void;
+}
+
+function ExplorerLimit({ config, target, patch }: ExplorerLimitProps) {
+  const percentile = config.topMode === 'percentile';
+  const value = percentile ? config.topPercentile ?? 90 : config.topN;
+  const [preview, setPreview] = useState<number>();
+  const gesture = useRef<'pointer' | 'keyboard' | 'cancelled' | null>(null);
+  const shown = preview ?? value;
+
+  // Preview locally so one drag or held key leads to one query and one
+  // history entry. A release after Back must never overwrite that entry.
+  useEffect(() => {
+    const discard = () => {
+      if (gesture.current) gesture.current = 'cancelled';
+      setPreview(undefined);
+    };
+    window.addEventListener('popstate', discard);
+    window.addEventListener('hashchange', discard);
+    return () => {
+      window.removeEventListener('popstate', discard);
+      window.removeEventListener('hashchange', discard);
+    };
+  }, []);
+
+  function commit(next: number) {
+    if (next !== value) patch(percentile ? { topPercentile: next } : { topN: next });
+  }
+
+  function finish() {
+    if (gesture.current && gesture.current !== 'cancelled' && preview !== undefined) commit(preview);
+    gesture.current = null;
+    setPreview(undefined);
+  }
+
+  return (
+    <div className="form-group">
+      <div style={{
+        display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6,
+      }}>
+        <label htmlFor="exp-topn">
+          {percentile ? `Top Percentile (${shown}%, max 50)` : `Top N ${target} (${shown})`}
+        </label>
+        <div className="segmented" role="group" aria-label="Series limit mode">
+          <button type="button" aria-pressed={!percentile} onClick={() => patch({ topMode: 'count' })}>
+            Top N
+          </button>
+          <button
+            type="button"
+            aria-pressed={percentile}
+            onClick={() => patch({ topMode: 'percentile', topPercentile: config.topPercentile ?? 90 })}
+          >
+            Percentile
+          </button>
+        </div>
+      </div>
+      <input
+        id="exp-topn"
+        type="range"
+        min={percentile ? 50 : Math.min(3, value)}
+        max={percentile ? 99 : 50}
+        value={shown}
+        onPointerDown={() => { gesture.current = 'pointer'; }}
+        onPointerUp={finish}
+        onPointerCancel={() => { gesture.current = null; setPreview(undefined); }}
+        onKeyDown={e => {
+          if (!e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && RANGE_KEYS.includes(e.key)) {
+            gesture.current = 'keyboard';
+          }
+        }}
+        onKeyUp={e => { if (RANGE_KEYS.includes(e.key)) finish(); }}
+        onBlur={finish}
+        onChange={e => {
+          const next = e.currentTarget.valueAsNumber;
+          if (!gesture.current) commit(next);
+          else if (gesture.current !== 'cancelled') setPreview(next);
+        }}
+      />
+      {percentile && (
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+          Includes top {target} covering {shown}% of shots (max 50)
+        </span>
+      )}
+    </div>
+  );
+}
 
 export function ExplorerView({
   filters,
   theme,
-  seedConfig,
+  config,
+  onChangeConfig,
   onSaveChart,
 }: ExplorerViewProps) {
-  const [config, setConfig] = useState<ExplorerChartConfig>(() => configureExplorer(seedConfig ?? DEFAULT_CONFIG));
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
   const [saveHeight, setSaveHeight] = useState<SavedChartHeight>('half');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (seedConfig) setConfig(configureExplorer(seedConfig));
-  }, [seedConfig]);
 
   const queryConfig = useMemo<ExplorerChartConfig>(
     () => ({
@@ -575,7 +457,14 @@ export function ExplorerView({
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
-  const patch = (p: Partial<ExplorerChartConfig>) => setConfig((c) => configureExplorer({ ...c, ...p }));
+  const patch = (p: Partial<ExplorerChartConfig>) => {
+    const next = configureExplorer({ ...config, ...p });
+    // A map can seed Top 200 and Top 1 is valid only for categories.
+    // Switching charts should show the same limit that the query applies.
+    const target = explorerLimitTarget(next);
+    if (target) next.topN = Math.min(50, Math.max(target === 'series' ? 2 : 1, next.topN));
+    onChangeConfig(next);
+  };
 
   return (
     <div className="explorer-layout">
@@ -587,7 +476,7 @@ export function ExplorerView({
               const isActive =
                 config.chartType === p.config.chartType &&
                 config.xDim === p.config.xDim &&
-                config.yDim === p.config.yDim &&
+                (config.chartType !== 'heatmap' || config.yDim === p.config.yDim) &&
                 config.breakdownDim === p.config.breakdownDim &&
                 config.metric === p.config.metric &&
                 config.sortOrder === p.config.sortOrder;
@@ -598,7 +487,7 @@ export function ExplorerView({
                   className={`preset-chip${isActive ? ' is-active' : ''}`}
                   data-tone={getPresetChartTone(p.config.chartType)}
                   aria-pressed={isActive}
-                  onClick={() => setConfig(p.config)}
+                  onClick={() => onChangeConfig(p.config)}
                 >
                   {renderPresetIcon(p.config.chartType)}
                   <span>{p.label}</span>
@@ -727,69 +616,7 @@ export function ExplorerView({
         )}
 
         {limitTarget && (
-          <div className="form-group">
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-              }}
-            >
-              <label htmlFor="exp-topn">
-                {config.topMode === 'percentile'
-                  ? `Top Percentile (${config.topPercentile ?? 90}%, max 50)`
-                  : `Top N ${limitTarget} (${config.topN})`}
-              </label>
-              <div className="segmented" role="group" aria-label="Series limit mode">
-                <button
-                  type="button"
-                  aria-pressed={config.topMode !== 'percentile'}
-                  onClick={() => patch({ topMode: 'count' })}
-                >
-                  Top N
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={config.topMode === 'percentile'}
-                  onClick={() =>
-                    patch({
-                      topMode: 'percentile',
-                      topPercentile: config.topPercentile ?? 90,
-                    })
-                  }
-                >
-                  Percentile
-                </button>
-              </div>
-            </div>
-            {config.topMode === 'percentile' ? (
-              <>
-                <input
-                  id="exp-topn"
-                  type="range"
-                  min={50}
-                  max={99}
-                  step={1}
-                  value={config.topPercentile ?? 90}
-                  onChange={(e) => patch({ topPercentile: Number(e.target.value) })}
-                />
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Includes top {limitTarget} covering {config.topPercentile ?? 90}% of shots (max 50)
-                </span>
-              </>
-            ) : (
-              <input
-                id="exp-topn"
-                type="range"
-                min={3}
-                max={50}
-                value={config.topN}
-                onChange={(e) => patch({ topN: Number(e.target.value) })}
-              />
-            )}
-          </div>
+          <ExplorerLimit config={config} target={limitTarget} patch={patch} />
         )}
 
         <label className="filter-toggle">
