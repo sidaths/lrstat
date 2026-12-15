@@ -1396,62 +1396,43 @@ export function computeAreaMedian(
 export const MAX_MULTI_SERIES_MEDIANS = 10;
 export const MULTI_SERIES_MEDIAN_ID_PREFIX = '__lrstat_median__:';
 
-/**
- * Returns true if the ECharts option contains per-series median helper series.
- */
-export function hasMultiSeriesMedians(option: EChartsOption): boolean {
-  const seriesArr = Array.isArray(option.series)
-    ? option.series
-    : option.series
-      ? [option.series]
-      : [];
-  return seriesArr.some(
-    (s) =>
-      typeof (s as { id?: unknown })?.id === 'string' &&
-      ((s as { id: string }).id).startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX)
-  );
+interface MedianHelper {
+  id: string;
+  name: string;
+  markLine: {
+    data: Array<{
+      xAxis?: number;
+      lineStyle: Record<string, unknown>;
+      label: { formatter: string };
+    }>;
+  };
 }
 
-/**
- * Builds a partial `series` patch updating multi-series median line opacities
- * and top value-badge visibility for the currently active series (or resetting
- * all multi-series medians to idle when `activeSeriesName` is `null`).
- */
+// Read from our original options. ECharts can merge helper and data series
+// with the same name when it prepares its own legend and tooltip models.
+function medianHelpers(option: EChartsOption): MedianHelper[] {
+  if (!Array.isArray(option.series)) return [];
+  return option.series.filter(s =>
+    typeof s.id === 'string' && s.id.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX)
+  ) as unknown as MedianHelper[];
+}
+
+export function hasMultiSeriesMedians(option: EChartsOption): boolean {
+  return medianHelpers(option).length > 0;
+}
+
+export function seriesMedianLabels(option: EChartsOption) {
+  return medianHelpers(option).map(({ name, markLine }) => ({
+    name, label: markLine.data[0].label.formatter,
+  }));
+}
+
+/** Show the active series' badge while dimming the remaining markers. */
 export function buildActiveMultiSeriesMedianPatch(
   option: EChartsOption,
   activeSeriesName: string | null
 ): EChartsOption | null {
-  const seriesArr = Array.isArray(option.series)
-    ? option.series
-    : option.series
-      ? [option.series]
-      : [];
-
-  type MedianMarkLineDataItem = {
-    xAxis?: number;
-    lineStyle?: Record<string, unknown>;
-    label?: Record<string, unknown>;
-    blur?: Record<string, unknown>;
-  };
-  type MedianHelperSeries = {
-    id?: unknown;
-    name?: unknown;
-    markLine?: {
-      data?: MedianMarkLineDataItem[];
-      [key: string]: unknown;
-    };
-  };
-
-  const helpers = seriesArr.filter((s) => {
-    const item = s as MedianHelperSeries;
-    return (
-      typeof item?.id === 'string' &&
-      item.id.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX) &&
-      Array.isArray(item.markLine?.data) &&
-      item.markLine!.data.length > 0
-    );
-  }) as MedianHelperSeries[];
-
+  const helpers = medianHelpers(option);
   if (helpers.length === 0) {
     return null;
   }
@@ -1462,10 +1443,10 @@ export function buildActiveMultiSeriesMedianPatch(
     const isDimmed = activeSeriesName !== null && !isActive;
     const lineOpacity = isDimmed ? 0.1 : 1;
     const labelOpacity = isActive ? 1 : 0;
-    const baseDataItem = s.markLine!.data![0];
+    const baseDataItem = s.markLine.data[0];
 
     return {
-      id: s.id as string,
+      id: s.id,
       markLine: {
         z: isActive ? 12 : 6,
         blur: {
@@ -1981,7 +1962,7 @@ export function buildSeriesOption(
 
         const normX = (median.xCoord + 0.5) / orderedCategories.length;
         const labelAlign: 'left' | 'right' | 'center' =
-          normX < 0.14 ? 'left' : normX > 0.86 ? 'right' : 'center';
+          normX < 0.35 ? 'left' : normX > 0.65 ? 'right' : 'center';
 
         addedCount += 1;
         series.push({
@@ -2023,7 +2004,9 @@ export function buildSeriesOption(
                   position: 'end',
                   distance: 4,
                   align: labelAlign,
-                  formatter: `Median: ${median.label}`,
+                  formatter: `Median: ${median.label} · ${item.seriesName}`,
+                  overflow: 'truncate',
+                  width: 210,
                   color: labelColor,
                   backgroundColor: tc.tooltipBg,
                   borderColor,
@@ -2111,7 +2094,7 @@ export function buildSeriesOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      confine: isStacked ? true : undefined,
+      confine: isStacked || !!medianXAxis ? true : undefined,
       extraCssText: isStacked
         ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
         : tc.tooltipShadow,

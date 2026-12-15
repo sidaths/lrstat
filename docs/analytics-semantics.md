@@ -224,10 +224,20 @@ Keep Unknown on the axis when requested, with zero weight for position.
 An explicit null median means no marker. An omitted field still permits
 an estimate on charts that only have bucket counts.
 
-When the middle pair spans two buckets, use the bucket of the exact
-median. For example, ISO 100 and 8000 give ISO 4050, in the 4000–6400
-bucket. The midpoint of the tick indices can be several buckets away.
-If that tick is absent, place the marker in the gap either side of it.
+Use the same scale for all cameras, even when the median falls between
+two readings. Place an exact value within the displayed bucket using the
+grouping thresholds. Focal lengths round before grouping, so the 35–49 mm
+bucket covers 34.5 up to 49.5 mm. A 35 mm reading belongs 1/30 of the way
+across that bucket for both Sony and Nikon in the sample. The iPhone's
+26 and 52 mm shots give 39 mm, even with no shots in that bucket.
+
+Interpolate exposure settings logarithmically. Use the centre of each day
+in its actual calendar interval. Centre open ends, mark the gap for an
+absent bucket, and reverse the scale for descending axes. If the raw
+value is unavailable, label a date or EXIF estimate from counts with ≈.
+The welcome preview uses the six precomputed medians with the same chart
+renderer as Explorer. Hover, tap or focus the chart and use the up and
+down arrows to inspect overlapping lines by name.
 
 ## Explorer compatibility
 
