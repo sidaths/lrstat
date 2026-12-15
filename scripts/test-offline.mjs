@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
+import { readBuildVersion } from './build-version.mjs';
 
+const buildVersion = readBuildVersion();
 let browser, server, origin, outDir;
 before(async () => {
   outDir = await mkdtemp(join(tmpdir(), 'lrstat-offline-'));
@@ -263,6 +265,93 @@ test('the centred 2× heading stays as sharp as the same text without scaling', 
   await slide.evaluate(el => el.style.setProperty('scale', '1', 'important'));
   const reference = await contrast();
   assert.ok(reference > 0 && actual >= reference * 0.85, `Heading contrast ${actual} vs ${reference}`);
+});
+
+test('the GitHub link fits the inline mark and only the icon changes colour on hover', async t => {
+  const { page, blocked } = await localPage(t);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto(origin);
+  const link = page.getByRole('contentinfo').getByRole('link', { name: /Source on GitHub/ });
+  const appearance = () => link.evaluate(el => ({
+    fill: getComputedStyle(el.querySelector('path')).fill,
+    text: getComputedStyle(el.closest('footer')).color,
+    background: getComputedStyle(el).backgroundColor,
+    border: getComputedStyle(el).borderStyle,
+    size: [el.offsetWidth, el.offsetHeight],
+  }));
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    const resting = await appearance();
+    assert.equal(resting.fill, resting.text);
+    assert.deepEqual(resting.size, [12, 12]);
+    assert.equal(resting.background, 'rgba(0, 0, 0, 0)');
+    assert.equal(resting.border, 'none');
+    await link.hover();
+    const hovered = await appearance();
+    assert.notEqual(hovered.fill, resting.fill);
+    assert.deepEqual(hovered, { ...resting, fill: hovered.fill });
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await appearance(), resting);
+  }
+  assert.deepEqual(blocked, []);
+});
+
+test('the offline build version has balanced spacing below the footer credit', async t => {
+  const { page, blocked } = await localPage(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(origin);
+  const footer = page.getByRole('contentinfo');
+  const label = footer.locator('.footer-version');
+  const { version, commit } = buildVersion;
+  assert.equal(await label.innerText(), version);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    const layout = await footer.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const credit = el.querySelector('p').getBoundingClientRect();
+      const mark = el.querySelector('.footer-source svg').getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(el.querySelector('.footer-version'));
+      const row = text.getBoundingClientRect();
+      return {
+        creditTop: credit.top - bounds.top,
+        gapAbove: row.top - mark.bottom,
+        gapBelow: bounds.bottom - row.bottom,
+        centreOffset: (row.left + row.right - bounds.left - bounds.right) / 2,
+        fits: row.top >= credit.bottom && row.bottom <= bounds.bottom && el.scrollWidth <= el.clientWidth,
+      };
+    });
+    assert.equal(layout.creditTop, 24);
+    assert.ok(Math.abs(layout.gapAbove - layout.gapBelow) <= 2, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.centreOffset) < 1);
+    assert.ok(layout.fits);
+  }
+  const link = label.getByRole('link');
+  if (commit) {
+    assert.equal(await link.getAttribute('href'), `https://github.com/sidaths/lrstat/commit/${commit}`);
+    assert.equal(await link.getAttribute('title'), `Commit ${commit}`);
+    const colour = () => link.evaluate(el => getComputedStyle(el).color);
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      const resting = await colour();
+      await link.hover();
+      const hover = await colour();
+      assert.notEqual(hover, resting);
+      await page.mouse.move(0, 0);
+      assert.equal(await colour(), resting);
+      await footer.getByRole('link', { name: /Source on GitHub/ }).focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await colour(), hover);
+      await link.blur();
+      await page.emulateMedia({ contrast: 'more' });
+      assert.equal(await colour(), await page.locator('body').evaluate(el => getComputedStyle(el).color));
+      await page.emulateMedia({ contrast: 'no-preference' });
+    }
+  } else {
+    assert.equal(await link.count(), 0);
+  }
+  assert.deepEqual(blocked, []);
 });
 
 test('keyboard users can inspect the Canon and Sony focal medians without loading the sample', async t => {

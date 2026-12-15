@@ -21,6 +21,7 @@
     "test:ingestion": "node --test scripts/test-ingestion.mjs",
     "test:storage": "node --test scripts/test-storage.mjs",
     "test:catalog": "node --test scripts/test-catalog.mjs",
+    "test:visual": "node --test --test-name-pattern=\"^chart visuals\" scripts/test-catalog.mjs",
     "bench:analytics": "vite-node src/benchmarks/analytics.ts",
     "report:performance": "node scripts/report-performance.mjs",
     "test:watch": "vitest",
@@ -35,8 +36,8 @@
     "@maplibre/geojson-vt": "^7.0.1",
     "@maplibre/vt-pbf": "^4.3.5",
     "apache-arrow": "^21.1.0",
-    "echarts": "^5.6.0",
-    "lucide-react": "^0.511.0",
+    "echarts": "^6.1.0",
+    "lucide-react": "^1.91.0",
     "maplibre-gl": "^6.22.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -56,6 +57,6 @@
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "vite-node": "^3.2.4",
-    "vitest": "^3.1.4"
+    "vitest": "^5.1.2"
   }
 }

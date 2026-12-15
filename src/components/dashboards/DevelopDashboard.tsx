@@ -239,6 +239,7 @@ export function DevelopDashboard({
         name: s.name,
         type: isLine ? 'line' : 'bar',
         stack: isLine ? undefined : 'total',
+        symbolSize: isLine ? 4 : undefined,
         smooth: isLine ? 0.25 : undefined,
         triggerLineEvent: isLine ? true : undefined,
         emphasis: { focus: 'series' },

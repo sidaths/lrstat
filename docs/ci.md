@@ -46,6 +46,33 @@ npm run test:browser
   and chart packages get individual reviews. Security fixes can arrive
   sooner. Keep DuckDB and its bundled extensions in sync.
 
+## Chart visual checks
+
+Run `npm run test:visual` with installed Chrome. These checks also run
+inside `test:catalog` and the Chrome job. They use the bundled sample at
+390 px in dark mode and 1320 px in light mode. The tests measure painted
+labels and scales after animation, exercise legend paging and keyboard
+inspection, and decode real screenshots and downloaded PNGs.
+
+The ECharts 6 upgrade moved a gradient up by 10 px while the input options
+stayed unchanged. That is why the [tests](../scripts/chart-visual-cases.mjs)
+compare rendered bounds. The heatmap colour references come from the
+centres of four cells rendered by ECharts 5.6. The export check locates
+the median stroke independently using the sample clock time and axis ticks.
+Both avoid full-image comparisons of platform-specific font rendering.
+
+The navigation case makes the renderer clock advance past its 15 ms
+paint budget while redrawing the Overview heatmap. Switching to Cleanup
+before the next frame reproduces the ZRender 6.1 disposal race even on
+a fast machine. Keep the page error check active through teardown.
+When upgrading the renderer, retry this case without the empty refresh
+in `EChartCard` to see whether the workaround is still needed.
+
+If an intentional palette, sample or layout change breaks a check, inspect
+the affected charts at both widths before updating the references. Preserve
+the space between the labels and scale, the contrast between cells, and the
+alignment of the median with the underlying data.
+
 ## Compare performance
 
 The PR job builds the base and proposed merge separately, then uses the

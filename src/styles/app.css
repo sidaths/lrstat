@@ -1225,7 +1225,8 @@
   z-index: 1;
   background: transparent;
   padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
-  padding-block: 24px max(20px, env(safe-area-inset-bottom));
+  /* Match the visible gap above the version and clear the home indicator. */
+  padding-block: 24px calc(4px + env(safe-area-inset-bottom));
   text-align: center;
   font-size: 13px;
   color: var(--text-secondary);
@@ -1235,14 +1236,27 @@
   white-space: nowrap;
 }
 
-.app-footer a {
+.footer-source {
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  vertical-align: middle;
-  inline-size: 24px;
-  block-size: 24px;
+  vertical-align: -0.125em;
+}
+
+.footer-version {
+  display: block;
+  font-size: 10px;
+  line-height: 20px;
+  color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+@media (prefers-contrast: more) {
+  .footer-version {
+    color: var(--text-primary);
+  }
+}
+
+.app-footer a {
   color: inherit;
+  text-decoration: none;
 }
 
 .app-footer a:is(:hover, :focus-visible) {

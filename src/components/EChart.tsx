@@ -487,6 +487,14 @@ export function EChartCard({
       ro.disconnect();
       appliedOptionRef.current = null;
       chartReadyRef.current?.(null);
+      // ZRender 6.1 can queue another frame even for small heatmaps. Disposal
+      // drops the layers but leaves that paint pending. An empty synchronous
+      // refresh supersedes it without advancing animations or firing finished.
+      const zr = chart.getZr();
+      if (zr.storage.getDisplayList().some(item => item.incremental)) {
+        zr.clear();
+        zr.refreshImmediately(true);
+      }
       chart.dispose();
       chartRef.current = null;
     };
