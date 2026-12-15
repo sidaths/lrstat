@@ -1717,12 +1717,12 @@
   border: 1px solid var(--border-subtle);
 }
 
-/* MapLibre fits the vertical extent of Mercator into its container even
-   when zooming out. A tall card must still be able to show all longitudes. */
+/* WorldMapView fits the overview, then raises this limit as the user
+   zooms in. A regional view can be taller than the map is wide. */
 .gps-map-host > .world-map-canvas {
   position: absolute;
   inset: 0;
-  max-block-size: min(100cqi, var(--map-height, 100cqi));
+  max-block-size: var(--map-height, 100cqi);
   margin-block: auto;
 }
 

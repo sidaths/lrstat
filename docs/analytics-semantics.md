@@ -719,9 +719,12 @@ panning across the date line. Reset also restores the original centre.
 The display atlas omits Antarctica. Centre the overview on the midpoint
 of the projected land bounds. A square Mercator canvas forces MapLibre
 back to the equator and leaves a large empty area below the map. Let the
-canvas grow vertically as the user zooms in. Size it against the outer
-panel so that resizing the canvas cannot undo the user's zoom. Refit the
-world on resize only at overview scale, keeping the chosen longitude.
+canvas grow vertically as the user zooms in. At regional zoom the canvas
+can fill a tall panel. A second limit based on the panel width would
+cut the map off at a square even when the camera can show more latitude.
+Size it against the outer panel so that resizing the canvas cannot undo
+the user's zoom. Refit the world on resize only at overview scale,
+keeping the chosen longitude.
 Regional views keep their zoom, so a larger panel can show more of the
 surrounding area. Resizing never reapplies a location filter.
 

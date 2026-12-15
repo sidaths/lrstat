@@ -219,6 +219,45 @@ for (const renderer of ['MapLibre', 'ECharts']) {
   });
 }
 
+test('MapLibre fills tall panels after zooming and centres the whole world on reset', async t => {
+  const { page, stage, button, waitForItems, errors } = await openMap(t, false, '?dateline#bookmark');
+  await waitForItems(2);
+  const canvas = stage.locator('.maplibregl-canvas');
+  const fillsStage = () => page.waitForFunction(() => {
+    const panel = document.querySelector('.gps-map-stage');
+    const map = panel.querySelector('.maplibregl-canvas');
+    return panel.clientHeight > 0 && map.clientHeight === panel.clientHeight &&
+      map.clientWidth === panel.clientWidth;
+  }, null, { timeout: 5000 });
+
+  // A bookmarked region should fill the panel even when its height exceeds
+  // its width. Test the painted canvas, not just the expanding outer frame.
+  await button('View World Photo Coverage full screen').click();
+  for (const viewport of [{ width: 920, height: 1200 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    assert.ok(await stage.evaluate(el => el.clientHeight > el.clientWidth));
+    await fillsStage();
+  }
+  assert.deepEqual(await page.evaluate(() => window.travelChanges), []);
+
+  await button('Countries').click();
+  await button('Reset map zoom').click();
+  await button('Zoom out map').and(page.locator('button:disabled')).waitFor();
+  const overview = await canvas.boundingBox();
+  const panel = await stage.boundingBox();
+  assert.ok(overview.height < panel.width);
+  assert.ok(Math.abs(overview.y + overview.height / 2 - panel.y - panel.height / 2) < 1);
+
+  await button('Zoom in map').click();
+  await button('Zoom in map').click();
+  await fillsStage();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await fillsStage();
+  await button('Exit full screen for World Photo Coverage').click();
+  await fillsStage();
+  assert.deepEqual(errors, []);
+});
+
 test('ECharts draws both date-line spellings on the visible edge of a cached grid', async t => {
   const { page, errors, button, waitForItems } = await openMap(t, true, '?dateline');
   await button('Clusters').click();
