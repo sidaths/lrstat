@@ -4,7 +4,7 @@ import { Camera, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
   buildActiveLegendPatch,
-  buildActiveMultiSeriesMedianPatch,
+  buildActiveMedianPatch,
   buildCountryMapData,
   buildCountryMapOption,
   buildHeatmapEChartOption,
@@ -13,9 +13,9 @@ import {
   ensureWorldMapRegistered,
   extractLegendNames,
   hasInteractiveSeriesLegend,
-  hasMultiSeriesMedians,
+  hasSeriesMedians,
   isWorldMapRegistered,
-  MULTI_SERIES_MEDIAN_ID_PREFIX,
+  MEDIAN_SERIES_ID_PREFIX,
   resolveResponsiveLegend,
   seriesMedianLabels,
 } from '../lib/chartOptions';
@@ -163,7 +163,7 @@ export function EChartCard({
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const showMap = countryMap && !emptyMessage && !mapUnavailable;
   const hasHost = !emptyMessage && !showMap;
-  const inspectMedians = hasHost && hasMultiSeriesMedians(option);
+  const inspectMedians = hasHost && hasSeriesMedians(option);
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
   const { isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
@@ -209,11 +209,11 @@ export function EChartCard({
       }
     };
 
-    const applyActiveMedianSeries = (nextSeries: string | null) => {
+    const applyActiveMedianSeries = (nextSeries: string | null, selectionChanged = false) => {
       cancelPendingMedianClear();
       if (
         chart.isDisposed() ||
-        (!hasMultiSeriesMedians(optionRef.current) &&
+        (!hasSeriesMedians(optionRef.current) &&
           !hasInteractiveSeriesLegend(optionRef.current))
       ) {
         return;
@@ -222,11 +222,13 @@ export function EChartCard({
         return;
       }
       const prevSeries = activeMedianSeriesRef.current;
-      if (prevSeries === nextSeries) {
+      if (prevSeries === nextSeries && !selectionChanged) {
         return;
       }
       activeMedianSeriesRef.current = nextSeries;
-      const medianPatch = buildActiveMultiSeriesMedianPatch(optionRef.current, nextSeries);
+      const medianPatch = buildActiveMedianPatch(optionRef.current, nextSeries, {
+        selected: legendSelectedRef.current, previous: prevSeries, containerWidth: hostWidthRef.current,
+      });
       const legendPatch = buildActiveLegendPatch(
         optionRef.current,
         hostWidthRef.current || 640,
@@ -314,11 +316,11 @@ export function EChartCard({
       const sel = (params as { selected?: Record<string, boolean> })?.selected;
       if (sel) {
         legendSelectedRef.current = { ...legendSelectedRef.current, ...sel };
-        if (
-          activeMedianSeriesRef.current !== null &&
-          legendSelectedRef.current[activeMedianSeriesRef.current] === false
-        ) {
-          applyActiveMedianSeries(null);
+        const current = activeMedianSeriesRef.current;
+        if (current !== null && legendSelectedRef.current[current] === false) {
+          applyActiveMedianSeries(null, true);
+        } else if (current === null && hasSeriesMedians(optionRef.current)) {
+          applyActiveMedianSeries(null, true);
         }
       }
     });
@@ -330,12 +332,10 @@ export function EChartCard({
         seriesId?: unknown;
       };
       const seriesId = String(p?.seriesId ?? '');
-      const isMedianMarkLine =
-        p?.componentType === 'markLine' && seriesId.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX);
       const isRealSeries =
-        p?.componentType === 'series' && !seriesId.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX);
+        p?.componentType === 'series' && !seriesId.startsWith(MEDIAN_SERIES_ID_PREFIX);
       if (
-        (isRealSeries || isMedianMarkLine) &&
+        isRealSeries &&
         typeof p.seriesName === 'string' &&
         p.seriesName.length > 0
       ) {
@@ -345,7 +345,7 @@ export function EChartCard({
 
     chart.on('mouseout', (params: unknown) => {
       const p = params as { componentType?: unknown };
-      if (p?.componentType === 'series' || p?.componentType === 'markLine') {
+      if (p?.componentType === 'series') {
         scheduleMedianClear();
       }
     });
@@ -386,13 +386,13 @@ export function EChartCard({
         seriesName?: string;
         value?: unknown;
       };
-      if (touch && p.seriesName) applyActiveMedianSeries(p.seriesName);
       if (
         p?.componentType === 'markLine' ||
-        String(p?.seriesId ?? '').startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX)
+        String(p?.seriesId ?? '').startsWith(MEDIAN_SERIES_ID_PREFIX)
       ) {
         return;
       }
+      if (touch && p.seriesName) applyActiveMedianSeries(p.seriesName);
       if (clickRef.current && p?.name !== undefined) {
         clickRef.current({
           name: String(p.name),
@@ -549,7 +549,12 @@ export function EChartCard({
       legendSelectedRef.current
     );
     chartRef.current?.setOption(
-      { legend: resolved.option.legend },
+      {
+        legend: resolved.option.legend,
+        ...buildActiveMedianPatch(optionRef.current, null, {
+          selected: legendSelectedRef.current, containerWidth: hostWidthRef.current,
+        }),
+      },
       { notMerge: false, replaceMerge: ['legend'] }
     );
   };

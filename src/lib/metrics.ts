@@ -17,7 +17,7 @@ type MetricDefinition = {
 } & (
   // Breakdowns project these inputs before grouping. Each photographic
   // measurement also supplies exactly one raw column for a Y median.
-  | { kind: 'measurement'; inputs: readonly [string] }
+  | { kind: 'measurement'; inputs: readonly [string]; medianLabel: string }
   | { kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum'; inputs: readonly string[] }
 );
 
@@ -56,34 +56,41 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   rated_3_plus_rate: rate('rated_3_plus_rate'),
   avg_iso: {
     label: 'Average ISO', kind: 'measurement', unit: 'ISO',
+    medianLabel: 'Median photo ISO',
     inputs: ['iso'], aggregateSql: 'AVG(iso)', decimalPlaces: 1,
   },
   median_iso: {
     label: 'Median ISO', kind: 'measurement', unit: 'ISO',
+    medianLabel: 'Median photo ISO',
     inputs: ['iso'], aggregateSql: 'MEDIAN(iso)', decimalPlaces: 1,
   },
   avg_focal_length_35mm: {
     label: 'Average Focal Length (35mm)', compactLabel: 'Avg Focal Length (35mm)',
+    medianLabel: 'Median photo focal length (35mm)',
     kind: 'measurement', unit: 'mm',
     inputs: ['focal_length_35mm'], aggregateSql: 'AVG(focal_length_35mm)', decimalPlaces: 1,
   },
   avg_focal_length: {
     label: 'Average Focal Length (Actual)', compactLabel: 'Avg Focal Length (Actual)',
+    medianLabel: 'Median photo focal length',
     kind: 'measurement', unit: 'mm',
     inputs: ['focal_length'], aggregateSql: 'AVG(focal_length)', decimalPlaces: 1,
   },
   avg_crop_factor: {
     label: 'Average Crop Factor', compactLabel: 'Avg Crop Factor',
+    medianLabel: 'Median photo crop factor',
     kind: 'measurement', unit: '×',
     inputs: ['sensor_crop_factor'], aggregateSql: 'AVG(sensor_crop_factor)', decimalPlaces: 2,
   },
   avg_aperture: {
     label: 'Average Aperture (f/)', compactLabel: 'Avg Aperture (f/)',
+    medianLabel: 'Median photo aperture',
     kind: 'measurement', unit: 'f/',
     inputs: ['aperture'], aggregateSql: 'AVG(aperture)', decimalPlaces: 2,
   },
   avg_aperture_35mm: {
     label: 'Average Aperture (35mm DoF Eq.)', compactLabel: 'Avg Aperture (35mm DoF Eq.)',
+    medianLabel: 'Median photo aperture (35mm eq.)',
     kind: 'measurement', unit: 'f/',
     inputs: ['aperture_35mm'], aggregateSql: 'AVG(aperture_35mm)', decimalPlaces: 2,
   },

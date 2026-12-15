@@ -3,7 +3,7 @@ import {
   applyResponsiveHeatmapGrid,
   applyResponsiveLegend,
   buildActiveLegendPatch,
-  buildActiveMultiSeriesMedianPatch,
+  buildActiveMedianPatch,
   buildCountryMapData,
   buildHeatmapEChartOption,
   buildSeriesOption,
@@ -19,9 +19,9 @@ import {
   formatChartDataSummary,
   getThemeColors,
   hasInteractiveSeriesLegend,
-  hasMultiSeriesMedians,
+  hasSeriesMedians,
   MAX_MULTI_SERIES_MEDIANS,
-  MULTI_SERIES_MEDIAN_ID_PREFIX,
+  MEDIAN_SERIES_ID_PREFIX,
   resolveResponsiveLegend,
   scaleAdaptiveHeatmapValue,
   unscaleAdaptiveHeatmapValue,
@@ -1376,7 +1376,7 @@ describe('chartOptions theming', () => {
       ],
       'dark'
     );
-    expect(hasMultiSeriesMedians(multiAreaRaw)).toBe(true);
+    expect(hasSeriesMedians(multiAreaRaw)).toBe(true);
     const multiAreaOpt = multiAreaRaw as {
       series: Array<{
         emphasis?: { focus?: string };
@@ -1496,12 +1496,12 @@ describe('chartOptions theming', () => {
     }).series[1];
     expect(singleMedianSeries.silent).toBe(true);
     expect(singleMedianSeries.markLine?.silent).toBe(true);
-    expect(hasMultiSeriesMedians(singleHourRaw)).toBe(true);
+    expect(hasSeriesMedians(singleHourRaw)).toBe(true);
     expect(singleHourRaw.series).toMatchObject([
       { triggerLineEvent: true },
       { markLine: { data: [{ lineStyle: { opacity: 1 }, label: { show: true } }] } },
     ]);
-    expect(buildActiveMultiSeriesMedianPatch(singleHourRaw, null)?.series).toMatchObject([
+    expect(buildActiveMedianPatch(singleHourRaw, null)?.series).toMatchObject([
       { markLine: { data: [{ label: { show: true, formatter: 'Median: 13:00' } }] } },
     ]);
 
@@ -1511,7 +1511,7 @@ describe('chartOptions theming', () => {
         multiFocalRows,
         'dark'
       );
-      expect(hasMultiSeriesMedians(rawOpt)).toBe(true);
+      expect(hasSeriesMedians(rawOpt)).toBe(true);
       const opt = rawOpt as {
         grid: { top: number };
         xAxis: unknown[];
@@ -1553,8 +1553,8 @@ describe('chartOptions theming', () => {
 
       const helper0 = opt.series[2];
       const helper1 = opt.series[3];
-      expect(helper0.id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Sony A7 IV`);
-      expect(helper1.id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Leica Q3`);
+      expect(helper0.id).toBe(`${MEDIAN_SERIES_ID_PREFIX}Sony A7 IV`);
+      expect(helper1.id).toBe(`${MEDIAN_SERIES_ID_PREFIX}Leica Q3`);
       expect(helper0.name).toBe('Sony A7 IV');
       expect(helper1.name).toBe('Leica Q3');
       expect(helper0.xAxisIndex).toBe(1);
@@ -1598,7 +1598,7 @@ describe('chartOptions theming', () => {
       });
 
       // Activating Sony A7 IV reveals only its badge and fades Leica Q3's median line to 0.1
-      const activePatch = buildActiveMultiSeriesMedianPatch(rawOpt, 'Sony A7 IV') as {
+      const activePatch = buildActiveMedianPatch(rawOpt, 'Sony A7 IV') as {
         series: Array<{
           id: string;
           markLine: {
@@ -1613,7 +1613,7 @@ describe('chartOptions theming', () => {
         }>;
       };
       expect(activePatch.series).toHaveLength(2);
-      expect(activePatch.series[0].id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Sony A7 IV`);
+      expect(activePatch.series[0].id).toBe(`${MEDIAN_SERIES_ID_PREFIX}Sony A7 IV`);
       expect(activePatch.series[0].markLine.z).toBe(12);
       expect(activePatch.series[0].markLine.data[0].lineStyle.opacity).toBe(1);
       expect(activePatch.series[0].markLine.data[0].label).toMatchObject({
@@ -1626,7 +1626,7 @@ describe('chartOptions theming', () => {
         lineStyle: { opacity: 1 },
         label: { opacity: 1 },
       });
-      expect(activePatch.series[1].id).toBe(`${MULTI_SERIES_MEDIAN_ID_PREFIX}Leica Q3`);
+      expect(activePatch.series[1].id).toBe(`${MEDIAN_SERIES_ID_PREFIX}Leica Q3`);
       expect(activePatch.series[1].markLine.z).toBe(6);
       expect(activePatch.series[1].markLine.data[0].lineStyle.opacity).toBe(0.1);
       expect(activePatch.series[1].markLine.data[0].label).toMatchObject({
@@ -1639,7 +1639,7 @@ describe('chartOptions theming', () => {
       });
 
       // Clearing active series restores all lines to opacity 1 and hides all badges
-      const resetPatch = buildActiveMultiSeriesMedianPatch(rawOpt, null) as {
+      const resetPatch = buildActiveMedianPatch(rawOpt, null) as {
         series: Array<{
           markLine: {
             z: number;
@@ -1705,7 +1705,7 @@ describe('chartOptions theming', () => {
     expect(cappedOpt.grid.top).toBe(30);
     expect(medianSeries.every((s) => s.markLine!.data[0].label.show === false)).toBe(true);
 
-    const cam1ActivePatch = buildActiveMultiSeriesMedianPatch(cappedRaw, 'Cam 1') as {
+    const cam1ActivePatch = buildActiveMedianPatch(cappedRaw, 'Cam 1') as {
       series: Array<{
         id: string;
         markLine: {
@@ -1720,7 +1720,7 @@ describe('chartOptions theming', () => {
       expect(s.markLine.data[0].label).toMatchObject({ show: false, opacity: 0 });
     }
 
-    const cam11ActivePatch = buildActiveMultiSeriesMedianPatch(cappedRaw, 'Cam 11') as {
+    const cam11ActivePatch = buildActiveMedianPatch(cappedRaw, 'Cam 11') as {
       series: Array<{
         markLine: {
           data: Array<{ lineStyle: { opacity: number }; label: { show: boolean; opacity: number } }>;

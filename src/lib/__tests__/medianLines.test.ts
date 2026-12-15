@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { SVGRenderer } from 'echarts/renderers';
 import {
-  buildActiveMultiSeriesMedianPatch, buildSeriesOption, computeAreaMedian, resolveResponsiveLegend,
+  buildActiveMedianPatch, buildSeriesOption, computeAreaMedian, resolveResponsiveLegend,
   seriesMedianLabels,
 } from '../chartOptions';
 import type { ExplorerRow } from '../duckdbEngine';
@@ -73,7 +73,7 @@ it('keeps the last visible series labelled after a legend change and resize', ()
     chart.setOption(option);
     expect(chart.renderToSVGString()).not.toContain('Median photo ISO');
     chart.dispatchAction({ type: 'legendUnSelect', name: 'B' });
-    chart.setOption(buildActiveMultiSeriesMedianPatch(option, null, { selected: { B: false } })!);
+    chart.setOption(buildActiveMedianPatch(option, null, { selected: { B: false } })!);
     expect(chart.renderToSVGString()).toContain('Median photo ISO: 800<');
     chart.resize({ width: 420, height: 420 });
     chart.setOption(resolveResponsiveLegend(option, 420, 0, { B: false }).option, { notMerge: true });
@@ -117,7 +117,7 @@ it('omits the highlighted camera from the box but retains it in announcements', 
     { ...january, series_val: 'Canon EOS 5D Mark IV', metric_val: 55, y_median: 50 },
     { ...january, series_val: 'Nikon Z 7', metric_val: 30, y_median: 35 },
   ], 'light');
-  const active = buildActiveMultiSeriesMedianPatch(option, 'Nikon Z 7', { containerWidth: 286 });
+  const active = buildActiveMedianPatch(option, 'Nikon Z 7', { containerWidth: 286 });
   expect(active?.series).toMatchObject([
     { markLine: { data: [{ label: { show: false } }] } },
     { markLine: { data: [{ label: { show: true, formatter: 'Photo median: 35 mm' } }] } },
@@ -146,15 +146,15 @@ it('keeps the last horizontal line on exit and shows a box only during inspectio
   };
   expect(visible(chart)).toEqual([{ value: 800, label: null }]);
   // B has no marker but is still a second visible series.
-  expect(visible(buildActiveMultiSeriesMedianPatch(chart, null, { selected: { Other: false } })))
+  expect(visible(buildActiveMedianPatch(chart, null, { selected: { Other: false } })))
     .toEqual([{ value: 800, label: null }]);
-  expect(visible(buildActiveMultiSeriesMedianPatch(chart, null, { selected: { B: false, Other: false } })))
+  expect(visible(buildActiveMedianPatch(chart, null, { selected: { B: false, Other: false } })))
     .toEqual([{ value: 800, label: 'Median photo ISO: 800' }]);
-  expect(visible(buildActiveMultiSeriesMedianPatch(chart, 'Other')))
+  expect(visible(buildActiveMedianPatch(chart, 'Other')))
     .toEqual([{ value: 250, label: 'Median photo ISO: 250' }]);
-  expect(visible(buildActiveMultiSeriesMedianPatch(chart, 'B'))).toEqual([]);
-  expect(visible(buildActiveMultiSeriesMedianPatch(chart, null, { previous: 'Other' })))
+  expect(visible(buildActiveMedianPatch(chart, 'B'))).toEqual([]);
+  expect(visible(buildActiveMedianPatch(chart, null, { previous: 'Other' })))
     .toEqual([{ value: 250, label: null }]);
-  expect(visible(buildActiveMultiSeriesMedianPatch(chart, null, { selected: { Other: false }, previous: 'Other' })))
+  expect(visible(buildActiveMedianPatch(chart, null, { selected: { Other: false }, previous: 'Other' })))
     .toEqual([{ value: 800, label: null }]);
 });

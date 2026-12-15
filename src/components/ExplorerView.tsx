@@ -402,11 +402,10 @@ export function ExplorerView({
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
   const mLabel = metric?.label ?? 'Choose a metric';
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
-  const referenceLabel = reference === 'y'
-    ? mLabel.replace(/^(Average|Median) /, '')
-    : config.xDim === 'year' || config.xDim === 'year_month' ? 'Capture Date'
-    : config.xDim === 'hour' ? 'Capture Time'
-    : xLabel.replace(/ Bucket$/, '');
+  const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
+    : config.xDim === 'year' || config.xDim === 'year_month' ? 'Median Capture Date'
+    : config.xDim === 'hour' ? 'Median Capture Time'
+    : `Median ${xLabel.replace(/ Bucket$/, '')}`;
   const bLabel =
     config.breakdownDim === 'none'
       ? null
@@ -591,7 +590,7 @@ export function ExplorerView({
               checked={medianAxis(config) === reference}
               onChange={event => patch({ median: event.target.checked ? reference : 'off' })}
             />
-            <span>Median {referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
+            <span>{referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
           </label>
         )}
 

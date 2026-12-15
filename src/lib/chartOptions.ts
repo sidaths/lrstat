@@ -23,7 +23,8 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
-import { isPhotoFrequencyMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
@@ -643,6 +644,18 @@ export function resolveResponsiveLegend(
     };
   }
 
+  // A full refresh restores the initial labels. Reapply legend choices so
+  // a lone visible series keeps its label and a hidden series loses its line.
+  if (selected && Object.values(selected).includes(false)) {
+    const patch = buildActiveMedianPatch(option, null, { selected, containerWidth });
+    if (Array.isArray(patch?.series)) {
+      const updates = new Map(patch.series.map(s => [s.id, s]));
+      next.series = seriesArr.map(s => {
+        const update = updates.get(s.id);
+        return update ? { ...s, markLine: { ...s.markLine, ...update.markLine } } : s;
+      });
+    }
+  }
   return {
     option: next,
     page: safePage,
@@ -1089,44 +1102,25 @@ function getBucketOrderAndRanges(dim: BucketedNumericDim): {
   }
 }
 
-function formatBucketedMedianValue(dim: BucketedNumericDim, value: number): string {
-  switch (dim) {
-    case 'focal_length_35mm_bucket':
-    case 'focal_length_bucket': {
-      const rounded = Math.round(value * 10) / 10;
-      return Number.isInteger(rounded) ? `${Math.round(rounded)} mm` : `${rounded.toFixed(1)} mm`;
-    }
-    case 'aperture_bucket':
-    case 'aperture_35mm_bucket': {
-      const rounded = Math.round(value * 10) / 10;
-      return rounded >= 10 && Number.isInteger(rounded)
-        ? `f/${Math.round(rounded)}`
-        : `f/${rounded.toFixed(1)}`;
-    }
-    case 'shutter_bucket':
-      return formatShutterLabel(value);
-    case 'iso_bucket':
-      return `ISO ${Math.round(value).toLocaleString()}`;
+// Give the same raw reading the same precision on both axes. Estimates
+// from histogram counts cannot support the extra digits.
+function formatMeasurementMedian(
+  value: number, unit: typeof METRIC_DEFINITIONS[SeriesConfig['metric']]['unit'], estimate = false
+): string {
+  const rounded = Number(value.toFixed(estimate ? 1 : 2));
+  switch (unit) {
+    case 'ISO': return (estimate ? Math.round(value) : rounded).toLocaleString();
+    case 'f/': return `f/${rounded}`;
+    case '×': return `${rounded}×`;
+    default: return `${rounded} ${unit}`;
   }
 }
 
-export const ORDERED_AREA_MEDIAN_DIMS: ReadonlySet<DimensionKey> = new Set<DimensionKey>([
-  'year',
-  'year_month',
-  'month',
-  'day_of_week',
-  'hour',
-  'sensor_format',
-  'crop_factor',
-  'focal_length_35mm_bucket',
-  'focal_length_bucket',
-  'aperture_bucket',
-  'aperture_35mm_bucket',
-  'shutter_bucket',
-  'iso_bucket',
-  'rating',
-  'process_version',
-]);
+function formatBucketedMedianValue(dim: BucketedNumericDim, value: number, estimate = false): string {
+  if (dim === 'shutter_bucket') return formatShutterLabel(value);
+  if (dim === 'iso_bucket') return `ISO ${formatMeasurementMedian(value, 'ISO', estimate)}`;
+  return formatMeasurementMedian(value, dim.startsWith('aperture_') ? 'f/' : 'mm', estimate);
+}
 
 const STAR_RATING_RE = /^([1-5])\s*★$/;
 const YEAR_CATEGORY_RE = /^(\d{1,4})$/;
@@ -1343,7 +1337,7 @@ export function computeAreaMedian(
           const interpolated = bucketMeta.linear
             ? range[0] + t * (range[1] - range[0])
             : range[0] * (range[1] / range[0]) ** t;
-          label = formatBucketedMedianValue(bucketDim, interpolated);
+          label = formatBucketedMedianValue(bucketDim, interpolated, true);
         }
       }
       return { xCoord, label: isDateSeries || bucketDim ? `≈ ${label}` : label };
@@ -1382,7 +1376,7 @@ export function computeAreaMedian(
           const boundary = bucketMeta.linear
             ? (lowRange[1] + highRange[0]) / 2
             : Math.sqrt(lowRange[1] * highRange[0]);
-          label = formatBucketedMedianValue(bucketDim, boundary);
+          label = formatBucketedMedianValue(bucketDim, boundary, true);
         }
       }
       return { xCoord, label: isDateSeries || bucketDim ? `≈ ${label}` : label };
@@ -1394,14 +1388,22 @@ export function computeAreaMedian(
 }
 
 export const MAX_MULTI_SERIES_MEDIANS = 10;
-export const MULTI_SERIES_MEDIAN_ID_PREFIX = '__lrstat_median__:';
+export const MEDIAN_SERIES_ID_PREFIX = '__lrstat_median__:';
+const MEDIAN_LABEL_INSET = 95; // Plot margins, label padding and distance from the line.
+
+function medianLabelWidth(text: string): number {
+  // measureChartTextWidth uses the legend's 12px font. Labels use 11px.
+  return Math.ceil(measureChartTextWidth(text) * 11 / 12) + 4;
+}
 
 interface MedianHelper {
   id: string;
   name: string;
   markLine: {
     data: Array<{
+      name?: string;
       xAxis?: number;
+      yAxis?: number;
       lineStyle: Record<string, unknown>;
       label: { formatter: string };
     }>;
@@ -1413,37 +1415,65 @@ interface MedianHelper {
 function medianHelpers(option: EChartsOption): MedianHelper[] {
   if (!Array.isArray(option.series)) return [];
   return option.series.filter(s =>
-    typeof s.id === 'string' && s.id.startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX)
+    typeof s.id === 'string' && s.id.startsWith(MEDIAN_SERIES_ID_PREFIX)
   ) as unknown as MedianHelper[];
 }
 
-export function hasMultiSeriesMedians(option: EChartsOption): boolean {
+export function hasSeriesMedians(option: EChartsOption): boolean {
   return medianHelpers(option).length > 0;
 }
 
 export function seriesMedianLabels(option: EChartsOption) {
-  return medianHelpers(option).map(({ name, markLine }) => ({
-    name, label: markLine.data[0].label.formatter,
-  }));
+  // The highlight identifies the series visually. Announce it separately
+  // for listeners who cannot see which curve has been highlighted.
+  return medianHelpers(option).map(({ name, markLine }) => {
+    const label = markLine.data[0].label.formatter;
+    return { name, label: option.legend ? `${label} · ${name}` : label };
+  });
 }
 
 /** Show the active series' badge while dimming the remaining markers. */
-export function buildActiveMultiSeriesMedianPatch(
+export function buildActiveMedianPatch(
   option: EChartsOption,
-  activeSeriesName: string | null
+  activeSeriesName: string | null,
+  { selected = {}, previous, containerWidth = 640 }: {
+    selected?: Record<string, boolean>;
+    previous?: string | null;
+    containerWidth?: number;
+  } = {}
 ): EChartsOption | null {
   const helpers = medianHelpers(option);
   if (helpers.length === 0) {
     return null;
   }
 
+  // Count plotted series, not helpers. A series with missing measurements
+  // still appears in the chart even though it has no reference of its own.
+  let labelled = activeSeriesName;
+  if (labelled === null) {
+    const visible = option.legend
+      ? extractLegendNames(option).filter(name => selected[name] !== false)
+      : [helpers[0].name];
+    if (visible.length === 1) labelled = visible[0];
+  }
+  // A breakdown keeps the last horizontal line on exit for PNG export.
+  const horizontal = helpers[0].markLine.data[0].yAxis !== undefined;
+  let reference = labelled;
+  if (horizontal && reference === null) {
+    const visible = helpers.filter(s => selected[s.name] !== false);
+    reference = visible.find(s => s.name === previous)?.name ?? visible[0]?.name ?? null;
+  }
+  const available = Math.max(80, containerWidth - MEDIAN_LABEL_INSET);
   const patchedSeries = helpers.map((s) => {
-    const seriesName = String(s.name ?? '');
-    const isActive = activeSeriesName !== null && seriesName === activeSeriesName;
-    const isDimmed = activeSeriesName !== null && !isActive;
-    const lineOpacity = isDimmed ? 0.1 : 1;
+    const isActive = s.name === labelled;
+    const lineOpacity = horizontal ? Number(s.name === reference) : reference === null || isActive ? 1 : 0.1;
     const labelOpacity = isActive ? 1 : 0;
     const baseDataItem = s.markLine.data[0];
+    const { label } = baseDataItem;
+    // The short marker name retains the reading and units. Keep the full
+    // wording in the original option for keyboard announcements and resize.
+    const formatter = isActive && baseDataItem.name && medianLabelWidth(label.formatter) > available
+      ? baseDataItem.name : label.formatter;
 
     return {
       id: s.id,
@@ -1461,7 +1491,8 @@ export function buildActiveMultiSeriesMedianPatch(
               opacity: lineOpacity,
             },
             label: {
-              ...(baseDataItem.label ?? {}),
+              ...label,
+              formatter,
               show: isActive,
               opacity: labelOpacity,
             },
@@ -1531,7 +1562,7 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
 }
 
 type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
-  Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder'>>;
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder' | 'median'>>;
 
 /** Both map renderers colour normalized values but report the original measurements. */
 export function buildCountryMapData(
@@ -1670,6 +1701,84 @@ export function buildCountryMapOption(
   };
 }
 
+interface MedianMarker {
+  axis: 'x' | 'y';
+  value: number;
+  label: string;
+  shortLabel?: string;
+  name: string;
+  index: number;
+}
+
+// Helper series keep references out of the tooltip and plotted data. Only
+// X positions need the extra value axis to avoid rounding to category ticks.
+function medianSeries(
+  marker: MedianMarker,
+  multiple: boolean,
+  first: boolean,
+  categoryCount: number,
+  theme: 'dark' | 'light',
+  tc: ChartThemeColors
+): SeriesOption {
+  const { axis, value, label, name, index } = marker;
+  const horizontal = axis === 'y';
+  const lineOpacity = !horizontal || first ? 1 : 0;
+  const blur = { lineStyle: { opacity: lineOpacity }, label: { opacity: Number(!multiple) } };
+  const color = tc.palette[index % tc.palette.length];
+  const stroke = multiple ? deriveSeriesMedianColor(color, theme) : tc.medianLine;
+  const relative = (value + 0.5) / categoryCount;
+  const margin = 0.14;
+  const align = relative < margin ? 'left' : relative > 1 - margin ? 'right' : 'center';
+  return {
+    id: MEDIAN_SERIES_ID_PREFIX + name,
+    name,
+    type: 'line',
+    xAxisIndex: horizontal ? 0 : 1,
+    // ECharts ignores markLine when scaling. One invisible sample keeps a
+    // median above all the averages in range, even after a legend toggle.
+    // The helper shares the series name so hiding it removes this bound.
+    data: horizontal ? [value] : [],
+    symbol: 'none',
+    silent: true,
+    showSymbol: false,
+    legendHoverLink: false,
+    tooltip: { show: false },
+    emphasis: { disabled: true },
+    markLine: {
+      silent: true,
+      symbol: ['none', 'none'],
+      precision: 6,
+      z: 6,
+      animation: false,
+      tooltip: { show: false },
+      emphasis: { disabled: true },
+      blur,
+      data: [{
+        ...(horizontal ? { yAxis: value } : { xAxis: value }),
+        ...(marker.shortLabel ? { name: marker.shortLabel } : {}),
+        emphasis: { disabled: true },
+        lineStyle: {
+          color: stroke, width: 1.75, type: multiple && !horizontal ? 'dotted' : 'dashed',
+          opacity: lineOpacity,
+        },
+        label: {
+          show: !multiple,
+          opacity: Number(!multiple),
+          position: horizontal ? 'insideEndTop' : 'end',
+          distance: 4,
+          align: horizontal ? 'right' : align,
+          formatter: label,
+          color: multiple ? deriveSeriesMedianLabelColor(color, theme) : tc.medianLabelText,
+          backgroundColor: multiple ? tc.tooltipBg : tc.medianLabelBg,
+          borderColor: multiple ? hexToRgba(stroke, theme === 'dark' ? 0.6 : 0.55) : tc.medianLabelBorder,
+          borderWidth: 1, borderRadius: 4, padding: [2, 6], fontSize: 11, fontWeight: 'normal',
+        },
+        blur,
+      }],
+    },
+  };
+}
+
 export function buildSeriesOption(
   config: SeriesConfig,
   rows: ExplorerRow[],
@@ -1686,19 +1795,22 @@ export function buildSeriesOption(
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
+  const axis = medianAxis(config);
   const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
     const key = `${r.x_val}:::${r.series_val}`;
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
     rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
-    if (!exactMedianBySeries.has(r.series_val) && r.x_median !== undefined) {
-      exactMedianBySeries.set(r.series_val, Number.isFinite(r.x_median) ? r.x_median : null);
+    const median = axis === 'y' ? r.y_median : r.x_median;
+    if (median !== undefined && !exactMedianBySeries.has(r.series_val)) {
+      exactMedianBySeries.set(r.series_val, Number.isFinite(median) ? median : null);
     }
   }
 
   const isStacked100 =
     config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
-  const { kind, unit } = METRIC_DEFINITIONS[config.metric];
+  const metric = METRIC_DEFINITIONS[config.metric];
+  const { kind, unit } = metric;
   const rawSuffix = metricSuffix(config.metric);
   const ySuffix = isStacked100 ? '%' : rawSuffix;
 
@@ -1792,7 +1904,7 @@ export function buildSeriesOption(
     smooth: isLine ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
-    triggerLineEvent: isLine && seriesNames.length > 1 ? true : undefined,
+    triggerLineEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
     data: orderedCategories.map((cat) => {
       const raw = lookup.get(`${cat}:::${name}`);
       // ECharts uses '-' for an empty observation. A missing group only
@@ -1807,11 +1919,6 @@ export function buildSeriesOption(
       return raw;
     }),
   }));
-
-  const isMetricSorted =
-    config.sortOrder === 'metric_desc' || config.sortOrder === 'metric_asc';
-  const isOrderedAreaDim =
-    config.xDim === undefined || ORDERED_AREA_MEDIAN_DIMS.has(config.xDim);
 
   const computeSeriesWeights = (seriesName: string): number[] => {
     // Shares have different denominators across X. Weight the median and
@@ -1837,220 +1944,66 @@ export function buildSeriesOption(
     });
   };
 
-  let medianXAxis: XAXisComponentOption | null = null;
-  let medianGridTop = 18;
-
-  if (
-    isLine &&
-    orderedCategories.length > 0 &&
-    seriesNames.length > 0 &&
-    !isMetricSorted &&
-    isPhotoFrequencyMetric(config.metric) &&
-    isOrderedAreaDim
-  ) {
-    if (seriesNames.length === 1) {
-      const singleName = seriesNames[0];
-      const weights = computeSeriesWeights(singleName);
-      const exactMedian = exactMedianBySeries.get(singleName);
-      const singleMedian = computeAreaMedian(
-        orderedCategories,
-        weights,
-        config.xDim,
-        exactMedian,
-        config.sortOrder
+  const markers: MedianMarker[] = [];
+  if (axis === 'x') {
+    // Cap simultaneous vertical lines by photo volume. Use a spare slot
+    // for Other only after every eligible named series has a marker.
+    const candidates = seriesNames.map((name, index) => {
+      const weights = computeSeriesWeights(name);
+      return { name, index, weights, total: weights.reduce((sum, n) => sum + n, 0) };
+    }).filter(item => item.total > 0 && exactMedianBySeries.get(item.name) !== null);
+    candidates.sort((a, b) =>
+      Number(a.name === 'Other') - Number(b.name === 'Other') || b.total - a.total
+    );
+    for (const { name, index, weights } of candidates) {
+      const median = computeAreaMedian(
+        orderedCategories, weights, config.xDim, exactMedianBySeries.get(name), config.sortOrder
       );
-      if (singleMedian !== null) {
-        const normX = (singleMedian.xCoord + 0.5) / orderedCategories.length;
-        const labelAlign = normX < 0.14 ? 'left' : normX > 0.86 ? 'right' : 'center';
-        medianXAxis = {
-          type: 'value',
-          min: -0.5,
-          max: orderedCategories.length - 0.5,
-          show: false,
-          axisPointer: { show: false },
-        };
-        medianGridTop = 30;
-        series.push({
-          name: '',
-          type: 'line',
-          xAxisIndex: 1,
-          data: [],
-          silent: true,
-          showSymbol: false,
-          legendHoverLink: false,
-          tooltip: { show: false },
-          emphasis: { disabled: true },
-          markLine: {
-            silent: true,
-            symbol: ['none', 'none'],
-            precision: 4,
-            z: 6,
-            animation: false,
-            blur: {
-              lineStyle: { opacity: 1 },
-              label: { opacity: 1 },
-            },
-            data: [
-              {
-                xAxis: singleMedian.xCoord,
-                lineStyle: {
-                  color: tc.medianLine,
-                  width: 1.75,
-                  type: 'dashed',
-                },
-                label: {
-                  show: true,
-                  position: 'end',
-                  distance: 4,
-                  align: labelAlign,
-                  formatter: `Median: ${singleMedian.label}`,
-                  color: tc.medianLabelText,
-                  backgroundColor: tc.medianLabelBg,
-                  borderColor: tc.medianLabelBorder,
-                  borderWidth: 1,
-                  borderRadius: 4,
-                  padding: [2, 6],
-                  fontSize: 11,
-                  fontWeight: 600,
-                },
-                blur: {
-                  lineStyle: { opacity: 1 },
-                  label: { opacity: 1 },
-                },
-              },
-            ],
-          },
-        });
-      }
-    } else {
-      const candidates = seriesNames
-        .map((seriesName, seriesIndex) => {
-          const weights = computeSeriesWeights(seriesName);
-          const totalWeight = weights.reduce((acc, w) => acc + w, 0);
-          return { seriesName, seriesIndex, weights, totalWeight };
-        })
-        .filter((item) => item.totalWeight > 0 && exactMedianBySeries.get(item.seriesName) !== null);
-
-      const namedCandidates = candidates
-        .filter((c) => c.seriesName !== 'Other')
-        .sort((a, b) => b.totalWeight - a.totalWeight || a.seriesIndex - b.seriesIndex);
-      const selected = namedCandidates.slice(0, MAX_MULTI_SERIES_MEDIANS);
-      if (selected.length < MAX_MULTI_SERIES_MEDIANS) {
-        const otherItem = candidates.find((c) => c.seriesName === 'Other');
-        if (otherItem) {
-          selected.push(otherItem);
-        }
-      }
-
-      let addedCount = 0;
-
-      for (const item of selected) {
-        const exactMedian = exactMedianBySeries.get(item.seriesName);
-        const median = computeAreaMedian(
-          orderedCategories,
-          item.weights,
-          config.xDim,
-          exactMedian,
-          config.sortOrder
-        );
-        if (!median) continue;
-
-        const baseColor = tc.palette[item.seriesIndex % tc.palette.length];
-        const lineColor = deriveSeriesMedianColor(baseColor, theme);
-        const labelColor = deriveSeriesMedianLabelColor(baseColor, theme);
-        const borderColor = hexToRgba(lineColor, theme === 'dark' ? 0.6 : 0.55);
-
-        const normX = (median.xCoord + 0.5) / orderedCategories.length;
-        const labelAlign: 'left' | 'right' | 'center' =
-          normX < 0.35 ? 'left' : normX > 0.65 ? 'right' : 'center';
-
-        addedCount += 1;
-        series.push({
-          id: `${MULTI_SERIES_MEDIAN_ID_PREFIX}${item.seriesName}`,
-          name: item.seriesName,
-          type: 'line',
-          xAxisIndex: 1,
-          data: [],
-          silent: false,
-          showSymbol: false,
-          legendHoverLink: false,
-          tooltip: { show: false },
-          emphasis: { disabled: true },
-          markLine: {
-            silent: false,
-            symbol: ['none', 'none'],
-            precision: 4,
-            z: 6,
-            animation: false,
-            tooltip: { show: false },
-            emphasis: { disabled: true },
-            blur: {
-              lineStyle: { opacity: 1 },
-              label: { opacity: 0 },
-            },
-            data: [
-              {
-                xAxis: median.xCoord,
-                emphasis: { disabled: true },
-                lineStyle: {
-                  color: lineColor,
-                  width: 1.75,
-                  type: 'dotted',
-                  opacity: 1,
-                },
-                label: {
-                  show: false,
-                  opacity: 0,
-                  position: 'end',
-                  distance: 4,
-                  align: labelAlign,
-                  formatter: `Median: ${median.label} · ${item.seriesName}`,
-                  overflow: 'truncate',
-                  width: 210,
-                  color: labelColor,
-                  backgroundColor: tc.tooltipBg,
-                  borderColor,
-                  borderWidth: 1,
-                  borderRadius: 4,
-                  padding: [2, 6],
-                  fontSize: 11,
-                  fontWeight: 600,
-                },
-                blur: {
-                  lineStyle: { opacity: 1 },
-                  label: { opacity: 0 },
-                },
-              },
-            ],
-          },
-        });
-      }
-
-      if (addedCount > 0) {
-        medianXAxis = {
-          type: 'value',
-          min: -0.5,
-          max: orderedCategories.length - 0.5,
-          show: false,
-          axisPointer: { show: false },
-        };
-        medianGridTop = 30;
-      }
+      if (median) markers.push({ axis, name, index, value: median.xCoord, label: `Median: ${median.label}` });
+      if (markers.length === MAX_MULTI_SERIES_MEDIANS) break;
     }
+  } else if (axis === 'y' && metric.kind === 'measurement') {
+    seriesNames.forEach((name, index) => {
+      const value = exactMedianBySeries.get(name);
+      if (value != null) {
+        const reading = formatMeasurementMedian(value, unit);
+        const label = `${metric.medianLabel}: ${reading}`;
+        const shortLabel = unit === 'ISO' ? undefined : `Photo median: ${reading}`;
+        markers.push({ axis, name, index, value, label, shortLabel });
+      }
+    });
+    // Prefer a named series when the first visible cell belongs to Other.
+    markers.sort((a, b) => Number(a.name === 'Other') - Number(b.name === 'Other'));
   }
+  markers.forEach((marker, i) => {
+    series.push(medianSeries(marker, seriesNames.length > 1, i === 0, orderedCategories.length, theme, tc));
+  });
+  const medianXAxis: XAXisComponentOption | null = axis === 'x' && markers.length
+    ? {
+        type: 'value', min: -0.5, max: orderedCategories.length - 0.5,
+        show: false, axisPointer: { show: false },
+      }
+    : null;
 
+  const hourly = isLine && config.xDim === 'hour';
+  const hasRotatedX = !isHorizontal && !hourly && orderedCategories.length > 12;
   const categoryAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'category',
     data: orderedCategories,
     axisLabel: {
       color: tc.text,
       fontSize: isHorizontal && orderedCategories.length > 20 ? 11 : 12,
-      rotate: !isHorizontal && orderedCategories.length > 12 ? 32 : 0,
+      rotate: hasRotatedX ? 32 : 0,
       width: 130,
       overflow: 'truncate',
     },
     axisLine: { lineStyle: { color: tc.axisLine } },
-    axisTick: { lineStyle: { color: tc.axisLine } },
+    axisTick: {
+      // Hour medians interpolate between clock readings. ECharts otherwise
+      // draws the 16:00 tick at the boundary halfway from 15:00 to 16:00.
+      ...(hourly ? { alignWithLabel: true, interval: 0 } : {}),
+      lineStyle: { color: tc.axisLine },
+    },
   };
 
   const valueAxis: XAXisComponentOption | YAXisComponentOption = {
@@ -2064,7 +2017,6 @@ export function buildSeriesOption(
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
 
-  const hasRotatedX = !isHorizontal && orderedCategories.length > 12;
   const legendLayout =
     seriesNames.length > 1 ? computeLegendLayout(seriesNames, containerWidth) : null;
   const gridBottom = legendLayout
@@ -2094,7 +2046,14 @@ export function buildSeriesOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      confine: isStacked || !!medianXAxis ? true : undefined,
+      confine: isStacked || markers.length ? true : undefined,
+      // A tap can leave the tooltip open. Keep the vertical median's
+      // badge readable above the plot even on a narrow carousel card.
+      position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
+        const [w, h] = contentSize;
+        const left = x + w + 12 <= viewSize[0] ? x + 12 : x - w - 12;
+        return [left, Math.max(32, Math.min(y - h / 2, viewSize[1] - h))];
+      } : undefined,
       extraCssText: isStacked
         ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
         : tc.tooltipShadow,
@@ -2114,7 +2073,7 @@ export function buildSeriesOption(
     grid: {
       left: isHorizontal ? 140 : 52,
       right: 18,
-      top: medianGridTop,
+      top: markers.length ? 30 : 18,
       bottom: gridBottom,
     },
     xAxis: isHorizontal
