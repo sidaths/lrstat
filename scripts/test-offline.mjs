@@ -228,3 +228,26 @@ test('a failed preview atlas can recover without opening a catalogue', async t =
   assert.equal(await active.getByText('Map preview unavailable').count(), 0);
   await active.locator('canvas').first().waitFor();
 });
+
+test('resizing mid-transition keeps the selected slide in view', async t => {
+  const { page } = await localPage(t);
+  await page.clock.install({ time: new Date('2026-01-01T12:00Z') });
+  await page.goto(origin);
+  const track = page.locator('.carousel-track');
+  await page.locator('.carousel-marker').nth(6).click();
+  await track.focus();
+  await page.clock.pauseAt(new Date('2026-01-01T12:01Z'));
+  await page.keyboard.press('ArrowRight');
+  await page.clock.runFor(75);
+  await page.setViewportSize({ width: 390, height: 800 });
+  // Let native ResizeObserver deliver the new dimensions before the next frame.
+  await page.evaluate(() => new Promise(resolve => {
+    const observer = new ResizeObserver(() => { observer.disconnect(); resolve(); });
+    observer.observe(document.querySelector('.carousel-track'));
+  }));
+  await page.clock.runFor(500);
+  const current = track.locator('[data-active=true]');
+  assert.equal(await current.getAttribute('aria-label'), '8 of 12');
+  const rect = await current.boundingBox();
+  assert.ok(Math.abs(rect.x + rect.width / 2 - 195) < 3);
+});
