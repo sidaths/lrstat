@@ -370,6 +370,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   const activeIdxRef = useRef(activeIdx);
   activeIdxRef.current = activeIdx;
   const anchorIdxRef = useRef(0);
+  const driftRef = useRef<Animation | null>(null);
   const tweenRafRef = useRef<number | null>(null);
   const overflowRestoreRafRef = useRef<number | null>(null);
   const scriptedScrollRef = useRef(false);
@@ -642,7 +643,10 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         return;
       }
 
-      const startLeft = track.scrollLeft;
+      // Count the drift in the visible position even if the user clicks
+      // the current marker to bring the slide back to centre.
+      const driftX = driftRef.current ? new DOMMatrixReadOnly(getComputedStyle(track).transform).m41 : 0;
+      const startLeft = track.scrollLeft - driftX;
       const delta = targetLeft - startLeft;
 
       // A marker or rapid key presses can jump over unmounted charts.
@@ -669,12 +673,18 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       pendingNavSourceRef.current = source;
       // Suspend scroll-snap during the rAF tween so the browser doesn't fight intermediate frames
       track.style.scrollSnapType = 'none';
+      // Transfer the offset in the same frame. Waiting for React to remove
+      // the old transform would count it twice at the start of the tween.
+      driftRef.current?.cancel();
+      track.scrollLeft = startLeft;
       const startTime = performance.now();
 
       const step = (now: number) => {
         const elapsed = now - startTime;
         const progress = Math.min(1, elapsed / SCROLL_TWEEN_MS);
-        const eased = easeOutCubic(progress);
+        const eased = source === 'auto'
+          ? (1 - Math.cos(Math.PI * progress)) / 2
+          : easeOutCubic(progress);
         const nextLeft = startLeft + delta * eased;
         lastProgrammaticLeftRef.current = nextLeft;
         track.scrollLeft = nextLeft;
@@ -712,15 +722,32 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   // Only a pointer over the live chart should temporarily stop autoplay.
   const chartHovered = hoveredIdx === activeIdx &&
     (!slides[activeIdx].previewMap || previewStatus === 'ready');
-  useEffect(() => {
-    if (paused || chartHovered || prefersReducedMotion) return;
+  const autoplayPaused = paused || chartHovered;
 
-    const timer = window.setInterval(() => {
-      goToSlide(activeIdxRef.current + 1, 'auto');
-    }, AUTO_ADVANCE_MS);
+  // One browser animation supplies both the slow movement and the clock.
+  // Translating the track leaves snap positions and chart canvases alone.
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track || prefersReducedMotion) return;
+    const drift = track.animate(
+      { transform: ['translateX(0)', 'translateX(max(-2.5%, -32px))'] },
+      { duration: AUTO_ADVANCE_MS, fill: 'both' }
+    );
+    driftRef.current = drift;
+    drift.onfinish = () => goToSlide(activeIdx + 1, 'auto');
+    return () => {
+      drift.onfinish = null;
+      drift.cancel();
+      driftRef.current = null;
+    };
+  }, [activeIdx, interactionTick, prefersReducedMotion, goToSlide]);
 
-    return () => window.clearInterval(timer);
-  }, [paused, chartHovered, prefersReducedMotion, interactionTick, goToSlide]);
+  useLayoutEffect(() => {
+    const drift = driftRef.current;
+    if (!drift) return;
+    if (autoplayPaused) drift.pause();
+    else if (drift.playState === 'paused') drift.play();
+  }, [autoplayPaused, activeIdx, interactionTick, prefersReducedMotion]);
 
   return (
     <section
@@ -749,6 +776,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
           {slides.map((slide, idx) => {
             const isActive = idx === activeIdx;
             const nearby = Math.abs(computeCyclicSlideOffset(idx, activeIdx, slides.length)) <= 1;
+            const showPause = isActive && autoplayPaused && !prefersReducedMotion;
             return (
               <div
                 key={slide.id}
@@ -770,7 +798,12 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                       <h4>{slide.title}</h4>
                       <p>{slide.caption}</p>
                     </div>
-                    <span className="badge">Sample Data</span>
+                    <div className="carousel-slide-badges">
+                      <span className="badge carousel-paused" style={{ visibility: showPause ? 'visible' : 'hidden' }}>
+                        <Pause size={12} fill="currentColor" aria-hidden="true" /> Paused
+                      </span>
+                      <span className="badge">Sample Data</span>
+                    </div>
                   </div>
                   <div
                     className="carousel-chart-wrap"

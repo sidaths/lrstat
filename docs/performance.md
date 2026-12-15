@@ -205,6 +205,22 @@ rapid key presses, resize, map recovery and fallback PNG export with
 `npm run test:offline`. Run `npm run test:viewport` for Travel in both
 renderers.
 
+### Autoplay and pause feedback
+
+The welcome track drifts left over four seconds, then accelerates into a
+340 ms slide change. Limit the drift to 2.5% of the track width or 32 px,
+whichever is smaller. One browser animation drives the movement and the
+countdown. Pausing it preserves both the visible position and time left.
+Transfer the offset into the scroll position and cancel the transform in
+the same frame to avoid moving twice when the faster scroll takes over.
+
+Only hovering over the active chart or pressing Pause shows the Paused
+badge. Reserve its space so inspecting a tooltip cannot move the chart out
+from under the pointer. Moving away resumes a hover pause. A manual pause
+lasts until Resume. Controls, headings, neighbouring slides and keyboard
+focus leave autoplay alone. Reduced motion disables both automatic movement
+and the animated transition between manually selected slides.
+
 ## Country inference during Lightroom import
 
 Only `.lrcat` imports with offline lookup enabled need to infer missing
