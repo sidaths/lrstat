@@ -29,6 +29,33 @@ import {
 } from '../sampleShowcaseData';
 
 describe('sampleShowcaseData', () => {
+  it('uses the same focal scale for all six camera medians on the welcome chart', () => {
+    const chart = buildSeriesOption(
+      { chartType: 'line', xDim: 'focal_length_35mm_bucket', metric: 'count', sortOrder: 'dim_asc' },
+      SAMPLE_FOCAL_BY_CAMERA_ROWS,
+      'light'
+    ) as {
+      series: Array<{ name: string; markLine?: { data: Array<{ xAxis: number; label: { formatter: string } }> } }>;
+    };
+    const markers = chart.series.filter(s => s.markLine);
+    expect(markers).toHaveLength(6);
+    // Actual bucket edges are half a millimetre below the rounded limits.
+    // The iPhone's two middle shots are in different buckets (26 and 52).
+    for (const [camera, mm, x] of [
+      ['Sony α7R III', 35, 2.5 + 0.5 / 15],
+      ['Nikon Z 7', 35, 2.5 + 0.5 / 15],
+      ['Fujifilm X100F', 35.1, 2.5 + 0.6 / 15],
+      ['iPhone XS', 39, 2.5 + 4.5 / 15],
+      ['Canon EOS 5D Mark IV', 50, 3.5 + 0.5 / 20],
+      ['Hasselblad DJI Mavic 2 Pro', 28, 1.5 + 3.5 / 10],
+    ] as const) {
+      const marker = markers.find(s => s.name === camera)?.markLine?.data[0];
+      expect(marker?.xAxis, camera).toBeCloseTo(x);
+      expect(marker?.label.formatter).toContain(`${mm} mm`);
+      expect(marker?.label.formatter).toContain(camera);
+    }
+  });
+
   it('has a preview shape for every country in the showcase', () => {
     const { features } = buildWorldGeoJson(JSON.parse(previewAtlas));
     const names = new Set(features.map(f => f.properties.name));

@@ -17,6 +17,7 @@ import {
   isWorldMapRegistered,
   MULTI_SERIES_MEDIAN_ID_PREFIX,
   resolveResponsiveLegend,
+  seriesMedianLabels,
 } from '../lib/chartOptions';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 import { perfMonitor } from '../lib/perfMonitor';
@@ -134,6 +135,7 @@ export function EChartCard({
   openInExplorerDisabledReason,
 }: EChartCardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const medianStatusRef = useRef<HTMLSpanElement | null>(null);
   const chartRef = useRef<ECharts | null>(null);
   const clickRef = useRef(onPointClick);
   clickRef.current = onPointClick;
@@ -161,6 +163,7 @@ export function EChartCard({
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const showMap = countryMap && !emptyMessage && !mapUnavailable;
   const hasHost = !emptyMessage && !showMap;
+  const inspectMedians = hasHost && hasMultiSeriesMedians(option);
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
   const { isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
@@ -241,25 +244,64 @@ export function EChartCard({
         },
         { notMerge: false }
       );
-      if (nextSeries !== null) {
-        internalHighlightRef.current = true;
-        try {
-          chart.dispatchAction({ type: 'highlight', seriesName: nextSeries });
-        } finally {
-          internalHighlightRef.current = false;
-        }
-      } else if (prevSeries !== null) {
-        internalHighlightRef.current = true;
-        try {
+      internalHighlightRef.current = true;
+      try {
+        if (prevSeries !== null) {
           chart.dispatchAction({ type: 'downplay', seriesName: prevSeries });
-        } finally {
-          internalHighlightRef.current = false;
         }
+        if (nextSeries !== null) {
+          chart.dispatchAction({ type: 'highlight', seriesName: nextSeries });
+        }
+      } finally {
+        internalHighlightRef.current = false;
       }
     };
 
+    // A shared X value may put multiple lines at exactly the same pixel.
+    // Traverse the actual markers instead of trying to hit a one-pixel line.
+    const inspect = (step: number) => {
+      const items = seriesMedianLabels(optionRef.current)
+        .filter(item => legendSelectedRef.current[item.name] !== false);
+      if (!items.length) return;
+      const index = items.findIndex(item => item.name === activeMedianSeriesRef.current);
+      const next = items[(Math.max(0, index) + step + items.length) % items.length];
+      applyActiveMedianSeries(next.name);
+      if (medianStatusRef.current) medianStatusRef.current.textContent = next.label;
+    };
+    const focus = () => {
+      if (el.matches(':focus-visible')) inspect(0);
+    };
+    const keyDown = (event: KeyboardEvent) => {
+      if (!medianStatusRef.current || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      inspect(event.key === 'ArrowDown' ? 1 : -1);
+    };
+    const blur = () => {
+      if (medianStatusRef.current) {
+        medianStatusRef.current.textContent = '';
+        applyActiveMedianSeries(null);
+      }
+    };
+    el.addEventListener('focus', focus);
+    el.addEventListener('keydown', keyDown);
+    el.addEventListener('blur', blur);
+
+    // A tap synthesises mouseout after click. Keep the chosen series
+    // readable until the next tap, including taps on the empty plot.
+    let touch = false;
+    const pointerDown = (event: PointerEvent) => {
+      touch = event.pointerType === 'touch' && !!medianStatusRef.current;
+      if (touch) applyActiveMedianSeries(null);
+    };
+    const pointerEnter = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') touch = false;
+    };
+    el.addEventListener('pointerenter', pointerEnter);
+    el.addEventListener('pointerdown', pointerDown);
+
     const scheduleMedianClear = () => {
-      if (activeMedianSeriesRef.current === null || clearMedianRafRef.current !== null) {
+      if (touch || activeMedianSeriesRef.current === null || clearMedianRafRef.current !== null) {
         return;
       }
       clearMedianRafRef.current = requestAnimationFrame(() => {
@@ -310,7 +352,7 @@ export function EChartCard({
 
     chart.on('globalout', () => {
       clearZRenderHoverTarget(chart);
-      applyActiveMedianSeries(null);
+      if (!touch) applyActiveMedianSeries(null);
     });
 
     chart.on('highlight', (params: unknown) => {
@@ -344,6 +386,7 @@ export function EChartCard({
         seriesName?: string;
         value?: unknown;
       };
+      if (touch && p.seriesName) applyActiveMedianSeries(p.seriesName);
       if (
         p?.componentType === 'markLine' ||
         String(p?.seriesId ?? '').startsWith(MULTI_SERIES_MEDIAN_ID_PREFIX)
@@ -410,6 +453,11 @@ export function EChartCard({
     ro.observe(el);
 
     return () => {
+      el.removeEventListener('focus', focus);
+      el.removeEventListener('keydown', keyDown);
+      el.removeEventListener('blur', blur);
+      el.removeEventListener('pointerenter', pointerEnter);
+      el.removeEventListener('pointerdown', pointerDown);
       if (resizeRafId !== null) {
         cancelAnimationFrame(resizeRafId);
       }
@@ -458,6 +506,7 @@ export function EChartCard({
       clearMedianRafRef.current = null;
     }
     activeMedianSeriesRef.current = null;
+    if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     chartRef.current.setOption(
       applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
       isInitial || !mergeOption
@@ -560,11 +609,17 @@ export function EChartCard({
     );
   } else {
     content = (
-      <div
-        ref={hostRef}
-        className="chart-host"
-        style={{ blockSize, opacity: loading ? 0.5 : 1 }}
-      />
+      <>
+        <div
+          ref={hostRef}
+          className="chart-host"
+          tabIndex={inspectMedians ? 0 : undefined}
+          role={inspectMedians ? 'group' : undefined}
+          aria-label={inspectMedians ? `${title}. Use up and down arrows to inspect medians.` : undefined}
+          style={{ blockSize, opacity: loading ? 0.5 : 1 }}
+        />
+        {inspectMedians && <span ref={medianStatusRef} role="status" className="visually-hidden" />}
+      </>
     );
   }
   if (bare) return content;

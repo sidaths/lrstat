@@ -167,6 +167,28 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
   await checkSlide(8);
 });
 
+test('keyboard users can inspect coincident focal medians without loading DuckDB', async t => {
+  const { page, paths } = await localPage(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(origin);
+  await page.getByRole('button', { name: /Go to slide 5: Focal Length/ }).click();
+  const slide = page.locator('.carousel-slide[data-active=true]');
+  const chart = slide.locator('.chart-host');
+  await chart.locator('canvas').first().waitFor();
+  assert.equal(await chart.getAttribute('tabindex'), '0');
+  await chart.focus();
+  const labels = [];
+  for (let i = 0; i < 6; i++) {
+    await chart.press('ArrowDown');
+    labels.push(await slide.getByRole('status').innerText());
+  }
+  assert.equal(new Set(labels).size, 6);
+  for (const [name, value] of [['Sony α7R III', 35], ['Nikon Z 7', 35], ['iPhone XS', 39]]) {
+    assert.ok(labels.some(label => label.includes(name) && label.includes(`${value} mm`)), name);
+  }
+  assert.deepEqual([...paths].filter(path => path.includes('duckdb')), []);
+});
+
 async function autoplayPage(t) {
   const { page, button } = await localPage(t);
   await page.emulateMedia({ reducedMotion: 'no-preference' });

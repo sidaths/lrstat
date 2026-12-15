@@ -267,7 +267,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       {
         id: 'focal-by-camera',
         title: 'Focal Length (35mm) by Camera Model',
-        caption: 'Compare reach across camera models. Hover to see each median.',
+        caption: 'Hover, tap a line or use ↑ and ↓ to compare camera medians.',
         build: () => buildSeriesOption(
           {
             chartType: 'line',

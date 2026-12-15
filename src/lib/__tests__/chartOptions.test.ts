@@ -1088,7 +1088,7 @@ describe('chartOptions theming', () => {
     const markers = option.series.filter(s => s.markLine);
     expect(markers.map(s => s.name)).toEqual(['Other']);
     expect(markers[0].markLine?.data[0]).toMatchObject({
-      xAxis: 0.5, label: { formatter: 'Median: ISO 400' },
+      xAxis: 0.5, label: { formatter: 'Median: ISO 400 · Other' },
     });
     // No measurement is different from precomputed charts with no median field.
     expect(computeAreaMedian(['250–400'], [1], 'iso_bucket', null)).toBeNull();
@@ -1568,7 +1568,7 @@ describe('chartOptions theming', () => {
         opacity: 1,
       });
       expect(helper0.markLine?.data[0].label).toMatchObject({
-        formatter: 'Median: 28 mm',
+        formatter: 'Median: 28 mm · Sony A7 IV',
         show: false,
         opacity: 0,
       });
@@ -1578,7 +1578,7 @@ describe('chartOptions theming', () => {
         opacity: 1,
       });
       expect(helper1.markLine?.data[0].label).toMatchObject({
-        formatter: 'Median: 42 mm',
+        formatter: 'Median: 42 mm · Leica Q3',
         show: false,
         opacity: 0,
       });
@@ -1613,7 +1613,7 @@ describe('chartOptions theming', () => {
       expect(activePatch.series[0].markLine.data[0].label).toMatchObject({
         show: true,
         opacity: 1,
-        formatter: 'Median: 28 mm',
+        formatter: 'Median: 28 mm · Sony A7 IV',
       });
       expect(activePatch.series[0].markLine.blur).toEqual({
         lineStyle: { opacity: 1 },
