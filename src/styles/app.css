@@ -321,11 +321,16 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 760px) {
+/* Leave room for the active tab and a second label on hover or focus. */
+@media (max-width: 900px) {
   .app-header {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+  }
+
+  .app-header.is-empty {
+    justify-content: flex-end;
   }
 
   .brand {
@@ -336,7 +341,7 @@
   .main-nav {
     order: 3;
     flex-basis: 100%;
-    justify-content: center;
+    justify-content: safe center;
     flex-wrap: nowrap;
     overflow-x: auto;
     max-inline-size: 100%;
@@ -358,8 +363,46 @@
   }
 }
 
-/* Keep the last navigation icon and its indicator visible on small phones. */
+/* Give every expanded tab the same width so it grows over its original
+   hit area when the label moves to another tab. */
+@media (min-width: 380px) and (max-width: 469px) {
+  .main-nav .nav-tab {
+    --nav-label-open: 0;
+    grid-template-columns: auto calc(65px * var(--nav-label-open));
+    gap: calc(5px * var(--nav-label-open));
+    padding-inline: 8px;
+    transition: none;
+  }
+
+  .main-nav .nav-tab-label {
+    transition: none;
+  }
+
+  .main-nav .nav-tab[aria-current='page'],
+  .main-nav .nav-tab:focus-visible {
+    --nav-label-open: 1;
+  }
+
+  .main-nav:has(.nav-tab:focus-visible) .nav-tab[aria-current='page']:not(:focus-visible) {
+    --nav-label-open: 0;
+  }
+
+  @media (hover: hover) {
+    .main-nav:not(:has(.nav-tab:focus-visible)) .nav-tab:hover {
+      --nav-label-open: 1;
+    }
+
+    .main-nav:not(:has(.nav-tab:focus-visible)):has(.nav-tab:hover) .nav-tab[aria-current='page']:not(:hover) {
+      --nav-label-open: 0;
+    }
+  }
+}
+
 @media (max-width: 379px) {
+  .header-actions {
+    gap: 4px;
+  }
+
   .main-nav .nav-tab {
     grid-template-columns: auto 0fr;
     gap: 0;

@@ -564,3 +564,87 @@ test('clearing missing camera selections retains valid models, exclusions and da
   assert.equal(params.has('cbrand'), false);
   assert.equal(await remove.count(), 0);
 });
+
+test('compact headers keep the menu, navigation and catalog actions reachable', async t => {
+  const page = await start(t, '');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await button(page, 'More actions').click();
+  const menu = await page.getByRole('menu').boundingBox();
+  assert.ok(menu.x >= 0 && menu.x + menu.width <= 320);
+  await page.keyboard.press('Escape');
+  await button(page, 'Try Sample Catalog').click();
+  await total(page, '3,415');
+
+  const nav = page.locator('.main-nav');
+  const labels = nav.locator('.nav-tab-label:visible');
+  const navigationFits = () => page.locator('.app-header').evaluate(header => {
+    const nav = header.querySelector('.main-nav');
+    const actions = header.querySelector('.header-actions').getBoundingClientRect();
+    const box = nav.getBoundingClientRect();
+    return Array.from(nav.children).every(tab => {
+      const rect = tab.getBoundingClientRect();
+      return rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
+        (rect.top >= actions.bottom || rect.right <= actions.left);
+    });
+  });
+
+  for (const width of [320, 380, 390, 414, 469, 470, 761, 800, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    await link(page, 'Chart Explorer').hover();
+    await nav.evaluate(async nav => {
+      await Promise.allSettled(nav.getAnimations({ subtree: true }).map(a => a.finished));
+    });
+    assert.ok(await navigationFits(), 'navigation at ' + width);
+    assert.deepEqual(await labels.allTextContents(),
+      width < 380 ? [] : width < 470 ? ['Explorer'] : ['Overview', 'Explorer']);
+  }
+
+  await page.setViewportSize({ width: 380, height: 844 });
+  await page.mouse.move(1, 1);
+  const tabs = await nav.getByRole('link').all();
+  for (const tab of tabs) {
+    const label = await tab.locator('.nav-tab-label').textContent();
+    const bounds = await tab.boundingBox();
+    for (const x of [bounds.x + 1, bounds.x + bounds.width - 1]) {
+      await page.mouse.move(x, bounds.y + bounds.height / 2);
+      const samples = await nav.evaluate(async nav => {
+        const frames = [];
+        for (let frame = 0; frame < 6; frame += 1) {
+          await new Promise(requestAnimationFrame);
+          const visible = [...nav.querySelectorAll('.nav-tab-label')]
+            .filter(label => label.clientWidth > 0 && getComputedStyle(label).opacity === '1');
+          frames.push(visible.map(label => label.textContent));
+        }
+        return frames;
+      });
+      assert.ok(samples.every(frame => frame.length === 1 && frame[0] === label),
+        `unstable hover at x=${x} for ${label}: ${JSON.stringify(samples)}`);
+      assert.ok(await navigationFits(), 'hover on ' + label);
+      await page.mouse.move(1, 1);
+      assert.deepEqual(await labels.allTextContents(), ['Overview']);
+    }
+  }
+
+  await page.locator('.brand-sub-btn').focus();
+  for (const tab of tabs) {
+    await page.keyboard.press('Tab');
+    await tab.and(page.locator(':focus-visible')).waitFor();
+    assert.deepEqual(await labels.allTextContents(), [await tab.locator('.nav-tab-label').textContent()]);
+    assert.ok(await navigationFits(), 'focus on ' + await tab.getAttribute('aria-label'));
+  }
+  await page.keyboard.press('Tab');
+  assert.deepEqual(await labels.allTextContents(), ['Overview']);
+
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.locator('.brand-sub-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await dialog.getByRole('button', { name: 'Exit Sample Catalog' }).scrollIntoViewIfNeeded();
+  const clipped = await dialog.evaluate(el => {
+    const { left, right } = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll('button')).filter(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left < left || rect.right > right;
+    }).map(button => button.innerText);
+  });
+  assert.deepEqual(clipped, []);
+});
