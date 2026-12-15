@@ -70,7 +70,8 @@ is [included alongside the modules](../public/assets/duckdb/v1.4.3/LICENSE.txt).
    ```
 
 3. Update the versioned paths in `scripts/test-offline.mjs` and the
-   versions and hashes above. Run `npm run test:offline` with Chrome
+   versions and hashes above. `npm run check:assets` reads these pins
+   and checks both files locally. Run `npm run test:offline` with Chrome
    installed. It builds into a temporary directory, blocks all off-origin
    requests and checks both variants, download, import, restore and retry.
    Also run the Lightroom ingestion browser test to exercise the writer.
