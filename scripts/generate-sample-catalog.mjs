@@ -233,8 +233,16 @@ const COLOR_LABELS = [
 
 async function main() {
   // Keep the published sample intact when only the welcome questions change.
-  if (process.argv.includes('--showcase-only')) {
+  const check = process.argv.includes('--check-showcase');
+  if (check || process.argv.includes('--showcase-only')) {
     const tsContent = await generateShowcaseModule(await openSnapshot(OUTPUT_LRSTAT));
+    if (check) {
+      if (fs.readFileSync(OUTPUT_SHOWCASE_TS, 'utf8') !== tsContent) {
+        throw new Error('Welcome data is stale. Run npm run generate:sample -- --showcase-only');
+      }
+      console.log('Welcome charts match the bundled sample.');
+      return;
+    }
     fs.writeFileSync(OUTPUT_SHOWCASE_TS, tsContent, 'utf8');
     console.log(`Generated ${OUTPUT_SHOWCASE_TS} from ${OUTPUT_LRSTAT}`);
     return;

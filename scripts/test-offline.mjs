@@ -49,6 +49,14 @@ const showcaseSlide = (page, id) => page.locator(`.carousel-slide[data-slide="${
 const showcaseMarker = (page, id) => page.locator('.carousel-marker').nth(showcaseOrder.indexOf(id));
 const sampleRequests = paths => [...paths].filter(path => /duckdb|\/sample\.lrstat$/.test(path));
 
+function activeSlideIsCentred(tolerance) {
+  // A stable scrollbar gutter can occupy part of innerWidth even in
+  // headless Chrome. The carousel centres in the remaining page area.
+  const content = document.documentElement.getBoundingClientRect();
+  const slide = document.querySelector('.carousel-slide[data-active=true]').getBoundingClientRect();
+  return Math.abs(slide.left + slide.right - content.left - content.right) / 2 < tolerance;
+}
+
 for (const variant of ['eh', 'mvp']) {
   test(`cold ${variant} browser opens, downloads and restores Parquet using only local assets`, async t => {
     const { page, count, button, paths, blocked } = await localPage(t);
@@ -210,11 +218,7 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
   await track.press('ArrowRight');
   await checkSlide('cameras');
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.waitForFunction(() => {
-    const el = document.querySelector('.carousel-slide[data-active=true]');
-    const rect = el.getBoundingClientRect();
-    return Math.abs(rect.left + rect.right - innerWidth) < 5;
-  });
+  await page.waitForFunction(activeSlideIsCentred, 2.5);
   await checkSlide('cameras');
   await checkControls(true);
   await showcaseMarker(page, 'ratings').tap();
@@ -480,6 +484,5 @@ test('resizing mid-transition keeps the selected slide in view', async t => {
   await page.clock.runFor(500);
   const current = showcaseSlide(page, 'cameras');
   assert.equal(await current.getAttribute('data-active'), 'true');
-  const rect = await current.boundingBox();
-  assert.ok(Math.abs(rect.x + rect.width / 2 - 195) < 3);
+  assert.ok(await page.evaluate(activeSlideIsCentred, 3));
 });

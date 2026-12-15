@@ -324,6 +324,7 @@
 /* Leave room for the active tab and a second label on hover or focus. */
 @media (max-width: 900px) {
   .app-header {
+    container: header / inline-size;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
@@ -363,9 +364,10 @@
   }
 }
 
-/* Give every expanded tab the same width so it grows over its original
-   hit area when the label moves to another tab. */
-@media (min-width: 380px) and (max-width: 469px) {
+/* Use the space inside the header, after safe areas and scrollbars.
+   Eight tabs, seven gaps and one fixed label need 356px. Keeping that
+   label width constant preserves the hit area as the pointer moves. */
+@container header (356px <= width < 446px) {
   .main-nav .nav-tab {
     --nav-label-open: 0;
     grid-template-columns: auto calc(65px * var(--nav-label-open));
@@ -398,7 +400,7 @@
   }
 }
 
-@media (max-width: 379px) {
+@container header (width < 356px) {
   .header-actions {
     gap: 4px;
   }
