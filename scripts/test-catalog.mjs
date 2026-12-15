@@ -276,9 +276,10 @@ test('a filter change during a failed save sees only the committed cameras', asy
     const rebuild = db.materializeCleanup.bind(db);
     let pending;
     db.materializeCleanup = async (...args) => {
-      await rebuild(...args);
+      const result = await rebuild(...args);
       const next = { ...filters, excludeVirtualCopies: false };
       pending = Promise.all([db.querySummaryKpis(next), db.queryFilterOptions(next)]);
+      return result;
     };
     const failure = await db.applyCleanupRules(rules, [], () => {
       throw new Error('Storage full');

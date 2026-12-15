@@ -5,9 +5,14 @@ import topology from 'world-atlas/countries-10m.json';
 import { buildWorldGeoJson } from '../geoLookup';
 import { COUNTRY_TILE_LAYER } from '../worldMapProtocol';
 import { createWorldMapTiles } from '../worldMapTiles';
+import atlasCountryNames from '../atlasCountryNames.json';
 
 const atlas = buildWorldGeoJson(topology as unknown as Parameters<typeof buildWorldGeoJson>[0]);
 const tiles = createWorldMapTiles(atlas);
+
+it('keeps the compact cleanup index in sync with normalized map names', () => {
+  expect(atlasCountryNames).toEqual([...new Set(tiles.names)].sort());
+});
 
 // Decode the actual wire format using MapLibre's vector tile reader.
 function features(z: number, x: number, y: number) {

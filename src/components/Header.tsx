@@ -27,6 +27,7 @@ import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/
 import { TAB_TITLES, type ActiveTab } from '../lib/urlState';
 
 interface HeaderProps {
+  cleanupPending: boolean;
   busy: boolean;
   activeTab: ActiveTab;
   tabHref: (tab: ActiveTab) => string;
@@ -57,6 +58,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
 ];
 
 export function Header({
+  cleanupPending,
   busy,
   activeTab,
   tabHref,
@@ -131,7 +133,8 @@ export function Header({
               href={tabHref(item.id)}
               className="nav-tab"
               aria-label={TAB_TITLES[item.id]}
-              title={TAB_TITLES[item.id]}
+              aria-description={item.id === 'cleanup' && cleanupPending ? 'Some values need review' : undefined}
+              title={TAB_TITLES[item.id] + (item.id === 'cleanup' && cleanupPending ? ' · Some values need review' : '')}
               aria-current={activeTab === item.id ? 'page' : undefined}
               onClick={event => {
                 if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -139,7 +142,10 @@ export function Header({
                 onSelectTab(item.id);
               }}
             >
-              <span className="nav-tab-icon">{item.icon}</span>
+              <span className="nav-tab-icon">
+                {item.icon}
+                {item.id === 'cleanup' && cleanupPending && <span className="cleanup-dot" aria-hidden="true" />}
+              </span>
               <span className="nav-tab-label">{item.label}</span>
             </a>
           ))}
