@@ -931,3 +931,21 @@ test('Tab reaches a scrollable table before wrapping in fullscreen', async t => 
   await page.keyboard.press('Tab');
   await page.getByTitle('Exit full screen (Esc)').and(page.locator(':focus')).waitFor();
 });
+
+test('chart screenshots wait for the whole line to render', async t => {
+  const page = await openApp(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=camera');
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const png = page.getByTitle('Save chart screenshot (PNG)');
+  // A canvas exists while ECharts is still revealing the series from left to right.
+  const ready = await page.waitForFunction(echarts => {
+    const host = document.querySelector('.chart-host');
+    const chart = host && echarts.getInstanceByDom(host);
+    if (!chart?.getOption()?.xAxis?.[0]?.data?.length) return false;
+    const button = document.querySelector('button[aria-label$="screenshot as PNG"]');
+    if (!button || button.disabled) return false;
+    return { complete: chart.getZr().animation.isFinished() };
+  }, echarts);
+  assert.deepEqual(await ready.jsonValue(), { complete: true });
+  const [file] = await Promise.all([page.waitForEvent('download'), png.click()]);
+  assert.match(file.suggestedFilename(), /\.png$/);
+});

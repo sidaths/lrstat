@@ -153,7 +153,8 @@ export function EChartCard({
   const titleRef = useRef(title);
   titleRef.current = title;
   const hostWidthRef = useRef(0);
-  const hasAppliedOptionRef = useRef(false);
+  const appliedOptionRef = useRef<EChartsOption | null>(null);
+  const [renderedOption, setRenderedOption] = useState<EChartsOption | null>(null);
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
   const legendPageRef = useRef(0);
@@ -163,7 +164,7 @@ export function EChartCard({
   const lastMedianSeriesRef = useRef<string | null>(null);
   const clearMedianRafRef = useRef<number | null>(null);
   const internalHighlightRef = useRef(false);
-  const mapRef = useRef<WorldMapHandle | null>(null);
+  const [map, setMap] = useState<WorldMapHandle | null>(null);
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const showMap = countryMap && !emptyMessage && !mapUnavailable;
   const hasHost = !emptyMessage && !showMap;
@@ -190,6 +191,7 @@ export function EChartCard({
 
   useEffect(() => {
     if (!hasHost) {
+      setRenderedOption(null);
       chartReadyRef.current?.(null);
       return;
     }
@@ -200,9 +202,12 @@ export function EChartCard({
       ? perfMonitor.start('chart', `chart:mount:${titleRef.current}`)
       : null;
     const chart = echarts.init(el);
+    // Canvas export captures the current frame, including any animated clip.
+    // Listen before applying options since static charts can finish inline.
+    if (!bare) chart.on('finished', () => setRenderedOption(appliedOptionRef.current));
     chartRef.current = chart;
     hostWidthRef.current = el.clientWidth || 640;
-    hasAppliedOptionRef.current = false;
+    appliedOptionRef.current = null;
     endMountSpan?.();
     chartReadyRef.current?.(chart);
 
@@ -425,7 +430,7 @@ export function EChartCard({
         const h = el.clientHeight;
         if (w <= 0 || h <= 0) return;
         chart.resize();
-        if (hasAppliedOptionRef.current) mapViewChangeRef.current?.('resize');
+        if (appliedOptionRef.current) mapViewChangeRef.current?.('resize');
         if (Math.abs(w - hostWidthRef.current) >= 24) {
           if (optionRef.current.legend) {
             hostWidthRef.current = w;
@@ -442,6 +447,7 @@ export function EChartCard({
             cancelPendingMedianClear();
             activeMedianSeriesRef.current = null;
             if (medianStatusRef.current) medianStatusRef.current.textContent = '';
+            setRenderedOption(null);
             chart.setOption(
               applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
               mergeOptionRef.current
@@ -454,6 +460,7 @@ export function EChartCard({
             if (adapted !== optionRef.current) {
               cancelPendingMedianClear();
               activeMedianSeriesRef.current = null;
+              setRenderedOption(null);
               chart.setOption(
                 applyAnimationDefaults(adapted),
                 mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
@@ -478,15 +485,16 @@ export function EChartCard({
       activeMedianSeriesRef.current = null;
       lastMedianSeriesRef.current = null;
       ro.disconnect();
-      hasAppliedOptionRef.current = false;
+      appliedOptionRef.current = null;
       chartReadyRef.current?.(null);
       chart.dispose();
       chartRef.current = null;
     };
-  }, [hasHost]);
+  }, [bare, hasHost]);
 
   useEffect(() => {
     if (!chartRef.current || !hasHost) return;
+    setRenderedOption(null);
     if (optionUsesWorldMap(option) && !isWorldMapRegistered()) {
       let cancelled = false;
       void ensureWorldMapRegistered()
@@ -513,8 +521,8 @@ export function EChartCard({
     legendPageRef.current = resolved.page;
     setLegendPage(resolved.page);
     setLegendTotalPages(resolved.totalPages);
-    const isInitial = !hasAppliedOptionRef.current;
-    hasAppliedOptionRef.current = true;
+    const isInitial = !appliedOptionRef.current;
+    appliedOptionRef.current = option;
     if (clearMedianRafRef.current !== null) {
       cancelAnimationFrame(clearMedianRafRef.current);
       clearMedianRafRef.current = null;
@@ -539,7 +547,7 @@ export function EChartCard({
         cancelAnimationFrame(renderedRafId);
       }
     };
-  }, [option, hasHost, mergeOption, worldMapReady]);
+  }, [option, bare, hasHost, mergeOption, worldMapReady]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {
@@ -577,7 +585,7 @@ export function EChartCard({
 
   const handleDownloadPng = async () => {
     const url = showMap
-      ? await mapRef.current?.exportPng()
+      ? await map?.exportPng()
       : chartRef.current?.getDataURL({
           type: 'png',
           pixelRatio: 2,
@@ -623,7 +631,7 @@ export function EChartCard({
           isFullscreen={isFullscreen}
           loading={loading}
           onFallback={() => setMapUnavailable(true)}
-          onReady={handle => { mapRef.current = handle; }}
+          onReady={setMap}
           onCountryClick={onPointClick ? name => onPointClick({ name }) : undefined}
         />
       </Suspense>
@@ -672,7 +680,7 @@ export function EChartCard({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={loading || Boolean(emptyMessage)}
+              disabled={loading || Boolean(emptyMessage) || (showMap ? !map : option !== renderedOption)}
               onClick={handleDownloadPng}
               title="Save chart screenshot (PNG)"
               aria-label={`Save ${title} screenshot as PNG`}
