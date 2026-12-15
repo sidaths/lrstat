@@ -238,7 +238,7 @@ export function parseCaptureTime(raw: string | null | undefined): ParsedCaptureT
 
 /**
  * Extracts a meaningful shoot/trip label from Lightroom root folder + pathFromRoot.
- * Example: root="2026", path="2026.01.17-26 Tenerife/2026-01-23/" -> "2026.01.17-26 Tenerife"
+ * For a path such as "Events/Field trip/2026-05-03/", use "Field trip".
  */
 export function extractShootName(rootFolder: string, pathFromRoot: string): string {
   const parts = pathFromRoot

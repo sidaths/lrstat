@@ -1,10 +1,7 @@
 import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
 import { IPHONE_MODEL_ALIASES } from './iphoneModelAliases';
 
-/**
- * Default EXIF, brand, and location cleanup rules ported from Data/proc_lr_db.py
- * plus country normalization and camera/lens brand groupings discovered in ss.lrcat.
- */
+/** Starting rules for normalizing camera, lens, brand and location metadata. */
 export function createDefaultCleanupRules(): CleanupRules {
   return {
     camera: {
