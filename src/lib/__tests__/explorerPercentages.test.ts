@@ -48,6 +48,6 @@ describe('Explorer percentages before category limits', () => {
     const rows = await engine.queryExplorer({
       ...config, xDim: 'keyword', topMode: 'percentile', topPercentile: 50, hideUnknown: false,
     }, filters);
-    expect(rows).toEqual([{ x_val: 'Travel', series_val: 'Total', row_count: 11, metric_val: 50 }]);
+    expect(rows).toEqual([{ x_val: 'Travel', series_val: 'Total', row_count: 11, metric_val: 50, denominator_count: 22 }]);
   });
 });

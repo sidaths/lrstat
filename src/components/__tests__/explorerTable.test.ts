@@ -29,10 +29,10 @@ it('renders a measurement and its media count using the shared headings', () => 
     ...firstPage,
     config: { ...config, xDim: 'month', breakdownDim: 'camera_brand', metric: 'avg_focal_length' },
     media: 'all',
-    rows: [{ x_val: 'January', series_val: 'Sony', metric_val: null, row_count: 4 }],
+    rows: [{ x_val: 'January', series_val: 'Sony', metric_val: null, row_count: 4, eligible_count: 0 }],
   }));
-  expect(headers(html)).toEqual(['Month of Year', 'Camera Brand', 'Average Focal Length (Actual)', 'Item Count']);
-  expect(html).toContain('<td class="num">—</td><td class="num">4</td>');
+  expect(headers(html)).toEqual(['Month of Year', 'Camera Brand', 'Average Focal Length (Actual)', 'Items measured']);
+  expect(html).toContain('<td class="num">—</td><td class="num">0 of 4</td>');
 });
 
 it('uses the heatmap Y dimension for the mapped series values', () => {
@@ -44,4 +44,26 @@ it('uses the heatmap Y dimension for the mapped series values', () => {
   }));
   expect(headers(html)).toEqual(['Month of Year', 'Hour of Day', 'Photo Count']);
   expect(html).toContain('<td>January</td><td>12:00</td><td class="num">6</td>');
+});
+
+it.each([
+  ['keyword', 'none', 'Keyword assignments'],
+  ['year', 'collection', 'Collection memberships'],
+  ['keyword', 'collection', 'Keyword–collection pairs'],
+] as const)('labels %s by %s counts using the actual unit', (xDim, breakdownDim, label) => {
+  const html = renderToStaticMarkup(createElement(ExplorerTable, {
+    ...firstPage, config: { ...config, xDim, breakdownDim, metric: 'count' }, media: 'photos',
+    rows: [{ x_val: 'A', series_val: 'Other', metric_val: 3, row_count: 3 }],
+  }));
+  expect(headers(html).at(-1)).toBe(label);
+});
+
+it('uses the whole grid for heatmap shares, ignoring a stale breakdown', () => {
+  const html = renderToStaticMarkup(createElement(ExplorerTable, {
+    ...firstPage, media: 'videos',
+    config: { ...config, chartType: 'heatmap', xDim: 'year', yDim: 'hour', breakdownDim: 'keyword', metric: 'pct' },
+    rows: [{ x_val: '2025', series_val: '1', metric_val: 25, row_count: 2, denominator_count: 8 }],
+  }));
+  expect(headers(html)).toEqual(['Year', 'Hour of Day', '% of videos', 'Video Count']);
+  expect(html).toContain('2 of 8');
 });

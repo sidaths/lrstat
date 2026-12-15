@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
@@ -843,4 +844,29 @@ test('Cleanup distinguishes hover, keyboard focus and both kinds of selection', 
       assert.equal(focused.outline, 'solid');
     }
   }
+});
+
+test('keyword shares carry the same population to Explorer, CSV and the Board', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=year&e.by=keyword&e.m=pct&e.top=2');
+  const row = page.locator('tbody tr').first();
+  await row.waitFor();
+  const headers = () => page.locator('thead th').allTextContents();
+  const expected = await headers();
+  assert.deepEqual(expected.slice(-2), ['% within year', 'Keyword assignments']);
+  const values = await row.locator('td').allTextContents();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+  ]);
+  const [header, first] = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
+  const fields = header.split(',');
+  const value = name => first.split(',')[fields.indexOf(name)];
+  assert.equal(value('count_unit'), 'keyword assignments');
+  assert.equal(value('denominator_scope'), 'within_year');
+  assert.equal(values.at(-1), value('row_count') + ' of ' + value('denominator_count'));
+  await page.locator('#exp-save-title').fill('Tag shares');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  await row.waitFor();
+  assert.deepEqual(await headers(), expected);
+  assert.deepEqual(await row.locator('td').allTextContents(), values);
 });
