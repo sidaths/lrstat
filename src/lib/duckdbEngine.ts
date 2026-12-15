@@ -33,6 +33,7 @@ import {
 import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
+import { buildCleanupNeeds } from './cleanupNeeds';
 import { projectCountryAliases, type CountryValue } from './countryPreview';
 import { perfMonitor } from './perfMonitor';
 import { loadCameraSensorDb } from './cameraSensors';
@@ -362,6 +363,8 @@ export class DuckDbEngine {
   private hasData = false;
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
+  private needs = buildCleanupNeeds();
+  get cleanupNeeds() { return this.needs; }
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
@@ -496,6 +499,7 @@ export class DuckDbEngine {
       this.session = candidate.session;
       this.hasData = candidate.hasData;
       this.brandIndex = candidate.brandIndex;
+      this.needs = candidate.needs;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
       return result;
     } catch (error) {
@@ -634,6 +638,7 @@ export class DuckDbEngine {
     this.session = null;
     this.hasData = false;
     this.brandIndex = indexGearBrands([]);
+    this.needs = buildCleanupNeeds();
     this.lastEmbeddedMetadata = null;
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
@@ -666,25 +671,30 @@ export class DuckDbEngine {
   ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
-      await this.materializeCleanup(rules, decisions);
-      // Facets omit some dates and copies. A model can also belong to
-      // another brand on those rows. Publish the full index only on success.
-      const brands = indexGearBrands(await this.executeRows<GearBrandRow>(`
-        SELECT DISTINCT 'cameras' AS kind, camera AS model, camera_brand AS brand FROM photos_clean
-        UNION ALL
-        SELECT DISTINCT 'lenses', lens, lens_brand FROM photos_clean
-      `, 'gear:brands'));
+      const { cameras, identities } = await this.materializeCleanup(rules, decisions);
+      // Both lookups already cover the full snapshot, including undated
+      // items and copies excluded from facets. Reuse them instead of two
+      // full scans for brands. Only country labels need a distinct read.
+      const brands = indexGearBrands([
+        ...cameras.map(({ name, brand }): GearBrandRow => ({ kind: 'cameras', model: name, brand })),
+        ...identities.map(({ chartName, brand }): GearBrandRow => ({ kind: 'lenses', model: chartName, brand })),
+      ]);
+      const countries = await this.executeRows<Pick<CountryValue, 'raw' | 'name'>>(`
+        SELECT DISTINCT COALESCE(country_raw, '') AS raw, country AS name FROM photos_clean
+      `, 'country:labels');
+      const needs = buildCleanupNeeds(cameras, identities, countries);
       persist?.();
       await conn.query('COMMIT');
       this.brandIndex = brands;
+      this.needs = needs;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
     }
   }
 
-  private async materializeCleanup(rules: CleanupRules, decisions: readonly LensDecision[]): Promise<void> {
-    await perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
+  private async materializeCleanup(rules: CleanupRules, decisions: readonly LensDecision[]) {
+    return perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
       const { conn } = await this.ensureConn();
 
       const populateAliasTable = async (
@@ -757,6 +767,7 @@ export class DuckDbEngine {
         await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
       }
       await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
+      return { cameras, identities };
     });
   }
 

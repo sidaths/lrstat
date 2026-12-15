@@ -16,8 +16,8 @@ export function indexGearBrands(rows: GearBrandRow[]): GearBrands {
   const index = { cameras: new Map<string, string[]>(), lenses: new Map<string, string[]>() };
   for (const { kind, model, brand } of rows) {
     const brands = index[kind].get(model);
-    if (brands) brands.push(brand);
-    else index[kind].set(model, [brand]);
+    if (!brands) index[kind].set(model, [brand]);
+    else if (!brands.includes(brand)) brands.push(brand);
   }
   return index;
 }

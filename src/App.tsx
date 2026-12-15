@@ -209,6 +209,7 @@ export function App() {
   return (
     <div className="app-shell">
       <Header
+        cleanupPending={Object.values(duckdbEngine.cleanupNeeds).some(ids => ids.size > 0)}
         busy={operation !== null}
         activeTab={activeTab}
         tabHref={tabHref}

@@ -142,9 +142,21 @@
 }
 
 .nav-tab-icon {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.cleanup-dot {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-end: -5px;
+  inline-size: 8px;
+  block-size: 8px;
+  border: 1px solid var(--bg-surface);
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .nav-tab-label {
@@ -343,6 +355,20 @@
   .nav-tab[aria-current='page'] {
     padding-inline: 10px;
     gap: 5px;
+  }
+}
+
+/* Keep the last navigation icon and its indicator visible on small phones. */
+@media (max-width: 379px) {
+  .main-nav .nav-tab {
+    grid-template-columns: auto 0fr;
+    gap: 0;
+    padding-inline: 7px;
+    transition: none;
+  }
+
+  .main-nav .nav-tab-label {
+    display: none;
   }
 }
 
