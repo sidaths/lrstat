@@ -3,6 +3,7 @@ import {
   Field,
   Float64,
   Int32,
+  Int64,
   List,
   Table,
   Utf8,
@@ -24,7 +25,7 @@ export function createPhotoArrowAccumulator(): {
       type: new List(Field.new({ name: 'item', type: new Utf8() })),
     });
 
-  const bId = intNullable();
+  const bId = makeBuilder({ type: new Int64() });
   const bCaptureTime = utf8Nullable();
   const bYear = intNullable();
   const bMonth = intNullable();
@@ -101,7 +102,12 @@ export function createPhotoArrowAccumulator(): {
 
   return {
     append(r: NormalizedPhotoRow): void {
-      bId.append(r.id);
+      // SQLite keys can share the same low 32 bits. Lookup maps use JS
+      // numbers, so reject IDs beyond their exact range before export.
+      if (!Number.isSafeInteger(r.id)) {
+        throw new Error('Lightroom image ID is outside the safe integer range.');
+      }
+      bId.append(BigInt(r.id));
       bCaptureTime.append(r.capture_time);
       bYear.append(r.year);
       bMonth.append(r.month);

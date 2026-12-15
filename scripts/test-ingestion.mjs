@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { tableFromIPC } from 'apache-arrow';
+import { readParquet } from 'parquet-wasm/node';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+import * as SQLite from 'wa-sqlite';
+import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
+import { MemoryVFS } from 'wa-sqlite/src/examples/MemoryVFS.js';
+
+// Generate a real database without a local SQLite CLI or an opaque binary
+// fixture. Chrome gets a read-only file on disk, never this writable VFS.
+async function createCatalog(path) {
+  const wasm = new URL(import.meta.resolve('wa-sqlite/dist/wa-sqlite.wasm'));
+  const sqlite = SQLite.Factory(await SQLiteESMFactory({ wasmBinary: await readFile(wasm) }));
+  const vfs = new MemoryVFS();
+  sqlite.vfs_register(vfs, true);
+  const db = await sqlite.open_v2('fixture');
+  try {
+    await sqlite.exec(db, await readFile(new URL('./fixtures/ingestion.sql', import.meta.url), 'utf8'));
+  } finally {
+    await sqlite.close(db);
+  }
+  const { data, size } = vfs.mapNameToFile.get('fixture');
+  await writeFile(path, new Uint8Array(data, 0, size), { mode: 0o444 });
+}
+
+function checkSnapshot(bytes) {
+  // Decode the download independently of the DuckDB connection used for
+  // import. Counts alone would miss dropped, duplicated or truncated IDs.
+  const rows = Array.from(tableFromIPC(readParquet(bytes).intoIPCStream()));
+  rows.sort((a, b) => Number(a.id) - Number(b.id));
+  assert.deepEqual(rows.map(r => [Number(r.id), r.year, r.hour, r.is_virtual_copy, r.is_video]), [
+    [11, 2024, 23, false, false],
+    [13, 2024, 23, true, false],
+    [29, 1948, null, false, false],
+    [43, null, null, false, false],
+    [51, 2025, 12, false, true],
+    [53, 1970, 0, false, true],
+    [55, null, null, false, true],
+    [4294967307, 2024, 0, false, false],
+  ]);
+  const [photo, copy, scan, , video, suspect, , manual] = rows;
+  assert.deepEqual([photo.camera_raw, photo.camera_sn, photo.lens_raw],
+    ['Fixture Camera', 'Test Body', 'Fixture Lens']);
+  assert.deepEqual([photo.aperture, photo.shutter_seconds, photo.focal_length_35mm_raw], [4, 2, 52.5]);
+  assert.deepEqual([photo.is_edited, photo.is_hdr_merge, photo.is_ai_denoise], [true, true, true]);
+  assert.deepEqual([photo.country_raw, photo.location_source], ['France', 'lightroom']);
+  assert.deepEqual([manual.country_raw, manual.location_source], ['United Kingdom', 'gps_polygon']);
+  assert.deepEqual([photo.pick, photo.rating, copy.pick, copy.rating], [1, 0, -1, 5]);
+  assert.deepEqual([scan.iso, scan.camera_raw, manual.lens_raw], [null, 'Unknown', 'Unknown']);
+  assert.deepEqual([Array.from(photo.keywords), Array.from(manual.keywords)], [['Landscape'], ['Travel']]);
+  assert.equal(video.video_duration, 12.5);
+  assert.equal(suspect.capture_time, '1970-01-01T00:00');
+}
+
+async function download(page, name) {
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name, exact: true }).click(),
+  ]);
+  return readFile(await file.path());
+}
+
+async function checkCatalog(page) {
+  await page.getByText('1948–2024', { exact: true }).waitFor();
+  const kpi = label => page.locator('.kpi-card').filter({ hasText: label }).locator('.kpi-value').innerText();
+  assert.equal(await kpi('Total Shots'), '3');
+  assert.equal(await kpi('Picked'), '1');
+  assert.equal(await kpi('Median ISO'), '250');
+  await page.getByRole('button', { name: '8 items' }).click();
+  const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await info.getByText('Tiny.lrcat', { exact: true }).waitFor();
+  await info.getByText('test-schema', { exact: true }).waitFor();
+  await info.getByText('5 photos · 3 videos').waitFor();
+  await info.getByRole('button', { name: 'Close', exact: true }).click();
+  const bytes = await download(page, 'Download .lrstat snapshot');
+
+  const media = page.getByRole('button', { name: 'Media: Photos only' });
+  await media.click();
+  const menu = page.getByRole('dialog', { name: 'Media filter' });
+  await menu.getByRole('radio', { name: /^Videos only/ }).check();
+  await menu.getByRole('button', { name: 'Apply' }).click();
+  const videos = page.locator('.kpi-card').filter({ hasText: 'Total Videos' });
+  await videos.getByText('1', { exact: true }).waitFor();
+  // The opt-in restores 1970 while the 1904 reset stays excluded.
+  await page.getByRole('checkbox', { name: /Include videos with possible clock resets/ }).check();
+  await videos.getByText('2', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Reset all filters' }).click();
+
+  // Include the scan, which has no camera. The copy, videos and invalid
+  // capture stay outside the default population.
+  await page.getByRole('button', { name: 'Chart Explorer', exact: true }).click();
+  await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
+  await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
+  const csv = await download(page, 'Download underlying data as CSV');
+  assert.deepEqual(csv.toString().trim().split(/\r?\n/), [
+    'x_value,series,metric_value,row_count',
+    '"1948","Unknown",1,1',
+    '"2024","Fixture Camera",2,2',
+  ]);
+  return bytes;
+}
+
+test('a read-only Lightroom catalog survives import, cache restore and snapshot transfer', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lrstat-ingestion-'));
+  let browser, server;
+  t.after(async () => {
+    await browser?.close();
+    await server?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const catalog = join(dir, 'Tiny.lrcat');
+  await createCatalog(catalog);
+  const hash = async () => createHash('sha256').update(await readFile(catalog)).digest('hex');
+  const before = await hash();
+  server = await createServer({
+    cacheDir: join(dir, 'vite-cache'),
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+    optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
+  });
+  await server.listen();
+  const origin = new URL(server.resolvedUrls.local[0]).origin;
+  browser = await chromium.launch({ channel: 'chrome' });
+  const errors = [];
+  async function importFile(path) {
+    const page = await browser.newPage({ serviceWorkers: 'block', locale: 'en-GB' });
+    page.on('pageerror', error => errors.push(error.message));
+    await page.context().route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin === origin) return route.continue();
+      errors.push(`Unexpected external request to ${url.href}`);
+      return route.abort();
+    });
+    await page.goto(origin);
+    await page.getByRole('button', { name: 'Import .lrcat or Open .lrstat' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' });
+    await dialog.locator('input[type=file]').setInputFiles(path);
+    const error = dialog.locator('.error-banner');
+    await page.locator('.brand-title').or(error).waitFor();
+    if (await error.isVisible()) assert.fail(await error.innerText());
+    return page;
+  }
+
+  const page = await importFile(catalog);
+  const bytes = await checkCatalog(page);
+  checkSnapshot(bytes);
+  await page.reload();
+  assert.deepEqual(await checkCatalog(page), bytes);
+  await page.close();
+
+  // A fresh browser context cannot reuse Chrome's cached snapshot.
+  const snapshot = join(dir, 'Transferred.lrstat');
+  await writeFile(snapshot, bytes);
+  const fresh = await importFile(snapshot);
+  assert.deepEqual(await checkCatalog(fresh), bytes);
+  assert.equal(await hash(), before);
+  assert.deepEqual(errors, []);
+});

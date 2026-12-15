@@ -7,11 +7,9 @@ import { ImportDialog } from './components/ImportDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { WelcomeView } from './components/WelcomeView';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
-import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
-import {
-  createDefaultCleanupRules,
-  normalizeCleanupRules,
-} from './lib/defaultCleanupRules';
+import { createEmptyFilterOptions, duckdbEngine, type DuckDbEngine, type FilterOptions } from './lib/duckdbEngine';
+import { checkCleanupInput } from './lib/cleanupValidation';
+import { normalizeCleanupRules } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
 import { normalizeLensProfiles, snapshotFingerprint } from './lib/lensProfiles';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
@@ -70,13 +68,21 @@ import type { IngestWorkerResponse } from './workers/lrcatWorker';
 
 const EMPTY_OPTIONS: FilterOptions = createEmptyFilterOptions();
 
+interface Catalog {
+  bytes: Uint8Array;
+  metadata: SnapshotMetadata;
+  id: string;
+  sample?: boolean;
+}
+
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(() => loadWorkspace());
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
-  const [metadata, setMetadata] = useState<SnapshotMetadata | null>(null);
-  const [parquetBytes, setParquetBytes] = useState<Uint8Array | null>(null);
-  const [snapshotId, setSnapshotId] = useState('');
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const metadata = catalog?.metadata ?? null;
+  const snapshotId = catalog?.id ?? '';
+  const isSampleCatalog = catalog?.sample ?? false;
   const [filters, setFilters] = useState<GlobalFilters>(() => createDefaultFilters());
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
   const [importOpen, setImportOpen] = useState(false);
@@ -90,12 +96,13 @@ export function App() {
     percent: null,
     statusMessage: 'Searching browser cache for saved snapshot...',
   });
-  const [isSampleCatalog, setIsSampleCatalog] = useState(false);
   const [sampleLoading, setSampleLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
   const [cleanupVersion, setCleanupVersion] = useState(0);
-  const cleanupApplySeqRef = useRef(0);
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const pendingChange = useRef(false);
 
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
 
@@ -105,15 +112,49 @@ export function App() {
 
   // Choose the profile before creating photos_clean, including during boot.
   // The digest is local. A same-named file with different content starts fresh.
-  async function openSnapshot(bytes: Uint8Array, progress?: Parameters<typeof duckdbEngine.loadFromParquet>[2]) {
+  async function openSnapshot(
+    engine: DuckDbEngine, bytes: Uint8Array, name: string,
+    cached?: SnapshotMetadata, progress?: Parameters<DuckDbEngine['loadFromParquet']>[2]
+  ): Promise<Catalog> {
     const id = await snapshotFingerprint(bytes);
-    const loaded = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules, progress, decisionsFor(id));
-    return { loaded, id };
+    const { embeddedMetadata, ...counts } = await engine.loadFromParquet(
+      bytes, workspace.cleanupRules, progress, decisionsFor(id)
+    );
+    if (embeddedMetadata && embeddedMetadata.schemaVersion !== 2) {
+      throw new Error('Unsupported snapshot version.');
+    }
+    // Always take the counts from the rows that were actually loaded.
+    const metadata = {
+      schemaVersion: 2, sourceFileName: name, ingestedAt: new Date().toISOString(),
+      ...cached, ...embeddedMetadata, ...counts, parquetBytes: bytes.byteLength,
+    };
+    return { bytes, metadata, id };
+  }
+
+  async function importCatalog(prepare: (engine: DuckDbEngine) => Promise<Catalog>) {
+    const next = await duckdbEngine.replaceCatalog(async candidate => {
+      const prepared = await prepare(candidate);
+      await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata);
+      return prepared;
+    });
+    setCatalog(next);
+    setSampleError(null);
+    setFilters(createDefaultFilters());
+    setFilterOptions(EMPTY_OPTIONS);
+    setCleanupVersion(v => v + 1);
+    setImportOpen(false);
   }
 
   useEffect(() => subscribeSystemTheme(setSystemTheme), []);
 
   useEffect(() => {
+    // Initialize once. A theme notification must never write this tab's
+    // older rules back over the workspace that generated the event.
+    try {
+      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) === null) saveWorkspace(workspace);
+    } catch {
+      // Private browsing may deny access. Explicit saves report failures.
+    }
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== WORKSPACE_STORAGE_KEY || !ev.newValue) return;
       try {
@@ -132,9 +173,14 @@ export function App() {
     applyThemeToDocument(workspace.theme);
   }, [workspace.theme]);
 
-  useEffect(() => {
-    saveWorkspace(workspace);
-  }, [workspace]);
+  function updatePreferences(patch: Pick<WorkspaceConfig, 'theme'> | Pick<WorkspaceConfig, 'savedCharts'>) {
+    // Preserve any rules or lens decisions saved in another tab.
+    if (!saveWorkspace({ ...loadWorkspace(), ...patch })) {
+      alert('Could not save the workspace. Check available browser storage.');
+      return;
+    }
+    setWorkspace(prev => ({ ...prev, ...patch }));
+  }
 
   const inCleanup = activeTab === 'cleanup';
   // The filter bar is hidden during cleanup. Refresh once on return, and
@@ -193,12 +239,11 @@ export function App() {
           })
         );
         if (!cached || cancelled) return;
-        if (cached.metadata.schemaVersion !== 2 || cached.bytes.byteLength === 0) {
-          await localSnapshotStore.clearSnapshot();
-          return;
-        }
-        const { loaded, id } = await openSnapshot(
-          cached.bytes,
+        // Another tab can publish a newer entry after this read. Never clear
+        // the shared cache in response to a problem with this copy.
+        if (cached.metadata.schemaVersion !== 2 || !cached.bytes.byteLength) return;
+        const restored = await duckdbEngine.replaceCatalog(candidate => openSnapshot(
+          candidate, cached.bytes, cached.metadata.sourceFileName, cached.metadata,
           (stage, pct, message) => {
             if (cancelled) return;
             setBootState((prev) => ({
@@ -208,39 +253,9 @@ export function App() {
               statusMessage: message,
             }));
           }
-        );
+        ));
         if (cancelled) return;
-        const emb = loaded.embeddedMetadata;
-        const snapshotByteLength = cached.metadata.parquetBytes || cached.bytes.byteLength;
-        const hydratedMeta: SnapshotMetadata = emb
-          ? {
-              ...cached.metadata,
-              sourceFileName: /\.(lrstat|parquet)$/i.test(cached.metadata.sourceFileName)
-                ? emb.sourceFileName
-                : cached.metadata.sourceFileName || emb.sourceFileName,
-              sourceFileSizeBytes: cached.metadata.sourceFileSizeBytes ?? emb.sourceFileSizeBytes,
-              ingestedAt: cached.metadata.ingestedAt || emb.ingestedAt,
-              scanDurationMs: cached.metadata.scanDurationMs ?? emb.scanDurationMs,
-              bytesReadFromDisk: cached.metadata.bytesReadFromDisk ?? emb.bytesReadFromDisk,
-              withGpsCount: loaded.withGpsCount,
-              withoutGpsCount: loaded.withoutGpsCount,
-              lightroomLocationCount: loaded.lightroomLocationCount,
-              offlineGpsFilled: loaded.offlineGpsFilled,
-              parquetBytes: snapshotByteLength,
-              catalogDbVersion: cached.metadata.catalogDbVersion ?? emb.catalogDbVersion,
-            }
-          : {
-              ...cached.metadata,
-              withGpsCount: loaded.withGpsCount,
-              withoutGpsCount: loaded.withoutGpsCount,
-              lightroomLocationCount: loaded.lightroomLocationCount,
-              offlineGpsFilled: loaded.offlineGpsFilled,
-              parquetBytes: snapshotByteLength,
-            };
-        setIsSampleCatalog(false);
-        setSnapshotId(id);
-        setParquetBytes(cached.bytes);
-        setMetadata(hydratedMeta);
+        setCatalog(restored);
       } catch (err) {
         console.warn('Failed to restore cached snapshot:', err);
       } finally {
@@ -265,13 +280,11 @@ export function App() {
       message: `Starting worker for ${file.name}...`,
     });
 
-    const worker = new Worker(new URL('./workers/lrcatWorker.ts', import.meta.url), {
-      type: 'module',
-    });
-
+    let worker: Worker | undefined;
     try {
       const result = await new Promise<Extract<IngestWorkerResponse, { type: 'complete' }>>(
         (resolve, reject) => {
+          worker = new Worker(new URL('./workers/lrcatWorker.ts', import.meta.url), { type: 'module' });
           worker.onmessage = (ev: MessageEvent<IngestWorkerResponse>) => {
             const msg = ev.data;
             if (msg.type === 'progress') {
@@ -310,53 +323,33 @@ export function App() {
         catalogDbVersion: result.catalogDbVersion,
       };
 
-      await duckdbEngine.loadFromArrowIPC(
-        new Uint8Array(result.ipcBuffer),
-        workspace.cleanupRules,
-        embeddedMeta
-      );
-      const pqBytes = await duckdbEngine.exportCurrentParquet();
-      const id = await snapshotFingerprint(pqBytes);
-      const decisions = decisionsFor(id);
-      if (decisions.length) await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisions);
-
-      const meta: SnapshotMetadata = {
-        schemaVersion: 2,
-        sourceFileName: file.name,
-        sourceFileSizeBytes: file.size,
-        ingestedAt,
-        scanDurationMs: result.scanDurationMs,
-        bytesReadFromDisk: result.bytesReadFromDisk,
-        totalRows: result.totalRows,
-        photoCount: result.photoCount,
-        videoCount: result.videoCount,
-        withGpsCount: result.withGpsCount,
-        withoutGpsCount: result.withoutGpsCount,
-        lightroomLocationCount: result.lightroomLocationCount,
-        offlineGpsFilled: result.offlineGpsFilled,
-        parquetBytes: pqBytes.byteLength,
-        catalogDbVersion: result.catalogDbVersion,
-      };
-
-      await localSnapshotStore.saveSnapshot(pqBytes, meta);
-      const nextFilters = createDefaultFilters();
-      setIsSampleCatalog(false);
-      setSampleError(null);
-      setSnapshotId(id);
-      setParquetBytes(pqBytes);
-      setMetadata(meta);
-      setFilters(nextFilters);
-      setIngestProgress({
-        stage: 'done',
-        percent: 100,
-        message: `Loaded ${meta.totalRows.toLocaleString()} items (${(pqBytes.byteLength / (1024 * 1024)).toFixed(2)} MB .lrstat).`,
+      await importCatalog(async candidate => {
+        await candidate.loadFromArrowIPC(
+          new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embeddedMeta
+        );
+        const bytes = await candidate.exportCurrentParquet();
+        const id = await snapshotFingerprint(bytes);
+        const decisions = decisionsFor(id);
+        if (decisions.length) await candidate.applyCleanupRules(workspace.cleanupRules, decisions);
+        const metadata: SnapshotMetadata = {
+          ...embeddedMeta,
+          totalRows: result.totalRows,
+          photoCount: result.photoCount,
+          videoCount: result.videoCount,
+          withGpsCount: result.withGpsCount,
+          withoutGpsCount: result.withoutGpsCount,
+          lightroomLocationCount: result.lightroomLocationCount,
+          offlineGpsFilled: result.offlineGpsFilled,
+          parquetBytes: bytes.byteLength,
+        };
+        return { bytes, metadata, id };
       });
-      setImportOpen(false);
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : String(err));
     } finally {
-      worker.terminate();
+      worker?.terminate();
       setIngestBusy(false);
+      setIngestProgress(null);
     }
   };
 
@@ -371,34 +364,7 @@ export function App() {
 
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const { loaded, id } = await openSnapshot(bytes);
-      const emb = loaded.embeddedMetadata;
-      const meta: SnapshotMetadata = {
-        schemaVersion: emb?.schemaVersion ?? 2,
-        sourceFileName: emb?.sourceFileName || file.name,
-        sourceFileSizeBytes: emb?.sourceFileSizeBytes,
-        ingestedAt: emb?.ingestedAt || new Date().toISOString(),
-        scanDurationMs: emb?.scanDurationMs,
-        bytesReadFromDisk: emb?.bytesReadFromDisk,
-        totalRows: loaded.totalRows,
-        photoCount: loaded.photoCount,
-        videoCount: loaded.videoCount,
-        withGpsCount: loaded.withGpsCount,
-        withoutGpsCount: loaded.withoutGpsCount,
-        lightroomLocationCount: loaded.lightroomLocationCount,
-        offlineGpsFilled: loaded.offlineGpsFilled,
-        parquetBytes: bytes.byteLength,
-        catalogDbVersion: emb?.catalogDbVersion,
-      };
-      await localSnapshotStore.saveSnapshot(bytes, meta);
-      const nextFilters = createDefaultFilters();
-      setIsSampleCatalog(false);
-      setSampleError(null);
-      setSnapshotId(id);
-      setParquetBytes(bytes);
-      setMetadata(meta);
-      setFilters(nextFilters);
-      setImportOpen(false);
+      await importCatalog(candidate => openSnapshot(candidate, bytes, file.name));
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -418,29 +384,10 @@ export function App() {
         throw new Error(`Could not load sample catalog (HTTP ${res.status})`);
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
-      const { loaded, id } = await openSnapshot(bytes);
-      const emb = loaded.embeddedMetadata;
-      const meta: SnapshotMetadata = {
-        schemaVersion: emb?.schemaVersion ?? 2,
-        sourceFileName: emb?.sourceFileName || 'LRStat-Sample-Catalog.lrcat',
-        sourceFileSizeBytes: emb?.sourceFileSizeBytes,
-        ingestedAt: emb?.ingestedAt || new Date().toISOString(),
-        scanDurationMs: emb?.scanDurationMs,
-        bytesReadFromDisk: emb?.bytesReadFromDisk,
-        totalRows: loaded.totalRows,
-        photoCount: loaded.photoCount,
-        videoCount: loaded.videoCount,
-        withGpsCount: loaded.withGpsCount,
-        withoutGpsCount: loaded.withoutGpsCount,
-        lightroomLocationCount: loaded.lightroomLocationCount,
-        offlineGpsFilled: loaded.offlineGpsFilled,
-        parquetBytes: bytes.byteLength,
-        catalogDbVersion: emb?.catalogDbVersion,
-      };
-      setIsSampleCatalog(true);
-      setSnapshotId(id);
-      setParquetBytes(bytes);
-      setMetadata(meta);
+      const sample = await duckdbEngine.replaceCatalog(candidate =>
+        openSnapshot(candidate, bytes, 'LRStat-Sample-Catalog.lrcat')
+      );
+      setCatalog({ ...sample, sample: true });
       setFilters(createDefaultFilters());
       setActiveTab('overview');
     } catch (err) {
@@ -450,12 +397,8 @@ export function App() {
     }
   };
 
-  const handleDownloadParquet = async () => {
-    const bytes =
-      parquetBytes && parquetBytes.byteLength > 0
-        ? parquetBytes
-        : await duckdbEngine.exportCurrentParquet();
-    downloadBytesAsFile(bytes, buildLrstatDownloadFilename(metadata?.sourceFileName));
+  const handleDownloadParquet = () => {
+    if (catalog) downloadBytesAsFile(catalog.bytes, buildLrstatDownloadFilename(catalog.metadata.sourceFileName));
   };
 
   const handleClearCachedCatalog = async () => {
@@ -464,44 +407,73 @@ export function App() {
         'Remove the cached catalog from this browser? Your original .lrcat file is untouched and you can re-import anytime.'
       );
       if (!ok) return;
-      await localSnapshotStore.clearSnapshot();
+      setClearing(true);
+      try {
+        await localSnapshotStore.clearSnapshot();
+      } catch (error) {
+        alert(`Could not clear the cached catalog. ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      } finally {
+        setClearing(false);
+      }
     }
-    await duckdbEngine.clear();
-    setMetadata(null);
-    setSnapshotId('');
-    setParquetBytes(null);
-    setIsSampleCatalog(false);
+    duckdbEngine.clear();
+    setCatalog(null);
     setFilters(createDefaultFilters());
     setFilterOptions(EMPTY_OPTIONS);
     setCatalogInfoOpen(false);
     setActiveTab('overview');
   };
 
+  // Imports, manual edits and lens decisions share the same derived tables.
+  // Reject overlapping changes before either can overwrite the other's work.
+  async function changeWorkspace(build: () => WorkspaceConfig | Promise<WorkspaceConfig>) {
+    if (pendingChange.current) throw new Error('Another workspace change is in progress.');
+    pendingChange.current = true;
+    setWorkspaceBusy(true);
+    let saved = false;
+    try {
+      const next = await build();
+      const decisions = decisionsFor(snapshotId, next.lensProfiles);
+      await duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
+        if (!saveWorkspace(next)) {
+          throw new Error('Could not save the workspace. Check available browser storage.');
+        }
+        saved = true;
+      });
+      setWorkspace(next);
+      setFilterOptions(EMPTY_OPTIONS);
+      setCleanupVersion(v => v + 1);
+    } catch (error) {
+      // A database COMMIT can fail even after the localStorage write succeeded.
+      if (saved && !saveWorkspace(workspace)) {
+        throw new Error('Could not restore the previous workspace in browser storage. Export it before reloading.', { cause: error });
+      }
+      throw error;
+    } finally {
+      pendingChange.current = false;
+      setWorkspaceBusy(false);
+    }
+  }
+
   const handleImportWorkspace = async (file: File) => {
     try {
-      const parsed = JSON.parse(await file.text()) as Partial<WorkspaceConfig>;
-      const next: WorkspaceConfig = {
-        ...workspace,
-        lensProfiles: parsed.lensProfiles === undefined
-          ? workspace.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
-        theme: parseThemePreference(parsed.theme, workspace.theme),
-        cleanupRules:
-          parsed.cleanupRules && (parsed.version ?? 0) >= WORKSPACE_VERSION
-            ? normalizeCleanupRules(parsed.cleanupRules)
-            : createDefaultCleanupRules(),
-        savedCharts: Array.isArray(parsed.savedCharts)
-          ? parsed.savedCharts
-          : workspace.savedCharts,
-      };
-      if (metadata) {
-        await duckdbEngine.applyCleanupRules(next.cleanupRules, decisionsFor(snapshotId, next.lensProfiles));
-      }
-      if (!saveWorkspace(next)) {
-        if (metadata) await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisionsFor(snapshotId));
-        throw new Error('Insufficient browser storage. The original workspace is still active.');
-      }
-      setCleanupVersion(v => v + 1);
-      setWorkspace(next);
+      await changeWorkspace(async () => {
+        const parsed = JSON.parse(await file.text()) as Partial<WorkspaceConfig>;
+        if (parsed.cleanupRules !== undefined) {
+          if (parsed.version !== WORKSPACE_VERSION) throw new Error('Unsupported cleanup rules version.');
+          checkCleanupInput(parsed.cleanupRules);
+        }
+        return {
+          ...workspace,
+          lensProfiles: parsed.lensProfiles === undefined
+            ? workspace.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+          theme: parseThemePreference(parsed.theme, workspace.theme),
+          cleanupRules: parsed.cleanupRules
+            ? normalizeCleanupRules(parsed.cleanupRules) : workspace.cleanupRules,
+          savedCharts: Array.isArray(parsed.savedCharts) ? parsed.savedCharts : workspace.savedCharts,
+        };
+      });
     } catch (err) {
       alert(`Failed to import workspace JSON: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -513,13 +485,7 @@ export function App() {
       ...(workspace.lensProfiles ?? []).filter(p => p.snapshotId !== snapshotId),
       ...(profile.decisions.length ? [profile] : []),
     ]);
-    await duckdbEngine.applyCleanupRules(workspace.cleanupRules, profile.decisions);
-    if (!saveWorkspace({ ...workspace, lensProfiles })) {
-      await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisionsFor(snapshotId));
-      throw new Error('Could not save the lens profile. Check available browser storage.');
-    }
-    setWorkspace(w => ({ ...w, lensProfiles }));
-    setCleanupVersion(v => v + 1);
+    await changeWorkspace(() => ({ ...workspace, lensProfiles }));
   };
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
@@ -588,6 +554,7 @@ export function App() {
   return (
     <div className="app-shell">
       <Header
+        busy={booting || sampleLoading || clearing || workspaceBusy}
         activeTab={activeTab}
         onSelectTab={(tab) => {
           perfMonitor.mark('ui', `tab:select:${tab}`);
@@ -597,7 +564,7 @@ export function App() {
         isSampleCatalog={isSampleCatalog}
         themePreference={workspace.theme}
         systemTheme={systemTheme}
-        onChangeTheme={(theme) => setWorkspace((w) => ({ ...w, theme }))}
+        onChangeTheme={theme => updatePreferences({ theme })}
         onOpenImport={() => {
           setIngestError(null);
           setIngestProgress(null);
@@ -610,7 +577,7 @@ export function App() {
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
       />
 
-      <main className="app-main">
+      <main className="app-main" inert={clearing || workspaceBusy}>
         {booting ? (
           <CacheBootPanel state={bootState} />
         ) : !metadata ? (
@@ -730,7 +697,7 @@ export function App() {
                     theme={resolvedTheme}
                     seedConfig={explorerSeed}
                     onSaveChart={(chart) =>
-                      setWorkspace((w) => ({ ...w, savedCharts: [...w.savedCharts, chart] }))
+                      updatePreferences({ savedCharts: [...workspace.savedCharts, chart] })
                     }
                   />
                 )}
@@ -739,28 +706,20 @@ export function App() {
                     charts={workspace.savedCharts}
                     filters={filters}
                     theme={resolvedTheme}
-                    onUpdateCharts={(savedCharts) =>
-                      setWorkspace((w) => ({ ...w, savedCharts }))
-                    }
+                    onUpdateCharts={savedCharts => updatePreferences({ savedCharts })}
                     onEditInExplorer={handleOpenInExplorer}
                   />
                 )}
                 {activeTab === 'cleanup' && (
                   <CleanupManagerView
+                    key={snapshotId}
                     rules={workspace.cleanupRules}
                     cleanupVersion={cleanupVersion}
                     lensReview={{
                       snapshotId, profiles: workspace.lensProfiles ?? [],
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: changeLensProfile,
                     }}
-                    onChangeRules={async (cleanupRules) => {
-                      const seq = ++cleanupApplySeqRef.current;
-                      await duckdbEngine.applyCleanupRules(cleanupRules, decisionsFor(snapshotId));
-                      if (seq === cleanupApplySeqRef.current) {
-                        setWorkspace((w) => ({ ...w, cleanupRules }));
-                        setCleanupVersion((v) => v + 1);
-                      }
-                    }}
+                    onChangeRules={cleanupRules => changeWorkspace(() => ({ ...workspace, cleanupRules }))}
                   />
                 )}
               </Suspense>

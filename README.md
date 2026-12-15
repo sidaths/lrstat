@@ -10,7 +10,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 
 - **Direct Multi-GB `.lrcat` Ingestion (Read-Only):** Reads SQLite catalog files locally inside a Web Worker using `wa-sqlite` and a custom `File.slice()` virtual filesystem (`FileSliceVfs` with a 64 KB LRU page cache). Streams only the required metadata B-tree pages while skipping heavy `.text` and `.xmp` overflow pages—tested against an 11.4 GB / 184,705-item catalog.
 - **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (~3.5 MB for ~185k items) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
-- **Instant Reload via Browser Cache:** Caches snapshots locally in the Origin Private File System (OPFS, with an IndexedDB fallback) so reopening LRStat restores your library immediately. Exported `.lrstat` files are date-stamped automatically (`<catalog>-YYYY-MM-DD.lrstat`).
+- **Browser cache:** IndexedDB tracks the [active snapshot](docs/snapshot-storage.md). Its bytes live in the Origin Private File System (OPFS) when available or in IndexedDB. Reopen your saved `.lrstat` or source catalog once when switching from the previous cache layout.
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
 - **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and Custom Board.
 - **5 Curated Analytics Dashboards:**
@@ -83,6 +83,10 @@ compare query timings.
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
 | `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |
+| `npm run test:offline` | Test both [local Parquet modules](docs/offline-parquet.md) in a fresh Chrome profile against a production build |
+| `npm run test:ingestion` | Follow a [read-only SQLite fixture](docs/ingestion-test.md) through worker import, cache, export, transfer and CSV in Chrome |
+| `npm run test:storage` | Test failed writes, fallback, clear and reopening with native Chrome storage |
+| `npm run test:catalog` | Check catalog replacement, downloads, [cleanup rollback](docs/cleanup-safety.md) and refreshed charts and exports in Chrome |
 | `npm run bench:analytics` | Time local queries on the sample or pass `-- path/to/catalog.lrstat` |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run update:camera-db` | Fetch latest upstream camera sensor databases and rebuild `public/camera-sensors.json` (and `dist/` if present) |

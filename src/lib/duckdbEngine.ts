@@ -33,6 +33,7 @@ import {
   sqlQuote,
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
+import { validateCleanupRules } from './cleanupValidation';
 import { perfMonitor } from './perfMonitor';
 import {
   applyBrandLookup,
@@ -278,7 +279,8 @@ export type ParquetLoadStage =
   | 'finalizing';
 
 interface EngineSession {
-  db: Pick<duckdb.AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'>;
+  db: Pick<duckdb.AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'> &
+    Partial<Pick<duckdb.AsyncDuckDB, 'terminate'>>;
   conn: Pick<duckdb.AsyncDuckDBConnection, 'query' | 'insertArrowFromIPCStream'>;
 }
 
@@ -330,13 +332,30 @@ export class DuckDbEngine {
       const worker = new Worker(workerUrl);
       const logger = new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING);
       const db = new duckdb.AsyncDuckDB(logger, worker);
-      await perfMonitor.measureAsync('duckdb', 'duckdb:instantiate', () =>
-        db.instantiate(bundle.mainModule, bundle.pthreadWorker)
-      );
-      const conn = await perfMonitor.measureAsync('duckdb', 'duckdb:connect', () =>
-        db.connect()
-      );
-      this.session = { db, conn };
+      try {
+        await perfMonitor.measureAsync('duckdb', 'duckdb:instantiate', () =>
+          db.instantiate(bundle.mainModule, bundle.pthreadWorker)
+        );
+        const conn = await perfMonitor.measureAsync('duckdb', 'duckdb:connect', () =>
+          db.connect()
+        );
+        // DuckDB appends its engine version and selected WASM platform.
+        const base = new URL(import.meta.env.BASE_URL, location.href);
+        const repository = new URL('assets/duckdb', base);
+        await perfMonitor.measureAsync('duckdb', 'duckdb:loadParquet', async () => {
+          try {
+            await conn.query(`SET custom_extension_repository = ${sqlQuote(repository.href)}; LOAD parquet`);
+          } catch (cause) {
+            throw new Error('Could not load the local Parquet module. Please try again.', { cause });
+          }
+        });
+        this.session = { db, conn };
+      } catch (error) {
+        await db.terminate();
+        throw error;
+      }
+    }).finally(() => {
+      this.initPromise = null;
     });
 
     return this.initPromise;
@@ -380,6 +399,25 @@ export class DuckDbEngine {
         this.activeQueries -= 1;
         endSpan?.({ rows: rows.length });
       }
+    }
+  }
+
+  /**
+   * Readers keep the current session until the candidate is fully prepared
+   * and saved. A separate worker also isolates failures in the WASM runtime.
+   */
+  async replaceCatalog<T>(prepare: (candidate: DuckDbEngine) => Promise<T>): Promise<T> {
+    const candidate = new DuckDbEngine(null, this.getSensorDb);
+    try {
+      const result = await prepare(candidate);
+      this.clear();
+      this.session = candidate.session;
+      this.hasData = candidate.hasData;
+      this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
+      return result;
+    } catch (error) {
+      candidate.clear();
+      throw error;
     }
   }
 
@@ -506,24 +544,38 @@ export class DuckDbEngine {
     });
   }
 
-  /** Clears in-memory DuckDB tables/views without initializing if unused. */
-  async clear(): Promise<void> {
-    if (this.session) {
-      const { conn } = this.session;
-      await conn.query('DROP TABLE IF EXISTS photos_clean');
-      await conn.query('DROP TABLE IF EXISTS camera_metadata');
-      await conn.query('DROP TABLE IF EXISTS lens_map');
-      await conn.query('DROP TABLE IF EXISTS camera_crop_factor');
-      await conn.query('DROP TABLE IF EXISTS photos_raw');
-    }
+  /** Detach the entire session so a failed DROP cannot leave a partial catalog. */
+  clear(): void {
+    const retired = this.session;
+    this.session = null;
     this.hasData = false;
     this.lastEmbeddedMetadata = null;
+    void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
 
-  /** Re-applies camera/lens/country cleanup rules and materializes `photos_clean`. */
-  async applyCleanupRules(rules: CleanupRules, decisions: readonly LensDecision[] = []): Promise<void> {
-    if (!this.hasData) return;
+  /** Keep every derived table at its previous revision if validation or saving fails. */
+  async applyCleanupRules(
+    rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void
+  ): Promise<void> {
     validateLensDecisions(decisions);
+    const { conn } = await this.ensureConn();
+    await validateCleanupRules(rules, sql => conn.query(sql));
+    if (!this.hasData) {
+      persist?.();
+      return;
+    }
+    await conn.query('BEGIN TRANSACTION');
+    try {
+      await this.materializeCleanup(rules, decisions);
+      persist?.();
+      await conn.query('COMMIT');
+    } catch (error) {
+      await conn.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }
+
+  private async materializeCleanup(rules: CleanupRules, decisions: readonly LensDecision[]): Promise<void> {
     await perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
       const { conn } = await this.ensureConn();
 

@@ -10,6 +10,10 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:viewport": "node --test scripts/test-map-viewport.mjs",
+    "test:offline": "node --test scripts/test-offline.mjs",
+    "test:ingestion": "node --test scripts/test-ingestion.mjs",
+    "test:storage": "node --test scripts/test-storage.mjs",
+    "test:catalog": "node --test scripts/test-catalog.mjs",
     "bench:analytics": "vite-node src/benchmarks/analytics.ts",
     "test:watch": "vitest",
     "generate:sample": "node scripts/generate-sample-catalog.mjs",
@@ -18,7 +22,7 @@
     "deploy:hosting": "npm run build && firebase deploy --only hosting"
   },
   "dependencies": {
-    "@duckdb/duckdb-wasm": "^1.30.0",
+    "@duckdb/duckdb-wasm": "1.32.0",
     "@maplibre/geojson-vt": "^7.0.1",
     "@maplibre/vt-pbf": "^4.3.5",
     "apache-arrow": "^21.1.0",

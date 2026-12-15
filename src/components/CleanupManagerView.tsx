@@ -10,7 +10,7 @@ import {
   parseCropFactorValue,
 } from '../lib/defaultCleanupRules';
 import { duckdbEngine, type RawAuditRow } from '../lib/duckdbEngine';
-import type { CleanupRules } from '../types/photo';
+import type { CleanupRules, FieldCleanupRules } from '../types/photo';
 
 type CleanupField =
   | 'camera'
@@ -62,6 +62,38 @@ const FIELD_META: Record<
   },
 };
 
+type RuleSection = keyof FieldCleanupRules | 'reset';
+
+const emptyRows: RawAuditRow[] = [];
+
+function useCatalogAudit(field: CleanupField, cleanupVersion: number) {
+  const [attempt, setAttempt] = useState(0);
+  const query = useMemo(() => ({ field, cleanupVersion, attempt }), [field, cleanupVersion, attempt]);
+  const [result, setResult] = useState<{ query: typeof query; rows?: RawAuditRow[]; error?: string }>();
+
+  useEffect(() => {
+    let cancelled = false;
+    duckdbEngine.queryRawValueAudit(query.field).then(
+      rows => { if (!cancelled) setResult({ query, rows }); },
+      error => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!cancelled) setResult({ query, error: message || 'Please try again.' });
+      }
+    );
+    return () => { cancelled = true; };
+  }, [query]);
+
+  // The heading and action buttons change before the replacement query runs.
+  // Never offer to alias a row returned for another field or revision.
+  const current = result?.query === query ? result : undefined;
+  return {
+    rows: current?.rows ?? emptyRows,
+    error: current?.error,
+    loading: !current,
+    retry: () => setAttempt(n => n + 1),
+  };
+}
+
 interface CleanupManagerViewProps {
   rules: CleanupRules;
   lensReview: Omit<LensReviewProps, 'cleanupVersion'>;
@@ -76,7 +108,7 @@ export function CleanupManagerView({
   onChangeRules,
 }: CleanupManagerViewProps) {
   const [field, setField] = useState<CleanupField>('camera');
-  const [auditRows, setAuditRows] = useState<RawAuditRow[]>([]);
+  const { rows: auditRows, error: auditError, loading, retry } = useCatalogAudit(field, cleanupVersion);
   const [search, setSearch] = useState('');
   const [rxPattern, setRxPattern] = useState('');
   const [rxReplace, setRxReplace] = useState('');
@@ -84,7 +116,7 @@ export function CleanupManagerView({
   const [postRxReplace, setPostRxReplace] = useState('');
   const [aliasFrom, setAliasFrom] = useState('');
   const [aliasTo, setAliasTo] = useState('');
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [issue, setIssue] = useState<{ section: RuleSection; message: string } | null>(null);
   const [applying, setApplying] = useState(false);
 
   const fieldRules = rules[field];
@@ -105,19 +137,8 @@ export function CleanupManagerView({
     setPostRxReplace('');
     setAliasFrom('');
     setAliasTo('');
-    setValidationError(null);
+    setIssue(null);
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const rows = await duckdbEngine.queryRawValueAudit(field);
-      if (!cancelled) setAuditRows(rows);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [field, cleanupVersion]);
 
   const filteredAudit = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -130,14 +151,30 @@ export function CleanupManagerView({
     );
   }, [auditRows, search]);
 
-  const updateField = async (nextField: CleanupRules[CleanupField]) => {
+  const applyRules = async (section: RuleSection, next: CleanupRules) => {
+    if (applying) return false;
     setApplying(true);
+    setIssue(null);
     try {
-      await onChangeRules({ ...rules, [field]: nextField });
+      await onChangeRules(next);
+      return true;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setIssue({ section, message: `Could not apply cleanup rules. ${detail}` });
+      return false;
     } finally {
       setApplying(false);
     }
   };
+
+  const updateField = (section: keyof FieldCleanupRules, next: FieldCleanupRules) =>
+    applyRules(section, { ...rules, [field]: next });
+
+  const ruleError = (section: RuleSection) => issue?.section === section && (
+    <div className="error-banner" role="alert" style={{ overflowWrap: 'anywhere' }}>
+      {issue.message}
+    </div>
+  );
 
   const handleAddRegex = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,15 +183,15 @@ export function CleanupManagerView({
     if (isCropField) {
       const parsed = parseCropFactorValue(rxReplace);
       if (parsed === null) {
-        setValidationError(
-          'Enter a valid crop factor between 0.1 and 30 (e.g. 1.0, 1.5, 2.73).'
-        );
+        setIssue({
+          section: 'regexes',
+          message: 'Enter a valid crop factor between 0.1 and 30 (e.g. 1.0, 1.5, 2.73).',
+        });
         return;
       }
       replacement = String(parsed);
     }
-    setValidationError(null);
-    await updateField({
+    const applied = await updateField('regexes', {
       ...fieldRules,
       regexes: [
         ...fieldRules.regexes,
@@ -166,6 +203,7 @@ export function CleanupManagerView({
         },
       ],
     });
+    if (!applied) return;
     setRxPattern('');
     setRxReplace('');
   };
@@ -173,8 +211,7 @@ export function CleanupManagerView({
   const handleAddPostRegex = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!postRxPattern.trim()) return;
-    setValidationError(null);
-    await updateField({
+    const applied = await updateField('postRegexes', {
       ...fieldRules,
       postRegexes: [
         ...postRegexes,
@@ -186,6 +223,7 @@ export function CleanupManagerView({
         },
       ],
     });
+    if (!applied) return;
     setPostRxPattern('');
     setPostRxReplace('');
   };
@@ -197,14 +235,14 @@ export function CleanupManagerView({
     if (isCropField) {
       const parsed = parseCropFactorValue(aliasTo);
       if (parsed === null) {
-        setValidationError(
-          'Enter a valid crop factor between 0.1 and 30 (e.g. 1.0, 1.5, 2.73).'
-        );
+        setIssue({
+          section: 'aliases',
+          message: 'Enter a valid crop factor between 0.1 and 30 (e.g. 1.0, 1.5, 2.73).',
+        });
         return;
       }
       targetVal = String(parsed);
     }
-    setValidationError(null);
     const existingIdx = fieldRules.aliases.findIndex((a) => a.from === aliasFrom.trim());
     const nextAliases = [...fieldRules.aliases];
     if (existingIdx >= 0) {
@@ -221,18 +259,10 @@ export function CleanupManagerView({
         enabled: true,
       });
     }
-    await updateField({ ...fieldRules, aliases: nextAliases });
+    const applied = await updateField('aliases', { ...fieldRules, aliases: nextAliases });
+    if (!applied) return;
     setAliasFrom('');
     setAliasTo('');
-  };
-
-  const handleResetDefaults = async () => {
-    setApplying(true);
-    try {
-      await onChangeRules(createDefaultCleanupRules());
-    } finally {
-      setApplying(false);
-    }
   };
 
   const regexSection = (
@@ -254,7 +284,9 @@ export function CleanupManagerView({
         </div>
       )}
 
+      {ruleError('regexes')}
       <form
+        onChange={() => setIssue(null)}
         onSubmit={(e) => void handleAddRegex(e)}
         style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
       >
@@ -268,11 +300,9 @@ export function CleanupManagerView({
                 ? 'Regex pattern (e.g. ^Sigma\\b)'
                 : 'Regex pattern (e.g. @\\d+$)'
           }
+          disabled={applying}
           value={rxPattern}
-          onChange={(e) => {
-            setRxPattern(e.target.value);
-            if (validationError) setValidationError(null);
-          }}
+          onChange={(e) => setRxPattern(e.target.value)}
           style={{ flex: '1 1 160px' }}
         />
         <input
@@ -285,11 +315,9 @@ export function CleanupManagerView({
                 ? 'Brand name (e.g. Sigma)'
                 : 'Replacement (empty to strip)'
           }
+          disabled={applying}
           value={rxReplace}
-          onChange={(e) => {
-            setRxReplace(e.target.value);
-            if (validationError) setValidationError(null);
-          }}
+          onChange={(e) => setRxReplace(e.target.value)}
           style={{ flex: '1 1 140px' }}
         />
         <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
@@ -322,9 +350,10 @@ export function CleanupManagerView({
                     <input
                       type="checkbox"
                       checked={rx.enabled}
+                      disabled={applying}
                       aria-label={`Toggle regex ${rx.pattern}`}
                       onChange={() =>
-                        void updateField({
+                        void updateField('regexes', {
                           ...fieldRules,
                           regexes: fieldRules.regexes.map((x) =>
                             x.id === rx.id ? { ...x, enabled: !x.enabled } : x
@@ -343,9 +372,10 @@ export function CleanupManagerView({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
+                      disabled={applying}
                       aria-label={`Delete regex ${rx.pattern}`}
                       onClick={() =>
-                        void updateField({
+                        void updateField('regexes', {
                           ...fieldRules,
                           regexes: fieldRules.regexes.filter((x) => x.id !== rx.id),
                         })
@@ -374,13 +404,9 @@ export function CleanupManagerView({
         </div>
       )}
 
-      {validationError && (
-        <p role="alert" style={{ margin: 0, color: 'var(--danger, #f43f5e)', fontSize: 13 }}>
-          {validationError}
-        </p>
-      )}
-
+      {ruleError('aliases')}
       <form
+        onChange={() => setIssue(null)}
         onSubmit={(e) => void handleAddAlias(e)}
         style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
       >
@@ -394,6 +420,7 @@ export function CleanupManagerView({
                 ? `${meta.auditInputCol} name`
                 : 'Raw / post-regex value'
           }
+          disabled={applying}
           value={aliasFrom}
           onChange={(e) => setAliasFrom(e.target.value)}
           style={{ flex: '1 1 160px' }}
@@ -408,11 +435,9 @@ export function CleanupManagerView({
                 ? 'Brand name (e.g. Tamron)'
                 : 'Clean display name'
           }
+          disabled={applying}
           value={aliasTo}
-          onChange={(e) => {
-            setAliasTo(e.target.value);
-            if (validationError) setValidationError(null);
-          }}
+          onChange={(e) => setAliasTo(e.target.value)}
           style={{ flex: '1 1 160px' }}
         />
         <button type="submit" className="btn btn-primary btn-sm" disabled={applying}>
@@ -440,9 +465,10 @@ export function CleanupManagerView({
                   <input
                     type="checkbox"
                     checked={al.enabled}
+                    disabled={applying}
                     aria-label={`Toggle alias ${al.from}`}
                     onChange={() =>
-                      void updateField({
+                      void updateField('aliases', {
                         ...fieldRules,
                         aliases: fieldRules.aliases.map((x) =>
                           x.id === al.id ? { ...x, enabled: !x.enabled } : x
@@ -459,9 +485,10 @@ export function CleanupManagerView({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    disabled={applying}
                     aria-label={`Delete alias ${al.from}`}
                     onClick={() =>
-                      void updateField({
+                      void updateField('aliases', {
                         ...fieldRules,
                         aliases: fieldRules.aliases.filter((x) => x.id !== al.id),
                       })
@@ -493,7 +520,9 @@ export function CleanupManagerView({
         </div>
       </div>
 
+      {ruleError('postRegexes')}
       <form
+        onChange={() => setIssue(null)}
         onSubmit={(e) => void handleAddPostRegex(e)}
         style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
       >
@@ -505,6 +534,7 @@ export function CleanupManagerView({
               ? 'Regex pattern (e.g. ^Sony Alpha\\s+)'
               : 'Regex pattern (e.g. \\s+USM$)'
           }
+          disabled={applying}
           value={postRxPattern}
           onChange={(e) => setPostRxPattern(e.target.value)}
           style={{ flex: '1 1 160px' }}
@@ -517,6 +547,7 @@ export function CleanupManagerView({
               ? 'Replacement (e.g. Sony α)'
               : 'Replacement (empty to strip)'
           }
+          disabled={applying}
           value={postRxReplace}
           onChange={(e) => setPostRxReplace(e.target.value)}
           style={{ flex: '1 1 140px' }}
@@ -551,9 +582,10 @@ export function CleanupManagerView({
                     <input
                       type="checkbox"
                       checked={rx.enabled}
+                      disabled={applying}
                       aria-label={`Toggle post-regex ${rx.pattern}`}
                       onChange={() =>
-                        void updateField({
+                        void updateField('postRegexes', {
                           ...fieldRules,
                           postRegexes: postRegexes.map((x) =>
                             x.id === rx.id ? { ...x, enabled: !x.enabled } : x
@@ -572,9 +604,10 @@ export function CleanupManagerView({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
+                      disabled={applying}
                       aria-label={`Delete post-regex ${rx.pattern}`}
                       onClick={() =>
-                        void updateField({
+                        void updateField('postRegexes', {
                           ...fieldRules,
                           postRegexes: postRegexes.filter((x) => x.id !== rx.id),
                         })
@@ -631,6 +664,7 @@ export function CleanupManagerView({
                 <button
                   key={f}
                   type="button"
+                  disabled={applying}
                   aria-pressed={field === f}
                   onClick={() => handleSelectField(f)}
                 >
@@ -647,13 +681,14 @@ export function CleanupManagerView({
                 aria-label="Reset cleanup rules to defaults"
                 title="Reset cleanup rules to defaults"
                 disabled={applying}
-                onClick={() => void handleResetDefaults()}
+                onClick={() => void applyRules('reset', createDefaultCleanupRules())}
               >
                 <ResetArrowIcon size={17} strokeWidth={2.4} />
               </button>
             )}
           </div>
         </div>
+        {ruleError('reset')}
       </section>
 
       {field === 'lens' && <LensReview key={lensReview.snapshotId} {...lensReview} cleanupVersion={cleanupVersion} />}
@@ -698,7 +733,7 @@ export function CleanupManagerView({
 
         <PanelCard
           className="col-6"
-          title={`Live Catalog Audit (${auditRows.length})`}
+          title={loading || auditError ? 'Live Catalog Audit' : `Live Catalog Audit (${auditRows.length})`}
           subtitle={
             isCropField ? (
               <>
@@ -729,7 +764,14 @@ export function CleanupManagerView({
             </label>
           }
         >
-          <div className="table-wrap" style={{ maxBlockSize: 660 }}>
+          {loading && <p role="status">Loading catalog audit…</p>}
+          {auditError && (
+            <div role="alert" className="error-banner">
+              Could not load the catalog audit. {auditError}{' '}
+              <button type="button" className="btn btn-sm" onClick={retry}>Retry</button>
+            </div>
+          )}
+          <div className="table-wrap" hidden={loading || !!auditError} style={{ maxBlockSize: 660 }}>
             <table className="data-table">
               <thead>
                 <tr>
@@ -781,6 +823,7 @@ export function CleanupManagerView({
                       <button
                         type="button"
                         className="btn btn-sm"
+                        disabled={applying}
                         onClick={() => {
                           setAliasFrom(field === 'lens' ? applyRegexList(row.raw_value, rules.lens.regexes) : row.raw_value);
                           setAliasTo(
@@ -790,7 +833,7 @@ export function CleanupManagerView({
                                 : ''
                               : row.cleaned_value
                           );
-                          setValidationError(null);
+                          setIssue(null);
                         }}
                       >
                         {isCropField ? 'Override' : isBrandField ? 'Map' : 'Alias'}
