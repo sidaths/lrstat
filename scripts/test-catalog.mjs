@@ -916,3 +916,18 @@ test('clicking a Color Labels bar applies and clears the filter on both dashboar
     assert.equal(new URL(page.url()).hash, unfiltered);
   }
 });
+
+test('Tab reaches a scrollable table before wrapping in fullscreen', async t => {
+  const page = await openApp(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const title = 'Parameter Averages by Year';
+  await page.getByRole('button', { name: 'View ' + title + ' full screen' }).click();
+  const table = page.getByRole('region', { name: title });
+  await table.locator('tbody tr').first().waitFor();
+  await page.keyboard.press('Tab');
+  await table.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+  await page.keyboard.press('Tab');
+  await page.getByTitle('Exit full screen (Esc)').and(page.locator(':focus')).waitFor();
+});

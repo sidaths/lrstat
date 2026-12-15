@@ -10,6 +10,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { buildExplorerCardOptions, EChartCard } from './EChart';
+import { ExplorerTable } from './ExplorerTable';
 import { PanelCard } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { formatChartDataSummary } from '../lib/chartOptions';
@@ -24,7 +25,7 @@ import {
 } from '../lib/explorerOptions';
 import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
 import { medianAxis, medianOption } from '../lib/medianRules';
-import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
+import { formatMetricCell, METRIC_DEFINITIONS, COUNT_LABELS } from '../lib/metrics';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
 import {
@@ -389,7 +390,8 @@ export function ExplorerView({
     ...group,
     options: group.options.map(option => {
       const reason = metricIssue(config, option.value);
-      return reason ? { ...option, disabled: true, description: reason } : option;
+      if (reason) return { ...option, disabled: true, description: reason };
+      return option.value === 'count' ? { ...option, label: COUNT_LABELS[filters.media] } : option;
     }),
   }));
   if (!metric) {
@@ -400,7 +402,7 @@ export function ExplorerView({
   }
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
-  const mLabel = metric?.label ?? 'Choose a metric';
+  const mLabel = config.metric === 'count' ? COUNT_LABELS[filters.media] : metric?.label ?? 'Choose a metric';
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
   const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
     : config.xDim === 'year' || config.xDim === 'year_month' ? 'Median Capture Date'
@@ -452,29 +454,12 @@ export function ExplorerView({
   };
 
   const renderDataTable = (inline: boolean) => {
-    const table = (
+    const table = !tableRows.length && !loading ? (
+      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No matching data</div>
+    ) : (
       <div className="table-wrap explorer-table" role="region" aria-label="Underlying data"
         tabIndex={0} style={{ maxBlockSize: 420 }}>
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>{xLabel}</th>
-              <th>{config.chartType === 'heatmap' ? yLabel : bLabel ?? 'Series'}</th>
-              <th className="num">{mLabel}</th>
-              <th className="num">Photo Count</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tableRows.map((r, i) => (
-              <tr key={`${r.x_val}-${r.series_val}-${i}`}>
-                <td>{r.x_val}</td>
-                <td>{r.series_val}</td>
-                <td className="num">{formatMetricCell(r.metric_val, 'table')}</td>
-                <td className="num">{r.row_count.toLocaleString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ExplorerTable config={config} rows={tableRows} media={filters.media} />
       </div>
     );
     if (inline) return table;
@@ -486,7 +471,7 @@ export function ExplorerView({
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            disabled={loading}
+            disabled={loading || !tableRows.length}
             onClick={handleExportCsv}
             title="Download CSV"
             aria-label="Download underlying data as CSV"
@@ -781,7 +766,7 @@ export function ExplorerView({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  disabled={loading}
+                  disabled={loading || !tableRows.length}
                   onClick={handleExportCsv}
                   title="Download CSV"
                   aria-label="Download underlying data as CSV"

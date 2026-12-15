@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { buildExplorerCardOptions, EChartCard } from './EChart';
+import { ExplorerTable } from './ExplorerTable';
 import { PanelCard } from './PanelCard';
 import { formatChartDataSummary } from '../lib/chartOptions';
 import {
@@ -22,10 +23,9 @@ import {
   packChartsIntoRows,
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
-import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
+import { COUNT_LABELS, METRIC_DEFINITIONS } from '../lib/metrics';
 import { useExplorerData } from './useExplorerData';
 import type {
-  DimensionKey,
   ExplorerChartConfig,
   GlobalFilters,
   SavedChart,
@@ -38,50 +38,6 @@ export interface CustomDashboardViewProps {
   onUpdateCharts: (next: SavedChart[]) => void;
   onEditInExplorer: (config: ExplorerChartConfig) => void;
 }
-
-const DIMENSION_LABELS: Record<DimensionKey, string> = {
-  year: 'Year',
-  year_month: 'Year-Month',
-  month: 'Month',
-  day_of_week: 'Day of Week',
-  hour: 'Hour',
-  camera: 'Camera Model',
-  camera_brand: 'Camera Brand',
-  sensor_format: 'Sensor Format',
-  camera_type: 'Camera Type',
-  camera_mount: 'Lens Mount',
-  crop_factor: 'Crop Factor',
-  lens: 'Lens',
-  lens_brand: 'Lens Brand',
-  focal_length_35mm_bucket: 'Focal Length (35mm)',
-  focal_length_bucket: 'Focal Length (Actual)',
-  aperture_bucket: 'Aperture',
-  aperture_35mm_bucket: 'Aperture (35mm DoF Eq.)',
-  shutter_bucket: 'Shutter Speed',
-  iso_bucket: 'ISO',
-  country: 'Country',
-  state: 'State / Region',
-  city: 'City',
-  gps_status: 'GPS Status',
-  location_source: 'Location Source',
-  shoot_name: 'Shoot / Trip',
-  root_folder: 'Root Folder',
-  file_format: 'File Format',
-  rating: 'Rating',
-  pick_label: 'Pick Flag',
-  color_label: 'Color Label',
-  orientation: 'Orientation',
-  edit_status: 'Edit Status',
-  edit_state: 'Develop State',
-  merge_type: 'Photo Merge',
-  retouch_type: 'Retouch Tool',
-  enhance_type: 'AI Enhance',
-  white_balance: 'White Balance',
-  process_version: 'Process Version',
-  crop_status: 'Crop Status',
-  keyword: 'Keyword',
-  collection: 'Collection',
-};
 
 interface SavedChartCardProps {
   chart: SavedChart;
@@ -115,11 +71,8 @@ function SavedChartCard({
   const { config } = chart;
   const { rows, heatCells, issue, loading } = useExplorerData(config, filters);
 
-  const xLabel = DIMENSION_LABELS[config.xDim];
   const metric = METRIC_DEFINITIONS[config.metric];
-  const mLabel = metric?.compactLabel ?? metric?.label;
-  const bLabel =
-    config.breakdownDim === 'none' ? null : DIMENSION_LABELS[config.breakdownDim];
+  const mLabel = config.metric === 'count' ? COUNT_LABELS[filters.media] : metric?.compactLabel ?? metric?.label;
 
   const subtitle = issue ? undefined : `${mLabel} · ${formatChartDataSummary(config, rows, heatCells)}`;
 
@@ -253,28 +206,12 @@ function SavedChartCard({
         ) : (
           <div
             className="table-wrap"
+            role="region"
+            aria-label={chart.title}
+            tabIndex={0}
             style={{ blockSize: cardHeight, opacity: loading ? 0.5 : 1 }}
           >
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{xLabel}</th>
-                  <th>{bLabel ?? 'Series'}</th>
-                  <th className="num">{mLabel}</th>
-                  <th className="num">Photo Count</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, i) => (
-                  <tr key={`${r.x_val}-${r.series_val}-${i}`}>
-                    <td>{r.x_val}</td>
-                    <td>{r.series_val}</td>
-                    <td className="num">{formatMetricCell(r.metric_val, 'table')}</td>
-                    <td className="num">{r.row_count.toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <ExplorerTable config={config} rows={rows} media={filters.media} />
           </div>
         )}
       </PanelCard>

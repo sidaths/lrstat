@@ -1,4 +1,4 @@
-import type { MetricKey, SortOrder } from '../types/photo';
+import type { MediaFilter, MetricKey, SortOrder } from '../types/photo';
 
 // Both culling proportions use every row in the group, including unrated
 // entries and rejected photos. Overview also needs the unscaled numerators.
@@ -94,6 +94,12 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     kind: 'measurement', unit: 'f/',
     inputs: ['aperture_35mm'], aggregateSql: 'AVG(aperture_35mm)', decimalPlaces: 2,
   },
+};
+
+export const COUNT_LABELS: Record<MediaFilter, string> = {
+  photos: METRIC_DEFINITIONS.count.label,
+  videos: 'Video Count',
+  all: 'Item Count',
 };
 
 // Only these metrics describe a distribution of photos along X. The exact

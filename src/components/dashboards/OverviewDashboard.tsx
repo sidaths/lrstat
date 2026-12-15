@@ -423,7 +423,8 @@ export function OverviewDashboard({
               No yearly parameter data for the current filters.
             </div>
           ) : (
-            <div className="table-wrap" style={{ opacity: loading ? 0.6 : 1 }}>
+            <div className="table-wrap" role="region" aria-label="Parameter Averages by Year"
+              tabIndex={0} style={{ opacity: loading ? 0.6 : 1 }}>
               <table className="data-table">
                 <thead>
                   <tr>
