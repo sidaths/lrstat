@@ -51,10 +51,37 @@ async function openMap(t, canvas, query = '') {
       return (option?.geo?.[0] ?? option?.series?.[0])?.map === 'world';
     });
   }
-  return { page, errors, stage, button, subtitle, waitForItems };
+  const clickMapCentre = async text => {
+    const map = stage.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').first();
+    await map.scrollIntoViewIfNeeded();
+    // The count can arrive before the country tiles or points are painted.
+    await page.waitForFunction(({ el, text }) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent('mousemove', {
+        bubbles: true, clientX: left + width / 2, clientY: top + height / 2,
+      }));
+      return el.closest('.gps-map-stage').textContent.includes(text);
+    }, { el: await map.elementHandle(), text });
+    await map.click();
+  };
+  return { page, errors, stage, button, subtitle, waitForItems, clickMapCentre };
 }
 
 for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} zooms into a mixed GPS cluster without picking a country`, async t => {
+    const { page, errors, button, subtitle, waitForItems, clickMapCentre } =
+      await openMap(t, renderer === 'ECharts', '?mixed');
+    await button('Clusters').click();
+    await waitForItems(3);
+    const zoom = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
+    await clickMapCentre('2 countries · 3 cities');
+    await page.waitForFunction(previous =>
+      !document.querySelector('.world-map-card .card-subtitle').textContent.includes(previous), zoom);
+    await waitForItems(3);
+    assert.equal(await page.locator('main').getAttribute('data-countries'), null);
+    assert.deepEqual(errors, []);
+  });
+
   test(`${renderer} restores Travel history without recording layout changes`, async t => {
     const canvas = renderer === 'ECharts';
     const { page, errors, stage, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark');

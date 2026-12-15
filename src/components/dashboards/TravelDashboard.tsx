@@ -32,6 +32,7 @@ import {
   DEFAULT_MAPLIBRE_ZOOM,
   ECHARTS_MERCATOR_WORLD_CENTER,
   gridStepForMercatorZoom,
+  isMixedCountryCluster,
   isSubGlobalBounds,
   padBounds,
   pointInGpsBounds,
@@ -462,7 +463,7 @@ export function TravelDashboard({
 
   const canvasMinZoom = mapMode === 'choropleth' ? DEFAULT_ECHARTS_WORLD_ZOOM : 1;
   const minZoom = useCanvas ? canvasMinZoom : view.minZoom;
-  const adjustMapZoom = (factor: number | 'reset') => {
+  const adjustMapZoom = (factor: number | 'reset', center?: [number, number]) => {
     if (!useCanvas) {
       const handle = mapRef.current;
       if (factor === 'reset') handle?.resetView();
@@ -475,7 +476,7 @@ export function TravelDashboard({
     const reset = factor === 'reset';
     const zoom = reset ? DEFAULT_ECHARTS_WORLD_ZOOM :
       Math.max(canvasMinZoom, Math.min(180, Math.round(view.zoom * factor * 100) / 100));
-    const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : { zoom };
+    const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : center ? { zoom, center } : { zoom };
     chart.setOption(mapMode === 'gps' ? { geo: patch } : { series: [patch] });
     const live = readFallbackView();
     if (live?.bounds) recordCamera(live.bounds);
@@ -822,7 +823,15 @@ export function TravelDashboard({
               fullscreen={worldCardFullscreen}
               onChartReady={chart => { chartRef.current = chart; }}
               onMapViewChange={readFallbackView}
-              onPointClick={point => handleCountryClick(point.name)}
+              onPointClick={({ name, value, dataIndex }) => {
+                if (mapMode === 'choropleth') return handleCountryClick(name);
+                // Ignore clicks on the underlying atlas in Clusters mode.
+                if (dataIndex === undefined || !Array.isArray(value)) return;
+                const point = gpsPoints[dataIndex];
+                if (!point) return;
+                if (isMixedCountryCluster(point)) adjustMapZoom(2, [value[0], value[1]]);
+                else handleCountryClick(point.country);
+              }}
             />
           ) : (
             <Suspense fallback={<div className="gps-map-host gps-map-loading">Loading map…</div>}>

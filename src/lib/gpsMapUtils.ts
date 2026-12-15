@@ -322,10 +322,22 @@ export function computeGpsPointRadius(cnt: number): number {
   return Math.max(2.5, Math.min(10.5, Number(raw.toFixed(2))));
 }
 
-export interface GpsPointFeatureProperties {
-  cnt: number;
-  country: string;
-  city: string;
+type ClusterLocation = Omit<GpsPointRow, 'lat' | 'lon' | 'cnt'>;
+
+export function isMixedCountryCluster(point: ClusterLocation): boolean {
+  return !!(point.countryCount || point.hasUnknownCountry);
+}
+
+export function gpsClusterLabel(point: ClusterLocation): string {
+  const countries = point.countryCount
+    ? `${point.countryCount.toLocaleString()} countries`
+    : point.hasUnknownCountry ? '1 country' : point.country;
+  const cities = point.cityCount ? `${point.cityCount.toLocaleString()} cities` : point.city;
+  return [countries + (point.hasUnknownCountry ? ' + unknown' : ''), cities]
+    .filter(Boolean).join(' · ');
+}
+
+export interface GpsPointFeatureProperties extends Omit<GpsPointRow, 'lat' | 'lon'> {
   radius: number;
 }
 
@@ -347,18 +359,16 @@ export interface GpsPointFeatureCollection {
 export function gpsPointsToGeoJson(points: readonly GpsPointRow[]): GpsPointFeatureCollection {
   return {
     type: 'FeatureCollection',
-    features: points.map((pt, idx) => ({
+    features: points.map(({ lat, lon, ...point }, idx) => ({
       type: 'Feature',
       id: idx,
       geometry: {
         type: 'Point',
-        coordinates: [pt.lon, pt.lat],
+        coordinates: [lon, lat],
       },
       properties: {
-        cnt: pt.cnt,
-        country: pt.country,
-        city: pt.city,
-        radius: computeGpsPointRadius(pt.cnt),
+        ...point,
+        radius: computeGpsPointRadius(point.cnt),
       },
     })),
   };

@@ -62,7 +62,7 @@ export interface EChartCardProps {
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   /** Show the underlying data inside the fullscreen boundary or as a separate card. */
   renderDataTable?: (inline: boolean) => ReactNode;
-  onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
+  onPointClick?: (params: { name: string; seriesName?: string; value?: unknown; dataIndex?: number }) => void;
   onChartReady?: (chart: ECharts | null) => void;
   onMapViewChange?: (source: 'roam' | 'resize' | 'render') => void;
   onOpenInExplorer?: () => void;
@@ -398,6 +398,7 @@ export function EChartCard({
       const p = params as {
         componentType?: unknown;
         seriesId?: unknown;
+        dataIndex?: number;
         name?: string;
         seriesName?: string;
         value?: unknown;
@@ -412,6 +413,7 @@ export function EChartCard({
       if (clickRef.current && p?.name !== undefined) {
         clickRef.current({
           name: String(p.name),
+          dataIndex: p.dataIndex,
           seriesName: p.seriesName ? String(p.seriesName) : undefined,
           value: p.value,
         });

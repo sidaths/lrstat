@@ -19,6 +19,9 @@ import {
   DEFAULT_MAPLIBRE_BOUNDS,
   DEFAULT_MAPLIBRE_FIT_PADDING,
   getMapPaintOverrides,
+  gpsClusterLabel,
+  type GpsPointFeatureProperties,
+  isMixedCountryCluster,
   MAPLIBRE_MIN_ZOOM,
   normalizeMapLibreBounds,
   WORLD_MAP_HEIGHT_RATIO,
@@ -286,9 +289,10 @@ export default function WorldMapView(props: WorldMapViewProps) {
         hovered = { source: feature.source, sourceLayer: feature.sourceLayer, id: feature.id };
         map.setFeatureState(hovered, { hover: true });
         const { countries, onCountryClick, theme } = latest.current.props;
-        const { name, country, city, cnt } = feature.properties;
+        const { name, cnt } = feature.properties;
+        const point = feature.properties as GpsPointFeatureProperties;
         const entry = countries?.entries.find(d => d.name === name);
-        const title = countries ? name : [country, city].filter(Boolean).join(' · ');
+        const title = countries ? name : gpsClusterLabel(point);
         const value = countries
           ? entry ? countries.formatValue(entry.rawValue) : 'No data'
           : Number(cnt).toLocaleString();
@@ -316,7 +320,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
         tooltip.hidden = false;
         tooltipWidth = tooltip.offsetWidth;
         tooltipHeight = tooltip.offsetHeight;
-        if (onCountryClick && (countries || country !== 'Unknown')) {
+        if (onCountryClick && (countries || point.country !== 'Unknown' || isMixedCountryCluster(point))) {
           map.getCanvas().style.cursor = 'pointer';
         }
       }
@@ -326,10 +330,19 @@ export default function WorldMapView(props: WorldMapViewProps) {
     });
     map.on('mouseout', clearHover);
     map.on('movestart', clearHover);
+    const control = { travelControl: true };
     map.on('click', ev => {
       const feature = hitTest(ev);
-      const name = feature?.properties[latest.current.props.countries ? 'name' : 'country'];
-      if (name && name !== 'Unknown') latest.current.props.onCountryClick?.(name);
+      const { countries, onCountryClick } = latest.current.props;
+      if (!feature || !onCountryClick) return;
+      if (!countries && feature.geometry.type === 'Point' &&
+          isMixedCountryCluster(feature.properties as GpsPointFeatureProperties)) {
+        const [lon, lat] = feature.geometry.coordinates;
+        map.easeTo({ center: [lon, lat], zoom: map.getZoom() + 1, duration: 220 }, control);
+        return;
+      }
+      const name = feature.properties[countries ? 'name' : 'country'];
+      if (name && name !== 'Unknown') onCountryClick(name);
     });
 
     const cancelMotion = () => {
@@ -343,7 +356,6 @@ export default function WorldMapView(props: WorldMapViewProps) {
       }
       return true;
     };
-    const control = { travelControl: true };
     latest.current.props.onReady?.({
       zoomIn: () => map.zoomIn({ duration: 220 }, control),
       zoomOut: () => map.zoomOut({ duration: 220 }, control),

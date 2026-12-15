@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SVGRenderer } from 'echarts/renderers';
 import { echarts } from '../echartsCore';
-import { buildCountryMapData, buildCountryMapOption } from '../chartOptions';
+import { buildCountryMapData, buildCountryMapOption, buildGpsClusterOption } from '../chartOptions';
 import { clearZRenderHoverTarget } from '../../components/EChart';
 
 echarts.use([SVGRenderer]);
@@ -22,8 +22,10 @@ import {
   formatBoundsShort,
   getMapPaintOverrides,
   getOpenFreeMapStyleUrl,
+  gpsClusterLabel,
   gpsPointsToGeoJson,
   gridStepForMercatorZoom,
+  isMixedCountryCluster,
   isSubGlobalBounds,
   LIGHT_MAP_PAINT_OVERRIDES,
   normalizeMapLibreBounds,
@@ -42,6 +44,30 @@ import {
 import type { WorldGeoJson } from '../geoLookup';
 
 describe('gpsMapUtils', () => {
+  it('shares cell labels and country eligibility between both map renderers', () => {
+    const base = { lat: 40, lon: 0, cnt: 6, country: 'Unknown', city: '' };
+    const points = [
+      { ...base, country: 'UK', city: '<London>' },
+      { ...base, country: 'UK', cityCount: 3 },
+      { ...base, countryCount: 2, cityCount: 4 },
+      { ...base, hasUnknownCountry: true as const },
+      base,
+    ];
+    const expected = ['UK · <London>', 'UK · 3 cities', '2 countries · 4 cities', '1 country + unknown', 'Unknown'];
+    const rendered = gpsPointsToGeoJson(points).features.map(f => f.properties);
+    expect(rendered.map(gpsClusterLabel)).toEqual(expected);
+    expect(rendered.map(isMixedCountryCluster)).toEqual([false, false, true, true, false]);
+    const { tooltip, series } = buildGpsClusterOption(points, 'light', {
+      map: 'world', center: [0, 0], zoom: 1,
+    }) as {
+      tooltip: { formatter: (p: unknown) => string };
+      series: [{ data: { name: string; value: number[] }[] }];
+    };
+    expect(series[0].data.map(data => tooltip.formatter({ ...data, data }))).toEqual(
+      expected.map(label => label.replace('<London>', '&lt;London&gt;') + '<br/>Items: <b>6</b>')
+    );
+  });
+
   it('resolves OpenFreeMap styles for dark and light themes', () => {
     expect(getOpenFreeMapStyleUrl('dark')).toBe(OPENFREEMAP_STYLES.dark);
     expect(getOpenFreeMapStyleUrl('light')).toBe(OPENFREEMAP_STYLES.light);

@@ -608,6 +608,13 @@ cache hit. Use cluster centres only for the displayed cluster count. When
 the initial load and a pan overlap, only the newest request can publish
 points, counts and readiness.
 
+A GPS marker describes the entire grid cell. Show a country or city name
+only when every item shares it. Count distinct known cities within each
+cleaned country, keeping namesakes across borders separate. If some items
+lack a country, report that alongside the known country count. Clicking
+a cell with more than one country or with partial country coverage zooms
+in. Filtering by any single country would discard part of that cell.
+
 Show a pending count until a result matches both the current filters and
 the measured viewport. A resize can happen before the browser delivers
 its resize notification. **Filter view** synchronizes the renderer with
