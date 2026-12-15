@@ -353,9 +353,10 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();
   const csv = await readFile(await (await download).path(), 'utf8');
-  const lines = csv.trim().split(/\r?\n/).slice(1);
+  const [header, ...lines] = csv.trim().split(/\r?\n/);
+  const count = header.split(',').indexOf('row_count');
   assert.ok(lines.length && lines.every(line => line.includes('"One model"')));
-  assert.equal(lines.reduce((n, line) => n + Number(line.split(',').at(-1)), 0), 3);
+  assert.equal(lines.reduce((n, line) => n + Number(line.split(',')[count]), 0), 3);
 });
 
 async function openSampleCameras(t) {

@@ -2,7 +2,8 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { EXPLORER_PAGE_SIZE } from '../lib/sqlQueryBuilder';
 import type { ExplorerRow } from '../lib/duckdbEngine';
 import { DIMENSION_LABELS } from '../lib/explorerOptions';
-import { COUNT_LABELS, formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
+import { countLabel, metricLabel, populationValue } from '../lib/metricPresentation';
+import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 
 interface ExplorerTableProps {
@@ -20,7 +21,6 @@ export function ExplorerTable({ config, rows, media, label, height, pagination }
   const page = config.chartType === 'table' ? rows : rows.slice(start, start + EXPLORER_PAGE_SIZE);
   const metric = METRIC_DEFINITIONS[config.metric];
   const isCount = metric?.kind === 'count';
-  const countLabel = COUNT_LABELS[media];
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   const seriesLabel = seriesDimension === 'none' ? 'Series'
     : DIMENSION_LABELS.get(seriesDimension) ?? seriesDimension;
@@ -34,8 +34,8 @@ export function ExplorerTable({ config, rows, media, label, height, pagination }
             <tr>
               <th>{DIMENSION_LABELS.get(config.xDim) ?? config.xDim}</th>
               <th>{seriesLabel}</th>
-              <th className="num">{isCount ? countLabel : metric?.label ?? 'Choose a metric'}</th>
-              {!isCount && <th className="num">{countLabel}</th>}
+              <th className="num">{metricLabel(config, media)}</th>
+              {!isCount && <th className="num">{countLabel(config, media)}</th>}
             </tr>
           </thead>
           <tbody>
@@ -44,7 +44,7 @@ export function ExplorerTable({ config, rows, media, label, height, pagination }
                 <td>{row.x_val}</td>
                 <td>{row.series_val}</td>
                 <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
-                {!isCount && <td className="num">{row.row_count.toLocaleString()}</td>}
+                {!isCount && <td className="num">{populationValue(row)}</td>}
               </tr>
             ))}
           </tbody>

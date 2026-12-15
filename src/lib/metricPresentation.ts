@@ -1,0 +1,80 @@
+import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
+import type { PopulationCounts } from './duckdbEngine';
+import { DIMENSION_LABELS } from './explorerOptions';
+import { COUNT_LABELS, METRIC_DEFINITIONS } from './metrics';
+
+type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
+type Counts = Partial<PopulationCounts>;
+
+function membershipUnit(config: Context) {
+  const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
+  const keyword = config.xDim === 'keyword' || second === 'keyword';
+  const collection = config.xDim === 'collection' || second === 'collection';
+  if (keyword && collection) return 'keyword–collection pairs';
+  if (keyword) return 'keyword assignments';
+  if (collection) return 'collection memberships';
+}
+
+export function countUnit(config: Context, media: MediaFilter) {
+  return membershipUnit(config) ?? (media === 'all' ? 'items' : media);
+}
+
+function withinX(config: Context) {
+  return config.chartType !== 'heatmap' && config.breakdownDim &&
+    config.breakdownDim !== 'none' && config.breakdownDim !== config.xDim;
+}
+
+export function denominatorScope(config: ExplorerChartConfig) {
+  const kind = METRIC_DEFINITIONS[config.metric].kind;
+  if (kind === 'rate') return 'group';
+  if (kind !== 'share') return '';
+  if (withinX(config)) return `within_${config.xDim}`;
+  return config.chartType === 'heatmap' ? 'all_cells' : 'selection';
+}
+
+function capitalize(value: string) {
+  return value[0].toUpperCase() + value.slice(1);
+}
+
+export function countLabel(config: Context, media: MediaFilter) {
+  const kind = METRIC_DEFINITIONS[config.metric]?.kind;
+  if (kind === 'measurement' || kind === 'sum') return `${capitalize(countUnit(config, media))} measured`;
+  const unit = membershipUnit(config);
+  return unit ? capitalize(unit) : COUNT_LABELS[media];
+}
+
+export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, compact = false) {
+  const metric = METRIC_DEFINITIONS[config.metric];
+  if (!metric) return 'Choose a metric';
+  if (metric.kind === 'count') return countLabel(config, media);
+  if (metric.kind === 'share') {
+    if (!withinX(config)) return `% of ${countUnit(config, media)}`;
+    const label = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
+    // Lowercase the words in the heading but keep acronyms such as ISO.
+    return `% within ${label.replace(/[A-Z][a-z]+/g, word => word.toLowerCase())}`;
+  }
+  const unit = membershipUnit(config);
+  if (metric.kind === 'running' && unit) return `Cumulative ${unit}`;
+  return compact && metric.compactLabel ? metric.compactLabel : metric.label;
+}
+
+export function populationValue(row: Counts) {
+  if (row.row_count === undefined) return '';
+  const matches = row.row_count.toLocaleString();
+  if (row.eligible_count !== undefined) return `${row.eligible_count.toLocaleString()} of ${matches}`;
+  if (row.denominator_count !== undefined) return `${matches} of ${row.denominator_count.toLocaleString()}`;
+  return matches;
+}
+
+// Show gaps even when no value can be plotted. Keep ordinary counts and
+// complete photographic measurements terse, but always identify memberships.
+export function populationDetail(config: Context, row: Counts, media: MediaFilter = 'photos') {
+  if (row.row_count === undefined) return '';
+  const measured = row.eligible_count !== undefined;
+  if (!membershipUnit(config) && row.denominator_count === undefined &&
+      (!measured || row.eligible_count === row.row_count)) return '';
+  const unit = countUnit(config, media);
+  const singular = (row.denominator_count ?? row.row_count) === 1;
+  return `${populationValue(row)} ${singular ? unit.slice(0, -1) : unit}${measured ? ' measured' : ''}`;
+}

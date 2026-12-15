@@ -23,6 +23,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
+import { populationDetail } from './metricPresentation';
 import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
@@ -33,7 +34,7 @@ import {
   projectMercatorY,
   projectWorldGeoJsonToMercator,
 } from './gpsMapUtils';
-import type { ColorScaleMode, DimensionKey, ExplorerChartConfig, SortOrder } from '../types/photo';
+import type { ColorScaleMode, DimensionKey, ExplorerChartConfig, MediaFilter, SortOrder } from '../types/photo';
 
 export const CHART_PALETTE_DARK = [
   '#f59e0b',
@@ -877,6 +878,12 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function populationNote(detail: string): string {
+  return detail
+    ? `<div style="font-size:12px;line-height:1.4;opacity:0.8;text-align:right">${escapeHtml(detail)}</div>`
+    : '';
+}
+
 function formatTooltipNumber(val: number): string {
   return Number.isInteger(val)
     ? val.toLocaleString()
@@ -898,6 +905,15 @@ export interface StackedTooltipOptions {
  */
 export function createStackedTooltipFormatter(
   opts: StackedTooltipOptions
+): (params: unknown) => string {
+  return createAxisTooltipFormatter(opts, true);
+}
+
+function createAxisTooltipFormatter(
+  opts: StackedTooltipOptions,
+  stacked: boolean,
+  details?: Map<string, string>,
+  count = false
 ): (params: unknown) => string {
   const ySuffix = opts.ySuffix ?? '';
   const rawSuffix = opts.rawSuffix ?? '';
@@ -931,7 +947,7 @@ export function createStackedTooltipFormatter(
         ? Number(rawPVal[1])
         : typeof rawPVal === 'object' && rawPVal !== null && 'value' in rawPVal
           ? Number((rawPVal as { value: unknown }).value)
-          : Number(rawPVal);
+          : rawPVal == null ? NaN : Number(rawPVal);
 
       if (opts.isStacked100 && opts.rawLookup) {
         const rawVal = opts.rawLookup.get(`${rawCategory}:::${seriesName}`) ?? 0;
@@ -943,7 +959,7 @@ export function createStackedTooltipFormatter(
           rawVal,
         });
       } else {
-        if (!Number.isFinite(numVal) || numVal === 0) continue;
+        if (stacked && (!Number.isFinite(numVal) || numVal === 0)) continue;
         entries.push({
           marker: typeof p.marker === 'string' ? p.marker : '',
           seriesName,
@@ -953,9 +969,11 @@ export function createStackedTooltipFormatter(
       }
     }
 
-    entries.sort((a, b) =>
-      opts.isStacked100 && opts.rawLookup ? b.rawVal - a.rawVal : b.val - a.val
-    );
+    if (stacked) {
+      entries.sort((a, b) =>
+        opts.isStacked100 && opts.rawLookup ? b.rawVal - a.rawVal : b.val - a.val
+      );
+    }
 
     let valSum = 0;
     let rawSum = 0;
@@ -963,18 +981,26 @@ export function createStackedTooltipFormatter(
       .map((entry) => {
         valSum += entry.val;
         rawSum += entry.rawVal;
-        const formattedVal =
-          opts.isStacked100 && opts.rawLookup
-            ? `${formatTooltipNumber(entry.val)}% (${formatTooltipNumber(entry.rawVal)}${rawSuffix})`
-            : `${formatTooltipNumber(entry.val)}${ySuffix}`;
+        const detail = details?.get(`${rawCategory}:::${entry.seriesName}`) ?? '';
+        // A count note already contains the value and its unit, e.g.
+        // "3 keyword assignments". Avoid repeating the number.
+        const suffix = opts.isStacked100 && opts.rawLookup ? rawSuffix : ySuffix;
+        const value = count && detail ? escapeHtml(detail)
+          : Number.isFinite(entry.rawVal) ? formatTooltipNumber(entry.rawVal) + suffix : '—';
+        const formattedVal = opts.isStacked100 && opts.rawLookup
+          ? `${formatTooltipNumber(entry.val)}% (${value})`
+          : value;
         return (
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5">' +
           `<span>${entry.marker}${escapeHtml(entry.seriesName)}</span>` +
           `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
-          '</div>'
+          '</div>' + (count ? '' : populationNote(detail))
         );
       })
       .join('');
+
+    const title = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>`;
+    if (!stacked) return title + rowsHtml;
 
     let totalStr: string;
     if (opts.isStacked100 && opts.rawLookup) {
@@ -991,8 +1017,7 @@ export function createStackedTooltipFormatter(
     }
 
     return (
-      `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>` +
-      rowsHtml +
+      title + rowsHtml +
       `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
       '<span>Total</span>' +
       `<span style="font-variant-numeric:tabular-nums">${totalStr}</span>` +
@@ -1564,7 +1589,8 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
 }
 
 type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
-  Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder' | 'median'>>;
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'yDim' | 'breakdownDim' | 'sortOrder' | 'median'>> &
+  { media?: MediaFilter };
 
 /** Both map renderers colour normalized values but report the original measurements. */
 export function buildCountryMapData(
@@ -1572,6 +1598,11 @@ export function buildCountryMapData(
   rows: ExplorerRow[],
   theme: 'dark' | 'light'
 ) {
+  // Keep coverage even for countries without a plotted reading. A
+  // missing measurement has a population, an absent country does not.
+  const detailByCountry = new Map(rows.map(row =>
+    [row.x_val, populationDetail(config, row, config.media)]
+  ));
   const rawEntries = rows.flatMap(({ x_val, metric_val }) =>
     metric_val === null || !Number.isFinite(metric_val)
       ? []
@@ -1611,7 +1642,7 @@ export function buildCountryMapData(
     const b = formatValue(max);
     return a === b ? a : `${a} – ${b}`;
   };
-  return { entries, formatValue, formatScale, formatBand };
+  return { entries, formatValue, formatScale, formatBand, detailByCountry };
 }
 
 export type CountryMapData = ReturnType<typeof buildCountryMapData>;
@@ -1646,12 +1677,12 @@ export function buildCountryMapOption(
         };
         const label = escapeHtml(p.name || 'Unknown');
         const raw = p.data?.rawValue;
-        if (typeof raw === 'number' && Number.isFinite(raw)) {
-          return `${label}: <b>${formatValue(raw)}</b>`;
-        }
-        return typeof p.value === 'number' && Number.isFinite(p.value)
-          ? `${label}: <b>${formatScale(p.value)}</b>`
-          : `${label}: No data`;
+        const value = typeof raw === 'number' && Number.isFinite(raw)
+          ? `<b>${formatValue(raw)}</b>`
+          : typeof p.value === 'number' && Number.isFinite(p.value)
+            ? `<b>${formatScale(p.value)}</b>`
+            : 'No data';
+        return `${label}: ${value}${populationNote(data.detailByCountry.get(p.name ?? '') ?? '')}`;
       },
     },
     visualMap: {
@@ -1893,10 +1924,13 @@ export function buildSeriesOption(
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
+  const details = new Map<string, string>();
   const axis = medianAxis(config);
   const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
     const key = `${r.x_val}:::${r.series_val}`;
+    const detail = populationDetail(config, r, config.media);
+    if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
     rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
     const median = axis === 'y' ? r.y_median : r.x_median;
@@ -1918,10 +1952,19 @@ export function buildSeriesOption(
     const totals = rows.flatMap(r =>
       r.metric_val === null ? [] : [{ name: r.x_val, value: r.metric_val }]
     );
+    const formatSlice = (params: unknown) => {
+      const { name, value, percent } = params as { name: string; value: number; percent?: number };
+      const detail = details.get(`${name}:::${seriesNames[0]}`) ?? '';
+      const text = kind === 'count' && detail ? escapeHtml(detail) : formatTooltipNumber(value);
+      const share = config.chartType === 'pie' && percent !== undefined
+        ? ` (${formatTooltipNumber(percent)}% of visible total)` : '';
+      return `${escapeHtml(name)}: <b>${text}</b>${share}${kind === 'count' ? '' : populationNote(detail)}`;
+    };
     if (config.chartType === 'treemap') {
       return {
         color: tc.palette,
         tooltip: {
+          formatter: details.size ? formatSlice : undefined,
           backgroundColor: tc.tooltipBg,
           borderColor: tc.tooltipBorder,
           textStyle: { color: tc.text },
@@ -1955,7 +1998,7 @@ export function buildSeriesOption(
         borderColor: tc.tooltipBorder,
         textStyle: { color: tc.text },
         extraCssText: tc.tooltipShadow,
-        formatter: `{b}: {c}${ySuffix} ({d}%)`,
+        formatter: formatSlice,
       },
       legend: buildLegendOption(categories, tc, containerWidth),
       series: [
@@ -1983,9 +2026,11 @@ export function buildSeriesOption(
     config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
 
-  // For 100% stacked bar, normalize each category column to sum to 100
+  // Within-X shares already have the correct denominator. Normalizing
+  // them twice loses precision and shows two percentages in the tooltip.
+  const normalizeStack = isStacked100 && kind !== 'share';
   const colSums = new Map<string, number>();
-  if (isStacked100) {
+  if (normalizeStack) {
     for (const cat of categories) {
       let sum = 0;
       for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
@@ -2010,7 +2055,7 @@ export function buildSeriesOption(
       if (raw === undefined) {
         return unit === 'entries' || unit === 'days' || kind === 'share' ? 0 : '-';
       }
-      if (isStacked100) {
+      if (normalizeStack) {
         const tot = colSums.get(cat) ?? 0;
         return tot > 0 ? Math.round((raw / tot) * 1000) / 10 : 0;
       }
@@ -2144,7 +2189,7 @@ export function buildSeriesOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      confine: isStacked || markers.length ? true : undefined,
+      confine: isStacked || markers.length || details.size ? true : undefined,
       // A tap can leave the tooltip open. Keep the vertical median's
       // badge readable above the plot even on a narrow carousel card.
       position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
@@ -2152,18 +2197,18 @@ export function buildSeriesOption(
         const left = x + w + 12 <= viewSize[0] ? x + 12 : x - w - 12;
         return [left, Math.max(32, Math.min(y - h / 2, viewSize[1] - h))];
       } : undefined,
-      extraCssText: isStacked
+      extraCssText: isStacked || details.size
         ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
         : tc.tooltipShadow,
-      formatter: isStacked
-        ? createStackedTooltipFormatter({
+      formatter: isStacked || details.size
+        ? createAxisTooltipFormatter({
             tc,
             ySuffix,
-            isStacked100,
-            rawLookup: isStacked100 ? lookup : undefined,
-            colSums: isStacked100 ? colSums : undefined,
+            isStacked100: normalizeStack,
+            rawLookup: normalizeStack ? lookup : undefined,
+            colSums: normalizeStack ? colSums : undefined,
             rawSuffix,
-          })
+          }, isStacked, details, kind === 'count')
         : undefined,
     },
     legend:
@@ -2193,7 +2238,8 @@ export function buildHeatmapEChartOption(
   yOrder?: string[],
   containerWidth?: number,
   colorScale: ColorScaleMode = 'adaptive',
-  metric: SeriesConfig['metric'] = 'count'
+  metric: SeriesConfig['metric'] = 'count',
+  config: SeriesConfig = { chartType: 'heatmap', metric }
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const suffix = metricSuffix(metric);
@@ -2203,25 +2249,24 @@ export function buildHeatmapEChartOption(
   const yIdx = new Map(ys.map((v, i) => [v, i]));
   const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);
 
-  const plotted: [number, number, number][] = [];
+  // dataIndex follows the plotted points, skipping nulls and cells
+  // excluded by the explicit axes. Keep the source cell with its point.
+  const plotted: HeatmapCell[] = [];
+  const data: [number, number, number, number][] = [];
   let maxVal = 0;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
     if (xi === undefined || yi === undefined || c.metric_val === null) continue;
-    plotted.push([xi, yi, c.metric_val]);
+    plotted.push(c);
+    data.push([xi, yi, c.metric_val, 0]);
     if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
   const gamma =
     colorScale === 'linear'
       ? 1
-      : computeAdaptiveHeatmapGamma(plotted.map((p) => p[2]));
-  const data: [number, number, number, number][] = plotted.map(([xi, yi, rawVal]) => [
-    xi,
-    yi,
-    rawVal,
-    scaleAdaptiveHeatmapValue(rawVal, maxVal, gamma),
-  ]);
+      : computeAdaptiveHeatmapGamma(data.map(point => point[2]));
+  for (const point of data) point[3] = scaleAdaptiveHeatmapValue(point[2], maxVal, gamma);
 
   return {
     tooltip: {
@@ -2231,8 +2276,12 @@ export function buildHeatmapEChartOption(
       textStyle: { color: tc.text },
       extraCssText: tc.tooltipShadow,
       formatter: (params: unknown) => {
-        const p = params as { value: [number, number, number, number?] };
-        return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}${suffix}</b>`;
+        const { value: [x, y, raw], dataIndex } = params as { value: number[]; dataIndex: number };
+        const cell = plotted[dataIndex];
+        const detail = cell ? populationDetail(config, cell, config.media) : '';
+        const label = `${escapeHtml(xs[x])} × ${escapeHtml(ys[y])}`;
+        const value = detail && metric === 'count' ? escapeHtml(detail) : raw.toLocaleString() + suffix;
+        return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;
       },
     },
     grid: { left, right: 20, top: 14, bottom: 56 },

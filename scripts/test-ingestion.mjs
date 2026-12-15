@@ -99,9 +99,9 @@ async function checkCatalog(page) {
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
   const csv = await download(page, 'Download underlying data as CSV');
   assert.deepEqual(csv.toString().trim().split(/\r?\n/), [
-    'x_value,series,metric_value,row_count',
-    '"1948","Unknown",1,1',
-    '"2024","Fixture Camera",2,2',
+    'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope',
+    '"1948","Unknown",1,1,photos,,,',
+    '"2024","Fixture Camera",2,2,photos,,,',
   ]);
   return bytes;
 }

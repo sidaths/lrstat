@@ -139,8 +139,8 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     id: 'organization',
     label: 'Tags & Collections',
     options: [
-      { value: 'keyword', label: 'Keyword (UNNEST)', keywords: ['tag', 'iptc'] },
-      { value: 'collection', label: 'Collection (UNNEST)', keywords: ['album', 'set'] },
+      { value: 'keyword', label: 'Keyword', keywords: ['unnest', 'tag', 'iptc'] },
+      { value: 'collection', label: 'Collection', keywords: ['unnest', 'album', 'set'] },
     ],
   },
 ];
@@ -166,7 +166,7 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     label: 'Volume & Activity',
     options: [
       metricOption('count', ['total', 'shots', 'number']),
-      metricOption('pct', ['percent', 'share', 'ratio']),
+      metricOption('pct', ['% of total', 'percent', 'share', 'ratio']),
       metricOption('cumulative', ['running total', 'growth']),
       metricOption('distinct_days', ['active days', 'calendar']),
       metricOption('total_megapixels', ['resolution', 'pixels']),

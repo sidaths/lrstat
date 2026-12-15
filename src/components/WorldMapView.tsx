@@ -307,6 +307,12 @@ export default function WorldMapView(props: WorldMapViewProps) {
           strong.textContent = value;
           tooltip.append(strong);
         }
+        const detail = countries?.detailByCountry.get(name);
+        if (detail) {
+          const note = document.createElement('small');
+          note.textContent = detail;
+          tooltip.append(document.createElement('br'), note);
+        }
         tooltip.hidden = false;
         tooltipWidth = tooltip.offsetWidth;
         tooltipHeight = tooltip.offsetHeight;

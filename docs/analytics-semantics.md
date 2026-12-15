@@ -112,12 +112,36 @@ A chart's underlying table pages its already plotted result locally and
 CSV preserves that chart's explicit ranking. Changing the selection,
 configuration or sort order returns to the first page.
 
-For a single dimension, **% of Total** uses all entries left after filters
+For a single dimension, a share such as **% of photos** uses all entries left after filters
 and Hide Unknown. Keyword and collection axes count memberships. Top N and
 Top Percentile only choose which categories to display. For example, with
 counts 4, 3, 2 and 1, Top 3 by volume and 90% coverage both show 40%, 30%
 and 20%. The missing 10% belongs to the omitted category. A breakdown has
-a separate denominator within each X value, including `Other`.
+a separate denominator within each X value, including `Other`. The metric
+names the scope, for example **% within year**. A 100% stacked chart
+keeps these percentages as returned. Normalizing a second time would
+change the rounding and show two different figures for one share.
+
+### Reading the counts and CSV
+
+A year with two photos might have three keyword assignments and only one
+known ISO. For average ISO without a breakdown, show **1 of 2** under
+**Photos measured**. For keyword shares, count the three assignments.
+Each keyword paired with each collection on the same photo counts as
+one pair. Table headings and chart tooltips use the same units.
+
+Keep the first four CSV fields in order. `row_count` always reports
+the matching rows in that group. Four additional fields explain them.
+
+| Field | Meaning |
+| --- | --- |
+| `count_unit` | Photos, videos, items, keyword assignments, collection memberships or keyword–collection pairs |
+| `eligible_count` | Non-null readings for a mean, median or megapixel sum, including zero if all are missing |
+| `denominator_count` | Total used to compute a share or rate, before rounding |
+| `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
+
+Leave inapplicable fields empty. A running count accumulates previous
+periods while `row_count` describes only the current period.
 
 ## Heatmaps
 
@@ -127,7 +151,7 @@ Missing values do not contribute to the average. When a cell contains entries
 but no measurements, keep its count, leave its color and CSV value blank and
 show a dash in the table. A measured zero remains a value.
 
-For **% of Total**, divide the cell count by the sum of all cell counts after
+For a percentage heatmap, divide the cell count by the sum of all cell counts after
 the filters and Hide Unknown setting. This makes each percentage a share of
 the displayed grid. Rounding to two decimals may leave a small difference
 from 100%. On keyword and collection axes a photo can contribute to several
@@ -222,7 +246,7 @@ trade-offs and rules for invalidating cached results.
 
 An absent measurement has no numeric value. Explorer and Custom Board leave
 a chart gap, the table shows a dash and CSV leaves the metric empty. Counts
-still describe the contributing rows. A missing series in an observed period
+distinguish matching rows from those with a reading. A missing series in an observed period
 means zero entries, but it cannot establish an average, median or rate.
 
 Overview reports the source counts behind each annual 35mm average. Native
