@@ -251,6 +251,16 @@ LRStat is configured for public, no-login static hosting on **Firebase Hosting**
 npm run deploy:hosting
 ```
 
+Vite stamps the footer at build time, so make the release tag available
+**before** building or deploying. No release hook or browser lookup is needed.
+For example, a clean checkout at `v0.11` shows `v0.11`. Three first-parent
+commits later it shows `v0.11+3`. Local changes add `-dev`. The version links
+to the build commit on GitHub. That link only works once the commit is public.
+
+Without a reachable release tag (including in a shallow checkout), the
+footer shows `dev`. Without Git metadata it also omits the commit link.
+Restart the dev server after changing commits or tags to refresh the label.
+
 Everything runs 100% client-side in the user's browser; catalogs and snapshots are cached locally in OPFS/IndexedDB and can be exported/re-imported as `.lrstat` files.
 
 ---
@@ -283,3 +293,5 @@ Run `npm run update:camera-db` to fetch the latest upstream camera datasets and 
 ## License
 
 This project is licensed under the MIT License — see the [LICENSE](./LICENSE) file for details.
+
+The GitHub link in the footer uses [mark-github-16 from Octicons](https://github.com/primer/octicons/blob/main/icons/mark-github-16.svg), © GitHub Inc. ([MIT license](public/assets/octicons/LICENSE.txt)).

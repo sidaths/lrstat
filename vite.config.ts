@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { readBuildVersion } from './scripts/build-version.mjs';
 
 export default defineConfig({
+  define: { __LRSTAT_BUILD__: JSON.stringify(readBuildVersion()) },
   plugins: [react()],
   build: {
     target: 'esnext',
