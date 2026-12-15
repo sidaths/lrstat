@@ -10,6 +10,7 @@ import {
   EMPTY_CULLING_KPIS,
 } from '../../lib/duckdbEngine';
 import type { ExplorerChartConfig } from '../../types/photo';
+import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import type { DashboardProps } from './types';
 
 const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
@@ -296,11 +297,12 @@ export function CullingDashboard({
         <EChartCard
           className="col-4"
           title="Color Labels"
-          subtitle="Top 10 Lightroom labels"
+          subtitle={COLOR_LABEL_FILTER_HINT}
           height={300}
           loading={loading}
           emptyMessage={!loading && colorLabelRows.length === 0 ? 'No color label data' : undefined}
           option={colorLabelOption}
+          onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
         />
 

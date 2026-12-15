@@ -870,3 +870,49 @@ test('Explorer keeps the inspected horizontal median across chart layouts', asyn
   await page.evaluate(fragment => { location.hash = fragment; }, route.replace('avg_focal_length_35mm', 'avg_iso'));
   await expectLine(defaultSeries, 400, false);
 });
+
+test('clicking a Color Labels bar applies and clears the filter on both dashboards', async t => {
+  const page = await openApp(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const card = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: 'Color Labels', exact: true }),
+  });
+  const plot = card.locator('.chart-host');
+  const count = page.locator('.kpi-value').first();
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const clickGreen = async onlyGreen => {
+    await plot.scrollIntoViewIfNeeded();
+    const host = await plot.elementHandle();
+    const position = await page.waitForFunction(({ echarts, host, onlyGreen }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const option = chart?.getOption();
+      const labels = option?.yAxis?.[0]?.data?.map(item => item.value ?? item) ?? [];
+      const index = labels.indexOf('Green');
+      if (index < 0 || (labels.length === 1) !== onlyGreen || !chart.getZr().animation.isFinished()) {
+        return false;
+      }
+      const item = option.series[0].data[index];
+      const [left, y] = chart.convertToPixel({ seriesIndex: 0 }, [0, index]);
+      const [right] = chart.convertToPixel({ seriesIndex: 0 }, [item.value ?? item, index]);
+      const bounds = host.getBoundingClientRect();
+      return { x: bounds.left + (left + right) / 2, y: bounds.top + y };
+    }, { echarts, host, onlyGreen });
+    const { x, y } = await position.jsonValue();
+    await position.dispose();
+    await host.dispose();
+    await page.mouse.click(x, y);
+  };
+
+  for (const dashboard of ['Overview', 'Culling & Tags']) {
+    await page.getByRole('link', { name: dashboard, exact: true }).click();
+    await card.getByText('Click a bar to filter by color label', { exact: true }).waitFor();
+    const unfiltered = new URL(page.url()).hash;
+    await count.filter({ hasText: /^3,415$/ }).waitFor();
+    await clickGreen(false);
+    await count.filter({ hasText: /^300$/ }).waitFor();
+    assert.equal(new URL(page.url()).hash, unfiltered + '&color=Green');
+    await clickGreen(true);
+    await count.filter({ hasText: /^3,415$/ }).waitFor();
+    assert.equal(new URL(page.url()).hash, unfiltered);
+  }
+});

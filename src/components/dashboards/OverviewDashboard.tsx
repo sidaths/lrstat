@@ -18,6 +18,7 @@ import {
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
+import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import type { DashboardProps } from './types';
 
 const MONTH_LABELS = [
@@ -269,12 +270,6 @@ export function OverviewDashboard({
     onCrossFilter({ pick: filters.pick === mapped ? 'all' : mapped });
   };
 
-  const handleColorClick = ({ name }: { name: string }) => {
-    if (!name || name === 'None') return;
-    const alreadyOnly = filters.colorLabels.length === 1 && filters.colorLabels[0] === name;
-    onCrossFilter({ colorLabels: alreadyOnly ? [] : [name] });
-  };
-
   return (
     <>
       {error && <div className="error-banner">{error}</div>}
@@ -409,12 +404,12 @@ export function OverviewDashboard({
         <EChartCard
           className="col-4"
           title="Color Labels"
-          subtitle="Click a bar to filter by color label"
+          subtitle={COLOR_LABEL_FILTER_HINT}
           option={colorOption}
           height={300}
           loading={loading}
           emptyMessage={!loading && colorRows.length === 0 ? 'No color labels' : undefined}
-          onPointClick={handleColorClick}
+          onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
         />
 
