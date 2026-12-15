@@ -1,5 +1,5 @@
 import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
-import { parseCropFactorValue } from './defaultCleanupRules';
+import { createDefaultCleanupRules, parseCropFactorValue } from './defaultCleanupRules';
 import { sqlQuote } from './sqlQueryBuilder';
 
 const fields: Record<keyof CleanupRules, string> = {
@@ -11,9 +11,48 @@ function text(value: unknown): value is string {
   return typeof value === 'string' && !value.includes('\0');
 }
 
+interface RuleProblem {
+  key: keyof CleanupRules;
+  group: keyof FieldCleanupRules;
+  index: number;
+  reason: string;
+  diagnostic?: string;
+}
+
+// Only a catalog load can offer recovery. Edits and JSON imports must still
+// reject this error. Use positions, since inherited rules can share IDs.
+export class InvalidCleanupRules extends Error {
+  constructor(readonly problems: RuleProblem[]) {
+    super(problems.map(p => p.diagnostic ? `${p.reason} ${p.diagnostic}` : p.reason).join(' '));
+  }
+
+  disableInvalid(rules: CleanupRules): CleanupRules {
+    const copy = structuredClone(rules);
+    for (const { key, group, index } of this.problems) {
+      copy[key][group]![index].enabled = false;
+    }
+    return copy;
+  }
+}
+
+// An inherited pattern can invalidate the whole catalog after a long scan.
+// Plain renames and disabled patterns don't justify starting DuckDB early.
+export function needsCleanupPreflight(rules: CleanupRules): boolean {
+  if (rules.cropFactor.aliases.some(rule => rule.enabled && parseCropFactorValue(rule.to) === null)) {
+    return true;
+  }
+  const defaults = createDefaultCleanupRules();
+  return (Object.keys(fields) as (keyof CleanupRules)[]).some(key =>
+    (['regexes', 'postRegexes'] as const).some(group =>
+      rules[key][group]?.some(rule => rule.enabled &&
+        !defaults[key][group]?.some(base => base.pattern === rule.pattern))
+    )
+  );
+}
+
 // Check the imported shape before normalization can silently substitute defaults.
 // Disabled patterns may have unfinished syntax, but must still be editable.
-export function checkCleanupInput(rules: Partial<CleanupRules>): void {
+export function checkCleanupInput(rules: Partial<CleanupRules>, problems?: RuleProblem[]): void {
   if (!rules || typeof rules !== 'object' || Array.isArray(rules)) {
     throw new Error('Expected an object containing cleanup rules.');
   }
@@ -36,7 +75,7 @@ export function checkCleanupInput(rules: Partial<CleanupRules>): void {
       if (group === 'postRegexes' && list.length && key !== 'camera' && key !== 'lens' && key !== 'lensBrand') {
         throw new Error(`${fields[key]} does not support post-cleanup patterns.`);
       }
-      for (const rule of list as Partial<AliasRule & RegexRule>[]) {
+      for (const [index, rule] of (list as Partial<AliasRule & RegexRule>[]).entries()) {
         const alias = group === 'aliases';
         const from = alias ? rule?.from : rule?.pattern;
         const to = alias ? rule?.to : rule?.replacement;
@@ -45,7 +84,9 @@ export function checkCleanupInput(rules: Partial<CleanupRules>): void {
           throw new Error(`${fields[key]} has an invalid ${alias ? 'alias' : 'pattern'}.`);
         }
         if (key === 'cropFactor' && rule.enabled && parseCropFactorValue(to) === null) {
-          throw new Error(`Invalid crop factor for "${from}".`);
+          const reason = `Invalid crop factor for "${from}".`;
+          if (!problems) throw new Error(reason);
+          problems.push({ key, group, index, reason });
         }
       }
     }
@@ -57,40 +98,52 @@ export function checkCleanupInput(rules: Partial<CleanupRules>): void {
 export async function validateCleanupRules(
   rules: CleanupRules, query: (sql: string) => Promise<unknown>
 ): Promise<void> {
-  checkCleanupInput(rules);
-  const checks: { label: string; expression: string }[] = [];
+  const problems: RuleProblem[] = [];
+  checkCleanupInput(rules, problems);
+  const checks: { problem: RuleProblem; expression: string }[] = [];
   for (const key of Object.keys(fields) as (keyof CleanupRules)[]) {
     const field = rules[key];
     for (const group of ['regexes', 'postRegexes'] as const) {
       const usesJS = key === 'cropFactor' || (group === 'regexes' && (key === 'lensBrand' || key === 'lens'));
-      for (const rule of field[group] ?? []) {
+      for (const [index, rule] of (field[group] ?? []).entries()) {
         if (!rule.enabled) continue;
         const label = `${fields[key]} pattern "${rule.pattern}"`;
         if (usesJS) {
           try {
             new RegExp(rule.pattern);
-          } catch (cause) {
-            throw new Error(`${label} is invalid in JavaScript.`, { cause });
+          } catch {
+            problems.push({ key, group, index, reason: `${label} is invalid in JavaScript.` });
+            continue;
           }
         }
         if (key !== 'cropFactor') {
-          checks.push({ label, expression: `regexp_matches('', ${sqlQuote(rule.pattern)})` });
+          checks.push({
+            problem: { key, group, index, reason: `${label} is unsupported by DuckDB.` },
+            expression: `regexp_matches('', ${sqlQuote(rule.pattern)})`,
+          });
         }
       }
     }
   }
-  if (!checks.length) return;
-  try {
-    // One worker round trip on the normal path. Diagnose individually on error.
-    await query('SELECT ' + checks.map(check => check.expression).join(', '));
-  } catch (error) {
-    for (const { expression, label } of checks) {
-      try {
-        await query('SELECT ' + expression);
-      } catch (cause) {
-        throw new Error(`${label} is unsupported by DuckDB. ${String(cause)}`, { cause });
+  if (checks.length) {
+    try {
+      // One worker round trip on the normal path. Diagnose individually on error.
+      await query('SELECT ' + checks.map(check => check.expression).join(', '));
+    } catch (error) {
+      const previous = problems.length;
+      for (const { expression, problem } of checks) {
+        try {
+          await query('SELECT ' + expression);
+        } catch (cause) {
+          // Worker, memory and connection failures do not identify a bad
+          // pattern. DuckDB reports RE2 syntax failures as invalid input.
+          const message = cause instanceof Error ? cause.message : String(cause);
+          if (!message.includes('Invalid Input Error:')) throw cause;
+          problems.push({ ...problem, diagnostic: message });
+        }
       }
+      if (problems.length === previous) throw error;
     }
-    throw error;
   }
+  if (problems.length) throw new InvalidCleanupRules(problems);
 }

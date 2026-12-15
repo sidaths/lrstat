@@ -34,6 +34,33 @@ Only the theme is synchronized live across tabs. Receiving a theme change
 must never save a stale copy of another tab's rules. Simultaneous explicit
 edits in different tabs still need coordination by the user.
 
+## Recovering an enabled rule already in browser storage
+
+An invalid pattern saved before validation was introduced can prevent
+every catalog from opening, including the sample. For an existing version 4
+workspace, offer **Open temporarily** when the [validator](../src/lib/cleanupValidation.ts)
+can identify the offending entries. Check each enabled pattern in its
+actual engines and check crop override values. A worker or storage failure
+cannot establish that a rule is invalid. Keep rejecting bad edits and
+workspace imports through the usual save path.
+
+Keep the original JSON available for download. Disable only the identified
+positions in a copy so duplicate rule IDs, inherited aliases, disabled
+patterns and rule order survive. Retry the same cache, sample or selected
+file through normal catalog publication. Check inherited custom patterns
+before a Lightroom scan to avoid repeating it. Ordinary first imports can
+still wait until the SQLite worker finishes before starting DuckDB.
+
+In a temporary workspace, Cleanup edits and Undo still validate and rebuild
+the tables. Keep all workspace changes, including charts and theme, in memory
+until **Save recovered workspace**. Reloading discards the temporary edits.
+Exiting the sample reloads the page, so confirm before leaving it.
+A failed write leaves the edits available for retry. Read the original and
+the working copy from the same saved JSON, even if another tab updated a
+chart before recovery began. If the JSON changes after the prompt, refuse
+to overwrite it and let the user export edits. Snapshot storage remains
+independent.
+
 ## Camera renames
 
 A camera name in a chart can represent multiple recorded names. Keep one
@@ -265,6 +292,9 @@ for the actual regex engines, merge counts, overlapping overrides, scoped
 decisions and rollback after failed edits.
 Run `npm run test:catalog` in Chrome for import rejection, two-tab theme
 notifications, a failed storage write, sample controls and delayed queries.
+The [recovery cases](../scripts/workspace-recovery-cases.mjs) cover a cached
+catalog, a selected file and the sample. They verify the original download,
+repair in Cleanup, explicit save, a storage failure and subsequent reloads.
 Checks cover Overview, the filter menu and the Explorer CSV after combining
 three cameras, plus rule navigation, changed rows, Undo, Redo, switching
 crop keys, filtered edits and cancelling a conflicting match in fullscreen.

@@ -1,4 +1,5 @@
 import type {
+  CleanupRules,
   SavedChart,
   WorkspaceConfig,
 } from '../types/photo';
@@ -103,22 +104,24 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
   return charts;
 }
 
+function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceConfig {
+  const sourceVersion = parsed.version ?? 0;
+  return {
+    version: WORKSPACE_VERSION,
+    theme: parseThemePreference(parsed.theme, 'system'),
+    lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
+    cleanupRules:
+      sourceVersion < WORKSPACE_VERSION
+        ? createDefaultCleanupRules()
+        : normalizeCleanupRules(parsed.cleanupRules),
+    savedCharts: readSavedCharts(parsed.savedCharts, sourceVersion, 'restore'),
+  };
+}
+
 export function loadWorkspace(): WorkspaceConfig {
   try {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (!raw) return createDefaultWorkspace();
-    const parsed = JSON.parse(raw) as Partial<WorkspaceConfig>;
-    const sourceVersion = parsed.version ?? 0;
-    return {
-      version: WORKSPACE_VERSION,
-      theme: parseThemePreference(parsed.theme, 'system'),
-      lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
-      cleanupRules:
-        sourceVersion < WORKSPACE_VERSION
-          ? createDefaultCleanupRules()
-          : normalizeCleanupRules(parsed.cleanupRules),
-      savedCharts: readSavedCharts(parsed.savedCharts, sourceVersion, 'restore'),
-    };
+    return raw ? restoreWorkspace(JSON.parse(raw)) : createDefaultWorkspace();
   } catch {
     return createDefaultWorkspace();
   }
@@ -155,14 +158,35 @@ export function saveWorkspace(config: WorkspaceConfig): boolean {
   }
 }
 
-export function exportWorkspaceJson(config: WorkspaceConfig): void {
-  const blob = new Blob([JSON.stringify(config, null, 2)], {
+// Recovery applies only to the rules already saved by this version. Keep
+// the exact JSON, including any fields that normalisation does not use.
+export function recoverySource(rules: CleanupRules) {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as WorkspaceConfig;
+    if (saved.version !== WORKSPACE_VERSION) return null;
+    const workspace = restoreWorkspace(saved);
+    // Another tab might have changed charts or lens decisions before the
+    // validation error. Use the same revision for the download and retry.
+    if (JSON.stringify(workspace.cleanupRules) === JSON.stringify(rules)) {
+      return { original: raw, workspace };
+    }
+  } catch {
+    // A missing or inaccessible original cannot be safely replaced.
+  }
+  return null;
+}
+
+export function exportWorkspaceJson(config: WorkspaceConfig | string): void {
+  const original = typeof config === 'string';
+  const blob = new Blob([original ? config : JSON.stringify(config, null, 2)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'lrstat-workspace.json';
+  a.download = original ? 'lrstat-original-workspace.json' : 'lrstat-workspace.json';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
