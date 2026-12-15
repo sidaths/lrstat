@@ -98,6 +98,20 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
+Rank only when the interface offers a limit. A camera breakdown ranks
+cameras across all cities, so every matching city still contributes to
+the chart and reference lines. A fixed axis, country map or standalone
+table has no implicit category cap. Percentile controls target a fraction
+of the filtered population, up to the advertised 50 categories or series.
+
+Explorer and Custom Board display 200 grouped rows per table page.
+Compute series, percentages and cumulative totals before paging, with
+stable secondary ordering for ties. Standalone tables request one page
+from DuckDB. Downloading CSV fetches all filtered groups on demand.
+A chart's underlying table pages its already plotted result locally and
+CSV preserves that chart's explicit ranking. Changing the selection,
+configuration or sort order returns to the first page.
+
 For a single dimension, **% of Total** uses all entries left after filters
 and Hide Unknown. Keyword and collection axes count memberships. Top N and
 Top Percentile only choose which categories to display. For example, with

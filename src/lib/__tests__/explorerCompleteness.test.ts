@@ -77,3 +77,14 @@ it('keeps an explicit Top 2 on ranked bars even when the table has more rows', a
   const rows = await engine.queryExplorer({ ...table, chartType: 'hbar' }, filters);
   expect(rows.map(row => [row.x_val, row.metric_val])).toEqual([['City 051', 4], ['City 001', 2]]);
 });
+
+it.each(['none', 'camera'] as const)('pages sorted groups after computing shares by %s', async breakdownDim => {
+  const query = { ...table, breakdownDim, metric: 'pct' } as const;
+  const all = await engine.queryExplorer(query, filters);
+  const first = await engine.queryExplorerPage(query, filters, 0);
+  const second = await engine.queryExplorerPage(query, filters, 1);
+  expect(first.totalRows).toBe(all.length);
+  expect(second.totalRows).toBe(all.length);
+  expect(first.rows).toHaveLength(200);
+  expect([...first.rows, ...second.rows]).toEqual(all);
+});

@@ -1,3 +1,5 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { EXPLORER_PAGE_SIZE } from '../lib/sqlQueryBuilder';
 import type { ExplorerRow } from '../lib/duckdbEngine';
 import { DIMENSION_LABELS } from '../lib/explorerOptions';
 import { COUNT_LABELS, formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
@@ -7,9 +9,15 @@ interface ExplorerTableProps {
   config: ExplorerChartConfig;
   rows: readonly ExplorerRow[];
   media: GlobalFilters['media'];
+  label: string;
+  height?: number;
+  pagination: { index: number; total: number; onChange: (index: number) => void };
 }
 
-export function ExplorerTable({ config, rows, media }: ExplorerTableProps) {
+export function ExplorerTable({ config, rows, media, label, height, pagination }: ExplorerTableProps) {
+  const { index, total, onChange } = pagination;
+  const start = index * EXPLORER_PAGE_SIZE;
+  const page = config.chartType === 'table' ? rows : rows.slice(start, start + EXPLORER_PAGE_SIZE);
   const metric = METRIC_DEFINITIONS[config.metric];
   const isCount = metric?.kind === 'count';
   const countLabel = COUNT_LABELS[media];
@@ -18,25 +26,45 @@ export function ExplorerTable({ config, rows, media }: ExplorerTableProps) {
     : DIMENSION_LABELS.get(seriesDimension) ?? seriesDimension;
 
   return (
-    <table className="data-table">
-      <thead>
-        <tr>
-          <th>{DIMENSION_LABELS.get(config.xDim) ?? config.xDim}</th>
-          <th>{seriesLabel}</th>
-          <th className="num">{isCount ? countLabel : metric?.label ?? 'Choose a metric'}</th>
-          {!isCount && <th className="num">{countLabel}</th>}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row, index) => (
-          <tr key={`${row.x_val}-${row.series_val}-${index}`}>
-            <td>{row.x_val}</td>
-            <td>{row.series_val}</td>
-            <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
-            {!isCount && <td className="num">{row.row_count.toLocaleString()}</td>}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <div className="table-wrap explorer-table" role="region" aria-label={label}
+        tabIndex={0} key={index} style={height ? { blockSize: height } : { maxBlockSize: 420 }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>{DIMENSION_LABELS.get(config.xDim) ?? config.xDim}</th>
+              <th>{seriesLabel}</th>
+              <th className="num">{isCount ? countLabel : metric?.label ?? 'Choose a metric'}</th>
+              {!isCount && <th className="num">{countLabel}</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {page.map((row, index) => (
+              <tr key={`${row.x_val}-${row.series_val}-${index}`}>
+                <td>{row.x_val}</td>
+                <td>{row.series_val}</td>
+                <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
+                {!isCount && <td className="num">{row.row_count.toLocaleString()}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {total > EXPLORER_PAGE_SIZE && (
+        <div className="explorer-pager" role="group" aria-label={`${label} pages`}>
+          <button className="btn btn-ghost btn-sm" type="button" aria-label="Previous page"
+            disabled={index === 0} onClick={() => onChange(index - 1)}>
+            <ChevronLeft size={16} aria-hidden="true" />
+          </button>
+          <span role="status">
+            {`${(start + 1).toLocaleString()}–${(start + page.length).toLocaleString()} of ${total.toLocaleString()}`}
+          </span>
+          <button className="btn btn-ghost btn-sm" type="button" aria-label="Next page"
+            disabled={start + page.length >= total} onClick={() => onChange(index + 1)}>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </>
   );
 }

@@ -69,12 +69,15 @@ function SavedChartCard({
   onEditInExplorer,
 }: SavedChartCardProps) {
   const { config } = chart;
-  const { rows, heatCells, issue, loading } = useExplorerData(config, filters);
+  const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(config, filters);
 
   const metric = METRIC_DEFINITIONS[config.metric];
   const mLabel = config.metric === 'count' ? COUNT_LABELS[filters.media] : metric?.compactLabel ?? metric?.label;
 
-  const subtitle = issue ? undefined : `${mLabel} · ${formatChartDataSummary(config, rows, heatCells)}`;
+  const summary = config.chartType === 'table'
+    ? `${pagination.total.toLocaleString()} rows`
+    : formatChartDataSummary(config, rows, heatCells) + limitNote;
+  const subtitle = issue ? undefined : `${mLabel} · ${summary}`;
 
   const isFullHeight = chart.height === 'full';
   const cardHeight = isFullHeight ? 700 : 340;
@@ -204,15 +207,8 @@ function SavedChartCard({
             No matching data
           </div>
         ) : (
-          <div
-            className="table-wrap"
-            role="region"
-            aria-label={chart.title}
-            tabIndex={0}
-            style={{ blockSize: cardHeight, opacity: loading ? 0.5 : 1 }}
-          >
-            <ExplorerTable config={config} rows={rows} media={filters.media} />
-          </div>
+          <ExplorerTable config={config} rows={rows} media={filters.media}
+            label={chart.title} height={cardHeight} pagination={pagination} />
         )}
       </PanelCard>
     );

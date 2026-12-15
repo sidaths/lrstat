@@ -189,6 +189,15 @@ export interface ExplorerRow {
   y_median?: number | null;
 }
 
+function explorerRow(row: ExplorerRow): ExplorerRow {
+  return {
+    x_val: String(row.x_val ?? 'Unknown'),
+    series_val: String(row.series_val ?? 'Total'),
+    metric_val: row.metric_val === null ? null : Number(row.metric_val),
+    row_count: Number(row.row_count),
+  };
+}
+
 export interface HeatmapCell {
   x_val: string;
   y_val: string;
@@ -1090,6 +1099,15 @@ export class DuckDbEngine {
     });
   }
 
+  async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number) {
+    const rows = this.hasData
+      ? await this.runRows<ExplorerRow & { total_rows: number }>(
+          buildExplorerQuery(config, filters, pageIndex), 'explorer:tablePage'
+        )
+      : [];
+    return { rows: rows.map(explorerRow), totalRows: Number(rows[0]?.total_rows ?? 0) };
+  }
+
   async queryExplorer(
     config: ExplorerChartConfig,
     filters: GlobalFilters
@@ -1131,13 +1149,10 @@ export class DuckDbEngine {
     }
 
     return rows.map((r) => {
-      const seriesVal = String(r.series_val ?? 'Total');
-      const rowMedian = medianBySeries ? medianBySeries.get(seriesVal) : scalarMedian;
+      const row = explorerRow(r);
+      const rowMedian = medianBySeries ? medianBySeries.get(row.series_val) : scalarMedian;
       return {
-        x_val: String(r.x_val ?? 'Unknown'),
-        series_val: seriesVal,
-        metric_val: r.metric_val === null ? null : Number(r.metric_val),
-        row_count: Number(r.row_count ?? 0),
+        ...row,
         // Null means the series has no measured values. Omission means the
         // query did not request an exact median.
         ...(medianSql ? { x_median: rowMedian ?? null } : {}),
