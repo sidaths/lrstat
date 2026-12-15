@@ -1113,10 +1113,23 @@ function measurementMedianSql(
   return `SELECT ${key}MEDIAN(${input}) AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
 }
 
+export const EXPLORER_PAGE_SIZE = 200;
+
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
-  filters: GlobalFilters
+  filters: GlobalFilters,
+  pageIndex?: number
 ): string {
+  // Paging applies to the final groups, after ranking, percentages and
+  // running totals. Omitting the page gives CSV exactly the same ordering.
+  const paged = pageIndex !== undefined;
+  if (paged && (config.chartType !== 'table' || !Number.isSafeInteger(pageIndex) || pageIndex < 0)) {
+    throw new Error('Expected a data table and a non-negative page index.');
+  }
+  const pageCount = paged ? ', COUNT(*) OVER () AS total_rows' : '';
+  const pageLimit = paged
+    ? `LIMIT ${EXPLORER_PAGE_SIZE} OFFSET ${EXPLORER_PAGE_SIZE * pageIndex}`
+    : '';
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
   const { kind, inputs } = METRIC_DEFINITIONS[config.metric];
@@ -1131,14 +1144,9 @@ export function buildExplorerQuery(
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
     const rankCategories = !isCumulative && explorerLimitTarget(config) === 'categories';
-    let limitSql = '';
-    if (rankCategories) {
-      limitSql = `LIMIT ${Math.max(1, Math.min(50, Math.trunc(config.topN)))}`;
-    } else if (!isCumulative && !isCalendarAxis(config.xDim)) {
-      limitSql = config.chartType === 'world_map' || config.chartType === 'table'
-        ? 'LIMIT 200'
-        : 'LIMIT 100';
-    }
+    const limitSql = rankCategories
+      ? `LIMIT ${Math.max(1, Math.min(50, Math.trunc(config.topN)))}`
+      : pageLimit;
 
     const sortExpr = sortByMetric ? 'metric_val' : xSpec.orderExpr;
     const orderBy = `${sortExpr} ${sortDirection} NULLS LAST, x_val ASC NULLS LAST`;
@@ -1199,7 +1207,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count
+  row_count${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -1229,8 +1237,7 @@ ORDER BY ${orderBy}
   const aggregateSortMetric = sortByMetric && kind !== 'count' && kind !== 'share';
   const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
   const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
-  const rankUniqueEntries = bSpec.unnestColumn !== undefined && !isCumulative &&
-    (sortByMetric || !isCalendarAxis(config.xDim));
+  const rankUniqueEntries = bSpec.unnestColumn !== undefined && sortByMetric;
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
@@ -1255,57 +1262,53 @@ SELECT
     ORDER BY ${bOrderSpec.orderExpr} ASC NULLS LAST, b.x_val ASC NULLS LAST
     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
   ) AS metric_val,
-  COALESCE(c.row_count, 0) AS row_count
+  COALESCE(c.row_count, 0) AS row_count${pageCount}
 FROM periods b
 CROSS JOIN series s
 LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val AND c.series_val = s.series_val
 ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, s.series_val ASC
+${pageLimit}
 `.trim();
   }
 
-  const limitX = !isCalendarAxis(config.xDim);
-  const xLimitOrder = sortByMetric ? metricOrder : 'x_total DESC';
+  // Top N ranks series only. A dimension sort needs no second aggregation.
   // Keyword and collection breakdowns can repeat an entry within one X value.
   // Keep those memberships in the series while ranking X by unique entries.
   const xRankSource = rankUniqueEntries
     ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
     : 'base';
-  const ranked = `
+  const ranked = sortByMetric ? `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
-  ${limitX ? `ORDER BY ${xLimitOrder}, x_val ASC NULLS LAST LIMIT 50` : ''}
-)`;
+)` : breakdownCtes;
   const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC`;
-  const sortColumns = `t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}`;
+  const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const cells = `
 SELECT
   b.x_val,
-  b.series_val,${measurement ? ` ${sortColumns},` : ''}
+  b.series_val${measurement ? sortColumns : ''},
   ${
     kind === 'share'
       ? percentageSql('COUNT(*)', 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)')
       : metricExpr
   } AS metric_val,
-  CAST(COUNT(*) AS DOUBLE) AS row_count
+  CAST(COUNT(*) AS DOUBLE) AS row_count${pageCount}
 FROM bucketed b
-JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val
-GROUP BY b.x_val, b.series_val, ${sortColumns}`;
-  if (!measurement) return `${ranked}${cells}\nORDER BY ${orderBy}`.trim();
+${sortByMetric ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
+GROUP BY b.x_val, b.series_val${sortColumns}`;
+  if (!measurement) return `${ranked}${cells}\nORDER BY ${orderBy}\n${pageLimit}`.trim();
 
   // Aggregate the reference per series over the same visible X values.
   // Join the small result to the chart cells, never to every photo.
-  const source = limitX
-    ? 'bucketed b SEMI JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val'
-    : 'bucketed';
   return `
 ${ranked},
 displayed AS (${cells}
 ),
 medians AS (
-  ${measurementMedianSql(measurement, source, { bySeries: true, deduplicate: repeatedReadings })}
+  ${measurementMedianSql(measurement, 'bucketed', { bySeries: true, deduplicate: repeatedReadings })}
 )
 SELECT b.x_val, b.series_val, b.metric_val, b.row_count, m.y_median
 FROM displayed b

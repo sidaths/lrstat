@@ -1830,6 +1830,18 @@
 }
 
 /* Data Tables */
+.explorer-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block-start: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border-subtle);

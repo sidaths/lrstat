@@ -949,3 +949,48 @@ test('chart screenshots wait for the whole line to render', async t => {
   const [file] = await Promise.all([page.waitForEvent('download'), png.click()]);
   assert.match(file.suggestedFilename(), /\.png$/);
 });
+
+test('city tables page on screen and export the full selection from any page', async t => {
+  const cities = Array.from({ length: 201 }, (_, i) => 'City ' + String(i + 1).padStart(3, '0'));
+  const page = await openApp(t, '#/explorer?e.type=table&e.x=city&e.by=none');
+  await selectFile(page, snapshot('Cities.lrstat', cities.length, {
+    city: cities,
+    is_video: cities.map(() => false),
+    is_virtual_copy: cities.map(() => false),
+  }));
+
+  const next = page.getByRole('button', { name: /next page/i });
+  const previous = page.getByRole('button', { name: /previous page/i });
+  const names = page.locator('tbody tr td:first-child');
+  await names.first().waitFor();
+  assert.deepEqual(await names.allTextContents(), cities.slice(0, 200));
+  assert.ok(await page.getByText(/1–200 of 201/).isVisible());
+  assert.ok(await previous.isDisabled());
+  await next.press('Enter');
+  await names.first().filter({ hasText: 'City 201' }).waitFor();
+  assert.deepEqual(await names.allTextContents(), ['City 201']);
+  assert.ok(await next.isDisabled());
+
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+  ]);
+  const lines = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/).slice(1);
+  assert.deepEqual(lines.map(line => line.split(',')[0]), cities.map(city => '"' + city + '"'));
+
+  // A different result starts at the first page, even when page two still exists.
+  await page.locator('#exp-sort').click();
+  await page.getByRole('option', { name: 'Dimension Descending' }).click();
+  await names.nth(1).filter({ hasText: 'City 200' }).waitFor();
+  assert.deepEqual(await names.allTextContents(), cities.slice(1).reverse());
+
+  await page.locator('#exp-save-title').fill('Cities');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('link', { name: 'Custom Board' }).click();
+  await next.click();
+  await names.first().filter({ hasText: 'City 001' }).waitFor();
+  assert.deepEqual(await names.allTextContents(), ['City 001']);
+  await previous.click();
+  await names.first().filter({ hasText: 'City 201' }).waitFor();
+  assert.deepEqual(await names.allTextContents(), cities.slice(1).reverse());
+});

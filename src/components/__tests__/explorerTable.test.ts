@@ -6,6 +6,8 @@ import { ExplorerTable } from '../ExplorerTable';
 
 const config = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'table' as const, breakdownDim: 'none' as const };
 
+const firstPage = { label: 'Underlying data', pagination: { index: 0, total: 1, onChange: () => {} } };
+
 const headers = (html: string) => Array.from(html.matchAll(/<th[^>]*>([^<]*)<\/th>/g), match => match[1]);
 
 it.each([
@@ -14,6 +16,7 @@ it.each([
   ['all', 'Item Count'],
 ] as const)('renders a single count column for %s', (media, countLabel) => {
   const html = renderToStaticMarkup(createElement(ExplorerTable, {
+    ...firstPage,
     config: { ...config, xDim: 'year', metric: 'count' }, media,
     rows: [{ x_val: '2026', series_val: 'Total', metric_val: 18, row_count: 18 }],
   }));
@@ -23,6 +26,7 @@ it.each([
 
 it('renders a measurement and its media count using the shared headings', () => {
   const html = renderToStaticMarkup(createElement(ExplorerTable, {
+    ...firstPage,
     config: { ...config, xDim: 'month', breakdownDim: 'camera_brand', metric: 'avg_focal_length' },
     media: 'all',
     rows: [{ x_val: 'January', series_val: 'Sony', metric_val: null, row_count: 4 }],
@@ -33,6 +37,7 @@ it('renders a measurement and its media count using the shared headings', () => 
 
 it('uses the heatmap Y dimension for the mapped series values', () => {
   const html = renderToStaticMarkup(createElement(ExplorerTable, {
+    ...firstPage,
     config: { ...config, chartType: 'heatmap', xDim: 'month', yDim: 'hour', breakdownDim: 'camera', metric: 'count' },
     media: 'photos',
     rows: [{ x_val: 'January', series_val: '12:00', metric_val: 6, row_count: 6 }],

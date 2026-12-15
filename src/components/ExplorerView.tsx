@@ -26,6 +26,7 @@ import {
 import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { formatMetricCell, METRIC_DEFINITIONS, COUNT_LABELS } from '../lib/metrics';
+import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
 import {
@@ -381,7 +382,7 @@ export function ExplorerView({
     ]
   );
 
-  const { rows, heatCells, issue, loading } = useExplorerData(queryConfig, filters);
+  const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(queryConfig, filters);
 
   const metric = METRIC_DEFINITIONS[config.metric];
   const limitTarget = metric?.kind === 'running' && config.breakdownDim === 'none'
@@ -434,9 +435,18 @@ export function ExplorerView({
     [config.chartType, heatCells, rows]
   );
 
-  const handleExportCsv = () => {
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const exportId = useRef(0);
+  useEffect(() => {
+    setExporting(false);
+    setExportError(false);
+    return () => { exportId.current++; };
+  }, [queryConfig, filters]);
+
+  const downloadCsv = (data: readonly ExplorerRow[]) => {
     const header = ['x_value', 'series', 'metric_value', 'row_count'].join(',');
-    const lines = tableRows.map((r) =>
+    const lines = data.map((r) =>
       [
         `"${r.x_val.replace(/"/g, '""')}"`,
         `"${r.series_val.replace(/"/g, '""')}"`,
@@ -453,33 +463,49 @@ export function ExplorerView({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportCsv = async () => {
+    // Charts and one-page tables already have the full result. Larger
+    // standalone tables fetch the unpaged groups only for a download.
+    if (pagination.total === tableRows.length) return downloadCsv(tableRows);
+    const id = ++exportId.current;
+    setExporting(true);
+    setExportError(false);
+    try {
+      const all = await duckdbEngine.queryExplorer(queryConfig, filters);
+      if (exportId.current === id) downloadCsv(all);
+    } catch {
+      if (exportId.current === id) setExportError(true);
+    } finally {
+      if (exportId.current === id) setExporting(false);
+    }
+  };
+
   const renderDataTable = (inline: boolean) => {
     const table = !tableRows.length && !loading ? (
       <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No matching data</div>
     ) : (
-      <div className="table-wrap explorer-table" role="region" aria-label="Underlying data"
-        tabIndex={0} style={{ maxBlockSize: 420 }}>
-        <ExplorerTable config={config} rows={tableRows} media={filters.media} />
-      </div>
+      <ExplorerTable config={config} rows={tableRows} media={filters.media}
+        label="Underlying data" pagination={pagination} />
     );
     if (inline) return table;
     return (
       <PanelCard
         title={`${autoTitle} — Underlying Data`}
-        subtitle={`${tableRows.length.toLocaleString()} rows`}
+        subtitle={`${pagination.total.toLocaleString()} rows${limitNote}`}
         headerRight={
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            disabled={loading || !tableRows.length}
+            disabled={exporting || loading || !tableRows.length}
             onClick={handleExportCsv}
-            title="Download CSV"
+            title={exporting ? 'Preparing CSV…' : 'Download all result rows as CSV'}
             aria-label="Download underlying data as CSV"
           >
             <Download size={14} aria-hidden="true" />
           </button>
         }
       >
+        {exportError && <div className="error-banner" role="alert">CSV download failed. Please retry.</div>}
         {table}
       </PanelCard>
     );
@@ -744,7 +770,7 @@ export function ExplorerView({
         {!issue && config.chartType !== 'table' && (
           <EChartCard
             title={autoTitle}
-            subtitle={formatChartDataSummary(config, rows, heatCells)}
+            subtitle={formatChartDataSummary(config, rows, heatCells) + limitNote}
             {...chartOptions}
             renderDataTable={showTable ? renderDataTable : undefined}
             height={saveHeight === 'full' ? 680 : 440}
@@ -766,9 +792,9 @@ export function ExplorerView({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  disabled={loading || !tableRows.length}
+                  disabled={exporting || loading || !tableRows.length}
                   onClick={handleExportCsv}
-                  title="Download CSV"
+                  title={exporting ? 'Preparing CSV…' : 'Download all result rows as CSV'}
                   aria-label="Download underlying data as CSV"
                 >
                   <Download size={14} aria-hidden="true" />
