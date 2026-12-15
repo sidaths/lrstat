@@ -42,6 +42,76 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
+test('More actions supports keyboard navigation and returns focus after dismissal', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  const trigger = button(page, 'More actions');
+  const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
+  const info = menu.getByRole('menuitem', { name: 'Catalog Info' });
+  const copy = menu.getByRole('menuitem', { name: 'Copy view link' });
+  const light = menu.getByRole('menuitemradio', { name: 'Light' });
+  const catalogInfo = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await active(page, 'Overview');
+  await trigger.press('Enter');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await copy.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await trigger.and(page.locator(':focus')).waitFor();
+  await menu.waitFor({ state: 'hidden' });
+
+  await trigger.press('ArrowUp');
+  await light.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await catalogInfo.waitFor();
+  await page.keyboard.press('Escape');
+  await catalogInfo.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+
+  await trigger.press('ArrowDown');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('End');
+  await light.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await menu.waitFor({ state: 'hidden' });
+  await button(page, 'Import Your Catalog').and(page.locator(':focus')).waitFor();
+
+  await trigger.press('Enter');
+  await info.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Shift+Tab');
+  await menu.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+});
+
+test('the mobile filter sheet contains focus and restores it on dismissal', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = button(page, 'Camera Models: All camera models');
+  const sheet = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const search = sheet.getByRole('textbox', { name: 'Search camera models options' });
+  const apply = sheet.getByRole('button', { name: 'Apply', exact: true });
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), true);
+  await page.keyboard.press('Shift+Tab');
+  await apply.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await search.and(page.locator(':focus')).waitFor();
+  await search.fill('Sony');
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
+
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await search.inputValue(), '');
+  await page.mouse.click(2, 2);
+  await sheet.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+});
+
 test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
   const page = await start(t, '?perf=1#/overview?y=2023');
   await button(page, 'Import .lrcat or Open .lrstat').click();

@@ -224,11 +224,15 @@ export function SearchableFilterDropdown({
 
   const isSheet = open && coords?.placement === 'sheet';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isSheet) return;
+    const app = document.getElementById('root');
+    const wasInert = app?.inert;
     const prevOverflow = document.body.style.overflow;
+    if (app) app.inert = true;
     document.body.style.overflow = 'hidden';
     return () => {
+      if (app) app.inert = wasInert ?? false;
       document.body.style.overflow = prevOverflow;
     };
   }, [isSheet]);
@@ -236,9 +240,8 @@ export function SearchableFilterDropdown({
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
-      const isSheetViewport = window.innerHeight < 540 || window.innerWidth < 520;
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-      if (isSheetViewport && isCoarsePointer) {
+      if (isSheet && isCoarsePointer) {
         popoverRef.current?.focus();
         return;
       }
@@ -257,17 +260,32 @@ export function SearchableFilterDropdown({
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
-      closeDiscard(false);
+      closeDiscard(isSheet);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         closeDiscard(true);
+        return;
+      }
+
+      const popover = popoverRef.current;
+      if (e.key !== 'Tab' || !isSheet || !popover) return;
+      const controls = popover.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), select:not(:disabled), input:not(:disabled):not([type="radio"]), input[type="radio"]:checked:not(:disabled)'
+      );
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const active = document.activeElement;
+      const atBoundary = e.shiftKey ? active === first : active === last;
+      if (atBoundary || active === popover || !popover.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
       }
     };
 
-    const onTraverse = () => closeDiscard(false);
+    const onTraverse = () => closeDiscard(isSheet);
     window.addEventListener('popstate', onTraverse);
     window.addEventListener('hashchange', onTraverse);
     document.addEventListener('pointerdown', onPointerDown);
@@ -279,7 +297,7 @@ export function SearchableFilterDropdown({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [closeDiscard, open, searchable]);
+  }, [closeDiscard, isSheet, open, searchable]);
 
   useEffect(() => {
     if (!open || !getDraftCount) return;
