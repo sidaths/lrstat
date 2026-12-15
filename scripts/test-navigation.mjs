@@ -87,7 +87,7 @@ test('More actions supports keyboard navigation and returns focus after dismissa
 test('the mobile filter sheet contains focus and restores it on dismissal', async t => {
   const page = await start(t, '#/overview?sample=1');
   await page.setViewportSize({ width: 390, height: 844 });
-  const trigger = button(page, 'Camera Models: All camera models');
+  const trigger = button(page, 'Camera Models: All cameras');
   const sheet = page.getByRole('dialog', { name: 'Camera Models filter' });
   const search = sheet.getByRole('textbox', { name: 'Search camera models options' });
   const apply = sheet.getByRole('button', { name: 'Apply', exact: true });
@@ -120,9 +120,12 @@ test('the mobile filter sheet contains focus and restores it on dismissal', asyn
 
 test('clearing a populated filter search keeps the pending selection', async t => {
   const page = await start(t, '#/overview?sample=1');
-  const trigger = button(page, 'Camera Models: All camera models');
+  const trigger = button(page, 'Camera Models: All cameras');
   const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
   const search = picker.getByRole('textbox', { name: 'Search camera models options' });
+  await page.setViewportSize({ width: 1320, height: 900 });
+  await trigger.waitFor();
+  assert.ok(await trigger.locator('.sfd-trigger-label').evaluate(el => el.scrollWidth <= el.clientWidth));
   const canon = picker.getByRole('checkbox', { name: /^Canon(?: \d+)?$/ });
   await trigger.press('Enter');
   await canon.check();
