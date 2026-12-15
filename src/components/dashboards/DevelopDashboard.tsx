@@ -1,14 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { EChartsOption } from '../../lib/echartsCore';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
-import {
-  buildLegendOption,
-  buildSeriesOption,
-  computeLegendLayout,
-  createStackedTooltipFormatter,
-  getThemeColors,
-} from '../../lib/chartOptions';
+import { buildSeriesOption } from '../../lib/chartOptions';
+import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
 import {
   duckdbEngine,
   type CropByLensRow,
@@ -94,19 +88,6 @@ const WHITE_BALANCE_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
-const TIMELINE_SERIES: Array<{
-  name: string;
-  key: keyof Omit<DevelopTimelineRow, 'year'>;
-}> = [
-  { name: 'AI Masks', key: 'aiMasks' },
-  { name: 'Generative Remove', key: 'generativeRemove' },
-  { name: 'HDR Edit Mode', key: 'hdrEdit' },
-  { name: 'HDR Merge', key: 'hdrMerge' },
-  { name: 'Panorama', key: 'pano' },
-  { name: 'AI Denoise', key: 'aiDenoise' },
-  { name: 'Cropped', key: 'cropped' },
-];
-
 function formatPct(part: number, total: number): string {
   if (total <= 0) return '0.0%';
   return `${((part / total) * 100).toFixed(1)}%`;
@@ -122,8 +103,6 @@ function toHbarRows(items: Array<{ label: string; count: number }>): ExplorerRow
       row_count: item.count,
     }));
 }
-
-type TimelineMode = 'line' | 'stacked_bar';
 
 interface DevelopDashboardProps extends DashboardProps {
   timelineMode: TimelineMode;
@@ -179,74 +158,10 @@ export function DevelopDashboard({
     };
   }, [filters]);
 
-  const timelineOption = useMemo<EChartsOption>(() => {
-    const tc = getThemeColors(theme);
-    const years = timeline.map((r) => String(r.year));
-    const isLine = timelineMode === 'line';
-
-    const legendNames = TIMELINE_SERIES.map((s) => s.name);
-    const legendLayout = computeLegendLayout(legendNames);
-    const hasRotatedYears = years.length > 14;
-
-    return {
-      color: tc.palette,
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: {
-          type: isLine ? 'line' : 'shadow',
-          lineStyle: { color: tc.axisPointerLine },
-          shadowStyle: { color: tc.axisPointerShadow },
-        },
-        backgroundColor: tc.tooltipBg,
-        borderColor: tc.tooltipBorder,
-        textStyle: { color: tc.text },
-        confine: !isLine ? true : undefined,
-        extraCssText: !isLine
-          ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
-          : tc.tooltipShadow,
-        formatter: !isLine ? createStackedTooltipFormatter({ tc }) : undefined,
-      },
-      legend: buildLegendOption(legendNames, tc),
-      grid: {
-        left: 56,
-        right: 18,
-        top: 18,
-        bottom:
-          legendLayout.rows === 2
-            ? hasRotatedYears
-              ? 96
-              : 70
-            : hasRotatedYears
-              ? 74
-              : 46,
-      },
-      xAxis: {
-        type: 'category',
-        data: years,
-        axisLabel: {
-          color: tc.text,
-          rotate: years.length > 14 ? 32 : 0,
-        },
-        axisLine: { lineStyle: { color: tc.axisLine } },
-        axisTick: { lineStyle: { color: tc.axisLine } },
-      },
-      yAxis: {
-        type: 'value',
-        axisLabel: { color: tc.text },
-        splitLine: { lineStyle: { color: tc.splitLine } },
-      },
-      series: TIMELINE_SERIES.map((s) => ({
-        name: s.name,
-        type: isLine ? 'line' : 'bar',
-        stack: isLine ? undefined : 'total',
-        symbolSize: isLine ? 4 : undefined,
-        smooth: isLine ? 0.25 : undefined,
-        triggerLineEvent: isLine ? true : undefined,
-        emphasis: { focus: 'series' },
-        data: timeline.map((r) => r[s.key]),
-      })),
-    };
-  }, [timeline, timelineMode, theme]);
+  const timelineOption = useMemo(
+    () => buildDevelopTimelineOption(timeline, timelineMode, theme),
+    [timeline, timelineMode, theme]
+  );
 
   const retouchRows = useMemo(
     () =>

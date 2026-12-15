@@ -2543,7 +2543,13 @@
 }
 
 .carousel-chart-wrap {
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
+}
+
+.carousel-chart-wrap .chart-legend-pager {
+  margin-block-start: 4px;
 }
 
 .carousel-slide[data-active='false'] .carousel-chart-wrap {
@@ -2645,15 +2651,20 @@
 }
 
 /* Keep the three transport controls together without shrinking tap targets. */
-@container (width < 424px) {
+@container (width < 476px) {
   .carousel-footer-bar { padding-inline: 8px; }
   .carousel-markers { gap: 0; }
   .carousel-pause-btn { margin-inline-start: 0; }
 }
 
-@container (width < 382px) {
+@container (width < 430px) {
   .carousel-nav-group { flex-wrap: wrap; }
   .carousel-markers { order: -1; flex-basis: 100%; }
+}
+
+@container (width < 316px) {
+  .carousel-footer-bar { padding-inline: 0; }
+  .carousel-marker[aria-current='true'] { inline-size: 24px; }
 }
 
 .carousel-explore {

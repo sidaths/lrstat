@@ -582,6 +582,12 @@ export function EChartCard({
       clamped,
       legendSelectedRef.current
     );
+    // ECharts also applies replaceMerge to the active media rule. A rule
+    // that only sets tick spacing would then remove the new legend.
+    if (resolved.option.media?.length) {
+      chartRef.current?.setOption({ ...resolved.option, animation: false }, { notMerge: true });
+      return;
+    }
     chartRef.current?.setOption(
       {
         legend: resolved.option.legend,
@@ -661,7 +667,32 @@ export function EChartCard({
       </>
     );
   }
-  if (bare) return content;
+  const legendPager = hasHost && legendTotalPages > 1 && (
+    <div className="chart-legend-pager" role="navigation" aria-label="Legend pages">
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm chart-legend-pager-btn"
+        onClick={() => handleLegendPageChange(legendPage - 1)}
+        disabled={legendPage <= 0}
+        aria-label="Previous legend page"
+      >
+        <ChevronLeft size={14} aria-hidden="true" />
+      </button>
+      <span className="chart-legend-pager-label">
+        {legendPage + 1} / {legendTotalPages}
+      </span>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm chart-legend-pager-btn"
+        onClick={() => handleLegendPageChange(legendPage + 1)}
+        disabled={legendPage >= legendTotalPages - 1}
+        aria-label="Next legend page"
+      >
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+  if (bare) return <>{content}{legendPager}</>;
 
   const card = (
     <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
@@ -707,31 +738,7 @@ export function EChartCard({
       />
 
       {content}
-      {hasHost && legendTotalPages > 1 && (
-        <div className="chart-legend-pager" role="navigation" aria-label="Legend pages">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm chart-legend-pager-btn"
-            onClick={() => handleLegendPageChange(legendPage - 1)}
-            disabled={legendPage <= 0}
-            aria-label="Previous legend page"
-          >
-            <ChevronLeft size={14} aria-hidden="true" />
-          </button>
-          <span className="chart-legend-pager-label">
-            {legendPage + 1} / {legendTotalPages}
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm chart-legend-pager-btn"
-            onClick={() => handleLegendPageChange(legendPage + 1)}
-            disabled={legendPage >= legendTotalPages - 1}
-            aria-label="Next legend page"
-          >
-            <ChevronRight size={14} aria-hidden="true" />
-          </button>
-        </div>
-      )}
+      {legendPager}
       {isFullscreen && renderDataTable?.(true)}
     </section>
   );

@@ -13,6 +13,17 @@ export const DEFAULT_EXPLORER_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
+export const OVERVIEW_YEAR_CAMERA: ExplorerChartConfig = {
+  xDim: 'year',
+  yDim: 'month',
+  breakdownDim: 'camera',
+  metric: 'count',
+  chartType: 'stacked_bar',
+  topN: 10,
+  sortOrder: 'dim_asc',
+  hideUnknown: false,
+};
+
 export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
   {
     id: 'bar',

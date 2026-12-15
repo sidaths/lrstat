@@ -71,9 +71,10 @@ sample and shows 532 photos without replacing your cached catalog.
 
 On the welcome screen, **Explore this example** opens the current chart
 with its sample filters applied. Both world maps open Travel & Map in the
-matching mode. In Clusters, zooming regroups the photos.
-The other eight charts open in Chart Explorer. **Try Sample Catalog**
-still opens the general overview from a fresh welcome page.
+matching mode. In Clusters, zooming regroups the photos. The full camera
+history opens **Overview** and the editing timeline opens **Develop & AI**.
+The other eight charts open in Chart Explorer, including the two-camera
+comparison. **Try Sample Catalog** opens Overview from a fresh welcome page.
 
 A regular link uses the catalog and workspace in the browser that opens it.
 If the browser has no catalog, import one to continue from the bookmark.
@@ -201,7 +202,7 @@ performance report and enabling the repository rules after the first run.
 | `npm run github:settings` | Audit repository settings using an administrator's GitHub CLI login. Read-only by default. |
 | `npm run --silent report:performance -- measure` | Measure the bundled sample against an existing production build and print JSON |
 | `npm run check:exports` | Find unused named declarations with TypeScript across source, tests and scripts. See [maintenance checks](docs/maintenance.md). |
-| `npm run generate:sample -- --showcase-only` | Rebuild all ten welcome charts from the existing bundled snapshot. Check the captions against the [sample tests](src/lib/__tests__/sampleAnalytics.test.ts). |
+| `npm run generate:sample -- --showcase-only` | Rebuild the welcome charts from the existing bundled snapshot. Check the captions against the [sample tests](src/lib/__tests__/sampleAnalytics.test.ts). |
 | `npm run generate:sample` | Regenerate the bundled snapshot and welcome chart data locally. This rewrites both tracked sample assets. |
 | `npm run test:navigation` | Check bookmarks, Back and Forward, sharing and filter restoration in Chrome |
 | `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |

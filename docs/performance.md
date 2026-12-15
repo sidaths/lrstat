@@ -131,12 +131,15 @@ let only the transaction's own queries bypass that wait. See
 
 ## Welcome page
 
-The carousel shows ten [questions about the bundled sample](analytics-semantics.md#welcome-charts).
+The carousel shows twelve [questions about the bundled sample](analytics-semantics.md#welcome-charts).
 Only the current chart and its neighbours stay mounted at rest. The first
 map to approach loads a small local atlas for both previews. If the request
 fails, bringing either map to the centre retries it. The cluster preview
 uses 37 precomputed points. Interactive regrouping on zoom stays in Travel.
 Cycling through the previews needs no DuckDB, sample download or street tiles.
+The Overview and Develop previews use generated annual counts. On narrow
+screens, page through their legends inside the fixed chart height so the
+seven series stay accessible without moving the carousel controls.
 Run `npm run test:offline` to verify that boundary in a production build.
 
 At world scale, both maps can share the 1:110 million atlas
