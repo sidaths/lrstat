@@ -4,9 +4,12 @@ dist/
 .env.*
 *.lrcat
 *.lrcat-*
+*.lrcat.lock
 *.parquet
 *.lrstat
 !public/sample.lrstat
+lrstat-workspace*.json
+lrstat-original-workspace*.json
 .DS_Store
 coverage/
 .firebase/
