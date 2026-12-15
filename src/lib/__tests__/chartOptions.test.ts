@@ -818,7 +818,7 @@ describe('chartOptions theming', () => {
 
     const yearMed = computeAreaMedian(['2022', '2023', '2024'], [50, 0, 50], 'year');
     expect(yearMed).not.toBeNull();
-    expect(yearMed!.label).toBe('2023-07-03');
+    expect(yearMed!.label).toBe('≈ 2023-07-02');
     expect(yearMed!.xCoord).toBeCloseTo(1, 6);
   });
 
@@ -985,12 +985,80 @@ describe('chartOptions theming', () => {
     expect(barOpt.series[0].markLine).toBeUndefined();
   });
 
+  it.each(['focal_length_35mm_bucket', 'focal_length_bucket'] as const)(
+    'places each exact %s median by value even if other cameras fill the bucket', dim => {
+      const bins = ['25–34 mm', '35–49 mm', '50–69 mm'];
+      const position = (weights: number[], mm: number) => computeAreaMedian(bins, weights, dim, mm)?.xCoord;
+      // Values round to whole millimetres before bucketing. The second
+      // bucket starts at 34.5, and its width is 15 mm.
+      const first = position([2, 8, 1], 35);
+      expect(first).toBeCloseTo(0.5 + 0.5 / 15);
+      expect(position([1, 6, 4], 35)).toBe(first);
+      expect(position([1, 0, 1], 35.1)).toBeCloseTo(0.5 + 0.6 / 15);
+      expect(position([1, 0, 1], 39)).toBeCloseTo(0.8);
+      expect(position([1, 0, 1], 34.5)).toBe(0.5);
+      expect(position([1, 0, 1], 49.5)).toBe(1.5);
+      expect(computeAreaMedian([...bins].reverse(), [1, 0, 1], dim, 39)?.xCoord).toBeCloseTo(1.2);
+      expect(computeAreaMedian(['25–34 mm', '50–69 mm'], [1, 1], dim, 39)?.xCoord).toBe(0.5);
+      expect(computeAreaMedian(['50–69 mm', '25–34 mm'], [1, 1], dim, 39)?.xCoord).toBe(0.5);
+    }
+  );
+
+  it('mirrors an exact marker even with only one bucket to infer direction from', () => {
+    const chart = buildSeriesOption(
+      { chartType: 'line', metric: 'count', xDim: 'focal_length_bucket', sortOrder: 'dim_desc' },
+      [{ x_val: '35–49 mm', series_val: 'Total', metric_val: 2, row_count: 2, x_median: 39 }],
+      'light'
+    ) as { series: Array<{ markLine?: { data: Array<{ xAxis: number }> } }> };
+    expect(chart.series[1].markLine?.data[0].xAxis).toBeCloseTo(0.2);
+  });
+
+  it('uses the actual exposure thresholds and logarithmic scale within each stop', () => {
+    for (const dim of ['aperture_bucket', 'aperture_35mm_bucket'] as const) {
+      const group = ['f/1.8–2.0', 'f/2.2–2.8'];
+      expect(computeAreaMedian(group, [1, 8], dim, 2.8)?.xCoord)
+        .toBeCloseTo(0.5 + Math.log(2.8 / 2.1) / Math.log(3 / 2.1));
+    }
+    expect(computeAreaMedian(['>1/500–1/125s'], [4], 'shutter_bucket', 1 / 200)?.xCoord)
+      .toBeCloseTo(-0.5 + Math.log(500 / 200) / Math.log(500 / 125));
+    expect(computeAreaMedian(['125–200'], [4], 'iso_bucket', 120)?.xCoord)
+      .toBeCloseTo(-0.5 + Math.log2(120 / 100));
+  });
+
+  it('centres open ends and never estimates a missing or invalid reading', () => {
+    expect(computeAreaMedian(['301–400 mm', '400+ mm'], [4, 6], 'focal_length_bucket', 600))
+      .toEqual({ label: '600 mm', xCoord: 1 });
+    expect(computeAreaMedian(['<=100', '125–200'], [6, 4], 'iso_bucket', 64))
+      .toEqual({ label: 'ISO 64', xCoord: 0 });
+    for (const missing of [null, 0, -1, Number.NaN, Infinity]) {
+      expect(computeAreaMedian(['125–200'], [4], 'iso_bucket', missing)).toBeNull();
+    }
+    expect(computeAreaMedian(['2024'], [10], 'year', Number.NaN)).toBeNull();
+  });
+
+  it('positions dates by their day within the actual calendar interval', () => {
+    const leapDay = Date.UTC(2024, 1, 29) / 86_400_000;
+    const bins = ['2024-01', '2024-02', '2024-03'];
+    // Each date occupies one day centred on its integer epoch day. A
+    // half-day between the last and first falls exactly on the boundary.
+    expect(computeAreaMedian(bins, [1, 0, 1], 'year_month', leapDay)?.xCoord).toBeCloseTo(0.5 + 28.5 / 29);
+    expect(computeAreaMedian(bins, [0, 10, 2], 'year_month', leapDay)?.xCoord).toBeCloseTo(0.5 + 28.5 / 29);
+    expect(computeAreaMedian(bins, [0, 1, 1], 'year_month', leapDay + 0.5))
+      .toEqual({ label: '2024-03-01', xCoord: 1.5 });
+    expect(computeAreaMedian(['2025', '2024', '2023'], [1, 0, 1], 'year', leapDay)?.xCoord)
+      .toBeCloseTo(1.5 - 59.5 / 366);
+    const historical = Date.parse('0040-01-01T00:00:00Z') / 86_400_000;
+    expect(computeAreaMedian(['40', '41'], [2, 1], 'year', historical)?.xCoord)
+      .toBeCloseTo(-0.5 + 0.5 / 366);
+  });
+
   it('keeps Unknown on the axis without counting it towards the median position', () => {
     expect(computeAreaMedian(['250–400', 'Unknown'], [1, 1], 'iso_bucket', 400))
-      .toMatchObject({ label: 'ISO 400', xCoord: 0 });
+      .toMatchObject({ label: 'ISO 400', xCoord: 0.5 });
     const day = Date.UTC(2024, 0, 12) / 86_400_000;
-    expect(computeAreaMedian(['Unknown', '2024-01'], [9, 1], 'year_month', day))
-      .toMatchObject({ label: '2024-01-12', xCoord: 1 });
+    const date = computeAreaMedian(['Unknown', '2024-01'], [9, 1], 'year_month', day);
+    expect(date?.label).toBe('2024-01-12');
+    expect(date?.xCoord).toBeCloseTo(0.5 + 11.5 / 31);
     expect(computeAreaMedian(['Unknown'], [5], 'year')).toBeNull();
   });
 
@@ -998,8 +1066,9 @@ describe('chartOptions theming', () => {
     // The median of ISO 100 and 8000 is 4050, well beyond the middle axis ticks.
     const bins = ['<=100', '125–200', '250–400', '500–800', '1000–1600', '2000–3200', '4000–6400', '8000+'];
     const weights = [1, 0, 0, 0, 0, 0, 0, 1];
-    expect(computeAreaMedian(bins, weights, 'iso_bucket', 4050)?.xCoord).toBe(6);
-    expect(computeAreaMedian([...bins].reverse(), weights, 'iso_bucket', 4050)?.xCoord).toBe(1);
+    const fraction = Math.log2(4050 / 3200);
+    expect(computeAreaMedian(bins, weights, 'iso_bucket', 4050)?.xCoord).toBeCloseTo(5.5 + fraction);
+    expect(computeAreaMedian([...bins].reverse(), weights, 'iso_bucket', 4050)?.xCoord).toBeCloseTo(1.5 - fraction);
 
     // The exact July median lands between the May and September ticks.
     const july = Date.UTC(2024, 6, 1) / 86_400_000;
@@ -1019,7 +1088,7 @@ describe('chartOptions theming', () => {
     const markers = option.series.filter(s => s.markLine);
     expect(markers.map(s => s.name)).toEqual(['Other']);
     expect(markers[0].markLine?.data[0]).toMatchObject({
-      xAxis: 0, label: { formatter: 'Median: ISO 400' },
+      xAxis: 0.5, label: { formatter: 'Median: ISO 400' },
     });
     // No measurement is different from precomputed charts with no median field.
     expect(computeAreaMedian(['250–400'], [1], 'iso_bucket', null)).toBeNull();
@@ -1051,7 +1120,7 @@ describe('chartOptions theming', () => {
     const shares = markers('pct');
     expect(shares).toEqual(markers('count'));
     expect(shares.map(([name]) => name)).toEqual(['B', 'A']);
-    expect(shares[1][1]).toBeLessThan(0.5);
+    expect(shares[1][1]).toBe(0.5);
   });
 
   it('displays exact numeric medians or interpolated numeric values for bucketed EXIF Area charts', () => {
@@ -1120,7 +1189,7 @@ describe('chartOptions theming', () => {
     // Without x_median, open-ended bucket falls back gracefully to bucket label
     expect(
       computeAreaMedian(['301–400 mm', '400+ mm'], [10, 90], 'focal_length_35mm_bucket')?.label
-    ).toBe('400+ mm');
+    ).toBe('≈ 400+ mm');
 
     // Fallback interpolation when x_median is omitted
     const focalInterp = computeAreaMedian(
@@ -1128,8 +1197,8 @@ describe('chartOptions theming', () => {
       [25, 50, 25],
       'focal_length_35mm_bucket'
     );
-    // half=50, frac=(50-25)/50=0.5 -> 35 + 0.5*(49-35) = 42 mm
-    expect(focalInterp?.label).toBe('42 mm');
+    // The midpoint of the 34.5–49.5 mm interval is 42 mm.
+    expect(focalInterp?.label).toBe('≈ 42 mm');
 
     // Descending bucket order reverses interpolation fraction
     const focalDescInterp = computeAreaMedian(
@@ -1138,7 +1207,7 @@ describe('chartOptions theming', () => {
       'focal_length_35mm_bucket'
     );
     // half=50, cum=20 -> frac=(50-20)/60=0.5 -> t=1-0.5=0.5 -> 42 mm
-    expect(focalDescInterp?.label).toBe('42 mm');
+    expect(focalDescInterp?.label).toBe('≈ 42 mm');
     const focalDescSkewed = computeAreaMedian(
       ['50–69 mm', '35–49 mm', '25–34 mm'],
       [10, 80, 10],
@@ -1150,30 +1219,30 @@ describe('chartOptions theming', () => {
       [10, 40, 50],
       'focal_length_35mm_bucket'
     );
-    // Wait: half=50, cum=10 -> nextCum=50 (tie between 35–49 and 25–34 -> boundary midpoint (34+35)/2 = 34.5 mm)
-    expect(focalDescAsym?.label).toBe('34.5 mm');
-    expect(focalDescSkewed?.label).toBe('42 mm');
+    // A tie between adjacent buckets gives their common boundary.
+    expect(focalDescAsym?.label).toBe('≈ 34.5 mm');
+    expect(focalDescSkewed?.label).toBe('≈ 42 mm');
 
     const apertureInterp = computeAreaMedian(
       ['f/1.8–2.0', 'f/2.2–2.8', 'f/3.2–4.0'],
       [25, 50, 25],
       'aperture_bucket'
     );
-    expect(apertureInterp?.label).toBe('f/2.5');
+    expect(apertureInterp?.label).toBe('≈ f/2.5');
 
     const shutterInterp = computeAreaMedian(
       ['>1/2000–1/500s', '>1/500–1/125s', '>1/125–1/30s'],
       [25, 50, 25],
       'shutter_bucket'
     );
-    expect(shutterInterp?.label).toBe('1/250s');
+    expect(shutterInterp?.label).toBe('≈ 1/250s');
 
     const isoInterp = computeAreaMedian(
       ['125–200', '250–400', '500–800'],
       [25, 50, 25],
       'iso_bucket'
     );
-    expect(isoInterp?.label).toBe('ISO 316');
+    expect(isoInterp?.label).toBe('≈ ISO 283');
   });
 
   it('omits Area medians for unordered or metric-sorted series, treats Unrated as 0 stars, and prevents hover blur flicker', () => {
@@ -1376,10 +1445,10 @@ describe('chartOptions theming', () => {
     // Fallback calendar interpolation when x_median is omitted (ascending & descending)
     const yearAscInterp = computeAreaMedian(['2023', '2024', '2025'], [25, 50, 25], 'year');
     // half=50, cum=25 -> frac=0.5 in 2024 (366 days) -> offset 183 -> 2024-07-02
-    expect(yearAscInterp?.label).toBe('2024-07-02');
+    expect(yearAscInterp?.label).toBe('≈ 2024-07-02');
 
     const yearDescInterp = computeAreaMedian(['2025', '2024', '2023'], [10, 80, 10], 'year');
-    expect(yearDescInterp?.label).toBe('2024-07-02');
+    expect(yearDescInterp?.label).toBe('≈ 2024-07-02');
 
     const ymLeapInterp = computeAreaMedian(
       ['2020-01', '2020-02', '2020-03'],
@@ -1387,7 +1456,7 @@ describe('chartOptions theming', () => {
       'year_month'
     );
     // half=50, cum=25 -> frac=0.5 in 2020-02 (29 days) -> offset 14 -> 2020-02-15
-    expect(ymLeapInterp?.label).toBe('2020-02-15');
+    expect(ymLeapInterp?.label).toBe('≈ 2020-02-15');
   });
 
   it('derives accessible series-linked median colors and draws dotted per-series medians (up to 10) on Line and Area charts', () => {
