@@ -12,7 +12,8 @@ import type {
   RegexRule,
 } from '../types/photo';
 import { OFFLINE_GPS_SOURCES } from '../types/photo';
-import { isPhotoFrequencyMetric, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
+import { medianAxis } from './medianRules';
+import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
@@ -1062,6 +1063,21 @@ export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'ca
   return 'categories';
 }
 
+// A photo can contribute to several X categories or to several labels
+// grouped into Other. Count its reading once per displayed series, even
+// when two photos have the same value. Ordinary dimensions need no IDs.
+function measurementMedianSql(
+  input: string,
+  source: string,
+  { bySeries, deduplicate }: { bySeries: boolean; deduplicate: boolean }
+): string {
+  const key = bySeries ? 'series_val, ' : '';
+  const readings = deduplicate
+    ? `(SELECT DISTINCT ${key}id, ${input} FROM ${source})`
+    : source;
+  return `SELECT ${key}MEDIAN(${input}) AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
+}
+
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters
@@ -1070,6 +1086,7 @@ export function buildExplorerQuery(
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
   const { kind, inputs } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
+  const measurement = medianAxis(config) === 'y' ? inputs[0] : undefined;
   const isCumulative = kind === 'running';
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
   const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
@@ -1105,16 +1122,23 @@ export function buildExplorerQuery(
             )`
           : 'metric_val';
 
-    if (usePercentile) {
-      return `
-WITH agg AS (
+    // Keep the original readings available until the chart's category
+    // order and limits have been applied. The normal query skips this CTE.
+    const readings = measurement ? `readings AS (
+  SELECT ${xSpec.selectExpr} AS x_val, ${measurement}${xSpec.unnestColumn ? ', id' : ''}
+  ${fromSql}
+),
+` : '';
+    const groups = `
+WITH ${readings}agg AS (
   SELECT
-    ${xSpec.selectExpr} AS x_val,
+    ${measurement ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${metricExpr} AS metric_val,
     CAST(COUNT(*) AS DOUBLE) AS row_count
-  ${fromSql}
+  ${measurement ? 'FROM readings' : fromSql}
   GROUP BY 1
-),
+)`;
+    const percentile = usePercentile ? `,
 ranked AS (
   SELECT
     *,
@@ -1134,34 +1158,32 @@ filtered AS (
   WHERE prev_cum < total_cnt * ${topFractionSql(config)}
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
-)
+)` : '';
+    const cells = `
 SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
   row_count
-FROM filtered
+FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
-`.trim();
-    }
+${usePercentile ? '' : limitSql}`.trim();
+    if (!measurement) return `${groups}${percentile}\n${cells}`.trim();
 
+    const source = usePercentile || limitSql
+      ? 'readings r SEMI JOIN displayed d ON r.x_val IS NOT DISTINCT FROM d.x_val'
+      : 'readings';
+    const median = measurementMedianSql(measurement, source, {
+      bySeries: false, deduplicate: !!xSpec.unnestColumn,
+    });
     return `
-WITH agg AS (
-  SELECT
-    ${xSpec.selectExpr} AS x_val,
-    ${metricExpr} AS metric_val,
-    CAST(COUNT(*) AS DOUBLE) AS row_count
-  ${fromSql}
-  GROUP BY 1
+${groups}${percentile},
+displayed AS (
+  ${cells}
 )
-SELECT
-  x_val,
-  'Total' AS series_val,
-  ${metricSelectExpr} AS metric_val,
-  row_count
-FROM agg
+SELECT *, (${median}) AS y_median
+FROM displayed
 ORDER BY ${orderBy}
-${limitSql}
 `.trim();
   }
 
@@ -1176,7 +1198,8 @@ ${limitSql}
     (sortByMetric || !isCalendarAxis(config.xDim));
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
-  if (rankUniqueEntries) columns.push('id');
+  const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
+  if (rankUniqueEntries || (measurement && repeatedReadings)) columns.push('id');
   const breakdownCtes = buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', '));
 
   if (isCumulative) {
@@ -1205,23 +1228,27 @@ ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, s.series_val ASC
 `.trim();
   }
 
+  const limitX = !isCalendarAxis(config.xDim);
   const xLimitOrder = sortByMetric ? metricOrder : 'x_total DESC';
   // Keyword and collection breakdowns can repeat an entry within one X value.
   // Keep those memberships in the series while ranking X by unique entries.
   const xRankSource = rankUniqueEntries
     ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
     : 'base';
-  return `
+  const ranked = `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
-  ${isCalendarAxis(config.xDim) ? '' : `ORDER BY ${xLimitOrder}, x_val ASC NULLS LAST LIMIT 50`}
-)
+  ${limitX ? `ORDER BY ${xLimitOrder}, x_val ASC NULLS LAST LIMIT 50` : ''}
+)`;
+  const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC`;
+  const sortColumns = `t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}`;
+  const cells = `
 SELECT
   b.x_val,
-  b.series_val,
+  b.series_val,${measurement ? ` ${sortColumns},` : ''}
   ${
     kind === 'share'
       ? percentageSql('COUNT(*)', 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)')
@@ -1230,8 +1257,25 @@ SELECT
   CAST(COUNT(*) AS DOUBLE) AS row_count
 FROM bucketed b
 JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val
-GROUP BY b.x_val, b.series_val, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}
-ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC
+GROUP BY b.x_val, b.series_val, ${sortColumns}`;
+  if (!measurement) return `${ranked}${cells}\nORDER BY ${orderBy}`.trim();
+
+  // Aggregate the reference per series over the same visible X values.
+  // Join the small result to the chart cells, never to every photo.
+  const source = limitX
+    ? 'bucketed b SEMI JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val'
+    : 'bucketed';
+  return `
+${ranked},
+displayed AS (${cells}
+),
+medians AS (
+  ${measurementMedianSql(measurement, source, { bySeries: true, deduplicate: repeatedReadings })}
+)
+SELECT b.x_val, b.series_val, b.metric_val, b.row_count, m.y_median
+FROM displayed b
+JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
+ORDER BY ${orderBy}
 `.trim();
 }
 
@@ -1293,13 +1337,7 @@ export function buildAreaExactMedianQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters
 ): string | null {
-  if (config.chartType !== 'area' && config.chartType !== 'line') {
-    return null;
-  }
-  if (config.sortOrder === 'metric_desc' || config.sortOrder === 'metric_asc') {
-    return null;
-  }
-  if (!isPhotoFrequencyMetric(config.metric)) return null;
+  if (medianAxis(config) !== 'x') return null;
   const spec = EXACT_MEDIAN_SPECS[config.xDim];
   if (!spec) {
     return null;

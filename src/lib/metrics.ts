@@ -8,17 +8,18 @@ export const CULLING_RATES = {
 } as const;
 export type CullingRate = keyof typeof CULLING_RATES;
 
-interface MetricDefinition {
+type MetricDefinition = {
   label: string;
   compactLabel?: string;
-  kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum' | 'measurement';
   unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP';
-  // The breakdown query projects the inputs needed by the aggregate, then
-  // uses the same expression for each series and for ranking the whole X.
-  inputs: readonly string[];
   aggregateSql: string;
   decimalPlaces?: number;
-}
+} & (
+  // Breakdowns project these inputs before grouping. Each photographic
+  // measurement also supplies exactly one raw column for a Y median.
+  | { kind: 'measurement'; inputs: readonly [string] }
+  | { kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum'; inputs: readonly string[] }
+);
 
 // The query supplies the population. Shares of the whole selection, shares
 // within each X, and rates within a group have different denominators.
