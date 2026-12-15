@@ -1357,12 +1357,18 @@ export function buildAreaExactMedianQuery(
   // series counts. MEDIAN skips NULL and returns NULL for an empty sample.
   const value = spec.filterExpr ? `CASE WHEN ${spec.filterExpr} THEN ${spec.expr} END` : spec.expr;
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
+  // Rank by memberships first. A photo with several labels in Other
+  // contributes just one reading to that series, as for a Y median.
+  const columns = `${bSpec.unnestColumn ? 'id, ' : ''}${value} AS median_val`;
+  const readings = bSpec.unnestColumn
+    ? '(SELECT DISTINCT series_val, id, median_val FROM bucketed)'
+    : 'bucketed';
   return `
-${buildBreakdownCtes(config, whereSql, xSpec, bSpec, `${value} AS median_val`)}
+${buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns)}
 SELECT
   series_val,
   ${exactMedianSql(config.xDim, 'median_val')} AS x_median
-FROM bucketed
+FROM ${readings}
 GROUP BY series_val
 `.trim();
 }
