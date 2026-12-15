@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import * as VFS from 'wa-sqlite/src/VFS.js';
 import { FileSliceVfs, type FileLike, type SyncFileSliceReader } from '../lrcatVfs';
-import { buildMainPhotoQuery, normalizeCatalogRow, type CatalogLookups } from '../lrcatSql';
+import { buildMainPhotoQuery } from '../lrcatProjection';
+import { normalizeCatalogRow, type CatalogLookups } from '../lrcatSql';
+import { catalogRow } from './catalogRow';
 import { preloadTestCountryLookup } from '../../lib/__tests__/atlasFixture';
 
 describe('FileSliceVfs', () => {
@@ -143,16 +145,21 @@ describe('lrcatSql normalization', () => {
       videoDurationsByImage: new Map(),
     };
 
-    const row = [
-      100, '2026-01-23T17:15:00', 'DNG', 4, 1, 'Winner', 8640, 5760, null,
-      10, 1, 1, 2, 35, 2.970854, 7.965784, 100, 0, 1, 6.8404, 80.5168,
-      null, null, null, null, null,
-      1, 0, 0, 1, 0, 8000, 5333,
-      0, 1, '10101', 1, 1, '15.4', 'Custom', '001000000000010',
-      1, 1, '101', '20260123-171500_SS-HDR-Pano-Enhanced-NR-Edit',
-    ];
+    const fields = {
+      id_local: 100, captureTime: '2026-01-23T17:15:00', fileFormat: 'DNG',
+      rating: 4, pick: 1, colorLabels: 'Winner', fileWidth: 8640, fileHeight: 5760,
+      folder: 10, cameraModelRef: 1, cameraSNRef: 1, lensRef: 2, focalLength: 35,
+      aperture: 2.970854, shutterSpeed: 7.965784, isoSpeedRating: 100, flashFired: 0,
+      hasGPS: 1, gpsLatitude: 6.8404, gpsLongitude: 80.5168,
+      hasDevelopAdjustmentsEx: 1, grayscale: 0, isHdrEditMode: 0, hasMasks: 1,
+      hasAIMasks: 0, croppedWidth: 8000, croppedHeight: 5333, hasLensBlur: 0,
+      hasPointColor: 1, hasRetouch: '10101', profileCorrections: 1,
+      removeChromaticAberration: 1, processVersion: '15.4', whiteBalance: 'Custom',
+      aiEditStatus: '001000000000010', isHDR: 1, isPano: 1, hasEnhance: '101',
+      baseName: '20260123-171500_SS-HDR-Pano-Enhanced-NR-Edit',
+    };
 
-    const norm = normalizeCatalogRow(row, lookups, true);
+    const norm = normalizeCatalogRow(catalogRow(fields), lookups, true);
     expect(norm.id).toBe(100);
     expect(norm.year).toBe(2026);
     expect(norm.aperture).toBe(2.8);
@@ -181,7 +188,7 @@ describe('lrcatSql normalization', () => {
     expect(norm.focal_length).toBe(35);
     expect(norm.focal_length_35mm_raw).toBeNull();
 
-    const rowWithNative35 = [...row, 52.5];
+    const rowWithNative35 = catalogRow({ ...fields, focalLength35mm: 52.5 });
     const normWithNative35 = normalizeCatalogRow(rowWithNative35, lookups, true);
     expect(normWithNative35.focal_length_35mm_raw).toBe(52.5);
   });

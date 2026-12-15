@@ -1,5 +1,6 @@
 import { beforeAll, expect, it } from 'vitest';
 import { normalizeCatalogRow, type CatalogLookups } from '../../workers/lrcatSql';
+import { catalogRow } from '../../workers/__tests__/catalogRow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
@@ -19,7 +20,9 @@ beforeAll(async () => {
   };
   const encoder = createPhotoArrowAccumulator();
   const row = (id: number, time: string, rating = 0, format = 'VIDEO', master?: number) =>
-    normalizeCatalogRow([id, time, format, rating, 0, null, null, null, master], lookups, false);
+    normalizeCatalogRow(catalogRow({
+      id_local: id, captureTime: time, fileFormat: format, rating, pick: 0, masterImage: master,
+    }), lookups, false);
 
   encoder.append(row(1, '1948-02-29', 0, 'RAW'));
   encoder.append(row(2, '1970-01-01T00:00', 0, 'RAW'));

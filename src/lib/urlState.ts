@@ -3,7 +3,8 @@ import { createDefaultFilters, EDIT_FEATURE_DEFS, explorerLimitTarget } from './
 import {
   CHART_TYPES, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
-import { configureExplorer, supportsBreakdown, type CULLING_RATE_LABELS } from './explorerRules';
+import { configureExplorer, supportsBreakdown } from './explorerRules';
+import type { CullingRate } from './metrics';
 
 export const TAB_TITLES = {
   overview: 'Overview', gear: 'Gear & Optics', travel: 'Travel & Map',
@@ -32,8 +33,8 @@ export interface NavigationState {
   cleanup: keyof CleanupRules;
   yearCameraMode: 'stacked_bar' | 'stacked_bar_100';
   timelineMode: 'line' | 'stacked_bar';
-  cameraRate: keyof typeof CULLING_RATE_LABELS;
-  lensRate: keyof typeof CULLING_RATE_LABELS;
+  cameraRate: CullingRate;
+  lensRate: CullingRate;
 }
 
 export function createNavigation(): NavigationState {

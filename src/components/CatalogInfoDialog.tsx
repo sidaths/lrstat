@@ -15,6 +15,7 @@ interface CatalogInfoDialogProps {
   metadata: SnapshotMetadata | null;
   isSampleCatalog?: boolean;
   onDownloadParquet: () => void;
+  clearing: boolean;
   onClearSnapshot: () => void;
 }
 
@@ -24,6 +25,7 @@ export function CatalogInfoDialog({
   metadata,
   isSampleCatalog = false,
   onDownloadParquet,
+  clearing,
   onClearSnapshot,
 }: CatalogInfoDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -221,6 +223,7 @@ export function CatalogInfoDialog({
                 type="button"
                 className="btn btn-danger-ghost"
                 style={{ marginInlineEnd: 'auto' }}
+                disabled={clearing}
                 onClick={onClearSnapshot}
               >
                 <Trash2 size={15} aria-hidden="true" />

@@ -1,9 +1,10 @@
 import type {
   SavedChart,
-  SavedChartWidth,
   WorkspaceConfig,
 } from '../types/photo';
+import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
+import { CHART_TYPES, DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { normalizeLensProfiles } from './lensProfiles';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 
@@ -58,6 +59,48 @@ export function createDefaultWorkspace(): WorkspaceConfig {
   };
 }
 
+// Keep a retired metric string so Explorer can explain how to replace it.
+// A broken card structure, on the other hand, cannot be opened for editing.
+function readableChart(chart: SavedChart): boolean {
+  const config = chart?.config;
+  return typeof chart?.id === 'string' && !!chart.id.trim() && typeof chart.title === 'string'
+    && !!config && CHART_TYPES.includes(config.chartType) && DIMENSIONS.includes(config.xDim)
+    && DIMENSIONS.includes(config.yDim)
+    && (config.breakdownDim === 'none' || DIMENSIONS.includes(config.breakdownDim))
+    && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
+    && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN);
+}
+
+function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'import'): SavedChart[] {
+  if (!Array.isArray(raw)) {
+    if (mode === 'restore') return createDefaultSavedCharts();
+    throw new Error('Expected a list of saved charts.');
+  }
+  const charts: SavedChart[] = [];
+  const ids = new Set<string>();
+  for (const [index, entry] of raw.entries()) {
+    if (!readableChart(entry) || ids.has(entry.id)) {
+      // Reject a whole import, but recover the other cards in an existing workspace.
+      if (mode === 'restore') continue;
+      throw new Error(`Invalid or duplicate saved chart at position ${index + 1}.`);
+    }
+    ids.add(entry.id);
+    const { width, height, row, ...card } = entry as SavedChart;
+    if (version < 3 && card.id === 'preset-focal-buckets'
+        && card.config.xDim === 'focal_length_bucket' && card.title === 'Focal Length Distribution') {
+      card.title = 'Focal Length (35mm) Distribution';
+      card.config = { ...card.config, xDim: 'focal_length_35mm_bucket' };
+    }
+    charts.push({
+      ...card,
+      width: width === 'third' || width === 'two_thirds' || width === 'full' ? width : 'half',
+      height: height === 'full' ? 'full' : 'half',
+      ...(typeof row === 'number' && Number.isInteger(row) && row >= 0 ? { row } : {}),
+    });
+  }
+  return charts;
+}
+
 export function loadWorkspace(): WorkspaceConfig {
   try {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
@@ -72,44 +115,33 @@ export function loadWorkspace(): WorkspaceConfig {
         sourceVersion < WORKSPACE_VERSION
           ? createDefaultCleanupRules()
           : normalizeCleanupRules(parsed.cleanupRules),
-      savedCharts: Array.isArray(parsed.savedCharts)
-        ? parsed.savedCharts.map((c) => {
-            const migrated =
-              sourceVersion < 3 &&
-              c.id === 'preset-focal-buckets' &&
-              c.config?.xDim === 'focal_length_bucket' &&
-              c.title === 'Focal Length Distribution'
-                ? {
-                    ...c,
-                    title: 'Focal Length (35mm) Distribution',
-                    config: { ...c.config, xDim: 'focal_length_35mm_bucket' as const },
-                  }
-                : c;
-            const width: SavedChartWidth =
-              migrated.width === 'third' ||
-              migrated.width === 'half' ||
-              migrated.width === 'two_thirds' ||
-              migrated.width === 'full'
-                ? migrated.width
-                : 'half';
-            const row =
-              typeof migrated.row === 'number' &&
-              Number.isInteger(migrated.row) &&
-              migrated.row >= 0
-                ? migrated.row
-                : undefined;
-            return {
-              ...migrated,
-              width,
-              height: migrated.height === 'full' ? 'full' : 'half',
-              ...(row !== undefined ? { row } : {}),
-            };
-          })
-        : createDefaultSavedCharts(),
+      savedCharts: readSavedCharts(parsed.savedCharts, sourceVersion, 'restore'),
     };
   } catch {
     return createDefaultWorkspace();
   }
+}
+
+// Imports must be validated before normalization. A missing section
+// keeps current settings, whereas a malformed one rejects the whole edit.
+export function parseWorkspaceImport(json: string, current: WorkspaceConfig): WorkspaceConfig {
+  const parsed = JSON.parse(json) as Partial<WorkspaceConfig>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Expected a workspace object.');
+  }
+  if (parsed.cleanupRules !== undefined) {
+    if (parsed.version !== WORKSPACE_VERSION) throw new Error('Unsupported cleanup rules version.');
+    checkCleanupInput(parsed.cleanupRules);
+  }
+  return {
+    ...current,
+    lensProfiles: parsed.lensProfiles === undefined
+      ? current.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+    theme: parseThemePreference(parsed.theme, current.theme),
+    cleanupRules: parsed.cleanupRules ? normalizeCleanupRules(parsed.cleanupRules) : current.cleanupRules,
+    savedCharts: parsed.savedCharts === undefined
+      ? current.savedCharts : readSavedCharts(parsed.savedCharts, parsed.version ?? WORKSPACE_VERSION, 'import'),
+  };
 }
 
 export function saveWorkspace(config: WorkspaceConfig): boolean {

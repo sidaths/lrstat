@@ -1,11 +1,17 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import { Bool, Field, Float64, Int32, List, makeBuilder, Table, tableToIPC, Utf8 } from 'apache-arrow';
+import { Compression, Table, WriterPropertiesBuilder, writeParquet } from 'parquet-wasm/node';
+import {
+  bucketAperture,
+  bucketFocalLength,
+  bucketIso,
+  bucketShutter,
+  classifySensorFormat,
+  formatShutterLabel,
+} from '../src/lib/exifFormat';
+import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
 
-const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -51,73 +57,6 @@ function canonicalCameraName(db, cameraRaw) {
   return base.replace(/^Sony Alpha\s+/, 'Sony α');
 }
 
-function bucketFocalLength(mm) {
-  if (mm === null || mm === undefined || !Number.isFinite(mm) || mm <= 0) return 'Unknown';
-  const rounded = Math.round(mm);
-  if (rounded <= 14) return '0–14 mm';
-  if (rounded <= 24) return '15–24 mm';
-  if (rounded <= 34) return '25–34 mm';
-  if (rounded <= 49) return '35–49 mm';
-  if (rounded <= 69) return '50–69 mm';
-  if (rounded <= 99) return '70–99 mm';
-  if (rounded <= 150) return '100–150 mm';
-  if (rounded <= 200) return '151–200 mm';
-  if (rounded <= 300) return '201–300 mm';
-  if (rounded <= 400) return '301–400 mm';
-  return '400+ mm';
-}
-
-function bucketAperture(fStop) {
-  if (fStop === null || !Number.isFinite(fStop) || fStop <= 0) return 'Unknown';
-  if (fStop <= 1.55) return '<=f/1.4';
-  if (fStop <= 2.1) return 'f/1.8–2.0';
-  if (fStop <= 3.0) return 'f/2.2–2.8';
-  if (fStop <= 4.2) return 'f/3.2–4.0';
-  if (fStop <= 5.9) return 'f/4.5–5.6';
-  if (fStop <= 8.5) return 'f/6.3–8.0';
-  if (fStop <= 12.0) return 'f/9–11';
-  if (fStop <= 17.0) return 'f/13–16';
-  return 'f/18+';
-}
-
-function formatShutterLabel(seconds) {
-  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return 'Unknown';
-  if (seconds >= 0.95) {
-    if (seconds >= 10) return `${Math.round(seconds)}s`;
-    const rounded = Math.round(seconds * 10) / 10;
-    return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}s`;
-  }
-  if (seconds >= 0.28) {
-    return `${(Math.round(seconds * 10) / 10).toFixed(1)}s`;
-  }
-  const denom = Math.max(1, Math.round(1 / seconds));
-  return `1/${denom}s`;
-}
-
-function bucketShutter(seconds) {
-  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return 'Unknown';
-  if (seconds <= 1 / 2000) return '<=1/2000s';
-  if (seconds <= 1 / 500) return '>1/2000–1/500s';
-  if (seconds <= 1 / 125) return '>1/500–1/125s';
-  if (seconds <= 1 / 30) return '>1/125–1/30s';
-  if (seconds <= 1 / 4) return '>1/30–1/4s';
-  if (seconds <= 1) return '>1/4–1s';
-  if (seconds <= 10) return '>1–10s';
-  return '>10s';
-}
-
-function bucketIso(iso) {
-  if (iso === null || !Number.isFinite(iso) || iso <= 0) return 'Unknown';
-  if (iso <= 100) return '<=100';
-  if (iso <= 200) return '125–200';
-  if (iso <= 400) return '250–400';
-  if (iso <= 800) return '500–800';
-  if (iso <= 1600) return '1000–1600';
-  if (iso <= 3200) return '2000–3200';
-  if (iso <= 6400) return '4000–6400';
-  return '8000+';
-}
-
 function pickWeighted(rand, items) {
   const total = items.reduce((acc, item) => acc + item.weight, 0);
   let r = rand() * total;
@@ -126,19 +65,6 @@ function pickWeighted(rand, items) {
     if (r <= 0) return item;
   }
   return items[items.length - 1];
-}
-
-function classifySensorFormat(cropFactor) {
-  if (cropFactor === null || cropFactor === undefined || !Number.isFinite(cropFactor) || cropFactor <= 0) {
-    return 'Unknown';
-  }
-  if (cropFactor < 0.9) return 'Medium Format';
-  if (cropFactor <= 1.15) return 'Full Frame';
-  if (cropFactor <= 1.4) return 'APS-H';
-  if (cropFactor <= 1.75) return 'APS-C';
-  if (cropFactor <= 2.2) return 'Micro Four Thirds';
-  if (cropFactor <= 3.1) return '1-inch';
-  return 'Compact / Small';
 }
 
 function resolveLensBrand(lensName) {
@@ -358,252 +284,6 @@ const COLOR_LABELS = [
   { val: 'Purple', weight: 3 },
 ];
 
-function createArrowBytes(rows) {
-  const intNullable = () => makeBuilder({ type: new Int32(), nullValues: [null] });
-  const floatNullable = () => makeBuilder({ type: new Float64(), nullValues: [null] });
-  const utf8Nullable = () => makeBuilder({ type: new Utf8(), nullValues: [null] });
-  const boolBuilder = () => makeBuilder({ type: new Bool() });
-  const listUtf8Builder = () =>
-    makeBuilder({
-      type: new List(Field.new({ name: 'item', type: new Utf8() })),
-    });
-
-  const bId = intNullable();
-  const bCaptureTime = utf8Nullable();
-  const bYear = intNullable();
-  const bMonth = intNullable();
-  const bDay = intNullable();
-  const bHour = intNullable();
-  const bDayOfWeek = intNullable();
-  const bDateValid = boolBuilder();
-  const bCameraRaw = utf8Nullable();
-  const bCameraSn = utf8Nullable();
-  const bLensRaw = utf8Nullable();
-  const bFocalLength = floatNullable();
-  const bFocalBucket = utf8Nullable();
-  const bFocalLength35mmRaw = floatNullable();
-  const bAperture = floatNullable();
-  const bApertureBucket = utf8Nullable();
-  const bShutterSeconds = floatNullable();
-  const bShutterLabel = utf8Nullable();
-  const bShutterBucket = utf8Nullable();
-  const bIso = intNullable();
-  const bIsoBucket = utf8Nullable();
-  const bFlashFired = boolBuilder();
-  const bHasGps = boolBuilder();
-  const bLat = floatNullable();
-  const bLon = floatNullable();
-  const bCountryRaw = utf8Nullable();
-  const bIsoCountryCode = utf8Nullable();
-  const bState = utf8Nullable();
-  const bCity = utf8Nullable();
-  const bSubLocation = utf8Nullable();
-  const bLocationSource = utf8Nullable();
-  const bRating = intNullable();
-  const bPick = intNullable();
-  const bColorLabel = utf8Nullable();
-  const bFileFormat = utf8Nullable();
-  const bIsVirtualCopy = boolBuilder();
-  const bIsVideo = boolBuilder();
-  const bVideoDuration = floatNullable();
-  const bWidth = intNullable();
-  const bHeight = intNullable();
-  const bMegapixels = floatNullable();
-  const bAspectRatio = floatNullable();
-  const bOrientation = utf8Nullable();
-  const bCropRatio = floatNullable();
-  const bIsEdited = boolBuilder();
-  const bEditState = utf8Nullable();
-  const bIsCropped = boolBuilder();
-  const bIsBw = boolBuilder();
-  const bIsHdr = boolBuilder();
-  const bHasMasks = boolBuilder();
-  const bHasAiMasks = boolBuilder();
-  const bHasPointColor = boolBuilder();
-  const bHasLensBlur = boolBuilder();
-  const bHasProfileCorrections = boolBuilder();
-  const bHasCaRemoval = boolBuilder();
-  const bProcessVersion = utf8Nullable();
-  const bWhiteBalance = utf8Nullable();
-  const bHasRetouch = boolBuilder();
-  const bHasHeal = boolBuilder();
-  const bHasClone = boolBuilder();
-  const bHasContentAwareRemove = boolBuilder();
-  const bHasGenerativeRemove = boolBuilder();
-  const bIsHdrMerge = boolBuilder();
-  const bIsPano = boolBuilder();
-  const bIsAiDenoise = boolBuilder();
-  const bIsSuperRes = boolBuilder();
-  const bIsRawDetails = boolBuilder();
-  const bIsExternalEdit = boolBuilder();
-  const bFaceCount = intNullable();
-  const bRootFolder = utf8Nullable();
-  const bFolderPath = utf8Nullable();
-  const bShootName = utf8Nullable();
-  const bKeywords = listUtf8Builder();
-  const bCollections = listUtf8Builder();
-
-  for (const r of rows) {
-    bId.append(r.id);
-    bCaptureTime.append(r.capture_time);
-    bYear.append(r.year);
-    bMonth.append(r.month);
-    bDay.append(r.day);
-    bHour.append(r.hour);
-    bDayOfWeek.append(r.day_of_week);
-    bDateValid.append(r.date_valid);
-    bCameraRaw.append(r.camera_raw);
-    bCameraSn.append(r.camera_sn);
-    bLensRaw.append(r.lens_raw);
-    bFocalLength.append(r.focal_length);
-    bFocalBucket.append(r.focal_length_bucket);
-    bFocalLength35mmRaw.append(r.focal_length_35mm_raw);
-    bAperture.append(r.aperture);
-    bApertureBucket.append(r.aperture_bucket);
-    bShutterSeconds.append(r.shutter_seconds);
-    bShutterLabel.append(r.shutter_label);
-    bShutterBucket.append(r.shutter_bucket);
-    bIso.append(r.iso);
-    bIsoBucket.append(r.iso_bucket);
-    bFlashFired.append(r.flash_fired);
-    bHasGps.append(r.has_gps);
-    bLat.append(r.lat);
-    bLon.append(r.lon);
-    bCountryRaw.append(r.country_raw);
-    bIsoCountryCode.append(r.iso_country_code);
-    bState.append(r.state);
-    bCity.append(r.city);
-    bSubLocation.append(r.sub_location);
-    bLocationSource.append(r.location_source);
-    bRating.append(r.rating);
-    bPick.append(r.pick);
-    bColorLabel.append(r.color_label);
-    bFileFormat.append(r.file_format);
-    bIsVirtualCopy.append(r.is_virtual_copy);
-    bIsVideo.append(r.is_video);
-    bVideoDuration.append(r.video_duration);
-    bWidth.append(r.width);
-    bHeight.append(r.height);
-    bMegapixels.append(r.megapixels);
-    bAspectRatio.append(r.aspect_ratio);
-    bOrientation.append(r.orientation);
-    bCropRatio.append(r.crop_ratio);
-    bIsEdited.append(r.is_edited);
-    bEditState.append(r.edit_state);
-    bIsCropped.append(r.is_cropped);
-    bIsBw.append(r.is_bw);
-    bIsHdr.append(r.is_hdr);
-    bHasMasks.append(r.has_masks);
-    bHasAiMasks.append(r.has_ai_masks);
-    bHasPointColor.append(r.has_point_color);
-    bHasLensBlur.append(r.has_lens_blur);
-    bHasProfileCorrections.append(r.has_profile_corrections);
-    bHasCaRemoval.append(r.has_ca_removal);
-    bProcessVersion.append(r.process_version);
-    bWhiteBalance.append(r.white_balance);
-    bHasRetouch.append(r.has_retouch);
-    bHasHeal.append(r.has_heal);
-    bHasClone.append(r.has_clone);
-    bHasContentAwareRemove.append(r.has_content_aware_remove);
-    bHasGenerativeRemove.append(r.has_generative_remove);
-    bIsHdrMerge.append(r.is_hdr_merge);
-    bIsPano.append(r.is_pano);
-    bIsAiDenoise.append(r.is_ai_denoise);
-    bIsSuperRes.append(r.is_super_res);
-    bIsRawDetails.append(r.is_raw_details);
-    bIsExternalEdit.append(r.is_external_edit);
-    bFaceCount.append(r.face_count);
-    bRootFolder.append(r.root_folder);
-    bFolderPath.append(r.folder_path);
-    bShootName.append(r.shoot_name);
-    bKeywords.append(r.keywords);
-    bCollections.append(r.collections);
-  }
-
-  const table = new Table({
-    id: bId.finish().toVector(),
-    capture_time: bCaptureTime.finish().toVector(),
-    year: bYear.finish().toVector(),
-    month: bMonth.finish().toVector(),
-    day: bDay.finish().toVector(),
-    hour: bHour.finish().toVector(),
-    day_of_week: bDayOfWeek.finish().toVector(),
-    date_valid: bDateValid.finish().toVector(),
-    camera_raw: bCameraRaw.finish().toVector(),
-    camera_sn: bCameraSn.finish().toVector(),
-    lens_raw: bLensRaw.finish().toVector(),
-    focal_length: bFocalLength.finish().toVector(),
-    focal_length_bucket: bFocalBucket.finish().toVector(),
-    focal_length_35mm_raw: bFocalLength35mmRaw.finish().toVector(),
-    aperture: bAperture.finish().toVector(),
-    aperture_bucket: bApertureBucket.finish().toVector(),
-    shutter_seconds: bShutterSeconds.finish().toVector(),
-    shutter_label: bShutterLabel.finish().toVector(),
-    shutter_bucket: bShutterBucket.finish().toVector(),
-    iso: bIso.finish().toVector(),
-    iso_bucket: bIsoBucket.finish().toVector(),
-    flash_fired: bFlashFired.finish().toVector(),
-    has_gps: bHasGps.finish().toVector(),
-    lat: bLat.finish().toVector(),
-    lon: bLon.finish().toVector(),
-    country_raw: bCountryRaw.finish().toVector(),
-    iso_country_code: bIsoCountryCode.finish().toVector(),
-    state: bState.finish().toVector(),
-    city: bCity.finish().toVector(),
-    sub_location: bSubLocation.finish().toVector(),
-    location_source: bLocationSource.finish().toVector(),
-    rating: bRating.finish().toVector(),
-    pick: bPick.finish().toVector(),
-    color_label: bColorLabel.finish().toVector(),
-    file_format: bFileFormat.finish().toVector(),
-    is_virtual_copy: bIsVirtualCopy.finish().toVector(),
-    is_video: bIsVideo.finish().toVector(),
-    video_duration: bVideoDuration.finish().toVector(),
-    width: bWidth.finish().toVector(),
-    height: bHeight.finish().toVector(),
-    megapixels: bMegapixels.finish().toVector(),
-    aspect_ratio: bAspectRatio.finish().toVector(),
-    orientation: bOrientation.finish().toVector(),
-    crop_ratio: bCropRatio.finish().toVector(),
-    is_edited: bIsEdited.finish().toVector(),
-    edit_state: bEditState.finish().toVector(),
-    is_cropped: bIsCropped.finish().toVector(),
-    is_bw: bIsBw.finish().toVector(),
-    is_hdr: bIsHdr.finish().toVector(),
-    has_masks: bHasMasks.finish().toVector(),
-    has_ai_masks: bHasAiMasks.finish().toVector(),
-    has_point_color: bHasPointColor.finish().toVector(),
-    has_lens_blur: bHasLensBlur.finish().toVector(),
-    has_profile_corrections: bHasProfileCorrections.finish().toVector(),
-    has_ca_removal: bHasCaRemoval.finish().toVector(),
-    process_version: bProcessVersion.finish().toVector(),
-    white_balance: bWhiteBalance.finish().toVector(),
-    has_retouch: bHasRetouch.finish().toVector(),
-    has_heal: bHasHeal.finish().toVector(),
-    has_clone: bHasClone.finish().toVector(),
-    has_content_aware_remove: bHasContentAwareRemove.finish().toVector(),
-    has_generative_remove: bHasGenerativeRemove.finish().toVector(),
-    is_hdr_merge: bIsHdrMerge.finish().toVector(),
-    is_pano: bIsPano.finish().toVector(),
-    is_ai_denoise: bIsAiDenoise.finish().toVector(),
-    is_super_res: bIsSuperRes.finish().toVector(),
-    is_raw_details: bIsRawDetails.finish().toVector(),
-    is_external_edit: bIsExternalEdit.finish().toVector(),
-    face_count: bFaceCount.finish().toVector(),
-    root_folder: bRootFolder.finish().toVector(),
-    folder_path: bFolderPath.finish().toVector(),
-    shoot_name: bShootName.finish().toVector(),
-    keywords: bKeywords.finish().toVector(),
-    collections: bCollections.finish().toVector(),
-  });
-
-  return tableToIPC(table, 'stream');
-}
-
-function sqlQuote(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
-
 function medianNumeric(sorted) {
   if (sorted.length === 0) return null;
   const mid = Math.floor(sorted.length / 2);
@@ -618,7 +298,7 @@ function medianLocalSeconds(sorted) {
   return (medianNumeric(overnight) + 86400) % 86400;
 }
 
-async function main() {
+function main() {
   const sensorDb = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'camera-sensors.json'), 'utf8'));
 
   // Verify every camera in CAMERAS resolves as expected
@@ -838,7 +518,9 @@ async function main() {
     }
   }
 
-  const ipcBytes = createArrowBytes(rows);
+  const encoder = createPhotoArrowAccumulator();
+  for (const row of rows) encoder.append(row);
+  const ipcBytes = encoder.finish();
   const photoCount = rows.filter((r) => !r.is_video).length;
   const videoCount = rows.filter((r) => r.is_video).length;
   const withGpsCount = rows.filter((r) => r.has_gps).length;
@@ -860,28 +542,13 @@ async function main() {
     catalogDbVersion: '1400',
   };
 
-  const duckdb = require(path.join(ROOT, 'node_modules', '@duckdb', 'duckdb-wasm', 'dist', 'duckdb-node-blocking.cjs'));
-  const bundles = {
-    mvp: { mainModule: path.join(ROOT, 'node_modules', '@duckdb', 'duckdb-wasm', 'dist', 'duckdb-mvp.wasm') },
-    eh: { mainModule: path.join(ROOT, 'node_modules', '@duckdb', 'duckdb-wasm', 'dist', 'duckdb-eh.wasm') },
-  };
-  const db = await duckdb.createDuckDB(bundles, new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), duckdb.NODE_RUNTIME);
-  await db.instantiate();
-  const conn = db.connect();
-  const extDir = path.join(os.tmpdir(), 'lrstat-duckdb-ext');
-  fs.mkdirSync(extDir, { recursive: true });
-  conn.query(`SET extension_directory=${sqlQuote(extDir)}`);
-
-  const tmpParquet = path.join(os.tmpdir(), `lrstat-sample-${process.pid}.parquet`);
-  fs.rmSync(tmpParquet, { force: true });
-  fs.rmSync(`${tmpParquet}.tmp`, { force: true });
-
-  await conn.insertArrowFromIPCStream(ipcBytes, { name: 'photos_raw', create: true });
-  const copySql = `COPY photos_raw TO ${sqlQuote(tmpParquet)} (FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA { lrstat_meta: ${sqlQuote(JSON.stringify(embeddedMeta))} })`;
-  conn.query(copySql);
-  const pqBytes = fs.readFileSync(tmpParquet);
-  fs.rmSync(tmpParquet, { force: true });
-  conn.close();
+  // Write the same ZSTD snapshot and metadata locally. Node's DuckDB
+  // bundle would otherwise fetch a Parquet extension during generation.
+  const properties = new WriterPropertiesBuilder()
+    .setCompression(Compression.ZSTD)
+    .setKeyValueMetadata(new Map([['lrstat_meta', JSON.stringify(embeddedMeta)]]))
+    .build();
+  const pqBytes = writeParquet(Table.fromIPCStream(ipcBytes), properties);
 
   fs.mkdirSync(PUBLIC_DIR, { recursive: true });
   fs.writeFileSync(OUTPUT_LRSTAT, pqBytes);
@@ -1233,7 +900,4 @@ export const SAMPLE_GPS_POINTS: GpsPointRow[] = ${JSON.stringify(gpsPoints, null
   );
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+main();

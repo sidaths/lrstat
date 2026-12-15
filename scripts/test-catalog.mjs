@@ -22,7 +22,7 @@ after(async () => {
   await server?.close();
 });
 
-async function openApp(t) {
+async function openApp(t, fragment = '') {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -32,8 +32,8 @@ async function openApp(t) {
   await context.route('**/*', route =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
   );
-  await page.goto(origin);
-  await page.locator('.welcome-actions').waitFor();
+  await page.goto(origin + '/' + fragment);
+  if (!fragment) await page.locator('.welcome-actions').waitFor();
   return page;
 }
 
@@ -58,6 +58,48 @@ async function checkCatalog(page, file, count) {
   await page.getByRole('button', { name: 'Download .lrstat snapshot' }).click();
   assert.deepEqual(await readFile(await (await download).path()), file.buffer);
 }
+
+test('a direct sample link starts one catalog read, even during Strict Mode replay', async t => {
+  const page = await openApp(t, '#/overview?sample=1&y=2023');
+  await page.locator('.kpi-value').first().filter({ hasText: /^532$/ }).waitFor();
+  const reads = await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter(r => new URL(r.name).pathname === '/sample.lrstat').length);
+  assert.equal(reads, 1);
+});
+
+test('a pending clear blocks a second request and failure leaves the current view intact', async t => {
+  const page = await openApp(t);
+  const a = snapshot('A.lrstat', 3);
+  await selectFile(page, a);
+  await checkCatalog(page, a, 3);
+  await page.getByRole('link', { name: 'Gear & Optics' }).click();
+  const before = page.url();
+  await page.evaluate(async () => {
+    const { localSnapshotStore } = await import('/src/lib/snapshotStore.ts');
+    localSnapshotStore.clearSnapshot = () => new Promise((_, reject) => {
+      window.failClear = () => reject(new Error('Clear failed'));
+    });
+  });
+  const messages = [];
+  page.on('dialog', async dialog => {
+    messages.push(dialog.message());
+    await dialog.accept();
+  });
+  await page.locator('.brand-sub-btn').click();
+  const clear = page.getByRole('button', { name: 'Clear Cache', exact: true });
+  await clear.click();
+  await page.waitForFunction(() => !!window.failClear);
+  assert.equal(await clear.isDisabled(), true);
+  await page.evaluate(() => window.failClear());
+  await page.waitForFunction(() => !document.querySelector('.app-main').inert);
+  assert.match(messages[1], /Clear failed/);
+  assert.equal(page.url(), before);
+  await page.getByRole('button', { name: 'Close dialog' }).click();
+  await page.getByRole('link', { name: 'Overview' }).click();
+  await checkCatalog(page, a, 3);
+  await page.reload();
+  await checkCatalog(page, a, 3);
+});
 
 test('a failed save leaves the live database, download and subsequent boot on A', async t => {
   const page = await openApp(t);

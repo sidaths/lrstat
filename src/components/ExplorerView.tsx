@@ -20,10 +20,10 @@ import {
   DIMENSION_GROUPS,
   DIMENSION_LABELS,
   METRIC_GROUPS,
-  METRIC_LABELS,
   SORT_ORDER_GROUPS,
 } from '../lib/explorerOptions';
 import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
+import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
 import {
@@ -379,7 +379,8 @@ export function ExplorerView({
 
   const { rows, heatCells, issue, loading } = useExplorerData(queryConfig, filters);
 
-  const limitTarget = config.metric === 'cumulative' && config.breakdownDim === 'none'
+  const metric = METRIC_DEFINITIONS[config.metric];
+  const limitTarget = metric?.kind === 'running' && config.breakdownDim === 'none'
     ? null : explorerLimitTarget(config);
   const metrics = METRIC_GROUPS.map(group => ({
     ...group,
@@ -388,7 +389,7 @@ export function ExplorerView({
       return reason ? { ...option, disabled: true, description: reason } : option;
     }),
   }));
-  if (!METRIC_LABELS.has(config.metric)) {
+  if (!metric) {
     metrics.unshift({
       id: 'unavailable', label: 'Unavailable',
       options: [{ value: config.metric, label: 'Choose a metric', disabled: true }],
@@ -396,7 +397,7 @@ export function ExplorerView({
   }
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
-  const mLabel = METRIC_LABELS.get(config.metric) ?? 'Choose a metric';
+  const mLabel = metric?.label ?? 'Choose a metric';
   const bLabel =
     config.breakdownDim === 'none'
       ? null
@@ -429,7 +430,7 @@ export function ExplorerView({
       [
         `"${r.x_val.replace(/"/g, '""')}"`,
         `"${r.series_val.replace(/"/g, '""')}"`,
-        r.metric_val ?? '',
+        formatMetricCell(r.metric_val, 'csv'),
         r.row_count,
       ].join(',')
     );
@@ -606,7 +607,7 @@ export function ExplorerView({
             <SearchableSelectDropdown
               id="exp-sort"
               ariaLabel="Sort Order"
-              groups={config.metric === 'cumulative' ? [SORT_ORDER_GROUPS[1]] : SORT_ORDER_GROUPS}
+              groups={metric?.kind === 'running' ? [SORT_ORDER_GROUPS[1]] : SORT_ORDER_GROUPS}
               value={config.sortOrder}
               searchPlaceholder="Search sort orders..."
               popoverWidth={310}
@@ -749,7 +750,7 @@ export function ExplorerView({
                     <tr key={`${r.x_val}-${r.series_val}-${i}`}>
                       <td>{r.x_val}</td>
                       <td>{r.series_val}</td>
-                      <td className="num">{r.metric_val?.toLocaleString() ?? '—'}</td>
+                      <td className="num">{formatMetricCell(r.metric_val, 'table')}</td>
                       <td className="num">{r.row_count.toLocaleString()}</td>
                     </tr>
                   ))}

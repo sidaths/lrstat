@@ -100,6 +100,8 @@ compare query timings.
 | `npm run build` | Run TypeScript type-checking (`tsc --noEmit`) and build `dist/` |
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
+| `npm run check:exports` | Find unused named declarations with TypeScript across source, tests and scripts. See [maintenance checks](docs/maintenance.md). |
+| `npm run generate:sample` | Regenerate the bundled snapshot and welcome chart data locally. This rewrites both tracked sample assets. |
 | `npm run test:navigation` | Check bookmarks, Back and Forward, sharing and filter restoration in Chrome |
 | `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |
 | `npm run test:offline` | Test both [local Parquet modules](docs/offline-parquet.md) in a fresh Chrome profile against a production build |
@@ -128,10 +130,10 @@ compare query timings.
 │   ├── update-camera-db.mjs     # Standalone script to refresh camera-sensors.json from upstream sources
 │   └── update-iphone-aliases.mjs # Standalone script to refresh src/lib/iphoneModelAliases.ts
 └── src/
-    ├── App.tsx               # App shell, ingest orchestration, OPFS hydration
-    ├── types/                # Photo schema, filters, chart configs, snapshot metadata
-    ├── workers/              # wa-sqlite FileSliceVfs, .lrcat SQL queries, Web Worker
-    ├── lib/                  # DuckDB-WASM engine, SQL builder, geo lookup, cleanup rules, ECharts options
+    ├── App.tsx               # App shell, navigation and dialogs
+    ├── types/                # Filters, workspace, chart configs, snapshot metadata
+    ├── workers/              # FileSliceVfs, SQLite projection, normalized photo schema, Arrow encoder
+    ├── lib/                  # Catalog session, DuckDB, metric definitions, cleanup, geography and charts
     ├── components/           # Header, GlobalFilterBar, dialogs, Chart Explorer, Custom Board, Cleanup Manager
     │   └── dashboards/       # Overview, Gear, Travel, Culling, Develop & AI views
     └── styles/               # Semantic design tokens (light/dark/system) and layout CSS

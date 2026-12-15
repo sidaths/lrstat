@@ -1,7 +1,43 @@
+import { readFileSync } from 'node:fs';
 import { tableFromIPC } from 'apache-arrow';
 import { expect, it } from 'vitest';
 import { createAnalyticsCatalog } from '../../lib/__tests__/fixtures/analyticsCatalog';
 import { createPhotoArrowAccumulator } from '../photoArrow';
+
+it('round-trips every normalized field including missing values and lists', () => {
+  const rows = createAnalyticsCatalog();
+  rows.push({
+    ...rows[0], id: 2 ** 32 + 1, location_source: 'gps_coastal', edit_state: 'Reset',
+    has_gps: true, lat: -24.31, lon: 147.34, crop_ratio: 0.75,
+    keywords: ['Landscape', '山'], collections: ['Iceland', 'Winter'],
+  });
+  const encoder = createPhotoArrowAccumulator();
+  for (const row of rows) encoder.append(row);
+  const table = tableFromIPC(encoder.finish());
+  expect(table.numRows).toBe(rows.length);
+  rows.forEach((row, index) => {
+    const actual = table.get(index)!.toJSON();
+    expect({
+      ...actual,
+      id: Number(actual.id),
+      keywords: Array.from(actual.keywords),
+      collections: Array.from(actual.collections),
+    }).toStrictEqual(row);
+  });
+});
+
+it('matches the bundled snapshot column order and types except for the widened ID', async () => {
+  // Read the checked-in sample independently. Deriving the expected schema
+  // from the encoder would hide accidental field removal or type changes.
+  const { readParquet } = await import('parquet-wasm/node');
+  const sample = tableFromIPC(readParquet(readFileSync('public/sample.lrstat')).intoIPCStream());
+  const encoder = createPhotoArrowAccumulator();
+  encoder.append(createAnalyticsCatalog()[0]);
+  const encoded = tableFromIPC(encoder.finish());
+  expect(encoded.schema.fields.map(f => [f.name, String(f.type)])).toEqual(
+    sample.schema.fields.map(f => [f.name, f.name === 'id' ? 'Int64' : String(f.type)])
+  );
+});
 
 it('preserves distinct SQLite image IDs across the signed 32-bit boundary', () => {
   const [photo] = createAnalyticsCatalog();

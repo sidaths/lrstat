@@ -4,13 +4,8 @@ import * as SQLite from 'wa-sqlite/src/sqlite-api.js';
 import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
 import { preloadCountryLookup } from '../lib/geoLookup';
-import {
-  LOOKUP_QUERIES,
-  buildMainPhotoQuery,
-  normalizeCatalogRow,
-  type CatalogLookups,
-  type DevelopColumnAvailability,
-} from './lrcatSql';
+import { buildMainPhotoQuery, type DevelopColumnAvailability } from './lrcatProjection';
+import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
 import type { IngestProgress } from '../types/photo';
 
 export interface IngestWorkerRequest {

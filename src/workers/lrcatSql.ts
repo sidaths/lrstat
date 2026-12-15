@@ -17,6 +17,8 @@ import {
 } from '../lib/exifFormat';
 import { lookupCountryMatch } from '../lib/geoLookup';
 import type { LocationSource } from '../types/photo';
+import { columnIndex as col } from './lrcatProjection';
+import type { NormalizedPhotoRow } from './photoSchema';
 
 export interface CatalogLookups {
   cameras: Map<number, string>;
@@ -54,221 +56,6 @@ export const LOOKUP_QUERIES = {
   videoDurations: 'SELECT image, duration FROM AgVideoInfo',
 } as const;
 
-export interface DevelopColumnAvailability {
-  hasTable: boolean;
-  hasDevelopAdjustmentsEx: boolean;
-  hasGrayscale: boolean;
-  hasIsHdrEditMode: boolean;
-  hasMasks: boolean;
-  hasAIMasks: boolean;
-  hasLensBlur: boolean;
-  hasPointColor: boolean;
-  hasRetouch: boolean;
-  hasProfileCorrections: boolean;
-  hasRemoveChromaticAberration: boolean;
-  hasProcessVersion: boolean;
-  hasWhiteBalance: boolean;
-  hasAiEditStatus: boolean;
-  hasCroppedWidth: boolean;
-  hasCroppedHeight: boolean;
-  hasDngMetadataTable: boolean;
-  hasDngIsHdr: boolean;
-  hasDngIsPano: boolean;
-  hasDevelopAdditionalTable: boolean;
-  hasEnhanceCol: boolean;
-  focalLength35mmCol?: string | null;
-}
-
-/**
- * Builds the main metadata extraction query.
- * - LEFT JOINs everywhere so videos, scans, and manual lenses are never dropped.
- * - Joins Adobe_imageDevelopSettings 1:1 via d.id_local = i.developSettingsIDCache.
- * - Joins AgHarvestedDNGMetadata (HDR/Pano merge) and AgDevelopAdditionalMetadata (Enhance).
- * - Never touches Adobe_imageDevelopSettings.text or Adobe_AdditionalMetadata.xmp overflow pages.
- */
-export function buildMainPhotoQuery(devCols: DevelopColumnAvailability): string {
-  const devSelect = devCols.hasTable
-    ? [
-        devCols.hasDevelopAdjustmentsEx ? 'd.hasDevelopAdjustmentsEx' : 'NULL AS hasDevelopAdjustmentsEx',
-        devCols.hasGrayscale ? 'd.grayscale' : 'NULL AS grayscale',
-        devCols.hasIsHdrEditMode ? 'd.isHdrEditMode' : 'NULL AS isHdrEditMode',
-        devCols.hasMasks ? 'd.hasMasks' : 'NULL AS hasMasks',
-        devCols.hasAIMasks ? 'd.hasAIMasks' : 'NULL AS hasAIMasks',
-        devCols.hasCroppedWidth ? 'd.croppedWidth' : 'NULL AS croppedWidth',
-        devCols.hasCroppedHeight ? 'd.croppedHeight' : 'NULL AS croppedHeight',
-        devCols.hasLensBlur ? 'd.hasLensBlur' : 'NULL AS hasLensBlur',
-        devCols.hasPointColor ? 'd.hasPointColor' : 'NULL AS hasPointColor',
-        devCols.hasRetouch ? 'd.hasRetouch' : 'NULL AS hasRetouch',
-        devCols.hasProfileCorrections ? 'd.profileCorrections' : 'NULL AS profileCorrections',
-        devCols.hasRemoveChromaticAberration ? 'd.removeChromaticAberration' : 'NULL AS removeChromaticAberration',
-        devCols.hasProcessVersion ? 'd.processVersion' : 'NULL AS processVersion',
-        devCols.hasWhiteBalance ? 'd.whiteBalance' : 'NULL AS whiteBalance',
-        devCols.hasAiEditStatus ? 'd.aiEditStatus' : 'NULL AS aiEditStatus',
-      ].join(',\n  ')
-    : [
-        'NULL AS hasDevelopAdjustmentsEx',
-        'NULL AS grayscale',
-        'NULL AS isHdrEditMode',
-        'NULL AS hasMasks',
-        'NULL AS hasAIMasks',
-        'NULL AS croppedWidth',
-        'NULL AS croppedHeight',
-        'NULL AS hasLensBlur',
-        'NULL AS hasPointColor',
-        'NULL AS hasRetouch',
-        'NULL AS profileCorrections',
-        'NULL AS removeChromaticAberration',
-        'NULL AS processVersion',
-        'NULL AS whiteBalance',
-        'NULL AS aiEditStatus',
-      ].join(',\n  ');
-
-  const dngSelect = devCols.hasDngMetadataTable
-    ? [
-        devCols.hasDngIsHdr ? 'dng.isHDR' : 'NULL AS isHDR',
-        devCols.hasDngIsPano ? 'dng.isPano' : 'NULL AS isPano',
-      ].join(',\n  ')
-    : ['NULL AS isHDR', 'NULL AS isPano'].join(',\n  ');
-
-  const enhanceSelect =
-    devCols.hasDevelopAdditionalTable && devCols.hasEnhanceCol
-      ? 'dam.hasEnhance'
-      : 'NULL AS hasEnhance';
-
-  const fl35Select = devCols.focalLength35mmCol
-    ? `e.${devCols.focalLength35mmCol} AS focalLength35mm`
-    : 'NULL AS focalLength35mm';
-
-  const devJoin = devCols.hasTable
-    ? 'LEFT JOIN Adobe_imageDevelopSettings d\n  ON d.id_local = i.developSettingsIDCache'
-    : '';
-  const dngJoin = devCols.hasDngMetadataTable
-    ? 'LEFT JOIN AgHarvestedDNGMetadata dng\n  ON dng.image = i.id_local'
-    : '';
-  const damJoin = devCols.hasDevelopAdditionalTable
-    ? 'LEFT JOIN AgDevelopAdditionalMetadata dam\n  ON dam.image = i.id_local'
-    : '';
-
-  return `
-SELECT
-  i.id_local,
-  i.captureTime,
-  i.fileFormat,
-  i.rating,
-  i.pick,
-  i.colorLabels,
-  i.fileWidth,
-  i.fileHeight,
-  i.masterImage,
-  f.folder,
-  e.cameraModelRef,
-  e.cameraSNRef,
-  e.lensRef,
-  e.focalLength,
-  e.aperture,
-  e.shutterSpeed,
-  e.isoSpeedRating,
-  e.flashFired,
-  e.hasGPS,
-  e.gpsLatitude,
-  e.gpsLongitude,
-  iptc.countryRef,
-  iptc.isoCountryCodeRef,
-  iptc.stateRef,
-  iptc.cityRef,
-  iptc.locationRef,
-  ${devSelect},
-  ${dngSelect},
-  ${enhanceSelect},
-  f.baseName,
-  ${fl35Select}
-FROM Adobe_images i
-LEFT JOIN AgLibraryFile f ON f.id_local = i.rootFile
-LEFT JOIN AgHarvestedExifMetadata e ON e.image = i.id_local
-LEFT JOIN AgHarvestedIptcMetadata iptc ON iptc.image = i.id_local
-${devJoin}
-${dngJoin}
-${damJoin}
-`.trim();
-}
-
-export interface NormalizedPhotoRow {
-  id: number;
-  capture_time: string | null;
-  year: number | null;
-  month: number | null;
-  day: number | null;
-  hour: number | null;
-  day_of_week: number | null;
-  date_valid: boolean;
-  camera_raw: string;
-  camera_sn: string;
-  lens_raw: string;
-  focal_length: number | null;
-  focal_length_bucket: string;
-  focal_length_35mm_raw: number | null;
-  aperture: number | null;
-  aperture_bucket: string;
-  shutter_seconds: number | null;
-  shutter_label: string;
-  shutter_bucket: string;
-  iso: number | null;
-  iso_bucket: string;
-  flash_fired: boolean;
-  has_gps: boolean;
-  lat: number | null;
-  lon: number | null;
-  country_raw: string;
-  iso_country_code: string;
-  state: string;
-  city: string;
-  sub_location: string;
-  location_source: LocationSource;
-  rating: number;
-  pick: number;
-  color_label: string;
-  file_format: string;
-  is_virtual_copy: boolean;
-  is_video: boolean;
-  video_duration: number | null;
-  width: number | null;
-  height: number | null;
-  megapixels: number | null;
-  aspect_ratio: number | null;
-  orientation: string;
-  crop_ratio: number | null;
-  is_edited: boolean;
-  edit_state: 'Adjusted' | 'Reset' | 'Untouched';
-  is_cropped: boolean;
-  is_bw: boolean;
-  is_hdr: boolean;
-  has_masks: boolean;
-  has_ai_masks: boolean;
-  has_point_color: boolean;
-  has_lens_blur: boolean;
-  has_profile_corrections: boolean;
-  has_ca_removal: boolean;
-  process_version: string;
-  white_balance: string;
-  has_retouch: boolean;
-  has_heal: boolean;
-  has_clone: boolean;
-  has_content_aware_remove: boolean;
-  has_generative_remove: boolean;
-  is_hdr_merge: boolean;
-  is_pano: boolean;
-  is_ai_denoise: boolean;
-  is_super_res: boolean;
-  is_raw_details: boolean;
-  is_external_edit: boolean;
-  face_count: number;
-  root_folder: string;
-  folder_path: string;
-  shoot_name: string;
-  keywords: string[];
-  collections: string[];
-}
-
 function asNum(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
@@ -285,22 +72,22 @@ export function normalizeCatalogRow(
   lookups: CatalogLookups,
   enableOfflineGps: boolean
 ): NormalizedPhotoRow {
-  const id = Number(row[0]);
-  const parsedTime = parseCaptureTime(row[1] as string | null);
-  const fileFormat = asStr(row[2]) || 'UNKNOWN';
-  const ratingRaw = asNum(row[3]);
+  const id = Number(row[col.id_local]);
+  const parsedTime = parseCaptureTime(row[col.captureTime] as string | null);
+  const fileFormat = asStr(row[col.fileFormat]) || 'UNKNOWN';
+  const ratingRaw = asNum(row[col.rating]);
   const rating = ratingRaw !== null ? Math.max(0, Math.min(5, Math.round(ratingRaw))) : 0;
-  const pickRaw = asNum(row[4]);
+  const pickRaw = asNum(row[col.pick]);
   const pick = pickRaw !== null ? Math.round(pickRaw) : 0;
-  const colorLabel = asStr(row[5]);
+  const colorLabel = asStr(row[col.colorLabels]);
 
-  const widthRaw = asNum(row[6]);
-  const heightRaw = asNum(row[7]);
+  const widthRaw = asNum(row[col.fileWidth]);
+  const heightRaw = asNum(row[col.fileHeight]);
   const width = widthRaw !== null && widthRaw > 0 ? Math.round(widthRaw) : null;
   const height = heightRaw !== null && heightRaw > 0 ? Math.round(heightRaw) : null;
-  const isVirtualCopy = row[8] !== null && row[8] !== undefined;
+  const isVirtualCopy = row[col.masterImage] !== null && row[col.masterImage] !== undefined;
 
-  const folderId = asNum(row[9]);
+  const folderId = asNum(row[col.folder]);
   const folderEntry = folderId !== null ? lookups.folders.get(folderId) : undefined;
   const rootFolder =
     folderEntry?.rootFolderId !== null && folderEntry?.rootFolderId !== undefined
@@ -309,35 +96,35 @@ export function normalizeCatalogRow(
   const folderPath = folderEntry?.pathFromRoot ?? '';
   const shootName = extractShootName(rootFolder, folderPath);
 
-  const cameraRef = asNum(row[10]);
-  const cameraSnRef = asNum(row[11]);
-  const lensRef = asNum(row[12]);
+  const cameraRef = asNum(row[col.cameraModelRef]);
+  const cameraSnRef = asNum(row[col.cameraSNRef]);
+  const lensRef = asNum(row[col.lensRef]);
   const cameraRaw = (cameraRef !== null ? lookups.cameras.get(cameraRef) : undefined) || 'Unknown';
   const cameraSn = (cameraSnRef !== null ? lookups.cameraSNs.get(cameraSnRef) : undefined) || '';
   const lensRaw = (lensRef !== null ? lookups.lenses.get(lensRef) : undefined) || 'Unknown';
 
-  const focalRaw = asNum(row[13]);
+  const focalRaw = asNum(row[col.focalLength]);
   const focalLength = focalRaw !== null && focalRaw > 0 ? Math.round(focalRaw * 10) / 10 : null;
-  const focal35Raw = asNum(row[45]);
+  const focal35Raw = asNum(row[col.focalLength35mm]);
   const focalLength35mmRaw =
     focal35Raw !== null && focal35Raw > 0 ? Math.round(focal35Raw * 10) / 10 : null;
-  const aperture = decodeApexAperture(asNum(row[14]));
-  const shutterSeconds = decodeApexShutter(asNum(row[15]));
-  const isoRaw = asNum(row[16]);
+  const aperture = decodeApexAperture(asNum(row[col.aperture]));
+  const shutterSeconds = decodeApexShutter(asNum(row[col.shutterSpeed]));
+  const isoRaw = asNum(row[col.isoSpeedRating]);
   const iso = isoRaw !== null && isoRaw > 0 ? Math.round(isoRaw) : null;
-  const flashFired = Number(row[17] ?? 0) === 1;
+  const flashFired = Number(row[col.flashFired] ?? 0) === 1;
 
-  const lat = asNum(row[19]);
-  const lon = asNum(row[20]);
+  const lat = asNum(row[col.gpsLatitude]);
+  const lon = asNum(row[col.gpsLongitude]);
   const hasGps =
     lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 &&
-    (Number(row[18] ?? 0) === 1 || Math.abs(lat) > 1e-6 || Math.abs(lon) > 1e-6);
+    (Number(row[col.hasGPS] ?? 0) === 1 || Math.abs(lat) > 1e-6 || Math.abs(lon) > 1e-6);
 
-  const countryRef = asNum(row[21]);
-  const isoCountryRef = asNum(row[22]);
-  const stateRef = asNum(row[23]);
-  const cityRef = asNum(row[24]);
-  const subLocationRef = asNum(row[25]);
+  const countryRef = asNum(row[col.countryRef]);
+  const isoCountryRef = asNum(row[col.isoCountryCodeRef]);
+  const stateRef = asNum(row[col.stateRef]);
+  const cityRef = asNum(row[col.cityRef]);
+  const subLocationRef = asNum(row[col.locationRef]);
 
   let countryRaw = (countryRef !== null ? lookups.countries.get(countryRef) : undefined) || '';
   const isoCountryCode = (isoCountryRef !== null ? lookups.isoCountryCodes.get(isoCountryRef) : undefined) || '';
@@ -362,49 +149,49 @@ export function normalizeCatalogRow(
     countryRaw = 'Unknown';
   }
 
-  const devEx = asNum(row[26]);
+  const devEx = asNum(row[col.hasDevelopAdjustmentsEx]);
   const isEdited = devEx === 1;
   const editState: 'Adjusted' | 'Reset' | 'Untouched' =
     devEx === 1 ? 'Adjusted' : devEx === 0 ? 'Reset' : 'Untouched';
-  const isBw = Number(row[27] ?? 0) === 1;
-  const isHdr = Number(row[28] ?? 0) === 1;
-  const hasMasks = Number(row[29] ?? 0) === 1;
-  const hasAiMasks = Number(row[30] ?? 0) === 1;
+  const isBw = Number(row[col.grayscale] ?? 0) === 1;
+  const isHdr = Number(row[col.isHdrEditMode] ?? 0) === 1;
+  const hasMasks = Number(row[col.hasMasks] ?? 0) === 1;
+  const hasAiMasks = Number(row[col.hasAIMasks] ?? 0) === 1;
 
-  const croppedW = asNum(row[31]);
-  const croppedH = asNum(row[32]);
+  const croppedW = asNum(row[col.croppedWidth]);
+  const croppedH = asNum(row[col.croppedHeight]);
   const cropRatio =
     width && height && croppedW && croppedH && croppedW > 0 && croppedH > 0
       ? Math.min(1, Math.round(((croppedW * croppedH) / (width * height)) * 1000) / 1000)
       : null;
   const isCropped = cropRatio !== null && cropRatio < 0.99;
 
-  const hasLensBlur = Number(row[33] ?? 0) === 1;
-  const hasPointColor = Number(row[34] ?? 0) === 1;
-  const retouchStr = asStr(row[35]);
+  const hasLensBlur = Number(row[col.hasLensBlur] ?? 0) === 1;
+  const hasPointColor = Number(row[col.hasPointColor] ?? 0) === 1;
+  const retouchStr = asStr(row[col.hasRetouch]);
   const hasRetouch = retouchStr.includes('1');
   const hasHeal = retouchStr.length >= 1 && retouchStr[0] === '1';
   const hasClone = retouchStr.length >= 2 && retouchStr[1] === '1';
   const hasContentAwareRemove = retouchStr.length >= 4 && retouchStr[3] === '1';
   const hasGenerativeRemove = retouchStr.length >= 5 && retouchStr[4] === '1';
 
-  const hasProfileCorrections = Number(row[36] ?? 0) === 1;
-  const hasCaRemoval = Number(row[37] ?? 0) === 1;
-  const processVersion = asStr(row[38]) || 'Unknown';
-  const whiteBalance = asStr(row[39]) || 'Unknown';
-  const aiEditStatus = asStr(row[40]);
+  const hasProfileCorrections = Number(row[col.profileCorrections] ?? 0) === 1;
+  const hasCaRemoval = Number(row[col.removeChromaticAberration] ?? 0) === 1;
+  const processVersion = asStr(row[col.processVersion]) || 'Unknown';
+  const whiteBalance = asStr(row[col.whiteBalance]) || 'Unknown';
+  const aiEditStatus = asStr(row[col.aiEditStatus]);
 
-  const isHdrMerge = Number(row[41] ?? 0) === 1;
-  const isPano = Number(row[42] ?? 0) === 1;
+  const isHdrMerge = Number(row[col.isHDR] ?? 0) === 1;
+  const isPano = Number(row[col.isPano] ?? 0) === 1;
 
-  const enhanceStr = asStr(row[43]);
+  const enhanceStr = asStr(row[col.hasEnhance]);
   const dngAiDenoise = enhanceStr.length >= 3 && enhanceStr[2] === '1';
   const nonDestructiveAiDenoise = aiEditStatus.length >= 3 && aiEditStatus[2] === '1';
   const isAiDenoise = dngAiDenoise || nonDestructiveAiDenoise;
   const isSuperRes = enhanceStr.length >= 2 && enhanceStr[1] === '1';
   const isRawDetails = enhanceStr === '100';
 
-  const baseName = asStr(row[44]);
+  const baseName = asStr(row[col.baseName]);
   const isExternalEdit =
     /(?:^|[-_])Edit(?:\b|[-_]|$)/i.test(baseName) ||
     fileFormat.toUpperCase() === 'PSD';

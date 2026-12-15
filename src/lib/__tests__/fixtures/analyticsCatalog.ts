@@ -1,8 +1,9 @@
+import type { NormalizedPhotoRow } from '../../../workers/photoSchema';
 import {
   normalizeCatalogRow,
   type CatalogLookups,
-  type NormalizedPhotoRow,
 } from '../../../workers/lrcatSql';
+import { catalogRow } from '../../../workers/__tests__/catalogRow';
 
 const canon = { cameraRef: 1, lensRef: 1, focalLength: 50, apertureApex: 2, shutterApex: 8 };
 const nikon = { cameraRef: 2, lensRef: 2, focalLength: 35, apertureApex: 4, shutterApex: 9 };
@@ -71,21 +72,17 @@ export function createAnalyticsCatalog(): NormalizedPhotoRow[] {
   };
 
   return catalogRows.map(([id, captureTime, gear, iso, rating, pick, masterImage, format = 'RAW']) => {
-    // The SQLite projection is positional. Only supply columns used by this fixture.
-    const row: unknown[] = [
-      id, captureTime, format, rating, pick,
-      id === 12 ? 'Red' : null, // Only a virtual copy has this label.
-      6000, 4000, masterImage ?? null,
-      null, // Folder reference
-      gear.cameraRef,
-      null, // Camera serial number reference
-      gear.lensRef,
-      iso === null ? null : gear.focalLength,
-      iso === null ? null : gear.apertureApex,
-      iso === null ? null : gear.shutterApex,
-      iso,
-    ];
-    if (id === 2) row[45] = 55; // Native 35 mm equivalent
+    const row = catalogRow({
+      id_local: id, captureTime, fileFormat: format, rating, pick, masterImage,
+      colorLabels: id === 12 ? 'Red' : null, // Only a virtual copy has this label.
+      fileWidth: 6000, fileHeight: 4000,
+      cameraModelRef: gear.cameraRef, lensRef: gear.lensRef,
+      focalLength: iso === null ? null : gear.focalLength,
+      aperture: iso === null ? null : gear.apertureApex,
+      shutterSpeed: iso === null ? null : gear.shutterApex,
+      isoSpeedRating: iso,
+      focalLength35mm: id === 2 ? 55 : null,
+    });
     return normalizeCatalogRow(row, lookups, false);
   });
 }

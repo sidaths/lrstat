@@ -1,6 +1,6 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SortOrder } from '../types/photo';
 import type { SelectOptionGroup } from './selectDropdownState';
-import { CULLING_RATE_LABELS } from './explorerRules';
+import { METRIC_DEFINITIONS } from './metrics';
 
 export const DEFAULT_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_bar_100',
@@ -156,37 +156,41 @@ export const BREAKDOWN_GROUPS: SelectOptionGroup<DimensionKey | 'none'>[] = [
   ...DIMENSION_GROUPS,
 ];
 
+function metricOption(value: MetricKey, keywords: string[]) {
+  return { value, label: METRIC_DEFINITIONS[value].label, keywords };
+}
+
 export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
   {
     id: 'volume',
     label: 'Volume & Activity',
     options: [
-      { value: 'count', label: 'Photo Count', keywords: ['total', 'shots', 'number'] },
-      { value: 'pct', label: '% of Total', keywords: ['percent', 'share', 'ratio'] },
-      { value: 'cumulative', label: 'Cumulative Count', keywords: ['running total', 'growth'] },
-      { value: 'distinct_days', label: 'Distinct Shooting Days', keywords: ['active days', 'calendar'] },
-      { value: 'total_megapixels', label: 'Total Megapixels (MP)', keywords: ['resolution', 'pixels'] },
+      metricOption('count', ['total', 'shots', 'number']),
+      metricOption('pct', ['percent', 'share', 'ratio']),
+      metricOption('cumulative', ['running total', 'growth']),
+      metricOption('distinct_days', ['active days', 'calendar']),
+      metricOption('total_megapixels', ['resolution', 'pixels']),
     ],
   },
   {
     id: 'culling',
     label: 'Culling & Quality',
     options: [
-      { value: 'pick_rate', label: CULLING_RATE_LABELS.pick_rate, keywords: ['flag', 'picked', 'selection'] },
-      { value: 'rated_3_plus_rate', label: CULLING_RATE_LABELS.rated_3_plus_rate, keywords: ['stars', 'rating', 'rate'] },
+      metricOption('pick_rate', ['flag', 'picked', 'selection']),
+      metricOption('rated_3_plus_rate', ['stars', 'rating', 'rate']),
     ],
   },
   {
     id: 'exif',
     label: 'Exposure & Optics',
     options: [
-      { value: 'avg_iso', label: 'Average ISO', keywords: ['sensitivity', 'mean'] },
-      { value: 'median_iso', label: 'Median ISO', keywords: ['sensitivity', 'middle'] },
-      { value: 'avg_focal_length_35mm', label: 'Average Focal Length (35mm)', keywords: ['equivalent', 'mm'] },
-      { value: 'avg_focal_length', label: 'Average Focal Length (Actual)', keywords: ['native', 'mm'] },
-      { value: 'avg_crop_factor', label: 'Average Crop Factor', keywords: ['sensor', 'multiplier'] },
-      { value: 'avg_aperture', label: 'Average Aperture (f/)', keywords: ['f-stop', 'actual'] },
-      { value: 'avg_aperture_35mm', label: 'Average Aperture (35mm DoF Eq.)', keywords: ['dof', 'equivalent'] },
+      metricOption('avg_iso', ['sensitivity', 'mean']),
+      metricOption('median_iso', ['sensitivity', 'middle']),
+      metricOption('avg_focal_length_35mm', ['equivalent', 'mm']),
+      metricOption('avg_focal_length', ['native', 'mm']),
+      metricOption('avg_crop_factor', ['sensor', 'multiplier']),
+      metricOption('avg_aperture', ['f-stop', 'actual']),
+      metricOption('avg_aperture_35mm', ['dof', 'equivalent']),
     ],
   },
 ];
@@ -212,10 +216,6 @@ export const SORT_ORDER_GROUPS: SelectOptionGroup<SortOrder>[] = [
 
 export const DIMENSION_LABELS = new Map<DimensionKey, string>(
   DIMENSION_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
-);
-
-export const METRIC_LABELS = new Map<MetricKey, string>(
-  METRIC_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
 );
 
 // Keep URL validation in sync with the choices available in the editor.

@@ -1,0 +1,80 @@
+# Where to make changes in LRStat
+
+## Opening or changing a catalog
+
+Start with [useCatalogSession](../src/lib/useCatalogSession.ts). The
+session owns the current catalog, workspace, pending operation and data
+revision. A view can request a change or query the live database. Keep the
+choice of when to publish a change in the session.
+
+| Request | What must succeed first | Effect on navigation |
+| --- | --- | --- |
+| Open a Lightroom file or snapshot | Prepare a separate worker and save its snapshot | Preserve a bookmark on first import. Reset filters on replacement. |
+| Restore the cache | Open the selected generation and apply its lens profile | Restore the requested view and check the local history fingerprint. |
+| Open the sample | Load the bundled bytes without writing the cache | Bind the sample view. Exiting reloads the ordinary boot path. |
+| Clear a real catalog | Remove the active cache entry | Release the worker and clear the view. |
+| Edit cleanup, change a lens assignment or import a workspace | Validate the settings and complete the [cleanup transaction](cleanup-safety.md) | Re-evaluate gear membership using the committed rules. |
+
+[Source readers](../src/lib/catalogSources.ts) populate a candidate. An
+existing snapshot has a fingerprint before loading. A Lightroom import
+gets one only after creating the Parquet bytes. Both use the same lookup
+for personal lens decisions. See [snapshot storage](snapshot-storage.md)
+for the worker handoff and the cost of staging.
+
+Advance the revision after success. A failed edit must leave the existing
+results usable. Filters, charts and the cleanup audit use the revision to
+discard old results, including results for the same file under old rules.
+Navigation owns the URL and history. The session supplies the fingerprint
+locally and never adds it to a shared link.
+
+## Adding a metric
+
+1. Extend `MetricKey` and the [metric definitions](../src/lib/metrics.ts).
+   Specify the aggregate, its inputs, kind, unit, labels and precision.
+   Add it to an editor group in `explorerOptions.ts`. These groups also
+   determine which values a URL can select.
+2. Choose the population in [the query](../src/lib/sqlQueryBuilder.ts).
+   A share of one year's photos, a share of the whole selection and a
+   pick rate have different denominators. An aggregate used to rank a
+   category must use all its eligible rows, even if only some series are
+   shown. Keep [the analytics definitions](analytics-semantics.md) in sync.
+3. Check the chart combinations in `explorerRules.ts`, sort order, gaps and
+   median eligibility. A missing reading stays blank in a numeric CSV cell
+   and appears as a dash in a table. Preserve the precision of the source
+   aggregate when a dashboard rounds differently.
+4. Add an independent result to `explorerBreakdown.test.ts`. It uses three
+   known Canon photos from a year containing five photos. Exercise extra
+   populations, missing values or non-additive behavior separately.
+
+## Adding a Lightroom field
+
+The database returns a positional row. The snapshot contains normalized
+fields, some computed from several columns and others from lookup tables.
+Keep the two representations explicit.
+
+1. Define the source expression in [lrcatProjection.ts](../src/workers/lrcatProjection.ts).
+   Detect optional columns in the worker and retain a NULL slot when
+   unavailable. Use the named offset in `normalizeCatalogRow`. Extend the
+   [independent SQLite fixture](ingestion-test.md) and projection test for
+   both present and absent metadata.
+2. If the value belongs in a snapshot, add its logical type and position
+   in [photoSchema.ts](../src/workers/photoSchema.ts). The worker and
+   sample generator share the [Arrow encoder](../src/workers/photoArrow.ts).
+   Update normalization, generated data and any cleanup or query logic.
+   Keep photo IDs exact through the conversion to signed 64-bit Arrow.
+3. `photoArrow.test.ts` checks complete rows and compares the physical
+   types and order with the bundled sample. Its older 32-bit ID is the
+   one expected difference. Keep the reference independent of the code
+   that produces it.
+4. Run `npm run generate:sample` only when updating the two checked-in
+   sample assets is intentional. It writes ZSTD Parquet locally using
+   `parquet-wasm`. The browser still uses DuckDB. Regeneration changes
+   snapshot bytes and can change the fingerprint even for equivalent rows.
+
+## Checking a change
+
+Run `npm run check:exports`, `npm test` and `npm run build`. The export
+check uses TypeScript references across source, tests and scripts. Local
+uses and re-exports count. Check inline HTML and computed names manually
+before deleting anything. For changes affecting multiple layers follow
+the [browser and benchmark commands](../README.md) as well.
