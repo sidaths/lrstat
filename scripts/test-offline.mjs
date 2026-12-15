@@ -73,9 +73,15 @@ for (const variant of ['eh', 'mvp']) {
 
     await page.goto(origin);
     await button('Try Sample Catalog').waitFor();
+    const source = page.getByRole('contentinfo').getByRole('link', { name: /Source on GitHub/ });
+    await source.locator('svg').waitFor();
+    assert.equal(await source.getAttribute('href'), 'https://github.com/sidaths/lrstat');
+    assert.equal(await source.getAttribute('target'), '_blank');
+    assert.match(await source.getAttribute('rel'), /\bnoreferrer\b/);
     assert.deepEqual(sampleRequests(paths), []);
     await button('Try Sample Catalog').click();
     await checkOverview();
+    await source.waitFor();
     assert.ok([...paths].some(path => path.endsWith('/sample.lrstat')));
     const downloading = page.waitForEvent('download');
     await button('Download .lrstat snapshot').click();

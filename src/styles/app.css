@@ -1229,6 +1229,24 @@
   color: var(--text-secondary);
 }
 
+.app-footer span {
+  white-space: nowrap;
+}
+
+.app-footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  inline-size: 24px;
+  block-size: 24px;
+  color: inherit;
+}
+
+.app-footer a:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
