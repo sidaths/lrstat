@@ -610,8 +610,7 @@ export function resolveResponsiveLegend(
     : option.series
       ? [option.series]
       : [];
-  const first = seriesArr[0] as { type?: unknown; data?: unknown };
-  const isPie = first?.type === 'pie';
+  const first = seriesArr[0];
 
   const itemGap = baseLegend.itemGap ?? 10;
   const textColor = String(baseLegend.textStyle?.color ?? '#c8cdd5');
@@ -626,11 +625,23 @@ export function resolveResponsiveLegend(
     legend: legendOption,
   };
 
-  if (isPie) {
+  if (first?.type === 'pie') {
+    // Outside labels compete with the circle on narrow cards. Keep the names
+    // in the key, leaving room for a percentage and its leader on each side.
+    // The welcome doughnut already labels its slices on the inside.
+    const compact = containerWidth < 500 && layout.mode !== 'paged' && first.label?.position !== 'inside';
+    const radius = layout.rows === 2 ? [38, 64] : [42, 72];
+    // Radius is a percentage of the shorter side. Allow 68px per label.
+    const outer = Math.max(36, Math.floor(100 * (1 - 2 * 68 / containerWidth)));
+    const scale = compact ? Math.min(1, outer / radius[1]) : 1;
     const nextFirst = {
       ...first,
       center: layout.rows === 2 ? ['50%', '41%'] : ['50%', '46%'],
-      radius: layout.rows === 2 ? ['38%', '64%'] : ['42%', '72%'],
+      radius: radius.map(r => `${Math.round(r * scale)}%`),
+      ...(compact && {
+        label: { ...first.label, formatter: '{d}%', bleedMargin: 4, distanceToLabelLine: 3 },
+        labelLine: { ...first.labelLine, length: 8, length2: 6 },
+      }),
     };
     next.series = Array.isArray(option.series)
       ? ([nextFirst, ...seriesArr.slice(1)] as EChartsOption['series'])
@@ -1686,6 +1697,7 @@ export function buildCountryMapOption(
       },
     },
     visualMap: {
+      padding: 5,
       min: 0,
       max: 1,
       precision: 4,
@@ -2007,8 +2019,8 @@ export function buildSeriesOption(
           radius: legendLayout.rows === 2 ? ['38%', '64%'] : ['42%', '72%'],
           center: legendLayout.rows === 2 ? ['50%', '41%'] : ['50%', '46%'],
           itemStyle: { borderRadius: 4, borderColor: tc.surface, borderWidth: 2 },
-          label: { color: tc.text, formatter: '{b}: {d}%' },
-          labelLine: { lineStyle: { color: tc.muted } },
+          label: { color: tc.text, formatter: '{b}: {d}%', bleedMargin: 10 },
+          labelLine: { length2: 15, lineStyle: { color: tc.muted } },
           data: totals,
         },
       ],
@@ -2044,6 +2056,7 @@ export function buildSeriesOption(
     name,
     type: isLine ? 'line' : 'bar',
     stack: isStacked ? 'total' : undefined,
+    symbolSize: isLine ? 4 : undefined,
     smooth: isLine ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
@@ -2248,6 +2261,13 @@ export function buildHeatmapEChartOption(
   const xIdx = new Map(xs.map((v, i) => [v, i]));
   const yIdx = new Map(ys.map((v, i) => [v, i]));
   const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);
+  // At 30 degrees half the label width projects down towards the scale.
+  // Cap long gear names so they cannot consume the plot on a small card.
+  const rotated = xs.length > 12;
+  const labelWidth = 84;
+  const extraBottom = rotated
+    ? Math.ceil(Math.min(labelWidth, xs.reduce((w, x) => Math.max(w, measureChartTextWidth(x)), 0)) / 2)
+    : 0;
 
   // dataIndex follows the plotted points, skipping nulls and cells
   // excluded by the explicit axes. Keep the source cell with its point.
@@ -2284,11 +2304,14 @@ export function buildHeatmapEChartOption(
         return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;
       },
     },
-    grid: { left, right: 20, top: 14, bottom: 56 },
+    grid: { left, right: 20, top: 14, bottom: 56 + extraBottom },
     xAxis: {
       type: 'category',
       data: xs,
-      axisLabel: { color: tc.text, rotate: xs.length > 12 ? 30 : 0 },
+      axisLabel: {
+        color: tc.text,
+        ...(rotated && { rotate: 30, width: labelWidth, overflow: 'truncate' as const }),
+      },
       axisLine: { lineStyle: { color: tc.axisLine } },
       axisTick: { lineStyle: { color: tc.axisLine } },
       splitArea: { show: true, areaStyle: { color: [tc.heatmapSplitArea] } },
@@ -2304,6 +2327,9 @@ export function buildHeatmapEChartOption(
       splitLine: { show: false },
     },
     visualMap: {
+      // ECharts 6 increased the default inset from 5 to 15, pushing the
+      // gradient into the tick labels with an unchanged bottom offset.
+      padding: 5,
       dimension: 3,
       min: 0,
       max: 1,

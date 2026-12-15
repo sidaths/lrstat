@@ -195,6 +195,7 @@ performance report and enabling the repository rules after the first run.
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
 | `npm run test:ci` | Exercise the CI tools with fixtures and a simulated GitHub API |
 | `npm run test:browser` | Run all six browser suites in installed Google Chrome |
+| `npm run test:visual` | Run the [chart visual checks](docs/ci.md#chart-visual-checks) from the catalog suite in Chrome |
 | `npm run check:privacy` | Scan tracked paths and indexed text. Append `-- --staged` to check only staged changes. |
 | `npm run check:assets` | Verify the local Parquet modules and compare welcome charts with the sample without rewriting them |
 | `npm run github:settings` | Audit repository settings using an administrator's GitHub CLI login. Read-only by default. |

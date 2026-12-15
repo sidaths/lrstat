@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+
+const card = (page, name) => page.locator('section.card').filter({
+  has: page.getByRole('heading', { name, exact: true }),
+});
+
+// Read the painted shapes, including rotation and the renderer's own padding.
+// A snapshot of our input options would miss changes to ECharts defaults.
+async function painted(plot) {
+  const page = plot.page();
+  const host = await plot.elementHandle();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const result = await page.waitForFunction(({ el, core: { echarts } }) => {
+    const chart = echarts.getInstanceByDom(el);
+    if (!chart?.getOption()?.series?.[0]?.data?.length || !chart.getZr().animation.isFinished()
+        || chart.getWidth() !== el.clientWidth) return false;
+
+    const items = chart.getZr().storage.getDisplayList().filter(item =>
+      !item.invisible && item.style.opacity !== 0);
+    const box = item => {
+      const rect = item.getBoundingRect().clone();
+      rect.applyTransform(item.getComputedTransform());
+      const { x, y, width, height } = rect;
+      return { x, y, right: x + width, bottom: y + height };
+    };
+    const labels = items.filter(item => item.type === 'tspan')
+      .map(item => ({ ...box(item), text: item.style.text, color: item.style.fill }));
+    const scale = items.find(item => item.style.fill?.type === 'linear');
+    return {
+      width: chart.getWidth(), height: chart.getHeight(), labels,
+      scale: scale && box(scale),
+      slices: items.filter(item => item.type === 'sector').length,
+    };
+  }, { el: host, core });
+  return result.jsonValue();
+}
+
+function inside(frame, labels) {
+  assert.ok(labels.length, 'no labels were painted');
+  for (const label of labels) {
+    assert.ok(label.x >= -1 && label.y >= -1 && label.right <= frame.width + 1 &&
+      label.bottom <= frame.height + 1, 'clipped ' + JSON.stringify(label));
+  }
+}
+
+function clearScale(frame, pattern) {
+  const ticks = frame.labels.filter(label => pattern.test(label.text));
+  inside(frame, ticks);
+  assert.ok(frame.scale, 'missing colour scale');
+  const gap = frame.scale.y - Math.max(...ticks.map(label => label.bottom));
+  assert.ok(gap >= 3, `only ${gap.toFixed(1)} px between ticks and scale`);
+  assert.ok(frame.scale.bottom <= frame.height, 'clipped colour scale');
+  return ticks;
+}
+
+async function decodePng(page, png) {
+  return page.evaluateHandle(async data => {
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return ctx;
+  }, png.toString('base64'));
+}
+
+// Baseline samples from the ECharts 5.6 rendering, at the centres of four
+// cells. Sample the screenshot so an empty or obscured canvas fails too.
+async function checkHeatmapPixels(plot, theme) {
+  const image = await decodePng(plot.page(), await plot.screenshot());
+  const actual = await plot.evaluate(async (el, ctx) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const chart = echarts.getInstanceByDom(el);
+    return [['2019', 'Jan'], ['2022', 'Jun'], ['2024', 'Nov'], ['2026', 'Dec']].map(cell => {
+      const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, cell);
+      return [...ctx.getImageData(x, y, 1, 1).data];
+    });
+  }, image);
+  const baseline = theme === 'dark'
+    ? [[33, 110, 112], [218, 133, 36], [244, 63, 63], [169, 147, 54]]
+    : [[196, 216, 173], [235, 156, 74], [189, 42, 62], [233, 199, 113]];
+  for (const [i, rgb] of baseline.entries()) {
+    assert.ok(rgb.every((v, c) => Math.abs(v - actual[i][c]) <= 2),
+      `heatmap cell ${i} expected ${rgb}, got ${actual[i]}`);
+  }
+}
+
+// Inspect the downloaded image independently of the live display list. Count
+// the centre pixels of the dashed line, avoiding fonts and antialiased edges.
+async function checkExport(page, panel, frame, dark) {
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    panel.getByRole('button', { name: /screenshot as PNG/ }).click(),
+  ]);
+  const ctx = await decodePng(page, await readFile(await file.path()));
+  const image = await panel.locator('.chart-host').evaluate(async (host, { ctx, dark }) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const chart = echarts.getInstanceByDom(host);
+    const tick = hour => chart.convertToPixel({ xAxisIndex: 0 }, hour);
+    // The sample median is 16:06:22. Use the real category positions so a
+    // line snapped to a whole hour will fail even on a phone.
+    const x = tick('16:00') + (tick('17:00') - tick('16:00')) * 382 / 3600;
+    const { width, height } = ctx.canvas;
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const columns = new Uint32Array(width);
+    const [r, g, b] = dark ? [251, 113, 133] : [194, 65, 12];
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === r && pixels[i + 1] === g && pixels[i + 2] === b) columns[i / 4 % width]++;
+    }
+    const count = columns.reduce((a, b) => a + b, 0);
+    const centre = columns.reduce((sum, n, col) => sum + n * (col + 0.5), 0) / count;
+    return { width, height, corner: [...pixels.slice(0, 4)], count, centre, target: x * 2 };
+  }, { ctx, dark });
+  assert.deepEqual([image.width, image.height], [frame.width * 2, frame.height * 2]);
+  assert.deepEqual(image.corner, dark ? [21, 25, 34, 255] : [255, 255, 255, 255]);
+  assert.ok(image.count > image.height / 3, 'missing median stroke in PNG');
+  // ZRender aligns strokes to the pixel grid before the 2x export.
+  assert.ok(Math.abs(image.centre - image.target) < 2, JSON.stringify(image));
+}
+
+export function registerChartVisualTests(openApp) {
+  const sample = '#/overview?sample=1';
+  for (const [width, theme] of [[390, 'dark'], [1320, 'light']]) {
+    const options = {
+      viewport: { width, height: 900 }, colorScheme: theme, locale: 'en-US', reducedMotion: 'reduce',
+    };
+    const visual = (name, run) => test(`chart visuals · ${width}px ${theme} · ${name}`, run);
+
+    visual('Overview heatmap separates the year ticks from the colour scale', async t => {
+      const page = await openApp(t, sample, options);
+      const plot = card(page, 'Shooting Activity: Year × Month').locator('.chart-host');
+      const frame = await painted(plot);
+      const ticks = clearScale(frame, /^20\d\d$/);
+      assert.ok(ticks.length >= 3);
+      assert.equal(ticks[0].color, theme === 'dark' ? '#cbd5e1' : '#334155');
+      assert.equal(frame.labels.filter(l => /^(Jan|Dec)$/.test(l.text)).length, 2);
+      await checkHeatmapPixels(plot, theme);
+    });
+
+    visual('Explorer rotates month labels clear of the heatmap scale', async t => {
+      const page = await openApp(t, '#/explorer?sample=1&e.type=heatmap&e.x=year_month&e.y=camera', options);
+      const frame = await painted(page.locator('.explorer-layout .chart-host'));
+      const ticks = clearScale(frame, /^20\d\d-\d\d$/);
+      assert.ok(ticks.length >= 2 && ticks[0].bottom - ticks[0].y > 20, 'expected rotated months');
+    });
+
+    visual('welcome heatmap retains the hours compared in the caption', async t => {
+      const page = await openApp(t, '', options);
+      await page.getByRole('button', { name: /Go to slide .*ISO after/ }).click();
+      const frame = await painted(page.locator('[data-slide="isoByHour"][data-active=true] .chart-host'));
+      const ticks = clearScale(frame, /^\d\d:00$/);
+      for (const hour of ['18:00', '19:00']) assert.ok(ticks.some(l => l.text === hour), hour);
+    });
+
+    visual('welcome map keeps its scale and range labels below the world', async t => {
+      const page = await openApp(t, '', options);
+      await page.getByRole('button', { name: /Go to slide .*Where have I taken/ }).click();
+      const plot = page.locator('[data-slide="countries"][data-active=true] .chart-host');
+      const frame = await painted(plot);
+      inside(frame, frame.labels);
+      assert.deepEqual(frame.labels.map(l => l.text).sort(), ['0', '496', 'High', 'Low']);
+      assert.ok(frame.scale.y > frame.height * 0.9 && frame.scale.bottom <= frame.height);
+      const low = frame.labels.find(l => l.text === 'Low');
+      const high = frame.labels.find(l => l.text === 'High');
+      assert.ok(low.right < frame.scale.x && high.x > frame.scale.right);
+      // Exclude the key. The ocean and countries without photos have
+      // neutral fills, while the US and other high counts are warm.
+      const image = await decodePng(page, await plot.screenshot());
+      const warmPixels = await image.evaluate(ctx => {
+        const { width, height } = ctx.canvas;
+        const pixels = ctx.getImageData(0, 0, width, height * 0.8).data;
+        let count = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] - pixels[i + 2] > 70) count++;
+        }
+        return count;
+      });
+      assert.ok(warmPixels > 100, 'missing highlighted countries');
+    });
+
+    visual('welcome focal medians reveal one badge at a time above the plot', async t => {
+      const page = await openApp(t, '', options);
+      await page.getByRole('button', { name: /Go to slide .*shoot wider/ }).click();
+      const plot = page.locator('[data-slide="focal"][data-active=true] .chart-host');
+      const badges = frame => frame.labels.filter(l => l.text.startsWith('Median:'));
+      assert.equal(badges(await painted(plot)).length, 0);
+      const readings = [];
+      for (let i = 0; i < 2; i++) {
+        await plot.press('ArrowDown');
+        const frame = await painted(plot);
+        const visible = badges(frame);
+        assert.equal(visible.length, 1);
+        inside(frame, visible);
+        assert.ok(visible[0].bottom < 30, 'badge intrudes into plot');
+        readings.push(visible[0].text);
+      }
+      assert.deepEqual(readings.sort(), ['Median: 35 mm', 'Median: 50 mm']);
+    });
+
+    visual('hourly median badge and exported stroke match the sample', async t => {
+      const page = await openApp(t, sample, options);
+      const panel = card(page, 'Shooting Cadence by Hour of Day');
+      const frame = await painted(panel.locator('.chart-host'));
+      inside(frame, frame.labels.filter(l => l.text === 'Median: 16:06'));
+      await checkExport(page, panel, frame, theme === 'dark');
+    });
+
+    visual('flag doughnut has three readable percentages and a separate key', async t => {
+      const page = await openApp(t, sample, options);
+      const frame = await painted(card(page, 'Pick / Reject Flags').locator('.chart-host'));
+      const values = frame.labels.filter(l => /\d%$/.test(l.text));
+      const key = frame.labels.filter(l => /^(Unflagged|Picked|Rejected)$/.test(l.text));
+      assert.equal(frame.slices, 3);
+      assert.equal(values.length, 3, JSON.stringify(frame.labels.map(l => l.text)));
+      assert.equal(key.length, 3);
+      inside(frame, [...values, ...key]);
+      assert.ok(Math.max(...values.map(l => l.bottom)) < Math.min(...key.map(l => l.y)));
+    });
+  }
+
+  test('chart visuals · paged camera keys fit below the bars and rejoin after resize', async t => {
+    const page = await openApp(t, sample, { viewport: { width: 390, height: 844 } });
+    const panel = card(page, 'Shots per Year by Camera Model');
+    const plot = panel.locator('.chart-host');
+    const next = panel.getByRole('button', { name: 'Next legend page' });
+    const entries = async () => {
+      const frame = await painted(plot);
+      const years = frame.labels.filter(l => /^20\d\d$/.test(l.text));
+      const names = frame.labels.filter(l => /[A-Za-z]/.test(l.text));
+      inside(frame, names);
+      assert.ok(years.length && Math.max(...years.map(l => l.bottom)) + 3 < Math.min(...names.map(l => l.y)));
+      return names.map(l => l.text);
+    };
+    await next.waitFor();
+    const labels = await entries();
+    while (await next.isEnabled()) {
+      await next.click();
+      labels.push(...await entries());
+      assert.ok(labels.length <= 7, 'duplicate cameras after page change');
+    }
+    assert.equal(new Set(labels).size, 7);
+    await page.setViewportSize({ width: 1320, height: 900 });
+    await next.waitFor({ state: 'hidden' });
+    assert.deepEqual((await entries()).sort(), labels.sort());
+  });
+}

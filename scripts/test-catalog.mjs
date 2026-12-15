@@ -5,6 +5,7 @@ import { tableFromIPC, tableToIPC, vectorFromArray } from 'apache-arrow';
 import { readParquet, Table, writeParquet } from 'parquet-wasm/node';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { registerChartVisualTests } from './chart-visual-cases.mjs';
 import { registerRuleEditTests } from './cleanup-rule-edit-cases.mjs';
 import { registerTableTests } from './cleanup-table-cases.mjs';
 import { registerLensTests } from './cleanup-lens-cases.mjs';
@@ -28,8 +29,8 @@ after(async () => {
   await server?.close();
 });
 
-async function openApp(t, fragment = '') {
-  const context = await browser.newContext({ serviceWorkers: 'block' });
+async function openApp(t, fragment = '', options = {}) {
+  const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
   t.after(() => context.close());
   const page = await context.newPage();
   const errors = [];
@@ -412,6 +413,7 @@ test('the Cleanup heading, subtitle and category buttons centre on the panel at 
 });
 
 const cleanupHelpers = { test, openSampleCameras, readWorkspace, failNextWorkspaceWrite };
+registerChartVisualTests(openApp);
 registerLensTests({ ...cleanupHelpers, openApp, selectFile, snapshot });
 registerTableTests({ ...cleanupHelpers, openApp, selectFile, snapshot });
 registerMappingTests(cleanupHelpers);

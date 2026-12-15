@@ -435,6 +435,25 @@ describe('chartOptions theming', () => {
     expect(hStacked100.series[1].data).toEqual([70, 40]);
   });
 
+  it('shortens pie labels only when all names are visible in the key', () => {
+    const pie = (count: number) => buildSeriesOption(
+      { chartType: 'pie', metric: 'count' },
+      Array.from({ length: count }, (_, i) => ({
+        x_val: `Model ${i}`, series_val: 'Total', metric_val: 1, row_count: 1,
+      })), 'light'
+    );
+    const small = pie(3);
+    expect(resolveResponsiveLegend(small, 300).option.series).toMatchObject([
+      { label: { formatter: '{d}%' } },
+    ]);
+    expect(resolveResponsiveLegend(small, 700).option.series).toMatchObject([
+      { label: { formatter: '{b}: {d}%' } },
+    ]);
+    const many = resolveResponsiveLegend(pie(20), 300);
+    expect(many.totalPages).toBeGreaterThan(1);
+    expect(many.option.series).toMatchObject([{ label: { formatter: '{b}: {d}%' } }]);
+  });
+
   it('uses 1-row plain, balanced 2-row plain, or unified 2-row paged legends', () => {
     const shortNames = ['Sony A7 IV', 'Canon R5'];
     expect(computeLegendLayout(shortNames, 640)).toEqual({
@@ -729,6 +748,14 @@ describe('chartOptions theming', () => {
       'dark'
     ) as { tooltip: { formatter?: unknown } };
     expect(barOpt.tooltip.formatter).toBeUndefined();
+  });
+
+  it('bounds the space taken by long rotated gear labels on a heatmap', () => {
+    const chart = buildHeatmapEChartOption(Array.from({ length: 16 }, (_, i) => ({
+      x_val: `Camera ${i} with a very long lens description`, y_val: 'Jan', metric_val: 1,
+    })), 'dark');
+    expect(chart.xAxis).toMatchObject({ axisLabel: { rotate: 30, width: 84, overflow: 'truncate' } });
+    expect(chart.grid).toMatchObject({ bottom: 56 + 84 / 2 });
   });
 
   it('sizes heatmap left grid margin to Y-axis labels and caps long labels responsively', () => {
