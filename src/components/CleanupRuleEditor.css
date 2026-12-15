@@ -1,0 +1,60 @@
+.cleanup-rule-editor {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: 10px;
+}
+
+.cleanup-rule-editor .error-banner {
+  overflow-wrap: anywhere;
+}
+
+.cleanup-rule-editor form,
+.rule-form-actions,
+.rule-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cleanup-rule-editor form {
+  flex-wrap: wrap;
+}
+
+.cleanup-rule-editor form .input {
+  flex: 1 1 160px;
+  min-inline-size: 0;
+}
+
+.rule-row-actions {
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.rule-row-actions .btn {
+  flex: none;
+  inline-size: 28px;
+  padding-inline: 6px;
+}
+
+.cleanup-rule-editor .data-table tbody td:is(:first-child, :last-child):not([colspan]) {
+  inline-size: 1%;
+  white-space: nowrap;
+}
+
+@container (max-width: 540px) {
+  /* Give short camera codes and brands room beside the two actions,
+     even when the other column contains much longer lens names. */
+  .cleanup-rule-editor td:is(:nth-child(2), :nth-child(3)) {
+    min-inline-size: min(7em, 30cqi);
+  }
+
+  .cleanup-rule-editor form .input,
+  .rule-form-actions {
+    min-inline-size: 100%;
+  }
+
+  .rule-form-actions .btn {
+    flex: 1;
+  }
+}

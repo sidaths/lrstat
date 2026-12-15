@@ -255,8 +255,8 @@ export function App() {
                 <div className="sample-banner-text">
                   <span className="badge badge-sample">Sample Catalog</span>
                   <span>
-                    Exploring {metadata.totalRows.toLocaleString()} synthetic items — your browser
-                    cache is untouched.
+                    Exploring {metadata.totalRows.toLocaleString()} synthetic items. Your cached catalog
+                    stays intact. Global cleanup edits are saved across catalogs.
                   </span>
                 </div>
                 <div className="sample-banner-actions">
@@ -375,6 +375,7 @@ export function App() {
                 )}
                 {activeTab === 'cleanup' && (
                   <CleanupManagerView
+                    needs={duckdbEngine.cleanupNeeds}
                     field={navigation.cleanup}
                     onChangeField={cleanup => navigate({ cleanup })}
                     key={snapshotId}
@@ -385,6 +386,8 @@ export function App() {
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
                     }}
                     onChangeRules={session.changeRules}
+                    cleanupReceipt={session.cleanupReceipt}
+                    reverseCleanupEdit={session.reverseCleanupEdit}
                   />
                 )}
               </Suspense>

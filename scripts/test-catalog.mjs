@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { tableFromIPC, tableToIPC } from 'apache-arrow';
+import { tableFromIPC, tableToIPC, vectorFromArray } from 'apache-arrow';
 import { readParquet, Table, writeParquet } from 'parquet-wasm/node';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { registerRuleEditTests } from './cleanup-rule-edit-cases.mjs';
+import { registerTableTests } from './cleanup-table-cases.mjs';
+import { registerMappingTests } from './cleanup-mapping-cases.mjs';
+import { registerValueTests } from './cleanup-value-cases.mjs';
 
 let browser, server, origin, photos;
 before(async () => {
@@ -37,8 +41,13 @@ async function openApp(t, fragment = '') {
   return page;
 }
 
-function snapshot(name, count) {
-  const ipc = tableToIPC(photos.slice(0, count), 'stream');
+function snapshot(name, count, columns = {}) {
+  let rows = photos.slice(0, count);
+  for (const [key, values] of Object.entries(columns)) {
+    assert.equal(values.length, count, key);
+    rows = rows.setChild(key, vectorFromArray(values, rows.getChild(key).type));
+  }
+  const ipc = tableToIPC(rows, 'stream');
   const buffer = Buffer.from(writeParquet(Table.fromIPCStream(ipc)));
   return { name, mimeType: 'application/octet-stream', buffer };
 }
@@ -146,6 +155,19 @@ test('a failed save leaves the live database, download and subsequent boot on A'
 });
 
 const readWorkspace = page => page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')));
+
+// Fail one workspace write so the same action can be retried.
+async function failNextWorkspaceWrite(page) {
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key !== 'lrstat.workspace.v1') return write.call(this, key, value);
+      Storage.prototype.setItem = write;
+      throw new DOMException('Full', 'QuotaExceededError');
+    };
+  });
+}
+
 async function importWorkspace(page, rules, theme) {
   await page.locator('input[accept*=".json"]').setInputFiles({
     name: 'workspace.json', mimeType: 'application/json',
@@ -195,6 +217,7 @@ test('sample actions cannot retire the worker during a pending cleanup edit', as
   const page = await openApp(t);
   await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
   await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+  await page.getByRole('button', { name: 'Camera rules', exact: true }).click();
   await page.evaluate(async () => {
     const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
     const apply = db.applyCleanupRules.bind(db);
@@ -222,6 +245,7 @@ test('a bad pattern or failed workspace write keeps the last good rules and rows
   await selectFile(page, a);
   await checkCatalog(page, a, 3);
   await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+  await page.getByRole('button', { name: 'Camera rules', exact: true }).click();
   const pattern = page.getByPlaceholder(/^Regex pattern/).first();
   const replacement = page.getByPlaceholder('Replacement (empty to strip)').first();
   const add = page.getByRole('button', { name: 'Add Regex', exact: true });
@@ -251,6 +275,7 @@ test('a bad pattern or failed workspace write keeps the last good rules and rows
   assert.ok(!(await cameras()).includes('Unsaved camera'));
   assert.deepEqual(await readWorkspace(page), good);
   await page.reload();
+  await page.getByRole('button', { name: 'Camera rules', exact: true }).click();
   await page.getByPlaceholder(/^Regex pattern/).first().waitFor();
   await page.getByRole('link', { name: 'Overview' }).click();
   await checkCatalog(page, a, 3);
@@ -330,4 +355,400 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   const lines = csv.trim().split(/\r?\n/).slice(1);
   assert.ok(lines.length && lines.every(line => line.includes('"One model"')));
   assert.equal(lines.reduce((n, line) => n + Number(line.split(',').at(-1)), 0), 3);
+});
+
+async function openSampleCameras(t) {
+  const page = await openApp(t);
+  await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
+  await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+  const cameras = page.getByRole('region', { name: 'Cameras', exact: true });
+  const rename = cameras.getByRole('button', { name: 'Rename ILCE-7RM3', exact: true });
+  await rename.waitFor({ timeout: 8000 });
+  const search = cameras.getByRole('searchbox', { name: 'Search cameras', exact: true });
+  const name = cameras.getByLabel('Display name', { exact: true });
+  const save = cameras.getByRole('button', { name: 'Save global rename', exact: true });
+  const merge = cameras.getByRole('checkbox', { name: 'Merge these names', exact: true });
+  const undo = cameras.getByRole('button', { name: 'Undo', exact: true });
+  const redo = cameras.getByRole('button', { name: 'Redo', exact: true });
+  const rules = cameras.getByRole('button', { name: 'Camera rules', exact: true });
+  const back = cameras.getByRole('button', { name: 'Camera list', exact: true });
+  return { page, cameras, rename, search, name, save, merge, undo, redo, rules, back };
+}
+
+async function addPattern(scope, pattern, replacement) {
+  await scope.getByPlaceholder(/^Regex pattern/).first().fill(pattern);
+  await scope.getByPlaceholder('Replacement (empty to strip)').first().fill(replacement);
+  await scope.getByRole('button', { name: 'Add Regex', exact: true }).click();
+}
+
+test('the Cleanup heading, subtitle and category buttons centre on the panel at every width', async t => {
+  const { page } = await openSampleCameras(t);
+  const panel = page.locator('.cleanup-categories');
+  for (const width of [320, 390, 674, 806, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const result = await panel.evaluate(card => {
+      const box = card.getBoundingClientRect();
+      const centre = box.left + box.width / 2;
+      const title = card.querySelector('.card-title').getBoundingClientRect();
+      const reset = card.querySelector('.card-actions').getBoundingClientRect();
+      const offsets = ['.card-title', '.card-subtitle', '.segmented'].map(selector => {
+        const element = card.querySelector(selector);
+        const rect = element.getBoundingClientRect();
+        return Math.abs(rect.left + rect.width / 2 - centre);
+      });
+      return {
+        offsets, aligned: getComputedStyle(card.querySelector('.card-title')).textAlign,
+        overlap: title.right > reset.left && title.bottom > reset.top,
+        fits: card.scrollWidth <= card.clientWidth && [...card.querySelectorAll('button')]
+          .every(el => el.scrollWidth <= el.clientWidth + 1),
+      };
+    });
+    assert.equal(result.aligned, 'center');
+    assert.ok(result.offsets.every(n => n < 1) && !result.overlap && result.fits, JSON.stringify({ width, result }));
+  }
+});
+
+const cleanupHelpers = { test, openSampleCameras, readWorkspace, failNextWorkspaceWrite };
+registerTableTests({ ...cleanupHelpers, openApp, selectFile, snapshot });
+registerMappingTests(cleanupHelpers);
+registerValueTests(cleanupHelpers);
+registerRuleEditTests(cleanupHelpers);
+
+test('camera rename previews hidden merge targets and keeps the draft after a failed save', async t => {
+  const { page, cameras, rename, search, name, save, merge } = await openSampleCameras(t);
+  const rows = cameras.getByRole('row').filter({ has: page.getByRole('button', { name: /^Rename / }) });
+  assert.equal(await rows.count(), 7);
+  // Searching the list must not hide a collision from the preview.
+  await search.fill('ILCE-7RM3');
+  assert.equal(await rows.count(), 1);
+  await rename.click();
+  const before = await readWorkspace(page);
+  await name.fill('Fujifilm X100F');
+  await cameras.getByText(/643 items would change/).waitFor();
+  await cameras.getByText(/618 items already use/).waitFor();
+  assert.equal(await save.isDisabled(), true);
+  await merge.check();
+  assert.equal(await save.isEnabled(), true);
+  await name.fill('My Sony');
+  await merge.waitFor({ state: 'hidden' });
+  assert.deepEqual(await readWorkspace(page), before);
+
+  await failNextWorkspaceWrite(page);
+  await save.click();
+  await cameras.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
+  assert.equal(await name.inputValue(), 'My Sony');
+  assert.deepEqual(await readWorkspace(page), before);
+  const renamed = rows.filter({ hasText: 'My Sony' });
+  assert.equal(await renamed.count(), 0);
+  await save.click();
+  await renamed.waitFor();
+  await page.reload();
+  await renamed.waitFor();
+  assert.match(await renamed.innerText(), /Global rename/);
+  assert.doesNotMatch(await renamed.innerText(), /Last edit/);
+});
+
+test('camera search and Undo survive a trip to rules and a failed Undo can be retried', async t => {
+  const { page, cameras, rename, search, name, save, undo, rules, back } = await openSampleCameras(t);
+  const before = await readWorkspace(page);
+  await search.fill('ILCE-7RM3');
+  await rename.click();
+  await name.fill('My Sony');
+  await save.click();
+  const row = cameras.getByRole('row').filter({ hasText: 'ILCE-7RM3' });
+  await row.filter({ hasText: 'My Sony' }).waitFor();
+  const saved = await readWorkspace(page);
+  await rules.click();
+  await back.click();
+  assert.equal(await search.inputValue(), 'ILCE-7RM3');
+
+  await failNextWorkspaceWrite(page);
+  await undo.click();
+  await cameras.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
+  assert.match(await row.innerText(), /My Sony/);
+  assert.deepEqual(await readWorkspace(page), saved);
+  await undo.click();
+  await row.getByText('Sony α7R III', { exact: true }).waitFor();
+  assert.ok(await undo.isVisible());
+  assert.equal(await undo.isDisabled(), true);
+  assert.deepEqual(await readWorkspace(page), before);
+});
+
+test('camera Redo survives Overview and a failed retry, then restores Last edit and Undo', async t => {
+  const { page, cameras, rename, name, save, undo, redo, rules, back } = await openSampleCameras(t);
+  const row = cameras.getByRole('row').filter({ hasText: 'ILCE-7RM3' });
+  assert.ok(await redo.isVisible());
+  assert.ok(await redo.isDisabled());
+  await rename.click();
+  await name.fill('My Sony');
+  await save.click();
+  await row.getByText('My Sony', { exact: true }).waitFor();
+  const saved = (await readWorkspace(page)).cleanupRules;
+  assert.ok(await redo.isDisabled());
+  await undo.click();
+  await row.getByText('Sony α7R III', { exact: true }).waitFor();
+  const undone = (await readWorkspace(page)).cleanupRules;
+  assert.ok(await redo.isEnabled());
+  assert.doesNotMatch(await row.innerText(), /Global rename/);
+
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await page.locator('.kpi-value').first().waitFor();
+  await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+  await rules.click();
+  assert.ok(await redo.isEnabled());
+  await failNextWorkspaceWrite(page);
+  await redo.click();
+  await cameras.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
+  assert.deepEqual((await readWorkspace(page)).cleanupRules, undone);
+  assert.ok(await redo.isEnabled());
+  assert.ok(await undo.isDisabled());
+  await redo.click();
+  await back.click();
+  await row.getByText('My Sony', { exact: true }).waitFor();
+  assert.match(await row.innerText(), /Last edit.*Sony α7R III\s*→\s*My Sony/s);
+  assert.match(await row.innerText(), /Global rename/);
+  assert.deepEqual((await readWorkspace(page)).cleanupRules, saved);
+  assert.ok(await redo.isDisabled());
+  assert.ok(await undo.isEnabled());
+});
+
+test('camera name steps distinguish changes from an overridden database suggestion', async t => {
+  const { cameras, rename, name, save } = await openSampleCameras(t);
+  const why = cameras.getByRole('button', { name: 'Why this name for ILCE-7RM3?' });
+  const steps = cameras.getByRole('list', { name: 'How ILCE-7RM3 is displayed' }).getByRole('listitem');
+  const labels = async () => (await steps.allInnerTexts()).map(text => text.match(/Changed|Overridden/g) ?? []);
+  const phone = cameras.getByRole('row').filter({ hasText: 'iPhone11,2' });
+  assert.doesNotMatch(await phone.innerText(), /Global rename/);
+  await why.click();
+  assert.deepEqual(await labels(), [[], [], ['Changed'], ['Changed']]);
+  await why.click();
+  await rename.click();
+  await name.fill('My Sony');
+  await save.click();
+  await cameras.getByRole('row').getByText('My Sony', { exact: true }).waitFor();
+  await why.click();
+  assert.deepEqual(await labels(), [[], ['Changed'], ['Overridden'], []]);
+  assert.match(await steps.nth(1).innerText(), /My Sony/);
+  assert.match(await steps.nth(2).innerText(), /Sony Alpha 7R III/);
+  await cameras.getByText(/Global rename.*all catalogs/).waitFor();
+  await steps.nth(2).getByRole('button').click();
+  const match = cameras.getByRole('row').filter({ hasText: 'ILCE-7RM3' });
+  assert.match(await match.innerText(), /Sony Alpha 7R III.*Global rename.*My Sony/s);
+});
+
+test('camera name details follow actual database and formatting steps into the rules editor', async t => {
+  const { cameras, back } = await openSampleCameras(t);
+  const why = cameras.getByRole('button', { name: 'Why this name for ILCE-7RM3?' });
+  await why.click({ timeout: 4000 });
+  const steps = cameras.getByRole('list', { name: 'How ILCE-7RM3 is displayed' });
+  const entries = steps.getByRole('listitem');
+  assert.equal(await entries.count(), 4);
+  assert.match(await entries.nth(2).innerText(), /Sony Alpha 7R III/);
+  assert.match(await entries.nth(3).innerText(), /Sony α7R III/);
+  await entries.nth(3).getByRole('button').click();
+  await cameras.getByRole('button', { name: 'Add Post-Regex' }).waitFor();
+  await back.click();
+  assert.equal(await why.getAttribute('aria-expanded'), 'true');
+
+  // A long alias list should open on the actual matching rule.
+  await cameras.getByRole('button', { name: 'Why this name for iPhone11,2?' }).click();
+  const phone = cameras.getByRole('list', { name: 'How iPhone11,2 is displayed' });
+  await phone.getByRole('button', { name: /Exact aliases/ }).press('Enter');
+  const selected = cameras.getByRole('button', { name: /Exact aliases/, pressed: true });
+  assert.ok(await selected.evaluate(el => document.activeElement === el));
+  const alias = cameras.getByRole('checkbox', { name: 'Toggle alias iPhone11,2', exact: true });
+  assert.ok(await alias.evaluate(el => {
+    const row = el.getBoundingClientRect();
+    const table = el.closest('table');
+    return row.top > table.tHead.getBoundingClientRect().bottom &&
+      row.bottom <= table.parentElement.getBoundingClientRect().bottom;
+  }));
+});
+
+test('camera rules mark affected rows and Undo after visiting Overview preserves the earlier pattern', async t => {
+  const { page, cameras, rename, search, name, save, undo, redo, rules, back } = await openSampleCameras(t);
+  assert.ok(await undo.isVisible());
+  assert.ok(await undo.isDisabled());
+  await search.fill('Canon');
+  await rules.click();
+  assert.ok(await undo.isVisible());
+  assert.ok(await undo.isDisabled());
+  await addPattern(cameras, '^ILCE-', 'Camera ');
+  await cameras.getByRole('status').filter({ hasText: /643 items/ }).waitFor();
+  assert.ok(await undo.isEnabled());
+  const afterPattern = (await readWorkspace(page)).cleanupRules;
+  const view = cameras.getByRole('button', { name: 'View 1 changed camera', exact: true });
+  const [viewHeight, undoHeight, redoHeight] = await Promise.all([view, undo, redo].map(action =>
+    action.evaluate(el => el.getBoundingClientRect().height)));
+  assert.ok(viewHeight > 0);
+  assert.equal(undoHeight, viewHeight, 'Undo and View should match in height');
+  assert.equal(redoHeight, viewHeight, 'Redo and View should match in height');
+  await view.click();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await cameras.getByRole('button', { name: /^Rename / }).count(), 1);
+  const row = cameras.getByRole('row').filter({ hasText: 'ILCE-7RM3' });
+  await row.filter({ hasText: 'Last edit' }).waitFor();
+  assert.match(await row.innerText(), /Sony α7R III\s*→\s*Camera 7RM3/);
+
+  await cameras.getByRole('button', { name: 'Show all' }).click();
+  assert.equal(await cameras.getByRole('button', { name: /^Rename / }).count(), 7);
+  await view.click();
+  await rename.click();
+  await name.fill('My Sony');
+  await save.click();
+  await row.getByText('My Sony', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await page.locator('.kpi-value').first().waitFor();
+  await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+  await rules.click();
+  await undo.click();
+  await back.click();
+  await row.getByText('Camera 7RM3', { exact: true }).waitFor();
+  assert.deepEqual((await readWorkspace(page)).cleanupRules, afterPattern);
+  assert.ok(await undo.isDisabled());
+  assert.ok(await redo.isEnabled());
+
+  // Resetting the remaining pattern must also retire the undone exact rename.
+  await rules.click();
+  await page.getByRole('button', { name: 'Reset all cleanup rules', exact: true }).click();
+  await page.locator('dialog:modal').getByRole('button', { name: 'Reset all rules', exact: true }).click();
+  await back.click();
+  await row.getByText('Sony α7R III', { exact: true }).waitFor();
+  assert.ok(await redo.isDisabled());
+});
+
+test('Undo covers unmatched camera rules, survives a failed save and expires on a country edit', async t => {
+  const { page, cameras, undo, redo, rules, rename } = await openSampleCameras(t);
+  const before = (await readWorkspace(page)).cleanupRules;
+  await rules.click();
+  await addPattern(cameras, '^AbsentModel$', 'New model');
+  const pattern = cameras.getByRole('checkbox', { name: 'Toggle regex ^AbsentModel$', exact: true });
+  await pattern.waitFor();
+  assert.ok(await undo.isVisible());
+  assert.ok(await undo.isEnabled());
+  await failNextWorkspaceWrite(page);
+  await addPattern(cameras, '^ILCE-', 'Unsaved ');
+  await cameras.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
+  await undo.click();
+  await pattern.waitFor({ state: 'hidden' });
+  assert.deepEqual((await readWorkspace(page)).cleanupRules, before);
+  assert.ok(await redo.isEnabled());
+
+  // Another committed edit must retire the older action.
+  await addPattern(cameras, '^AbsentModel$', 'Different model');
+  await pattern.waitFor();
+  assert.ok(await undo.isEnabled());
+  assert.ok(await redo.isDisabled());
+  const categories = page.getByRole('group', { name: 'Rule category' });
+  await categories.getByRole('button', { name: 'Countries' }).click();
+  const countries = page.getByRole('region', { name: 'Countries', exact: true });
+  await countries.getByRole('button', { name: 'Country rules', exact: true }).click();
+  await addPattern(countries, '^England$', 'United Kingdom');
+  await countries.getByRole('checkbox', { name: 'Toggle regex ^England$', exact: true }).waitFor();
+  await categories.getByRole('button', { name: 'Camera Models' }).click();
+  await rename.waitFor();
+  assert.ok(await undo.isDisabled());
+});
+
+test('global reset requires confirmation and only a confirmed reset retires camera Undo', async t => {
+  const { page, cameras, rename, name, save, undo, rules, back } = await openSampleCameras(t);
+  const defaults = (await readWorkspace(page)).cleanupRules;
+  await rename.click();
+  await name.fill('My Sony');
+  await save.click();
+  const row = cameras.getByRole('row').filter({ hasText: 'ILCE-7RM3' });
+  await row.getByText('My Sony', { exact: true }).waitFor();
+  const edited = (await readWorkspace(page)).cleanupRules;
+  await rules.click();
+  const reset = page.getByRole('button', { name: 'Reset all cleanup rules', exact: true });
+  const dialog = page.locator('dialog:modal');
+  await reset.click();
+  await dialog.getByRole('heading', { name: 'Reset all cleanup rules?', exact: true }).waitFor();
+  const warning = await dialog.innerText();
+  assert.match(warning, /all catalogs/i);
+  assert.match(warning, /lens decisions/i);
+  assert.match(warning, /Camera Models/);
+  assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).evaluate(b => document.activeElement === b), true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual((await readWorkspace(page)).cleanupRules, edited);
+  assert.ok(await undo.isEnabled());
+
+  const confirm = dialog.getByRole('button', { name: 'Reset all rules', exact: true });
+  await failNextWorkspaceWrite(page);
+  await reset.click();
+  await confirm.click();
+  await page.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
+  assert.deepEqual((await readWorkspace(page)).cleanupRules, edited);
+  assert.ok(await undo.isEnabled());
+
+  await reset.click();
+  await confirm.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await back.click();
+  await row.getByText('Sony α7R III', { exact: true }).waitFor();
+  assert.deepEqual((await readWorkspace(page)).cleanupRules, defaults);
+  assert.ok(await undo.isDisabled());
+});
+
+test('fullscreen camera editor keeps merge approval reachable and handles Escape before the panel', async t => {
+  const { page, cameras, rename, search, name, merge } = await openSampleCameras(t);
+  await page.setViewportSize({ width: 390, height: 390 });
+  await cameras.getByRole('button', { name: /^View Cameras .* full screen$/ }).click();
+  const exit = cameras.getByRole('button', { name: /^Exit full screen for Cameras/ });
+  await search.fill('ILCE-7RM3');
+  await rename.click();
+  await name.fill('Fujifilm X100F');
+  await merge.waitFor();
+  await page.keyboard.press('Tab');
+  // A sticky Save bar can cover a focused checkbox that Playwright considers visible.
+  assert.ok(await merge.evaluate(box => {
+    const { left, right, top, bottom } = box.getBoundingClientRect();
+    return document.activeElement === box && [top + 1, bottom - 1].every(y =>
+      document.elementFromPoint((left + right) / 2, y) === box);
+  }));
+  await page.keyboard.press('Escape');
+  await rename.and(page.locator(':focus')).waitFor();
+  assert.equal(await name.count(), 0);
+  assert.equal(await search.inputValue(), 'ILCE-7RM3');
+  // With one matching row, Rename is last and Tab should wrap to search.
+  await page.keyboard.press('Tab');
+  assert.ok(await search.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  assert.ok(await exit.isVisible());
+  await rename.click();
+  await name.press('Shift+Tab');
+  await exit.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await rename.and(page.locator(':focus')).waitFor();
+  assert.ok(await exit.isVisible());
+});
+
+test('a late camera preview cannot bypass the current merge warning', async t => {
+  const { page, rename, name, merge, save } = await openSampleCameras(t);
+  await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const preview = db.previewCameraRename.bind(db);
+    db.previewCameraRename = async (...args) => {
+      const result = await preview(...args);
+      if (args[3] === 'Earlier') await new Promise(done => { window.finishPreview = done; });
+      return result;
+    };
+  });
+  await rename.click();
+  await name.fill('Earlier');
+  await page.waitForFunction(() => !!window.finishPreview);
+  await name.fill('Fujifilm X100F');
+  await merge.waitFor();
+  await page.evaluate(() => window.finishPreview());
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await save.isDisabled(), true);
+  await merge.check();
+  await name.fill('Earlier still');
+  assert.equal(await save.isDisabled(), true);
+  await name.fill('Fujifilm X100F');
+  await merge.waitFor();
+  assert.equal(await merge.isChecked(), false);
+  assert.equal(await save.isDisabled(), true);
 });

@@ -1,0 +1,172 @@
+.review-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--bg-elevated);
+}
+
+.camera-review .review-columns th {
+  position: static;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: normal;
+}
+
+.column-controls,
+.column-controls button,
+.review-query-row,
+.review-query,
+.review-query button {
+  display: flex;
+  align-items: center;
+}
+
+.column-controls button,
+.review-query button {
+  padding: 3px;
+  color: var(--text-secondary);
+  gap: 5px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  min-block-size: 24px;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: start;
+}
+
+.column-controls button:first-child {
+  margin-inline-start: -3px;
+}
+
+.column-controls svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.column-controls .column-filter {
+  padding-inline: 5px;
+}
+
+.num .column-controls {
+  justify-content: flex-end;
+}
+
+.column-controls button:hover:enabled,
+.review-query button:hover:enabled,
+.column-controls [aria-expanded='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.column-controls button:is(:hover:enabled, [aria-expanded='true']) svg,
+.review-head [aria-sort] button:first-child,
+.review-head [aria-sort] button:first-child svg {
+  color: var(--accent);
+}
+
+.column-short {
+  display: none;
+}
+
+.review-query-row {
+  contain: inline-size;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: 12px;
+  max-block-size: 92px;
+  overflow: auto;
+  text-align: start;
+}
+
+.review-query {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.review-query > span:first-child {
+  max-inline-size: 10em;
+  overflow-wrap: normal;
+  flex-shrink: 0;
+}
+
+.review-query .camera-search {
+  flex: 0 1 154px;
+}
+
+.review-query .camera-search .input {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+/* The adjacent button clears the text and closes the filter in one step. */
+.review-query input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.review-query .camera-search svg {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+@container (max-width: 710px) {
+  .column-short {
+    display: inline;
+  }
+
+  .column-long {
+    display: none;
+  }
+
+  .camera-review .review-columns th {
+    padding-inline: 5px;
+  }
+
+  .column-controls button {
+    gap: 2px;
+  }
+
+  /* Keep controls for columns that move into compact rows. */
+  .camera-review .data-table,
+  .review-head,
+  .review-queries,
+  .review-queries td {
+    display: block;
+  }
+
+  .camera-review tbody {
+    display: table;
+    inline-size: 100%;
+    border-collapse: collapse;
+  }
+
+  .review-columns {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .camera-review .review-columns th {
+    min-inline-size: max-content;
+    border: 0;
+  }
+
+  .review-columns th[data-control] {
+    display: none;
+  }
+}
+
+@container (max-width: 440px) {
+  .camera-review .review-columns th {
+    padding-inline: 4px;
+  }
+
+  .column-controls button:first-child {
+    max-inline-size: 100%;
+    padding-inline: 2px;
+    margin-inline-start: -2px;
+  }
+}
