@@ -416,6 +416,20 @@ registerMappingTests(cleanupHelpers);
 registerValueTests(cleanupHelpers);
 registerRuleEditTests(cleanupHelpers);
 
+test('Cleanup category activation keeps keyboard focus and tab order', async t => {
+  const { page } = await openSampleCameras(t);
+  const categories = page.getByRole('group', { name: 'Rule category' });
+  const lensBrands = categories.getByRole('button', { name: 'Lens Brands', exact: true });
+  await categories.getByRole('button', { name: 'Camera Brands', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await lensBrands.evaluate(button => button === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await page.getByRole('region', { name: 'Lens Brands', exact: true }).waitFor();
+  assert.equal(await lensBrands.evaluate(button => button === document.activeElement), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await categories.locator(':focus').innerText(), 'Crop Factors');
+});
+
 test('camera rename previews hidden merge targets and keeps the draft after a failed save', async t => {
   const { page, cameras, rename, search, name, save, merge } = await openSampleCameras(t);
   const rows = cameras.getByRole('row').filter({ has: page.getByRole('button', { name: /^Rename / }) });

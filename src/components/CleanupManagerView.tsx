@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { PanelHeader } from './PanelCard';
 import { CleanupReview } from './CleanupReview';
 import { CleanupRuleEditor } from './CleanupRuleEditor';
@@ -70,9 +70,10 @@ interface CleanupManagerViewProps {
 }
 
 export function CleanupManagerView(props: CleanupManagerViewProps) {
+  const categoryToFocus = useRef<CleanupField | null>(null);
   // Traversal can change fields without a click. Keep unfinished aliases
   // and regexes scoped to their original field.
-  return <CleanupFieldEditor key={props.field} {...props} />;
+  return <CleanupFieldEditor key={props.field} {...props} categoryToFocus={categoryToFocus} />;
 }
 
 function CleanupFieldEditor({
@@ -85,13 +86,22 @@ function CleanupFieldEditor({
   onChangeRules,
   cleanupReceipt,
   reverseCleanupEdit,
-}: CleanupManagerViewProps) {
+  categoryToFocus,
+}: CleanupManagerViewProps & { categoryToFocus: RefObject<CleanupField | null> }) {
   const [drafts, setDrafts] = useState<Partial<Record<keyof FieldCleanupRules, RuleDraft>>>({});
   const [resetError, setResetError] = useState('');
   const [applying, setApplying] = useState(false);
+  const selectedCategory = useRef<HTMLButtonElement>(null);
   const modified = useMemo(() => modifiedCleanupFields(rules), [rules]);
   const decisions = useMemo(() => decisionsFor(lensReview.snapshotId, lensReview.profiles),
     [lensReview.snapshotId, lensReview.profiles]);
+
+  useLayoutEffect(() => {
+    // The keyed editor remounts on a category change. Keep Tab anchored to
+    // the activated button, without moving focus on a history change.
+    if (categoryToFocus.current === field) selectedCategory.current?.focus({ preventScroll: true });
+    categoryToFocus.current = null;
+  }, [categoryToFocus, field]);
 
   async function applyRules(section: RuleSection, build: () => CleanupRules, fail: (message: string) => void) {
     if (applying) return false;
@@ -144,12 +154,18 @@ function CleanupFieldEditor({
           {(['camera', 'lens', 'cameraBrand', 'lensBrand', 'cropFactor', 'country'] as CleanupField[]).map(f => (
             <button
               key={f}
+              ref={field === f ? selectedCategory : undefined}
               type="button"
               disabled={applying}
               aria-pressed={field === f}
               aria-description={needs[f].size ? `${needs[f].size} for review. ${reviewReasons[f]}` : undefined}
               title={needs[f].size ? reviewReasons[f] : undefined}
-              onClick={() => onChangeField(f)}
+              onClick={({ currentTarget }) => {
+                if (f !== field && currentTarget === currentTarget.ownerDocument.activeElement) {
+                  categoryToFocus.current = f;
+                }
+                onChangeField(f);
+              }}
             >
               {categoryTitles[f]}
               {needs[f].size > 0 && <span className="cleanup-badge" aria-hidden="true">{needs[f].size}</span>}
