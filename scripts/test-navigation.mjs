@@ -196,6 +196,59 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
 });
 
+test('Explorer remembers median choices in history and saved cards', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=none');
+  // Check the live ECharts option after each asynchronous query as well
+  // as the checkbox. An old secondary axis must not survive a change.
+  const expectLine = (axis, savedCard = false) => page.waitForFunction(async ({ axis, savedCard }) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const plot = [...document.querySelectorAll('.chart-host')].find(el =>
+      !savedCard || el.closest('.card')?.textContent.includes('Monthly exposure'));
+    if (!plot) return false;
+    const option = echarts.getInstanceByDom(plot)?.getOption();
+    if (option?.series?.[0]?.data?.length !== 96) return false;
+    const line = option.series.find(s => s.markLine)?.markLine.data[0];
+    if (axis === 'x') return option.xAxis.length === 2 && Number.isFinite(line?.xAxis);
+    if (option.xAxis.length !== 1) return false;
+    return axis === 'y' ? line?.yAxis === 400 && line.label.show : !line;
+  }, { axis, savedCard });
+  const chooseMetric = async metric => {
+    await page.locator('#exp-metric').click();
+    await page.locator(`[role=option][id$="-opt-${metric}"]`).click();
+  };
+  const dates = page.getByRole('checkbox', { name: /Median Capture Date/ });
+  const iso = page.getByRole('checkbox', { name: /Median ISO/ });
+  assert.equal(await dates.isChecked(), true);
+  await expectLine('x');
+  await dates.uncheck();
+  await expectLine('off');
+  assert.match(hash(page), /e\.median=off/);
+  await page.goBack();
+  await page.waitForSelector('#exp-median:checked');
+  await chooseMetric('avg_iso');
+  assert.equal(await iso.isChecked(), false);
+  await expectLine('off');
+  await iso.check();
+  await expectLine('y');
+  const saved = hash(page);
+  assert.match(saved, /e\.median=y/);
+  await page.reload();
+  assert.equal(await iso.isChecked(), true);
+  await page.locator('#exp-save-title').fill('Monthly exposure');
+  await button(page, 'Save').click();
+  await chooseMetric('pick_rate');
+  assert.equal(await page.locator('#exp-median').count(), 0);
+  assert.doesNotMatch(hash(page), /e\.median/);
+  await link(page, 'Custom Board').click();
+  await expectLine('y', true);
+  await button(page, 'Open Monthly exposure in Chart Explorer').click();
+  assert.equal(await iso.isChecked(), true);
+  assert.equal(hash(page), saved);
+  await button(page, 'Pick Rate by Lens').click();
+  assert.equal(await page.locator('#exp-median').count(), 0);
+  assert.doesNotMatch(hash(page), /e\.median/);
+});
+
 test('manual fragment edits and history restore Cleanup without transferring a draft', async t => {
   const page = await start(t, '#/cleanup?sample=1&v.field=country');
   await page.getByPlaceholder('Search country...').waitFor();

@@ -74,6 +74,8 @@ it.each([
   '#/gear?kw=%XX', '#/gear?media=bad', '#/gear?none=__proto__',
   '#/cleanup?v.field=constructor', '#/gear?unknown=1', '#/gear?cam=%00',
   '#/explorer?e.top=51', '#/explorer?e.top=1', '#/explorer?e.m=not_a_metric', '#/explorer?e.top=150p', '#/gear?y=0',
+  '#/explorer?e.median=y', '#/explorer?e.type=line&e.median=y',
+  '#/explorer?e.type=line&e.m=avg_iso&e.median=x', '#/explorer?e.type=area&e.median=bogus',
 ])('reports dropped criteria on %s', hash => {
   const parsed = parseUrlState(hash);
   expect(parsed.warning).toBe(true);
@@ -103,6 +105,19 @@ it('handles active chart settings and never includes inactive state in a link', 
   });
   expect(formatHash({ ...state, tab: 'cleanup' })).toBe('#/cleanup?v.field=lens');
   expect(roundTrip('#/cleanup?v.field=crop').cleanup).toBe('cropFactor');
+});
+
+it('shares the chosen median axis and forgets inapplicable choices on a chart change', () => {
+  const frequency = roundTrip('#/explorer?e.type=line&e.median=off').explorer;
+  expect(frequency.median).toBe('off');
+  const measurement = roundTrip('#/explorer?e.type=area&e.m=avg_iso&e.median=y').explorer;
+  expect(measurement.median).toBe('y');
+  expect(configureExplorer({ ...measurement, metric: 'avg_focal_length' }).median).toBe('y');
+  expect(configureExplorer({ ...measurement, metric: 'count' }).median).toBeUndefined();
+  expect(configureExplorer({ ...measurement, chartType: 'bar' }).median).toBeUndefined();
+  expect(configureExplorer({ ...frequency, xDim: 'camera' }).median).toBeUndefined();
+  const byCamera = configureExplorer({ ...measurement, xDim: 'camera', sortOrder: 'metric_asc' });
+  expect(byCamera.median).toBe('y');
 });
 
 it('distinguishes dashboard measures from temporary UI controls', () => {
