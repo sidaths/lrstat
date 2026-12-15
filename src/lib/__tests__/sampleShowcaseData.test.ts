@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import previewAtlas from 'world-atlas/countries-110m.json?raw';
+import { buildWorldGeoJson } from '../geoLookup';
 import {
   buildShowcaseGpsClusterOption,
   computeCyclicSlideOffset,
 } from '../../components/ShowcaseCarousel';
-import { buildHeatmapEChartOption, buildSeriesOption } from '../chartOptions';
+import { buildCountryMapData, buildCountryMapOption, buildHeatmapEChartOption, buildSeriesOption } from '../chartOptions';
 import {
   APERTURE_BUCKET_ORDER,
   FOCAL_LENGTH_BUCKET_ORDER,
@@ -27,6 +29,26 @@ import {
 } from '../sampleShowcaseData';
 
 describe('sampleShowcaseData', () => {
+  it('has a preview shape for every country in the showcase', () => {
+    const { features } = buildWorldGeoJson(JSON.parse(previewAtlas));
+    const names = new Set(features.map(f => f.properties.name));
+    expect(SAMPLE_COUNTRY_ROWS.filter(row => !names.has(row.x_val))).toEqual([]);
+  });
+
+  it('reserves room below the preview for the colour scale on narrow screens', () => {
+    const data = buildCountryMapData({ chartType: 'world_map', metric: 'count' }, SAMPLE_COUNTRY_ROWS, 'light');
+    const preview = buildCountryMapOption(data, 'light', 'showcase-world');
+    expect(preview.visualMap).toMatchObject({ orient: 'horizontal', left: 'center' });
+    expect(preview.series).toMatchObject([{ map: 'showcase-world', layoutCenter: ['50%', '43%'] }]);
+    expect(preview.media).toMatchObject([
+      { query: { maxWidth: 480 }, option: { series: [{ layoutSize: '80%' }] } },
+      { option: { series: [{ layoutSize: expect.any(Number) }] } },
+    ]);
+    const full = buildCountryMapOption(data, 'light');
+    expect(full.series).toMatchObject([{ map: 'world' }]);
+    expect(full.visualMap).toMatchObject({ left: 12, bottom: 12 });
+  });
+
   it('provides coherent summary counts for the sample catalog', () => {
     expect(SAMPLE_SUMMARY.totalShots).toBeGreaterThan(2000);
     expect(SAMPLE_SUMMARY.camerasCount).toBe(7);
@@ -99,7 +121,7 @@ describe('sampleShowcaseData', () => {
       expect(gpsClusterOpt.geo).toMatchObject({ tooltip: { show: false } });
       expect(gpsClusterOpt.series).toMatchObject([{ tooltip: { show: true } }]);
       const gpsGeo = gpsClusterOpt.geo as { map?: string; zoom?: number };
-      expect(gpsGeo?.map).toBe('world');
+      expect(gpsGeo?.map).toBe('showcase-world');
       expect(gpsGeo?.zoom).toBeGreaterThan(1);
       expect(Array.isArray(gpsClusterOpt.series) && gpsClusterOpt.series.length).toBe(1);
       const gpsSeries = gpsClusterOpt.series as Array<{ type?: string; data?: unknown[] }>;

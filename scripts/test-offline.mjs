@@ -164,3 +164,67 @@ test('rapid arrow presses keep the visible charts mounted during a transition', 
   assert.equal(await track.locator('[data-active=true]').getAttribute('aria-label'), '11 of 12');
   assert.equal(await track.locator('.carousel-slide:has(canvas)').count(), 3);
 });
+
+test('welcome maps share one small atlas and leave detailed maps for Travel', async t => {
+  const { page, count, button, paths, blocked } = await localPage(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors = [];
+  const previews = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', r => {
+    if (r.url().includes('countries-110m')) previews.push(r.url());
+  });
+  // Exercise the detailed ECharts fallback in the same page as the previews.
+  await page.addInitScript(() => {
+    localStorage.setItem('lrstat.perf', '1');
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return type.includes('webgl') ? null : getContext.call(this, type, ...args);
+    };
+  });
+  const drawn = title => page.waitForFunction(name =>
+    window.__lrstatPerf.getReport().spans.some(s => s.name === 'chart:setOption:' + name), title);
+  await page.goto(origin);
+  await drawn('Shots per Year by Camera Model');
+  assert.deepEqual([...paths].filter(path => path.includes('countries-')), []);
+  const markers = page.locator('.carousel-marker');
+  await markers.nth(2).click();
+  await drawn('Global Travel Map');
+  await markers.nth(3).click();
+  await drawn('GPS Photo Clusters (Europe)');
+  await markers.first().click();
+  await markers.nth(2).click();
+  await page.locator('.carousel-slide[data-active=true] canvas').first().waitFor();
+  assert.equal(previews.length, 1);
+  assert.deepEqual([...paths].filter(path => /countries-10m|worldMapWorker|maplibre/i.test(path)), []);
+
+  await button('Try Sample Catalog').click();
+  await count.first().waitFor();
+  await page.getByRole('link', { name: /Travel/ }).click();
+  await drawn('World Photo Coverage');
+  assert.ok([...paths].some(path => path.includes('countries-10m')));
+  const [png] = await Promise.all([
+    page.waitForEvent('download'),
+    button('Save World Photo Coverage screenshot as PNG').click(),
+  ]);
+  assert.ok((await readFile(await png.path())).length > 5000);
+  assert.deepEqual(blocked, []);
+  assert.deepEqual(errors, []);
+});
+
+test('a failed preview atlas can recover without opening a catalogue', async t => {
+  const { page } = await localPage(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/countries-110m-*.json', route => route.abort(), { times: 1 });
+  await page.goto(origin);
+  const markers = page.locator('.carousel-marker');
+  const active = page.locator('.carousel-slide[data-active=true]');
+  // The first map fails as a neighbour. Both mounted maps must recover
+  // together when the user moves to the failed preview.
+  await markers.nth(1).click();
+  await page.getByText('Map preview unavailable').waitFor();
+  await markers.nth(2).click();
+  await page.locator('.carousel-slide').nth(3).locator('canvas').first().waitFor();
+  assert.equal(await active.getByText('Map preview unavailable').count(), 0);
+  await active.locator('canvas').first().waitFor();
+});
