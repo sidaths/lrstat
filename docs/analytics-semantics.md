@@ -745,8 +745,12 @@ pan would be lost at the end of the zoom.
 Keep **Filter view** in the toolbar when the camera shows the world.
 Removing it can change how the title and controls wrap, which moves the
 map and can resize the fullscreen viewport. Disable it until there is a
-region to apply or the current view matches the filter to clear. Reserve
-space for both button labels so **Filtered** keeps the same footprint.
+region to apply. Once applied, show **Clear filter** while the two areas
+match. If the view changes, reserve the same space for **Update area**,
+**Return to selected area** and **Clear**. Only Update replaces the
+selected rectangle. Keep Return and Clear available at world scale.
+Return fits the saved area to the current panel, which can show extra
+land after a resize. Record only the camera change in browser history.
 
 Switching to Clusters can show the points on the local atlas before
 the street style arrives. MapLibre clears the canvas while replacing

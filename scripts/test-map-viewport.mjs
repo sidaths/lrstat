@@ -73,12 +73,88 @@ for (const renderer of ['MapLibre', 'ECharts']) {
       await openMap(t, renderer === 'ECharts', '?mixed');
     await button('Clusters').click();
     await waitForItems(3);
+    if (renderer === 'ECharts') {
+      // A wheel gesture can take the fallback close to its zoom limit.
+      // The marker click must keep zooming in, even at that scale.
+      await page.evaluate(() => {
+        const chart = window.getChart();
+        chart.dispatchAction({
+          type: 'geoRoam', componentType: 'geo', geoIndex: 0,
+          originX: chart.getWidth() / 2, originY: chart.getHeight() / 2,
+          zoom: 190 / chart.getOption().geo[0].zoom,
+        });
+      });
+      await subtitle.filter({ hasText: '190.0×' }).waitFor();
+      await waitForItems(3);
+    }
     const zoom = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
     await clickMapCentre('2 countries · 3 cities');
     await page.waitForFunction(previous =>
       !document.querySelector('.world-map-card .card-subtitle').textContent.includes(previous), zoom);
     await waitForItems(3);
+    const nextZoom = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
+    const number = text => Number(text.replace(/[z×]/g, ''));
+    assert.ok(number(nextZoom) > number(zoom), `${zoom} → ${nextZoom}`);
     assert.equal(await page.locator('main').getAttribute('data-countries'), null);
+    assert.deepEqual(errors, []);
+  });
+
+  test(`${renderer} can return to, update and clear a selected area after moving`, async t => {
+    const { page, errors, stage, button, waitForItems } =
+      await openMap(t, renderer === 'ECharts', '?dateline#bookmark');
+    const selection = () => page.locator('main').getAttribute('data-selection');
+    const clear = button('Clear map viewport location filter');
+    const update = button('Update map area filter to current view');
+    const back = button('Return to selected area');
+    await waitForItems(2);
+    await button('Filter catalog to items in current map view').click();
+    const applied = await selection();
+    assert.equal(await clear.innerText(), 'Clear filter');
+    await button('View World Photo Coverage full screen').click();
+    await page.setViewportSize({ width: 320, height: 720 });
+    // Wait for the renderer to finish resizing before starting a new gesture.
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.gps-map-stage');
+      const canvas = stage.querySelector('canvas');
+      return canvas.clientHeight === stage.clientHeight && canvas.clientWidth === stage.clientWidth;
+    });
+    await button('Reset map zoom').click();
+    await update.and(page.locator('button:disabled')).waitFor();
+    assert.equal(await selection(), applied);
+    assert.ok(await clear.isEnabled());
+    const header = page.locator('.world-map-card .card-header');
+    assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await back.click();
+    await page.waitForFunction(() => history.state.bounds !== null);
+    assert.deepEqual(await page.evaluate(() => history.state.bounds), JSON.parse(applied));
+    assert.equal(await selection(), applied);
+    await waitForItems(2);
+
+    await button('Zoom in map').click();
+    await update.and(page.locator('button:enabled')).waitFor();
+    await page.waitForFunction(() => window.travelChanges.length === 3);
+    assert.equal(await selection(), applied);
+    const height = await stage.evaluate(el => el.clientHeight);
+    await update.click();
+    assert.notEqual(await selection(), applied);
+    assert.equal(await clear.innerText(), 'Clear filter');
+    assert.equal(await stage.evaluate(el => el.clientHeight), height);
+
+    // The same portrait panel should recover the exact selected edges,
+    // both from another regional view and from the shorter world canvas.
+    for (const move of ['Zoom in map', 'Reset map zoom']) {
+      const before = await page.evaluate(() => window.travelChanges.length);
+      await button(move).click();
+      await page.waitForFunction(n => window.travelChanges.length > n, before);
+      await back.click();
+      await page.locator('.map-viewport-filter-btn').filter({ hasText: 'Clear filter' }).waitFor({ timeout: 3000 });
+    }
+    await button('Reset map zoom').click();
+    await update.and(page.locator('button:disabled')).waitFor();
+    await clear.click();
+    await waitForItems(3);
+    assert.equal(await selection(), 'null');
+    assert.ok(await button('Filter catalog to items in current map view').isDisabled());
     assert.deepEqual(errors, []);
   });
 

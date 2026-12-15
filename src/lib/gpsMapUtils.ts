@@ -19,6 +19,7 @@ export const MAPLIBRE_TILE_SIZE = 512;
 export const MERCATOR_MAX_LAT = 85;
 export const ECHARTS_DEFAULT_BOX_FIT = 0.8;
 export const DEFAULT_ECHARTS_WORLD_ZOOM = 1.18;
+export const MAX_ECHARTS_WORLD_ZOOM = 200;
 
 // Reset fits both axes, so on a short card the height decides the zoom.
 // Ask the camera for that fit even when an earlier, larger panel set a
@@ -570,7 +571,9 @@ export function computeEChartsGeoViewFromBounds(
 
   const zoomX = lonSpanAtZoom1 / Math.max(0.05, fit.maxLon - fit.minLon);
   const zoomY = mercYSpanAtZoom1 / Math.max(0.05, maxY - minY);
-  const zoom = Math.max(1, Math.min(180, Number(Math.min(zoomX, zoomY).toFixed(4))));
+  // Rounding a fit up can clip an item right on the selected edge (notably
+  // ±180°). Allow for floating-point error in the inverse pixel transform.
+  const zoom = Math.max(1, Math.min(MAX_ECHARTS_WORLD_ZOOM, Math.min(zoomX, zoomY) * (1 - 1e-10)));
   return { zoom, center };
 }
 

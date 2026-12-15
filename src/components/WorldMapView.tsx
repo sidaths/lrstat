@@ -365,13 +365,21 @@ export default function WorldMapView(props: WorldMapViewProps) {
       cancelMotion,
       restoreView: bounds => {
         cancelMotion();
-        // West > east is the short trip across the date line. MapLibre
-        // adjusts that pair, so don't reorder the longitude edges.
-        map.fitBounds(
-          bounds ? [[bounds.minLon, bounds.minLat], [bounds.maxLon, bounds.maxLat]]
-            : DEFAULT_MAPLIBRE_BOUNDS,
-          { padding: bounds ? 0 : DEFAULT_MAPLIBRE_FIT_PADDING, animate: false }
+        if (!bounds) {
+          map.fitBounds(DEFAULT_MAPLIBRE_BOUNDS, { padding: DEFAULT_MAPLIBRE_FIT_PADDING, animate: false });
+          return;
+        }
+        // The saved edges describe the whole regional panel. The overview
+        // may be shorter, so fit a scaled copy of the panel, ignoring its
+        // world padding. One zoom level doubles both dimensions.
+        if (!panel.clientHeight || !container.clientHeight) return;
+        const scale = container.clientHeight / panel.clientHeight;
+        const inset = container.clientWidth * (1 - scale) / 2;
+        const fit = map.cameraForBounds(
+          [[bounds.minLon, bounds.minLat], [bounds.maxLon, bounds.maxLat]],
+          { absolutePadding: true, padding: { left: inset, right: inset, top: 0, bottom: 0 } }
         );
+        if (fit?.zoom !== undefined) map.jumpTo({ center: fit.center, zoom: fit.zoom - Math.log2(scale) });
       },
       readViewport: () => {
         // Filter view can run before MapLibre's resize observer.

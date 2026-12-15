@@ -34,6 +34,7 @@ import {
   gridStepForMercatorZoom,
   isMixedCountryCluster,
   isSubGlobalBounds,
+  MAX_ECHARTS_WORLD_ZOOM,
   padBounds,
   pointInGpsBounds,
   unprojectMercatorY,
@@ -475,7 +476,7 @@ export function TravelDashboard({
     if (!chart) return;
     const reset = factor === 'reset';
     const zoom = reset ? DEFAULT_ECHARTS_WORLD_ZOOM :
-      Math.max(canvasMinZoom, Math.min(180, Math.round(view.zoom * factor * 100) / 100));
+      Math.max(canvasMinZoom, Math.min(MAX_ECHARTS_WORLD_ZOOM, Math.round(view.zoom * factor * 100) / 100));
     const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : center ? { zoom, center } : { zoom };
     chart.setOption(mapMode === 'gps' ? { geo: patch } : { series: [patch] });
     const live = readFallbackView();
@@ -517,6 +518,18 @@ export function TravelDashboard({
     }
   };
   useEffect(restoreCamera, [target, useCanvas, mapMode, restoreRevision]);
+
+  const returnToArea = () => {
+    const bounds = filters.locationBounds;
+    if (!bounds) return;
+    discardPending();
+    mapRef.current?.cancelMotion();
+    // A passive resize can move the visible edges without changing the
+    // bookmark. Refit even in that case, without adding duplicate history.
+    committed.current = undefined;
+    if (!sameCamera(target, bounds)) changeTravel({ bounds });
+    setRestoreRevision(n => n + 1);
+  };
 
   const applyViewport = (requested: GpsViewportBounds | null) => {
     // Back should remove the filter before undoing the preceding wheel gesture.
@@ -653,12 +666,14 @@ export function TravelDashboard({
         bounds={activeMapBounds}
         applied={filters.locationBounds}
         onChange={applyViewport}
+        onReturn={returnToArea}
       />
       <div className="segmented" role="group" aria-label="Map zoom controls">
         <button
           type="button"
           aria-label="Zoom in map"
           title="Zoom in"
+          disabled={useCanvas && view.zoom >= MAX_ECHARTS_WORLD_ZOOM}
           onClick={() => adjustMapZoom(2)}
         >
           <Plus size={13} aria-hidden="true" />

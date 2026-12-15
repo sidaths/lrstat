@@ -469,12 +469,21 @@ describe('gpsMapUtils', () => {
     // Narrow/tall container constrains on longitude span with ECharts 0.8 default box fit (~44.75x)
     expect(tallView!.zoom).toBeCloseTo(44.75, 1);
 
+    // Fitting a selection on a narrower screen must include the exact edge.
+    const west = 168.4835;
+    const edge = computeEChartsGeoViewFromBounds(
+      { minLat: 39, maxLat: 43, minLon: west, maxLon: 180 }, 272, 494
+    )!;
+    const halfWidth = 358 / (2 * 0.8 * edge.zoom);
+    expect(edge.center[0] + halfWidth).toBeGreaterThanOrEqual(180);
+    expect(edge.center[0] - halfWidth).toBeLessThanOrEqual(west);
+
     const tinyView = computeEChartsGeoViewFromBounds(
       { minLat: 35.0, maxLat: 35.001, minLon: 139.0, maxLon: 139.001 },
       900,
       450
     );
-    expect(tinyView?.zoom).toBe(180);
+    expect(tinyView?.zoom).toBe(200);
   });
 
   it('frames Greenland and southern tip cleanly on default view and holds zero zoom drift across round-trips', () => {

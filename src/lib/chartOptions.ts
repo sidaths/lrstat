@@ -32,6 +32,7 @@ import {
   ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
   gpsClusterLabel,
+  MAX_ECHARTS_WORLD_ZOOM,
   projectMercatorY,
   projectWorldGeoJsonToMercator,
 } from './gpsMapUtils';
@@ -1727,7 +1728,7 @@ export function buildCountryMapOption(
         boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
         center: ECHARTS_MERCATOR_WORLD_CENTER,
         zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
-        scaleLimit: { min: DEFAULT_ECHARTS_WORLD_ZOOM, max: 200 },
+        scaleLimit: { min: DEFAULT_ECHARTS_WORLD_ZOOM, max: MAX_ECHARTS_WORLD_ZOOM },
         emphasis: {
           label: {
             show: true,
@@ -1760,7 +1761,7 @@ export function buildGpsClusterOption(
     dateLine?: number;
   }
 ): EChartsOption {
-  const { map, center, zoom, maxZoom = 200, dateLine } = options;
+  const { map, center, zoom, maxZoom = MAX_ECHARTS_WORLD_ZOOM, dateLine } = options;
   const tc = getThemeColors(theme);
 
   return {

@@ -1542,20 +1542,35 @@
   gap: 5px;
 }
 
-/* Reserve both label widths so applying a filter cannot wrap the toolbar. */
-.map-viewport-filter-btn span {
-  grid-area: 1 / 2;
+/* Reserve the update, return and clear controls' footprint in every state.
+   Wrapping the toolbar would change the fullscreen viewport being filtered. */
+.map-viewport-filter {
+  inline-size: 152px;
 }
 
-.map-viewport-filter-btn span[aria-hidden='true'] {
-  visibility: hidden;
+.map-controls .map-viewport-filter button {
+  padding-inline: 5px;
 }
 
-.map-controls .map-viewport-filter-btn[aria-pressed='true'] {
+.map-viewport-filter-btn {
+  flex: 1;
+  grid-auto-flow: column;
+  justify-content: center;
+}
+
+.map-controls .map-viewport-filter-btn[aria-pressed='true'],
+.map-controls .map-viewport-filter-clear {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
   box-shadow: none;
+}
+
+@container (max-width: 280px) {
+  /* Keep the zoom controls alongside the area filter on narrow phones. */
+  .map-controls .segmented button {
+    padding-inline: 5px;
+  }
 }
 
 @container (max-width: 540px) {
@@ -1660,7 +1675,7 @@
 
 /* The map's three control groups need their own row before the title
    runs out of room. Keep card queries active in fullscreen too. */
-@container (max-width: 680px) {
+@container (max-width: 732px) {
   .world-map-card .card-header.has-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
   }
