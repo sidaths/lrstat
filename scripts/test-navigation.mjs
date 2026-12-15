@@ -746,18 +746,35 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
     });
   });
 
-  for (const width of [320, 380, 390, 414, 469, 470, 761, 800, 1024]) {
+  const checkTabs = async (width, expected) => {
     await page.setViewportSize({ width, height: 844 });
     await link(page, 'Chart Explorer').hover();
     await nav.evaluate(async nav => {
       await Promise.allSettled(nav.getAnimations({ subtree: true }).map(a => a.finished));
     });
     assert.ok(await navigationFits(), 'navigation at ' + width);
-    assert.deepEqual(await labels.allTextContents(),
-      width < 380 ? [] : width < 470 ? ['Explorer'] : ['Overview', 'Explorer']);
+    assert.deepEqual(await labels.allTextContents(), expected, 'labels at ' + width);
+  };
+
+  // A stable scrollbar gutter can reduce the body width without changing
+  // documentElement.clientWidth. Exercise both sides of each actual boundary.
+  const gutter = await page.evaluate(() => innerWidth - document.body.getBoundingClientRect().width);
+  const one = 380 + gutter;
+  const two = 470 + gutter;
+  const widths = new Set([320, 380, 390, 414, 469, 470, one - 1, one, two - 1, two, 761, 800, 1024]);
+  for (const width of widths) {
+    await checkTabs(width, width < one ? [] : width < two ? ['Explorer'] : ['Overview', 'Explorer']);
   }
 
-  await page.setViewportSize({ width: 380, height: 844 });
+  // Simulate lost space even with overlay scrollbars. Only the available
+  // header width changes, so a viewport-only breakpoint would still clip.
+  const header = page.locator('.app-header');
+  await header.evaluate(el => { el.style.marginInlineEnd = '15px'; });
+  await checkTabs(one, []);
+  await checkTabs(two, ['Explorer']);
+  await header.evaluate(el => { el.style.marginInlineEnd = ''; });
+
+  await page.setViewportSize({ width: one, height: 844 });
   await page.mouse.move(1, 1);
   const tabs = await nav.getByRole('link').all();
   for (const tab of tabs) {
