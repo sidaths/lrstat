@@ -15,7 +15,7 @@ import {
   LegendComponent,
   MarkLineComponent,
   TooltipComponent,
-  VisualMapComponent,
+  VisualMapContinuousComponent,
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 
@@ -32,7 +32,7 @@ echarts.use([
   AxisPointerComponent,
   LegendComponent,
   MarkLineComponent,
-  VisualMapComponent,
+  VisualMapContinuousComponent,
   GeoComponent,
   CanvasRenderer,
 ]);

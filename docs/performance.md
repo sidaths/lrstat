@@ -128,3 +128,126 @@ disabled. The worker connection sees its own uncommitted tables. Wait for
 commit or rollback before running dashboard or filter queries on it, and
 let only the transaction's own queries bypass that wait. See
 [cleanup safety](cleanup-safety.md), `test:catalog` and `test:navigation`.
+
+## Welcome page
+
+The second round compares production builds of `39e6a41` and `1d427bd`.
+A fresh visit with no stored catalogue previously created twelve chart
+instances. Two of them needed full world geometry even before a map was
+visible. Autoplay then initialised MapLibre and its workers.
+
+| Local Chrome measurement | Before | After |
+| --- | ---: | ---: |
+| Entry requests including the favicon | 10 | 7 |
+| Entry assets before compression | 5.15 MB | 1.29 MB |
+| Settled canvases | 12 | 3 |
+| Retained page JS heap at entry | 110 MiB | 7 MiB |
+| Navigation to first chart and enabled action | 194 ms | 120 ms |
+| Navigation through opening the import dialog | 227 ms | 158 ms |
+| Requests after all twelve slides and return | 16 | 8 |
+| Cumulative assets at that point | 6.88 MB | 1.40 MB |
+| Retained page JS heap at that point | 90 MiB | 10 MiB |
+
+**What changed**
+
+- `d748aeb` keeps the centred slide and both neighbours. Preserving the
+  twelve snap targets keeps scrolling and keyboard navigation intact.
+  The outgoing edge can stay mounted during an animation. A distant jump
+  lands directly on the target. Zoom and legend selections on a preview
+  reset once it leaves the window. `d8639e2` cancels obsolete animation
+  offsets on resize. At this stage alone autoplay still fetched 6.88 MB.
+  A synthetic horizontal wheel jump of 2,250 px could briefly outrun the
+  mounted charts for one frame. Keyboard, marker and touch navigation
+  settled on the correct slides.
+- `8016a0e` builds chart options on mount and uses one 108 kB local atlas
+  for the two welcome maps. They use the same projection as the detailed
+  ECharts maps under a separate name, `showcase-world`. Both previews can
+  zoom and show tooltips. If preloading fails, moving to the next map
+  retries for both. Keep the sample country coverage test when regenerating
+  the data. A visitor who opens Travel after autoplay will have downloaded
+  both sets of shapes.
+- `2197c7b` removes the unused piecewise colour scale. That saves 7,948
+  bytes of JavaScript, or 2,283 bytes when gzipped. Maps and treemaps
+  still appear during autoplay. Splitting the import without changing
+  Vite's vendor grouping kept the same chart code and added a request.
+- `fcd7591` defers about 192 kB of JavaScript across two initial requests.
+  The [wrapper](offline-parquet.md#first-database-use) loads when the first
+  operation needs DuckDB, including automatic restore. The browser still
+  chooses one WASM engine and its matching Parquet extension.
+
+**Where the work moved**
+
+Opening the sample immediately took 690 → 693 ms from click to Overview's
+boot marker. The deferred module took 8 ms locally. Treat the small total
+difference as noise. The first non-empty vector tile reached Travel
+542 → 756 ms after clicking the tab. The earlier build had already fetched
+the detailed atlas. This measures delivery from the worker, before final
+paint. The exported WebGL maps were byte-identical. An experimental preload
+overlapped the atlas fetch with renderer setup but the worker still made
+its own request. Keep a single owner for the download. Recheck on a real
+phone and network before adding preloads.
+
+**How to compare**
+
+Use fresh Chrome profiles, normal motion, a 1440 × 960 viewport and local
+production builds with immutable caching for hashed assets. The timings
+above use five alternating runs for the dialog and three for sample and
+Travel. Wait two animation frames after the active canvas and enabled
+button appear, click Import, then wait two frames after the dialog opens.
+This measures one scripted interaction. Vite and local Chrome timings do
+not predict a specific Firebase transfer time.
+
+For a separate autoplay pass, count completed local responses using the
+uncompressed file sizes. Inspect at two seconds and again on returning to
+the first slide. Measure JS heap after forced collection. It excludes
+worker heaps, native allocations and GPU buffers. Check reduced motion,
+rapid key presses, resize, map recovery and fallback PNG export with
+`npm run test:offline`. Run `npm run test:viewport` for Travel in both
+renderers.
+
+### Autoplay and pause feedback
+
+The welcome track drifts left over four seconds, then accelerates into a
+340 ms slide change. Limit the drift to 2.5% of the track width or 32 px,
+whichever is smaller. One browser animation drives the movement and the
+countdown. Pausing it preserves both the visible position and time left.
+Transfer the offset into the scroll position and cancel the transform in
+the same frame to avoid moving twice when the faster scroll takes over.
+
+Only hovering over the active chart or pressing Pause shows the Paused
+badge. Reserve its space so inspecting a tooltip cannot move the chart out
+from under the pointer. Moving away resumes a hover pause. A manual pause
+lasts until Resume. Controls, headings, neighbouring slides and keyboard
+focus leave autoplay alone. Reduced motion disables both automatic movement
+and the animated transition between manually selected slides.
+
+## Country inference during Lightroom import
+
+Only `.lrcat` imports with offline lookup enabled need to infer missing
+countries. Opening a snapshot skips this path. `1d427bd` divides large
+rings into runs of 64 edges and records the latitude range on first use.
+Include the preceding vertex so the edge at a join is never lost. Skip
+a run only if every vertex lies above the query latitude or every vertex
+lies at or below it. All candidate edges retain their order and original
+crossing test. Coastal distances still use the complete geometry.
+
+| Lookup replay | 184,705 entries | 75,626 entries |
+| --- | ---: | ---: |
+| Likely missing labels | 1,053 rows | 497 rows |
+| Lookup time for those rows | 11.29 → 6.88 ms | 7.13 → 4.86 ms |
+| All GPS rows with labels withheld | 165,432 rows | 30,817 rows |
+| Lookup time in that stress case | 1,252 → 474 ms | 184 → 67 ms |
+
+These are seven-run Node medians with a fresh lookup cache per pass.
+Replay valid coordinates in snapshot order. Count a non-Lightroom source
+or an unknown raw country as a likely missing label. Older snapshots
+cannot reconstruct the original labels exactly. Exclude atlas setup,
+snapshot decoding and verification from the timer. Hash both country and
+source in row order. Both populations agreed before and after, as did
+45,272 public-atlas probes across block joins, a grid and the date line.
+
+GPS cluster queries run separately. Removing apparently redundant bounds
+from SQL took the larger catalogue's world view from 14.68 to 11.59 ms
+but slowed a full-height date-line strip from 3.75 to 5.79 ms and a
+dense view from 21.66 to 24.17 ms. Keep the existing SQL. These are
+medians of 21 warm calls including the exact count, without rendering.

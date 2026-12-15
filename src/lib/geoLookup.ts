@@ -41,6 +41,7 @@ interface RingBBox {
   minLat: number;
   maxLat: number;
   ring: number[][];
+  edgeBlocks?: ReturnType<typeof buildEdgeBlocks>;
 }
 
 interface CountryPolyIndex {
@@ -73,21 +74,47 @@ function computeRingBBox(ring: number[][]): RingBBox {
   return { minLon, maxLon, minLat, maxLat, ring };
 }
 
+// Each edge ends at ring[i]. Include the previous endpoint so a crossing
+// between two blocks (or across the ring closure) belongs to the latter.
+function buildEdgeBlocks(ring: number[][]) {
+  const size = 64;
+  const blocks = [];
+  for (let start = 0; start < ring.length; start += size) {
+    const previous = start === 0 ? ring.length - 1 : start - 1;
+    const end = Math.min(start + size, ring.length);
+    let minLat = ring[previous][1];
+    let maxLat = minLat;
+    for (let i = start; i < end; i++) {
+      const lat = ring[i][1];
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    }
+    blocks.push({ start, previous, end, minLat, maxLat });
+  }
+  return blocks;
+}
+
 function pointInRing(lon: number, lat: number, rb: RingBBox): boolean {
   if (lon < rb.minLon || lon > rb.maxLon || lat < rb.minLat || lat > rb.maxLat) {
     return false;
   }
   const ring = rb.ring;
+  const blocks = (rb.edgeBlocks ??= buildEdgeBlocks(ring));
   let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const xi = ring[i][0];
-    const yi = ring[i][1];
-    const xj = ring[j][0];
-    const yj = ring[j][1];
-    const intersect =
-      yi > lat !== yj > lat &&
-      lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-15) + xi;
-    if (intersect) inside = !inside;
+  for (const { start, previous, end, minLat, maxLat } of blocks) {
+    // A horizontal ray can cross only if some endpoint is strictly above
+    // it and another is at or below it. Test every candidate edge as before.
+    if (lat < minLat || lat >= maxLat) continue;
+    for (let i = start, j = previous; i < end; j = i++) {
+      const xi = ring[i][0];
+      const yi = ring[i][1];
+      const xj = ring[j][0];
+      const yj = ring[j][1];
+      const intersect =
+        yi > lat !== yj > lat &&
+        lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-15) + xi;
+      if (intersect) inside = !inside;
+    }
   }
   return inside;
 }

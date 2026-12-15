@@ -2395,6 +2395,20 @@
   gap: 8px 14px;
 }
 
+/* Reserve the label's space so a hover never shifts the chart below it. */
+.carousel-slide-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.carousel-slide-badges .carousel-paused {
+  gap: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .carousel-slide-titles {
   display: flex;
   flex-direction: column;

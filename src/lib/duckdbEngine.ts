@@ -1,8 +1,4 @@
-import * as duckdb from '@duckdb/duckdb-wasm';
-import duckdbMvpWasm from '@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm?url';
-import duckdbMvpWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-mvp.worker.js?url';
-import duckdbEhWasm from '@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url';
-import duckdbEhWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
+import type { AsyncDuckDB, AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
 import type {
   CleanupRules,
   DimensionKey,
@@ -336,9 +332,9 @@ export type ParquetLoadStage =
   | 'finalizing';
 
 interface EngineSession {
-  db: Pick<duckdb.AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'> &
-    Partial<Pick<duckdb.AsyncDuckDB, 'terminate'>>;
-  conn: Pick<duckdb.AsyncDuckDBConnection, 'query' | 'insertArrowFromIPCStream'>;
+  db: Pick<AsyncDuckDB, 'registerFileBuffer' | 'copyFileToBuffer' | 'dropFile'> &
+    Partial<Pick<AsyncDuckDB, 'terminate'>>;
+  conn: Pick<AsyncDuckDBConnection, 'query' | 'insertArrowFromIPCStream'>;
 }
 
 export class DuckDbEngine {
@@ -383,11 +379,13 @@ export class DuckDbEngine {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = perfMonitor.measureAsync('duckdb', 'duckdb:init', async () => {
-      const bundle = await perfMonitor.measureAsync('duckdb', 'duckdb:selectBundle', () =>
-        duckdb.selectBundle({
-          mvp: { mainModule: duckdbMvpWasm, mainWorker: duckdbMvpWorker },
-          eh: { mainModule: duckdbEhWasm, mainWorker: duckdbEhWorker },
+      const duckdb = await perfMonitor.measureAsync('duckdb', 'duckdb:loadWrapper', () =>
+        import('./duckdbBrowser').catch(cause => {
+          throw new Error('Could not load the local database code. Please try again.', { cause });
         })
+      );
+      const bundle = await perfMonitor.measureAsync('duckdb', 'duckdb:selectBundle', () =>
+        duckdb.selectLocalBundle()
       );
       const workerUrl = bundle.mainWorker!;
       const worker = new Worker(workerUrl);

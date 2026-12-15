@@ -456,13 +456,18 @@ Switching views preserves the camera within the new mode's zoom range
 and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
-Use the normalized Natural Earth 1:10 million atlas for every country map
-and the local cluster basemap. The extra detail makes a difference on
+Use the normalized Natural Earth 1:10 million atlas for all catalogue
+country maps and the local cluster basemap. The extra detail matters for
 regional coastlines and small islands. Display resolution has no effect on
 the ingestion worker's country lookup or coastal snap. Keep the immutable
 polygons loaded across filter and legend changes. Atlas IDs can be missing
 or repeated, so use the feature index for paint state and the normalized
 country name to join metrics. Every displayed copy shares that state.
+
+Only the [welcome previews](performance.md#welcome-page) use simplified
+1:110 million shapes. They display fixed sample rows and share a separate
+ECharts registration. Keep them out of the catalogue and lookup caches.
+Check that every sample country has a shape when regenerating sample data.
 
 In the initial comparison with 1:50 million, the compressed display module
 grew from 236 to 979 kB. On an M4 Pro with Chrome and a restored 185k-item

@@ -20,7 +20,7 @@ import {
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
 import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
-import { loadWorldGeoJson } from './geoLookup';
+import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
   ECHARTS_MERCATOR_WORLD_BOUNDS,
@@ -168,16 +168,19 @@ export function isWorldMapRegistered(): boolean {
   return worldMapRegistered;
 }
 
+export function registerMercatorMap(name: string, geo: WorldGeoJson) {
+  echarts.registerMap(
+    name,
+    projectWorldGeoJsonToMercator(geo) as unknown as Parameters<typeof echarts.registerMap>[1]
+  );
+}
+
 export async function ensureWorldMapRegistered(): Promise<void> {
   if (worldMapRegistered) return;
   if (!worldMapPromise) {
     worldMapPromise = loadWorldGeoJson()
       .then((geo) => {
-        const mercatorGeo = projectWorldGeoJsonToMercator(geo);
-        echarts.registerMap(
-          'world',
-          mercatorGeo as unknown as Parameters<typeof echarts.registerMap>[1]
-        );
+        registerMercatorMap('world', geo);
         worldMapRegistered = true;
       })
       .catch((err) => {
@@ -1642,7 +1645,8 @@ export function mapTooltipStyle(tc: ChartThemeColors) {
 
 export function buildCountryMapOption(
   data: CountryMapData,
-  theme: 'dark' | 'light'
+  theme: 'dark' | 'light',
+  previewMap?: string
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const { entries, formatValue, formatScale } = data;
@@ -1670,8 +1674,10 @@ export function buildCountryMapOption(
       min: 0,
       max: 1,
       precision: 4,
-      left: 12,
-      bottom: 12,
+      // The side legend would cover North America in a phone-sized preview.
+      ...(previewMap
+        ? { orient: 'horizontal' as const, left: 'center', bottom: 4, itemHeight: 96, itemWidth: 12 }
+        : { left: 12, bottom: 12 }),
       text: ['High', 'Low'],
       calculable: true,
       formatter: (val: unknown) => formatScale(Number(val ?? 0)),
@@ -1679,10 +1685,15 @@ export function buildCountryMapOption(
       outOfRange: { color: [tc.mapArea] },
       textStyle: { color: tc.text },
     },
+    media: previewMap ? [
+      { query: { maxWidth: 480 }, option: { series: [{ type: 'map', layoutSize: '80%' }] } },
+      { option: { series: [{ type: 'map', layoutSize: 376 }] } },
+    ] : undefined,
     series: [
       {
         type: 'map',
-        map: 'world',
+        map: previewMap ?? 'world',
+        ...(previewMap ? { layoutCenter: ['50%', '43%'] } : {}),
         roam: true,
         aspectScale: 1,
         boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,

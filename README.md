@@ -104,7 +104,7 @@ compare query timings.
 | `npm run generate:sample` | Regenerate the bundled snapshot and welcome chart data locally. This rewrites both tracked sample assets. |
 | `npm run test:navigation` | Check bookmarks, Back and Forward, sharing and filter restoration in Chrome |
 | `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |
-| `npm run test:offline` | Test both [local Parquet modules](docs/offline-parquet.md) in a fresh Chrome profile against a production build |
+| `npm run test:offline` | Check [welcome previews](docs/performance.md#welcome-page), deferred downloads and both [local Parquet modules](docs/offline-parquet.md) in Chrome against a production build |
 | `npm run test:ingestion` | Follow a [read-only SQLite fixture](docs/ingestion-test.md) through worker import, cache, export, transfer and CSV in Chrome |
 | `npm run test:storage` | Test failed writes, fallback, clear and reopening with native Chrome storage |
 | `npm run test:catalog` | Check catalog replacement, downloads, [cleanup rollback](docs/cleanup-safety.md) and refreshed charts and exports in Chrome |
@@ -158,7 +158,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
 - **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. In Travel, Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
-- **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback.
+- **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The two welcome previews share a smaller 1:110 million atlas.
 - **Testing:** Vitest
 
 ---
