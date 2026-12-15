@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      routine-npm:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+        # Review changes to offline data, maps and charts independently.
+        exclude-patterns:
+          - '@duckdb/*'
+          - apache-arrow
+          - parquet-wasm
+          - '@maplibre/*'
+          - maplibre-gl
+          - echarts
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      routine-actions:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
