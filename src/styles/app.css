@@ -2453,6 +2453,14 @@
       animation: lrstat-carousel-focus auto linear both;
       animation-timeline: view(inline);
     }
+
+    /* Chrome can reuse a soft raster at the centre even at scale 1.
+       Give just the active header its own layer during the focus animation. */
+    @media (min-resolution: 2dppx) {
+      .carousel-slide[data-active='true'] .carousel-slide-header {
+        will-change: transform;
+      }
+    }
   }
 }
 

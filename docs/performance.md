@@ -144,6 +144,20 @@ At world scale, both maps can share the 1:110 million atlas
 236 kB and 979 kB respectively with the same gzip settings. Travel loads
 the 1:10 million atlas for the detail needed at closer zoom levels.
 
+The scroll-linked scale and fade draw attention to the centre card. The
+separate track animation controls drift and the time left before advancing.
+At 2× Chrome could keep the HTML heading soft even after the card reached
+scale 1. ECharts already draws the plot and its labels on a canvas sized
+for the display density. Leave the chart alone. On high-density displays
+only the active header gets a compositor hint while scaling is enabled.
+
+To check for a regression, pause with the track at a whole pixel and compare
+the title and caption to the same text with scale forced to 1. The offline
+test compares the strength of neighbouring pixel differences within the
+same Chrome session. The original heading measured 46% of that reference
+locally. The fixed heading matched it. Checking the computed CSS scale
+alone missed the blur.
+
 ### Measurements of the earlier twelve slides
 
 The second round compares production builds of `39e6a41` and `1d427bd`.

@@ -23,8 +23,8 @@ after(async () => {
   if (outDir) await rm(outDir, { recursive: true });
 });
 
-async function localPage(t, { hasTouch = false } = {}) {
-  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', hasTouch });
+async function localPage(t, { hasTouch = false, deviceScaleFactor = 1 } = {}) {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', hasTouch, deviceScaleFactor });
   t.after(() => context.close());
   const paths = new Set();
   const blocked = [];
@@ -219,6 +219,40 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
   }
   assert.deepEqual(sampleRequests(paths), []);
   assert.deepEqual(blocked, []);
+});
+
+test('the centred 2× heading stays as sharp as the same text without scaling', async t => {
+  const { page, button } = await localPage(t, { deviceScaleFactor: 2 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(origin);
+  await button('Pause auto-advance').click();
+  await page.locator('.carousel-track').evaluate(async track => {
+    await document.fonts.ready;
+    const [drift] = track.getAnimations();
+    await drift.ready;
+    drift.currentTime = 0;
+  });
+
+  // Computed scale was already 1 when Chrome softened the rasterised text.
+  // Compare horizontal edge contrast to a reference using this browser's
+  // own font rendering, with both captures at the same pixel position.
+  const slide = showcaseSlide(page, 'hour');
+  const titles = slide.locator('.carousel-slide-titles');
+  const contrast = async () => page.evaluate(async png => {
+    const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const { width, height } = image;
+    const ctx = new OffscreenCanvas(width, height).getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, width, height);
+    let sum = 0;
+    for (let i = 4; i < data.length; i += 4) sum += (data[i] - data[i - 4]) ** 2;
+    return sum / (width * height);
+  }, (await titles.screenshot()).toString('base64'));
+  const actual = await contrast();
+  await slide.evaluate(el => el.style.setProperty('scale', '1', 'important'));
+  const reference = await contrast();
+  assert.ok(reference > 0 && actual >= reference * 0.85, `Heading contrast ${actual} vs ${reference}`);
 });
 
 test('keyboard users can inspect the Canon and Sony focal medians without loading the sample', async t => {
