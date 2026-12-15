@@ -59,7 +59,9 @@ export interface EChartCardProps {
   mergeOption?: boolean;
   bare?: boolean;
   headerRight?: React.ReactNode;
-  fullscreen?: { isFullscreen: boolean; toggleFullscreen: () => void };
+  fullscreen?: ReturnType<typeof usePanelFullscreen>;
+  /** Show the underlying data inside the fullscreen boundary or as a separate card. */
+  renderDataTable?: (inline: boolean) => ReactNode;
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
   onChartReady?: (chart: ECharts | null) => void;
   onMapViewChange?: (source: 'roam' | 'resize' | 'render') => void;
@@ -128,6 +130,7 @@ export function EChartCard({
   bare = false,
   headerRight,
   fullscreen,
+  renderDataTable,
   onPointClick,
   onChartReady,
   onMapViewChange,
@@ -166,7 +169,7 @@ export function EChartCard({
   const inspectMedians = hasHost && hasSeriesMedians(option);
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
-  const { isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
+  const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);
@@ -629,8 +632,8 @@ export function EChartCard({
   }
   if (bare) return content;
 
-  return (
-    <section className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
+  const card = (
+    <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
       <PanelHeader
         title={title}
         subtitle={subtitle}
@@ -698,6 +701,8 @@ export function EChartCard({
           </button>
         </div>
       )}
+      {isFullscreen && renderDataTable?.(true)}
     </section>
   );
+  return <>{card}{!isFullscreen && renderDataTable?.(false)}</>;
 }

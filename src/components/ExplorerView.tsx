@@ -451,6 +451,55 @@ export function ExplorerView({
     URL.revokeObjectURL(url);
   };
 
+  const renderDataTable = (inline: boolean) => {
+    const table = (
+      <div className="table-wrap explorer-table" role="region" aria-label="Underlying data"
+        tabIndex={0} style={{ maxBlockSize: 420 }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>{xLabel}</th>
+              <th>{config.chartType === 'heatmap' ? yLabel : bLabel ?? 'Series'}</th>
+              <th className="num">{mLabel}</th>
+              <th className="num">Photo Count</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tableRows.map((r, i) => (
+              <tr key={`${r.x_val}-${r.series_val}-${i}`}>
+                <td>{r.x_val}</td>
+                <td>{r.series_val}</td>
+                <td className="num">{formatMetricCell(r.metric_val, 'table')}</td>
+                <td className="num">{r.row_count.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+    if (inline) return table;
+    return (
+      <PanelCard
+        title={`${autoTitle} — Underlying Data`}
+        subtitle={`${tableRows.length.toLocaleString()} rows`}
+        headerRight={
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={loading}
+            onClick={handleExportCsv}
+            title="Download CSV"
+            aria-label="Download underlying data as CSV"
+          >
+            <Download size={14} aria-hidden="true" />
+          </button>
+        }
+      >
+        {table}
+      </PanelCard>
+    );
+  };
+
   const handleSave = () => {
     const title = saveTitle.trim() || autoTitle;
     onSaveChart({
@@ -712,6 +761,7 @@ export function ExplorerView({
             title={autoTitle}
             subtitle={formatChartDataSummary(config, rows, heatCells)}
             {...chartOptions}
+            renderDataTable={showTable ? renderDataTable : undefined}
             height={saveHeight === 'full' ? 680 : 440}
             className="col-12"
             loading={loading}
@@ -743,47 +793,7 @@ export function ExplorerView({
           />
         )}
 
-        {!issue && (showTable || config.chartType === 'table') && (
-          <PanelCard
-            title={`${autoTitle} — Underlying Data`}
-            subtitle={`${tableRows.length.toLocaleString()} rows`}
-            headerRight={
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={loading}
-                onClick={handleExportCsv}
-                title="Download CSV"
-                aria-label="Download underlying data as CSV"
-              >
-                <Download size={14} aria-hidden="true" />
-              </button>
-            }
-          >
-            <div className="table-wrap" style={{ maxBlockSize: 420 }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>{xLabel}</th>
-                    <th>{config.chartType === 'heatmap' ? yLabel : bLabel ?? 'Series'}</th>
-                    <th className="num">{mLabel}</th>
-                    <th className="num">Photo Count</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tableRows.map((r, i) => (
-                    <tr key={`${r.x_val}-${r.series_val}-${i}`}>
-                      <td>{r.x_val}</td>
-                      <td>{r.series_val}</td>
-                      <td className="num">{formatMetricCell(r.metric_val, 'table')}</td>
-                      <td className="num">{r.row_count.toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </PanelCard>
-        )}
+        {!issue && config.chartType === 'table' && renderDataTable(false)}
       </div>
     </div>
   );

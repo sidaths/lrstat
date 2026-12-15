@@ -1444,6 +1444,7 @@
 }
 
 .card-title {
+  overflow-wrap: anywhere;
   grid-column: 1;
   grid-row: 1;
   min-inline-size: 0;
@@ -1621,15 +1622,10 @@
   max-block-size: none;
   overflow: auto;
   overscroll-behavior: contain;
-  container-type: normal;
 }
 
 /* The map's three control groups need their own row before the title
-   runs out of room. Keep this query active in fullscreen too. */
-.card.world-map-card {
-  container-type: inline-size;
-}
-
+   runs out of room. Keep card queries active in fullscreen too. */
 @container (max-width: 680px) {
   .world-map-card .card-header.has-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1664,6 +1660,16 @@
   max-block-size: none !important;
   block-size: auto !important;
   overflow: auto;
+}
+
+/* Keep both halves of Explorer usable in a short landscape viewport.
+   The panel can scroll when the plot and its table cannot both fit. */
+.card.is-fullscreen:has(> .table-wrap) > :is(.chart-host, .gps-map-host) {
+  min-block-size: 180px;
+}
+
+.card.is-fullscreen > .explorer-table {
+  min-block-size: 128px;
 }
 
 .gps-map-host {

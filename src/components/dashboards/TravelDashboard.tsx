@@ -843,6 +843,7 @@ export function TravelDashboard({
 
       <div className="dashboard-grid">
       <section
+        ref={worldCardFullscreen.panelRef}
         className={`card col-12 world-map-card ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
       >
         <PanelHeader

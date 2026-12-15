@@ -768,3 +768,49 @@ test('a late camera preview cannot bypass the current merge warning', async t =>
   assert.equal(await merge.isChecked(), false);
   assert.equal(await save.isDisabled(), true);
 });
+
+test('fullscreen Explorer keeps the data and keyboard inside one panel', async t => {
+  const page = await openApp(t, '#/explorer?sample=1');
+  const chart = page.locator('section.card').filter({ has: page.locator('.chart-host') });
+  await chart.locator('canvas').first().waitFor();
+  await chart.getByTitle('Full screen', { exact: true }).click();
+  const panel = page.locator('.card.is-fullscreen');
+  await panel.getByTitle('Show data table').click();
+  await panel.locator('tbody tr').first().waitFor({ timeout: 4000 });
+  assert.equal(await page.locator('.is-fullscreen').count(), 1);
+  for (let step = 0; step < 8; step++) {
+    await page.keyboard.press(step < 5 ? 'Tab' : 'Shift+Tab');
+    assert.ok(await panel.evaluate(el => el.contains(document.activeElement)));
+  }
+  await panel.getByTitle('Hide data table').click();
+  await panel.locator('canvas').first().waitFor();
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.notEqual(await page.evaluate(() => document.body.style.overflow), 'hidden');
+  assert.ok(await chart.getByTitle('Full screen', { exact: true }).evaluate(el => el === document.activeElement));
+});
+
+test('fullscreen card titles and toolbars stay separate at phone widths', async t => {
+  const page = await openApp(t, '#/travel?sample=1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  async function checkHeader(name) {
+    await page.getByRole('button', { name: 'View ' + name + ' full screen', exact: true }).click();
+    const panel = page.locator('.card.is-fullscreen');
+    const fits = await panel.evaluate(el => {
+      const title = el.querySelector('.card-title');
+      const toolbar = el.querySelector('.card-toolbar');
+      return title.scrollWidth <= title.clientWidth + 1 &&
+        toolbar.getBoundingClientRect().top >= title.getBoundingClientRect().bottom &&
+        el.scrollWidth <= el.clientWidth + 1;
+    });
+    assert.ok(fits, name);
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+  }
+  await checkHeader('GPS & Location Breakdown');
+  await page.getByRole('link', { name: 'Chart Explorer' }).click();
+  await page.locator('#exp-save-title').fill('A deliberately long custom chart title');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('link', { name: 'Custom Board' }).click();
+  await checkHeader('A deliberately long custom chart title');
+});
