@@ -1025,6 +1025,16 @@ describe('chartOptions theming', () => {
     expect(computeAreaMedian(['250–400'], [1], 'iso_bucket', null)).toBeNull();
   });
 
+  it('plots monthly average ISO without treating the ISO values as photo counts', () => {
+    // Ten high-ISO photos in February used to pull the marker out of January.
+    const chart = buildSeriesOption({ chartType: 'line', xDim: 'year_month', metric: 'avg_iso' }, [
+      { x_val: '2025-01', series_val: 'Total', metric_val: 100, row_count: 1000 },
+      { x_val: '2025-02', series_val: 'Total', metric_val: 6400, row_count: 10 },
+    ], 'light');
+    expect(chart.series).toMatchObject([{ data: [100, 6400] }]);
+    expect(chart.xAxis).toMatchObject({ type: 'category' });
+  });
+
   it('keeps camera median markers in place when counts become within-bucket percentages', () => {
     const rows: ExplorerRow[] = [
       { x_val: '250–400', series_val: 'A', metric_val: 10, row_count: 9, x_median: 400 },
