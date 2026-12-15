@@ -6,9 +6,8 @@ import { buildSeriesOption } from '../../lib/chartOptions';
 import { CULLING_RATES, type CullingRate } from '../../lib/metrics';
 import {
   duckdbEngine,
-  type DevelopStats,
   type ExplorerRow,
-  EMPTY_SUMMARY_KPIS,
+  EMPTY_CULLING_KPIS,
 } from '../../lib/duckdbEngine';
 import type { ExplorerChartConfig } from '../../types/photo';
 import type { DashboardProps } from './types';
@@ -130,8 +129,7 @@ export function CullingDashboard({
   onOpenInExplorer,
 }: CullingDashboardProps) {
   const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState(EMPTY_SUMMARY_KPIS);
-  const [devStats, setDevStats] = useState<DevelopStats | null>(null);
+  const [kpis, setKpis] = useState(EMPTY_CULLING_KPIS);
   const [fileFormatRows, setFileFormatRows] = useState<ExplorerRow[]>([]);
   const [orientationRows, setOrientationRows] = useState<ExplorerRow[]>([]);
   const [colorLabelRows, setColorLabelRows] = useState<ExplorerRow[]>([]);
@@ -143,8 +141,7 @@ export function CullingDashboard({
     setLoading(true);
 
     Promise.all([
-      duckdbEngine.querySummaryKpis(filters),
-      duckdbEngine.queryDevelopStats(filters),
+      duckdbEngine.queryCullingKpis(filters),
       duckdbEngine.queryExplorer(FILE_FORMAT_CONFIG, filters),
       duckdbEngine.queryExplorer(ORIENTATION_CONFIG, filters),
       duckdbEngine.queryExplorer(COLOR_LABEL_CONFIG, filters),
@@ -153,8 +150,7 @@ export function CullingDashboard({
     ])
       .then(
         ([
-          summaryKpis,
-          developStats,
+          cullingKpis,
           fmtRows,
           orientRows,
           colorRows,
@@ -162,8 +158,7 @@ export function CullingDashboard({
           colRows,
         ]) => {
           if (!active) return;
-          setKpis(summaryKpis);
-          setDevStats(developStats);
+          setKpis(cullingKpis);
           setFileFormatRows(fmtRows.slice(0, FILE_FORMAT_CONFIG.topN));
           setOrientationRows(orientRows.slice(0, ORIENTATION_CONFIG.topN));
           setColorLabelRows(colorRows.slice(0, COLOR_LABEL_CONFIG.topN));
@@ -205,11 +200,8 @@ export function CullingDashboard({
     [collectionRows, theme]
   );
 
-  const virtualCopies = devStats?.virtualCopies ?? 0;
-  const entries = devStats?.totalIncludingVirtualCopies ?? 0;
+  const { virtualCopies, totalIncludingVirtualCopies: entries, withFaces } = kpis;
   const copyShare = formatPercentSigFigs(virtualCopies, entries);
-  const withFaces = devStats?.withFaces ?? 0;
-  const filteredTotal = devStats?.total ?? kpis.totalShots;
 
   const kpiItems = [
     {
@@ -237,7 +229,7 @@ export function CullingDashboard({
     {
       label: 'Photos with Detected Faces',
       value: withFaces.toLocaleString(),
-      sub: filteredShare(withFaces, filteredTotal),
+      sub: filteredShare(withFaces, kpis.totalShots),
     },
   ];
 

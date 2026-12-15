@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
@@ -72,13 +72,14 @@ export function App() {
   }, [workspace.theme]);
 
   const inCleanup = activeTab === 'cleanup';
+  const facetRefresh = useRef<{ revision: number; done: Promise<void> } | null>(null);
   // The filter bar is hidden during cleanup. Refresh once on return, and
   // discard any query that was started with an older lens assignment.
   useEffect(() => {
     if (!metadata || inCleanup) return;
     let cancelled = false;
-    // Skip obsolete batches when several changes arrive within a frame.
-    const frame = requestAnimationFrame(async () => {
+    async function refresh() {
+      if (cancelled) return;
       try {
         const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
           duckdbEngine.queryFilterOptions(filters)
@@ -87,6 +88,13 @@ export function App() {
       } catch (err) {
         console.warn('Failed to refresh faceted filter options:', err);
       }
+    }
+    // Wait for an in-flight batch on the same data. Superseded effects
+    // skip their turn, and a new catalogue or cleanup never waits on old data.
+    const frame = requestAnimationFrame(() => {
+      const previous = facetRefresh.current;
+      const done = previous?.revision === revision ? previous.done.then(refresh) : refresh();
+      facetRefresh.current = { revision, done };
     });
     return () => {
       cancelAnimationFrame(frame);

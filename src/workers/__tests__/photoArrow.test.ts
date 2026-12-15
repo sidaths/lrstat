@@ -1,8 +1,52 @@
 import { readFileSync } from 'node:fs';
 import { tableFromIPC } from 'apache-arrow';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createAnalyticsCatalog } from '../../lib/__tests__/fixtures/analyticsCatalog';
 import { createPhotoArrowAccumulator } from '../photoArrow';
+
+const batchSize = 4096;
+
+it('encodes repeated text once while preserving distinct UTF-8 spellings', () => {
+  const [photo] = createAnalyticsCatalog();
+  const names = ['Été', 'Été', 'E\u0301te\u0301', ''];
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+  try {
+    const encoder = createPhotoArrowAccumulator();
+    names.forEach((city, id) => encoder.append({ ...photo, id, city }));
+    const table = tableFromIPC(encoder.finish());
+    expect(Array.from(table.getChild('city')!)).toEqual(names);
+    expect(encode.mock.calls.filter(([text]) => text === 'Été')).toHaveLength(1);
+  } finally {
+    encode.mockRestore();
+  }
+});
+
+it.each([0, batchSize])('writes one batch with its schema for %i rows', count => {
+  const [photo] = createAnalyticsCatalog();
+  const encoder = createPhotoArrowAccumulator();
+  for (let i = 0; i < count; i++) encoder.append({ ...photo, id: i });
+  const table = tableFromIPC(encoder.finish());
+  expect(table.batches.map(batch => batch.numRows)).toEqual([count]);
+  expect(table.numCols).toBe(Object.keys(photo).length);
+});
+
+it('keeps all batches in one stream when nulls and list lengths change', () => {
+  const [photo] = createAnalyticsCatalog();
+  const encoder = createPhotoArrowAccumulator();
+  for (let i = 0; i < batchSize; i++) encoder.append({ ...photo, id: i });
+  encoder.append({
+    ...photo, id: 2 ** 32, capture_time: null, iso: null, keywords: ['山'], collections: [],
+  });
+  const table = tableFromIPC(encoder.finish());
+  expect(table.batches.map(batch => batch.numRows)).toEqual([batchSize, 1]);
+  expect(table.get(batchSize - 1)!.id).toBe(BigInt(batchSize - 1));
+  const last = table.get(batchSize)!;
+  expect(last.id).toBe(2n ** 32n);
+  expect(last.capture_time).toBeNull();
+  expect(last.iso).toBeNull();
+  expect(Array.from(last.keywords)).toEqual(['山']);
+  expect(Array.from(last.collections)).toEqual([]);
+});
 
 it('round-trips every normalized field including missing values and lists', () => {
   const rows = createAnalyticsCatalog();

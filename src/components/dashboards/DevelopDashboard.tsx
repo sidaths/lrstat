@@ -48,7 +48,6 @@ const EMPTY_STATS: DevelopStats = {
   totalIncludingVirtualCopies: 0,
   profileCorrections: 0,
   caRemoval: 0,
-  withFaces: 0,
 };
 
 const RETOUCH_EXPLORER_CONFIG: ExplorerChartConfig = {

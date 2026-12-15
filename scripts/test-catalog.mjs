@@ -258,6 +258,37 @@ test('a bad pattern or failed workspace write keeps the last good rules and rows
   assert.deepEqual(await readWorkspace(page), good);
 });
 
+test('a filter change during a failed save sees only the committed cameras', async t => {
+  const page = await openApp(t);
+  const a = snapshot('A.lrstat', 3);
+  await selectFile(page, a);
+  await checkCatalog(page, a, 3);
+  const result = await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+    const { createDefaultCleanupRules } = await import('/src/lib/defaultCleanupRules.ts');
+    const filters = createDefaultFilters();
+    await db.queryFilterOptions(filters);
+    const rules = createDefaultCleanupRules();
+    rules.camera.regexes.push({ id: 'one', pattern: '^.+$', replacement: 'Unsaved', enabled: true });
+    // Back or Forward can trigger reads even while the controls are inert.
+    // Start those reads after the table rebuild and before persistence.
+    const rebuild = db.materializeCleanup.bind(db);
+    let pending;
+    db.materializeCleanup = async (...args) => {
+      await rebuild(...args);
+      const next = { ...filters, excludeVirtualCopies: false };
+      pending = Promise.all([db.querySummaryKpis(next), db.queryFilterOptions(next)]);
+    };
+    const failure = await db.applyCleanupRules(rules, [], () => {
+      throw new Error('Storage full');
+    }).catch(error => error.message);
+    const [summary, options] = await pending;
+    return { failure, models: summary.camerasCount, choices: options.cameras.length };
+  });
+  assert.deepEqual(result, { failure: 'Storage full', models: 3, choices: 3 });
+});
+
 test('a workspace change refreshes Overview, filter choices and CSV despite late results', async t => {
   const page = await openApp(t);
   await page.evaluate(async () => {

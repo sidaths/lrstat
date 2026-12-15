@@ -31,7 +31,9 @@ export async function openAnalyticsCatalog(ipc: Uint8Array) {
       },
     }, async () => sensors);
     await engine.loadFromArrowIPC(ipc, createDefaultCleanupRules());
-    return { engine, close: () => conn.close() };
+    const columns = (table: 'photos_raw' | 'photos_clean') =>
+      conn.query(`SELECT * FROM ${table} LIMIT 0`).schema.fields.map(field => field.name);
+    return { engine, columns, close: () => conn.close() };
   } catch (err) {
     conn.close();
     throw err;

@@ -41,6 +41,34 @@ it('groups stored APEX durations at nominal boundaries without rounding the medi
   }
 });
 
+it('uses the local calendar day for monthly labels, distinct days and exact medians', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  const [photo] = createAnalyticsCatalog();
+  // Leave the stored calendar fields stale. Only the capture text is authoritative.
+  const timestamps = [
+    '0001-07-01', '1969-12-31T23:00-07:00', '1970-01-01T01:00+05:30',
+    '1970-01-01', '2023-02-29', '1904-01-01T00:00:00Z', null,
+  ];
+  timestamps.forEach((capture_time, i) => encoder.append({ ...photo, id: i + 1, capture_time }));
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const filters = { ...defaults, excludeInvalidDates: false };
+    const monthly = { ...annual, xDim: 'year_month', chartType: 'line' } as const;
+    expect(await engine.querySummaryKpis(filters)).toMatchObject({ totalShots: 7, shootingDays: 3 });
+    const days = await engine.queryExplorer({ ...monthly, metric: 'distinct_days' }, filters);
+    expect(days.map(r => [r.x_val, r.row_count, r.metric_val])).toEqual([
+      ['0001-07', 1, 1], ['1969-12', 1, 1], ['1970-01', 2, 1], ['Unknown', 3, 0],
+    ]);
+    // The middle observations straddle midnight at the Unix epoch.
+    for (const xDim of ['year', 'year_month'] as const) {
+      const rows = await engine.queryExplorer({ ...monthly, xDim }, filters);
+      expect(rows.map(r => r.x_median)).toEqual([-0.5, -0.5, -0.5, -0.5]);
+    }
+  } finally {
+    close();
+  }
+});
+
 const captures = [
   ['1948-02-29', 1 / 2000],
   ['2000-02-29 00:00:00.125+05:30', 1 / 1600],

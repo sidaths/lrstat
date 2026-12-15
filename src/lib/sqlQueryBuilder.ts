@@ -236,11 +236,13 @@ function validatedCaptureSql() {
     FROM photos_raw
   ),
   parsed_capture AS (
+    -- The shared pattern guarantees HH:MM with optional :SS[.fraction].
+    -- Read fixed positions without splitting the same clock three times.
     SELECT * EXCLUDE (capture_parts),
       TRY_CAST(capture_parts.date_text AS DATE) AS parsed_date,
-      3600 * TRY_CAST(split_part(capture_parts.clock, ':', 1) AS INTEGER)
-        + 60 * TRY_CAST(split_part(capture_parts.clock, ':', 2) AS INTEGER)
-        + COALESCE(TRY_CAST(split_part(capture_parts.clock, ':', 3) AS DOUBLE), 0) AS clock_seconds
+      3600 * TRY_CAST(substr(capture_parts.clock, 1, 2) AS INTEGER)
+        + 60 * TRY_CAST(substr(capture_parts.clock, 4, 2) AS INTEGER)
+        + COALESCE(TRY_CAST(substr(capture_parts.clock, 7) AS DOUBLE), 0) AS clock_seconds
     FROM capture_parts
   ),
   validated_capture AS (
@@ -399,16 +401,29 @@ WITH
   ${validatedCaptureSql()},
   enriched AS (
 SELECT
-  p.* EXCLUDE (clock_seconds) REPLACE (
-    ${buildGpsPresenceSql('p.')} AS has_gps,
-    p.capture_date IS NOT NULL AS date_valid,
-    YEAR(p.capture_date)::INTEGER AS year,
-    MONTH(p.capture_date)::INTEGER AS month,
-    DAY(p.capture_date)::INTEGER AS day,
-    CASE WHEN p.capture_date IS NOT NULL THEN FLOOR(p.clock_seconds / 3600)::INTEGER END AS hour,
-    DAYOFWEEK(p.capture_date)::INTEGER AS day_of_week,
-    ${buildShutterBucketSql('p.shutter_seconds')} AS shutter_bucket
-  ),
+  -- Store just the inputs used by queries and audits. Keep the complete
+  -- snapshot, including original dates and paths, in photos_raw for export.
+  p.id, p.camera_raw, p.camera_sn, p.lens_raw,
+  p.focal_length, p.focal_length_bucket, p.aperture, p.aperture_bucket,
+  p.shutter_seconds, p.iso, p.iso_bucket,
+  p.lat, p.lon, p.country_raw, p.state, p.city, p.location_source,
+  p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,
+  p.megapixels, p.orientation, p.crop_ratio,
+  p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,
+  p.has_masks, p.has_ai_masks, p.has_point_color, p.has_lens_blur,
+  p.has_profile_corrections, p.has_ca_removal, p.process_version, p.white_balance,
+  p.has_retouch, p.has_heal, p.has_clone,
+  p.has_content_aware_remove, p.has_generative_remove,
+  p.is_hdr_merge, p.is_pano, p.is_ai_denoise, p.is_super_res, p.is_raw_details,
+  p.is_external_edit, p.face_count, p.root_folder, p.shoot_name, p.keywords, p.collections,
+  ${buildGpsPresenceSql('p.')} AS has_gps,
+  ${buildShutterBucketSql('p.shutter_seconds')} AS shutter_bucket,
+  p.capture_date,
+  p.capture_date IS NOT NULL AS date_valid,
+  YEAR(p.capture_date)::INTEGER AS year,
+  MONTH(p.capture_date)::INTEGER AS month,
+  DAYOFWEEK(p.capture_date)::INTEGER AS day_of_week,
+  CASE WHEN p.capture_date IS NOT NULL THEN FLOOR(p.clock_seconds / 3600)::INTEGER END AS hour,
   CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
   COALESCE(p.is_video AND p.capture_date = DATE '1970-01-01' AND p.clock_seconds = 0, FALSE)
     AS suspected_clock_reset,
@@ -431,49 +446,7 @@ SELECT
     WHEN (${nativeFocal35}) IS NOT NULL THEN 'native'
     WHEN p.focal_length > 0 AND cm_db.crop_factor > 0 THEN cm_db.crop_factor_source
   END AS focal_length_35mm_source,
-  ${aperture35Expr} AS aperture_35mm,
-  CASE
-    WHEN p.pick = 1 THEN 'Picked'
-    WHEN p.pick = -1 THEN 'Rejected'
-    ELSE 'Unflagged'
-  END AS pick_label,
-  CASE
-    WHEN p.is_hdr AND p.is_bw THEN 'HDR + B&W'
-    WHEN p.is_hdr THEN 'HDR'
-    WHEN p.is_bw THEN 'B&W'
-    WHEN p.has_ai_masks THEN 'AI Masks'
-    WHEN p.has_masks THEN 'Masked'
-    WHEN p.is_edited THEN 'Edited'
-    ELSE 'Unedited'
-  END AS edit_status,
-  CASE
-    WHEN p.is_hdr_merge AND p.is_pano THEN 'HDR Panorama'
-    WHEN p.is_hdr_merge THEN 'HDR Merge'
-    WHEN p.is_pano THEN 'Panorama'
-    ELSE 'Single Frame'
-  END AS merge_type,
-  CASE
-    WHEN p.has_generative_remove THEN 'Generative Remove'
-    WHEN p.has_content_aware_remove THEN 'Content-Aware Remove'
-    WHEN p.has_heal AND p.has_clone THEN 'Heal & Clone'
-    WHEN p.has_heal THEN 'Heal'
-    WHEN p.has_clone THEN 'Clone'
-    ELSE 'None'
-  END AS retouch_type,
-  CASE
-    WHEN p.is_ai_denoise THEN 'AI Denoise'
-    WHEN p.is_super_res THEN 'Super Resolution'
-    WHEN p.is_raw_details THEN 'Raw Details'
-    ELSE 'None'
-  END AS enhance_type,
-  CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
-  CASE WHEN ${buildGpsPresenceSql('p.')} THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
-  CASE p.location_source
-    ${Object.entries(LOCATION_SOURCE_LABELS)
-      .map(([source, label]) => `WHEN ${sqlQuote(source)} THEN ${sqlQuote(label)}`)
-      .join('\n    ')}
-    ELSE 'Unknown'
-  END AS location_source_label
+  ${aperture35Expr} AS aperture_35mm
 FROM validated_capture p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
 ${choices.length ? 'LEFT ' + buildLensScopeJoin(choices, 'p.capture_date') : ''}
@@ -694,6 +667,13 @@ export interface DimensionSpec {
   unknownFilterExpr?: string;
 }
 
+// Only compute display labels for the requested dimensions. Hide Unknown
+// should exclude exactly the rows that receive the fallback label.
+function editCategory(alias: string, cases: string, fallback: string): DimensionSpec {
+  const selectExpr = `CASE ${cases} ELSE ${sqlQuote(fallback)} END`;
+  return { selectExpr, orderExpr: alias, unknownFilterExpr: `${selectExpr} != ${sqlQuote(fallback)}` };
+}
+
 export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): DimensionSpec {
   switch (dim) {
     case 'year':
@@ -704,10 +684,9 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
       };
     case 'year_month':
       return {
-        selectExpr:
-          "CASE WHEN year IS NOT NULL AND month IS NOT NULL THEN printf('%04d-%02d', year, month) ELSE 'Unknown' END",
+        selectExpr: "COALESCE(strftime(capture_date, '%Y-%m'), 'Unknown')",
         orderExpr: `${alias}`,
-        unknownFilterExpr: 'year IS NOT NULL AND month IS NOT NULL',
+        unknownFilterExpr: 'capture_date IS NOT NULL',
       };
     case 'month':
       return {
@@ -838,12 +817,16 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
       };
     case 'gps_status':
       return {
-        selectExpr: 'gps_status',
+        selectExpr: "CASE WHEN has_gps THEN 'With GPS' ELSE 'Without GPS' END",
         orderExpr: `CASE ${alias} WHEN 'With GPS' THEN 1 ELSE 2 END`,
       };
     case 'location_source':
       return {
-        selectExpr: 'location_source_label',
+        selectExpr: `CASE location_source
+          ${Object.entries(LOCATION_SOURCE_LABELS)
+            .map(([source, label]) => `WHEN ${sqlQuote(source)} THEN ${sqlQuote(label)}`)
+            .join('\n          ')}
+          ELSE 'Unknown' END`,
         orderExpr: buildBucketSortCase(alias, Object.values(LOCATION_SOURCE_LABELS)),
       };
     case 'shoot_name':
@@ -872,7 +855,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
       };
     case 'pick_label':
       return {
-        selectExpr: 'pick_label',
+        selectExpr: "CASE pick WHEN 1 THEN 'Picked' WHEN -1 THEN 'Rejected' ELSE 'Unflagged' END",
         orderExpr: `CASE ${alias} WHEN 'Picked' THEN 1 WHEN 'Unflagged' THEN 2 ELSE 3 END`,
       };
     case 'color_label':
@@ -889,7 +872,14 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
       };
     case 'edit_status':
       return {
-        selectExpr: 'edit_status',
+        selectExpr: `CASE
+          WHEN is_hdr AND is_bw THEN 'HDR + B&W'
+          WHEN is_hdr THEN 'HDR'
+          WHEN is_bw THEN 'B&W'
+          WHEN has_ai_masks THEN 'AI Masks'
+          WHEN has_masks THEN 'Masked'
+          WHEN is_edited THEN 'Edited'
+          ELSE 'Unedited' END`,
         orderExpr: `${alias}`,
       };
     case 'edit_state':
@@ -898,23 +888,22 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `CASE ${alias} WHEN 'Adjusted' THEN 1 WHEN 'Reset' THEN 2 ELSE 3 END`,
       };
     case 'merge_type':
-      return {
-        selectExpr: 'merge_type',
-        orderExpr: `${alias}`,
-        unknownFilterExpr: "merge_type != 'Single Frame'",
-      };
+      return editCategory(alias, `
+        WHEN is_hdr_merge AND is_pano THEN 'HDR Panorama'
+        WHEN is_hdr_merge THEN 'HDR Merge'
+        WHEN is_pano THEN 'Panorama'`, 'Single Frame');
     case 'retouch_type':
-      return {
-        selectExpr: 'retouch_type',
-        orderExpr: `${alias}`,
-        unknownFilterExpr: "retouch_type != 'None'",
-      };
+      return editCategory(alias, `
+        WHEN has_generative_remove THEN 'Generative Remove'
+        WHEN has_content_aware_remove THEN 'Content-Aware Remove'
+        WHEN has_heal AND has_clone THEN 'Heal & Clone'
+        WHEN has_heal THEN 'Heal'
+        WHEN has_clone THEN 'Clone'`, 'None');
     case 'enhance_type':
-      return {
-        selectExpr: 'enhance_type',
-        orderExpr: `${alias}`,
-        unknownFilterExpr: "enhance_type != 'None'",
-      };
+      return editCategory(alias, `
+        WHEN is_ai_denoise THEN 'AI Denoise'
+        WHEN is_super_res THEN 'Super Resolution'
+        WHEN is_raw_details THEN 'Raw Details'`, 'None');
     case 'white_balance':
       return {
         selectExpr: 'white_balance',
@@ -929,7 +918,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
       };
     case 'crop_status':
       return {
-        selectExpr: 'crop_status',
+        selectExpr: "CASE WHEN is_cropped THEN 'Cropped' ELSE 'Uncropped' END",
         orderExpr: `${alias}`,
       };
     case 'keyword':
@@ -963,19 +952,18 @@ function buildFromWithUnnest(
     }
   }
 
-  let from = 'FROM photos_clean';
   if (unnestCols.size > 0) {
-    const joins: string[] = [];
+    // A correlated CROSS JOIN forces DuckDB to pair each list with its
+    // source row again. Project each list in its own layer instead. Two
+    // UNNESTs in one SELECT would zip keywords and collections by position.
+    let source = `photos_clean ${whereSql}`;
     for (const [col, alias] of unnestCols.entries()) {
-      joins.push(`CROSS JOIN UNNEST(${col}) AS _u_${alias}(${alias})`);
+      source = `(SELECT *, UNNEST(${col}) AS ${alias} FROM ${source})`;
     }
-    from = `FROM (SELECT * FROM photos_clean ${whereSql}) _base ${joins.join(' ')}`;
-    if (extraConditions.length > 0) {
-      from += ` WHERE ${extraConditions.join(' AND ')}`;
-    }
-    return from;
+    return `FROM ${source}${extraConditions.length ? ` WHERE ${extraConditions.join(' AND ')}` : ''}`;
   }
 
+  const from = 'FROM photos_clean';
   const allConds: string[] = [];
   if (whereSql) {
     allConds.push(whereSql.replace(/^WHERE\s+/i, ''));
@@ -1247,16 +1235,16 @@ ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC
 `.trim();
 }
 
-const DATE_MEDIAN_EXPR =
-  "DATEDIFF('day', DATE '1970-01-01', TRY_CAST(printf('%04d-%02d-%02d', year, month, day) AS DATE))";
-const DATE_MEDIAN_FILTER = 'year IS NOT NULL AND month IS NOT NULL AND day IS NOT NULL';
+// Cleanup has already validated the local date with TRY_CAST. DATEDIFF
+// propagates NULL, so missing dates never contribute to an exact median.
+const DATE_MEDIAN_EXPR = "DATEDIFF('day', DATE '1970-01-01', capture_date)";
 
 const EXACT_MEDIAN_SPECS: Partial<
   Record<DimensionKey, { expr: string; filterExpr?: string }>
 > = {
   hour: { expr: 'capture_seconds' },
-  year: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
-  year_month: { expr: DATE_MEDIAN_EXPR, filterExpr: DATE_MEDIAN_FILTER },
+  year: { expr: DATE_MEDIAN_EXPR },
+  year_month: { expr: DATE_MEDIAN_EXPR },
   focal_length_35mm_bucket: {
     expr: 'focal_length_35mm',
     filterExpr: 'focal_length_35mm IS NOT NULL AND focal_length_35mm > 0',

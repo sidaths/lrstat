@@ -208,7 +208,43 @@ export interface RawAuditRow {
   source?: 'override' | 'database' | 'unmatched';
 }
 
-export interface DevelopStats {
+interface CopyTotals {
+  virtualCopies: number;
+  totalIncludingVirtualCopies: number;
+}
+
+// A copy can match even when its original does not. Culling and Develop
+// both relax the exclusion for this count alone, keeping all other filters.
+function copyCountSql(filters: GlobalFilters): string {
+  if (!filters.excludeVirtualCopies) return 'COUNT(*) FILTER (WHERE is_virtual_copy)';
+  const matching = buildFacetCondition(filters, { excludeVirtualCopies: false });
+  return `(SELECT COUNT(*) FROM photos_clean WHERE is_virtual_copy AND ${matching})`;
+}
+
+function copyTotals(filters: GlobalFilters, total: number, virtualCopies: number): CopyTotals {
+  return {
+    virtualCopies,
+    totalIncludingVirtualCopies: filters.excludeVirtualCopies ? total + virtualCopies : total,
+  };
+}
+
+interface CullingKpis extends CopyTotals {
+  totalShots: number;
+  pickedCount: number;
+  rated3PlusCount: number;
+  withFaces: number;
+}
+
+export const EMPTY_CULLING_KPIS: CullingKpis = {
+  totalShots: 0,
+  pickedCount: 0,
+  rated3PlusCount: 0,
+  withFaces: 0,
+  virtualCopies: 0,
+  totalIncludingVirtualCopies: 0,
+};
+
+export interface DevelopStats extends CopyTotals {
   total: number;
   adjusted: number;
   reset: number;
@@ -233,11 +269,8 @@ export interface DevelopStats {
   superRes: number;
   rawDetails: number;
   externalEdit: number;
-  virtualCopies: number;
-  totalIncludingVirtualCopies: number;
   profileCorrections: number;
   caRemoval: number;
-  withFaces: number;
 }
 
 export interface DevelopTimelineRow {
@@ -321,6 +354,8 @@ export class DuckDbEngine {
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
+  private readonly lastFacets = new Map<string, { sql: string; rows: Promise<unknown[]> }>();
+  private cleanupSettled: Promise<void> | null = null;
 
   private nextVirtualParquetName(prefix: string): string {
     this.virtualFileSeq += 1;
@@ -395,9 +430,17 @@ export class DuckDbEngine {
     return this.session;
   }
 
-  private async runRows<T = Record<string, unknown>>(
+  private async runRows<T = Record<string, unknown>>(sql: string, label = 'sql'): Promise<T[]> {
+    // Views share the transaction's connection. A history change can
+    // request fresh rows even while editing controls are disabled.
+    if (this.cleanupSettled) await this.cleanupSettled;
+    return this.executeRows<T>(sql, label);
+  }
+
+  // Only the cleanup transaction itself may bypass the wait in runRows.
+  private async executeRows<T>(
     sql: string,
-    label = 'sql'
+    label: string
   ): Promise<T[]> {
     const { conn } = await this.ensureConn();
     const perfOn = perfMonitor.isEnabled();
@@ -574,6 +617,7 @@ export class DuckDbEngine {
   /** Detach the entire session so a failed DROP cannot leave a partial catalog. */
   clear(): void {
     const retired = this.session;
+    this.lastFacets.clear();
     this.session = null;
     this.hasData = false;
     this.brandIndex = indexGearBrands([]);
@@ -592,12 +636,27 @@ export class DuckDbEngine {
       persist?.();
       return;
     }
+    this.lastFacets.clear();
+    const update = this.commitCleanup(conn, rules, decisions, persist);
+    // Readers can proceed after either commit or rollback. Only the caller
+    // applying the change needs to handle a rejected edit.
+    this.cleanupSettled = update.catch(() => {});
+    try {
+      await update;
+    } finally {
+      this.cleanupSettled = null;
+    }
+  }
+
+  private async commitCleanup(
+    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[], persist?: () => void
+  ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
       await this.materializeCleanup(rules, decisions);
       // Facets omit some dates and copies. A model can also belong to
       // another brand on those rows. Publish the full index only on success.
-      const brands = indexGearBrands(await this.runRows<GearBrandRow>(`
+      const brands = indexGearBrands(await this.executeRows<GearBrandRow>(`
         SELECT DISTINCT 'cameras' AS kind, camera AS model, camera_brand AS brand FROM photos_clean
         UNION ALL
         SELECT DISTINCT 'lenses', lens, lens_brand FROM photos_clean
@@ -644,11 +703,11 @@ export class DuckDbEngine {
 
       const [sensorDb, schemaRows, distinctCameras] = await Promise.all([
         this.getSensorDb(),
-        this.runRows<{ column_name: string }>(
+        this.executeRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
         ).catch(() => [] as { column_name: string }[]),
-        this.runRows<{ camera_raw: string }>(
+        this.executeRows<{ camera_raw: string }>(
           'SELECT DISTINCT camera_raw FROM photos_raw WHERE camera_raw IS NOT NULL',
           'distinct:camera_raw'
         ),
@@ -721,7 +780,7 @@ export class DuckDbEngine {
         );
       }
 
-      const contexts = await this.runRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
+      const contexts = await this.executeRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
       const identities = resolveLenses(contexts, rules, decisions);
       await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
         camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
@@ -809,6 +868,19 @@ export class DuckDbEngine {
       'filterCount'
     );
     return Number(rows[0]?.cnt ?? 0);
+  }
+
+  // Each menu omits its own selection. Compare the full SQL so new filter
+  // predicates automatically participate and retain just one result per menu.
+  private facetRows<T>(sql: string, label: string): Promise<T[]> {
+    const previous = this.lastFacets.get(label);
+    if (previous?.sql === sql) return previous.rows as Promise<T[]>;
+    const rows = this.runRows<T>(sql, label);
+    this.lastFacets.set(label, { sql, rows });
+    rows.catch(() => {
+      if (this.lastFacets.get(label)?.rows === rows) this.lastFacets.delete(label);
+    });
+    return rows;
   }
 
   async queryFilterOptions(
@@ -899,43 +971,43 @@ export class DuckDbEngine {
         labelRows,
         summaryRows,
       ] = await Promise.all([
-        this.runRows<{ year: number }>(
+        this.facetRows<{ year: number }>(
           `SELECT DISTINCT year FROM photos_clean WHERE ${baseScope} AND year IS NOT NULL ORDER BY year ASC`,
           'filterOpts:years'
         ),
-        this.runRows<{ value: string; brand: string; count: number }>(
+        this.facetRows<{ value: string; brand: string; count: number }>(
           `SELECT camera AS value, camera_brand AS brand, SUM(CASE WHEN ${cameraCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:cameras'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT sensor_format AS value, SUM(CASE WHEN ${sensorFormatCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:sensorFormats'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT camera_type AS value, SUM(CASE WHEN ${cameraTypeCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:cameraTypes'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT camera_mount AS value, SUM(CASE WHEN ${cameraMountCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:cameraMounts'
         ),
-        this.runRows<{ value: string; brand: string; count: number }>(
+        this.facetRows<{ value: string; brand: string; count: number }>(
           `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:lenses'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:countries'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT file_format AS value, SUM(CASE WHEN ${formatCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:fileFormats'
         ),
-        this.runRows<{ value: string; count: number }>(
+        this.facetRows<{ value: string; count: number }>(
           `SELECT color_label AS value, SUM(CASE WHEN ${colorLabelCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} AND color_label != 'None' GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:colorLabels'
         ),
-        this.runRows<Record<string, number>>(
+        this.facetRows<Record<string, number>>(
           `
         SELECT
           COUNT(*) AS total_count,
@@ -1387,6 +1459,28 @@ export class DuckDbEngine {
     }));
   }
 
+  async queryCullingKpis(filters: GlobalFilters): Promise<CullingKpis> {
+    if (!this.hasData) return { ...EMPTY_CULLING_KPIS };
+    const [row] = await this.runRows<Record<string, number>>(`
+      SELECT
+        COUNT(*) AS total,
+        ${CULLING_RATES.pick_rate.countSql} AS picked_count,
+        ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
+        COUNT(*) FILTER (WHERE face_count > 0) AS with_faces,
+        ${copyCountSql(filters)} AS virtual_copies
+      FROM photos_clean
+      ${buildWhereClause(filters)}
+    `, 'cullingKpis');
+    const totalShots = Number(row.total);
+    return {
+      totalShots,
+      pickedCount: Number(row.picked_count),
+      rated3PlusCount: Number(row.rated_3_plus_count),
+      withFaces: Number(row.with_faces),
+      ...copyTotals(filters, totalShots, Number(row.virtual_copies)),
+    };
+  }
+
   async queryDevelopStats(filters: GlobalFilters): Promise<DevelopStats> {
     if (!this.hasData) {
       return {
@@ -1418,17 +1512,9 @@ export class DuckDbEngine {
         totalIncludingVirtualCopies: 0,
         profileCorrections: 0,
         caRemoval: 0,
-        withFaces: 0,
       };
     }
     const whereSql = buildWhereClause(filters);
-    // A copy may match even when its original does not. Only relax the copy
-    // exclusion, leaving the main aggregate and all other filters intact.
-    const copyCountSql = filters.excludeVirtualCopies
-      ? `(SELECT COUNT(*) FROM photos_clean WHERE is_virtual_copy AND ${buildFacetCondition(filters, {
-          excludeVirtualCopies: false,
-        })})`
-      : 'COUNT(*) FILTER (WHERE is_virtual_copy)';
     const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
@@ -1455,10 +1541,9 @@ export class DuckDbEngine {
         SUM(CASE WHEN is_super_res THEN 1 ELSE 0 END) AS super_res,
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
         SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
-        ${copyCountSql} AS virtual_copies,
+        ${copyCountSql(filters)} AS virtual_copies,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
-        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal,
-        SUM(CASE WHEN face_count > 0 THEN 1 ELSE 0 END) AS with_faces
+        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal
       FROM photos_clean
       ${whereSql}
     `,
@@ -1467,7 +1552,6 @@ export class DuckDbEngine {
     const r = rows[0] ?? {};
     const num = (k: string) => Number(r[k] ?? 0);
     const total = num('total');
-    const virtualCopies = num('virtual_copies');
     return {
       total,
       adjusted: num('adjusted'),
@@ -1493,11 +1577,9 @@ export class DuckDbEngine {
       superRes: num('super_res'),
       rawDetails: num('raw_details'),
       externalEdit: num('external_edit'),
-      virtualCopies,
-      totalIncludingVirtualCopies: filters.excludeVirtualCopies ? total + virtualCopies : total,
+      ...copyTotals(filters, total, num('virtual_copies')),
       profileCorrections: num('profile_corrections'),
       caRemoval: num('ca_removal'),
-      withFaces: num('with_faces'),
     };
   }
 

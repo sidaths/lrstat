@@ -44,8 +44,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   cumulative: { label: 'Cumulative Count', kind: 'running', unit: 'entries', ...entries },
   distinct_days: {
     label: 'Distinct Shooting Days', compactLabel: 'Shooting Days', kind: 'distinct', unit: 'days',
-    inputs: ['date_valid', 'year', 'month', 'day'],
-    aggregateSql: "CAST(COUNT(DISTINCT CASE WHEN date_valid THEN printf('%04d-%02d-%02d', year, month, day) END) AS DOUBLE)",
+    inputs: ['capture_date'],
+    aggregateSql: 'CAST(COUNT(DISTINCT capture_date) AS DOUBLE)',
   },
   total_megapixels: {
     label: 'Total Megapixels (MP)', kind: 'sum', unit: 'MP',

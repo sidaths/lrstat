@@ -152,6 +152,13 @@ Each operation runs once to warm up, then five times to report a median and
 range. These are observations for local comparisons. They exclude initial
 file decoding, browser rendering and storage, and have no CI timing threshold.
 
+Filter options times a full refresh. Before each timed request, the harness
+changes the virtual copy exclusion so all ten queries must run again.
+Filter options (hit) immediately repeats the same selection. The two Culling
+measurements cover the five cards and the two list charts separately.
+See the [performance notes](performance.md) for the browser checks, memory
+trade-offs and rules for invalidating cached results.
+
 ## Missing measurements and 35mm equivalents
 
 An absent measurement has no numeric value. Explorer and Custom Board leave
