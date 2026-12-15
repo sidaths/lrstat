@@ -34,7 +34,7 @@ async function openApp(t, fragment = '', options = {}) {
   t.after(() => context.close());
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', error => errors.push(error.stack || error.message));
   t.after(() => assert.deepEqual(errors, []));
   await context.route('**/*', route =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort()

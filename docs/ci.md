@@ -61,6 +61,13 @@ centres of four cells rendered by ECharts 5.6. The export check locates
 the median stroke independently using the sample clock time and axis ticks.
 Both avoid full-image comparisons of platform-specific font rendering.
 
+The navigation case makes the renderer clock advance past its 15 ms
+paint budget while redrawing the Overview heatmap. Switching to Cleanup
+before the next frame reproduces the ZRender 6.1 disposal race even on
+a fast machine. Keep the page error check active through teardown.
+When upgrading the renderer, retry this case without the empty refresh
+in `EChartCard` to see whether the workaround is still needed.
+
 If an intentional palette, sample or layout change breaks a check, inspect
 the affected charts at both widths before updating the references. Preserve
 the space between the labels and scale, the contrast between cells, and the

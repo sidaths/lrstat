@@ -220,6 +220,32 @@ export function registerChartVisualTests(openApp) {
     });
   }
 
+  test('chart visuals · switching to Cleanup during a heatmap paint releases the chart safely', async t => {
+    const page = await openApp(t, sample);
+    const plot = card(page, 'Shooting Activity: Year × Month').locator('.chart-host');
+    await painted(plot);
+    const cleanup = await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).elementHandle();
+    const chart = await plot.evaluateHandle(async (host, link) => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      const chart = echarts.getInstanceByDom(host);
+      // Exceed ZRender's 15 ms paint budget without slowing the browser.
+      let now = Date.now();
+      echarts.setPlatformAPI({ getTime: () => (now += 20) });
+      try {
+        chart.setOption({ animation: false });
+      } finally {
+        echarts.setPlatformAPI({ getTime: Date.now });
+      }
+      // Navigate in the same task, before the deferred paint can finish.
+      link.click();
+      return chart;
+    }, cleanup);
+    await page.waitForFunction(chart => chart.isDisposed(), chart);
+    // Let any stale paint reach the suite's pageerror handler.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    await page.getByRole('group', { name: 'Rule category' }).waitFor();
+  });
+
   test('chart visuals · paged camera keys fit below the bars and rejoin after resize', async t => {
     const page = await openApp(t, sample, { viewport: { width: 390, height: 844 } });
     const panel = card(page, 'Shots per Year by Camera Model');
