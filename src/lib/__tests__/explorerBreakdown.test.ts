@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig, MetricKey } from '../../types/photo';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import { buildSeriesOption, hasMultiSeriesMedians } from '../chartOptions';
 import type { DuckDbEngine, ExplorerRow } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { METRICS } from '../explorerOptions';
@@ -43,6 +44,14 @@ describe('Explorer breakdown analytics', () => {
       const group = rows.find(row => row.x_val === '2022' && row.series_val === 'Canon EOS R5');
       expect(group, metric).toMatchObject({ row_count: 3, metric_val: expected[metric] });
     }
+  });
+
+  it.each(METRICS)('checks date median eligibility from query to camera chart for %s', async metric => {
+    const area: ExplorerChartConfig = { ...monthly, chartType: 'area', metric };
+    const rows = await engine.queryExplorer(area, filters);
+    const expected = ['count', 'pct', 'cumulative'].includes(metric);
+    expect(rows.some(row => row.x_median !== undefined)).toBe(expected);
+    expect(hasMultiSeriesMedians(buildSeriesOption(area, rows, 'light'))).toBe(expected);
   });
 
   it.each(['dim_asc', 'dim_desc'] as const)(

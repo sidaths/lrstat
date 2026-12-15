@@ -12,7 +12,7 @@ import type {
   RegexRule,
 } from '../types/photo';
 import { OFFLINE_GPS_SOURCES } from '../types/photo';
-import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
+import { isPhotoFrequencyMetric, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
@@ -1299,8 +1299,7 @@ export function buildAreaExactMedianQuery(
   if (config.sortOrder === 'metric_desc' || config.sortOrder === 'metric_asc') {
     return null;
   }
-  const { kind } = METRIC_DEFINITIONS[config.metric];
-  if (kind !== 'count' && kind !== 'share' && kind !== 'running') return null;
+  if (!isPhotoFrequencyMetric(config.metric)) return null;
   const spec = EXACT_MEDIAN_SPECS[config.xDim];
   if (!spec) {
     return null;

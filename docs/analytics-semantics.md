@@ -199,6 +199,15 @@ have been grouped into `Other`.
 
 ### Median populations
 
+Show a vertical photo median only for Photo Count, % of Total and
+Cumulative Count on ordered line and area charts. The exact query and
+the chart's estimate from buckets share this rule in `isPhotoFrequencyMetric`.
+For example, January might have 1,000 photos averaging ISO 100 and
+February just ten averaging ISO 6400. Weighting dates by those averages
+puts the median in February. The average ISO chart should show both
+values without suggesting a median date. The same rule excludes Median
+ISO, other averages, shooting days, total megapixels and rates.
+
 Rank breakdown series by the same rules for the chart and its median
 query. Apply the global filters and Hide Unknown before ranking. With
 Unknown visible, an entry missing ISO still contributes to its camera's
