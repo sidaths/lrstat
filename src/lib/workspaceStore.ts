@@ -4,6 +4,7 @@ import type {
   WorkspaceConfig,
 } from '../types/photo';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
+import { normalizeLensProfiles } from './lensProfiles';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 
 export const WORKSPACE_VERSION = 4;
@@ -52,6 +53,7 @@ export function createDefaultWorkspace(): WorkspaceConfig {
     version: WORKSPACE_VERSION,
     theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
+    lensProfiles: [],
     savedCharts: createDefaultSavedCharts(),
   };
 }
@@ -65,6 +67,7 @@ export function loadWorkspace(): WorkspaceConfig {
     return {
       version: WORKSPACE_VERSION,
       theme: parseThemePreference(parsed.theme, 'system'),
+      lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
       cleanupRules:
         sourceVersion < WORKSPACE_VERSION
           ? createDefaultCleanupRules()
@@ -109,11 +112,12 @@ export function loadWorkspace(): WorkspaceConfig {
   }
 }
 
-export function saveWorkspace(config: WorkspaceConfig): void {
+export function saveWorkspace(config: WorkspaceConfig): boolean {
   try {
     localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(config));
+    return true;
   } catch {
-    // Ignore quota errors
+    return false;
   }
 }
 

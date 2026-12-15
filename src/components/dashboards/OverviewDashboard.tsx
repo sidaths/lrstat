@@ -296,7 +296,7 @@ export function OverviewDashboard({
         <article className="kpi-card">
           <span className="kpi-label">Lenses</span>
           <span className="kpi-value">{kpis.lensesCount.toLocaleString()}</span>
-          <span className="kpi-sub">distinct lenses</span>
+          <span className="kpi-sub">distinct lens descriptions</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Countries</span>

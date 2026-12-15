@@ -11,6 +11,7 @@ import type {
   ExplorerChartConfig,
   GlobalFilters,
   GpsViewportBounds,
+  LensDecision,
   MetricKey,
 } from '../types/photo';
 import {
@@ -21,6 +22,8 @@ import {
   buildGpsBoundsClause,
   buildGpsPresenceSql,
   buildHeatmapQuery,
+  buildLensContextSql,
+  buildLensScopeJoin,
   buildPopulationClauses,
   buildWhereClause,
   createDefaultFilters,
@@ -39,6 +42,8 @@ import {
 } from './defaultCleanupRules';
 import { loadCameraSensorDb, lookupCameraMetadata } from './cameraSensors';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
+import { validateLensDecisions } from './lensProfiles';
+import { groupLensReview, resolveLenses, type LensContext, type LensBodyGroup } from './lensReview';
 
 export interface SummaryKpis {
   totalShots: number;
@@ -171,6 +176,7 @@ export interface ParameterAverageRow {
 
 export interface RawAuditRow {
   raw_value: string;
+  camera_raw?: string;
   cleaned_value: string;
   photo_count: number;
   crop_factor?: number | null;
@@ -398,7 +404,8 @@ export class DuckDbEngine {
   async loadFromParquet(
     parquetBytes: Uint8Array,
     rules: CleanupRules,
-    onProgress?: (stage: ParquetLoadStage, percent: number, message: string) => void
+    onProgress?: (stage: ParquetLoadStage, percent: number, message: string) => void,
+    decisions: readonly LensDecision[] = []
   ): Promise<{
     totalRows: number;
     photoCount: number;
@@ -447,7 +454,7 @@ export class DuckDbEngine {
       this.lastEmbeddedMetadata = embeddedMetadata;
       onProgress?.('applying_rules', 82, 'Applying cleanup rules & camera sensor database...');
       await perfMonitor.measureAsync('duckdb', 'parquet:applyCleanupRules', () =>
-        this.applyCleanupRules(rules)
+        this.applyCleanupRules(rules, decisions)
       );
 
       onProgress?.('finalizing', 94, 'Preparing catalog summary...');
@@ -505,6 +512,7 @@ export class DuckDbEngine {
       const { conn } = this.session;
       await conn.query('DROP TABLE IF EXISTS photos_clean');
       await conn.query('DROP TABLE IF EXISTS camera_metadata');
+      await conn.query('DROP TABLE IF EXISTS lens_map');
       await conn.query('DROP TABLE IF EXISTS camera_crop_factor');
       await conn.query('DROP TABLE IF EXISTS photos_raw');
     }
@@ -513,8 +521,9 @@ export class DuckDbEngine {
   }
 
   /** Re-applies camera/lens/country cleanup rules and materializes `photos_clean`. */
-  async applyCleanupRules(rules: CleanupRules): Promise<void> {
+  async applyCleanupRules(rules: CleanupRules, decisions: readonly LensDecision[] = []): Promise<void> {
     if (!this.hasData) return;
+    validateLensDecisions(decisions);
     await perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
       const { conn } = await this.ensureConn();
 
@@ -624,7 +633,20 @@ export class DuckDbEngine {
         );
       }
 
-      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35 }));
+      const contexts = await this.runRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
+      const identities = resolveLenses(contexts, rules, decisions);
+      await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
+        camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
+        model VARCHAR, lens_brand VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR
+      )`);
+      if (identities.length) {
+        const values = identities.map(row => [
+          row.cameraRaw, row.lensRaw, row.decisionId, row.key, row.model,
+          row.brand, row.modelSource, row.brandSource, row.reason,
+        ].map(s => s === null ? 'NULL' : sqlQuote(s)).join(', '));
+        await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
+      }
+      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
     });
   }
 
@@ -808,7 +830,7 @@ export class DuckDbEngine {
           'filterOpts:cameraMounts'
         ),
         this.runRows<{ value: string; brand: string; count: number }>(
-          `SELECT lens AS value, ANY_VALUE(lens_brand) AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+          `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY count DESC, value ASC`,
           'filterOpts:lenses'
         ),
         this.runRows<{ value: string; count: number }>(
@@ -1180,6 +1202,40 @@ export class DuckDbEngine {
     };
   }
 
+  async queryLensCoverage(filters: GlobalFilters) {
+    const empty = { total: 0, unknown: 0, inferred: 0 };
+    if (!this.hasData) return empty;
+    const rows = await this.runRows<typeof empty>(`
+      SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE lens_brand = 'Unknown') AS "unknown",
+        COUNT(*) FILTER (WHERE lens_brand_source = 'inferred') AS inferred
+      FROM photos_clean ${buildWhereClause(filters)}`, 'lens:coverage');
+    return rows[0] ?? empty;
+  }
+
+  async queryLensReview() {
+    if (!this.hasData) return [];
+    const rows = await this.runRows<LensBodyGroup>(`
+      SELECT COALESCE(camera_raw, '') AS "cameraRaw", COALESCE(lens_raw, '') AS "lensRaw", camera_mount AS mount,
+        COALESCE(camera_sn, '') AS body, lens_model AS model, lens_brand AS brand,
+        lens_model_source AS "modelSource", lens_brand_source AS "brandSource",
+        lens_reason AS reason, lens_decision_id AS "decisionId", COUNT(*) AS count,
+        MIN(capture_date)::VARCHAR AS "firstDate",
+        MAX(capture_date)::VARCHAR AS "lastDate"
+      FROM photos_clean GROUP BY ALL ORDER BY body`, 'lens:review');
+    return groupLensReview(rows);
+  }
+
+  async previewLensDecisions(choices: readonly LensDecision[]): Promise<number[]> {
+    const counts = choices.map(() => 0);
+    if (!this.hasData || !choices.length) return counts;
+    const rows = await this.runRows<{ idx: number; n: number }>(`
+      SELECT scope.idx, COUNT(*) AS n FROM photos_clean p
+      ${buildLensScopeJoin(choices, 'p.capture_date')}
+      GROUP BY scope.idx`, 'lens:preview');
+    for (const row of rows) counts[row.idx] = row.n;
+    return counts;
+  }
+
   async queryRawValueAudit(
     field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand' | 'cropFactor'
   ): Promise<RawAuditRow[]> {
@@ -1236,25 +1292,28 @@ export class DuckDbEngine {
             ? 'country_raw'
             : field === 'cameraBrand'
               ? 'camera'
-              : 'lens';
+              : 'lens_model';
     const cleanCol =
       field === 'cameraBrand'
         ? 'camera_brand'
         : field === 'lensBrand'
           ? 'lens_brand'
-          : field;
+          : field === 'lens' ? 'lens_model' : field;
+    const camera = field === 'lens' || field === 'lensBrand' ? 'camera_raw,' : '';
     const rows = await this.runRows<RawAuditRow>(`
       SELECT
+        ${camera}
         ${rawCol} AS raw_value,
-        ANY_VALUE(${cleanCol}) AS cleaned_value,
+        ${cleanCol} AS cleaned_value,
         COUNT(*) AS photo_count
       FROM photos_clean
-      GROUP BY ${rawCol}
+      GROUP BY ALL
       ORDER BY photo_count DESC
     `,
       `rawAudit:${field}`
     );
     return rows.map((r) => ({
+      ...(camera ? { camera_raw: r.camera_raw } : {}),
       raw_value: String(r.raw_value ?? 'Unknown'),
       cleaned_value: String(r.cleaned_value ?? 'Unknown'),
       photo_count: Number(r.photo_count ?? 0),

@@ -3,6 +3,7 @@ import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import {
   buildAreaExactMedianQuery,
   buildCleanupViewSql,
+  buildLensContextSql,
   buildExplorerQuery,
   buildFacetCondition,
   buildHeatmapQuery,
@@ -16,23 +17,24 @@ describe('sqlQueryBuilder', () => {
     expect(sql).toContain('CREATE OR REPLACE TABLE photos_clean AS');
     expect(sql).toContain('distinct_cam AS');
     expect(sql).toContain('alias_camera');
-    expect(sql).toContain('alias_lens');
+    const lensSql = buildLensContextSql(createDefaultCleanupRules());
+    expect(lensSql).toContain('alias_lens');
     expect(sql).toContain('alias_country');
     expect(sql).toContain('alias_camera_brand');
-    expect(sql).toContain('alias_lens_brand');
+    expect(lensSql).toContain('alias_lens_brand');
     expect(sql).toContain('AS camera_brand');
-    expect(sql).toContain('AS lens_brand');
+    expect(sql).toContain('lm.lens_brand');
     expect(sql).toContain('regexp_replace');
     expect(sql).toContain('regexp_matches');
     expect(sql).toContain('cam_mid AS');
-    expect(sql).toContain('lens_mid AS');
+    expect(lensSql).toContain('lens_mid AS');
     expect(sql).toContain("regexp_replace(mid_camera, '^Sony Alpha\\s+', 'Sony α', 'g')");
 
     const customRules = createDefaultCleanupRules();
     customRules.lens.postRegexes = [
       { id: 'lens-post-1', pattern: '\\s+USM$', replacement: '', enabled: true },
     ];
-    const lensPostSql = buildCleanupViewSql(customRules);
+    const lensPostSql = buildLensContextSql(customRules);
     expect(lensPostSql).toContain("regexp_replace(mid_lens, '\\s+USM$', '', 'g')");
   });
 

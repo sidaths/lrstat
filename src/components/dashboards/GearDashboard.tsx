@@ -151,6 +151,7 @@ interface GearData {
   cameraMounts: ExplorerRow[];
   lenses: ExplorerRow[];
   lensBrands: ExplorerRow[];
+  lensCoverage: Awaited<ReturnType<typeof duckdbEngine.queryLensCoverage>>;
   focalLengths: ExplorerRow[];
   apertures: ExplorerRow[];
   shutters: ExplorerRow[];
@@ -165,6 +166,7 @@ const EMPTY_DATA: GearData = {
   cameraMounts: [],
   lenses: [],
   lensBrands: [],
+  lensCoverage: { total: 0, unknown: 0, inferred: 0 },
   focalLengths: [],
   apertures: [],
   shutters: [],
@@ -192,6 +194,7 @@ export function GearDashboard({
       duckdbEngine.queryExplorer(CAMERA_MOUNTS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENSES_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENS_BRANDS_CONFIG, filters),
+      duckdbEngine.queryLensCoverage(filters),
       duckdbEngine.queryExplorer(FOCAL_LENGTH_CONFIG, filters),
       duckdbEngine.queryExplorer(APERTURE_CONFIG, filters),
       duckdbEngine.queryExplorer(SHUTTER_CONFIG, filters),
@@ -211,6 +214,7 @@ export function GearDashboard({
           cameraMounts,
           lenses,
           lensBrands,
+          lensCoverage,
           focalLengths,
           apertures,
           shutters,
@@ -225,6 +229,7 @@ export function GearDashboard({
             cameraMounts: cameraMounts.slice(0, CAMERA_MOUNTS_CONFIG.topN),
             lenses: lenses.slice(0, TOP_LENSES_CONFIG.topN),
             lensBrands: lensBrands.slice(0, TOP_LENS_BRANDS_CONFIG.topN),
+            lensCoverage,
             focalLengths,
             apertures,
             shutters,
@@ -307,6 +312,7 @@ export function GearDashboard({
     [data.heatmap, theme]
   );
 
+  const { total, unknown, inferred } = data.lensCoverage;
   return (
     <div className="dashboard-grid">
       <EChartCard
@@ -353,7 +359,8 @@ export function GearDashboard({
 
       <EChartCard
         title="Photos by Lens Brand"
-        subtitle="Lens brands by photo count (click bar to filter)"
+        subtitle={`Brand available for ${(total - unknown).toLocaleString()} of ${total.toLocaleString()} items`
+          + ` · ${inferred.toLocaleString()} inferred · ${unknown.toLocaleString()} unknown`}
         className="col-6"
         height={300}
         option={lensBrandsOption}

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel, type BootLoadState } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header, type ActiveTab } from './components/Header';
@@ -13,6 +13,7 @@ import {
   normalizeCleanupRules,
 } from './lib/defaultCleanupRules';
 import { createDefaultFilters } from './lib/sqlQueryBuilder';
+import { normalizeLensProfiles, snapshotFingerprint } from './lib/lensProfiles';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
 
 const GearDashboard = lazy(() =>
@@ -60,6 +61,7 @@ import type {
   ExplorerChartConfig,
   GlobalFilters,
   IngestProgress,
+  LensProfile,
   ResolvedTheme,
   SnapshotMetadata,
   WorkspaceConfig,
@@ -74,6 +76,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [metadata, setMetadata] = useState<SnapshotMetadata | null>(null);
   const [parquetBytes, setParquetBytes] = useState<Uint8Array | null>(null);
+  const [snapshotId, setSnapshotId] = useState('');
   const [filters, setFilters] = useState<GlobalFilters>(() => createDefaultFilters());
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
   const [importOpen, setImportOpen] = useState(false);
@@ -93,9 +96,20 @@ export function App() {
   const [explorerSeed, setExplorerSeed] = useState<ExplorerChartConfig | null>(null);
   const [cleanupVersion, setCleanupVersion] = useState(0);
   const cleanupApplySeqRef = useRef(0);
-  const filterOptionsDirtyRef = useRef(false);
 
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
+
+  function decisionsFor(id: string, profiles = workspace.lensProfiles) {
+    return profiles?.find(profile => profile.snapshotId === id)?.decisions ?? [];
+  }
+
+  // Choose the profile before creating photos_clean, including during boot.
+  // The digest is local. A same-named file with different content starts fresh.
+  async function openSnapshot(bytes: Uint8Array, progress?: Parameters<typeof duckdbEngine.loadFromParquet>[2]) {
+    const id = await snapshotFingerprint(bytes);
+    const loaded = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules, progress, decisionsFor(id));
+    return { loaded, id };
+  }
 
   useEffect(() => subscribeSystemTheme(setSystemTheme), []);
 
@@ -122,15 +136,12 @@ export function App() {
     saveWorkspace(workspace);
   }, [workspace]);
 
-  const refreshOptions = useCallback(async (activeFilters: GlobalFilters) => {
-    const opts = await duckdbEngine.queryFilterOptions(activeFilters);
-    setFilterOptions(opts);
-  }, []);
-
+  const inCleanup = activeTab === 'cleanup';
+  // The filter bar is hidden during cleanup. Refresh once on return, and
+  // discard any query that was started with an older lens assignment.
   useEffect(() => {
-    if (!metadata) return;
+    if (!metadata || inCleanup) return;
     let cancelled = false;
-    filterOptionsDirtyRef.current = false;
     (async () => {
       try {
         const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
@@ -144,15 +155,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [filters, metadata]);
-
-  useEffect(() => {
-    if (!metadata || activeTab === 'cleanup' || !filterOptionsDirtyRef.current) return;
-    filterOptionsDirtyRef.current = false;
-    void refreshOptions(filters).catch((err) => {
-      console.warn('Failed to refresh filter options after cleanup edits:', err);
-    });
-  }, [activeTab, filters, metadata, refreshOptions]);
+  }, [filters, metadata, cleanupVersion, inCleanup]);
 
   useEffect(() => {
     let cancelled = false;
@@ -194,9 +197,8 @@ export function App() {
           await localSnapshotStore.clearSnapshot();
           return;
         }
-        const loaded = await duckdbEngine.loadFromParquet(
+        const { loaded, id } = await openSnapshot(
           cached.bytes,
-          workspace.cleanupRules,
           (stage, pct, message) => {
             if (cancelled) return;
             setBootState((prev) => ({
@@ -236,6 +238,7 @@ export function App() {
               parquetBytes: snapshotByteLength,
             };
         setIsSampleCatalog(false);
+        setSnapshotId(id);
         setParquetBytes(cached.bytes);
         setMetadata(hydratedMeta);
       } catch (err) {
@@ -313,6 +316,9 @@ export function App() {
         embeddedMeta
       );
       const pqBytes = await duckdbEngine.exportCurrentParquet();
+      const id = await snapshotFingerprint(pqBytes);
+      const decisions = decisionsFor(id);
+      if (decisions.length) await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisions);
 
       const meta: SnapshotMetadata = {
         schemaVersion: 2,
@@ -336,6 +342,7 @@ export function App() {
       const nextFilters = createDefaultFilters();
       setIsSampleCatalog(false);
       setSampleError(null);
+      setSnapshotId(id);
       setParquetBytes(pqBytes);
       setMetadata(meta);
       setFilters(nextFilters);
@@ -364,7 +371,7 @@ export function App() {
 
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const loaded = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules);
+      const { loaded, id } = await openSnapshot(bytes);
       const emb = loaded.embeddedMetadata;
       const meta: SnapshotMetadata = {
         schemaVersion: emb?.schemaVersion ?? 2,
@@ -387,6 +394,7 @@ export function App() {
       const nextFilters = createDefaultFilters();
       setIsSampleCatalog(false);
       setSampleError(null);
+      setSnapshotId(id);
       setParquetBytes(bytes);
       setMetadata(meta);
       setFilters(nextFilters);
@@ -410,7 +418,7 @@ export function App() {
         throw new Error(`Could not load sample catalog (HTTP ${res.status})`);
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
-      const loaded = await duckdbEngine.loadFromParquet(bytes, workspace.cleanupRules);
+      const { loaded, id } = await openSnapshot(bytes);
       const emb = loaded.embeddedMetadata;
       const meta: SnapshotMetadata = {
         schemaVersion: emb?.schemaVersion ?? 2,
@@ -430,6 +438,7 @@ export function App() {
         catalogDbVersion: emb?.catalogDbVersion,
       };
       setIsSampleCatalog(true);
+      setSnapshotId(id);
       setParquetBytes(bytes);
       setMetadata(meta);
       setFilters(createDefaultFilters());
@@ -459,6 +468,7 @@ export function App() {
     }
     await duckdbEngine.clear();
     setMetadata(null);
+    setSnapshotId('');
     setParquetBytes(null);
     setIsSampleCatalog(false);
     setFilters(createDefaultFilters());
@@ -472,6 +482,8 @@ export function App() {
       const parsed = JSON.parse(await file.text()) as Partial<WorkspaceConfig>;
       const next: WorkspaceConfig = {
         ...workspace,
+        lensProfiles: parsed.lensProfiles === undefined
+          ? workspace.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
         theme: parseThemePreference(parsed.theme, workspace.theme),
         cleanupRules:
           parsed.cleanupRules && (parsed.version ?? 0) >= WORKSPACE_VERSION
@@ -481,16 +493,33 @@ export function App() {
           ? parsed.savedCharts
           : workspace.savedCharts,
       };
-      setWorkspace(next);
       if (metadata) {
-        await duckdbEngine.applyCleanupRules(next.cleanupRules);
-        filterOptionsDirtyRef.current = false;
-        setCleanupVersion((v) => v + 1);
-        await refreshOptions(filters);
+        await duckdbEngine.applyCleanupRules(next.cleanupRules, decisionsFor(snapshotId, next.lensProfiles));
       }
+      if (!saveWorkspace(next)) {
+        if (metadata) await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisionsFor(snapshotId));
+        throw new Error('Insufficient browser storage. The original workspace is still active.');
+      }
+      setCleanupVersion(v => v + 1);
+      setWorkspace(next);
     } catch (err) {
       alert(`Failed to import workspace JSON: ${err instanceof Error ? err.message : String(err)}`);
     }
+  };
+
+  const changeLensProfile = async (profile: LensProfile) => {
+    if (!snapshotId || profile.snapshotId !== snapshotId) throw new Error('The active snapshot has changed.');
+    const lensProfiles = normalizeLensProfiles([
+      ...(workspace.lensProfiles ?? []).filter(p => p.snapshotId !== snapshotId),
+      ...(profile.decisions.length ? [profile] : []),
+    ]);
+    await duckdbEngine.applyCleanupRules(workspace.cleanupRules, profile.decisions);
+    if (!saveWorkspace({ ...workspace, lensProfiles })) {
+      await duckdbEngine.applyCleanupRules(workspace.cleanupRules, decisionsFor(snapshotId));
+      throw new Error('Could not save the lens profile. Check available browser storage.');
+    }
+    setWorkspace(w => ({ ...w, lensProfiles }));
+    setCleanupVersion(v => v + 1);
   };
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
@@ -548,6 +577,13 @@ export function App() {
     setExplorerSeed(config);
     setActiveTab('explorer');
   };
+
+  // Do not silently broaden a selection when cleanup renames a filtered
+  // lens. Keep the selection visible and offer to clear just that facet.
+  const missingLensFilter = cleanupVersion > 0 && (
+    filters.lenses.some(value => !filterOptions.lenses.some(l => l.value === value)) ||
+    filters.lensBrands.some(value => !filterOptions.lensBrands.some(b => b.value === value))
+  );
 
   return (
     <div className="app-shell">
@@ -629,8 +665,17 @@ export function App() {
                 onChange={setFilters}
               />
             )}
+            {!inCleanup && missingLensFilter && (
+              <div className="sample-banner" role="status">
+                A selected lens or brand is no longer available in this population.
+                <button className="btn btn-sm" onClick={() => handleCrossFilter({ lenses: [] })}>
+                  Clear lens filter
+                </button>
+              </div>
+            )}
             {activeTab === 'overview' && (
               <OverviewDashboard
+                key={cleanupVersion}
                 filters={filters}
                 theme={resolvedTheme}
                 metadata={metadata}
@@ -640,6 +685,7 @@ export function App() {
             )}
             {activeTab !== 'overview' && (
               <Suspense
+                key={activeTab === 'cleanup' ? 'cleanup' : cleanupVersion}
                 fallback={
                   <div className="empty-hero">
                     <p>Loading view...</p>
@@ -703,12 +749,15 @@ export function App() {
                   <CleanupManagerView
                     rules={workspace.cleanupRules}
                     cleanupVersion={cleanupVersion}
+                    lensReview={{
+                      snapshotId, profiles: workspace.lensProfiles ?? [],
+                      defaultName: metadata.sourceFileName || 'My lenses', onChange: changeLensProfile,
+                    }}
                     onChangeRules={async (cleanupRules) => {
                       const seq = ++cleanupApplySeqRef.current;
-                      setWorkspace((w) => ({ ...w, cleanupRules }));
-                      await duckdbEngine.applyCleanupRules(cleanupRules);
+                      await duckdbEngine.applyCleanupRules(cleanupRules, decisionsFor(snapshotId));
                       if (seq === cleanupApplySeqRef.current) {
-                        filterOptionsDirtyRef.current = true;
+                        setWorkspace((w) => ({ ...w, cleanupRules }));
                         setCleanupVersion((v) => v + 1);
                       }
                     }}

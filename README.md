@@ -60,6 +60,14 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 - Your Lightroom Classic `.lrcat` catalog file, **or**
 - A previously exported `.lrstat` snapshot file.
 
+### Review ambiguous lenses
+
+Open **Cleanup Rules → Lenses** to compare descriptions with named lenses
+used on the same body. Limit a decision by camera and date and preview its
+impact. Export the workspace JSON to back up your decisions separately from
+the snapshot. See [lens identification](docs/analytics-semantics.md#lens-identification)
+for the evidence behind each match.
+
 ---
 
 ## Development Scripts

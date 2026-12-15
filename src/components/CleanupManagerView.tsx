@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import { PanelCard } from './PanelCard';
+import { LensReview, type LensReviewProps } from './LensReview';
 import { ResetArrowIcon } from './SearchableFilterDropdown';
 import {
+  applyRegexList,
   createDefaultCleanupRules,
   hasCleanupModifications,
   parseCropFactorValue,
@@ -62,12 +64,14 @@ const FIELD_META: Record<
 
 interface CleanupManagerViewProps {
   rules: CleanupRules;
+  lensReview: Omit<LensReviewProps, 'cleanupVersion'>;
   cleanupVersion?: number;
   onChangeRules: (next: CleanupRules) => Promise<void>;
 }
 
 export function CleanupManagerView({
   rules,
+  lensReview,
   cleanupVersion = 0,
   onChangeRules,
 }: CleanupManagerViewProps) {
@@ -121,6 +125,7 @@ export function CleanupManagerView({
     return auditRows.filter(
       (r) =>
         r.raw_value.toLowerCase().includes(q) ||
+        r.camera_raw?.toLowerCase().includes(q) ||
         r.cleaned_value.toLowerCase().includes(q)
     );
   }, [auditRows, search]);
@@ -608,9 +613,8 @@ export function CleanupManagerView({
             <div>
               <h2 className="card-title">EXIF, Brand &amp; Location Cleanup Rules</h2>
               <p className="card-subtitle">
-                Pre-seeded with all regexes, aliases, and brand groupings from{' '}
-                <code>proc_lr_db.py</code> and <code>ss.lrcat</code>. Changes apply live in DuckDB
-                without re-ingesting your <code>.lrcat</code> catalog.
+                Cleanup rules apply across catalogs. Lens review decisions apply to one snapshot
+                and take priority over global rules.
               </p>
             </div>
             <div className="segmented" role="group" aria-label="Rule category">
@@ -651,6 +655,8 @@ export function CleanupManagerView({
           </div>
         </div>
       </section>
+
+      {field === 'lens' && <LensReview key={lensReview.snapshotId} {...lensReview} cleanupVersion={cleanupVersion} />}
 
       <div className="dashboard-grid">
         <PanelCard
@@ -730,14 +736,14 @@ export function CleanupManagerView({
                   <th>{meta.auditInputCol}</th>
                   <th>{meta.auditOutputCol}</th>
                   {isCropField && <th>Source</th>}
-                  <th className="num">Photos</th>
-                  <th className="num">Quick Map</th>
+                  <th className="num">Items</th>
+                  <th className="num">Global rule</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredAudit.map((row) => (
-                  <tr key={row.raw_value}>
-                    <td>{row.raw_value}</td>
+                  <tr key={JSON.stringify([row.raw_value, row.camera_raw, row.cleaned_value])}>
+                    <td>{row.raw_value}{row.camera_raw && <div className="card-subtitle">{row.camera_raw}</div>}</td>
                     <td>
                       {isCropField ? (
                         row.source === 'override' ? (
@@ -776,7 +782,7 @@ export function CleanupManagerView({
                         type="button"
                         className="btn btn-sm"
                         onClick={() => {
-                          setAliasFrom(row.raw_value);
+                          setAliasFrom(field === 'lens' ? applyRegexList(row.raw_value, rules.lens.regexes) : row.raw_value);
                           setAliasTo(
                             isCropField
                               ? row.crop_factor !== null && row.crop_factor !== undefined

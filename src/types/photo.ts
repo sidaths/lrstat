@@ -323,10 +323,30 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 
 export type ResolvedTheme = 'dark' | 'light';
 
+export interface LensDecision {
+  id: string;
+  cameraRaw: string;
+  lensRaw: string;
+  body?: string;
+  from?: string;
+  to?: string;
+  model?: string;
+  brand?: string;
+  unresolved?: boolean;
+  enabled: boolean;
+}
+
+export interface LensProfile {
+  snapshotId: string;
+  name: string;
+  decisions: LensDecision[];
+}
+
 export interface WorkspaceConfig {
   version: number;
   theme: ThemePreference;
   cleanupRules: CleanupRules;
+  lensProfiles?: LensProfile[];
   savedCharts: SavedChart[];
 }
 
