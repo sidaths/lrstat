@@ -4,6 +4,7 @@ import {
   CHART_TYPES, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import { configureExplorer, supportsBreakdown } from './explorerRules';
+import { isMedianChoice } from './medianRules';
 import type { CullingRate } from './metrics';
 
 export const TAB_TITLES = {
@@ -132,6 +133,7 @@ function writeExplorer(q: Writer, c: ExplorerChartConfig) {
   q.set('e.sort', c.sortOrder, d.sortOrder);
   if (!c.hideUnknown) q.set('e.unk', '1');
   if (c.colorScale === 'linear') q.set('e.scale', 'linear');
+  if (isMedianChoice(c, c.median)) q.set('e.median', c.median);
 }
 
 export function formatHash(s: NavigationState): string {
@@ -290,6 +292,9 @@ function readExplorer(q: Reader) {
   c.hideUnknown = !q.flag('e.unk');
   if (q.flag('e.scale', 'linear')) c.colorScale = 'linear';
   const config = configureExplorer(c);
+  const median = q.one('e.median');
+  if (isMedianChoice(config, median)) config.median = median;
+  else if (median) q.warning = true;
   const target = explorerLimitTarget(config);
   const top = q.one('e.top');
   if (top && target) {

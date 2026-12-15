@@ -236,8 +236,62 @@ in its actual calendar interval. Centre open ends, mark the gap for an
 absent bucket, and reverse the scale for descending axes. If the raw
 value is unavailable, label a date or EXIF estimate from counts with ≈.
 The welcome preview uses the six precomputed medians with the same chart
-renderer as Explorer. Hover, tap or focus the chart and use the up and
-down arrows to inspect overlapping lines by name.
+renderer as Explorer. Hover or tap a series, or focus the chart and use
+the up and down arrows to inspect overlapping lines. With several visible
+series, only the highlighted series gets a label. Its colour and legend
+identify it visually, and the screen reader announcement includes the
+series name.
+
+When only one series is visible, keep its median label on screen after
+the pointer leaves. This also applies after hiding other series in the
+legend. Count the visible data series, since one might have no readings
+for a median. In that case its missing marker should not cause a different
+series to appear selected.
+
+### Horizontal measurement medians
+
+On a line or area chart of ISO, aperture, focal length or crop factor,
+the optional horizontal line describes an individual photo in the selected
+population. The bundled sample has 96 monthly ISO averages. Their median
+is 1,417.6. The median across the photos is ISO 400, which is the line
+to draw even if the plotted values are themselves monthly medians.
+
+The control and horizontal label say “Median photo ISO” because the
+shaded area can suggest a different interpretation. The line describes
+the photos even when it sits above the entire curve. Use regular weight
+for both directions so the reference stays secondary to the plotted data.
+On a narrow chart a long label can shorten to “Photo median” with the
+reading and units. Keep the full wording for keyboard announcements.
+
+The [median rules](../src/lib/medianRules.ts) choose one direction for
+each eligible metric. A measurement line works on nominal and sorted X
+axes too. A chart without an explicit choice keeps its vertical frequency
+marker where eligible. A measurement line needs an explicit `median: 'y'`.
+Store this choice with the card and in `e.median` on shared links.
+
+1. Use the metric's raw column, including the correct choice of actual
+   or equivalent values. Apply filters, Hide Unknown and the same X limits
+   as the displayed cells. Keep all readings until ranking is complete.
+2. Group breakdown labels into their displayed series. For either exact
+   median, count each photo ID once per displayed series. A photo with
+   two keywords grouped into Other still adds two memberships to the
+   plotted count and one reading to the median. Two photos with equal
+   readings each contribute. Skip NULL and omit an empty reference.
+3. Compute the horizontal reference inside the existing chart query
+   only when requested. Keep the plotted values, table and CSV unchanged.
+   The renderer includes an invisible point at the reference because
+   ECharts ignores markLine when scaling. For ISO 100, 800 and 800 the
+   mean is 566.7 and the median is 800. The median must remain in range
+   even when a higher series is hidden through the legend.
+4. With a breakdown, show the first named series with a reading, then
+   follow the series being inspected. Keep the last visible reference
+   when leaving the plot to download a PNG. Hide its label on exit if
+   several series remain visible. The reference itself ignores pointer
+   events so crossing it cannot change the highlighted series.
+
+See the query fixtures in `measurementMedians.test.ts`, rendered axis
+checks in `medianLines.test.ts` and browser coverage in `test-navigation.mjs`
+and `test-offline.mjs`.
 
 ## Explorer compatibility
 
@@ -335,6 +389,13 @@ For wider distributions or an exact 12-hour tie, keep midnight-to-midnight
 ordering. For example, 06:00 and 18:00 give 12:00. Interpolation places
 the marker between visible ticks even when some hours are missing. Without
 an exact value, omit the marker. The landing page uses the same calculation.
+
+On hourly line and area charts, centre the clock labels and draw a tick
+at each plotted hour. ECharts normally draws category ticks on the
+boundaries between points. That puts the tick for 16:00 exactly where a
+15:30 reference belongs. Keep the hour ticks aligned with the points
+even when a narrow chart omits some labels. The rendering test in
+`medianLines.test.ts` compares the tick and reference positions in pixels.
 
 ## Lens identification
 

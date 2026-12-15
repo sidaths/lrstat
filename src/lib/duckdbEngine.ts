@@ -171,6 +171,7 @@ export interface ExplorerRow {
   metric_val: number | null;
   row_count: number;
   x_median?: number | null;
+  y_median?: number | null;
 }
 
 export interface HeatmapCell {
@@ -1165,6 +1166,7 @@ export class DuckDbEngine {
         // Null means the series has no measured values. Omission means the
         // query did not request an exact median.
         ...(medianSql ? { x_median: rowMedian ?? null } : {}),
+        ...(r.y_median !== undefined ? { y_median: r.y_median === null ? null : Number(r.y_median) } : {}),
       };
     });
   }

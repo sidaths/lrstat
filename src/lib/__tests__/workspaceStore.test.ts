@@ -10,12 +10,28 @@ it('rejects malformed chart imports before they can replace a working board', ()
     {}, [null], [chart, {}], [chart, chart],
     [{ ...chart, config: null }],
     [{ ...chart, config: { ...chart.config, sortOrder: null } }],
+    [{ ...chart, config: { ...chart.config, chartType: 'line', median: 'bogus' } }],
+    [{ ...chart, config: { ...chart.config, chartType: 'line', median: 'y' } }],
   ]) {
     expect(() => parseWorkspaceImport(JSON.stringify({ savedCharts }), current)).toThrow(/chart/i);
   }
   expect(() => parseWorkspaceImport('[]', current)).toThrow(/workspace/i);
   expect(parseWorkspaceImport('{"theme":"dark"}', current).savedCharts).toEqual(current.savedCharts);
   expect(parseWorkspaceImport('{"savedCharts":[]}', current).savedCharts).toEqual([]);
+});
+
+it('restores and imports each saved chart with its own reference line setting', () => {
+  const current = createDefaultWorkspace();
+  const [frequency, measurement] = current.savedCharts;
+  frequency.config.chartType = 'line';
+  frequency.config.median = 'off';
+  measurement.config.chartType = 'area';
+  measurement.config.metric = 'avg_iso';
+  measurement.config.median = 'y';
+  const json = JSON.stringify(current);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
+  expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
 });
 
 it('isolates damaged stored cards without resetting other cards, rules or lens profiles', () => {

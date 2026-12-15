@@ -55,6 +55,14 @@ describe('photographic measurements', () => {
     }
   });
 
+  it.each([
+    ['avg_focal_length', 42.5], ['avg_focal_length_35mm', 55],
+    ['avg_aperture', 3], ['avg_aperture_35mm', 8], ['avg_crop_factor', 1.5],
+  ] as const)('uses the same source column as %s for a horizontal median', async (metric, expected) => {
+    const rows = await engine.queryExplorer({ ...monthly, metric, median: 'y' }, filters);
+    expect(new Set(rows.map(row => row.y_median))).toEqual(new Set([expected]));
+  });
+
   it('accounts separately for native, database and override equivalents', async () => {
     const years = await engine.queryParameterAverages(filters);
     expect(years[0]).toMatchObject({

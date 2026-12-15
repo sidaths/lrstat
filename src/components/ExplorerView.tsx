@@ -23,6 +23,7 @@ import {
   SORT_ORDER_GROUPS,
 } from '../lib/explorerOptions';
 import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
+import { medianAxis, medianOption } from '../lib/medianRules';
 import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
@@ -357,6 +358,7 @@ export function ExplorerView({
       yDim: config.yDim,
       breakdownDim: config.breakdownDim,
       metric: config.metric,
+      median: config.median,
       topN: config.topN,
       topMode: config.topMode,
       topPercentile: config.topPercentile,
@@ -369,6 +371,7 @@ export function ExplorerView({
       config.yDim,
       config.breakdownDim,
       config.metric,
+      config.median,
       config.topN,
       config.topMode,
       config.topPercentile,
@@ -398,6 +401,11 @@ export function ExplorerView({
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
   const mLabel = metric?.label ?? 'Choose a metric';
+  const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
+  const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
+    : config.xDim === 'year' || config.xDim === 'year_month' ? 'Median Capture Date'
+    : config.xDim === 'hour' ? 'Median Capture Time'
+    : `Median ${xLabel.replace(/ Bucket$/, '')}`;
   const bLabel =
     config.breakdownDim === 'none'
       ? null
@@ -568,6 +576,23 @@ export function ExplorerView({
             onChange={(metric) => patch({ metric })}
           />
         </div>
+
+        {reference && (
+          <label
+            className="filter-toggle"
+            title={reference === 'y'
+              ? 'Use individual photo readings across the series.'
+              : 'Use the distribution of photos along the X axis.'}
+          >
+            <input
+              id="exp-median"
+              type="checkbox"
+              checked={medianAxis(config) === reference}
+              onChange={event => patch({ median: event.target.checked ? reference : 'off' })}
+            />
+            <span>{referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
+          </label>
+        )}
 
         {(config.chartType === 'heatmap' || config.chartType === 'world_map') && (
           <div className="form-group">

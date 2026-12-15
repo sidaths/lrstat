@@ -51,8 +51,7 @@ describe('sampleShowcaseData', () => {
     ] as const) {
       const marker = markers.find(s => s.name === camera)?.markLine?.data[0];
       expect(marker?.xAxis, camera).toBeCloseTo(x);
-      expect(marker?.label.formatter).toContain(`${mm} mm`);
-      expect(marker?.label.formatter).toContain(camera);
+      expect(marker?.label.formatter).toBe(`Median: ${mm} mm`);
     }
   });
 
