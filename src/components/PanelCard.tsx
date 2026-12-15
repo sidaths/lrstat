@@ -1,19 +1,45 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
+
+// A preview can enable Save or hide the entire list between keystrokes.
+// Resolve the two ends on demand and leave ordinary Tab traversal native.
+function wrapPanelTab(panel: HTMLElement, event: KeyboardEvent) {
+  const controls = Array.from(panel.querySelectorAll<HTMLElement>(
+    'button, input, select, textarea, a[href], [tabindex]'
+  )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') &&
+    !el.closest('[inert]') && el.getClientRects().length);
+  const first = controls[0];
+  const last = controls.at(-1);
+  // Removing a focused control (for example Undo) can leave focus on body.
+  if (event.target === document.body || event.target === (event.shiftKey ? first : last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
+  }
+}
 
 /**
  * Manages local fullscreen overlay state for a single dashboard panel,
  * closing on Escape and locking page scroll while active.
  */
-export function usePanelFullscreen() {
+export function usePanelFullscreen(focusBoundary?: RefObject<HTMLElement | null>) {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     if (!isFullscreen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const panel = focusBoundary?.current;
+    const toggle = panel?.querySelector<HTMLButtonElement>('.card-actions button');
+    toggle?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (panel) {
+        if (e.key !== 'Tab' && e.key !== 'Escape') return;
+        // A dialog or portalled control owns its own keyboard interaction.
+        if (e.defaultPrevented || e.isComposing || document.querySelector('dialog:modal')) return;
+        if (e.target !== document.body && !(e.target instanceof Node && panel.contains(e.target))) return;
+        if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) wrapPanelTab(panel, e);
+      }
       if (e.key === 'Escape') {
         setIsFullscreen(false);
       }
@@ -23,8 +49,9 @@ export function usePanelFullscreen() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
+      if (toggle?.isConnected) toggle.focus();
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, focusBoundary]);
 
   return {
     isFullscreen,
@@ -90,6 +117,8 @@ interface PanelCardProps {
   className?: string;
   headerRight?: ReactNode;
   ariaLabel?: string;
+  containFocus?: boolean;
+  onEscape?: () => void;
   children: ReactNode;
 }
 
@@ -103,12 +132,22 @@ export function PanelCard({
   className = '',
   headerRight,
   ariaLabel,
+  containFocus,
+  onEscape,
   children,
 }: PanelCardProps) {
-  const { isFullscreen, toggleFullscreen } = usePanelFullscreen();
+  const panel = useRef<HTMLElement>(null);
+  const { isFullscreen, toggleFullscreen } = usePanelFullscreen(containFocus ? panel : undefined);
 
   return (
     <section
+      ref={panel}
+      onKeyDown={event => {
+        if (onEscape && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          onEscape();
+        }
+      }}
       className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}
       aria-label={ariaLabel}
     >
