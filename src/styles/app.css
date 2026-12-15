@@ -279,7 +279,7 @@
   white-space: nowrap;
 }
 
-.header-menu-item:hover:not(:disabled) {
+.header-menu-item:enabled:is(:hover, :focus-visible) {
   background: var(--bg-subtle);
 }
 
@@ -292,7 +292,7 @@
   color: var(--danger);
 }
 
-.header-menu-item-danger:hover:not(:disabled) {
+.header-menu-item-danger:enabled:is(:hover, :focus-visible) {
   background: var(--danger-soft);
 }
 
@@ -1547,6 +1547,7 @@
 
 .segmented {
   display: inline-flex;
+  gap: 4px;
   max-inline-size: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -1568,6 +1569,17 @@
   padding: 4px 10px;
   border-radius: 4px;
   white-space: nowrap;
+}
+
+/* Keep the fill inside the same border as the raised selection. */
+.segmented button:enabled:not([aria-pressed='true']):is(:hover, :focus-visible) {
+  background: var(--bg-surface) padding-box;
+  color: var(--text-primary);
+}
+
+.segmented button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .segmented button[aria-pressed='true'] {
@@ -2732,6 +2744,10 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.explorer-sidebar input[type='range']:is(:hover, :focus-visible) {
+  accent-color: var(--accent-hover);
 }
 
 .form-group {

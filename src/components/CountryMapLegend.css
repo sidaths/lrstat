@@ -72,7 +72,7 @@
   touch-action: none;
 }
 
-.country-map-legend input:focus-visible {
+.country-map-legend input:is(:hover, :focus-visible) {
   color: var(--accent);
 }
 

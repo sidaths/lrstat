@@ -42,6 +42,37 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
+test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
+  const page = await start(t, '?perf=1#/overview?y=2023');
+  await button(page, 'Import .lrcat or Open .lrstat').click();
+  await page.locator('input[accept*=".lrstat"]').setInputFiles('public/sample.lrstat');
+  await total(page, '532');
+  await page.reload();
+  await total(page, '532');
+  assert.equal(new URL(page.url()).search, '?perf=1');
+  await link(page, 'Gear & Optics').click();
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?y=2023');
+  await button(page, 'Reset all filters').click();
+  assert.equal(hash(page), '#/gear');
+  await page.goBack();
+  await button(page, 'Reset all filters').waitFor();
+  await page.goBack();
+  await total(page, '532');
+  await page.goForward();
+  await active(page, 'Gear & Optics');
+  await page.goForward();
+  await button(page, 'Reset all filters').waitFor({ state: 'hidden' });
+  assert.equal(hash(page), '#/gear');
+
+  await page.goto(origin + '/#/overview?sample=1&vc=1');
+  await total(page, '3,468');
+  await button(page, 'Exit Sample').click();
+  await total(page, '3,415');
+  assert.equal(hash(page), '');
+  assert.equal(await button(page, 'Exit Sample').count(), 0);
+});
+
 test('More actions supports keyboard navigation and returns focus after dismissal', async t => {
   const page = await start(t, '#/overview?sample=1');
   const trigger = button(page, 'More actions');
@@ -185,37 +216,6 @@ test('Explorer clears search before closing and restores the selected highlight'
   await listbox.waitFor({ state: 'hidden' });
   await trigger.and(page.locator(':focus')).waitFor();
   assert.match(hash(page), /e\.type=table/);
-});
-
-test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
-  const page = await start(t, '?perf=1#/overview?y=2023');
-  await button(page, 'Import .lrcat or Open .lrstat').click();
-  await page.locator('input[accept*=".lrstat"]').setInputFiles('public/sample.lrstat');
-  await total(page, '532');
-  await page.reload();
-  await total(page, '532');
-  assert.equal(new URL(page.url()).search, '?perf=1');
-  await link(page, 'Gear & Optics').click();
-  await active(page, 'Gear & Optics');
-  assert.equal(hash(page), '#/gear?y=2023');
-  await button(page, 'Reset all filters').click();
-  assert.equal(hash(page), '#/gear');
-  await page.goBack();
-  await button(page, 'Reset all filters').waitFor();
-  await page.goBack();
-  await total(page, '532');
-  await page.goForward();
-  await active(page, 'Gear & Optics');
-  await page.goForward();
-  await button(page, 'Reset all filters').waitFor({ state: 'hidden' });
-  assert.equal(hash(page), '#/gear');
-
-  await page.goto(origin + '/#/overview?sample=1&vc=1');
-  await total(page, '3,468');
-  await button(page, 'Exit Sample').click();
-  await total(page, '3,415');
-  assert.equal(hash(page), '');
-  assert.equal(await button(page, 'Exit Sample').count(), 0);
 });
 
 test('only the latest pending filter change refreshes the menus', async t => {
@@ -722,4 +722,43 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
     }).map(button => button.innerText);
   });
   assert.deepEqual(clipped, []);
+});
+
+test('Cleanup distinguishes hover, keyboard focus and both kinds of selection', async t => {
+  const page = await start(t, '#/cleanup?sample=1');
+  const categories = page.getByRole('group', { name: 'Rule category' });
+  const views = page.locator('.camera-views');
+  const style = button => button.evaluate(el => {
+    const css = getComputedStyle(el);
+    return { fill: css.backgroundColor, shadow: css.boxShadow, outline: css.outlineStyle };
+  });
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(1, 1);
+    const raised = await style(categories.locator('[aria-pressed="true"]'));
+    const accent = await style(views.locator('[aria-pressed="true"]'));
+    assert.notEqual(raised.shadow, 'none');
+    assert.notEqual(accent.fill, raised.fill);
+    for (const group of [categories, views]) {
+      const selected = group.locator('[aria-pressed="true"]');
+      const target = group.locator('[aria-pressed="false"]').first();
+      const before = await style(selected);
+      await target.hover();
+      const [current, hovered] = await Promise.all([selected.boundingBox(), target.boundingBox()]);
+      assert.ok(hovered.x - current.x - current.width >= 4, 'leave space between highlights');
+      if (group === categories) {
+        // A transparent border must reserve the same pixel as the selected border.
+        assert.equal(await target.evaluate(el => getComputedStyle(el).backgroundClip), 'padding-box');
+      }
+      assert.equal((await style(target)).fill, raised.fill);
+      assert.equal((await style(target)).shadow, 'none');
+      await selected.hover();
+      assert.deepEqual(await style(selected), before);
+      await selected.press('Tab');
+      await target.and(page.locator(':focus-visible')).waitFor();
+      const focused = await style(target);
+      assert.equal(focused.fill, raised.fill);
+      assert.equal(focused.outline, 'solid');
+    }
+  }
 });
