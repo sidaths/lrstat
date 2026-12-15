@@ -6,6 +6,7 @@ import { GlobalFilterBar } from './components/GlobalFilterBar';
 import { ImportDialog } from './components/ImportDialog';
 import { ViewLinkDialog } from './components/ViewLinkDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
+import { WorkspaceRecoveryBanner } from './components/WorkspaceRecoveryBanner';
 import { WelcomeView } from './components/WelcomeView';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
@@ -53,7 +54,7 @@ export function App() {
   const { state: navigation, navigate, notice, dismissNotice, tabHref } = routing;
   const { tab: activeTab, filters } = navigation;
   const session = useCatalogSession(routing);
-  const { workspace, catalog, revision, operation, updatePreferences } = session;
+  const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
   const metadata = catalog?.metadata ?? null;
   const snapshotId = catalog?.id ?? '';
   const isSampleCatalog = catalog?.sample ?? false;
@@ -125,6 +126,9 @@ export function App() {
   };
 
   const handleClearCachedCatalog = async () => {
+    if (isSampleCatalog && recovery && !window.confirm(
+      'Exit the sample and discard temporary workspace changes? Your saved workspace will stay unchanged.'
+    )) return;
     if (!isSampleCatalog && !window.confirm(
       'Remove the cached catalog from this browser? Your original .lrcat file is untouched and you can re-import anytime.'
     )) return;
@@ -232,6 +236,15 @@ export function App() {
       />
 
       <main className="app-main" inert={operation === 'clear' || operation === 'workspace'}>
+        {recovery && (
+          <WorkspaceRecoveryBanner
+            recovery={recovery}
+            busy={operation !== null}
+            progress={operation === 'workspace' ? ingestProgress?.message : undefined}
+            onOpen={() => void session.openTemporarily().finally(() => setIngestProgress(null))}
+            onSave={session.saveRecoveredWorkspace}
+          />
+        )}
         {notice && (
           <div className="sample-banner" role="status">
             {notice}
@@ -256,7 +269,7 @@ export function App() {
                   <span className="badge badge-sample">Sample Catalog</span>
                   <span>
                     Exploring {metadata.totalRows.toLocaleString()} synthetic items. Your cached catalog
-                    stays intact. Global cleanup edits are saved across catalogs.
+                    stays intact.{!recovery && ' Global cleanup edits are saved across catalogs.'}
                   </span>
                 </div>
                 <div className="sample-banner-actions">

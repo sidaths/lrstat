@@ -192,7 +192,7 @@ export function CleanupReview({
         <span role="status" className="camera-receipt">{editLabel(receipt)} undone</span>}
       {applied && <div className="camera-receipt">
         <span role="status">
-          {editLabel(receipt)} saved · {rows ? `${items(changed)} changed` :
+          {editLabel(receipt)} applied · {rows ? `${items(changed)} changed` :
             current?.error ? 'Count unavailable' : 'Checking changes…'}
         </span>
         {!!previous.size && <button type="button" className="btn btn-sm"

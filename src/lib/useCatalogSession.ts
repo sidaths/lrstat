@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { CleanupRules, FieldCleanupRules, LensProfile, SnapshotMetadata, WorkspaceConfig } from '../types/photo';
 import { decisionsFor, prepareCatalog, type Catalog, type CatalogSource } from './catalogSources';
 import { queryReviewValues, type ReviewField, type ReviewRow } from './cleanupReview';
+import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation';
 import { duckdbEngine, type ParquetLoadStage } from './duckdbEngine';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
 import { localSnapshotStore, type SnapshotLoadProgress } from './snapshotStore';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
-import { loadWorkspace, parseWorkspaceImport, saveWorkspace } from './workspaceStore';
+import { loadWorkspace, parseWorkspaceImport, recoverySource, saveWorkspace } from './workspaceStore';
 
 export interface BootLoadState {
   phase: 'sample' | 'searching' | 'found' | 'reading_cache' | ParquetLoadStage;
@@ -64,10 +65,19 @@ type Operation = 'boot' | 'sample' | 'import' | 'clear' | 'workspace';
 type FileSource = Extract<CatalogSource, { kind: 'lightroom' | 'snapshot' }>;
 type Navigation = ReturnType<typeof useNavigationState>;
 
+export interface WorkspaceRecovery {
+  original: string;
+  invalid: InvalidCleanupRules;
+  // Retain the input for retry only until the temporary catalog opens.
+  source?: CatalogSource;
+  error?: string;
+}
+
 // One session owns the live DuckDB worker, cache publication, workspace and
 // revision. Views read the engine, but only this hook replaces its contents.
 export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigation) {
   const [workspace, setWorkspace] = useState(loadWorkspace);
+  const [recovery, setRecovery] = useState<WorkspaceRecovery>();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [revision, setRevision] = useState(0);
   // A global lens rename and a personal assignment both change the lens
@@ -105,10 +115,16 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     }
   }
 
-  async function open(source: CatalogSource, signal?: AbortSignal) {
+  async function open(source: CatalogSource, settings: WorkspaceConfig, signal?: AbortSignal) {
     const importing = source.kind === 'snapshot' || source.kind === 'lightroom';
     const next = await duckdbEngine.replaceCatalog(async candidate => {
-      const prepared = await prepareCatalog(candidate, source, workspace);
+      // Avoid repeating a long Lightroom scan for an inherited invalid
+      // pattern. Keep DuckDB deferred during normal first-time imports.
+      if (source.kind === 'lightroom' && !catalog && settings === workspace &&
+          needsCleanupPreflight(settings.cleanupRules)) {
+        await candidate.applyCleanupRules(settings.cleanupRules);
+      }
+      const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
       if (importing) await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata);
       return prepared;
@@ -119,10 +135,56 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     bindCatalog(next.id, importing ? (catalog ? 'replace' : 'first') : source.kind);
   }
 
+  async function requestOpen(source: CatalogSource, signal?: AbortSignal) {
+    try {
+      await open(source, workspace, signal);
+    } catch (error) {
+      if (signal?.aborted || !(error instanceof InvalidCleanupRules)) throw error;
+      const saved = recoverySource(workspace.cleanupRules);
+      if (!saved) throw error;
+      setWorkspace(saved.workspace);
+      setRecovery({ source, original: saved.original, invalid: error });
+    }
+  }
+
+  async function openTemporarily() {
+    if (!recovery?.source) return;
+    const { source, original, invalid } = recovery;
+    await run('workspace', async () => {
+      const temporary = { ...workspace, cleanupRules: invalid.disableInvalid(workspace.cleanupRules) };
+      try {
+        await open(source, temporary);
+        setWorkspace(temporary);
+        setRecovery({ original, invalid });
+      } catch (error) {
+        setRecovery({ ...recovery, error: error instanceof Error ? error.message : String(error) });
+      }
+    });
+  }
+
+  function saveRecoveredWorkspace() {
+    if (!recovery || recovery.source || pending.current) return;
+    // All temporary changes have already passed the standard validation
+    // and transaction. Only the explicit save may replace the original.
+    try {
+      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== recovery.original) {
+        setRecovery({ ...recovery, error: 'The saved workspace changed in another tab. Export your edits before reloading.' });
+        return;
+      }
+      if (saveWorkspace(workspace)) {
+        setRecovery(undefined);
+        return;
+      }
+    } catch {
+      // Access to browser storage may have changed since opening.
+    }
+    setRecovery({ ...recovery, error: 'Could not save the workspace. Check available browser storage and try again.' });
+  }
+
   async function openSample(signal?: AbortSignal) {
     setSampleError(null);
     try {
-      await open({ kind: 'sample' }, signal);
+      await requestOpen({ kind: 'sample' }, signal);
     } catch (error) {
       if (!signal?.aborted) setSampleError(error instanceof Error ? error.message : String(error));
     }
@@ -141,7 +203,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
           localSnapshotStore.loadSnapshot(ev => setBootState(cacheProgress(ev)))
         );
         if (signal.aborted || cached?.metadata.schemaVersion !== 2 || !cached.bytes.byteLength) return;
-        await open({
+        await requestOpen({
           kind: 'restore', cached,
           progress: (phase, percent, statusMessage) =>
             setBootState(prev => ({ ...prev, phase, percent, statusMessage })),
@@ -196,6 +258,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       let saved = false;
       try {
         await duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
+          if (recovery && !recovery.source) return;
           if (!saveWorkspace(next)) {
             throw new Error('Could not save the workspace. Check available browser storage.');
           }
@@ -209,6 +272,9 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
         throw error;
       }
       setWorkspace(next);
+      // A valid, explicitly imported JSON can replace broken settings
+      // before the user chooses to open a temporary session.
+      if (recovery?.source) setRecovery(undefined);
       advanceRevision(receipt);
       refreshGear();
     });
@@ -258,7 +324,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
 
   function updatePreferences(patch: Pick<WorkspaceConfig, 'theme'> | Pick<WorkspaceConfig, 'savedCharts'>) {
     // Preserve any rules or lens decisions saved in another tab.
-    if (!saveWorkspace({ ...loadWorkspace(), ...patch })) {
+    if (!recovery && !saveWorkspace({ ...loadWorkspace(), ...patch })) {
       alert('Could not save the workspace. Check available browser storage.');
       return;
     }
@@ -267,7 +333,8 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
 
   return {
     workspace, catalog, revision, operation, bootState, sampleError, clear,
-    importFile: (source: FileSource) => run('import', () => open(source)),
+    recovery, openTemporarily, saveRecoveredWorkspace,
+    importFile: (source: FileSource) => run('import', () => requestOpen(source)),
     loadSample: () => run('sample', () => openSample()),
     importWorkspace: (file: File) => changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace)),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
