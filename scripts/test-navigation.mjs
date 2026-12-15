@@ -100,6 +100,12 @@ test('the mobile filter sheet contains focus and restores it on dismissal', asyn
   await search.and(page.locator(':focus')).waitFor();
   await search.fill('Sony');
   await page.keyboard.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), true);
+  await search.dispatchEvent('keydown', { key: 'Escape', repeat: true });
+  await sheet.waitFor();
+  await page.keyboard.press('Escape');
   await sheet.waitFor({ state: 'hidden' });
   await trigger.and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
@@ -110,6 +116,72 @@ test('the mobile filter sheet contains focus and restores it on dismissal', asyn
   await page.mouse.click(2, 2);
   await sheet.waitFor({ state: 'hidden' });
   await trigger.and(page.locator(':focus')).waitFor();
+});
+
+test('clearing a populated filter search keeps the pending selection', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  const trigger = button(page, 'Camera Models: All camera models');
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const search = picker.getByRole('textbox', { name: 'Search camera models options' });
+  const canon = picker.getByRole('checkbox', { name: /^Canon(?: \d+)?$/ });
+  await trigger.press('Enter');
+  await canon.check();
+  await search.fill('Sony');
+  await search.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  assert.equal(await search.inputValue(), 'Sony');
+  await picker.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('Escape');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await canon.isChecked(), true);
+  assert.equal(await picker.locator('.sfd-body').evaluate(body => body.scrollTop), 0);
+  await picker.getByRole('button', { name: 'Apply', exact: true }).click();
+  assert.match(hash(page), /cbrand=Canon/);
+});
+
+test('Explorer clears search before closing and restores the selected highlight', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  const trigger = button(page, 'Chart Type');
+  const search = page.getByPlaceholder('Search chart types...');
+  const listbox = page.getByRole('listbox', { name: 'Chart Type' });
+  const selected = listbox.getByRole('option', { name: 'Data Table', selected: true });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await trigger.press('Enter');
+    await search.and(page.locator(':focus')).waitFor();
+    assert.equal(await page.locator('#root').evaluate(app => app.inert), width === 390);
+    await search.fill('line');
+    assert.equal(await selected.count(), 0);
+    await search.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+    assert.equal(await search.inputValue(), 'line');
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await search.getAttribute('aria-activedescendant'), await selected.getAttribute('id'));
+    const [optionTop, optionBottom, listTop, listBottom] = await selected.evaluate(option => {
+      const list = option.closest('[role="listbox"]').getBoundingClientRect();
+      const rect = option.getBoundingClientRect();
+      return [rect.top, rect.bottom, list.top, list.bottom];
+    });
+    assert.ok(optionTop >= listTop - 1 && optionBottom <= listBottom + 1,
+      `selected option [${optionTop}, ${optionBottom}] should fit [${listTop}, ${listBottom}] at ${width}px`);
+    await page.keyboard.press('Escape');
+    await listbox.waitFor({ state: 'hidden' });
+    await trigger.and(page.locator(':focus')).waitFor();
+  }
+
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await listbox.waitFor({ state: 'hidden' });
+  await button(page, 'Primary Dimension (X)').and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
+
+  await trigger.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
+  await page.mouse.click(2, 2);
+  await listbox.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.match(hash(page), /e\.type=table/);
 });
 
 test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
