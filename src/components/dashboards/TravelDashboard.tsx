@@ -19,9 +19,9 @@ import {
 import {
   buildCountryMapData,
   buildCountryMapOption,
+  buildGpsClusterOption,
   buildSeriesOption,
   getThemeColors,
-  mapTooltipStyle,
 } from '../../lib/chartOptions';
 import {
   boundsContained,
@@ -30,13 +30,11 @@ import {
   computeEChartsGeoViewFromBounds,
   DEFAULT_ECHARTS_WORLD_ZOOM,
   DEFAULT_MAPLIBRE_ZOOM,
-  ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
   gridStepForMercatorZoom,
   isSubGlobalBounds,
   padBounds,
   pointInGpsBounds,
-  projectMercatorY,
   unprojectMercatorY,
 } from '../../lib/gpsMapUtils';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
@@ -166,14 +164,6 @@ const EMPTY_LOCATION_STATS: LocationStats = {
   countriesCount: 0,
   citiesCount: 0,
 };
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function visibleDateLine({ minLon, maxLon }: GpsViewportBounds) {
   if (maxLon === 180 && minLon > -180) return 180;
@@ -577,85 +567,7 @@ export function TravelDashboard({
       }
       return base;
     }
-    const tc = getThemeColors(theme);
-
-    return {
-      backgroundColor: tc.mapOcean,
-      animation: false,
-      tooltip: {
-        ...mapTooltipStyle(tc),
-        formatter: (params: unknown) => {
-          const p = params as {
-            name?: string;
-            data?: { city?: string; lat?: number; lon?: number };
-            value?: unknown;
-          };
-          const country = escapeHtml(p.name || 'Unknown');
-          const city = p.data?.city ? ` · ${escapeHtml(p.data.city)}` : '';
-          const coords = Array.isArray(p.value) ? p.value : [];
-          const cnt = Number(coords[2] ?? 0);
-          return `${country}${city}<br/>Items: <b>${cnt.toLocaleString()}</b>`;
-        },
-      },
-      geo: {
-        map: 'world',
-        roam: true,
-        aspectScale: 1,
-        boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
-        scaleLimit: { min: 1, max: 200 },
-        center,
-        zoom,
-        tooltip: { show: false },
-        itemStyle: {
-          areaColor: tc.mapArea,
-          borderColor: tc.mapBorder,
-        },
-        emphasis: {
-          label: { show: false },
-          itemStyle: {
-            areaColor: tc.mapArea,
-          },
-        },
-      },
-      series: [
-        {
-          type: 'scatter',
-          coordinateSystem: 'geo',
-          // Scatter inherits the basemap's disabled tooltip unless it opts back in.
-          tooltip: { show: true },
-          animation: false,
-          progressive: 0,
-          data: gpsPoints.map((pt) => {
-            const lon = Math.abs(pt.lon) === 180 && dateLine !== undefined ? dateLine : pt.lon;
-            return {
-              name: pt.country,
-              city: pt.city,
-              value: [lon, projectMercatorY(pt.lat), pt.cnt],
-            };
-          }),
-          symbolSize: (val: unknown) => {
-            const coords = Array.isArray(val) ? val : [];
-            const cnt = Math.max(0, Number(coords[2] ?? 0));
-            return Math.max(4, Math.min(20, Math.round(4 + Math.log10(cnt + 1) * 5.2)));
-          },
-          itemStyle: {
-            color: tc.gpsPoint,
-            borderColor: tc.gpsPointBorder,
-            borderWidth: 0.75,
-            opacity: 0.85,
-          },
-          emphasis: {
-            scale: 1.35,
-            itemStyle: {
-              color: tc.gpsPointEmphasis,
-              borderColor: tc.gpsPointBorder,
-              borderWidth: 1,
-              opacity: 1,
-            },
-          },
-        },
-      ],
-    };
+    return buildGpsClusterOption(gpsPoints, theme, { map: 'world', center, zoom, dateLine });
   }, [gpsPoints, theme, useCanvas, mapMode, countryData, dateLine]);
 
   const countriesOption = useMemo(

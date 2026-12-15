@@ -137,6 +137,51 @@ extension downloads disabled.
   checks. When regenerating the sample, explain intentional changes to expected
   results in the same change.
 
+## Welcome charts
+
+The ten questions cover all nine graphical families, counting both bar
+orientations together, plus Travel's GPS clusters. Follow the evening peak
+with ISO at that hour, country counts with GPS clusters and the
+change of camera with focal length. The location donut appears later to
+avoid three consecutive questions about geography.
+
+| Preview | What to check in the synthetic sample |
+| --- | --- |
+| Hourly area | 18:00 is busiest. The line at 16:06 is the median capture time. |
+| ISO heatmap | In each of eight years the hourly median goes from 400 at 18:00 to at least 1600 at 19:00. |
+| Country map | 3,008 photos have a country. The other 407 stay off the map. |
+| GPS clusters | The 37 groups cover all 3,008 geotagged photos. The UK accounts for 368 photos around London and 128 around Edinburgh. |
+| Lens pick rates | The Canon 5D Mark IV filter and 50–69 mm range yield only 50 mm shots. Count picks separately for each lens, 59/178 and 4/55. |
+| Rating treemap | Of 1,938 edited photos, 1,006 are unrated. A pick flag says nothing about the star rating. |
+| Denoise share | Include edits with no enhancement in each ISO column. The 2023–26 share at ISO 1600 or higher is 173/352 across photos. Averaging the bar percentages would weight sparse ranges too heavily. |
+| Location donut | The denominator is all 3,415 photos. Offline lookup adds 499 country labels and four countries. |
+| Cameras by year | Compare only the Canon 5D Mark IV and Sony α7R III. Sony takes the lead in 2023. |
+| Focal length | Keep those same cameras. Sony has the shorter median, yet a larger fraction at 70 mm or longer (223/603 vs 180/683). |
+
+Start both maps at world scale. The first compares country totals and
+the second shows concentrations within countries. A regional crop would
+magnify the simplified coastline and hide the rest of the sample.
+Use the same logarithmic marker sizes and tooltips as Travel's ECharts
+fallback. A place name comes from a photo in the cell. A permanent label
+would make the cell count look like a city total.
+
+The preview uses Travel's coarsest 1.5° grid. Hover or tap for details and
+pan or zoom to inspect the fixed groups. Travel recalculates the grid as
+you zoom, so the number of dots and the count per dot can change.
+
+[Query definitions](../src/lib/showcaseQueries.ts) supply the chart settings
+and filters to the generator. It runs the app's DuckDB queries offline so
+cleanup, buckets, eligibility and medians follow Explorer. The stationary
+**Explore this example** link uses the same settings and filters in a sample
+URL. Both maps open Travel at world scale without a country or area filter.
+Only previews shorten lens and location labels to fit phone screens.
+
+Regenerate with
+`npm run generate:sample -- --showcase-only` to leave the snapshot untouched.
+The sample tests compare every generated row to a live query and check raw
+readings where a claim is narrower than a bucket. Revisit the headlines and
+captions in [showcaseSlides](../src/lib/showcaseSlides.ts) if the data changes.
+
 ## Local performance baseline
 
 Run `npm run bench:analytics` for the sample or
@@ -235,8 +280,9 @@ Interpolate exposure settings logarithmically. Use the centre of each day
 in its actual calendar interval. Centre open ends, mark the gap for an
 absent bucket, and reverse the scale for descending axes. If the raw
 value is unavailable, label a date or EXIF estimate from counts with ≈.
-The welcome preview uses the six precomputed medians with the same chart
-renderer as Explorer. Hover or tap a series, or focus the chart and use
+The welcome preview uses the Canon and Sony medians with the same chart
+renderer as Explorer. The sample tests also cover the six-camera scale.
+Hover or tap a series, or focus the chart and use
 the up and down arrows to inspect overlapping lines. With several visible
 series, only the highlighted series gets a label. Its colour and legend
 identify it visually, and the screen reader announcement includes the
@@ -367,7 +413,7 @@ Use these precomputed `SHUTTER_BUCKET_CUTOFFS` for comparisons in the worker
 and DuckDB. Keep the original seconds for medians and the nominal limits
 for chart scales. Grouping by the rounded display string would also move
 genuinely longer exposures. The sample generator uses exact durations.
-The sample test checks the landing heatmap against the query result.
+The sample test checks the counts in each shutter and ISO bucket.
 
 ## Time of day
 
@@ -559,9 +605,9 @@ polygons loaded across filter and legend changes. Atlas IDs can be missing
 or repeated, so use the feature index for paint state and the normalized
 country name to join metrics. Every displayed copy shares that state.
 
-Only the [welcome previews](performance.md#welcome-page) use simplified
-1:110 million shapes. They display fixed sample rows and share a separate
-ECharts registration. Keep them out of the catalogue and lookup caches.
+Only the [welcome maps](performance.md#welcome-page) use simplified
+1:110 million shapes. They display fixed sample rows under a separate
+ECharts registration. Keep these shapes out of the catalogue and lookup caches.
 Check that every sample country has a shape when regenerating sample data.
 
 In the initial comparison with 1:50 million, the compressed display module

@@ -1229,6 +1229,24 @@
   color: var(--text-secondary);
 }
 
+.app-footer span {
+  white-space: nowrap;
+}
+
+.app-footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  inline-size: 24px;
+  block-size: 24px;
+  color: inherit;
+}
+
+.app-footer a:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2192,6 +2210,7 @@
   max-inline-size: 640px;
   font-size: 15px;
   line-height: 1.6;
+  text-wrap: pretty;
 }
 
 .welcome-actions {
@@ -2272,6 +2291,7 @@
 /* Showcase Carousel (Full-Bleed Peek & Edge Fade) */
 .showcase-carousel {
   position: relative;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2452,6 +2472,14 @@
       animation: lrstat-carousel-focus auto linear both;
       animation-timeline: view(inline);
     }
+
+    /* Chrome can reuse a soft raster at the centre even at scale 1.
+       Give just the active header its own layer during the focus animation. */
+    @media (min-resolution: 2dppx) {
+      .carousel-slide[data-active='true'] .carousel-slide-header {
+        will-change: transform;
+      }
+    }
   }
 }
 
@@ -2569,7 +2597,30 @@
 }
 
 .carousel-pause-btn {
+  margin-inline-start: 8px;
   color: var(--text-secondary);
+}
+
+/* Keep the three transport controls together without shrinking tap targets. */
+@container (width < 424px) {
+  .carousel-footer-bar { padding-inline: 8px; }
+  .carousel-markers { gap: 0; }
+  .carousel-pause-btn { margin-inline-start: 0; }
+}
+
+@container (width < 382px) {
+  .carousel-nav-group { flex-wrap: wrap; }
+  .carousel-markers { order: -1; flex-basis: 100%; }
+}
+
+.carousel-explore {
+  inline-size: auto;
+  padding-inline: 14px;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
 }
 
 .carousel-pause-btn[aria-pressed='true'] {
