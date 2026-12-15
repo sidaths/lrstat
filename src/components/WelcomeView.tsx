@@ -184,7 +184,7 @@ export function WelcomeView({
         </ul>
       </section>
 
-      <section className="welcome-showcase" aria-label="Interactive chart previews">
+      <section className="welcome-showcase" aria-label="Interactive chart previews" inert={sampleLoading}>
         <div className="welcome-section-header">
           <h3>Interactive Chart Previews</h3>
         </div>

@@ -42,6 +42,47 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
+test('a welcome example opens its filtered chart and Exit Sample returns to the welcome page', async t => {
+  const page = await start(t, '');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: /Go to slide .*At 50 mm/ }).click();
+  const example = page.getByRole('link', { name: /Explore this example.*At 50 mm/ });
+  await example.click();
+  await active(page, 'Chart Explorer');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('sample'), '1');
+  assert.equal(params.get('cam'), 'Canon EOS 5D Mark IV');
+  assert.equal(params.get('fl35'), '50–69 mm');
+  assert.equal(params.get('e.m'), 'pick_rate');
+  // Poll for the rows, since the canvas appears before the query resolves.
+  // An async predicate returns a truthy Promise even while the bars are empty.
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const bars = await page.waitForFunction(({ echarts }) => {
+    const plot = document.querySelector('.explorer-layout .chart-host');
+    const data = plot && echarts.getInstanceByDom(plot)?.getOption()?.series?.[0]?.data;
+    return data?.length && data;
+  }, core);
+  assert.deepEqual(await bars.jsonValue(), [7.27, 33.15]);
+  await button(page, 'Exit Sample').click();
+  await button(page, 'Try Sample Catalog').waitFor();
+  assert.equal(hash(page), '');
+});
+
+test('the welcome clusters open Travel on all 3,008 geotagged photos', async t => {
+  const page = await start(t, '');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: /Go to slide .*Where do my photos cluster/ }).click();
+  await page.getByRole('link', { name: /Explore this example.*Where do my photos cluster/ }).click();
+  await active(page, 'Travel & Map');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.has('country'), false);
+  assert.equal(params.get('v.map'), 'gps');
+  assert.equal(params.has('v.view'), false);
+  assert.equal(params.has('bbox'), false);
+  // The grid refines to suit the viewport. The same photos stay in view.
+  await page.locator('.world-map-card').getByText(/clusters .*3,008 items in view/).first().waitFor();
+});
+
 for (const touch of [false, true]) {
   test(`welcome clusters reveal details on ${touch ? 'tap on a narrow phone' : 'hover, zoom and drag'}`, async t => {
     const page = await start(t, '', { hasTouch: touch });

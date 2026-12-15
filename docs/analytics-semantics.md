@@ -171,7 +171,12 @@ you zoom, so the number of dots and the count per dot can change.
 
 [Query definitions](../src/lib/showcaseQueries.ts) supply the chart settings
 and filters to the generator. It runs the app's DuckDB queries offline so
-cleanup, buckets, eligibility and medians follow Explorer. Regenerate with
+cleanup, buckets, eligibility and medians follow Explorer. The stationary
+**Explore this example** link uses the same settings and filters in a sample
+URL. Both maps open Travel at world scale without a country or area filter.
+Only previews shorten lens and location labels to fit phone screens.
+
+Regenerate with
 `npm run generate:sample -- --showcase-only` to leave the snapshot untouched.
 The sample tests compare every generated row to a live query and check raw
 readings where a claim is narrower than a bucket. Revisit the headlines and

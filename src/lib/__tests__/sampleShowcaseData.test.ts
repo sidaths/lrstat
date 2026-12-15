@@ -5,14 +5,35 @@ import { buildCountryMapData, buildCountryMapOption } from '../chartOptions';
 import { buildWorldGeoJson } from '../geoLookup';
 import { DEFAULT_ECHARTS_WORLD_ZOOM, ECHARTS_MERCATOR_WORLD_CENTER, projectMercatorY } from '../gpsMapUtils';
 import { SAMPLE_COUNTRY_ROWS } from '../sampleShowcaseData';
-import { SHOWCASE_QUERIES } from '../showcaseQueries';
-import { SHOWCASE_MAP, SHOWCASE_SLIDES, type ShowcaseSlide } from '../showcaseSlides';
+import { SHOWCASE_CLUSTERS, SHOWCASE_QUERIES } from '../showcaseQueries';
+import { SHOWCASE_MAP, SHOWCASE_SLIDES, showcaseHref, type ShowcaseSlide } from '../showcaseSlides';
+import { parseUrlState } from '../urlState';
 
 function slide(id: ShowcaseSlide['id']) {
   return SHOWCASE_SLIDES.find(item => item.id === id)!;
 }
 
 describe('welcome previews', () => {
+  it.each(SHOWCASE_SLIDES)('opens the matching sample view for $id', ({ id }) => {
+    const { state, warning } = parseUrlState(showcaseHref(id));
+    expect(warning).toBe(false);
+    expect(state.sample).toBe(true);
+    if (id === 'clusters') {
+      expect(state.tab).toBe('travel');
+      expect(state.filters).toEqual(SHOWCASE_CLUSTERS.filters);
+      expect(state.travel).toMatchObject({ mode: 'gps', bounds: null });
+      return;
+    }
+    expect(state.filters).toEqual(SHOWCASE_QUERIES[id].filters);
+    if (id === 'countries') {
+      expect(state.tab).toBe('travel');
+      expect(state.travel.mode).toBe('choropleth');
+    } else {
+      expect(state.tab).toBe('explorer');
+      expect(state.explorer).toEqual(SHOWCASE_QUERIES[id].config);
+    }
+  });
+
   it('follows the country map with clusters and covers every graphical family', () => {
     expect(SHOWCASE_SLIDES.map(({ id }) =>
       id === 'clusters' ? id : SHOWCASE_QUERIES[id].config.chartType

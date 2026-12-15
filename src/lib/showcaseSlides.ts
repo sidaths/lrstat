@@ -17,7 +17,8 @@ import {
   SAMPLE_RATING_ROWS,
   SAMPLE_YEAR_CAMERA_ROWS,
 } from './sampleShowcaseData';
-import { SHOWCASE_QUERIES } from './showcaseQueries';
+import { SHOWCASE_CLUSTERS, SHOWCASE_QUERIES } from './showcaseQueries';
+import { createNavigation, formatHash } from './urlState';
 
 export const SHOWCASE_MAP = 'showcase-world';
 
@@ -26,6 +27,21 @@ export interface ShowcaseSlide {
   title: string;
   caption: string;
   build: (theme: ResolvedTheme) => EChartsOption;
+}
+
+export function showcaseHref(id: ShowcaseSlide['id']): string {
+  const state = createNavigation();
+  state.sample = true;
+  if (id === 'clusters') {
+    state.tab = 'travel';
+    state.filters = SHOWCASE_CLUSTERS.filters;
+    state.travel.mode = 'gps';
+  } else {
+    state.tab = id === 'countries' ? 'travel' : 'explorer';
+    state.filters = SHOWCASE_QUERIES[id].filters;
+    state.explorer = SHOWCASE_QUERIES[id].config;
+  }
+  return formatHash(state);
 }
 
 // Short names fit on phones. Explorer and CSVs retain the catalogue values.

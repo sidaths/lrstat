@@ -69,6 +69,12 @@ settings. Back and Forward revisit applied changes. To try an example, append
 `#/overview?sample=1&y=2023` to the app URL. That link opens the bundled
 sample and shows 532 photos without replacing your cached catalog.
 
+On the welcome screen, **Explore this example** opens the current chart
+with its sample filters applied. Both world maps open Travel & Map in the
+matching mode. In Clusters, zooming regroups the photos.
+The other eight charts open in Chart Explorer. **Try Sample Catalog**
+still opens the general overview from a fresh welcome page.
+
 A regular link uses the catalog and workspace in the browser that opens it.
 If the browser has no catalog, import one to continue from the bookmark.
 Custom Board layouts and cleanup rules stay in the local workspace.

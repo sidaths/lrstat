@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import previewAtlasUrl from 'world-atlas/countries-110m.json?url';
 import { registerMercatorMap } from '../lib/chartOptions';
 import { buildWorldGeoJson } from '../lib/geoLookup';
-import { SHOWCASE_MAP, SHOWCASE_SLIDES as slides, type ShowcaseSlide } from '../lib/showcaseSlides';
+import { SHOWCASE_MAP, SHOWCASE_SLIDES as slides, showcaseHref, type ShowcaseSlide } from '../lib/showcaseSlides';
 import type { ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
 
@@ -607,18 +607,26 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
           >
             <ChevronRight size={16} aria-hidden="true" />
           </button>
+
+          <button
+            type="button"
+            className="carousel-nav-btn carousel-pause-btn"
+            aria-label={paused ? 'Resume auto-advance' : 'Pause auto-advance'}
+            title={paused ? 'Resume auto-advance' : 'Pause auto-advance'}
+            aria-pressed={paused}
+            onClick={() => setPaused((p) => !p)}
+          >
+            {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
+          </button>
         </div>
 
-        <button
-          type="button"
-          className="carousel-nav-btn carousel-pause-btn"
-          aria-label={paused ? 'Resume auto-advance' : 'Pause auto-advance'}
-          title={paused ? 'Resume auto-advance' : 'Pause auto-advance'}
-          aria-pressed={paused}
-          onClick={() => setPaused((p) => !p)}
+        <a
+          className="carousel-nav-btn carousel-explore"
+          href={showcaseHref(slides[activeIdx].id)}
+          aria-label={`Explore this example: ${slides[activeIdx].title}`}
         >
-          {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
-        </button>
+          Explore this example <ArrowRight size={14} aria-hidden="true" />
+        </a>
       </div>
     </section>
   );

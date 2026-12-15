@@ -134,6 +134,23 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
   await page.goto(origin);
   const track = page.getByRole('group', { name: 'Chart slides' });
   const slots = track.locator('.carousel-slide');
+  async function checkControls(wrapped) {
+    const [prev, next, pause, example] = await Promise.all([
+      button('Previous chart'), button('Next chart'), button('Pause auto-advance'),
+      page.getByRole('link', { name: /^Explore this example/ }),
+    ].map(control => control.boundingBox()));
+    assert.equal(prev.y, next.y);
+    assert.equal(pause.y, next.y);
+    const rows = await page.locator('.carousel-marker').evaluateAll(markers =>
+      new Set(markers.map(el => el.offsetTop)).size);
+    assert.equal(rows, 1, 'all ten markers should stay on one row');
+    if (wrapped) {
+      assert.ok(example.y >= pause.y + pause.height);
+    } else {
+      assert.equal(example.y, pause.y);
+      assert.equal(pause.x - next.x - next.width, example.x - pause.x - pause.width);
+    }
+  }
   async function checkSlide(id) {
     const current = showcaseSlide(page, id);
     await current.locator('canvas').first().waitFor();
@@ -154,10 +171,15 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
     });
     assert.ok(offset < 4, 'active slide should stay centred');
     const title = await current.locator('h4').innerText();
+    const example = page.getByRole('link', { name: 'Explore this example: ' + title, exact: true });
+    const href = await example.getAttribute('href');
+    const map = id === 'countries' || id === 'clusters';
+    assert.ok(href.startsWith(map ? '#/travel?sample=1' : '#/explorer?sample=1'));
     await page.waitForFunction(name => window.__lrstatPerf.getReport().spans
       .some(span => span.name === 'chart:setOption:' + name), title);
   }
   await checkSlide('hour');
+  await checkControls(false);
   assert.deepEqual(await slots.evaluateAll(slides => slides.map(el => el.getAttribute('data-slide'))),
     showcaseOrder);
   assert.equal(await page.locator('.carousel-marker').count(), showcaseOrder.length);
@@ -188,8 +210,13 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
     return Math.abs(rect.left + rect.right - innerWidth) < 5;
   });
   await checkSlide('cameras');
+  await checkControls(true);
   await showcaseMarker(page, 'ratings').tap();
   await checkSlide('ratings');
+  for (const width of [375, 400]) {
+    await page.setViewportSize({ width, height: 800 });
+    await checkControls(true);
+  }
   assert.deepEqual(sampleRequests(paths), []);
   assert.deepEqual(blocked, []);
 });
