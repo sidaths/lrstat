@@ -21,7 +21,7 @@ import {
   SAMPLE_LENS_BRAND_BY_LENS_ROWS,
   SAMPLE_SENSOR_FORMAT_YEAR_ROWS,
   SAMPLE_SHUTTER_ISO_CELLS,
-  SAMPLE_TOP_LENSES_KEEPER_ROWS,
+  SAMPLE_TOP_LENSES_PICK_ROWS,
   SAMPLE_YEAR_CAMERA_ROWS,
 } from '../lib/sampleShowcaseData';
 import type { ResolvedTheme } from '../types/photo';
@@ -163,8 +163,8 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     return [
       {
         id: 'year-camera',
-        title: 'Shots per Year by Camera',
-        caption: 'Track how your camera bodies evolve across the years.',
+        title: 'Shots per Year by Camera Model',
+        caption: 'See which camera models you used each year.',
         option: buildSeriesOption(
           { chartType: 'stacked_bar', xDim: 'year', metric: 'count' },
           SAMPLE_YEAR_CAMERA_ROWS,
@@ -200,8 +200,8 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       },
       {
         id: 'focal-by-camera',
-        title: 'Focal Length (35mm) by Camera',
-        caption: 'Compare 35mm-equivalent reach across bodies with hover-revealed medians.',
+        title: 'Focal Length (35mm) by Camera Model',
+        caption: 'Compare reach across camera models. Hover to see each median.',
         option: buildSeriesOption(
           {
             chartType: 'line',
@@ -276,12 +276,12 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         ),
       },
       {
-        id: 'top-lenses-keeper',
-        title: 'Top Lenses by Keeper Rate',
-        caption: 'Compare which lenses deliver your highest-rated picks.',
+        id: 'top-lenses-picked',
+        title: 'Top Lenses by Pick Rate',
+        caption: 'See how often you flagged photos from each lens as picks.',
         option: buildSeriesOption(
-          { chartType: 'hbar', xDim: 'lens', metric: 'keeper_rate' },
-          SAMPLE_TOP_LENSES_KEEPER_ROWS,
+          { chartType: 'hbar', xDim: 'lens', metric: 'pick_rate' },
+          SAMPLE_TOP_LENSES_PICK_ROWS,
           theme
         ),
       },

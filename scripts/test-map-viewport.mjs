@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+
+let browser, server, origin;
+before(async () => {
+  server = await createServer({
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+    optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
+  });
+  await server.listen();
+  origin = new URL(server.resolvedUrls.local[0]).origin;
+  browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function openMap(t, canvas, query = '') {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 560 }, reducedMotion: 'reduce', serviceWorkers: 'block',
+  });
+  t.after(() => page.close());
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+  );
+  if (canvas) {
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+        return type.startsWith('webgl') ? null : original.call(this, type, ...args);
+      };
+    });
+  }
+  await page.goto(origin + '/scripts/map-viewport.html' + query);
+  const stage = page.locator('.gps-map-stage');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const subtitle = page.locator('.world-map-card .card-subtitle');
+  const waitForItems = n => subtitle.filter({ hasText: `${n} item${n === 1 ? '' : 's'} in view` }).waitFor();
+  await stage.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').waitFor();
+
+  if (canvas) {
+    await page.waitForFunction(async () => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      window.getChart = () => echarts.getInstanceByDom(document.querySelector('.gps-map-stage .chart-host'));
+      return window.getChart()?.getOption()?.series?.[0]?.map === 'world';
+    });
+  }
+  return { page, errors, stage, button, subtitle, waitForItems };
+}
+
+for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} keeps counts and the applied selection aligned with the map`, async t => {
+    const canvas = renderer === 'ECharts';
+    const { page, errors, stage, button, subtitle, waitForItems } = await openMap(t, canvas);
+
+    // The overview clips both longitudes to the world edges. Panning in
+    // the margins still changes the camera used to mount the next mode.
+    let pannedLongitude, afterSwitch;
+    if (canvas) {
+      pannedLongitude = await page.evaluate(() => {
+        const chart = window.getChart();
+        chart.dispatchAction({ type: 'geoRoam', componentType: 'series', seriesIndex: 0, dx: 20, dy: 0 });
+        return chart.getOption().series[0].center[0];
+      });
+    }
+    await button('Clusters').click();
+    await waitForItems(3);
+    if (canvas) afterSwitch = await page.evaluate(() => window.getChart().getOption().geo[0].center[0]);
+    for (let i = 0; i < 2; i++) {
+      const previous = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
+      await button('Zoom in map').click();
+      await page.waitForFunction(zoom =>
+        !document.querySelector('.world-map-card .card-subtitle').textContent.includes(zoom), previous);
+      await waitForItems(3);
+    }
+
+    // Hold the actual count query so a stale subtitle is observable even on fast machines.
+    await page.evaluate(async () => {
+      const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+      const original = duckdbEngine.queryGpsPhotoCount.bind(duckdbEngine);
+      duckdbEngine.queryGpsPhotoCount = async (...args) => {
+        duckdbEngine.queryGpsPhotoCount = original;
+        const count = await original(...args);
+        await new Promise(resolve => { window.finishCount = resolve; });
+        return count;
+      };
+    });
+    const panel = page.locator('main');
+    await panel.evaluate(el => { el.style.width = '600px'; });
+    await page.waitForFunction(() => window.finishCount !== undefined);
+    const whilePending = await subtitle.innerText();
+    await page.evaluate(() => window.finishCount());
+    await waitForItems(1);
+    // Before filtering, fullscreen must expand the counted area and
+    // closing it must restore the narrower count.
+    await button('View World Photo Coverage full screen').click();
+    await waitForItems(3);
+    await button('Exit full screen for World Photo Coverage').click();
+    await waitForItems(1);
+    await panel.evaluate(el => { el.style.width = ''; });
+    await waitForItems(3);
+
+    // Apply before the ResizeObserver callback. The selection should
+    // use the new layout and remain fixed through passive view changes.
+    await stage.evaluate(el => {
+      el.style.width = '525px';
+      document.querySelector('.map-viewport-filter-btn').click();
+    });
+    await waitForItems(1);
+    const selection = () => panel.getAttribute('data-selection');
+    const applied = await selection();
+    const { minLon, maxLon } = JSON.parse(applied);
+    await stage.evaluate(el => { el.style.width = ''; });
+    await button('View World Photo Coverage full screen').click();
+    await button('Countries').click();
+    await button('Clusters').click();
+    await button('Exit full screen for World Photo Coverage').click();
+    assert.equal(await selection(), applied);
+    assert.deepEqual(errors, []);
+    assert.deepEqual({
+      staleCount: /3 items in view/.test(whilePending),
+      middlePhotoOnly: minLon > -68 && minLon <= 0 && maxLon >= 0 && maxLon < 68,
+      sameCamera: !canvas || (Math.abs(pannedLongitude) > 1 && afterSwitch === pannedLongitude),
+    }, { staleCount: false, middlePhotoOnly: true, sameCamera: true });
+    await waitForItems(1);
+  });
+}
+
+test('ECharts draws both date-line spellings on the visible edge of a cached grid', async t => {
+  const { page, errors, button, waitForItems } = await openMap(t, true, '?dateline');
+  await button('Clusters').click();
+  await waitForItems(3);
+  await page.evaluate(() => {
+    // Pan west without changing zoom. Only the western map edge remains in view.
+    const chart = window.getChart();
+    chart.dispatchAction({
+      type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: chart.getWidth() / 2, dy: 0,
+    });
+  });
+  await waitForItems(2);
+  const drawn = await page.evaluate(() => {
+    const chart = window.getChart();
+    return chart.getOption().series[0].data.filter(({ value }) => {
+      const [x, y] = chart.convertToPixel({ geoIndex: 0 }, value);
+      return x >= 0 && x <= chart.getWidth() && y >= 0 && y <= chart.getHeight();
+    }).length;
+  });
+  assert.equal(drawn, 2);
+  assert.deepEqual(errors, []);
+});

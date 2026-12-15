@@ -340,7 +340,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
         else photoCount++;
         if (rec.has_gps) withGpsCount++;
         if (rec.location_source === 'lightroom') lightroomLocationCount++;
-        else if (rec.location_source === 'offline_gps') offlineGpsFilled++;
+        else if (rec.location_source !== 'none') offlineGpsFilled++;
 
         if (idx % 10000 === 0) {
           const pct = Math.min(82, 32 + Math.round((idx / Math.max(1, totalRows)) * 50));

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { SAMPLE_HOUR_ROWS, SAMPLE_SHUTTER_ISO_CELLS } from '../sampleShowcaseData';
+import { SAMPLE_HOUR_ROWS, SAMPLE_SHUTTER_ISO_CELLS, SAMPLE_TOP_LENSES_PICK_ROWS } from '../sampleShowcaseData';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openSnapshot } from './analyticsHarness';
 
@@ -27,10 +27,19 @@ describe('bundled sample snapshot', () => {
 
   it('reproduces the default Overview', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
-      totalShots: 3415, keeperCount: 1129, keeperRate: 33.1,
+      totalShots: 3415, pickedCount: 817, rated3PlusCount: 1129,
       camerasCount: 7, lensesCount: 19, countriesCount: 22, shootingDays: 1913,
       medianIso: 400, editedPct: 56.7, minYear: 2019, maxYear: 2026,
     });
+  });
+
+  it('shows the same top ten lens pick rates on the landing page and in Explorer', async () => {
+    const rows = await engine.queryExplorer({
+      chartType: 'hbar', xDim: 'lens', yDim: 'month', breakdownDim: 'none',
+      metric: 'pick_rate', topN: 10, sortOrder: 'metric_desc', hideUnknown: true,
+    }, defaults);
+    expect(rows[0]).toMatchObject({ metric_val: 42.17, row_count: 83 });
+    expect(rows).toEqual(SAMPLE_TOP_LENSES_PICK_ROWS);
   });
 
   it('separates GPS coverage from the source of location names', async () => {

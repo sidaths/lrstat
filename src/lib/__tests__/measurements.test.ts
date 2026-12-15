@@ -48,7 +48,7 @@ describe('photographic measurements', () => {
       { x_val: '2022', series_val: 'A', metric_val: 0, row_count: 1 },
       { x_val: '2023', series_val: 'B', metric_val: 1, row_count: 1 },
     ];
-    for (const metric of ['keeper_rate', 'count'] as const) {
+    for (const metric of ['pick_rate', 'rated_3_plus_rate', 'count'] as const) {
       const config = { ...monthly, metric };
       const option = buildSeriesOption(config, sparse, 'light') as { series: { data: unknown[] }[] };
       expect(option.series[0].data).toEqual([0, metric === 'count' ? 0 : '-']);

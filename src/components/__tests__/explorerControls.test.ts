@@ -10,7 +10,7 @@ import { buildExplorerCardOptions } from '../EChart';
 
 const base: ExplorerChartConfig = {
   chartType: 'pie', xDim: 'year', breakdownDim: 'camera', yDim: 'month',
-  metric: 'keeper_rate', topN: 10, sortOrder: 'dim_asc', hideUnknown: true,
+  metric: 'pick_rate', topN: 10, sortOrder: 'dim_asc', hideUnknown: true,
 };
 const shared = { filters: createDefaultFilters(), theme: 'light' as const };
 function render(changes: Partial<ExplorerChartConfig>) {
@@ -20,7 +20,45 @@ function render(changes: Partial<ExplorerChartConfig>) {
 }
 
 describe('Explorer compatibility', () => {
-  it.each(['keeper_rate', 'avg_iso', 'median_iso', 'distinct_days', 'cumulative'] as MetricKey[])(
+  it('waits for the selected rate before offering a CSV export', () => {
+    const html = render({ chartType: 'table', metric: 'pick_rate' });
+    expect(html).toMatch(/<button[^>]*disabled[^>]*aria-label="Download underlying data as CSV"/);
+  });
+
+  it.each([
+    ['pick_rate', 'Pick Rate (%)'], ['rated_3_plus_rate', 'Rated 3★ or Higher (%)'],
+  ] as const)('names %s in Explorer and treats it as a rate', (metric, label) => {
+    const html = render({ chartType: 'line', metric });
+    expect(html).toContain(label);
+    const rows = [{ x_val: 'Jan', series_val: 'Total', metric_val: 25, row_count: 4 }];
+    const options = buildSeriesOption({ chartType: 'line', xDim: 'month', metric }, rows, 'light');
+    expect(options.series).toHaveLength(1); // Never weight a median by group percentages.
+    const heatmap = buildExplorerCardOptions({ chartType: 'heatmap', metric }, [], [
+      { x_val: '2026', y_val: 'Jan', metric_val: 0.17 },
+    ], 'light').option as {
+      tooltip: { formatter: (p: unknown) => string };
+      visualMap: { formatter: (value: number) => string };
+    };
+    expect(heatmap.tooltip.formatter({ value: [0, 0, 0.17] })).toContain('0.17%');
+    expect(heatmap.visualMap.formatter(1)).toBe('0.17%');
+  });
+
+  it.each(['bar', 'table'] as const)('asks for a new metric on a saved combined %s', chartType => {
+    // JSON workspaces can still contain the removed option.
+    const config = { ...base, chartType, metric: 'keeper_rate' as MetricKey };
+    const html = renderToStaticMarkup(createElement(CustomDashboardView, {
+      ...shared, onUpdateCharts: () => {}, onEditInExplorer: () => {},
+      charts: [{ id: 'old', title: 'My old chart', config, width: 'full', createdAt: '2026-01-01' }],
+    }));
+    for (const view of [html, render(config)]) {
+      expect(view).toContain('Keeper Rate combined flags and stars');
+      expect(view).not.toContain('undefined ·');
+      expect(view).not.toContain('keeper_rate');
+    }
+    expect(render(config)).not.toContain('Download underlying data');
+  });
+
+  it.each(['pick_rate', 'rated_3_plus_rate', 'avg_iso', 'median_iso', 'distinct_days', 'cumulative'] as MetricKey[])(
     'does not add %s across groups to form a pie slice', metric => {
       const options = buildSeriesOption({ chartType: 'pie', metric }, [
         { x_val: '2022', series_val: 'A', metric_val: 75, row_count: 4 },
@@ -59,7 +97,7 @@ describe('Explorer compatibility', () => {
       { x_val: 'Japan', series_val: 'Total', metric_val: null, row_count: 1 },
     ];
     const { countryMap, option } = buildExplorerCardOptions(
-      { chartType: 'world_map', metric: 'keeper_rate', colorScale: 'linear' },
+      { chartType: 'world_map', metric: 'pick_rate', colorScale: 'linear' },
       rows, [], 'dark'
     );
     expect(countryMap?.theme).toBe('dark');

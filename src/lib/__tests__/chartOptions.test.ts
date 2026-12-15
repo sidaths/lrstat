@@ -207,7 +207,7 @@ describe('chartOptions theming', () => {
     expect(option.visualMap.formatter(1)).toBe('16.67');
   });
 
-  it.each(['pct', 'keeper_rate'] as const)('shares raw %s values, zeroes and missing countries across renderers', (metric) => {
+  it.each(['pct', 'pick_rate', 'rated_3_plus_rate'] as const)('shares raw %s values, zeroes and missing countries across renderers', (metric) => {
     const config = { chartType: 'world_map', metric, colorScale: 'linear' } as const;
     const rows: ExplorerRow[] = [
       { x_val: 'France', series_val: 'Total', metric_val: null, row_count: 3 },
@@ -237,7 +237,7 @@ describe('chartOptions theming', () => {
 
   it('labels fractional country maxima without rounding them up to one', () => {
     const data = buildCountryMapData(
-      { chartType: 'world_map', metric: 'keeper_rate' },
+      { chartType: 'world_map', metric: 'pick_rate' },
       [{ x_val: 'France', series_val: 'Total', metric_val: 0.75, row_count: 400 }],
       'light'
     );
@@ -597,7 +597,7 @@ describe('chartOptions theming', () => {
           { x_val: '2025', series_val: 'Fujifilm X-T5', metric_val: 8, row_count: 8 },
         ]
       )
-    ).toBe('2 years, broken down by 3 cameras');
+    ).toBe('2 years, broken down by 3 camera models');
 
     expect(
       formatChartDataSummary(
@@ -609,7 +609,7 @@ describe('chartOptions theming', () => {
           row_count: 10,
         }))
       )
-    ).toBe('5 cameras');
+    ).toBe('5 camera models');
 
     const cells: HeatmapCell[] = Array.from({ length: 120 }, (_, i) => ({
       x_val: `D${(i % 7) + 1}`,

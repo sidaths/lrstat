@@ -24,7 +24,9 @@ import {
   buildPopulationClauses,
   buildWhereClause,
   createDefaultFilters,
+  CULLING_COUNTS_SQL,
   EDIT_FEATURE_DEFS,
+  OFFLINE_GPS_SQL,
   sqlQuote,
 } from './sqlQueryBuilder';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
@@ -40,8 +42,8 @@ import { SENSOR_FORMAT_ORDER } from './exifFormat';
 
 export interface SummaryKpis {
   totalShots: number;
-  keeperCount: number;
-  keeperRate: number;
+  pickedCount: number;
+  rated3PlusCount: number;
   camerasCount: number;
   lensesCount: number;
   countriesCount: number;
@@ -52,6 +54,20 @@ export interface SummaryKpis {
   maxYear: number | null;
 }
 
+export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
+  totalShots: 0,
+  pickedCount: 0,
+  rated3PlusCount: 0,
+  camerasCount: 0,
+  lensesCount: 0,
+  countriesCount: 0,
+  shootingDays: 0,
+  medianIso: null,
+  editedPct: 0,
+  minYear: null,
+  maxYear: null,
+};
+
 export interface BrandedFilterOption {
   value: string;
   brand: string;
@@ -60,6 +76,7 @@ export interface BrandedFilterOption {
 
 export interface FilterOptions {
   totalCount: number;
+  suspectedClockResetCount: number;
   years: number[];
   cameras: BrandedFilterOption[];
   cameraBrands: { value: string; count: number }[];
@@ -102,6 +119,7 @@ export function createEmptyFilterOptions(): FilterOptions {
   ) as Record<EditFeatureKey, number>;
   return {
     totalCount: 0,
+    suspectedClockResetCount: 0,
     years: [],
     cameras: [],
     cameraBrands: [],
@@ -451,7 +469,7 @@ export class DuckDbEngine {
           COUNT(*) FILTER (WHERE ${buildGpsPresenceSql()}) AS with_gps_count,
           COUNT(*) FILTER (WHERE NOT ${buildGpsPresenceSql()}) AS without_gps_count,
           SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
-          SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled
+          COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled
         FROM photos_raw
       `,
           'parquet:countRaw'
@@ -624,25 +642,12 @@ export class DuckDbEngine {
   }
 
   async querySummaryKpis(filters: GlobalFilters): Promise<SummaryKpis> {
-    if (!this.hasData) {
-      return {
-        totalShots: 0,
-        keeperCount: 0,
-        keeperRate: 0,
-        camerasCount: 0,
-        lensesCount: 0,
-        countriesCount: 0,
-        shootingDays: 0,
-        medianIso: null,
-        editedPct: 0,
-        minYear: null,
-        maxYear: null,
-      };
-    }
+    if (!this.hasData) return { ...EMPTY_SUMMARY_KPIS };
     const whereSql = buildWhereClause(filters);
     const rows = await this.runRows<{
       total_shots: number;
-      keeper_count: number;
+      picked_count: number;
+      rated_3_plus_count: number;
       cameras_count: number;
       lenses_count: number;
       countries_count: number;
@@ -654,7 +659,8 @@ export class DuckDbEngine {
     }>(`
       SELECT
         COUNT(*) AS total_shots,
-        SUM(CASE WHEN pick = 1 OR rating >= 3 THEN 1 ELSE 0 END) AS keeper_count,
+        ${CULLING_COUNTS_SQL.pick_rate} AS picked_count,
+        ${CULLING_COUNTS_SQL.rated_3_plus_rate} AS rated_3_plus_count,
         COUNT(DISTINCT NULLIF(camera, 'Unknown')) AS cameras_count,
         COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
         COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
@@ -670,12 +676,10 @@ export class DuckDbEngine {
     );
 
     const r = rows[0];
-    const total = Number(r?.total_shots ?? 0);
-    const keepers = Number(r?.keeper_count ?? 0);
     return {
-      totalShots: total,
-      keeperCount: keepers,
-      keeperRate: total > 0 ? Math.round((keepers / total) * 1000) / 10 : 0,
+      totalShots: Number(r?.total_shots ?? 0),
+      pickedCount: Number(r?.picked_count ?? 0),
+      rated3PlusCount: Number(r?.rated_3_plus_count ?? 0),
       camerasCount: Number(r?.cameras_count ?? 0),
       lensesCount: Number(r?.lenses_count ?? 0),
       countriesCount: Number(r?.countries_count ?? 0),
@@ -706,6 +710,13 @@ export class DuckDbEngine {
 
     return perfMonitor.measureAsync('query', 'queryFilterOptions:total', async () => {
       const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
+      // The normal facet scope can already exclude every suspect video.
+      // Count what the switch affects with all other selections still applied.
+      const resetCountSql = filters.media === 'photos' || !filters.excludeInvalidDates
+        ? '0'
+        : `(SELECT COUNT(*) FROM photos_clean WHERE suspected_clock_reset AND ${buildFacetCondition(filters, {
+            includeSuspectedClockResets: true,
+          })})`;
       const cameraCond = buildFacetCondition(filters, {
         cameras: [],
         cameraBrands: [],
@@ -816,9 +827,10 @@ export class DuckDbEngine {
           `
         SELECT
           COUNT(*) AS total_count,
+          ${resetCountSql} AS suspected_clock_reset_count,
           SUM(CASE WHEN (${gpsCond}) AND has_gps THEN 1 ELSE 0 END) AS with_gps,
           SUM(CASE WHEN (${gpsCond}) AND NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
-          SUM(CASE WHEN (${offlineCond}) AND location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps,
+          COUNT(*) FILTER (WHERE (${offlineCond}) AND ${OFFLINE_GPS_SQL}) AS offline_gps,
           SUM(CASE WHEN (${mediaCond}) AND is_video = FALSE THEN 1 ELSE 0 END) AS photos_count,
           SUM(CASE WHEN (${mediaCond}) AND is_video = TRUE THEN 1 ELSE 0 END) AS videos_count,
           SUM(CASE WHEN (${ratingCond}) AND rating = 0 THEN 1 ELSE 0 END) AS r0,
@@ -891,6 +903,7 @@ export class DuckDbEngine {
 
       return {
         totalCount: Number(s.total_count ?? 0),
+        suspectedClockResetCount: Number(s.suspected_clock_reset_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
         cameras,
         cameraBrands,
@@ -1145,7 +1158,7 @@ export class DuckDbEngine {
         SUM(CASE WHEN has_gps THEN 1 ELSE 0 END) AS with_gps,
         SUM(CASE WHEN NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
         SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_locations,
-        SUM(CASE WHEN location_source = 'offline_gps' THEN 1 ELSE 0 END) AS offline_gps_filled,
+        COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled,
         SUM(CASE WHEN location_source = 'none' THEN 1 ELSE 0 END) AS no_location_name,
         COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
         COUNT(DISTINCT NULLIF(city, '')) AS cities_count

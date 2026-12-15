@@ -815,66 +815,66 @@ export const SAMPLE_HOUR_ROWS: ExplorerRow[] = [
   }
 ];
 
-export const SAMPLE_TOP_LENSES_KEEPER_ROWS: ExplorerRow[] = [
+export const SAMPLE_TOP_LENSES_PICK_ROWS: ExplorerRow[] = [
   {
     "x_val": "Sigma 85mm F1.4 DG HSM Art",
     "series_val": "Total",
-    "metric_val": 54.2,
+    "metric_val": 42.17,
     "row_count": 83
   },
   {
     "x_val": "FE 35mm F1.4 ZA",
     "series_val": "Total",
-    "metric_val": 48,
+    "metric_val": 36.59,
     "row_count": 123
+  },
+  {
+    "x_val": "FE 70-200mm F2.8 GM OSS",
+    "series_val": "Total",
+    "metric_val": 35.87,
+    "row_count": 92
   },
   {
     "x_val": "SUMMILUX 1:1.7/28 ASPH.",
     "series_val": "Total",
-    "metric_val": 46.5,
+    "metric_val": 33.43,
     "row_count": 329
   },
   {
     "x_val": "EF 50mm f/1.2L USM",
     "series_val": "Total",
-    "metric_val": 46.1,
+    "metric_val": 33.15,
     "row_count": 178
   },
   {
     "x_val": "Nikkor Z 85mm f/1.8 S",
     "series_val": "Total",
-    "metric_val": 42.3,
+    "metric_val": 31.53,
     "row_count": 111
   },
   {
-    "x_val": "FE 70-200mm F2.8 GM OSS",
+    "x_val": "EF 16-35mm f/2.8L III USM",
     "series_val": "Total",
-    "metric_val": 41.3,
+    "metric_val": 30.43,
     "row_count": 92
   },
   {
     "x_val": "Sigma 35mm F1.4 DG HSM Art",
     "series_val": "Total",
-    "metric_val": 38.2,
+    "metric_val": 28.09,
     "row_count": 89
   },
   {
-    "x_val": "EF 16-35mm f/2.8L III USM",
+    "x_val": "EF 70-200mm f/2.8L IS II USM",
     "series_val": "Total",
-    "metric_val": 38,
-    "row_count": 92
+    "metric_val": 24.81,
+    "row_count": 129
   },
   {
     "x_val": "Fujinon 23mm f/2",
     "series_val": "Total",
-    "metric_val": 35.2,
+    "metric_val": 24.74,
     "row_count": 582
-  },
-  {
-    "x_val": "Tamron SP 15-30mm F2.8 Di VC USD",
-    "series_val": "Total",
-    "metric_val": 34.5,
-    "row_count": 58
   }
 ];
 

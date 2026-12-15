@@ -34,11 +34,27 @@ import { CountryMapLegend, drawCountryLegend } from './CountryMapLegend';
 setWorkerUrl(maplibreWorkerUrl);
 addProtocol(WORLD_TILE_PROTOCOL, loadCountryTile);
 
+interface WorldMapViewport {
+  zoom: number;
+  minZoom: number;
+  bounds: GpsViewportBounds;
+}
+
 export interface WorldMapHandle {
   zoomIn: () => void;
   zoomOut: () => void;
   resetView: () => void;
+  readViewport: () => WorldMapViewport;
   exportPng: () => Promise<string | null>;
+}
+
+function readViewport(map: MapLibreMap): WorldMapViewport {
+  const b = map.getBounds();
+  return {
+    zoom: map.getZoom(),
+    minZoom: map.getMinZoom(),
+    bounds: normalizeMapLibreBounds(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()),
+  };
 }
 
 const FULL_RANGE: [number, number] = [0, 1];
@@ -53,7 +69,7 @@ interface WorldMapViewProps {
   height: number;
   isFullscreen: boolean;
   loading: boolean;
-  onViewportChange?: (info: { zoom: number; minZoom: number; bounds: GpsViewportBounds }) => void;
+  onViewportChange?: (info: WorldMapViewport) => void;
   onCountryClick?: (country: string) => void;
   onFallback: (reason: 'webgl' | 'network') => void;
   onReady?: (handle: WorldMapHandle | null) => void;
@@ -312,6 +328,14 @@ export default function WorldMapView(props: WorldMapViewProps) {
       resetView: () => map.fitBounds(DEFAULT_MAPLIBRE_BOUNDS, {
         padding: DEFAULT_MAPLIBRE_FIT_PADDING, linear: true, duration: 260, bearing: 0, pitch: 0,
       }),
+      readViewport: () => {
+        // Filter view can run before MapLibre's resize observer.
+        const canvas = map.getCanvas();
+        if (canvas.clientWidth !== container.clientWidth || canvas.clientHeight !== container.clientHeight) {
+          map.resize();
+        }
+        return readViewport(map);
+      },
       exportPng: () => exportMap(map, latest.current.props, latest.current.range),
     });
     return () => {
@@ -327,14 +351,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
     const map = mapRef.current;
     if (!map) return;
     applyWorldMapZoomLimit(map, countryMode);
-    const emitViewport = () => {
-      const b = map.getBounds();
-      latest.current.props.onViewportChange?.({
-        zoom: map.getZoom(),
-        minZoom: map.getMinZoom(),
-        bounds: normalizeMapLibreBounds(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()),
-      });
-    };
+    const emitViewport = () => latest.current.props.onViewportChange?.(readViewport(map));
     map.on('moveend', emitViewport);
     emitViewport();
     return () => { map.off('moveend', emitViewport); };

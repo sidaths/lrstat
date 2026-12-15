@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Travel viewport test</title>
+<main class="app-main"></main>
+<script type="module">
+  import { createElement, useState } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import '/src/styles/global.css';
+  import '/src/styles/app.css';
+  import { TravelDashboard } from '/src/components/dashboards/TravelDashboard';
+  import { createAnalyticsCatalog } from '/src/lib/__tests__/fixtures/analyticsCatalog';
+  import { createPhotoArrowAccumulator } from '/src/workers/photoArrow';
+  import { duckdbEngine } from '/src/lib/duckdbEngine';
+  import { createDefaultCleanupRules } from '/src/lib/defaultCleanupRules';
+  import { createDefaultFilters } from '/src/lib/sqlQueryBuilder';
+
+  // After two zoom steps the wide panel includes all three photos. Only
+  // the middle one fits a 525 px panel. No snapshot or extension download.
+  const row = createAnalyticsCatalog()[0];
+  const encoder = createPhotoArrowAccumulator();
+  const longitudes = location.search === '?dateline' ? [-180, 180, 150] : [-68, 0, 68];
+  longitudes.forEach((lon, i) => {
+    encoder.append({ ...row, id: i + 1, has_gps: true, lat: 40 + i, lon });
+  });
+  await duckdbEngine.loadFromArrowIPC(encoder.finish(), createDefaultCleanupRules());
+
+  function Fixture() {
+    const [filters, setFilters] = useState(createDefaultFilters);
+    return createElement(TravelDashboard, {
+      filters, theme: 'light', onOpenInExplorer() {},
+      onCrossFilter(patch) {
+        document.querySelector('main').dataset.selection = JSON.stringify(patch.locationBounds);
+        setFilters(current => ({ ...current, ...patch }));
+      },
+    });
+  }
+  createRoot(document.querySelector('main')).render(createElement(Fixture));
+</script>

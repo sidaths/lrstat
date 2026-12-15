@@ -1,4 +1,6 @@
-export type LocationSource = 'lightroom' | 'offline_gps' | 'none';
+// The sample and existing snapshots record inference without the method.
+export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
+export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
 
 export type Orientation = 'Landscape' | 'Portrait' | 'Square' | 'Unknown';
 
@@ -196,6 +198,7 @@ export interface GlobalFilters {
   onlyBw: boolean;
   includeOfflineGps: boolean;
   excludeInvalidDates: boolean;
+  includeSuspectedClockResets: boolean;
   excludeVirtualCopies: boolean;
   locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
@@ -270,7 +273,8 @@ export type MetricKey =
   | 'count'
   | 'pct'
   | 'cumulative'
-  | 'keeper_rate'
+  | 'pick_rate'
+  | 'rated_3_plus_rate'
   | 'avg_iso'
   | 'median_iso'
   | 'avg_focal_length'

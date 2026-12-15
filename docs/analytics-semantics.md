@@ -29,10 +29,25 @@ clear which entries it describes.
   A copy can match even if its original does not. Include each matching original
   and copy once in the denominator, even when copies are already visible.
   Other Develop statistics and face counts keep the ordinary filtered total.
-- A keeper is picked **or** rated at least three stars. An entry satisfying
-  both contributes once. The current definition gives a high rating the same
-  effect regardless of flag. The rate uses all matching entries.
-- Counts of distinct cameras, lenses and countries exclude `Unknown`.
+- **Pick Rate** counts entries flagged Picked. **Rated 3★ or Higher**
+  counts entries with three, four or five stars. Each rate divides its own
+  count by all matching entries in the group, including unflagged, rejected
+  and unrated entries. Both filters still apply. An unrated pick contributes
+  only to the first numerator, a rejected five-star photo only to the second,
+  and a four-star pick to both. The rates overlap and need not sum to 100%.
+  Compare them independently in Culling or Explorer. A percentage for a group
+  cannot serve as the number of observations for a median.
+- The sample's default 3,415 photos include 817 picks and 1,129 rated at
+  least three stars. The welcome lens ranking uses pick flags alone. Saved
+  charts using the old combined `keeper_rate` ask for a new metric because
+  either interpretation would change the meaning of the saved chart.
+- Keep results tied to their chart configuration and filters. Switching
+  from pick rate to star rating changes the label immediately. Keep the
+  previous values out of the table and CSV until the new query succeeds.
+  On failure, surface the error and withhold the export.
+- Count distinct cleaned camera models, lenses and countries, excluding
+  `Unknown`. Two cameras with different serial numbers but the same model
+  count once and belong to the same group in charts and filters.
   Shooting days use distinct valid capture dates. The ISO median uses the
   recorded values, skipping missing ISO. An empty selection has zero entries
   and no ISO median.
@@ -123,7 +138,7 @@ file decoding, browser rendering and storage, and have no CI timing threshold.
 An absent measurement has no numeric value. Explorer and Custom Board leave
 a chart gap, the table shows a dash and CSV leaves the metric empty. Counts
 still describe the contributing rows. A missing series in an observed period
-means zero entries, but it cannot establish an average, median or keeper rate.
+means zero entries, but it cannot establish an average, median or rate.
 
 Overview reports the source counts behind each annual 35mm average. Native
 EXIF takes precedence, even for a camera with a crop override. Otherwise
@@ -143,7 +158,7 @@ For example, counts 2, 0, 3 produce totals 2, 2, 5. Reversing the axis shows
 
 For a metric sort, compute the metric across the contributing rows of each
 X value. Averaging subgroup averages gives small groups too much weight.
-Median, distinct days and keeper rate also need the original observations.
+Median, distinct days and both culling rates also need the original observations.
 Missing values sort last. Breakdown percentages describe the mix within
 each X, so ordering X by share of the entire selection uses its volume.
 Series ranking remains independent of the display order.
@@ -217,6 +232,30 @@ of midnight contributes zero seconds. The worker and DuckDB cleanup use
 the same format pattern. Cleanup derives dimensions again from the stored
 capture string so stale day and hour fields cannot disagree with medians.
 
+### Possible video clock resets
+
+One catalog contained 404 of 1,793 dated original videos at exactly
+midnight on 1 January 1970, the Unix epoch. That concentration can distort
+timelines and hour charts. A timestamp alone cannot prove a clock reset,
+so keep the raw value and make the exclusion reversible.
+
+During cleanup, flag a video only when its local date is 1970-01-01 and
+its explicit clock reads zero. Lightroom can store midnight as `T00:00`.
+Zero fractional seconds also count. Keep photos, date-only videos and
+every other clock reading, including `00:00:00.001`. A timezone suffix
+does not shift the clock. Use the same rule after Arrow import and
+snapshot reload, even if stored date fields are missing.
+
+Dated views omit flagged videos by default. In **Videos only** or
+**Photos + Videos**, the checkbox below the filters reports how many
+entries it changes with the other filters applied. Including them restores
+the recorded date and hour, leaving invalid dates and the 1904 rule alone.
+Show the control even if the exclusion leaves no results. Returning to
+**Photos only** or resetting the filters clears the choice. Whole-catalog
+counts and snapshot exports always retain these rows.
+
+### Shutter speeds
+
 Shutter ranges include the longer endpoint. A nominal 1/2000 second
 exposure belongs in the first bucket. At six decimal places its APEX Tv
 value is 10.965784, which decodes to 0.000500000098656 seconds. A strict
@@ -236,8 +275,19 @@ The sample test checks the landing heatmap against the query result.
 Compute the median of local seconds since midnight for each displayed series.
 For example, 14:01 and 14:03 have a median of 14:02. The count in the 14:00
 bucket cannot recover this. Omit missing clocks, retain fractional seconds
-and round only the badge to the nearest minute, capped at 23:59. Like the
-axis, the calculation orders times from midnight onward. Interpolation places
+and round only the badge to the nearest minute, capped at 23:59.
+
+If every clock in a series fits within a period shorter than 12 hours
+across midnight, use that interval. For example, 23:50 and 00:10 give
+00:00. There must be a gap longer than 12 hours between the last morning
+clock and the first afternoon clock. Subtract one day from the afternoon
+and evening observations before taking the median, then wrap it back
+onto the clock. Decide separately for each displayed series, including
+`Other`, after filtering. This describes a distribution of local times
+and makes no assumption that the photos belong to the same shoot.
+
+For wider distributions or an exact 12-hour tie, keep midnight-to-midnight
+ordering. For example, 06:00 and 18:00 give 12:00. Interpolation places
 the marker between visible ticks even when some hours are missing. Without
 an exact value, omit the marker. The landing page uses the same calculation.
 
@@ -262,6 +312,19 @@ placeholder. A location name can exist independently of GPS. Preserve
 Lightroom names and permit offline inference only when enabled. The local
 lookup can identify land and nearby coastlines. Open ocean can stay unnamed.
 
+Use exact coordinate pairs for cached results, including misses. Rounding
+48.9928°N and 48.9932°N at 110°W gives the same key even though the atlas
+places the points in different countries. For overlapping polygons use
+the first containing feature in atlas order, regardless of the last photo.
+Only try a nearest coast within 22.224 km when containment fails.
+
+Keep a supplied Lightroom country even if the coordinates disagree. For
+new imports, Location Source distinguishes `gps_polygon` (inside the atlas
+polygon) and `gps_coastal` (an estimate). Both count towards LRStat Filled
+and both are excluded when the offline GPS filter is off. The bundled sample
+and existing snapshots with `offline_gps` have no recorded method. Keep
+their generic label. Reimport the source catalogue to recalculate matches.
+
 Treat the two longitude fields as west and east edges. West greater than
 east crosses the date line. For example, 170°E through 170°W covers a
 20° strip that excludes Greenwich. Both edges are inclusive and ±180°
@@ -274,6 +337,25 @@ Count items from the underlying rows within the exact viewport, even on a
 cache hit. Use cluster centres only for the displayed cluster count. When
 the initial load and a pan overlap, only the newest request can publish
 points, counts and readiness.
+
+Show a pending count until a result matches both the current filters and
+the measured viewport. A resize can happen before the browser delivers
+its resize notification. **Filter view** synchronizes the renderer with
+the panel and reads its bounds at the click. Subsequent pans, resizes,
+fullscreen changes and mode switches only update the live view. They
+leave the applied rectangle alone.
+
+ECharts draws a single world. A pan across blank margins can move its
+centre without changing the clipped bounds. Preserve that centre when
+switching modes. If only one date-line edge is visible, place clusters
+at both +180° and −180° on that edge, even when reusing the cached grid.
+
+Run `npm run test:viewport` with Chrome installed. Playwright Core drives
+both MapLibre and the forced ECharts fallback against a local three-photo
+fixture with external requests blocked. The narrow panel shows one photo,
+fullscreen shows three and closing it restores one. The tests also hold
+a count query open, apply a filter in the same frame as a resize, and
+check projected marker positions after a pan across the date line.
 
 ### Country values and the map camera
 

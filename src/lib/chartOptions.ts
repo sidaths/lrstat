@@ -760,7 +760,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   month: ['month', 'months'],
   day_of_week: ['day of week', 'days of week'],
   hour: ['hour', 'hours'],
-  camera: ['camera', 'cameras'],
+  camera: ['camera model', 'camera models'],
   camera_brand: ['camera brand', 'camera brands'],
   sensor_format: ['sensor format', 'sensor formats'],
   camera_type: ['camera type', 'camera types'],
@@ -1580,8 +1580,12 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
 type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder'>>;
 
+function isCullingRate(metric: SeriesConfig['metric']): boolean {
+  return metric === 'pick_rate' || metric === 'rated_3_plus_rate';
+}
+
 function metricSuffix(metric: SeriesConfig['metric']): string {
-  return metric === 'pct' || metric === 'keeper_rate' ? '%' : '';
+  return metric === 'pct' || isCullingRate(metric) ? '%' : '';
 }
 
 /** Both map renderers colour normalized values but report the original measurements. */
@@ -1886,6 +1890,7 @@ export function buildSeriesOption(
     orderedCategories.length > 0 &&
     seriesNames.length > 0 &&
     !isMetricSorted &&
+    !isCullingRate(config.metric) &&
     isOrderedAreaDim
   ) {
     if (seriesNames.length === 1) {
@@ -2095,6 +2100,7 @@ export function buildSeriesOption(
     axisLabel: {
       color: tc.text,
       formatter: ySuffix ? `{value}${ySuffix}` : undefined,
+      hideOverlap: isHorizontal && isCullingRate(config.metric),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
@@ -2114,12 +2120,15 @@ export function buildSeriesOption(
       ? 64
       : 34;
 
-  const rawSuffix = config.metric === 'pct' || config.metric === 'keeper_rate' ? '%' : '';
+  const rawSuffix = metricSuffix(config.metric);
 
   return {
     color: tc.palette,
     tooltip: {
       trigger: 'axis',
+      valueFormatter: ySuffix
+        ? value => typeof value === 'number' ? `${value}${ySuffix}` : '—'
+        : undefined,
       axisPointer: {
         type: isLine ? 'line' : 'shadow',
         lineStyle: { color: tc.axisPointerLine },
@@ -2169,9 +2178,11 @@ export function buildHeatmapEChartOption(
   xOrder?: string[],
   yOrder?: string[],
   containerWidth?: number,
-  colorScale: ColorScaleMode = 'adaptive'
+  colorScale: ColorScaleMode = 'adaptive',
+  metric: SeriesConfig['metric'] = 'count'
 ): EChartsOption {
   const tc = getThemeColors(theme);
+  const suffix = metricSuffix(metric);
   const xs = xOrder ?? Array.from(new Set(cells.map((c) => c.x_val)));
   const ys = yOrder ?? Array.from(new Set(cells.map((c) => c.y_val)));
   const xIdx = new Map(xs.map((v, i) => [v, i]));
@@ -2179,7 +2190,7 @@ export function buildHeatmapEChartOption(
   const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);
 
   const plotted: [number, number, number][] = [];
-  let maxVal = 1;
+  let maxVal = 0;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
@@ -2207,7 +2218,7 @@ export function buildHeatmapEChartOption(
       extraCssText: tc.tooltipShadow,
       formatter: (params: unknown) => {
         const p = params as { value: [number, number, number, number?] };
-        return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}</b>`;
+        return `${xs[p.value[0]]} × ${ys[p.value[1]]}: <b>${p.value[2].toLocaleString()}${suffix}</b>`;
       },
     },
     grid: { left, right: 20, top: 14, bottom: 56 },
@@ -2237,10 +2248,10 @@ export function buildHeatmapEChartOption(
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
-      text: [maxVal.toLocaleString(), '0'],
+      text: [maxVal.toLocaleString() + suffix, '0' + suffix],
       formatter: (val: unknown) =>
         unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)
-          .toLocaleString(undefined, { maximumFractionDigits: 2 }),
+          .toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix,
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },

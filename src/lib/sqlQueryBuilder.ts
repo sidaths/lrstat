@@ -6,9 +6,11 @@ import type {
   FieldCleanupRules,
   GlobalFilters,
   GpsViewportBounds,
+  LocationSource,
   MetricKey,
   RegexRule,
 } from '../types/photo';
+import { OFFLINE_GPS_SOURCES } from '../types/photo';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
@@ -61,6 +63,16 @@ export function sqlQuote(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+export const OFFLINE_GPS_SQL = `location_source IN (${OFFLINE_GPS_SOURCES.map(sqlQuote).join(', ')})`;
+
+const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
+  lightroom: 'Included in Lightroom',
+  gps_polygon: 'GPS polygon match',
+  gps_coastal: 'GPS coastal estimate',
+  offline_gps: 'Filled by LRStat',
+  none: 'No Location Name',
+};
+
 export function createDefaultFilters(): GlobalFilters {
   return {
     yearFrom: null,
@@ -99,6 +111,7 @@ export function createDefaultFilters(): GlobalFilters {
     onlyBw: false,
     includeOfflineGps: true,
     excludeInvalidDates: true,
+    includeSuspectedClockResets: false,
     excludeVirtualCopies: true,
     locationBounds: null,
     focalLengthBucket: null,
@@ -360,6 +373,8 @@ SELECT
     ${buildShutterBucketSql('p.shutter_seconds')} AS shutter_bucket
   ),
   CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
+  COALESCE(p.is_video AND p.capture_date = DATE '1970-01-01' AND p.clock_seconds = 0, FALSE)
+    AS suspected_clock_reset,
   cm.camera,
   lm.lens,
   ctm.country,
@@ -412,9 +427,10 @@ SELECT
   CASE WHEN p.is_cropped THEN 'Cropped' ELSE 'Uncropped' END AS crop_status,
   CASE WHEN ${buildGpsPresenceSql('p.')} THEN 'With GPS' ELSE 'Without GPS' END AS gps_status,
   CASE p.location_source
-    WHEN 'lightroom' THEN 'Included in Lightroom'
-    WHEN 'offline_gps' THEN 'Filled by LRStat'
-    ELSE 'No Location Name'
+    ${Object.entries(LOCATION_SOURCE_LABELS)
+      .map(([source, label]) => `WHEN ${sqlQuote(source)} THEN ${sqlQuote(label)}`)
+      .join('\n    ')}
+    ELSE 'Unknown'
   END AS location_source_label
 FROM validated_capture p
 LEFT JOIN cam_map cm ON cm.camera_raw IS NOT DISTINCT FROM p.camera_raw
@@ -437,6 +453,8 @@ export function buildPopulationClauses(filters: GlobalFilters): string[] {
 
   if (filters.excludeInvalidDates) {
     clauses.push('date_valid = TRUE');
+    // Keep the valid timestamp available for opt-in and full catalog counts.
+    if (!filters.includeSuspectedClockResets) clauses.push('NOT suspected_clock_reset');
   }
   if (filters.excludeVirtualCopies) {
     clauses.push('is_virtual_copy = FALSE');
@@ -568,7 +586,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push('has_gps = FALSE');
   }
   if (!filters.includeOfflineGps) {
-    clauses.push(`location_source != 'offline_gps'`);
+    clauses.push(`NOT (${OFFLINE_GPS_SQL})`);
   }
   if (filters.locationBounds) {
     clauses.push(buildGpsBoundsClause(filters.locationBounds));
@@ -775,7 +793,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
     case 'location_source':
       return {
         selectExpr: 'location_source_label',
-        orderExpr: `CASE ${alias} WHEN 'Included in Lightroom' THEN 1 WHEN 'Filled by LRStat' THEN 2 ELSE 3 END`,
+        orderExpr: buildBucketSortCase(alias, Object.values(LOCATION_SOURCE_LABELS)),
       };
     case 'shoot_name':
       return {
@@ -882,14 +900,21 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
   }
 }
 
+// Use the same independent numerators in Overview, Culling and Explorer.
+export const CULLING_COUNTS_SQL = {
+  pick_rate: 'COUNT(*) FILTER (WHERE pick = 1)',
+  rated_3_plus_rate: 'COUNT(*) FILTER (WHERE rating >= 3)',
+};
+
 export function getMetricSql(metric: MetricKey): string {
   switch (metric) {
     case 'count':
     case 'pct':
     case 'cumulative':
       return 'CAST(COUNT(*) AS DOUBLE)';
-    case 'keeper_rate':
-      return 'ROUND(100.0 * AVG(CASE WHEN pick = 1 OR rating >= 3 THEN 1.0 ELSE 0.0 END), 2)';
+    case 'pick_rate':
+    case 'rated_3_plus_rate':
+      return `ROUND(100.0 * ${CULLING_COUNTS_SQL[metric]} / NULLIF(COUNT(*), 0), 2)`;
     case 'avg_iso':
       return 'ROUND(AVG(iso), 1)';
     case 'median_iso':
@@ -1253,6 +1278,19 @@ const EXACT_MEDIAN_SPECS: Partial<
   },
 };
 
+function exactMedianSql(dim: DimensionKey, value: string): string {
+  if (dim !== 'hour') return `MEDIAN(${value})`;
+  // A gap longer than half a day around noon puts every clock on a
+  // shorter interval across midnight. Move evening times before zero
+  // for the median, then wrap the result back onto the 24-hour axis.
+  // If either half is empty the comparison is NULL and we use local order.
+  return `CASE WHEN MIN(${value}) FILTER (WHERE ${value} >= 43200)
+                 - MAX(${value}) FILTER (WHERE ${value} < 43200) > 43200
+    THEN (MEDIAN(CASE WHEN ${value} >= 43200 THEN ${value} - 86400 ELSE ${value} END)
+          + 86400) % 86400
+    ELSE MEDIAN(${value}) END`;
+}
+
 /**
  * Builds a DuckDB query returning the exact numeric median (`x_median`) of the
  * underlying column or epoch-day date for supported Area and Line charts (per
@@ -1287,7 +1325,7 @@ export function buildAreaExactMedianQuery(
     const conditions = spec.filterExpr ? [spec.filterExpr] : [];
     if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
-    return `SELECT MEDIAN(${spec.expr}) AS x_median ${fromSql}`.trim();
+    return `SELECT ${exactMedianSql(config.xDim, spec.expr)} AS x_median ${fromSql}`.trim();
   }
 
   // Null out invalid observations without dropping their rows from the
@@ -1298,7 +1336,7 @@ export function buildAreaExactMedianQuery(
 ${buildBreakdownCtes(config, whereSql, xSpec, bSpec, `${value} AS median_val`)}
 SELECT
   series_val,
-  MEDIAN(median_val) AS x_median
+  ${exactMedianSql(config.xDim, 'median_val')} AS x_median
 FROM bucketed
 GROUP BY series_val
 `.trim();

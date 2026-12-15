@@ -37,7 +37,6 @@ import {
   padBounds,
   pointInGpsBounds,
   projectMercatorY,
-  toEChartsGpsBounds,
   unprojectMercatorY,
 } from '../../lib/gpsMapUtils';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
@@ -167,6 +166,12 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function visibleDateLine({ minLon, maxLon }: GpsViewportBounds) {
+  if (maxLon === 180 && minLon > -180) return 180;
+  if (minLon === -180 && maxLon < 180) return -180;
+  return undefined;
+}
+
 interface CachedGpsQuery {
   filters: GlobalFilters;
   gridStepDeg: number;
@@ -196,7 +201,11 @@ export function TravelDashboard({
   const basemap = useClusterBasemap(mapMode === 'gps' && !useCanvas, theme);
   const [worldRows, setWorldRows] = useState<ExplorerRow[]>([]);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
-  const [gpsPhotosInView, setGpsPhotosInView] = useState(0);
+  const [gpsCount, setGpsCount] = useState<{
+    filters: GlobalFilters;
+    bounds: GpsViewportBounds;
+    items: number;
+  } | null>(null);
   const [gpsStepDeg, setGpsStepDeg] = useState(1.5);
   const loadedQueryRef = useRef<CachedGpsQuery | null>(null);
   const previousMode = useRef(mapMode);
@@ -229,21 +238,24 @@ export function TravelDashboard({
           activeMapBounds, stage?.clientWidth || 900, stage?.clientHeight || 450
         )
       : null;
-    setView(fit && activeMapBounds
-      ? { ...fit, bounds: toEChartsGpsBounds(activeMapBounds) }
-      : { zoom: DEFAULT_ECHARTS_WORLD_ZOOM });
+    // A fitted camera can expose more than the old rectangle. Only the
+    // mounted fallback can report the bounds to count or apply.
+    setView(fit ?? { zoom: DEFAULT_ECHARTS_WORLD_ZOOM });
     loadedQueryRef.current = null;
     setUseCanvas(true);
   };
 
   const handleViewport = (next: MapView) => {
     setView(previous => {
-      // A mode switch changes the zoom limit. Keep the same bounds object
-      // so the GPS effect doesn't cancel its first query and treat it as a pan.
+      // Panning inside the blank margins of a wide ECharts map changes
+      // the centre even when both longitude edges are still clipped.
       if (previous.zoom !== next.zoom || !boundsNearlyEqual(previous.bounds, next.bounds, 1e-8)) {
         return next;
       }
-      return previous.minZoom === next.minZoom ? previous : { ...previous, minZoom: next.minZoom };
+      if (previous.minZoom === next.minZoom && previous.center?.[0] === next.center?.[0] &&
+          previous.center?.[1] === next.center?.[1]) return previous;
+      // A centre or zoom-limit change alone should not restart the GPS query.
+      return { ...next, bounds: previous.bounds };
     });
   };
 
@@ -295,7 +307,7 @@ export function TravelDashboard({
   useEffect(() => {
     const enteringClusters = previousMode.current !== mapMode;
     previousMode.current = mapMode;
-    if (mapMode !== 'gps') return;
+    if (mapMode !== 'gps' || !activeMapBounds) return;
     let cancelled = false;
     const bounds = activeMapBounds;
     const step = useCanvas ? gridStepForZoom(gpsZoom) : gridStepForMercatorZoom(gpsZoom);
@@ -303,7 +315,7 @@ export function TravelDashboard({
     const reusePoints = cached && cached.filters === filters && cached.gridStepDeg === step &&
       ((!cached.truncated && boundsContained(bounds, cached.paddedBounds)) ||
         boundsNearlyEqual(bounds, cached.requestedBounds, 0));
-    const paddedBounds = bounds ? padBounds(bounds, 0.5, !useCanvas) : undefined;
+    const paddedBounds = padBounds(bounds, 0.5, !useCanvas);
 
     const loadGps = async () => {
       try {
@@ -313,15 +325,15 @@ export function TravelDashboard({
               bounds: paddedBounds, countBounds: bounds, gridStepDeg: step, limit: 3500,
             });
         if (cancelled) return;
-        if (typeof result === 'number') {
-          setGpsPhotosInView(result);
-        } else {
+        setGpsCount({
+          filters, bounds, items: typeof result === 'number' ? result : result.totalPhotosInView,
+        });
+        if (typeof result !== 'number') {
           loadedQueryRef.current = {
             filters, gridStepDeg: result.gridStepDeg, paddedBounds,
             requestedBounds: bounds, truncated: result.truncated,
           };
           setGpsPoints(result.points);
-          setGpsPhotosInView(result.totalPhotosInView);
           setGpsStepDeg(result.gridStepDeg);
         }
       } finally {
@@ -418,26 +430,50 @@ export function TravelDashboard({
     const live = readEChartsMapView(chartRef.current,
       mapMode === 'gps' ? { geoIndex: 0 } : { seriesIndex: 0 });
     if (live?.bounds) handleViewport(live);
+    return live;
+  };
+
+  const applyViewport = (requested: GpsViewportBounds | null) => {
+    if (requested === null) {
+      onCrossFilter({ locationBounds: null });
+      return;
+    }
+    // Measure at the click, even if layout changed in this same frame.
+    const chart = chartRef.current;
+    if (useCanvas && chart) {
+      const host = chart.getDom();
+      if (chart.getWidth() !== host.clientWidth || chart.getHeight() !== host.clientHeight) chart.resize();
+    }
+    const live = useCanvas ? readFallbackView() : mapRef.current?.readViewport();
+    if (!useCanvas && live) handleViewport(live);
+    if (live?.bounds && isSubGlobalBounds(live.bounds)) {
+      onCrossFilter({ locationBounds: live.bounds });
+    }
   };
 
   const visibleGpsStats = useMemo(() => {
-    const bounds = activeMapBounds;
+    // A padded grid can be reused. Its item count belongs to exactly one
+    // viewport and filter selection, including during the pan debounce.
+    if (!gpsCount || gpsCount.filters !== filters || gpsCount.bounds !== activeMapBounds) return null;
     return {
-      clusters: bounds
-        ? gpsPoints.filter(p => pointInGpsBounds(p.lat, p.lon, bounds)).length
-        : gpsPoints.length,
-      items: gpsPhotosInView,
+      clusters: gpsPoints.filter(p => pointInGpsBounds(p.lat, p.lon, gpsCount.bounds)).length,
+      items: gpsCount.items,
     };
-  }, [gpsPoints, activeMapBounds, gpsPhotosInView]);
+  }, [gpsPoints, activeMapBounds, gpsCount, filters]);
 
   const countryData = useMemo(
     () => buildCountryMapData(WORLD_CHOROPLETH_CONFIG, worldRows, theme),
     [worldRows, theme]
   );
 
+  // ECharts draws only one world. If a pan clips one date-line edge,
+  // move both spellings to the other edge even when the grid is cached.
+  const dateLine = useCanvas && mapMode === 'gps' && activeMapBounds
+    ? visibleDateLine(activeMapBounds)
+    : undefined;
   const fallbackOption = useMemo<EChartsOption>(() => {
     if (!useCanvas) return {};
-    const { zoom, center = ECHARTS_MERCATOR_WORLD_CENTER, bounds } = fallbackView.current;
+    const { zoom, center = ECHARTS_MERCATOR_WORLD_CENTER } = fallbackView.current;
     if (mapMode === 'choropleth') {
       const base = buildCountryMapOption(countryData, theme);
       if (Array.isArray(base.series)) {
@@ -494,11 +530,7 @@ export function TravelDashboard({
           animation: false,
           progressive: 0,
           data: gpsPoints.map((pt) => {
-            let lon = pt.lon;
-            if (Math.abs(lon) === 180 && bounds) {
-              if (bounds.maxLon === 180 && bounds.minLon > -180) lon = 180;
-              if (bounds.minLon === -180 && bounds.maxLon < 180) lon = -180;
-            }
+            const lon = Math.abs(pt.lon) === 180 && dateLine !== undefined ? dateLine : pt.lon;
             return {
               name: pt.country,
               city: pt.city,
@@ -528,7 +560,7 @@ export function TravelDashboard({
         },
       ],
     };
-  }, [gpsPoints, theme, useCanvas, mapMode, countryData]);
+  }, [gpsPoints, theme, useCanvas, mapMode, countryData, dateLine]);
 
   const countriesOption = useMemo(
     () => buildSeriesOption(TOP_COUNTRIES_CONFIG, countryRows, theme),
@@ -581,8 +613,13 @@ export function TravelDashboard({
       `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · click a country to filter`
     ) : (
       <>
-        {visibleGpsStats.clusters.toLocaleString()} {visibleGpsStats.clusters === 1 ? 'cluster' : 'clusters'}
-        {' · '}{visibleGpsStats.items.toLocaleString()} {visibleGpsStats.items === 1 ? 'item' : 'items'} in view ·{' '}
+        {visibleGpsStats ? (
+          <>
+            {visibleGpsStats.clusters.toLocaleString()} {visibleGpsStats.clusters === 1 ? 'cluster' : 'clusters'}
+            {' · '}{visibleGpsStats.items.toLocaleString()} {visibleGpsStats.items === 1 ? 'item' : 'items'} in view
+          </>
+        ) : 'Counting items in view…'}
+        {' · '}
         {useCanvas ? `${gpsZoom.toFixed(1)}×` : `z${gpsZoom.toFixed(1)}`}
         {` (${gpsStepDeg}° grid)`}
         {!basemap.style && (basemap.loading ? ' · Loading streets…' : ' · Offline vector map')}
@@ -602,7 +639,7 @@ export function TravelDashboard({
       <MapViewportFilter
         bounds={activeMapBounds}
         applied={filters.locationBounds}
-        onChange={locationBounds => onCrossFilter({ locationBounds })}
+        onChange={applyViewport}
       />
       <div className="segmented" role="group" aria-label="Map zoom controls">
         <button
@@ -769,8 +806,7 @@ export function TravelDashboard({
               mergeOption={mapMode === 'gps'}
               fullscreen={worldCardFullscreen}
               onChartReady={chart => { chartRef.current = chart; }}
-              onRendered={readFallbackView}
-              onGeoRoam={handleViewport}
+              onMapViewChange={readFallbackView}
               onPointClick={point => handleCountryClick(point.name)}
             />
           ) : (

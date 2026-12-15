@@ -343,8 +343,13 @@ const COORD_CACHE_LIMIT = 20_000;
 /** 12 nautical miles (UNCLOS territorial sea limit). */
 const COASTAL_SNAP_MAX_KM = 22.224;
 const KM_PER_DEG_LAT = 111.32;
-const coordCache = new Map<number, string | null>();
-let lastMatchedCountry: CountryPolyIndex | null = null;
+
+export interface CountryMatch {
+  readonly country: string;
+  readonly source: 'polygon' | 'coastal';
+}
+
+const coordCache = new Map<string, CountryMatch | null>();
 
 function pointInCountry(lon: number, lat: number, country: CountryPolyIndex): boolean {
   if (
@@ -475,43 +480,26 @@ function findNearestCountryWithinKm(
 /**
  * Offline point-in-polygon country lookup using Natural Earth 10m boundaries
  * with a 12 NM (22.224 km) UNCLOS territorial-sea coastal snap fallback.
- * Call `preloadCountryLookup()` first; returns null for ocean/unmatched coords.
+ * Call `preloadCountryLookup()` first. Ocean and unmatched coordinates return null.
  */
-export function lookupCountryByCoords(lat: number, lon: number): string | null {
+export function lookupCountryMatch(lat: number, lon: number): CountryMatch | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
   if (!cachedLookupIndex || cachedLookupIndex.length === 0) return null;
 
-  const latKey = Math.round((lat + 90) * 1000);
-  const lonKey = Math.round((lon + 180) * 1000);
-  const cacheKey = latKey * 360001 + lonKey;
+  // Nearby coordinates can straddle a border, a coast, or the snap limit.
+  const cacheKey = `${lat},${lon}`;
   const cached = coordCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  let matched: string | null = null;
-  if (lastMatchedCountry && pointInCountry(lon, lat, lastMatchedCountry)) {
-    matched = lastMatchedCountry.name;
+  // Overlaps use the first containing feature in atlas order.
+  const polygon = cachedLookupIndex.find((country) => pointInCountry(lon, lat, country));
+  let matched: CountryMatch | null = null;
+  if (polygon) {
+    matched = { country: polygon.name, source: 'polygon' };
   } else {
-    for (let i = 0; i < cachedLookupIndex.length; i++) {
-      const country = cachedLookupIndex[i];
-      if (pointInCountry(lon, lat, country)) {
-        lastMatchedCountry = country;
-        matched = country.name;
-        break;
-      }
-    }
-    if (matched === null) {
-      const snapped = findNearestCountryWithinKm(
-        lon,
-        lat,
-        cachedLookupIndex,
-        COASTAL_SNAP_MAX_KM
-      );
-      if (snapped) {
-        lastMatchedCountry = snapped;
-        matched = snapped.name;
-      }
-    }
+    const snapped = findNearestCountryWithinKm(lon, lat, cachedLookupIndex, COASTAL_SNAP_MAX_KM);
+    if (snapped) matched = { country: snapped.name, source: 'coastal' };
   }
 
   if (coordCache.size >= COORD_CACHE_LIMIT) {
@@ -519,4 +507,8 @@ export function lookupCountryByCoords(lat: number, lon: number): string | null {
   }
   coordCache.set(cacheKey, matched);
   return matched;
+}
+
+export function lookupCountryByCoords(lat: number, lon: number): string | null {
+  return lookupCountryMatch(lat, lon)?.country ?? null;
 }
