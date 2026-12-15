@@ -42,3 +42,8 @@ export function projectLensBrands(
     return { input, model, brand, brandSource, reason, choice, evidence };
   });
 }
+
+export type LensBrandValue = ReturnType<typeof projectLensBrands>[number] & {
+  beforeFormatting: string;
+  chartName: string;
+};
