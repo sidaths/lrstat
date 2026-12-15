@@ -364,7 +364,8 @@
   border-color: var(--accent);
 }
 
-.btn:disabled {
+.btn:disabled,
+.segmented button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -1422,13 +1423,30 @@
   line-height: 1.2;
 }
 
-.card-header .segmented button.map-viewport-filter-btn {
-  display: inline-flex;
+.map-controls {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
+}
+
+.map-controls .segmented button {
+  display: inline-grid;
+  place-items: center;
+  min-block-size: 26px;
   gap: 5px;
 }
 
-.card-header .segmented button.map-viewport-filter-btn.is-active {
+/* Reserve both label widths so applying a filter cannot wrap the toolbar. */
+.map-viewport-filter-btn span {
+  grid-area: 1 / 2;
+}
+
+.map-viewport-filter-btn span[aria-hidden='true'] {
+  visibility: hidden;
+}
+
+.map-controls .map-viewport-filter-btn[aria-pressed='true'] {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
@@ -1519,7 +1537,35 @@
   container-type: normal;
 }
 
-.card.is-fullscreen .chart-host {
+/* The map's three control groups need their own row before the title
+   runs out of room. Keep this query active in fullscreen too. */
+.card.world-map-card {
+  container-type: inline-size;
+}
+
+@container (max-width: 680px) {
+  .world-map-card .card-header.has-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .world-map-card .card-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
+  }
+}
+
+@container (max-width: 520px) {
+  /* Leave room for the cluster count and street map status in either mode. */
+  .world-map-card .card-subtitle {
+    min-block-size: 3em;
+  }
+}
+
+/* Only direct children flex. Travel's nested map must fill its stage. */
+.card.is-fullscreen > .chart-host,
+.card.is-fullscreen > .gps-map-host,
+.card.is-fullscreen > .gps-map-stage {
   flex: 1;
   min-block-size: 0;
   block-size: auto !important;
@@ -1535,6 +1581,7 @@
 
 .gps-map-host {
   position: relative;
+  container-type: inline-size;
   inline-size: 100%;
   min-block-size: 300px;
   border-radius: var(--radius-sm);
@@ -1543,10 +1590,27 @@
   border: 1px solid var(--border-subtle);
 }
 
-.card.is-fullscreen .gps-map-host {
-  flex: 1;
-  min-block-size: 0;
-  block-size: auto !important;
+/* MapLibre fits the vertical extent of Mercator into its container even
+   when zooming out. A tall card must still be able to show all longitudes. */
+.gps-map-host > .world-map-canvas {
+  position: absolute;
+  inset: 0;
+  max-block-size: min(100cqi, var(--map-height, 100cqi));
+  margin-block: auto;
+}
+
+/* Quick mode changes should not flash the loading state. */
+.gps-map-host[aria-busy='true'] {
+  opacity: 0.55;
+  transition: opacity 0s 150ms;
+}
+
+.map-swap-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .gps-map-stage {
@@ -1557,49 +1621,12 @@
   overflow: hidden;
 }
 
-.card.is-fullscreen .gps-map-stage {
-  flex: 1;
+.gps-map-stage > .chart-host,
+.gps-map-stage > .gps-map-host {
   min-block-size: 0;
-  block-size: auto !important;
-}
-
-.gps-map-stage-layer {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 1;
-  transition: opacity 180ms ease-out;
-}
-
-.gps-map-stage-layer.is-visible {
-  opacity: 1;
-  pointer-events: auto;
-  z-index: 2;
-}
-
-.gps-map-stage-layer.is-outgoing {
-  opacity: 1;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.gps-map-stage-layer .chart-host,
-.gps-map-stage-layer .gps-map-host {
   block-size: 100% !important;
-  inline-size: 100%;
-}
-
-.gps-map-stage-layer .gps-map-host,
-.gps-map-stage-layer.is-echarts-map {
   border: none;
   box-shadow: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .gps-map-stage-layer {
-    transition-duration: 0.01ms;
-  }
 }
 
 .gps-map-loading {
@@ -1623,37 +1650,17 @@
   text-decoration: underline;
 }
 
-.gps-map-popup .maplibregl-popup-content {
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-lg);
-  padding: 8px 11px;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  line-height: 1.45;
+.map-tooltip {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 3;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  border: 1px solid;
+  font: 14px/21px sans-serif;
   pointer-events: none;
-}
-
-.gps-map-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
-  border-bottom-color: var(--bg-elevated);
-}
-
-.gps-map-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
-.gps-map-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
-  border-top-color: var(--bg-elevated);
-}
-
-.gps-map-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip {
-  border-right-color: var(--bg-elevated);
-}
-
-.gps-map-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip {
-  border-left-color: var(--bg-elevated);
 }
 
 .gps-map-host .maplibregl-ctrl-attrib {

@@ -1,20 +1,32 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import topology from 'world-atlas/countries-10m.json?raw';
+import displayAtlasUrl from 'world-atlas/countries-10m.json?url';
 import {
   getWorldGeoJsonSync,
   loadWorldGeoJson,
   lookupCountryByCoords,
-  preloadCountryLookup,
 } from '../geoLookup';
+import { preloadTestCountryLookup } from './atlasFixture';
 
 describe('geoLookup', () => {
-  it('keeps UI 50m GeoJSON decoupled from 10m offline lookup preload', async () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('keeps display geometry separate from the offline lookup index', async () => {
     expect(getWorldGeoJsonSync()).toBeNull();
-    await preloadCountryLookup();
+    await preloadTestCountryLookup();
     expect(getWorldGeoJsonSync()).toBeNull();
   });
 
   it('builds normalized world GeoJSON features with zero antimeridian jumps', async () => {
+    const fetchAtlas = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(topology));
+    vi.stubGlobal('fetch', fetchAtlas);
+    await expect(loadWorldGeoJson()).rejects.toThrow('503');
     const geo = await loadWorldGeoJson();
+    expect(fetchAtlas).toHaveBeenCalledWith(displayAtlasUrl);
+    expect(await loadWorldGeoJson()).toBe(geo);
+    expect(fetchAtlas).toHaveBeenCalledTimes(2);
     expect(getWorldGeoJsonSync()).toBe(geo);
     expect(geo.type).toBe('FeatureCollection');
     expect(geo.features.length).toBeGreaterThan(200);
@@ -23,6 +35,11 @@ describe('geoLookup', () => {
     expect(names.has('United Kingdom')).toBe(true);
     expect(names.has('Sri Lanka')).toBe(true);
     expect(names.has('Faroe Islands')).toBe(true);
+    // The 1:50 million atlas omits Tuvalu and has just two Maldives polygons.
+    expect(names.has('Tuvalu')).toBe(true);
+    const maldives = geo.features.find(f => f.properties.name === 'Maldives');
+    expect(maldives?.geometry.type).toBe('MultiPolygon');
+    expect(maldives?.geometry.coordinates.length).toBeGreaterThan(100);
 
     for (const f of geo.features) {
       const polys =
@@ -31,16 +48,15 @@ describe('geoLookup', () => {
           : (f.geometry.coordinates as number[][][][]);
       for (const poly of polys) {
         for (const ring of poly) {
-          for (let i = 1; i < ring.length; i++) {
-            expect(Math.abs(ring[i][0] - ring[i - 1][0])).toBeLessThanOrEqual(180);
-          }
+          const continuous = ring.every(([lon], i) => i === 0 || Math.abs(lon - ring[i - 1][0]) <= 180);
+          expect(continuous, f.properties.name).toBe(true);
         }
       }
     }
   });
 
   it('reverse-geocodes GPS coordinates offline (including antimeridian countries)', async () => {
-    await preloadCountryLookup();
+    await preloadTestCountryLookup();
     // Central Sri Lanka (from ss.lrcat GPS-only sample: 6.84, 80.51)
     expect(lookupCountryByCoords(6.8404, 80.5168)).toBe('Sri Lanka');
     // London, UK
@@ -59,7 +75,7 @@ describe('geoLookup', () => {
   });
 
   it('recovers coastal, lagoon, and territorial-sea shots via 10m boundaries and 12 NM snap while keeping international waters null', async () => {
-    await preloadCountryLookup();
+    await preloadTestCountryLookup();
 
     // Recovered by 10m strict containment (previously missed by 50m)
     expect(lookupCountryByCoords(37.8415, -122.5521)).toBe('United States'); // Marin Headlands, CA

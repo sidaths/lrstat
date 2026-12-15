@@ -6,6 +6,7 @@ import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import type { ExplorerChartConfig, MetricKey } from '../../types/photo';
 import { ExplorerView } from '../ExplorerView';
 import { CustomDashboardView } from '../CustomDashboardView';
+import { buildExplorerCardOptions } from '../EChart';
 
 const base: ExplorerChartConfig = {
   chartType: 'pie', xDim: 'year', breakdownDim: 'camera', yDim: 'month',
@@ -45,9 +46,30 @@ describe('Explorer compatibility', () => {
     const map = render({ chartType: 'world_map' });
     expect(map).not.toContain('id="exp-breakdown"');
     expect(map).toContain('Country');
+    expect(map).toContain('Download underlying data');
     const heatmap = render({ chartType: 'heatmap' });
     expect(heatmap).not.toContain('id="exp-sort"');
     expect(heatmap).not.toContain('id="exp-topn"');
+  });
+
+  it('uses the same country measurements for WebGL cards and the Canvas fallback', () => {
+    const rows = [
+      { x_val: 'France', series_val: 'Total', metric_val: 62.5, row_count: 8 },
+      { x_val: 'Egypt', series_val: 'Total', metric_val: 0, row_count: 4 },
+      { x_val: 'Japan', series_val: 'Total', metric_val: null, row_count: 1 },
+    ];
+    const { countryMap, option } = buildExplorerCardOptions(
+      { chartType: 'world_map', metric: 'keeper_rate', colorScale: 'linear' },
+      rows, [], 'dark'
+    );
+    expect(countryMap?.theme).toBe('dark');
+    expect(countryMap?.data.entries).toMatchObject([
+      { name: 'France', rawValue: 62.5, value: 1 },
+      { name: 'Egypt', rawValue: 0, value: 0 },
+    ]);
+    expect(option.series).toMatchObject([{ type: 'map', data: countryMap?.data.entries }]);
+    const bar = buildExplorerCardOptions({ chartType: 'bar', metric: 'count' }, rows, [], 'light');
+    expect(bar.countryMap).toBeUndefined();
   });
 
   it('keeps cumulative counts on ordered dimensions', () => {

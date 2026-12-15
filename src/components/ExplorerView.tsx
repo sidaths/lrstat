@@ -9,15 +9,10 @@ import {
   Table2,
   TrendingUp,
 } from 'lucide-react';
-import { EChartCard } from './EChart';
+import { buildExplorerCardOptions, EChartCard } from './EChart';
 import { PanelCard } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
-import {
-  buildHeatmapEChartOption,
-  buildSeriesOption,
-  ensureWorldMapRegistered,
-  formatChartDataSummary,
-} from '../lib/chartOptions';
+import { formatChartDataSummary } from '../lib/chartOptions';
 import { chartIssue, configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
 import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
@@ -527,15 +522,7 @@ export function ExplorerView({
             setRows([]);
           }
         } else {
-          const data =
-            queryConfig.chartType === 'world_map'
-              ? (
-                  await Promise.all([
-                    duckdbEngine.queryExplorer(queryConfig, filters),
-                    ensureWorldMapRegistered(),
-                  ])
-                )[0]
-              : await duckdbEngine.queryExplorer(queryConfig, filters);
+          const data = await duckdbEngine.queryExplorer(queryConfig, filters);
           if (!cancelled) {
             setRows(data);
             setHeatCells([]);
@@ -574,21 +561,10 @@ export function ExplorerView({
         ? `${mLabel} by ${xLabel} (${bLabel})`
         : `${mLabel} by ${xLabel}`;
 
-  const chartOption = useMemo(() => {
-    if (issue) return {};
-    if (config.chartType === 'heatmap') {
-      return buildHeatmapEChartOption(
-        heatCells,
-        theme,
-        undefined,
-        undefined,
-        undefined,
-        config.colorScale
-      );
-    }
-    if (config.chartType === 'table') return {};
-    return buildSeriesOption(config, rows, theme);
-  }, [config, heatCells, rows, theme, issue]);
+  const chartOptions = useMemo(
+    () => issue ? { option: {} } : buildExplorerCardOptions(config, rows, heatCells, theme),
+    [config, heatCells, rows, theme, issue]
+  );
 
   const tableRows = useMemo(
     () => config.chartType === 'heatmap'
@@ -916,7 +892,7 @@ export function ExplorerView({
           <EChartCard
             title={autoTitle}
             subtitle={formatChartDataSummary(config, rows, heatCells)}
-            option={chartOption}
+            {...chartOptions}
             height={saveHeight === 'full' ? 680 : 440}
             className="col-12"
             loading={loading}

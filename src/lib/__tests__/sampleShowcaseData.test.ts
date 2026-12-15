@@ -94,6 +94,10 @@ describe('sampleShowcaseData', () => {
 
       expect(SAMPLE_GPS_POINTS.length).toBeGreaterThan(20);
       const gpsClusterOpt = buildShowcaseGpsClusterOption(SAMPLE_GPS_POINTS, theme);
+      expect(worldMapOpt.tooltip).toMatchObject({ borderRadius: 0 });
+      expect(gpsClusterOpt.tooltip).toMatchObject({ borderRadius: 0 });
+      expect(gpsClusterOpt.geo).toMatchObject({ tooltip: { show: false } });
+      expect(gpsClusterOpt.series).toMatchObject([{ tooltip: { show: true } }]);
       const gpsGeo = gpsClusterOpt.geo as { map?: string; zoom?: number };
       expect(gpsGeo?.map).toBe('world');
       expect(gpsGeo?.zoom).toBeGreaterThan(1);

@@ -1,5 +1,6 @@
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
+import atlas10mUrl from 'world-atlas/countries-10m.json?url';
 
 export interface CountryFeature {
   type: 'Feature';
@@ -220,7 +221,7 @@ function normalizeAntimeridianGeometry(
   return { type: 'MultiPolygon', coordinates: outPolys };
 }
 
-function buildWorldGeoJson(
+export function buildWorldGeoJson(
   topology: Topology<{ countries: GeometryCollection<{ name?: string }> }>
 ): WorldGeoJson {
   const fc = feature(topology, topology.objects.countries) as unknown as {
@@ -251,16 +252,23 @@ function buildWorldGeoJson(
   return { type: 'FeatureCollection', features };
 }
 
+// Ingestion, the tile worker and ECharts share the same cacheable asset.
+// Read JSON so each worker can discard the topology after building its index.
+// Keep inference at 1:10 million if display resolution ever changes.
+export async function readWorldGeoJson(): Promise<WorldGeoJson> {
+  const response = await fetch(atlas10mUrl);
+  if (!response.ok) throw new Error(`Cannot load the country atlas (${response.status})`);
+  return buildWorldGeoJson(await response.json());
+}
+
+// ECharts needs the complete collection. The tile worker only reads it once.
 export async function loadWorldGeoJson(): Promise<WorldGeoJson> {
   if (cachedGeoJson) return cachedGeoJson;
   if (!geoJsonPromise) {
-    geoJsonPromise = import('world-atlas/countries-50m.json')
-      .then((mod) => {
-        const topology = (mod.default ?? mod) as unknown as Topology<{
-          countries: GeometryCollection<{ name?: string }>;
-        }>;
-        cachedGeoJson = buildWorldGeoJson(topology);
-        return cachedGeoJson;
+    geoJsonPromise = readWorldGeoJson()
+      .then((geo) => {
+        cachedGeoJson = geo;
+        return geo;
       })
       .catch((err) => {
         geoJsonPromise = null;
@@ -318,12 +326,8 @@ function buildCountryIndex(fc: WorldGeoJson): CountryPolyIndex[] {
 export async function preloadCountryLookup(): Promise<void> {
   if (cachedLookupIndex) return;
   if (!lookupIndexPromise) {
-    lookupIndexPromise = import('world-atlas/countries-10m.json')
-      .then((mod) => {
-        const topology = (mod.default ?? mod) as unknown as Topology<{
-          countries: GeometryCollection<{ name?: string }>;
-        }>;
-        const geo = buildWorldGeoJson(topology);
+    lookupIndexPromise = readWorldGeoJson()
+      .then((geo) => {
         cachedLookupIndex = buildCountryIndex(geo);
         return cachedLookupIndex;
       })

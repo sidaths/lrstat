@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
 import { Camera, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
   buildActiveLegendPatch,
   buildActiveMultiSeriesMedianPatch,
+  buildCountryMapData,
+  buildCountryMapOption,
+  buildHeatmapEChartOption,
+  buildSeriesOption,
+  type CountryMapData,
   ensureWorldMapRegistered,
   extractLegendNames,
   hasInteractiveSeriesLegend,
@@ -16,7 +21,10 @@ import {
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 import { perfMonitor } from '../lib/perfMonitor';
 import { clipEChartsViewportBounds, unprojectMercatorY } from '../lib/gpsMapUtils';
-import type { GpsViewportBounds } from '../types/photo';
+import type { ExplorerRow, HeatmapCell } from '../lib/duckdbEngine';
+import type { GpsViewportBounds, ResolvedTheme } from '../types/photo';
+import { LazyWorldMapView } from './LazyWorldMapView';
+import type { WorldMapHandle } from './WorldMapView';
 
 export interface GeoRoamInfo {
   zoom: number;
@@ -49,6 +57,7 @@ export interface EChartCardProps {
   title: string;
   subtitle?: ReactNode;
   option: EChartsOption;
+  countryMap?: { data: CountryMapData; theme: ResolvedTheme };
   height?: number;
   className?: string;
   loading?: boolean;
@@ -63,6 +72,27 @@ export interface EChartCardProps {
   onRendered?: () => void;
   onOpenInExplorer?: () => void;
   openInExplorerDisabledReason?: string;
+}
+
+/** Explorer and saved cards must share both their country scale and its Canvas fallback. */
+export function buildExplorerCardOptions(
+  config: Parameters<typeof buildSeriesOption>[0],
+  rows: ExplorerRow[],
+  heatCells: HeatmapCell[],
+  theme: ResolvedTheme
+): Pick<EChartCardProps, 'option' | 'countryMap'> {
+  if (config.chartType === 'world_map') {
+    const data = buildCountryMapData(config, rows, theme);
+    return { countryMap: { data, theme }, option: buildCountryMapOption(data, theme) };
+  }
+  if (config.chartType === 'heatmap') {
+    return {
+      option: buildHeatmapEChartOption(
+        heatCells, theme, undefined, undefined, undefined, config.colorScale
+      ),
+    };
+  }
+  return { option: config.chartType === 'table' ? {} : buildSeriesOption(config, rows, theme) };
 }
 
 function optionUsesWorldMap(opt: EChartsOption): boolean {
@@ -96,6 +126,7 @@ export function EChartCard({
   title,
   subtitle,
   option,
+  countryMap,
   height = 320,
   className = 'col-6',
   loading = false,
@@ -137,7 +168,10 @@ export function EChartCard({
   const activeMedianSeriesRef = useRef<string | null>(null);
   const clearMedianRafRef = useRef<number | null>(null);
   const internalHighlightRef = useRef(false);
-  const hasHost = !emptyMessage;
+  const mapRef = useRef<WorldMapHandle | null>(null);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
+  const showMap = countryMap && !emptyMessage && !mapUnavailable;
+  const hasHost = !emptyMessage && !showMap;
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
   const { isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
@@ -388,6 +422,7 @@ export function EChartCard({
         const h = el.clientHeight;
         if (w <= 0 || h <= 0) return;
         chart.resize();
+        if (geoRoamRef.current && hasAppliedOptionRef.current) renderedRef.current?.();
         if (Math.abs(w - hostWidthRef.current) >= 24) {
           if (optionRef.current.legend) {
             hostWidthRef.current = w;
@@ -520,48 +555,69 @@ export function EChartCard({
     );
   };
 
-  const handleDownloadPng = () => {
-    if (!chartRef.current) return;
-    const computedSurface = getComputedStyle(hostRef.current ?? document.documentElement)
-      .getPropertyValue('--bg-surface')
-      .trim();
-    const url = chartRef.current.getDataURL({
-      type: 'png',
-      pixelRatio: 2,
-      backgroundColor: computedSurface || '#151922',
-    });
+  const handleDownloadPng = async () => {
+    const url = showMap
+      ? await mapRef.current?.exportPng()
+      : chartRef.current?.getDataURL({
+          type: 'png',
+          pixelRatio: 2,
+          backgroundColor: getComputedStyle(hostRef.current ?? document.documentElement)
+            .getPropertyValue('--bg-surface').trim() || '#151922',
+        });
+    if (!url) return;
     const a = document.createElement('a');
     a.href = url;
     a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
     a.click();
   };
 
-  if (bare) {
-    if (emptyMessage) {
-      return (
-        <div
-          style={{
-            blockSize: isFullscreen ? '100%' : height || '100%',
-            display: 'grid',
-            placeItems: 'center',
-            color: 'var(--text-muted)',
-          }}
-        >
-          {emptyMessage}
-        </div>
-      );
-    }
-    return (
+  const blockSize = bare ? (isFullscreen ? '100%' : height || '100%') : isFullscreen ? undefined : height;
+  let content: ReactNode;
+  if (emptyMessage) {
+    content = (
+      <div
+        style={{
+          blockSize,
+          flex: !bare && isFullscreen ? 1 : undefined,
+          display: 'grid',
+          placeItems: 'center',
+          color: 'var(--text-muted)',
+        }}
+      >
+        {emptyMessage}
+      </div>
+    );
+  } else if (showMap) {
+    content = (
+      <Suspense
+        fallback={
+          <div className="gps-map-host gps-map-loading" style={{ blockSize }}>
+            Loading map…
+          </div>
+        }
+      >
+        <LazyWorldMapView
+          countries={countryMap.data}
+          theme={countryMap.theme}
+          height={height}
+          isFullscreen={isFullscreen}
+          loading={loading}
+          onFallback={() => setMapUnavailable(true)}
+          onReady={handle => { mapRef.current = handle; }}
+          onCountryClick={onPointClick ? name => onPointClick({ name }) : undefined}
+        />
+      </Suspense>
+    );
+  } else {
+    content = (
       <div
         ref={hostRef}
         className="chart-host"
-        style={{
-          blockSize: isFullscreen ? '100%' : height || '100%',
-          opacity: loading ? 0.5 : 1,
-        }}
+        style={{ blockSize, opacity: loading ? 0.5 : 1 }}
       />
     );
   }
+  if (bare) return content;
 
   return (
     <section className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
@@ -605,26 +661,8 @@ export function EChartCard({
         }
       />
 
-      {emptyMessage ? (
-        <div
-          style={{
-            blockSize: isFullscreen ? undefined : height,
-            flex: isFullscreen ? 1 : undefined,
-            display: 'grid',
-            placeItems: 'center',
-            color: 'var(--text-muted)',
-          }}
-        >
-          {emptyMessage}
-        </div>
-      ) : (
-        <div
-          ref={hostRef}
-          className="chart-host"
-          style={{ blockSize: isFullscreen ? undefined : height, opacity: loading ? 0.5 : 1 }}
-        />
-      )}
-      {!emptyMessage && legendTotalPages > 1 && (
+      {content}
+      {hasHost && legendTotalPages > 1 && (
         <div className="chart-legend-pager" role="navigation" aria-label="Legend pages">
           <button
             type="button"

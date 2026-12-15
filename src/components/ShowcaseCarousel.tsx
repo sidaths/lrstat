@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
-import { buildHeatmapEChartOption, buildSeriesOption, getThemeColors } from '../lib/chartOptions';
+import { buildHeatmapEChartOption, buildSeriesOption, getThemeColors, mapTooltipStyle } from '../lib/chartOptions';
 import type { GpsPointRow } from '../lib/duckdbEngine';
 import type { EChartsOption } from '../lib/echartsCore';
 import {
@@ -25,13 +25,12 @@ import {
   SAMPLE_YEAR_CAMERA_ROWS,
 } from '../lib/sampleShowcaseData';
 import type { ResolvedTheme } from '../types/photo';
-import { EChartCard } from './EChart';
+import { buildExplorerCardOptions, EChartCard, type EChartCardProps } from './EChart';
 
-interface CarouselSlide {
+interface CarouselSlide extends Pick<EChartCardProps, 'option' | 'countryMap'> {
   id: string;
   title: string;
   caption: string;
-  option: EChartsOption;
 }
 
 const AUTO_ADVANCE_MS = 4000;
@@ -46,7 +45,7 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Builds an offline 50m ECharts GPS cluster map option zoomed on Europe for the showcase. */
+/** Builds an offline ECharts GPS cluster map option zoomed on Europe for the showcase. */
 export function buildShowcaseGpsClusterOption(
   points: GpsPointRow[],
   theme: ResolvedTheme
@@ -56,11 +55,7 @@ export function buildShowcaseGpsClusterOption(
     backgroundColor: tc.mapOcean,
     animation: false,
     tooltip: {
-      trigger: 'item',
-      backgroundColor: tc.tooltipBg,
-      borderColor: tc.tooltipBorder,
-      textStyle: { color: tc.text },
-      extraCssText: tc.tooltipShadow,
+      ...mapTooltipStyle(tc),
       formatter: (params: unknown) => {
         const p = params as {
           name?: string;
@@ -98,6 +93,8 @@ export function buildShowcaseGpsClusterOption(
       {
         type: 'scatter',
         coordinateSystem: 'geo',
+        // Scatter inherits the basemap's disabled tooltip unless it opts back in.
+        tooltip: { show: true },
         animation: false,
         progressive: 0,
         data: points.map((pt) => ({
@@ -188,9 +185,10 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         id: 'world-map',
         title: 'Global Travel Map',
         caption: 'Visualize every country visited alongside offline GPS lookup.',
-        option: buildSeriesOption(
+        ...buildExplorerCardOptions(
           { chartType: 'world_map', xDim: 'country', metric: 'count' },
           SAMPLE_COUNTRY_ROWS,
+          [],
           theme
         ),
       },
@@ -291,6 +289,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   }, [theme]);
 
   const [activeIdx, setActiveIdx] = useState(0);
+  const [mapActivated, setMapActivated] = useState(false);
   const [paused, setPaused] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -310,6 +309,12 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   const scriptedScrollRef = useRef(false);
   const pendingNavSourceRef = useRef<'user' | 'auto' | null>(null);
   const lastProgrammaticLeftRef = useRef<number | null>(null);
+
+  // Every slide mounts on the landing page. Keep the static preview until
+  // the country map is visited, then preserve its camera between visits.
+  useEffect(() => {
+    if (slides[activeIdx]?.countryMap) setMapActivated(true);
+  }, [activeIdx, slides]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -658,6 +663,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
           aria-label="Chart slides"
           className="carousel-track"
           onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
             if (e.key === 'ArrowLeft') {
               e.preventDefault();
               goToSlide(activeIdx - 1, 'user');
@@ -692,8 +698,14 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                     </div>
                     <span className="badge">Sample Data</span>
                   </div>
-                  <div className="carousel-chart-wrap">
-                    <EChartCard bare height={340} option={slide.option} title={slide.title} />
+                  <div className="carousel-chart-wrap" inert={!isActive}>
+                    <EChartCard
+                      bare
+                      height={340}
+                      option={slide.option}
+                      countryMap={mapActivated ? slide.countryMap : undefined}
+                      title={slide.title}
+                    />
                   </div>
                 </div>
               </div>

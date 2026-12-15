@@ -8,14 +8,9 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { EChartCard } from './EChart';
+import { buildExplorerCardOptions, EChartCard } from './EChart';
 import { PanelCard } from './PanelCard';
-import {
-  buildHeatmapEChartOption,
-  buildSeriesOption,
-  ensureWorldMapRegistered,
-  formatChartDataSummary,
-} from '../lib/chartOptions';
+import { formatChartDataSummary } from '../lib/chartOptions';
 import {
   canMoveChart,
   computeRowPlacements,
@@ -163,15 +158,7 @@ function SavedChartCard({
             setRows([]);
           }
         } else {
-          const data =
-            config.chartType === 'world_map'
-              ? (
-                  await Promise.all([
-                    duckdbEngine.queryExplorer(config, filters),
-                    ensureWorldMapRegistered(),
-                  ])
-                )[0]
-              : await duckdbEngine.queryExplorer(config, filters);
+          const data = await duckdbEngine.queryExplorer(config, filters);
           if (!cancelled) {
             setRows(data);
             setHeatCells([]);
@@ -202,23 +189,10 @@ function SavedChartCard({
   const cardHeight = isFullHeight ? 700 : 340;
   const gridClass = 'col-12';
 
-  const chartOption = useMemo(() => {
-    if (issue) return {};
-    if (config.chartType === 'heatmap') {
-      return buildHeatmapEChartOption(
-        heatCells,
-        theme,
-        undefined,
-        undefined,
-        undefined,
-        config.colorScale
-      );
-    }
-    if (config.chartType === 'table') {
-      return {};
-    }
-    return buildSeriesOption(config, rows, theme);
-  }, [config, heatCells, rows, theme, issue]);
+  const chartOptions = useMemo(
+    () => issue ? { option: {} } : buildExplorerCardOptions(config, rows, heatCells, theme),
+    [config, heatCells, rows, theme, issue]
+  );
 
   const nextWidthLabel: Record<SavedChart['width'], string> = {
     third: '1/2 width',
@@ -376,7 +350,7 @@ function SavedChartCard({
     <EChartCard
       title={chart.title}
       subtitle={subtitle}
-      option={chartOption}
+      {...chartOptions}
       height={cardHeight}
       className={gridClass}
       loading={!issue && loading}

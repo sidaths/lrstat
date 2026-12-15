@@ -245,7 +245,170 @@ cache hit. Use cluster centres only for the displayed cluster count. When
 the initial load and a pan overlap, only the newest request can publish
 points, counts and readiness.
 
-MapLibre can display adjacent copies of the world. The offline ECharts map
-has one copy. Clip blank margins and, when falling back from a wrapped
-viewport, fit the wider of the two visible strips. Preserve any applied
-catalog filter until the user changes it.
+### Country values and the map camera
+
+Countries groups the current population by its cleaned country name,
+including Lightroom labels on photos without GPS. Clusters requires GPS.
+Switching views preserves the camera within the new mode's zoom range
+and keeps any explicit location filter.
+Their totals can differ because a country label alone has no coordinates.
+
+Use the normalized Natural Earth 1:10 million atlas for every country map
+and the local cluster basemap. The extra detail makes a difference on
+regional coastlines and small islands. Display resolution has no effect on
+the ingestion worker's country lookup or coastal snap. Keep the immutable
+polygons loaded across filter and legend changes. Atlas IDs can be missing
+or repeated, so use the feature index for paint state and the normalized
+country name to join metrics. Every displayed copy shares that state.
+
+In the initial comparison with 1:50 million, the compressed display module
+grew from 236 to 979 kB. On an M4 Pro with Chrome and a restored 185k-item
+snapshot, median time to the first coloured country rose from 509 to 931 ms
+over six cold-cache runs. The page's JavaScript heap grew from 23 to 58 MiB.
+Both atlases maintained about 60 renders per second while panning, even
+with an 8× page CPU slowdown in a phone-sized viewport. The larger atlas
+blocked the page for up to about a second during setup in that test.
+Workers and GPU ran at host speed.
+
+### Preparing the local map
+
+Passing GeoJSON to MapLibre for each style change copied the whole world
+to its worker each time. A URL alone also costs a full copy because
+MapLibre 6.22 returns the parsed data to the page in `GeoJSONWorkerSource`.
+Instead, one dedicated worker per page reads the bundled TopoJSON on first
+use and builds a reusable index with MapLibre's own tiler and settings.
+The page receives the ordered country names and transfers requested
+vector tiles through the local `lrstat-atlas` protocol. No tile server is
+needed. Include the source layer in country feature state so colours
+and hover work on both sides of a tile boundary.
+
+The atlas file is cacheable across ingestion, WebGL and ECharts. Each
+consumer builds only what it needs. The country lookup index stays in
+the ingestion worker. ECharts still keeps full polygons on the page
+when its maps are used.
+
+For a repeatable comparison, restore the 185k-item snapshot in Chrome,
+open Travel from Overview, revisit it, then switch from Clusters back
+to Countries. Time each action to the first rendered country with a
+data colour. Use a local street style to remove network variance.
+These are medians of three runs per build at 390 × 844 CSS pixels,
+2× pixel density and 8× page CPU slowdown on the same M4 Pro.
+
+| Measurement | 1:10m GeoJSON | 1:10m local tiles |
+| --- | ---: | ---: |
+| First visit | 2,288 ms | 1,052 ms |
+| Revisit | 1,369 ms | 414 ms |
+| Clusters to Countries | 1,039 ms | 105 ms |
+| Longest page task on first visit | 936 ms | 137 ms |
+| 95th percentile pan frame interval | 19 ms | 18 ms |
+| Page JS heap after collection | 59.9 MiB | 16.6 MiB |
+
+The heap row excludes workers and GPU memory. In a separate overview
+check, the new tile worker held about 3 MiB of heap and 25 MiB of
+backing storage. The slowdown applies to the page alone, so actual
+phones may take longer to prepare tiles.
+
+### Country colours and navigation
+
+Both renderers use the same adaptive or linear scale. Keep the unscaled
+value for tooltips. A measured zero is distinct from missing data. The
+legend changes colour visibility only. Reset its range for a new metric
+or population because the same slider position can mean a different value.
+
+Use one MapLibre camera for Travel. Countries uses local data even online.
+Clusters can add OpenFreeMap street detail when reachable. A failed request,
+disconnect or retry changes only the style. Keep the same GPS grid and
+bounds, and apply the latest points when a new style finishes loading.
+Clip wide maps and PNG exports to one world centred on the camera. This
+keeps the date line navigable without showing a second set of continents.
+
+In Countries, stop zooming out at the scale **Reset zoom** chooses for
+the current panel. Use the same bounds and padding for both. A short,
+wide card needs side margins to keep Greenland and Cape Horn visible.
+Zooming out further only adds empty space. Recalculate the minimum on
+resize and release it in Clusters. Reaching the minimum still allows
+panning across the date line. Reset also restores the original centre.
+
+The display atlas omits Antarctica. Centre the overview on the midpoint
+of the projected land bounds. A square Mercator canvas forces MapLibre
+back to the equator and leaves a large empty area below the map. Let the
+canvas grow vertically as the user zooms in. Size it against the outer
+panel so that resizing the canvas cannot undo the user's zoom. Refit the
+world on resize only at overview scale, keeping the chosen longitude.
+Regional views keep their zoom, so a larger panel can show more of the
+surrounding area. Resizing never reapplies a location filter.
+
+During zoom-out the canvas can still be taller than the fitted world.
+Use equal camera padding above and below the map so MapLibre can reach
+the final scale without first moving towards the equator. Resize the
+canvas before the next paint when its height changes. Only a change
+in the outer panel size should trigger a new fit. Otherwise a vertical
+pan would be lost at the end of the zoom.
+
+Keep **Filter view** in the toolbar when the camera shows the world.
+Removing it can change how the title and controls wrap, which moves the
+map and can resize the fullscreen viewport. Disable it until there is a
+region to apply or the current view matches the filter to clear. Reserve
+space for both button labels so **Filtered** keeps the same footprint.
+
+Switching to Clusters can show the points on the local atlas before
+the street style arrives. MapLibre clears the canvas while replacing
+the style, so the points can blink out even when the camera stays put.
+Keep the last frame until the new style draws, including when the
+viewport contains only ocean. Drop it immediately on movement or another
+style change. For streets, allow partial progress after 500 ms since the
+network can stall. For local tiles, give a slow processor up to two
+seconds. This is a safety limit. A fast switch releases on the first
+ready render. With a 900 ms delay injected into local tile requests,
+the old limit exposed 450 ms of blank map. The new limit covered the
+entire change. A 2.3 s stall still released the frame at two seconds.
+
+Query the current grid on entry without the pan delay, since the user
+may have zoomed in Countries since their last visit to Clusters.
+
+If WebGL is unavailable or its context is lost, ECharts has one fixed
+world copy. Clip blank margins and fit the wider strip of a wrapped view.
+Preserve the full applied location filter until the user changes it.
+
+### Map checks before changing the renderer or atlas
+
+- Open Clusters, switch to Countries, zoom in and return to Clusters.
+  Check that the points stay visible as streets replace the local map.
+  Repeat at phone width and watch the top edge of the map while the
+  loading label comes and goes. Pan during a slow load to check that
+  the map responds immediately.
+- To exercise a slow return from streets to Countries, delay the tile
+  worker's replies by 900 ms after Clusters has drawn. The old frame
+  should stay visible until the first coloured country draws. Repeat
+  with a pan halfway through and check that the still disappears on
+  movement. Rapidly toggle modes and check for leftover still frames.
+- With four photos near Nadi and three near Apia, centre the map on 180°
+  and apply **Filter view**. Going offline, switching modes and reconnecting
+  should retain the same bounds and seven selected photos. With both
+  clusters visible, the Clusters subtitle should report seven items.
+- Compare the same country metric in Travel, Explorer and a saved card.
+  Check hovering, keyboard and pointer legend controls, theme changes,
+  fullscreen and PNG export. Changing a legend handle should leave the
+  underlying rows alone. Check a fractional percentage and a missing value.
+  Hover the colour scale on both linear and adaptive maps. The 12-pixel
+  band follows ECharts and compares positions on the rendered scale. The
+  label shows the original metric. Only countries inside the selected
+  range should light up. Leaving the scale should restore their colours
+  without moving either handle or changing any filter.
+- Test a phone-sized map and a wide desktop card at reset. Block WebGL
+  separately from blocking tile requests to exercise both fallback paths.
+  In Countries, try zooming out past reset with the wheel and keyboard.
+  The minus button should be disabled until you zoom in. Repeat after
+  leaving fullscreen and switching back from a wider Clusters view.
+- Enter and exit fullscreen on Travel's World Photo Coverage in both modes,
+  including on a short landscape screen. Check the rendered countries and
+  clusters after resizing. Travel nests the map inside a stage, so the
+  outer panel can have the correct height while the map collapses to zero.
+  Explorer and saved cards place the map directly inside the panel.
+  In portrait, check that the world has even space above and below it
+  on entry and reset. Try a small wheel zoom in both directions and
+  confirm it sticks. Repeat with the map panned across the date line.
+  With animations enabled, pan to the South Pacific and zoom out one
+  step to the overview. The centre should stay put as **Filter view**
+  becomes disabled. Check that applying and clearing a filter leaves
+  the header and map in place even when the toolbar wraps.

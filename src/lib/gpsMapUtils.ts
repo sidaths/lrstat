@@ -1,3 +1,4 @@
+import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { GpsPointRow, GpsViewportBounds } from './duckdbEngine';
 import type { CountryFeature, WorldGeoJson } from './geoLookup';
 import type { ResolvedTheme } from '../types/photo';
@@ -7,17 +8,38 @@ export const OPENFREEMAP_STYLES: Record<ResolvedTheme, string> = {
   light: 'https://tiles.openfreemap.org/styles/positron',
 };
 
-export const DEFAULT_OPENFREEMAP_CENTER: [number, number] = [10, 20];
-export const DEFAULT_OPENFREEMAP_ZOOM = 0.6;
-export const DEFAULT_OPENFREEMAP_BOUNDS: [[number, number], [number, number]] = [
+export const DEFAULT_MAPLIBRE_ZOOM = 0.6;
+export const DEFAULT_MAPLIBRE_BOUNDS: [[number, number], [number, number]] = [
   [-179, -56],
   [179, 83.8],
 ];
-export const DEFAULT_OPENFREEMAP_FIT_PADDING = 12;
+export const DEFAULT_MAPLIBRE_FIT_PADDING = 12;
+export const MAPLIBRE_MIN_ZOOM = -2;
 export const MAPLIBRE_TILE_SIZE = 512;
 export const MERCATOR_MAX_LAT = 85;
 export const ECHARTS_DEFAULT_BOX_FIT = 0.8;
 export const DEFAULT_ECHARTS_WORLD_ZOOM = 1.18;
+
+// Reset fits both axes, so on a short card the height decides the zoom.
+// Ask the camera for that fit even when an earlier, larger panel set a
+// higher minimum. Only Countries needs the limit on the shared camera.
+export function applyWorldMapZoomLimit(
+  map: Pick<MapLibreMap, 'cameraForBounds' | 'getMinZoom' | 'setMinZoom'>,
+  countryMode: boolean
+): void {
+  const zoom = countryMode
+    ? map.cameraForBounds(DEFAULT_MAPLIBRE_BOUNDS, { padding: DEFAULT_MAPLIBRE_FIT_PADDING })?.zoom
+    : MAPLIBRE_MIN_ZOOM;
+  if (zoom === undefined || !Number.isFinite(zoom)) return;
+  const min = Math.max(MAPLIBRE_MIN_ZOOM, zoom);
+  if (Math.abs(map.getMinZoom() - min) > 1e-8) map.setMinZoom(min);
+}
+
+// Keep the centre longitude free to pan across the date line, even at
+// world scale. Disabling world copies would also constrain the camera.
+export function worldMapInset(width: number, zoom: number): number {
+  return Math.max(0, (width - MAPLIBRE_TILE_SIZE * 2 ** zoom) / 2);
+}
 
 /**
  * Projects a WGS84 latitude (degrees) into Web Mercator spherical degrees
@@ -37,14 +59,44 @@ export function unprojectMercatorY(y: number): number {
   return Math.max(-90, Math.min(90, (rad * 180) / Math.PI));
 }
 
+const [[west, south], [east, north]] = DEFAULT_MAPLIBRE_BOUNDS;
+const southY = projectMercatorY(south);
+const northY = projectMercatorY(north);
+const centerY = (northY + southY) / 2;
 export const ECHARTS_MERCATOR_WORLD_BOUNDS: [[number, number], [number, number]] = [
-  [-179, projectMercatorY(-56)],
-  [179, projectMercatorY(83.8)],
+  [west, southY],
+  [east, northY],
 ];
-export const ECHARTS_MERCATOR_WORLD_CENTER: [number, number] = [
-  0,
-  (ECHARTS_MERCATOR_WORLD_BOUNDS[0][1] + ECHARTS_MERCATOR_WORLD_BOUNDS[1][1]) / 2,
-];
+export const ECHARTS_MERCATOR_WORLD_CENTER: [number, number] = [0, centerY];
+
+// The display atlas omits Antarctica. A square Mercator canvas forces its
+// centre to the equator, pushing the land into the top half of tall panels.
+const projectedHeight = northY - southY;
+export const WORLD_MAP_HEIGHT_RATIO = projectedHeight / (east - west);
+
+// Return null for the responsive world overview. Measure against the outer
+// panel because using the changing canvas height can undo a fractional zoom.
+export function worldMapZoomHeight(width: number, height: number, zoom: number): number | null {
+  const world = MAPLIBRE_TILE_SIZE * 2 ** zoom;
+  const fitted = (height - 2 * DEFAULT_MAPLIBRE_FIT_PADDING) * 360 / projectedHeight;
+  // MapLibre limits the minimum zoom to the canvas height. On a tall
+  // screen a zoomed-in canvas can be as high as the panel is wide. Allow
+  // one pixel for rounding between CSS and the camera's dimensions.
+  if (world <= Math.min(width, fitted) + 1) return null;
+
+  // Leave room to centre the atlas without crossing a Mercator pole.
+  return Math.floor(world * (1 - Math.abs(centerY) / 180));
+}
+
+// During zoom-out the canvas can still be taller than the overview.
+// Reserve equal space at the top and bottom so MapLibre can keep the
+// projected land centred throughout the animation.
+export function worldMapVerticalPadding(width: number, height: number): number {
+  const fitPadding = 2 * DEFAULT_MAPLIBRE_FIT_PADDING;
+  // Match the whole CSS pixels MapLibre reads from the fitted container.
+  const landHeight = Math.round((width - fitPadding) * WORLD_MAP_HEIGHT_RATIO);
+  return Math.max(0, (height - landHeight - fitPadding) / 2);
+}
 
 function projectRingToMercator(ring: readonly number[][]): number[][] {
   return ring.map(([lon, lat]) => [lon, projectMercatorY(lat)]);
@@ -444,7 +496,7 @@ export function clipEChartsViewportBounds(
   };
 }
 
-// When carrying a wrapped online view to ECharts, fit its wider side.
+// When carrying a wrapped MapLibre view to ECharts, fit its wider side.
 export function toEChartsGpsBounds(bounds: GpsViewportBounds): GpsViewportBounds {
   if (bounds.minLon <= bounds.maxLon) return bounds;
   return 180 - bounds.minLon >= bounds.maxLon + 180
@@ -471,72 +523,6 @@ export function formatBoundsShort(bounds: GpsViewportBounds): string {
   const lonSpan = longitudeSpan(bounds);
   const decimals = Math.min(latSpan, lonSpan) < 2 ? 2 : 1;
   return `${formatLatEdge(bounds.minLat, decimals)}–${formatLatEdge(bounds.maxLat, decimals)}, ${formatLonEdge(bounds.minLon, decimals)}–${formatLonEdge(bounds.maxLon, decimals)}`;
-}
-
-/**
- * Converts optional GPS viewport bounds into Web Mercator-safe `[[swLon, swLat],
- * [neLon, neLat]]` fit bounds for MapLibre, falling back to `DEFAULT_OPENFREEMAP_BOUNDS`
- * when bounds are missing or cover the full globe.
- */
-export function toMapLibreFitBounds(
-  bounds: GpsViewportBounds | null | undefined
-): [[number, number], [number, number]] {
-  if (!isSubGlobalBounds(bounds) || !bounds) {
-    return DEFAULT_OPENFREEMAP_BOUNDS;
-  }
-  let minLat = Math.max(-82, Math.min(82, bounds.minLat));
-  let maxLat = Math.max(-82, Math.min(82, bounds.maxLat));
-
-  if (minLat >= maxLat) {
-    const mid = Math.max(-81.99, Math.min(81.99, (minLat + maxLat) / 2));
-    minLat = mid - 0.005;
-    maxLat = mid + 0.005;
-  }
-  return [
-    [bounds.minLon, minLat],
-    [bounds.minLon + longitudeSpan(bounds), maxLat],
-  ];
-}
-
-/**
- * Computes MapLibre's 512px-tile Web Mercator zoom for a viewport bounding box
- * so initial DuckDB cluster queries match `map.getZoom()` without re-querying.
- */
-export function estimateMercatorZoomFromBounds(
-  bounds: GpsViewportBounds | null | undefined,
-  viewWidth?: number,
-  viewHeight?: number
-): number {
-  const hasViewportSize =
-    typeof viewWidth === 'number' &&
-    Number.isFinite(viewWidth) &&
-    viewWidth > 0 &&
-    typeof viewHeight === 'number' &&
-    Number.isFinite(viewHeight) &&
-    viewHeight > 0;
-
-  if (!isSubGlobalBounds(bounds) || !bounds) {
-    if (!hasViewportSize) {
-      return DEFAULT_OPENFREEMAP_ZOOM;
-    }
-    const [[minLon, minLat], [maxLon, maxLat]] = DEFAULT_OPENFREEMAP_BOUNDS;
-    const lonSpan = Math.max(1e-4, maxLon - minLon);
-    const mercYSpan = Math.max(1e-4, projectMercatorY(maxLat) - projectMercatorY(minLat));
-    const usableW = Math.max(1, viewWidth! - 2 * DEFAULT_OPENFREEMAP_FIT_PADDING);
-    const usableH = Math.max(1, viewHeight! - 2 * DEFAULT_OPENFREEMAP_FIT_PADDING);
-    const zoomX = Math.log2((usableW / MAPLIBRE_TILE_SIZE) * (360 / lonSpan));
-    const zoomY = Math.log2((usableH / MAPLIBRE_TILE_SIZE) * (360 / mercYSpan));
-    return Math.max(0, Math.min(18, Math.min(zoomX, zoomY)));
-  }
-
-  const [[minLon, minLat], [maxLon, maxLat]] = toMapLibreFitBounds(bounds);
-  const lonSpan = Math.max(1e-4, maxLon - minLon);
-  const mercYSpan = Math.max(1e-4, projectMercatorY(maxLat) - projectMercatorY(minLat));
-  const usableW = Math.max(1, hasViewportSize ? viewWidth! : 900);
-  const usableH = Math.max(1, hasViewportSize ? viewHeight! : 450);
-  const zoomX = Math.log2((usableW / MAPLIBRE_TILE_SIZE) * (360 / lonSpan));
-  const zoomY = Math.log2((usableH / MAPLIBRE_TILE_SIZE) * (360 / mercYSpan));
-  return Math.max(0, Math.min(18, Math.min(zoomX, zoomY)));
 }
 
 /**
@@ -578,15 +564,15 @@ export function computeEChartsGeoViewFromBounds(
   return { zoom, center };
 }
 
-export type OpenFreeMapProbeResult =
-  | { ok: true }
+export type OpenFreeMapResult =
+  | { ok: true; style: StyleSpecification }
   | { ok: false; reason: 'offline' | 'network' };
 
 /**
- * Checks whether the browser is online and can fetch and parse a valid MapLibre
- * v8 style JSON from OpenFreeMap within the timeout window.
+ * Fetch the style once so the local map stays usable until the online style
+ * is available. Reject incomplete style responses before switching basemaps.
  */
-export async function probeOpenFreeMapStyle(
+export async function fetchOpenFreeMapStyle(
   styleUrl: string,
   options?: {
     signal?: AbortSignal;
@@ -594,7 +580,7 @@ export async function probeOpenFreeMapStyle(
     fetchImpl?: typeof fetch;
     isOnline?: boolean;
   }
-): Promise<OpenFreeMapProbeResult> {
+): Promise<OpenFreeMapResult> {
   const onlineNow = () =>
     options?.isOnline ?? (typeof navigator === 'undefined' ? true : navigator.onLine);
 
@@ -640,7 +626,7 @@ export async function probeOpenFreeMapStyle(
     if (!validStyle) {
       return { ok: false, reason: onlineNow() ? 'network' : 'offline' };
     }
-    return { ok: true };
+    return { ok: true, style: data as StyleSpecification };
   } catch {
     return { ok: false, reason: onlineNow() ? 'network' : 'offline' };
   } finally {
