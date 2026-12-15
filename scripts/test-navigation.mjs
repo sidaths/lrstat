@@ -458,3 +458,39 @@ test('pasted links compact both kinds of gear without adding history or losing m
   await active(page, 'Gear & Optics');
   assert.equal(hash(page), '#/gear?sample=1&' + compact);
 });
+
+test('renaming an excluded camera reveals the stale exclusion without changing the link', async t => {
+  const url = '#/overview?sample=1&cam.exclude=Sony+%CE%B17R+III';
+  const page = await start(t, url);
+  await total(page, '2,812');
+  const remove = button(page, 'Remove missing camera filters');
+  assert.equal(await remove.count(), 0);
+  await link(page, 'Cleanup Rules').click();
+  await button(page, 'Rename ILCE-7RM3').click();
+  await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+  await button(page, 'Save global rename').click();
+  await button(page, 'Undo').waitFor();
+  await page.goBack();
+  await total(page, '3,415');
+  assert.equal(hash(page), url);
+  await remove.waitFor({ timeout: 2000 });
+  await page.reload();
+  await remove.click();
+  assert.equal(hash(page), '#/overview?sample=1');
+  await page.goBack();
+  await remove.waitFor();
+  assert.equal(hash(page), url);
+});
+
+test('clearing missing camera selections retains valid models, exclusions and dates', async t => {
+  const page = await start(t, '#/overview?sample=1&y=2023&cam=Gone,Fujifilm+X100F' +
+    '&cbrand=Missing&cam.exclude=Leica+Q2,Absent');
+  const remove = button(page, 'Remove missing camera filters');
+  await remove.click({ timeout: 6000 });
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('cam'), 'Fujifilm X100F');
+  assert.equal(params.get('cam.exclude'), 'Leica Q2');
+  assert.equal(params.get('y'), '2023');
+  assert.equal(params.has('cbrand'), false);
+  assert.equal(await remove.count(), 0);
+});
