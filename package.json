@@ -10,6 +10,7 @@
     "check:exports": "node scripts/check-exports.mjs",
     "check:assets": "node scripts/check-assets.mjs && vite-node scripts/generate-sample-catalog.mjs --check-showcase",
     "check:privacy": "node scripts/check-privacy.mjs",
+    "github:settings": "node scripts/github/settings.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:ci": "node --test scripts/ci/*.test.mjs",
