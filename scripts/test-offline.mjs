@@ -23,8 +23,8 @@ after(async () => {
   if (outDir) await rm(outDir, { recursive: true });
 });
 
-async function localPage(t) {
-  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+async function localPage(t, { hasTouch = false } = {}) {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', hasTouch });
   t.after(() => context.close());
   const paths = new Set();
   const blocked = [];
@@ -42,6 +42,12 @@ async function localPage(t) {
   const button = name => page.getByRole('button', { name, exact: true });
   return { page, count, button, paths, blocked };
 }
+
+const showcaseOrder = ['hour', 'isoByHour', 'countries', 'clusters', 'picks', 'ratings',
+  'denoise', 'locations', 'cameras', 'focal'];
+const showcaseSlide = (page, id) => page.locator(`.carousel-slide[data-slide="${id}"]`);
+const showcaseMarker = (page, id) => page.locator('.carousel-marker').nth(showcaseOrder.indexOf(id));
+const sampleRequests = paths => [...paths].filter(path => /duckdb|\/sample\.lrstat$/.test(path));
 
 for (const variant of ['eh', 'mvp']) {
   test(`cold ${variant} browser opens, downloads and restores Parquet using only local assets`, async t => {
@@ -67,9 +73,10 @@ for (const variant of ['eh', 'mvp']) {
 
     await page.goto(origin);
     await button('Try Sample Catalog').waitFor();
-    assert.deepEqual([...paths].filter(path => path.includes('duckdb')), []);
+    assert.deepEqual(sampleRequests(paths), []);
     await button('Try Sample Catalog').click();
     await checkOverview();
+    assert.ok([...paths].some(path => path.endsWith('/sample.lrstat')));
     const downloading = page.waitForEvent('download');
     await button('Download .lrstat snapshot').click();
     const download = await downloading;
@@ -120,73 +127,94 @@ test('a failed Parquet request releases the worker and allows retry without relo
 });
 
 test('the welcome carousel renders the current chart and both cyclic neighbours', async t => {
-  const { page, button } = await localPage(t);
+  const { page, button, paths, blocked } = await localPage(t, { hasTouch: true });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.install();
+  await page.addInitScript(() => localStorage.setItem('lrstat.perf', '1'));
   await page.goto(origin);
   const track = page.getByRole('group', { name: 'Chart slides' });
   const slots = track.locator('.carousel-slide');
-  const markers = page.locator('.carousel-marker');
-  async function checkSlide(number) {
-    const current = slots.nth(number - 1);
+  async function checkSlide(id) {
+    const current = showcaseSlide(page, id);
     await current.locator('canvas').first().waitFor();
     assert.equal(await current.getAttribute('data-active'), 'true');
-    assert.equal(await markers.nth(number - 1).getAttribute('aria-current'), 'true');
+    const index = showcaseOrder.indexOf(id);
+    const count = showcaseOrder.length;
+    assert.equal(await current.getAttribute('aria-label'), `${index + 1} of ${count}`);
+    assert.equal(await showcaseMarker(page, id).getAttribute('aria-current'), 'true');
     const mounted = await slots.evaluateAll(slides =>
-      slides.flatMap((slide, i) => slide.querySelector('.chart-host, .gps-map-host') ? [i + 1] : []));
-    const count = await slots.count();
-    assert.deepEqual(mounted, [(number + count - 2) % count + 1, number, number % count + 1]
-      .sort((a, b) => a - b));
+      slides.filter(slide => slide.querySelector('.chart-host, .gps-map-loading'))
+        .map(slide => slide.getAttribute('data-slide')));
+    assert.deepEqual(mounted.sort(), [showcaseOrder[(index + count - 1) % count], id,
+      showcaseOrder[(index + 1) % count]].sort());
     const offset = await current.evaluate(el => {
       const track = el.parentElement.getBoundingClientRect();
       const slide = el.getBoundingClientRect();
       return Math.abs(slide.left + slide.right - track.left - track.right);
     });
     assert.ok(offset < 4, 'active slide should stay centred');
+    const title = await current.locator('h4').innerText();
+    await page.waitForFunction(name => window.__lrstatPerf.getReport().spans
+      .some(span => span.name === 'chart:setOption:' + name), title);
   }
-  await checkSlide(1);
+  await checkSlide('hour');
+  assert.deepEqual(await slots.evaluateAll(slides => slides.map(el => el.getAttribute('data-slide'))),
+    showcaseOrder);
+  assert.equal(await page.locator('.carousel-marker').count(), showcaseOrder.length);
   assert.equal(await track.evaluate(el => el.getAnimations().length), 0);
   await page.clock.fastForward(5000);
-  await checkSlide(1);
+  await checkSlide('hour');
+  // With an even number of slots, the opposite card wraps to the left.
+  await showcaseMarker(page, 'ratings').click();
+  await checkSlide('ratings');
+  await showcaseMarker(page, 'hour').click();
+  await checkSlide('hour');
   await track.press('ArrowLeft');
-  await checkSlide(12);
+  await checkSlide('focal');
   await button('Next chart').click();
-  await checkSlide(1);
-  await markers.nth(7).click();
-  await checkSlide(8);
+  await checkSlide('hour');
+  for (const id of showcaseOrder.slice(1, -1)) {
+    await showcaseMarker(page, id).click();
+    await checkSlide(id);
+  }
   await button('Previous chart').click();
-  await checkSlide(7);
+  await checkSlide('locations');
   await track.press('ArrowRight');
-  await checkSlide(8);
+  await checkSlide('cameras');
   await page.setViewportSize({ width: 390, height: 800 });
   await page.waitForFunction(() => {
     const el = document.querySelector('.carousel-slide[data-active=true]');
     const rect = el.getBoundingClientRect();
     return Math.abs(rect.left + rect.right - innerWidth) < 5;
   });
-  await checkSlide(8);
+  await checkSlide('cameras');
+  await showcaseMarker(page, 'ratings').tap();
+  await checkSlide('ratings');
+  assert.deepEqual(sampleRequests(paths), []);
+  assert.deepEqual(blocked, []);
 });
 
-test('keyboard users can inspect coincident focal medians without loading DuckDB', async t => {
+test('keyboard users can inspect the Canon and Sony focal medians without loading the sample', async t => {
   const { page, paths } = await localPage(t);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(origin);
-  await page.getByRole('button', { name: /Go to slide 5: Focal Length/ }).click();
-  const slide = page.locator('.carousel-slide[data-active=true]');
+  await showcaseMarker(page, 'focal').click();
+  const slide = showcaseSlide(page, 'focal');
   const chart = slide.locator('.chart-host');
   await chart.locator('canvas').first().waitFor();
   assert.equal(await chart.getAttribute('tabindex'), '0');
   await chart.focus();
   const labels = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 3; i++) {
     await chart.press('ArrowDown');
     labels.push(await slide.getByRole('status').innerText());
   }
-  assert.equal(new Set(labels).size, 6);
-  for (const [name, value] of [['Sony α7R III', 35], ['Nikon Z 7', 35], ['iPhone XS', 39]]) {
+  assert.equal(new Set(labels).size, 2);
+  assert.equal(labels[0], labels[2]);
+  for (const [name, value] of [['Canon EOS 5D Mark IV', 50], ['Sony α7R III', 35]]) {
     assert.ok(labels.some(label => label.includes(name) && label.includes(`${value} mm`)), name);
   }
-  assert.deepEqual([...paths].filter(path => path.includes('duckdb')), []);
+  assert.deepEqual(sampleRequests(paths), []);
 });
 
 async function autoplayPage(t) {
@@ -203,7 +231,7 @@ async function autoplayPage(t) {
     const box = await target.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   }
-  async function advanceTo(number) {
+  async function advanceTo(id) {
     // Seek close to the end of the native animation. Leave the hand-off,
     // fast scroll and settling to the browser.
     await page.waitForFunction(() => !document.querySelector('.carousel-track').style.scrollSnapType);
@@ -217,11 +245,11 @@ async function autoplayPage(t) {
       return slide.getBoundingClientRect().left - left;
     });
     assert.ok(Math.abs(jump) < 3, `Drift jumped ${jump}px on hand-off to scrolling`);
-    await page.waitForFunction(n => {
+    await page.waitForFunction(expected => {
       const track = document.querySelector('.carousel-track');
       return !track.style.scrollSnapType &&
-        track.querySelector('[data-active=true]').getAttribute('aria-label') === n + ' of 12';
-    }, number, { timeout: 2500 });
+        track.querySelector('.carousel-slide[data-active=true]')?.getAttribute('data-slide') === expected;
+    }, id, { timeout: 2500 });
   }
   return { page, button, active, track, pointAt, advanceTo };
 }
@@ -244,26 +272,26 @@ test('welcome autoplay freezes the drift on the live chart and resumes from that
   await label.waitFor({ state: 'hidden' });
   await page.waitForTimeout(400);
   assert.ok(await position() < stopped - 1, 'leaving the chart must continue the same drift');
-  await advanceTo(2);
+  await advanceTo('isoByHour');
 
   const chart = await active.locator('.carousel-chart-wrap').boundingBox();
   await page.mouse.move(chart.x - 100, chart.y + chart.height / 2);
   assert.equal(await page.locator('.carousel-slide[data-active=false]:hover').count(), 1);
-  await advanceTo(3);
+  await advanceTo('countries');
 });
 
 test('welcome autoplay continues with focus on the track or controls unless manually paused', async t => {
   const { page, button, active, track, advanceTo } = await autoplayPage(t);
   await track.focus();
-  await advanceTo(2);
+  await advanceTo('isoByHour');
   await button('Next chart').click();
-  await advanceTo(4);
+  await advanceTo('clusters');
   await button('Pause auto-advance').click();
   await page.mouse.move(1, 1);
   await active.getByText('Paused', { exact: true }).waitFor({ timeout: 1500 });
   assert.equal(await track.evaluate(el => el.getAnimations()[0].playState), 'paused');
   await button('Resume auto-advance').click();
-  await advanceTo(5);
+  await advanceTo('picks');
 });
 
 test('rapid arrow presses keep the visible charts mounted during a transition', async t => {
@@ -282,15 +310,15 @@ test('rapid arrow presses keep the visible charts mounted during a transition', 
       slides.filter(el => {
         const rect = el.getBoundingClientRect();
         return rect.right > 50 && rect.left < innerWidth - 50 && !el.querySelector('canvas');
-      }).map(el => el.getAttribute('aria-label')));
+      }).map(el => el.getAttribute('data-slide')));
     assert.deepEqual(empty, []);
   }
   await page.clock.runFor(500);
-  assert.equal(await track.locator('[data-active=true]').getAttribute('aria-label'), '11 of 12');
+  assert.equal(await showcaseSlide(page, 'cameras').getAttribute('data-active'), 'true');
   assert.equal(await track.locator('.carousel-slide:has(canvas)').count(), 3);
 });
 
-test('welcome maps share one small atlas and leave detailed maps for Travel', async t => {
+test('both welcome maps share a small atlas and leave detailed geometry for Travel', async t => {
   const { page, count, button, paths, blocked } = await localPage(t);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const errors = [];
@@ -310,18 +338,26 @@ test('welcome maps share one small atlas and leave detailed maps for Travel', as
   const drawn = title => page.waitForFunction(name =>
     window.__lrstatPerf.getReport().spans.some(s => s.name === 'chart:setOption:' + name), title);
   await page.goto(origin);
-  await drawn('Shots per Year by Camera Model');
+  await showcaseSlide(page, 'hour').locator('canvas').first().waitFor();
   assert.deepEqual([...paths].filter(path => path.includes('countries-')), []);
-  const markers = page.locator('.carousel-marker');
-  await markers.nth(2).click();
-  await drawn('Global Travel Map');
-  await markers.nth(3).click();
-  await drawn('GPS Photo Clusters (Europe)');
-  await markers.first().click();
-  await markers.nth(2).click();
-  await page.locator('.carousel-slide[data-active=true] canvas').first().waitFor();
+  const countries = showcaseSlide(page, 'countries');
+  const clusters = showcaseSlide(page, 'clusters');
+  // Approach from the clusters side, so the atlas is fetched with the country map unmounted.
+  await showcaseMarker(page, 'picks').click();
+  await drawn(await clusters.locator('h4').innerText());
+  assert.equal(await countries.locator('canvas').count(), 0);
+  assert.equal(previews.length, 1);
+  await showcaseMarker(page, 'clusters').click();
+  await clusters.locator('canvas').first().waitFor();
+  await showcaseMarker(page, 'countries').click();
+  await drawn(await countries.locator('h4').innerText());
+  await showcaseMarker(page, 'hour').click();
+  await countries.locator('canvas').first().waitFor({ state: 'detached' });
+  await showcaseMarker(page, 'countries').click();
+  await countries.locator('canvas').first().waitFor();
   assert.equal(previews.length, 1);
   assert.deepEqual([...paths].filter(path => /countries-10m|worldMapWorker|maplibre/i.test(path)), []);
+  assert.deepEqual(sampleRequests(paths), []);
 
   await button('Try Sample Catalog').click();
   await count.first().waitFor();
@@ -337,21 +373,24 @@ test('welcome maps share one small atlas and leave detailed maps for Travel', as
   assert.deepEqual(errors, []);
 });
 
-test('a failed preview atlas can recover without opening a catalogue', async t => {
-  const { page } = await localPage(t);
+test('both maps recover from a failed preview atlas without opening a catalogue', async t => {
+  const { page, paths } = await localPage(t);
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const previews = [];
+  page.on('request', request => {
+    if (request.url().includes('countries-110m')) previews.push(request.url());
+  });
   await page.route('**/countries-110m-*.json', route => route.abort(), { times: 1 });
   await page.goto(origin);
-  const markers = page.locator('.carousel-marker');
-  const active = page.locator('.carousel-slide[data-active=true]');
-  // The first map fails as a neighbour. Both mounted maps must recover
-  // together when the user moves to the failed preview.
-  await markers.nth(1).click();
-  await page.getByText('Map preview unavailable').waitFor();
-  await markers.nth(2).click();
-  await page.locator('.carousel-slide').nth(3).locator('canvas').first().waitFor();
-  assert.equal(await active.getByText('Map preview unavailable').count(), 0);
-  await active.locator('canvas').first().waitFor();
+  const maps = ['countries', 'clusters'].map(id => showcaseSlide(page, id));
+  await showcaseMarker(page, 'countries').click();
+  await Promise.all(maps.map(map => map.getByText('Map preview unavailable').waitFor()));
+  assert.equal(previews.length, 1);
+  // Both previews stay mounted while switching between them, and retry together.
+  await showcaseMarker(page, 'clusters').click();
+  await Promise.all(maps.map(map => map.locator('canvas').first().waitFor()));
+  assert.equal(previews.length, 2);
+  assert.deepEqual(sampleRequests(paths), []);
 });
 
 test('resizing mid-transition keeps the selected slide in view', async t => {
@@ -360,7 +399,7 @@ test('resizing mid-transition keeps the selected slide in view', async t => {
   await page.goto(origin);
   const track = page.locator('.carousel-track');
   await button('Pause auto-advance').click();
-  await page.locator('.carousel-marker').nth(6).click();
+  await showcaseMarker(page, 'locations').click();
   await track.focus();
   await page.clock.pauseAt(new Date('2026-01-01T12:01Z'));
   await page.keyboard.press('ArrowRight');
@@ -372,8 +411,8 @@ test('resizing mid-transition keeps the selected slide in view', async t => {
     observer.observe(document.querySelector('.carousel-track'));
   }));
   await page.clock.runFor(500);
-  const current = track.locator('[data-active=true]');
-  assert.equal(await current.getAttribute('aria-label'), '8 of 12');
+  const current = showcaseSlide(page, 'cameras');
+  assert.equal(await current.getAttribute('data-active'), 'true');
   const rect = await current.boundingBox();
   assert.ok(Math.abs(rect.x + rect.width / 2 - 195) < 3);
 });

@@ -18,8 +18,8 @@ after(async () => {
   await server?.close();
 });
 
-async function start(t, path) {
-  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+async function start(t, path, { hasTouch = false } = {}) {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', hasTouch });
   t.after(() => context.close());
   const errors = [];
   const page = await context.newPage();
@@ -41,6 +41,47 @@ const link = (page, name) => page.getByRole('link', { name, exact: true });
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
+
+for (const touch of [false, true]) {
+  test(`welcome clusters reveal details on ${touch ? 'tap on a narrow phone' : 'hover, zoom and drag'}`, async t => {
+    const page = await start(t, '', { hasTouch: touch });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    if (touch) await page.setViewportSize({ width: 320, height: 900 });
+    await page.getByRole('button', { name: /Go to slide .*Where do my photos cluster/ }).click();
+    const plot = page.locator('[data-slide="clusters"] .chart-host');
+    await plot.locator('canvas').first().waitFor();
+    await plot.scrollIntoViewIfNeeded();
+    const point = await plot.evaluate(async el => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      const chart = echarts.getInstanceByDom(el);
+      const { series, geo } = chart.getOption();
+      // This isolated point is near the right edge, even on a phone.
+      const sydney = series[0].data.find(d => d.city === 'Sydney');
+      const [x, y] = chart.convertToPixel({ geoIndex: 0 }, sydney.value);
+      const rect = el.getBoundingClientRect();
+      window.clusterView = () => chart.getOption().geo[0];
+      return { x: rect.x + x, y: rect.y + y, zoom: geo[0].zoom, labels: series[0].label?.show };
+    });
+    assert.ok(!point.labels);
+    if (touch) await page.touchscreen.tap(point.x, point.y);
+    else await page.mouse.move(point.x, point.y);
+    const tooltip = plot.getByText('Australia · Sydney').first();
+    await tooltip.waitFor();
+    assert.match(await plot.innerText(), /Items: 64/);
+    const tip = await tooltip.boundingBox();
+    const box = await plot.boundingBox();
+    assert.ok(tip.x >= box.x - 1 && tip.x + tip.width <= box.x + box.width + 1);
+    if (touch) return;
+    await page.mouse.wheel(0, -150);
+    await page.waitForFunction(z => window.clusterView().zoom > z, point.zoom);
+    const before = await page.evaluate(() => window.clusterView().center[0]);
+    await page.mouse.move(point.x - 50, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x + 30, point.y, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForFunction(lon => window.clusterView().center[0] < lon, before);
+  });
+}
 
 test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
   const page = await start(t, '?perf=1#/overview?y=2023');

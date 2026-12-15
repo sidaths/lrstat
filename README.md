@@ -185,6 +185,7 @@ compare query timings.
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
 | `npm run check:exports` | Find unused named declarations with TypeScript across source, tests and scripts. See [maintenance checks](docs/maintenance.md). |
+| `npm run generate:sample -- --showcase-only` | Rebuild all ten welcome charts from the existing bundled snapshot. Check the captions against the [sample tests](src/lib/__tests__/sampleAnalytics.test.ts). |
 | `npm run generate:sample` | Regenerate the bundled snapshot and welcome chart data locally. This rewrites both tracked sample assets. |
 | `npm run test:navigation` | Check bookmarks, Back and Forward, sharing and filter restoration in Chrome |
 | `npm run test:viewport` | Check Travel resize, mode switches and filters in installed Chrome using local fixtures and both map renderers |
@@ -243,7 +244,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
 - **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. In Travel, Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
-- **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The two welcome previews share a smaller 1:110 million atlas.
+- **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The welcome country and cluster maps share a smaller 1:110 million atlas.
 - **Testing:** Vitest
 
 ---

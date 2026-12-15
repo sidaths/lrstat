@@ -1,49 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import previewAtlasUrl from 'world-atlas/countries-110m.json?url';
-import {
-  buildCountryMapData,
-  buildCountryMapOption,
-  buildHeatmapEChartOption,
-  buildSeriesOption,
-  getThemeColors,
-  mapTooltipStyle,
-  registerMercatorMap,
-} from '../lib/chartOptions';
-import type { GpsPointRow } from '../lib/duckdbEngine';
-import type { EChartsOption } from '../lib/echartsCore';
+import { registerMercatorMap } from '../lib/chartOptions';
 import { buildWorldGeoJson } from '../lib/geoLookup';
-import {
-  APERTURE_BUCKET_ORDER,
-  FOCAL_LENGTH_BUCKET_ORDER,
-  ISO_BUCKET_ORDER,
-  SHUTTER_BUCKET_ORDER,
-} from '../lib/exifFormat';
-import { ECHARTS_MERCATOR_WORLD_BOUNDS, projectMercatorY } from '../lib/gpsMapUtils';
-import {
-  SAMPLE_COUNTRY_ROWS,
-  SAMPLE_DEVELOP_TIMELINE_ROWS,
-  SAMPLE_FOCAL_APERTURE_CELLS,
-  SAMPLE_FOCAL_BY_CAMERA_ROWS,
-  SAMPLE_GPS_POINTS,
-  SAMPLE_HOUR_ROWS,
-  SAMPLE_KEYWORDS_ROWS,
-  SAMPLE_LENS_BRAND_BY_LENS_ROWS,
-  SAMPLE_SENSOR_FORMAT_YEAR_ROWS,
-  SAMPLE_SHUTTER_ISO_CELLS,
-  SAMPLE_TOP_LENSES_PICK_ROWS,
-  SAMPLE_YEAR_CAMERA_ROWS,
-} from '../lib/sampleShowcaseData';
+import { SHOWCASE_MAP, SHOWCASE_SLIDES as slides, type ShowcaseSlide } from '../lib/showcaseSlides';
 import type { ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
-
-interface CarouselSlide {
-  build: () => EChartsOption;
-  previewMap?: boolean;
-  id: string;
-  title: string;
-  caption: string;
-}
 
 const AUTO_ADVANCE_MS = 4000;
 const CHART_HEIGHT = 340;
@@ -52,7 +14,6 @@ const SCROLL_SETTLE_DEBOUNCE_MS = 120;
 
 // Keep preview geometry out of the detailed 'world' registration and
 // out of the atlas caches used for Travel and country inference.
-const SHOWCASE_MAP = 'showcase-world';
 let previewPromise: Promise<void> | undefined;
 
 function ensurePreviewMap() {
@@ -69,15 +30,18 @@ function ensurePreviewMap() {
 
 type PreviewStatus = 'loading' | 'ready' | 'failed';
 
-function usePreviewMap(slides: CarouselSlide[], activeIdx: number) {
+function needsAtlas(slide: ShowcaseSlide) {
+  return slide.id === 'countries' || slide.id === 'clusters';
+}
+
+function usePreviewMap(activeIdx: number) {
   const [status, setStatus] = useState<PreviewStatus>('loading');
   const ready = status === 'ready';
 
   useEffect(() => {
-    // Share recovery between neighbours. If preloading fails, retry when
-    // the user advances, even if the failed map stayed mounted.
+    // If preloading fails, retry when the map becomes the active card.
     if (ready || !slides.some((s, i) =>
-      s.previewMap && Math.abs(computeCyclicSlideOffset(i, activeIdx, slides.length)) <= 1
+      needsAtlas(s) && Math.abs(computeCyclicSlideOffset(i, activeIdx, slides.length)) <= 1
     )) return;
     let cancelled = false;
     setStatus('loading');
@@ -86,13 +50,17 @@ function usePreviewMap(slides: CarouselSlide[], activeIdx: number) {
       () => { if (!cancelled) setStatus('failed'); }
     );
     return () => { cancelled = true; };
-  }, [activeIdx, ready, slides]);
+  }, [activeIdx, ready]);
   return status;
 }
 
-function SlideChart({ slide, status }: { slide: CarouselSlide; status: PreviewStatus }) {
-  const option = useMemo(slide.build, [slide]);
-  if (slide.previewMap && status !== 'ready') {
+function SlideChart({ slide, status, theme }: {
+  slide: ShowcaseSlide;
+  status: PreviewStatus;
+  theme: ResolvedTheme;
+}) {
+  const option = useMemo(() => slide.build(theme), [slide, theme]);
+  if (needsAtlas(slide) && status !== 'ready') {
     return (
       <div className="gps-map-loading" style={{ blockSize: CHART_HEIGHT }}>
         {status === 'loading' ? 'Loading map…' : 'Map preview unavailable'}
@@ -100,96 +68,6 @@ function SlideChart({ slide, status }: { slide: CarouselSlide; status: PreviewSt
     );
   }
   return <EChartCard bare height={CHART_HEIGHT} option={option} title={slide.title} />;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-/** Builds an offline ECharts GPS cluster map option zoomed on Europe for the showcase. */
-export function buildShowcaseGpsClusterOption(
-  points: GpsPointRow[],
-  theme: ResolvedTheme
-): EChartsOption {
-  const tc = getThemeColors(theme);
-  return {
-    backgroundColor: tc.mapOcean,
-    animation: false,
-    tooltip: {
-      ...mapTooltipStyle(tc),
-      formatter: (params: unknown) => {
-        const p = params as {
-          name?: string;
-          data?: { city?: string };
-          value?: unknown;
-        };
-        const country = escapeHtml(p.name || 'Unknown');
-        const city = p.data?.city ? ` · ${escapeHtml(p.data.city)}` : '';
-        const coords = Array.isArray(p.value) ? p.value : [];
-        const cnt = Number(coords[2] ?? 0);
-        return `${country}${city}<br/>Photos: <b>${cnt.toLocaleString()}</b>`;
-      },
-    },
-    geo: {
-      map: SHOWCASE_MAP,
-      roam: true,
-      aspectScale: 1,
-      boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
-      scaleLimit: { min: 1, max: 50 },
-      center: [5, projectMercatorY(50)],
-      zoom: 4.2,
-      tooltip: { show: false },
-      itemStyle: {
-        areaColor: tc.mapArea,
-        borderColor: tc.mapBorder,
-      },
-      emphasis: {
-        label: { show: false },
-        itemStyle: {
-          areaColor: tc.mapArea,
-        },
-      },
-    },
-    series: [
-      {
-        type: 'scatter',
-        coordinateSystem: 'geo',
-        // Scatter inherits the basemap's disabled tooltip unless it opts back in.
-        tooltip: { show: true },
-        animation: false,
-        progressive: 0,
-        data: points.map((pt) => ({
-          name: pt.country,
-          city: pt.city,
-          value: [pt.lon, projectMercatorY(pt.lat), pt.cnt],
-        })),
-        symbolSize: (val: unknown) => {
-          const coords = Array.isArray(val) ? val : [];
-          const cnt = Math.max(0, Number(coords[2] ?? 0));
-          return Math.max(5, Math.min(22, Math.round(4.5 + Math.log10(cnt + 1) * 6)));
-        },
-        itemStyle: {
-          color: tc.gpsPoint,
-          borderColor: tc.gpsPointBorder,
-          borderWidth: 0.75,
-          opacity: 0.85,
-        },
-        emphasis: {
-          scale: 1.35,
-          itemStyle: {
-            color: tc.gpsPointEmphasis,
-            borderColor: tc.gpsPointBorder,
-            borderWidth: 1,
-            opacity: 1,
-          },
-        },
-      },
-    ],
-  };
 }
 
 /**
@@ -219,143 +97,8 @@ function easeOutCubic(t: number): number {
 
 /** Accessible, continuous-loop full-bleed scroll-snap chart carousel. */
 export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
-  const slides = useMemo<CarouselSlide[]>(() => {
-    const focalOrder = FOCAL_LENGTH_BUCKET_ORDER.filter((b) => b !== 'Unknown');
-    const apertureOrder = APERTURE_BUCKET_ORDER.filter((b) => b !== 'Unknown');
-    const shutterOrder = SHUTTER_BUCKET_ORDER.filter((b) => b !== 'Unknown');
-    const isoOrder = ISO_BUCKET_ORDER.filter((b) => b !== 'Unknown');
-
-    return [
-      {
-        id: 'year-camera',
-        title: 'Shots per Year by Camera Model',
-        caption: 'See which camera models you used each year.',
-        build: () => buildSeriesOption(
-          { chartType: 'stacked_bar', xDim: 'year', metric: 'count' },
-          SAMPLE_YEAR_CAMERA_ROWS,
-          theme
-        ),
-      },
-      {
-        id: 'lens-brands-by-lens',
-        title: 'Top Lens Brands Stacked by Lens',
-        caption: 'See each optical brand broken down and colored by individual lens.',
-        build: () => buildSeriesOption(
-          { chartType: 'stacked_hbar', xDim: 'lens_brand', metric: 'count', sortOrder: 'metric_desc' },
-          SAMPLE_LENS_BRAND_BY_LENS_ROWS,
-          theme
-        ),
-      },
-      {
-        id: 'world-map',
-        title: 'Global Travel Map',
-        caption: 'Visualize every country visited alongside offline GPS lookup.',
-        previewMap: true,
-        build: () => buildCountryMapOption(
-          buildCountryMapData({ chartType: 'world_map', metric: 'count' }, SAMPLE_COUNTRY_ROWS, theme),
-          theme,
-          SHOWCASE_MAP
-        ),
-      },
-      {
-        id: 'gps-clusters',
-        title: 'GPS Photo Clusters (Europe)',
-        caption: 'Zoom into clustered GPS pinpoints on the built-in offline vector map.',
-        previewMap: true,
-        build: () => buildShowcaseGpsClusterOption(SAMPLE_GPS_POINTS, theme),
-      },
-      {
-        id: 'focal-by-camera',
-        title: 'Focal Length (35mm) by Camera Model',
-        caption: 'Hover, tap a line or use ↑ and ↓ to compare camera medians.',
-        build: () => buildSeriesOption(
-          {
-            chartType: 'line',
-            xDim: 'focal_length_35mm_bucket',
-            metric: 'count',
-            sortOrder: 'dim_asc',
-          },
-          SAMPLE_FOCAL_BY_CAMERA_ROWS,
-          theme
-        ),
-      },
-      {
-        id: 'focal-aperture',
-        title: 'Focal Length (35mm eq.) × Aperture',
-        caption: 'Spot your optical sweet spots normalized to 35mm equivalent.',
-        build: () => buildHeatmapEChartOption(
-          SAMPLE_FOCAL_APERTURE_CELLS,
-          theme,
-          focalOrder,
-          apertureOrder
-        ),
-      },
-      {
-        id: 'develop-ai-timeline',
-        title: 'Develop & AI Features Over Time',
-        caption: 'Follow how AI masks, Denoise, Generative Remove, and crops grow by year.',
-        build: () => buildSeriesOption(
-          { chartType: 'line', xDim: 'year', metric: 'count', sortOrder: 'dim_asc' },
-          SAMPLE_DEVELOP_TIMELINE_ROWS,
-          theme
-        ),
-      },
-      {
-        id: 'keywords-treemap',
-        title: 'Top Keywords & Genres',
-        caption: 'Explore dominant subjects and themes across your catalog.',
-        build: () => buildSeriesOption(
-          { chartType: 'treemap', xDim: 'keyword', metric: 'count' },
-          SAMPLE_KEYWORDS_ROWS,
-          theme
-        ),
-      },
-      {
-        id: 'hour-cadence',
-        title: 'Shooting Cadence by Hour of Day',
-        caption: 'Discover your golden-hour peaks and daily shooting rhythm.',
-        build: () => buildSeriesOption(
-          { chartType: 'area', xDim: 'hour', metric: 'count' },
-          SAMPLE_HOUR_ROWS,
-          theme
-        ),
-      },
-      {
-        id: 'sensor-format-year',
-        title: 'Sensor Format Share by Year',
-        caption: 'Watch Full Frame, APS-C, and compact sensor usage shift over time.',
-        build: () => buildSeriesOption(
-          { chartType: 'stacked_bar_100', xDim: 'year', metric: 'count', sortOrder: 'dim_asc' },
-          SAMPLE_SENSOR_FORMAT_YEAR_ROWS,
-          theme
-        ),
-      },
-      {
-        id: 'shutter-iso-heatmap',
-        title: 'Exposure Triangle: Shutter Speed × ISO',
-        caption: 'Map bright-daylight action habits against low-light ISO push.',
-        build: () => buildHeatmapEChartOption(
-          SAMPLE_SHUTTER_ISO_CELLS,
-          theme,
-          shutterOrder,
-          isoOrder
-        ),
-      },
-      {
-        id: 'top-lenses-picked',
-        title: 'Top Lenses by Pick Rate',
-        caption: 'See how often you flagged photos from each lens as picks.',
-        build: () => buildSeriesOption(
-          { chartType: 'hbar', xDim: 'lens', metric: 'pick_rate' },
-          SAMPLE_TOP_LENSES_PICK_ROWS,
-          theme
-        ),
-      },
-    ];
-  }, [theme]);
-
   const [activeIdx, setActiveIdx] = useState(0);
-  const previewStatus = usePreviewMap(slides, activeIdx);
+  const previewStatus = usePreviewMap(activeIdx);
   const [outgoingNeighbour, setOutgoingNeighbour] = useState<number | null>(null);
   const [paused, setPaused] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -365,8 +108,6 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const slidesRef = useRef(slides);
-  slidesRef.current = slides;
   const activeIdxRef = useRef(activeIdx);
   activeIdxRef.current = activeIdx;
   const anchorIdxRef = useRef(0);
@@ -403,7 +144,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     let bestIdx = 0;
     let bestDist = Infinity;
 
-    for (let i = 0; i < slidesRef.current.length; i++) {
+    for (let i = 0; i < slides.length; i++) {
       const slide = slideRefs.current[i];
       if (!slide) continue;
       const slideCenter = slide.offsetLeft + slide.offsetWidth / 2;
@@ -417,9 +158,9 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   }, []);
 
   const announceSlide = useCallback((idx: number) => {
-    const slide = slidesRef.current[idx];
+    const slide = slides[idx];
     if (slide) {
-      setAnnouncement(`Slide ${idx + 1} of ${slidesRef.current.length}: ${slide.title}`);
+      setAnnouncement(`Slide ${idx + 1} of ${slides.length}: ${slide.title}`);
     }
   }, []);
 
@@ -450,7 +191,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     (anchorIdx: number, options?: { lockOverflow?: boolean }) => {
       const track = trackRef.current;
       const anchorSlide = slideRefs.current[anchorIdx];
-      const count = slidesRef.current.length;
+      const count = slides.length;
       if (!track || !anchorSlide || count <= 1) return;
 
       cancelPendingOverflowRestore();
@@ -492,7 +233,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
 
   useLayoutEffect(() => {
     const track = trackRef.current;
-    const count = slidesRef.current.length;
+    const count = slides.length;
     if (!track || count <= 1) return;
 
     for (let i = 0; i < count; i++) {
@@ -615,7 +356,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
 
   const goToSlide = useCallback(
     (targetIdx: number, source: 'user' | 'auto') => {
-      const count = slidesRef.current.length;
+      const count = slides.length;
       if (count === 0) return;
 
       const normalizedIdx = ((targetIdx % count) + count) % count;
@@ -721,7 +462,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   // Focus stays on the track or navigation buttons after an interaction.
   // Only a pointer over the live chart should temporarily stop autoplay.
   const chartHovered = hoveredIdx === activeIdx &&
-    (!slides[activeIdx].previewMap || previewStatus === 'ready');
+    (!needsAtlas(slides[activeIdx]) || previewStatus === 'ready');
   const autoplayPaused = paused || chartHovered;
 
   // One browser animation supplies both the slow movement and the clock.
@@ -786,6 +527,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                 role="group"
                 aria-roledescription="slide"
                 aria-label={`${idx + 1} of ${slides.length}`}
+                data-slide={slide.id}
                 data-active={isActive ? 'true' : 'false'}
                 className="carousel-slide"
                 onClick={() => {
@@ -817,7 +559,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                     }}
                   >
                     {(nearby || idx === outgoingNeighbour) && (
-                      <SlideChart slide={slide} status={previewStatus} />
+                      <SlideChart slide={slide} status={previewStatus} theme={theme} />
                     )}
                   </div>
                 </div>

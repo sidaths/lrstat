@@ -1,11 +1,33 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { buildSeriesOption } from '../chartOptions';
+import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { SAMPLE_HOUR_ROWS, SAMPLE_SHUTTER_ISO_CELLS, SAMPLE_TOP_LENSES_PICK_ROWS } from '../sampleShowcaseData';
+import {
+  SAMPLE_COUNTRY_ROWS,
+  SAMPLE_DENOISE_ROWS,
+  SAMPLE_FOCAL_BY_CAMERA_ROWS,
+  SAMPLE_GPS_POINTS,
+  SAMPLE_HOUR_ROWS,
+  SAMPLE_ISO_BY_HOUR_CELLS,
+  SAMPLE_LOCATION_ROWS,
+  SAMPLE_PICK_ROWS,
+  SAMPLE_RATING_ROWS,
+  SAMPLE_YEAR_CAMERA_ROWS,
+} from '../sampleShowcaseData';
+import { SHOWCASE_CLUSTERS, SHOWCASE_QUERIES } from '../showcaseQueries';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openSnapshot } from './analyticsHarness';
 
+const CANON = 'Canon EOS 5D Mark IV';
+const SONY = 'Sony α7R III';
+
+function countRows(rows: readonly { row_count: number }[]) {
+  return rows.reduce((sum, row) => sum + row.row_count, 0);
+}
+
 describe('bundled sample snapshot', () => {
   let engine: DuckDbEngine;
+  let countMatching: Awaited<ReturnType<typeof openSnapshot>>['countMatching'];
   const defaults = createDefaultFilters();
   const allEntries = {
     ...defaults, media: 'all' as const, excludeVirtualCopies: false, excludeInvalidDates: false,
@@ -14,6 +36,7 @@ describe('bundled sample snapshot', () => {
   beforeAll(async () => {
     const catalog = await openSnapshot();
     engine = catalog.engine;
+    countMatching = catalog.countMatching;
     return catalog.close;
   });
 
@@ -33,13 +56,23 @@ describe('bundled sample snapshot', () => {
     });
   });
 
-  it('shows the same top ten lens pick rates on the landing page and in Explorer', async () => {
+  it('returns the top ten lens pick rates in Explorer', async () => {
     const rows = await engine.queryExplorer({
       chartType: 'hbar', xDim: 'lens', yDim: 'month', breakdownDim: 'none',
       metric: 'pick_rate', topN: 10, sortOrder: 'metric_desc', hideUnknown: true,
     }, defaults);
-    expect(rows[0]).toMatchObject({ metric_val: 42.17, row_count: 83 });
-    expect(rows).toEqual(SAMPLE_TOP_LENSES_PICK_ROWS);
+    expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
+      ['Sigma 85mm F1.4 DG HSM Art', 42.17, 83],
+      ['FE 35mm F1.4 ZA', 36.59, 123],
+      ['FE 70-200mm F2.8 GM OSS', 35.87, 92],
+      ['SUMMILUX 1:1.7/28 ASPH.', 33.43, 329],
+      ['EF 50mm f/1.2L USM', 33.15, 178],
+      ['Nikkor Z 85mm f/1.8 S', 31.53, 111],
+      ['EF 16-35mm f/2.8L III USM', 30.43, 92],
+      ['Sigma 35mm F1.4 DG HSM Art', 28.09, 89],
+      ['EF 70-200mm f/2.8L IS II USM', 24.81, 129],
+      ['Fujinon 23mm f/2', 24.74, 582],
+    ]);
   });
 
   it('separates GPS coverage from the source of location names', async () => {
@@ -49,12 +82,25 @@ describe('bundled sample snapshot', () => {
     });
   });
 
-  it('matches the landing page shutter and ISO heatmap across all exposure ranges', async () => {
+  it('accounts for every default photo in the shutter and ISO heatmap', async () => {
     const cells = await engine.queryHeatmap('shutter_bucket', 'iso_bucket', 'count', defaults);
-    expect(cells).toHaveLength(SAMPLE_SHUTTER_ISO_CELLS.length);
-    for (const cell of SAMPLE_SHUTTER_ISO_CELLS) {
-      expect(cells).toContainEqual({ ...cell, row_count: cell.metric_val });
-    }
+    expect(cells).toHaveLength(45);
+    expect(cells.every(cell => cell.metric_val === cell.row_count)).toBe(true);
+    expect(countRows(cells)).toBe(3415);
+    // Keep the previous preview's exposure regression outside the browser bundle.
+    const counts = Object.fromEntries([...new Set(cells.map(c => c.x_val))].map(shutter => [
+      shutter, ISO_BUCKET_ORDER.filter(iso => iso !== 'Unknown').map(iso =>
+        cells.find(c => c.x_val === shutter && c.y_val === iso)?.row_count ?? 0),
+    ]));
+    expect(counts).toEqual({
+      '>1/125–1/30s': [50, 82, 139, 75, 95, 86, 32, 17],
+      '<=1/2000s': [107, 123, 34, 0, 0, 0, 0, 0],
+      '>1/500–1/125s': [186, 246, 207, 97, 137, 119, 34, 21],
+      '>1–10s': [0, 0, 23, 19, 28, 39, 43, 17],
+      '>1/30–1/4s': [25, 53, 87, 47, 77, 70, 38, 33],
+      '>1/2000–1/500s': [248, 257, 162, 81, 37, 54, 0, 0],
+      '>1/4–1s': [0, 0, 11, 8, 18, 17, 25, 11],
+    });
   });
 
   it('accounts for every default photo in the 96 populated months', async () => {
@@ -64,12 +110,177 @@ describe('bundled sample snapshot', () => {
     expect(cells.reduce((sum, cell) => sum + cell.row_count, 0)).toBe(3415);
   });
 
-  it('matches the landing page hourly chart and its exact median', async () => {
-    const rows = await engine.queryExplorer({
-      chartType: 'area', xDim: 'hour', yDim: 'month', breakdownDim: 'none',
-      metric: 'count', topN: 24, sortOrder: 'dim_asc', hideUnknown: true,
-    }, defaults);
+  it('matches the welcome hourly chart, its two peaks and its exact median', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.hour;
+    const rows = await engine.queryExplorer(config, filters);
     expect(rows).toEqual(SAMPLE_HOUR_ROWS);
+    expect(countRows(rows)).toBe(3415);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ x_val: '07:00', metric_val: 265 }),
+      expect.objectContaining({ x_val: '18:00', metric_val: 396 }),
+    ]));
+    expect(Math.max(...rows.map(row => row.row_count))).toBe(396);
+    expect(new Set(rows.map(row => row.x_median))).toEqual(new Set([57982]));
+  });
+
+  it('matches the welcome ISO heatmap and the jump from 18:00 to 19:00 in all eight years', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.isoByHour;
+    const cells = await engine.queryHeatmap(
+      config.xDim, config.yDim, config.metric, filters, config.hideUnknown,
+    );
+    expect(cells).toEqual(SAMPLE_ISO_BY_HOUR_CELLS);
+    expect(cells).toHaveLength(152);
+    expect(countRows(cells)).toBe(3415);
+    const at18 = cells.filter(cell => cell.x_val === '18:00');
+    const at19 = cells.filter(cell => cell.x_val === '19:00');
+    expect(at18).toHaveLength(8);
+    expect(new Set(at18.map(cell => cell.y_val)).size).toBe(8);
+    expect(new Set(at19.map(cell => cell.y_val))).toEqual(new Set(at18.map(cell => cell.y_val)));
+    expect(at18.every(cell => cell.metric_val === 400)).toBe(true);
+    expect(at19.map(cell => cell.metric_val).sort()).toEqual([
+      1600, 1600, 1600, 3200, 3200, 3200, 3200, 3200,
+    ]);
+  });
+
+  it('matches the welcome map and counts photos in all named countries', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.countries;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_COUNTRY_ROWS);
+    expect(rows).toHaveLength(22);
+    expect(countRows(rows)).toBe(3008);
+    expect(rows.slice(0, 2)).toMatchObject([
+      { x_val: 'United Kingdom', row_count: 496 },
+      { x_val: 'Japan', row_count: 418 },
+    ]);
+  });
+
+  it('includes every geotagged photo in the worldwide cluster preview', async () => {
+    const { filters, gridStepDeg } = SHOWCASE_CLUSTERS;
+    const result = await engine.queryGpsPoints(filters, { gridStepDeg });
+    expect(result).toMatchObject({ totalPhotosInView: 3008, gridStepDeg: 1.5, truncated: false });
+    expect(SAMPLE_GPS_POINTS.reduce((n, p) => n + p.cnt, 0)).toBe(result.totalPhotosInView);
+    expect(result.points).toHaveLength(SAMPLE_GPS_POINTS.length);
+    expect(result.points).toEqual(expect.arrayContaining(SAMPLE_GPS_POINTS.map(point => ({
+      ...point, lat: expect.closeTo(point.lat, 4), lon: expect.closeTo(point.lon, 4),
+    }))));
+    const uk = result.points.filter(p => p.country === 'United Kingdom');
+    expect(uk).toMatchObject([
+      { city: 'London', country: 'United Kingdom', cnt: 368 },
+      { city: 'Edinburgh', country: 'United Kingdom', cnt: 128 },
+    ]);
+    const country = SAMPLE_COUNTRY_ROWS.find(row => row.x_val === 'United Kingdom');
+    expect(uk[0].cnt + uk[1].cnt).toBe(country?.row_count);
+  });
+
+  it('matches the welcome location sources and the country coverage from offline GPS', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.locations;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_LOCATION_ROWS);
+    expect(Object.fromEntries(rows.map(row => [row.x_val, row.row_count]))).toEqual({
+      'Included in Lightroom': 2509,
+      'Filled by LRStat': 499,
+      'No Location Name': 407,
+    });
+
+    const { config: worldConfig, filters: worldFilters } = SHOWCASE_QUERIES.countries;
+    const withoutOffline = await engine.queryExplorer(worldConfig, { ...worldFilters, includeOfflineGps: false });
+    expect(withoutOffline).toHaveLength(18);
+    expect(countRows(withoutOffline)).toBe(2509);
+  });
+
+  it('matches the welcome lens pick rates and their numerators in the 50 mm comparison', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.picks;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_PICK_ROWS);
+    expect(rows).toMatchObject([
+      { x_val: 'EF 50mm f/1.2L USM', metric_val: 33.15, row_count: 178 },
+      { x_val: 'EF 24-70mm f/2.8L II USM', metric_val: 7.27, row_count: 55 },
+    ]);
+    // The filter is a 50–69 mm range. The caption promises exactly 50 mm.
+    expect(countMatching(filters, 'focal_length = 50 AND focal_length_35mm = 50')).toBe(countRows(rows));
+    const picked = await engine.queryExplorer({ ...config, metric: 'count' }, { ...filters, pick: 'picked' });
+    expect(Object.fromEntries(picked.map(row => [row.x_val, row.row_count]))).toEqual({
+      'EF 50mm f/1.2L USM': 59,
+      'EF 24-70mm f/2.8L II USM': 4,
+    });
+  });
+
+  it('matches the welcome rating treemap and the number of edited photos without stars', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.ratings;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_RATING_ROWS);
+    expect(countRows(rows)).toBe(1938);
+    expect(rows.find(row => row.x_val === 'Unrated')?.row_count).toBe(1006);
+  });
+
+  it('matches the welcome Denoise chart and includes all edits in each ISO denominator', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.denoise;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_DENOISE_ROWS);
+    // The 1000–1600 bucket is included in the high-ISO share.
+    const highIso = rows.filter(row => Number.parseInt(row.x_val, 10) >= 1000);
+    const denoised = rows.filter(row => row.series_val === 'AI Denoise');
+    expect(countRows(rows)).toBe(1182);
+    expect(countRows(highIso)).toBe(352);
+    expect(countRows(denoised)).toBe(173);
+    expect(denoised.every(row => highIso.includes(row))).toBe(true);
+    expect(countMatching(filters, "iso_bucket = '1000–1600' AND iso IS DISTINCT FROM 1600")).toBe(0);
+    expect(countMatching(filters, 'iso >= 1600')).toBe(352);
+    expect(countMatching(filters, 'iso >= 1600 AND is_ai_denoise')).toBe(173);
+  });
+
+  it('matches the welcome camera chart and the change of lead between 2022 and 2023', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.cameras;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_YEAR_CAMERA_ROWS);
+    expect(countRows(rows)).toBe(1286);
+    const countsIn = (year: string) => Object.fromEntries(
+      rows.filter(row => row.x_val === year).map(row => [row.series_val, row.row_count]),
+    );
+    expect(countsIn('2022')).toEqual({ [CANON]: 111, [SONY]: 83 });
+    expect(countsIn('2023')).toEqual({ [CANON]: 43, [SONY]: 131 });
+  });
+
+  it.each([
+    [CANON, 50, 180, 683],
+    [SONY, 35, 223, 603],
+  ] as const)('matches the welcome focal chart, median and long shots for %s', async (camera, median, long, total) => {
+    const { config, filters } = SHOWCASE_QUERIES.focal;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_FOCAL_BY_CAMERA_ROWS);
+    const cameraRows = rows.filter(row => row.series_val === camera);
+    expect(countRows(cameraRows)).toBe(total);
+    expect(new Set(cameraRows.map(row => row.x_median))).toEqual(new Set([median]));
+    expect(countRows(cameraRows.filter(row => Number.parseInt(row.x_val, 10) >= 70))).toBe(long);
+  });
+
+  it('uses a shared focal scale for six sample camera medians', async () => {
+    // Bucket edges are half a millimetre below the rounded limits.
+    // The iPhone's two middle shots are in different buckets (26 and 52).
+    const medians = [
+      [SONY, 35, 2.5 + 0.5 / 15],
+      ['Nikon Z 7', 35, 2.5 + 0.5 / 15],
+      ['Fujifilm X100F', 35.1, 2.5 + 0.6 / 15],
+      ['iPhone XS', 39, 2.5 + 4.5 / 15],
+      [CANON, 50, 3.5 + 0.5 / 20],
+      ['Hasselblad DJI Mavic 2 Pro', 28, 1.5 + 3.5 / 10],
+    ] as const;
+    const { config } = SHOWCASE_QUERIES.focal;
+    const all = await engine.queryExplorer(config, defaults);
+    expect(new Set(all.map(row => row.series_val))).toEqual(
+      new Set([...medians.map(([camera]) => camera), 'Leica Q2'])
+    );
+    const rows = await engine.queryExplorer(config, { ...defaults, cameras: medians.map(([camera]) => camera) });
+    const chart = buildSeriesOption(config, rows, 'light') as {
+      series: Array<{ name: string; markLine?: { data: Array<{ xAxis: number; label: { formatter: string } }> } }>;
+    };
+    const markers = chart.series.filter(series => series.markLine);
+    expect(markers).toHaveLength(medians.length);
+    for (const [camera, mm, x] of medians) {
+      const marker = markers.find(series => series.name === camera)?.markLine?.data[0];
+      expect(marker?.xAxis, camera).toBeCloseTo(x);
+      expect(marker?.label.formatter).toBe(`Median: ${mm} mm`);
+    }
   });
 
   it('uses the recorded median of 15:52:35.5 across the 532 photos in 2023', async () => {

@@ -7,9 +7,10 @@ import {
   bucketFocalLength,
   bucketIso,
   bucketShutter,
-  classifySensorFormat,
   formatShutterLabel,
 } from '../src/lib/exifFormat';
+import { openAnalyticsCatalog, openSnapshot } from '../src/lib/nodeAnalytics';
+import { SHOWCASE_CLUSTERS, SHOWCASE_QUERIES } from '../src/lib/showcaseQueries';
 import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,34 +30,6 @@ function mulberry32(seed) {
   };
 }
 
-function normalizeCameraKey(name) {
-  return String(name ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '');
-}
-
-function lookupSensorDb(db, cameraRaw) {
-  const key = normalizeCameraKey(cameraRaw);
-  const idx = db.cameras[key];
-  if (typeof idx !== 'number') return null;
-  const rec = db.records[idx];
-  if (!rec) return null;
-  return {
-    cropFactor: rec[0],
-    brand: rec[1] !== null ? db.brands[rec[1]] : null,
-    mount: rec[2] !== null ? db.mounts[rec[2]] : null,
-    type: rec[3] !== null ? db.types[rec[3]] : null,
-    displayName: rec[4] || cameraRaw,
-  };
-}
-
-function canonicalCameraName(db, cameraRaw) {
-  if (cameraRaw === 'iPhone11,2') return 'iPhone XS';
-  const meta = lookupSensorDb(db, cameraRaw);
-  const base = meta?.displayName ?? cameraRaw;
-  return base.replace(/^Sony Alpha\s+/, 'Sony α');
-}
-
 function pickWeighted(rand, items) {
   const total = items.reduce((acc, item) => acc + item.weight, 0);
   let r = rand() * total;
@@ -66,32 +39,6 @@ function pickWeighted(rand, items) {
   }
   return items[items.length - 1];
 }
-
-function resolveLensBrand(lensName) {
-  if (/^FE\b|^E\s+(PZ\s+)?\d|^Sony\b/i.test(lensName)) return 'Sony';
-  if (/^EF(-S|-M)?\s*\d|^RF(-S)?\s*\d|^Canon\b/i.test(lensName)) return 'Canon';
-  if (/^(APO[- ])?SUMMICRON|^SUMMILUX|^NOCTILUX|^ELMAR|^Leica\b/i.test(lensName)) return 'Leica';
-  if (/^Sigma\b|\bDG\s+(DN|HSM)\b|\bEX\s+(DG|HSM)\b/i.test(lensName)) return 'Sigma';
-  if (/^Tamron\b|\bDi\s+(II|III|VC)\b/i.test(lensName)) return 'Tamron';
-  if (/^Nikkor\b|^Nikon\b/i.test(lensName)) return 'Nikon';
-  if (/^DJI\b/i.test(lensName)) return 'DJI';
-  if (/^iPhone|^iPad|^Apple\b/i.test(lensName)) return 'Apple';
-  return 'Unknown';
-}
-
-const FOCAL_LENGTH_BUCKET_ORDER = [
-  '0–14 mm',
-  '15–24 mm',
-  '25–34 mm',
-  '35–49 mm',
-  '50–69 mm',
-  '70–99 mm',
-  '100–150 mm',
-  '151–200 mm',
-  '201–300 mm',
-  '301–400 mm',
-  '400+ mm',
-];
 
 const CAMERAS = [
   {
@@ -284,41 +231,17 @@ const COLOR_LABELS = [
   { val: 'Purple', weight: 3 },
 ];
 
-function medianNumeric(sorted) {
-  if (sorted.length === 0) return null;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-// Match exactMedianSql for a short interval spanning midnight.
-function medianLocalSeconds(sorted) {
-  const pm = sorted.findIndex(t => t >= 43200);
-  if (pm <= 0 || sorted[pm] - sorted[pm - 1] <= 43200) return medianNumeric(sorted);
-  const overnight = sorted.slice(pm).map(t => t - 86400).concat(sorted.slice(0, pm));
-  return (medianNumeric(overnight) + 86400) % 86400;
-}
-
-function main() {
-  const sensorDb = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'camera-sensors.json'), 'utf8'));
-
-  // Verify every camera in CAMERAS resolves as expected
-  for (const cam of CAMERAS) {
-    if (cam.camera_raw === 'iPhone11,2') {
-      console.log(`Camera ${cam.camera_raw} -> canonical: ${canonicalCameraName(sensorDb, cam.camera_raw)} (alias)`);
-      continue;
-    }
-    const resolved = lookupSensorDb(sensorDb, cam.camera_raw);
-    if (!resolved) {
-      throw new Error(`Camera ${cam.camera_raw} did not resolve in camera-sensors.json`);
-    }
-    console.log(
-      `Camera ${cam.camera_raw} -> canonical: ${canonicalCameraName(sensorDb, cam.camera_raw)}, crop=${resolved.cropFactor}, brand=${resolved.brand}, mount=${resolved.mount}`
-    );
+async function main() {
+  // Keep the published sample intact when only the welcome questions change.
+  if (process.argv.includes('--showcase-only')) {
+    const tsContent = await generateShowcaseModule(await openSnapshot(OUTPUT_LRSTAT));
+    fs.writeFileSync(OUTPUT_SHOWCASE_TS, tsContent, 'utf8');
+    console.log(`Generated ${OUTPUT_SHOWCASE_TS} from ${OUTPUT_LRSTAT}`);
+    return;
   }
 
   const rand = mulberry32(20261213);
   const rows = [];
-  const cleanProjection = [];
   let nextId = 1;
 
   for (const { year, count } of YEAR_COUNTS) {
@@ -485,44 +408,12 @@ function main() {
         collections,
       };
       rows.push(row);
-
-      if (!isVideo && !isVirtualCopy) {
-        cleanProjection.push({
-          year,
-          hour,
-          captureSeconds: hour * 3600 + minute * 60 + second,
-          camera: canonicalCameraName(sensorDb, cam.camera_raw),
-          sensorFormat: classifySensorFormat(cam.cropFactor),
-          lens: lens.name,
-          lensBrand: resolveLensBrand(lens.name),
-          country: hasGps ? dest.country : 'Unknown',
-          city: hasGps ? dest.city : '',
-          hasGps,
-          lat,
-          lon,
-          focal35Raw: focalLength35mmRaw,
-          focal35Bucket: bucketFocalLength(focalLength35mmRaw),
-          apertureBucket: bucketAperture(aperture),
-          shutterBucket: bucketShutter(shutterSeconds),
-          isoBucket: bucketIso(iso),
-          picked: pick === 1,
-          isCropped,
-          hasAiMasks,
-          isHdrEdit: row.is_hdr,
-          hasPointColor,
-          isAiDenoise,
-          hasGenRemove,
-          keywords,
-        });
-      }
     }
   }
 
   const encoder = createPhotoArrowAccumulator();
   for (const row of rows) encoder.append(row);
   const ipcBytes = encoder.finish();
-  const photoCount = rows.filter((r) => !r.is_video).length;
-  const videoCount = rows.filter((r) => r.is_video).length;
   const withGpsCount = rows.filter((r) => r.has_gps).length;
   const withoutGpsCount = rows.length - withGpsCount;
   const lightroomLocationCount = rows.filter((r) => r.location_source === 'lightroom').length;
@@ -550,354 +441,58 @@ function main() {
     .build();
   const pqBytes = writeParquet(Table.fromIPCStream(ipcBytes), properties);
 
+  const tsContent = await generateShowcaseModule(await openAnalyticsCatalog(ipcBytes));
   fs.mkdirSync(PUBLIC_DIR, { recursive: true });
   fs.writeFileSync(OUTPUT_LRSTAT, pqBytes);
-
-  // Build pre-computed showcase chart datasets from cleanProjection (matching default GlobalFilters: media='photos', excludeVirtualCopies=true)
-  const yearCamMap = new Map();
-  const focalApMap = new Map();
-  const countryMap = new Map();
-  const hourMap = new Map();
-  const captureSeconds = [];
-  const lensMap = new Map();
-  const lensBrandLensMap = new Map();
-  const focalCamMap = new Map();
-  const focalCamValuesMap = new Map();
-  const developYearMap = new Map();
-  const sensorYearMap = new Map();
-  const shutterIsoMap = new Map();
-  const keywordMap = new Map();
-  const distinctCameras = new Set();
-  const distinctLenses = new Set();
-  const distinctCountries = new Set();
-
-  for (const p of cleanProjection) {
-    distinctCameras.add(p.camera);
-    distinctLenses.add(p.lens);
-    if (p.country !== 'Unknown') {
-      distinctCountries.add(p.country);
-      countryMap.set(p.country, (countryMap.get(p.country) ?? 0) + 1);
-    }
-
-    const ycKey = `${p.year}:::${p.camera}`;
-    yearCamMap.set(ycKey, (yearCamMap.get(ycKey) ?? 0) + 1);
-
-    if (p.focal35Bucket !== 'Unknown' && p.apertureBucket !== 'Unknown') {
-      const faKey = `${p.focal35Bucket}:::${p.apertureBucket}`;
-      focalApMap.set(faKey, (focalApMap.get(faKey) ?? 0) + 1);
-    }
-
-    hourMap.set(p.hour, (hourMap.get(p.hour) ?? 0) + 1);
-    captureSeconds.push(p.captureSeconds);
-
-    const ls = lensMap.get(p.lens) ?? { total: 0, picks: 0 };
-    ls.total += 1;
-    if (p.picked) ls.picks += 1;
-    lensMap.set(p.lens, ls);
-
-    if (p.lensBrand !== 'Unknown') {
-      const lblKey = `${p.lensBrand}:::${p.lens}`;
-      lensBrandLensMap.set(lblKey, (lensBrandLensMap.get(lblKey) ?? 0) + 1);
-    }
-
-    if (p.focal35Bucket !== 'Unknown') {
-      const fcKey = `${p.focal35Bucket}:::${p.camera}`;
-      focalCamMap.set(fcKey, (focalCamMap.get(fcKey) ?? 0) + 1);
-      const arr = focalCamValuesMap.get(p.camera) ?? [];
-      arr.push(p.focal35Raw);
-      focalCamValuesMap.set(p.camera, arr);
-    }
-
-    const devFeatures = [
-      ['Cropped', p.isCropped],
-      ['AI Masks', p.hasAiMasks],
-      ['HDR Edit', p.isHdrEdit],
-      ['Point Color', p.hasPointColor],
-      ['AI Denoise', p.isAiDenoise],
-      ['Generative Remove', p.hasGenRemove],
-    ];
-    for (const [featName, enabled] of devFeatures) {
-      if (enabled) {
-        const dyKey = `${p.year}:::${featName}`;
-        developYearMap.set(dyKey, (developYearMap.get(dyKey) ?? 0) + 1);
-      }
-    }
-
-    const syKey = `${p.year}:::${p.sensorFormat}`;
-    sensorYearMap.set(syKey, (sensorYearMap.get(syKey) ?? 0) + 1);
-
-    if (p.shutterBucket !== 'Unknown' && p.isoBucket !== 'Unknown') {
-      const siKey = `${p.shutterBucket}:::${p.isoBucket}`;
-      shutterIsoMap.set(siKey, (shutterIsoMap.get(siKey) ?? 0) + 1);
-    }
-
-    for (const kw of p.keywords) {
-      const label = kw.replace(/\b\w/g, (ch) => ch.toUpperCase());
-      keywordMap.set(label, (keywordMap.get(label) ?? 0) + 1);
-    }
-  }
-
-  captureSeconds.sort((a, b) => a - b);
-  const medianSeconds = medianLocalSeconds(captureSeconds);
-
-  // Sort cameras by total descending for consistent legend ordering
-  const camTotals = new Map();
-  for (const [key, cnt] of yearCamMap.entries()) {
-    const [, cam] = key.split(':::');
-    camTotals.set(cam, (camTotals.get(cam) ?? 0) + cnt);
-  }
-  const orderedCameras = Array.from(camTotals.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([c]) => c);
-
-  const yearCameraRows = [];
-  for (const { year } of YEAR_COUNTS) {
-    for (const cam of orderedCameras) {
-      const cnt = yearCamMap.get(`${year}:::${cam}`) ?? 0;
-      if (cnt > 0) {
-        yearCameraRows.push({
-          x_val: String(year),
-          series_val: cam,
-          metric_val: cnt,
-          row_count: cnt,
-        });
-      }
-    }
-  }
-
-  const focalApertureCells = [];
-  for (const [key, cnt] of focalApMap.entries()) {
-    const [x_val, y_val] = key.split(':::');
-    focalApertureCells.push({ x_val, y_val, metric_val: cnt });
-  }
-
-  const countryRows = Array.from(countryMap.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([x_val, cnt]) => ({
-      x_val,
-      series_val: 'Total',
-      metric_val: cnt,
-      row_count: cnt,
-    }));
-
-  const hourRows = Array.from(hourMap.entries())
-    .sort((a, b) => a[0] - b[0])
-    .map(([hr, cnt]) => ({
-      x_val: `${String(hr).padStart(2, '0')}:00`,
-      series_val: 'Total',
-      metric_val: cnt,
-      row_count: cnt,
-      x_median: medianSeconds,
-    }));
-
-  const topLensesPickRows = Array.from(lensMap.entries())
-    .map(([lens, stats]) => ({
-      x_val: lens,
-      series_val: 'Total',
-      metric_val: Math.round((10000 * stats.picks) / stats.total) / 100,
-      row_count: stats.total,
-    }))
-    .sort((a, b) => b.metric_val - a.metric_val)
-    .slice(0, 10);
-
-  // Top Lens Brands stacked by individual Lens
-  const brandTotals = new Map();
-  const lensTotals = new Map();
-  for (const [key, cnt] of lensBrandLensMap.entries()) {
-    const [brand, lens] = key.split(':::');
-    brandTotals.set(brand, (brandTotals.get(brand) ?? 0) + cnt);
-    lensTotals.set(lens, (lensTotals.get(lens) ?? 0) + cnt);
-  }
-  const orderedBrands = Array.from(brandTotals.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([b]) => b);
-  const orderedBrandLenses = Array.from(lensTotals.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 12)
-    .map(([l]) => l);
-  const lensBrandByLensRows = [];
-  for (const brand of orderedBrands) {
-    for (const lens of orderedBrandLenses) {
-      const cnt = lensBrandLensMap.get(`${brand}:::${lens}`) ?? 0;
-      if (cnt > 0) {
-        lensBrandByLensRows.push({
-          x_val: brand,
-          series_val: lens,
-          metric_val: cnt,
-          row_count: cnt,
-        });
-      }
-    }
-  }
-
-  // Multi-series Focal Length (35mm) by Camera with exact per-camera median
-  const focalCameras = orderedCameras.slice(0, 6);
-  const camFocalMedian = new Map();
-  for (const cam of focalCameras) {
-    const vals = (focalCamValuesMap.get(cam) ?? []).slice().sort((a, b) => a - b);
-    const med = medianNumeric(vals);
-    if (med !== null) camFocalMedian.set(cam, med);
-  }
-  const usedFocalBuckets = FOCAL_LENGTH_BUCKET_ORDER.filter((b) =>
-    focalCameras.some((cam) => (focalCamMap.get(`${b}:::${cam}`) ?? 0) > 0)
-  );
-  const focalByCameraRows = [];
-  for (const bucket of usedFocalBuckets) {
-    for (const cam of focalCameras) {
-      const cnt = focalCamMap.get(`${bucket}:::${cam}`) ?? 0;
-      const med = camFocalMedian.get(cam);
-      focalByCameraRows.push({
-        x_val: bucket,
-        series_val: cam,
-        metric_val: cnt,
-        row_count: cnt,
-        ...(med !== undefined ? { x_median: med } : {}),
-      });
-    }
-  }
-
-  // Develop & AI features over time
-  const developSeries = ['Cropped', 'AI Masks', 'HDR Edit', 'Point Color', 'AI Denoise', 'Generative Remove'];
-  const developTimelineRows = [];
-  for (const { year } of YEAR_COUNTS) {
-    for (const feat of developSeries) {
-      const cnt = developYearMap.get(`${year}:::${feat}`) ?? 0;
-      developTimelineRows.push({
-        x_val: String(year),
-        series_val: feat,
-        metric_val: cnt,
-        row_count: cnt,
-      });
-    }
-  }
-
-  // Sensor Format share by year
-  const sensorFormats = ['Full Frame', 'APS-C', '1-inch', 'Compact / Small'];
-  const sensorFormatYearRows = [];
-  for (const { year } of YEAR_COUNTS) {
-    for (const fmt of sensorFormats) {
-      const cnt = sensorYearMap.get(`${year}:::${fmt}`) ?? 0;
-      if (cnt > 0) {
-        sensorFormatYearRows.push({
-          x_val: String(year),
-          series_val: fmt,
-          metric_val: cnt,
-          row_count: cnt,
-        });
-      }
-    }
-  }
-
-  // Shutter x ISO heatmap
-  const shutterIsoCells = [];
-  for (const [key, cnt] of shutterIsoMap.entries()) {
-    const [x_val, y_val] = key.split(':::');
-    shutterIsoCells.push({ x_val, y_val, metric_val: cnt });
-  }
-
-  // Top keywords treemap
-  const keywordRows = Array.from(keywordMap.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([x_val, cnt]) => ({
-      x_val,
-      series_val: 'Total',
-      metric_val: cnt,
-      row_count: cnt,
-    }));
-
-  // GPS cluster points (0.15° grid buckets) matching TravelDashboard GpsPointRow shape
-  const GPS_GRID_STEP = 0.15;
-  const gpsCellMap = new Map();
-  for (const p of cleanProjection) {
-    if (!p.hasGps || p.lat === null || p.lon === null) continue;
-    const cellLat = Math.round(p.lat / GPS_GRID_STEP) * GPS_GRID_STEP;
-    const cellLon = Math.round(p.lon / GPS_GRID_STEP) * GPS_GRID_STEP;
-    const key = `${cellLat.toFixed(4)}:::${cellLon.toFixed(4)}`;
-    let cell = gpsCellMap.get(key);
-    if (!cell) {
-      cell = {
-        latSum: 0,
-        lonSum: 0,
-        cnt: 0,
-        countryCounts: new Map(),
-        cityCounts: new Map(),
-      };
-      gpsCellMap.set(key, cell);
-    }
-    cell.latSum += p.lat;
-    cell.lonSum += p.lon;
-    cell.cnt += 1;
-    cell.countryCounts.set(p.country, (cell.countryCounts.get(p.country) ?? 0) + 1);
-    if (p.city) {
-      cell.cityCounts.set(p.city, (cell.cityCounts.get(p.city) ?? 0) + 1);
-    }
-  }
-  const pickTopLabel = (countsMap, fallback) => {
-    let best = fallback;
-    let bestCnt = -1;
-    for (const [label, cnt] of countsMap.entries()) {
-      if (cnt > bestCnt) {
-        best = label;
-        bestCnt = cnt;
-      }
-    }
-    return best;
-  };
-  const gpsPoints = Array.from(gpsCellMap.values())
-    .map((cell) => ({
-      lat: Number((cell.latSum / cell.cnt).toFixed(4)),
-      lon: Number((cell.lonSum / cell.cnt).toFixed(4)),
-      cnt: cell.cnt,
-      country: pickTopLabel(cell.countryCounts, 'Unknown'),
-      city: pickTopLabel(cell.cityCounts, ''),
-    }))
-    .sort((a, b) => b.cnt - a.cnt);
-
-  const summary = {
-    totalShots: cleanProjection.length,
-    totalItems: rows.length,
-    photoCount,
-    videoCount,
-    camerasCount: distinctCameras.size,
-    lensesCount: distinctLenses.size,
-    countriesCount: distinctCountries.size,
-    yearSpan: `${YEAR_COUNTS[0].year}–${YEAR_COUNTS[YEAR_COUNTS.length - 1].year}`,
-  };
-
-  const tsContent = `// Generated by scripts/generate-sample-catalog.mjs — do not edit manually.
-import type { ExplorerRow, GpsPointRow, HeatmapCell } from './duckdbEngine';
-
-export const SAMPLE_SUMMARY = ${JSON.stringify(summary, null, 2)} as const;
-
-export const SAMPLE_YEAR_CAMERA_ROWS: ExplorerRow[] = ${JSON.stringify(yearCameraRows, null, 2)};
-
-export const SAMPLE_FOCAL_APERTURE_CELLS: HeatmapCell[] = ${JSON.stringify(focalApertureCells, null, 2)};
-
-export const SAMPLE_COUNTRY_ROWS: ExplorerRow[] = ${JSON.stringify(countryRows, null, 2)};
-
-export const SAMPLE_HOUR_ROWS: ExplorerRow[] = ${JSON.stringify(hourRows, null, 2)};
-
-export const SAMPLE_TOP_LENSES_PICK_ROWS: ExplorerRow[] = ${JSON.stringify(topLensesPickRows, null, 2)};
-
-export const SAMPLE_LENS_BRAND_BY_LENS_ROWS: ExplorerRow[] = ${JSON.stringify(lensBrandByLensRows, null, 2)};
-
-export const SAMPLE_FOCAL_BY_CAMERA_ROWS: ExplorerRow[] = ${JSON.stringify(focalByCameraRows, null, 2)};
-
-export const SAMPLE_DEVELOP_TIMELINE_ROWS: ExplorerRow[] = ${JSON.stringify(developTimelineRows, null, 2)};
-
-export const SAMPLE_SENSOR_FORMAT_YEAR_ROWS: ExplorerRow[] = ${JSON.stringify(sensorFormatYearRows, null, 2)};
-
-export const SAMPLE_SHUTTER_ISO_CELLS: HeatmapCell[] = ${JSON.stringify(shutterIsoCells, null, 2)};
-
-export const SAMPLE_KEYWORDS_ROWS: ExplorerRow[] = ${JSON.stringify(keywordRows, null, 2)};
-
-export const SAMPLE_GPS_POINTS: GpsPointRow[] = ${JSON.stringify(gpsPoints, null, 2)};
-`;
-
   fs.writeFileSync(OUTPUT_SHOWCASE_TS, tsContent, 'utf8');
   console.log(
     `Generated ${OUTPUT_LRSTAT} (${(pqBytes.byteLength / 1024).toFixed(1)} KB, ${rows.length} rows) and ${OUTPUT_SHOWCASE_TS}`
   );
 }
 
-main();
+function showcaseSection(name, type, rows) {
+  const entries = rows.map(row => `  ${JSON.stringify(row)},`);
+  return [`export const ${name}: ${type}[] = [`, ...entries, '];'].join('\n');
+}
+
+async function generateShowcaseModule({ engine, close }) {
+  const datasets = {
+    SAMPLE_HOUR_ROWS: 'hour',
+    SAMPLE_ISO_BY_HOUR_CELLS: 'isoByHour',
+    SAMPLE_COUNTRY_ROWS: 'countries',
+    SAMPLE_LOCATION_ROWS: 'locations',
+    SAMPLE_PICK_ROWS: 'picks',
+    SAMPLE_RATING_ROWS: 'ratings',
+    SAMPLE_DENOISE_ROWS: 'denoise',
+    SAMPLE_YEAR_CAMERA_ROWS: 'cameras',
+    SAMPLE_FOCAL_BY_CAMERA_ROWS: 'focal',
+  };
+  const header = `// Generated by scripts/generate-sample-catalog.mjs — do not edit manually.
+import type { ExplorerRow, GpsPointRow, HeatmapResult } from './duckdbEngine';`;
+  const sections = [header];
+  try {
+    for (const [name, key] of Object.entries(datasets)) {
+      const { config, filters } = SHOWCASE_QUERIES[key];
+      const heatmap = config.chartType === 'heatmap';
+      const type = heatmap ? 'HeatmapResult' : 'ExplorerRow';
+      const rows = heatmap
+        ? await engine.queryHeatmap(config.xDim, config.yDim, config.metric, filters, config.hideUnknown)
+        : await engine.queryExplorer(config, filters);
+      sections.push(showcaseSection(name, type, rows));
+    }
+    const { filters, gridStepDeg } = SHOWCASE_CLUSTERS;
+    const { points } = await engine.queryGpsPoints(filters, { gridStepDeg });
+    // Round the averaged coordinates to keep floating-point noise out of the generated source.
+    const clusters = points.map(point => ({
+      ...point,
+      lat: Number(point.lat.toFixed(4)),
+      lon: Number(point.lon.toFixed(4)),
+    })).sort((a, b) => b.cnt - a.cnt || a.lat - b.lat || a.lon - b.lon);
+    sections.push(showcaseSection('SAMPLE_GPS_POINTS', 'GpsPointRow', clusters));
+  } finally {
+    close();
+  }
+  return sections.join('\n\n') + '\n';
+}
+
+await main();

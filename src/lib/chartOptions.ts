@@ -5,7 +5,7 @@ import {
   type XAXisComponentOption,
   type YAXisComponentOption,
 } from './echartsCore';
-import type { ExplorerRow, HeatmapCell } from './duckdbEngine';
+import type { ExplorerRow, GpsPointRow, HeatmapCell } from './duckdbEngine';
 import {
   APERTURE_BUCKET_LIMITS,
   APERTURE_BUCKET_ORDER,
@@ -30,6 +30,7 @@ import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
   ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
+  projectMercatorY,
   projectWorldGeoJsonToMercator,
 } from './gpsMapUtils';
 import type { ColorScaleMode, DimensionKey, ExplorerChartConfig, SortOrder } from '../types/photo';
@@ -1697,6 +1698,102 @@ export function buildCountryMapOption(
           borderColor: tc.mapBorder,
         },
         data: entries,
+      },
+    ],
+  };
+}
+
+// Travel and the lightweight welcome map share the same Mercator camera,
+// point sizing and hover details. Only Travel requeries the grid on zoom.
+export function buildGpsClusterOption(
+  points: GpsPointRow[],
+  theme: 'dark' | 'light',
+  options: {
+    map: string;
+    center: [number, number];
+    zoom: number;
+    maxZoom?: number;
+    dateLine?: number;
+  }
+): EChartsOption {
+  const { map, center, zoom, maxZoom = 200, dateLine } = options;
+  const tc = getThemeColors(theme);
+
+  return {
+    backgroundColor: tc.mapOcean,
+    animation: false,
+    tooltip: {
+      ...mapTooltipStyle(tc),
+      confine: true,
+      formatter: (params: unknown) => {
+        const p = params as {
+          name?: string;
+          data?: { city?: string };
+          value?: unknown;
+        };
+        const country = escapeHtml(p.name || 'Unknown');
+        const city = p.data?.city ? ` · ${escapeHtml(p.data.city)}` : '';
+        const coords = Array.isArray(p.value) ? p.value : [];
+        const cnt = Number(coords[2] ?? 0);
+        return `${country}${city}<br/>Items: <b>${cnt.toLocaleString()}</b>`;
+      },
+    },
+    geo: {
+      map,
+      roam: true,
+      aspectScale: 1,
+      boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
+      scaleLimit: { min: 1, max: maxZoom },
+      center,
+      zoom,
+      tooltip: { show: false },
+      itemStyle: {
+        areaColor: tc.mapArea,
+        borderColor: tc.mapBorder,
+      },
+      emphasis: {
+        label: { show: false },
+        itemStyle: {
+          areaColor: tc.mapArea,
+        },
+      },
+    },
+    series: [
+      {
+        type: 'scatter',
+        coordinateSystem: 'geo',
+        // Scatter inherits the basemap's disabled tooltip unless it opts back in.
+        tooltip: { show: true },
+        animation: false,
+        progressive: 0,
+        data: points.map((pt) => {
+          const lon = Math.abs(pt.lon) === 180 && dateLine !== undefined ? dateLine : pt.lon;
+          return {
+            name: pt.country,
+            city: pt.city,
+            value: [lon, projectMercatorY(pt.lat), pt.cnt],
+          };
+        }),
+        symbolSize: (val: unknown) => {
+          const coords = Array.isArray(val) ? val : [];
+          const cnt = Math.max(0, Number(coords[2] ?? 0));
+          return Math.max(4, Math.min(20, Math.round(4 + Math.log10(cnt + 1) * 5.2)));
+        },
+        itemStyle: {
+          color: tc.gpsPoint,
+          borderColor: tc.gpsPointBorder,
+          borderWidth: 0.75,
+          opacity: 0.85,
+        },
+        emphasis: {
+          scale: 1.35,
+          itemStyle: {
+            color: tc.gpsPointEmphasis,
+            borderColor: tc.gpsPointBorder,
+            borderWidth: 1,
+            opacity: 1,
+          },
+        },
       },
     ],
   };
