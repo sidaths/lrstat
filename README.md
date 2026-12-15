@@ -47,7 +47,7 @@ In-Browser DuckDB-WASM
 
 ### Prerequisites
 
-- **Node.js 20+** and **npm**
+- **Node.js** and **npm**. We recommend the [Node.js version pinned for CI](.node-version).
 
 ### Install & Run Locally
 
