@@ -59,7 +59,9 @@ export interface EChartCardProps {
   mergeOption?: boolean;
   bare?: boolean;
   headerRight?: React.ReactNode;
-  fullscreen?: { isFullscreen: boolean; toggleFullscreen: () => void };
+  fullscreen?: ReturnType<typeof usePanelFullscreen>;
+  /** Show the underlying data inside the fullscreen boundary or as a separate card. */
+  renderDataTable?: (inline: boolean) => ReactNode;
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown }) => void;
   onChartReady?: (chart: ECharts | null) => void;
   onMapViewChange?: (source: 'roam' | 'resize' | 'render') => void;
@@ -128,6 +130,7 @@ export function EChartCard({
   bare = false,
   headerRight,
   fullscreen,
+  renderDataTable,
   onPointClick,
   onChartReady,
   onMapViewChange,
@@ -150,23 +153,25 @@ export function EChartCard({
   const titleRef = useRef(title);
   titleRef.current = title;
   const hostWidthRef = useRef(0);
-  const hasAppliedOptionRef = useRef(false);
+  const appliedOptionRef = useRef<EChartsOption | null>(null);
+  const [renderedOption, setRenderedOption] = useState<EChartsOption | null>(null);
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
   const legendPageRef = useRef(0);
   const legendSelectedRef = useRef<Record<string, boolean>>({});
   const legendNamesKeyRef = useRef('');
   const activeMedianSeriesRef = useRef<string | null>(null);
+  const lastMedianSeriesRef = useRef<string | null>(null);
   const clearMedianRafRef = useRef<number | null>(null);
   const internalHighlightRef = useRef(false);
-  const mapRef = useRef<WorldMapHandle | null>(null);
+  const [map, setMap] = useState<WorldMapHandle | null>(null);
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const showMap = countryMap && !emptyMessage && !mapUnavailable;
   const hasHost = !emptyMessage && !showMap;
   const inspectMedians = hasHost && hasSeriesMedians(option);
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
-  const { isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
+  const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);
@@ -186,6 +191,7 @@ export function EChartCard({
 
   useEffect(() => {
     if (!hasHost) {
+      setRenderedOption(null);
       chartReadyRef.current?.(null);
       return;
     }
@@ -196,9 +202,12 @@ export function EChartCard({
       ? perfMonitor.start('chart', `chart:mount:${titleRef.current}`)
       : null;
     const chart = echarts.init(el);
+    // Canvas export captures the current frame, including any animated clip.
+    // Listen before applying options since static charts can finish inline.
+    if (!bare) chart.on('finished', () => setRenderedOption(appliedOptionRef.current));
     chartRef.current = chart;
     hostWidthRef.current = el.clientWidth || 640;
-    hasAppliedOptionRef.current = false;
+    appliedOptionRef.current = null;
     endMountSpan?.();
     chartReadyRef.current?.(chart);
 
@@ -226,8 +235,11 @@ export function EChartCard({
         return;
       }
       activeMedianSeriesRef.current = nextSeries;
+      if (nextSeries !== null && seriesMedianLabels(optionRef.current).some(item => item.name === nextSeries)) {
+        lastMedianSeriesRef.current = nextSeries;
+      }
       const medianPatch = buildActiveMedianPatch(optionRef.current, nextSeries, {
-        selected: legendSelectedRef.current, previous: prevSeries, containerWidth: hostWidthRef.current,
+        selected: legendSelectedRef.current, previous: lastMedianSeriesRef.current, containerWidth: hostWidthRef.current,
       });
       const legendPatch = buildActiveLegendPatch(
         optionRef.current,
@@ -316,6 +328,10 @@ export function EChartCard({
       const sel = (params as { selected?: Record<string, boolean> })?.selected;
       if (sel) {
         legendSelectedRef.current = { ...legendSelectedRef.current, ...sel };
+        const last = lastMedianSeriesRef.current;
+        if (last !== null && legendSelectedRef.current[last] === false) {
+          lastMedianSeriesRef.current = null;
+        }
         const current = activeMedianSeriesRef.current;
         if (current !== null && legendSelectedRef.current[current] === false) {
           applyActiveMedianSeries(null, true);
@@ -414,7 +430,7 @@ export function EChartCard({
         const h = el.clientHeight;
         if (w <= 0 || h <= 0) return;
         chart.resize();
-        if (hasAppliedOptionRef.current) mapViewChangeRef.current?.('resize');
+        if (appliedOptionRef.current) mapViewChangeRef.current?.('resize');
         if (Math.abs(w - hostWidthRef.current) >= 24) {
           if (optionRef.current.legend) {
             hostWidthRef.current = w;
@@ -422,13 +438,16 @@ export function EChartCard({
               optionRef.current,
               w,
               legendPageRef.current,
-              legendSelectedRef.current
+              legendSelectedRef.current,
+              lastMedianSeriesRef.current
             );
             legendPageRef.current = resolved.page;
             setLegendPage(resolved.page);
             setLegendTotalPages(resolved.totalPages);
             cancelPendingMedianClear();
             activeMedianSeriesRef.current = null;
+            if (medianStatusRef.current) medianStatusRef.current.textContent = '';
+            setRenderedOption(null);
             chart.setOption(
               applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
               mergeOptionRef.current
@@ -441,6 +460,7 @@ export function EChartCard({
             if (adapted !== optionRef.current) {
               cancelPendingMedianClear();
               activeMedianSeriesRef.current = null;
+              setRenderedOption(null);
               chart.setOption(
                 applyAnimationDefaults(adapted),
                 mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
@@ -463,16 +483,18 @@ export function EChartCard({
       }
       cancelPendingMedianClear();
       activeMedianSeriesRef.current = null;
+      lastMedianSeriesRef.current = null;
       ro.disconnect();
-      hasAppliedOptionRef.current = false;
+      appliedOptionRef.current = null;
       chartReadyRef.current?.(null);
       chart.dispose();
       chartRef.current = null;
     };
-  }, [hasHost]);
+  }, [bare, hasHost]);
 
   useEffect(() => {
     if (!chartRef.current || !hasHost) return;
+    setRenderedOption(null);
     if (optionUsesWorldMap(option) && !isWorldMapRegistered()) {
       let cancelled = false;
       void ensureWorldMapRegistered()
@@ -499,13 +521,14 @@ export function EChartCard({
     legendPageRef.current = resolved.page;
     setLegendPage(resolved.page);
     setLegendTotalPages(resolved.totalPages);
-    const isInitial = !hasAppliedOptionRef.current;
-    hasAppliedOptionRef.current = true;
+    const isInitial = !appliedOptionRef.current;
+    appliedOptionRef.current = option;
     if (clearMedianRafRef.current !== null) {
       cancelAnimationFrame(clearMedianRafRef.current);
       clearMedianRafRef.current = null;
     }
     activeMedianSeriesRef.current = null;
+    lastMedianSeriesRef.current = null;
     if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     chartRef.current.setOption(
       applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
@@ -524,7 +547,7 @@ export function EChartCard({
         cancelAnimationFrame(renderedRafId);
       }
     };
-  }, [option, hasHost, mergeOption, worldMapReady]);
+  }, [option, bare, hasHost, mergeOption, worldMapReady]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {
@@ -540,6 +563,7 @@ export function EChartCard({
       clearMedianRafRef.current = null;
     }
     activeMedianSeriesRef.current = null;
+    if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     legendPageRef.current = clamped;
     setLegendPage(clamped);
     const resolved = resolveResponsiveLegend(
@@ -552,7 +576,7 @@ export function EChartCard({
       {
         legend: resolved.option.legend,
         ...buildActiveMedianPatch(optionRef.current, null, {
-          selected: legendSelectedRef.current, containerWidth: hostWidthRef.current,
+          selected: legendSelectedRef.current, previous: lastMedianSeriesRef.current, containerWidth: hostWidthRef.current,
         }),
       },
       { notMerge: false, replaceMerge: ['legend'] }
@@ -561,7 +585,7 @@ export function EChartCard({
 
   const handleDownloadPng = async () => {
     const url = showMap
-      ? await mapRef.current?.exportPng()
+      ? await map?.exportPng()
       : chartRef.current?.getDataURL({
           type: 'png',
           pixelRatio: 2,
@@ -607,7 +631,7 @@ export function EChartCard({
           isFullscreen={isFullscreen}
           loading={loading}
           onFallback={() => setMapUnavailable(true)}
-          onReady={handle => { mapRef.current = handle; }}
+          onReady={setMap}
           onCountryClick={onPointClick ? name => onPointClick({ name }) : undefined}
         />
       </Suspense>
@@ -629,8 +653,8 @@ export function EChartCard({
   }
   if (bare) return content;
 
-  return (
-    <section className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
+  const card = (
+    <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
       <PanelHeader
         title={title}
         subtitle={subtitle}
@@ -656,6 +680,7 @@ export function EChartCard({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
+              disabled={loading || Boolean(emptyMessage) || (showMap ? !map : option !== renderedOption)}
               onClick={handleDownloadPng}
               title="Save chart screenshot (PNG)"
               aria-label={`Save ${title} screenshot as PNG`}
@@ -697,6 +722,8 @@ export function EChartCard({
           </button>
         </div>
       )}
+      {isFullscreen && renderDataTable?.(true)}
     </section>
   );
+  return <>{card}{!isFullscreen && renderDataTable?.(false)}</>;
 }

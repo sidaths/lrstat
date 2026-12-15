@@ -204,7 +204,7 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
     : !pending && values ? 'No lenses need review · Select a source to see each step'
     : inReview ? 'Check unresolved lenses across the whole snapshot.'
     : 'Review for this snapshot or rename across all catalogs.';
-  return <PanelCard containFocus className="camera-review lens-review" title="Lenses" ariaLabel="Lenses"
+  return <PanelCard className="camera-review lens-review" title="Lenses" ariaLabel="Lenses"
     subtitle={summary} onEscape={selection && !busy ? close : undefined}
     headerRight={rename || inRules ? <span className="camera-scope"><Globe2 size={14} /> Applies to all catalogs</span>
       : selection ? <span className="camera-scope">This snapshot only</span>

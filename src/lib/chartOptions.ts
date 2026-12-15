@@ -579,7 +579,8 @@ export function resolveResponsiveLegend(
   option: EChartsOption,
   containerWidth: number,
   page = 0,
-  selected?: Record<string, boolean>
+  selected?: Record<string, boolean>,
+  previousMedian?: string | null
 ): ResponsiveLegendResult {
   if (!option.legend || containerWidth <= 0) {
     return { option, page: 0, totalPages: 1 };
@@ -644,10 +645,10 @@ export function resolveResponsiveLegend(
     };
   }
 
-  // A full refresh restores the initial labels. Reapply legend choices so
-  // a lone visible series keeps its label and a hidden series loses its line.
-  if (selected && Object.values(selected).includes(false)) {
-    const patch = buildActiveMedianPatch(option, null, { selected, containerWidth });
+  // A resize rebuilds the option. Restore the inspected horizontal reference
+  // and keep the line and label consistent with the visible series.
+  if (previousMedian || (selected && Object.values(selected).includes(false))) {
+    const patch = buildActiveMedianPatch(option, null, { selected, previous: previousMedian, containerWidth });
     if (Array.isArray(patch?.series)) {
       const updates = new Map(patch.series.map(s => [s.id, s]));
       next.series = seriesArr.map(s => {

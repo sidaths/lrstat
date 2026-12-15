@@ -157,7 +157,7 @@ export function CleanupReview({
     }
   }
 
-  return <PanelCard containFocus ariaLabel={title} className="camera-review"
+  return <PanelCard ariaLabel={title} className="camera-review"
     onEscape={selected ? close : undefined} title={count === null || showingRules ? title : `${title} (${count})`}
     subtitle={showingRules ? 'Use the pencil to edit a rule. Toggles and deletions take effect immediately.'
       : selected ? 'Preview changes in this snapshot before saving.'

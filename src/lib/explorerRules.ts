@@ -25,7 +25,7 @@ export function metricIssue(
   const { kind } = METRIC_DEFINITIONS[metric];
   const additive = kind === 'count' || kind === 'sum';
   if (chartType === 'pie' || chartType === 'treemap') {
-    return additive ? null : 'Slices require an additive metric. Choose Photo Count or Total Megapixels.';
+    return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
   }
   if (chartType.startsWith('stacked_') && !additive && kind !== 'share') {
     return 'Stacks require additive values or shares. Use a grouped bar for rates and averages.';

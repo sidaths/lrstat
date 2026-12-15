@@ -768,3 +768,184 @@ test('a late camera preview cannot bypass the current merge warning', async t =>
   assert.equal(await merge.isChecked(), false);
   assert.equal(await save.isDisabled(), true);
 });
+
+test('fullscreen Explorer keeps the data and keyboard inside one panel', async t => {
+  const page = await openApp(t, '#/explorer?sample=1');
+  const chart = page.locator('section.card').filter({ has: page.locator('.chart-host') });
+  await chart.locator('canvas').first().waitFor();
+  await chart.getByTitle('Full screen', { exact: true }).click();
+  const panel = page.locator('.card.is-fullscreen');
+  await panel.getByTitle('Show data table').click();
+  await panel.locator('tbody tr').first().waitFor({ timeout: 4000 });
+  assert.equal(await page.locator('.is-fullscreen').count(), 1);
+  for (let step = 0; step < 8; step++) {
+    await page.keyboard.press(step < 5 ? 'Tab' : 'Shift+Tab');
+    assert.ok(await panel.evaluate(el => el.contains(document.activeElement)));
+  }
+  await panel.getByTitle('Hide data table').click();
+  await panel.locator('canvas').first().waitFor();
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.notEqual(await page.evaluate(() => document.body.style.overflow), 'hidden');
+  assert.ok(await chart.getByTitle('Full screen', { exact: true }).evaluate(el => el === document.activeElement));
+});
+
+test('fullscreen card titles and toolbars stay separate at phone widths', async t => {
+  const page = await openApp(t, '#/travel?sample=1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  async function checkHeader(name) {
+    await page.getByRole('button', { name: 'View ' + name + ' full screen', exact: true }).click();
+    const panel = page.locator('.card.is-fullscreen');
+    const fits = await panel.evaluate(el => {
+      const title = el.querySelector('.card-title');
+      const toolbar = el.querySelector('.card-toolbar');
+      return title.scrollWidth <= title.clientWidth + 1 &&
+        toolbar.getBoundingClientRect().top >= title.getBoundingClientRect().bottom &&
+        el.scrollWidth <= el.clientWidth + 1;
+    });
+    assert.ok(fits, name);
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+  }
+  await checkHeader('GPS & Location Breakdown');
+  await page.getByRole('link', { name: 'Chart Explorer' }).click();
+  await page.locator('#exp-save-title').fill('A deliberately long custom chart title');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('link', { name: 'Custom Board' }).click();
+  await checkHeader('A deliberately long custom chart title');
+});
+
+test('Explorer keeps the inspected horizontal median across chart layouts', async t => {
+  const route = '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=camera&e.m=avg_focal_length_35mm&e.median=y';
+  const page = await openApp(t, route);
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const plot = page.locator('.chart-host');
+  const full = page.getByTitle('Full screen', { exact: true });
+  const defaultSeries = 'iPhone XS';
+  const inspectedSeries = 'Hasselblad DJI Mavic 2 Pro';
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const expectLine = (name, reading, labelShown, minWidth = 0, maxWidth = Infinity) =>
+    page.waitForFunction(({ echarts, name, reading, labelShown, minWidth, maxWidth }) => {
+      const plot = document.querySelector('.chart-host');
+      const chart = plot && echarts.getInstanceByDom(plot);
+      if (!chart || chart.getWidth() < minWidth || chart.getWidth() > maxWidth) return false;
+      const visibleLines = chart.getOption()?.series?.filter(({ markLine }) =>
+        markLine?.data[0]?.lineStyle.opacity === 1) ?? [];
+      if (visibleLines.length !== 1) return false;
+      const [series] = visibleLines;
+      const marker = series.markLine.data[0];
+      return series.name === name && marker.yAxis === reading && marker.label.show === labelShown;
+    }, { echarts, name, reading, labelShown, minWidth, maxWidth });
+  const inspect = async () => {
+    await plot.press('ArrowDown');
+    await plot.press('ArrowDown');
+    await expectLine(inspectedSeries, 28, true);
+    await full.focus();
+    await expectLine(inspectedSeries, 28, false);
+  };
+
+  await expectLine(defaultSeries, 39, false);
+  await inspect();
+  await full.click();
+  await expectLine(inspectedSeries, 28, false, 1200);
+  await page.keyboard.press('Escape');
+  await expectLine(inspectedSeries, 28, false, 0, 1000);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectLine(inspectedSeries, 28, false, 0, 390);
+  await page.getByRole('button', { name: 'Next legend page' }).click();
+  await expectLine(inspectedSeries, 28, false);
+  await page.getByRole('button', { name: 'Previous legend page' }).click();
+
+  const toggleSeries = name => plot.evaluate(async (el, seriesName) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    echarts.getInstanceByDom(el).dispatchAction({ type: 'legendToggleSelect', name: seriesName });
+  }, name);
+  await toggleSeries(inspectedSeries);
+  await expectLine(defaultSeries, 39, false);
+  await toggleSeries(inspectedSeries);
+  await expectLine(defaultSeries, 39, false);
+
+  await inspect();
+  await page.evaluate(fragment => { location.hash = fragment; }, route.replace('avg_focal_length_35mm', 'avg_iso'));
+  await expectLine(defaultSeries, 400, false);
+});
+
+test('clicking a Color Labels bar applies and clears the filter on both dashboards', async t => {
+  const page = await openApp(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const card = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: 'Color Labels', exact: true }),
+  });
+  const plot = card.locator('.chart-host');
+  const count = page.locator('.kpi-value').first();
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const clickGreen = async onlyGreen => {
+    await plot.scrollIntoViewIfNeeded();
+    const host = await plot.elementHandle();
+    const position = await page.waitForFunction(({ echarts, host, onlyGreen }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const option = chart?.getOption();
+      const labels = option?.yAxis?.[0]?.data?.map(item => item.value ?? item) ?? [];
+      const index = labels.indexOf('Green');
+      if (index < 0 || (labels.length === 1) !== onlyGreen || !chart.getZr().animation.isFinished()) {
+        return false;
+      }
+      const item = option.series[0].data[index];
+      const [left, y] = chart.convertToPixel({ seriesIndex: 0 }, [0, index]);
+      const [right] = chart.convertToPixel({ seriesIndex: 0 }, [item.value ?? item, index]);
+      const bounds = host.getBoundingClientRect();
+      return { x: bounds.left + (left + right) / 2, y: bounds.top + y };
+    }, { echarts, host, onlyGreen });
+    const { x, y } = await position.jsonValue();
+    await position.dispose();
+    await host.dispose();
+    await page.mouse.click(x, y);
+  };
+
+  for (const dashboard of ['Overview', 'Culling & Tags']) {
+    await page.getByRole('link', { name: dashboard, exact: true }).click();
+    await card.getByText('Click a bar to filter by color label', { exact: true }).waitFor();
+    const unfiltered = new URL(page.url()).hash;
+    await count.filter({ hasText: /^3,415$/ }).waitFor();
+    await clickGreen(false);
+    await count.filter({ hasText: /^300$/ }).waitFor();
+    assert.equal(new URL(page.url()).hash, unfiltered + '&color=Green');
+    await clickGreen(true);
+    await count.filter({ hasText: /^3,415$/ }).waitFor();
+    assert.equal(new URL(page.url()).hash, unfiltered);
+  }
+});
+
+test('Tab reaches a scrollable table before wrapping in fullscreen', async t => {
+  const page = await openApp(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const title = 'Parameter Averages by Year';
+  await page.getByRole('button', { name: 'View ' + title + ' full screen' }).click();
+  const table = page.getByRole('region', { name: title });
+  await table.locator('tbody tr').first().waitFor();
+  await page.keyboard.press('Tab');
+  await table.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+  await page.keyboard.press('Tab');
+  await page.getByTitle('Exit full screen (Esc)').and(page.locator(':focus')).waitFor();
+});
+
+test('chart screenshots wait for the whole line to render', async t => {
+  const page = await openApp(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=camera');
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const png = page.getByTitle('Save chart screenshot (PNG)');
+  // A canvas exists while ECharts is still revealing the series from left to right.
+  const ready = await page.waitForFunction(echarts => {
+    const host = document.querySelector('.chart-host');
+    const chart = host && echarts.getInstanceByDom(host);
+    if (!chart?.getOption()?.xAxis?.[0]?.data?.length) return false;
+    const button = document.querySelector('button[aria-label$="screenshot as PNG"]');
+    if (!button || button.disabled) return false;
+    return { complete: chart.getZr().animation.isFinished() };
+  }, echarts);
+  assert.deepEqual(await ready.jsonValue(), { complete: true });
+  const [file] = await Promise.all([page.waitForEvent('download'), png.click()]);
+  assert.match(file.suggestedFilename(), /\.png$/);
+});
