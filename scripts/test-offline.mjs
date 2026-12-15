@@ -145,6 +145,7 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
     assert.ok(offset < 4, 'active slide should stay centred');
   }
   await checkSlide(1);
+  assert.equal(await track.evaluate(el => el.getAnimations().length), 0);
   await page.clock.fastForward(5000);
   await checkSlide(1);
   await track.press('ArrowLeft');
@@ -169,42 +170,78 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
 async function autoplayPage(t) {
   const { page, button } = await localPage(t);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.clock.install();
   await page.goto(origin);
-  const active = page.locator('.carousel-slide[data-active=true]');
+  const track = page.locator('.carousel-track');
+  const active = track.locator('.carousel-slide[data-active=true]');
   await active.locator('canvas').first().waitFor();
-  async function afterInterval(number) {
-    await page.clock.fastForward(4050);
-    await page.clock.runFor(400); // Finish any running slide transition.
-    assert.equal(await active.getAttribute('aria-label'), `${number} of 12`);
+  await track.evaluate(el => el.scrollIntoView({ block: 'center' }));
+
+  // A drifting target never becomes stable enough for locator.hover().
+  async function pointAt(target) {
+    const box = await target.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   }
-  return { page, button, active, afterInterval };
+  async function advanceTo(number) {
+    // Seek close to the end of the native animation. Leave the hand-off,
+    // fast scroll and settling to the browser.
+    await page.waitForFunction(() => !document.querySelector('.carousel-track').style.scrollSnapType);
+    const jump = await track.evaluate(async el => {
+      const slide = el.querySelector('[data-active=true]');
+      const [drift] = el.getAnimations();
+      if (drift.playState !== 'running') throw new Error('Autoplay should be running');
+      drift.currentTime = drift.effect.getTiming().duration - 100;
+      const left = slide.getBoundingClientRect().left;
+      await new Promise(resolve => drift.addEventListener('finish', resolve, { once: true }));
+      return slide.getBoundingClientRect().left - left;
+    });
+    assert.ok(Math.abs(jump) < 3, `Drift jumped ${jump}px on hand-off to scrolling`);
+    await page.waitForFunction(n => {
+      const track = document.querySelector('.carousel-track');
+      return !track.style.scrollSnapType &&
+        track.querySelector('[data-active=true]').getAttribute('aria-label') === n + ' of 12';
+    }, number, { timeout: 2500 });
+  }
+  return { page, button, active, track, pointAt, advanceTo };
 }
 
-test('welcome autoplay pauses only over the active chart, excluding its header and neighbours', async t => {
-  const { page, active, afterInterval } = await autoplayPage(t);
-  await active.locator('.carousel-chart-wrap').hover();
-  await afterInterval(1);
-  await active.locator('h4').hover();
-  await afterInterval(2);
+test('welcome autoplay freezes the drift on the live chart and resumes from that position', async t => {
+  const { page, active, track, pointAt, advanceTo } = await autoplayPage(t);
+  const label = active.getByText('Paused', { exact: true });
+  const position = async () => (await active.boundingBox()).x;
+  const start = await position();
+  await page.waitForTimeout(650);
+  const moving = await position();
+  assert.ok(start - moving > 1 && start - moving < 15, 'the active slide should drift slowly left');
+  await pointAt(active.locator('.carousel-chart-wrap'));
+  await label.waitFor({ timeout: 1500 });
+  const stopped = await position();
+  await page.waitForTimeout(400);
+  assert.ok(Math.abs(await position() - stopped) < 1);
+  assert.equal(await track.evaluate(el => el.getAnimations()[0].playState), 'paused');
+  await pointAt(active.locator('h4'));
+  await label.waitFor({ state: 'hidden' });
+  await page.waitForTimeout(400);
+  assert.ok(await position() < stopped - 1, 'leaving the chart must continue the same drift');
+  await advanceTo(2);
 
   const chart = await active.locator('.carousel-chart-wrap').boundingBox();
   await page.mouse.move(chart.x - 100, chart.y + chart.height / 2);
   assert.equal(await page.locator('.carousel-slide[data-active=false]:hover').count(), 1);
-  await afterInterval(3);
+  await advanceTo(3);
 });
 
 test('welcome autoplay continues with focus on the track or controls unless manually paused', async t => {
-  const { page, button, afterInterval } = await autoplayPage(t);
-  await page.getByRole('group', { name: 'Chart slides' }).focus();
-  await afterInterval(2);
+  const { page, button, active, track, advanceTo } = await autoplayPage(t);
+  await track.focus();
+  await advanceTo(2);
   await button('Next chart').click();
-  await afterInterval(4);
+  await advanceTo(4);
   await button('Pause auto-advance').click();
   await page.mouse.move(1, 1);
-  await afterInterval(4);
+  await active.getByText('Paused', { exact: true }).waitFor({ timeout: 1500 });
+  assert.equal(await track.evaluate(el => el.getAnimations()[0].playState), 'paused');
   await button('Resume auto-advance').click();
-  await afterInterval(5);
+  await advanceTo(5);
 });
 
 test('rapid arrow presses keep the visible charts mounted during a transition', async t => {
