@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import {
   Camera,
   Check,
+  CloudDownload,
+  CloudUpload,
   Compass,
   Download,
   FolderUp,
@@ -9,9 +11,12 @@ import {
   Info,
   LayoutDashboard,
   Link2,
+  LogOut,
   Monitor,
   Moon,
   MoreVertical,
+  RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -21,8 +26,11 @@ import {
   Wand2,
   Wrench,
 } from 'lucide-react';
+import type { CloudAccount } from '../lib/cloudStorage/types';
+import type { CloudAuthStatus } from '../lib/cloudStorage/useCloudStorage';
 import { nextThemePreference } from '../lib/theme';
 import { BrandLogo } from './BrandLogo';
+import { CloudAvatar } from './CloudAvatar';
 import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/photo';
 import { TAB_TITLES, type ActiveTab } from '../lib/urlState';
 
@@ -44,6 +52,12 @@ interface HeaderProps {
   onClearSnapshot: () => void;
   onExportWorkspace: () => void;
   onImportWorkspace: (file: File) => void;
+  cloudStatus: CloudAuthStatus;
+  cloudAccount: CloudAccount | null;
+  cloudProviderLabel: string;
+  onCloudSignIn: () => void;
+  onCloudSignOut: () => void;
+  onOpenCloudDialog: (mode: 'save' | 'load') => void;
 }
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
@@ -58,7 +72,30 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
 ];
 
 function enabledMenuItems(menu: HTMLDivElement | null) {
-  return Array.from(menu?.querySelectorAll<HTMLButtonElement>('button[role]:not(:disabled)') ?? []);
+  return Array.from(menu?.querySelectorAll<HTMLElement>('button[role]:not(:disabled), a[role]') ?? []);
+}
+
+function GoogleMarkIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.52 12.27c0-.85-.08-1.67-.22-2.46H12v4.65h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28v-3.1H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.38l4-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0 7.31 0 3.25 2.69 1.28 6.62l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"
+      />
+    </svg>
+  );
 }
 
 export function Header({
@@ -79,6 +116,12 @@ export function Header({
   onClearSnapshot,
   onExportWorkspace,
   onImportWorkspace,
+  cloudStatus,
+  cloudAccount,
+  cloudProviderLabel,
+  onCloudSignIn,
+  onCloudSignOut,
+  onOpenCloudDialog,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
@@ -131,7 +174,7 @@ export function Header({
     }
 
     const items = enabledMenuItems(menuRef.current);
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const current = items.indexOf(document.activeElement as HTMLElement);
     if (key === 'Home' || (key === 'ArrowDown' && current < 0)) {
       items[0]?.focus();
     } else if (key === 'End' || (key === 'ArrowUp' && current < 0)) {
@@ -258,13 +301,22 @@ export function Header({
           <button
             ref={menuTriggerRef}
             type="button"
-            className="btn btn-icon"
+            className={`btn btn-icon${cloudAccount ? ' header-avatar-btn' : ''}`}
             aria-label="More actions"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
+            title={
+              cloudAccount
+                ? `${cloudAccount.displayName || cloudAccount.email} (${cloudProviderLabel}) — More actions`
+                : 'More actions'
+            }
             onClick={() => setMenuOpen((o) => !o)}
           >
-            <MoreVertical size={16} aria-hidden="true" />
+            {cloudAccount ? (
+              <CloudAvatar account={cloudAccount} size="sm" expired={cloudStatus === 'expired'} />
+            ) : (
+              <MoreVertical size={16} aria-hidden="true" />
+            )}
           </button>
 
           {menuOpen && (
@@ -410,6 +462,112 @@ export function Header({
                   );
                 })}
               </div>
+
+              <div className="header-menu-divider" role="separator" />
+
+              <a
+                href="privacy.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                role="menuitem"
+                tabIndex={-1}
+                className="header-menu-item"
+                onClick={() => closeMenu()}
+              >
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>Privacy Policy</span>
+              </a>
+
+              <div className="header-menu-divider" role="separator" />
+
+              {!cloudAccount ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="header-menu-item"
+                  disabled={cloudStatus === 'signing_in'}
+                  onClick={() => {
+                    closeMenu();
+                    onCloudSignIn();
+                  }}
+                >
+                  <GoogleMarkIcon />
+                  <span>{cloudStatus === 'signing_in' ? 'Signing in…' : 'Sign in with Google'}</span>
+                </button>
+              ) : (
+                <>
+                  <div className="header-menu-account">
+                    <CloudAvatar account={cloudAccount} size="sm" expired={cloudStatus === 'expired'} />
+                    <div className="header-menu-account-text">
+                      <div className="header-menu-account-name">{cloudAccount.displayName}</div>
+                      <div className="header-menu-account-sub">
+                        {cloudStatus === 'expired'
+                          ? 'Session expired'
+                          : cloudAccount.email || cloudProviderLabel}
+                      </div>
+                    </div>
+                  </div>
+
+                  {cloudStatus === 'expired' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item"
+                      onClick={() => {
+                        closeMenu();
+                        onCloudSignIn();
+                      }}
+                    >
+                      <RefreshCw size={15} aria-hidden="true" />
+                      <span>Reconnect {cloudProviderLabel}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="header-menu-item"
+                    onClick={() => {
+                      closeMenu();
+                      onOpenCloudDialog('save');
+                    }}
+                  >
+                    <CloudUpload size={15} aria-hidden="true" />
+                    <span>Save to {cloudProviderLabel}…</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="header-menu-item"
+                    onClick={() => {
+                      closeMenu();
+                      onOpenCloudDialog('load');
+                    }}
+                  >
+                    <CloudDownload size={15} aria-hidden="true" />
+                    <span>Load from {cloudProviderLabel}…</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="header-menu-item header-menu-item-danger"
+                    onClick={() => {
+                      closeMenu();
+                      onCloudSignOut();
+                    }}
+                  >
+                    <LogOut size={15} aria-hidden="true" />
+                    <span>Sign out</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
 

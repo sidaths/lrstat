@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel } from './components/CacheBootPanel';
+import { CloudStorageDialog } from './components/CloudStorageDialog';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
@@ -9,6 +10,7 @@ import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { WorkspaceRecoveryBanner } from './components/WorkspaceRecoveryBanner';
 import { WelcomeView } from './components/WelcomeView';
 import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
+import { useCloudStorage } from './lib/cloudStorage/useCloudStorage';
 import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
 import { useCatalogSession } from './lib/useCatalogSession';
 import type { CatalogFile } from './lib/catalogSources';
@@ -63,9 +65,11 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
+  const [cloudDialog, setCloudDialog] = useState<{ mode: 'save' | 'load' } | null>(null);
   const [ingestProgress, setIngestProgress] = useState<IngestProgress | null>(null);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
+  const cloud = useCloudStorage();
 
   useEffect(() => subscribeSystemTheme(setSystemTheme), []);
   useEffect(() => {
@@ -233,9 +237,26 @@ export function App() {
         onClearSnapshot={() => void handleClearCachedCatalog()}
         onExportWorkspace={() => exportWorkspaceJson(workspace)}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
+        cloudStatus={cloud.status}
+        cloudAccount={cloud.account}
+        cloudProviderLabel={cloud.providerLabel}
+        onCloudSignIn={() => void cloud.signIn()}
+        onCloudSignOut={() => void cloud.signOut()}
+        onOpenCloudDialog={(mode) => {
+          cloud.clearError();
+          setCloudDialog({ mode });
+        }}
       />
 
       <main className="app-main" inert={operation === 'clear' || operation === 'workspace'}>
+        {cloud.error && !cloudDialog && (
+          <div className="sample-banner" role="alert">
+            <span>{cloud.error}</span>
+            <button type="button" className="btn btn-sm" onClick={cloud.clearError}>
+              Dismiss
+            </button>
+          </div>
+        )}
         {recovery && (
           <WorkspaceRecoveryBanner
             recovery={recovery}
@@ -422,6 +443,27 @@ export function App() {
 
       {viewLinkOpen && (
         <ViewLinkDialog state={navigation} onClose={() => setViewLinkOpen(false)} />
+      )}
+
+      {cloudDialog && (
+        <CloudStorageDialog
+          initialMode={cloudDialog.mode}
+          onClose={() => setCloudDialog(null)}
+          cloud={cloud}
+          catalog={catalog}
+          workspace={workspace}
+          busy={operation !== null}
+          onLoadSnapshotFile={async (file) => {
+            try {
+              await session.importFile({ kind: 'snapshot', file, progress: setIngestProgress });
+            } finally {
+              setIngestProgress(null);
+            }
+          }}
+          onLoadWorkspaceFile={async (file) => {
+            await session.importWorkspace(file);
+          }}
+        />
       )}
 
       <CatalogInfoDialog
