@@ -3,27 +3,30 @@ import {
   buildCountryMapData, buildCountryMapOption, buildGpsClusterOption, buildHeatmapEChartOption, buildSeriesOption,
 } from './chartOptions';
 import type { ExplorerRow } from './duckdbEngine';
+import { buildDevelopTimelineOption } from './developTimeline';
 import type { EChartsOption } from './echartsCore';
 import { DEFAULT_ECHARTS_WORLD_ZOOM, ECHARTS_MERCATOR_WORLD_CENTER } from './gpsMapUtils';
 import {
   SAMPLE_COUNTRY_ROWS,
   SAMPLE_DENOISE_ROWS,
+  SAMPLE_DEVELOP_TIMELINE,
   SAMPLE_FOCAL_BY_CAMERA_ROWS,
   SAMPLE_GPS_POINTS,
   SAMPLE_HOUR_ROWS,
   SAMPLE_ISO_BY_HOUR_CELLS,
   SAMPLE_LOCATION_ROWS,
+  SAMPLE_OVERVIEW_CAMERA_ROWS,
   SAMPLE_PICK_ROWS,
   SAMPLE_RATING_ROWS,
   SAMPLE_YEAR_CAMERA_ROWS,
 } from './sampleShowcaseData';
-import { SHOWCASE_CLUSTERS, SHOWCASE_QUERIES } from './showcaseQueries';
+import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from './showcaseQueries';
 import { createNavigation, formatHash } from './urlState';
 
 export const SHOWCASE_MAP = 'showcase-world';
 
 export interface ShowcaseSlide {
-  id: keyof typeof SHOWCASE_QUERIES | 'clusters';
+  id: keyof typeof SHOWCASE_QUERIES | 'clusters' | 'develop';
   title: string;
   caption: string;
   build: (theme: ResolvedTheme) => EChartsOption;
@@ -36,6 +39,14 @@ export function showcaseHref(id: ShowcaseSlide['id']): string {
     state.tab = 'travel';
     state.filters = SHOWCASE_CLUSTERS.filters;
     state.travel.mode = 'gps';
+  } else if (id === 'develop') {
+    state.tab = 'develop';
+    state.filters = SHOWCASE_DEVELOP.filters;
+    state.timelineMode = 'line';
+  } else if (id === 'yearCamera') {
+    state.tab = 'overview';
+    state.filters = SHOWCASE_QUERIES.yearCamera.filters;
+    state.yearCameraMode = 'stacked_bar';
   } else {
     state.tab = id === 'countries' ? 'travel' : 'explorer';
     state.filters = SHOWCASE_QUERIES[id].filters;
@@ -67,15 +78,16 @@ function locationDonut(theme: ResolvedTheme): EChartsOption {
 
 // Automatic thinning can hide the very hours or ranges a caption compares.
 // Reserve space for rotated ticks above the legend or colour scale on phones.
-function showAllTicks(option: EChartsOption, narrowBottom: number, wideBottom: number): EChartsOption {
+function showAllTicks(option: EChartsOption, narrowBottom: number, wideBottom?: number): EChartsOption {
   option.media = [
     { query: { maxWidth: 580 }, option: {
       grid: { bottom: narrowBottom },
       xAxis: { axisLabel: { interval: 0, rotate: 90, fontSize: 10 } },
     } },
     { option: {
-      grid: { bottom: wideBottom },
-      xAxis: { axisLabel: { interval: 0, rotate: 30, fontSize: 12 } },
+      // Eight short years fit horizontally with the dashboard's legend spacing.
+      ...(wideBottom !== undefined && { grid: { bottom: wideBottom } }),
+      xAxis: { axisLabel: { interval: 0, rotate: wideBottom === undefined ? 0 : 30, fontSize: 12 } },
     } },
   ];
   return option;
@@ -102,6 +114,14 @@ export const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
         SAMPLE_ISO_BY_HOUR_CELLS, theme, undefined, undefined, undefined, colorScale, metric
       ), 76, 64);
     },
+  },
+  {
+    id: 'yearCamera',
+    title: 'How much do I rely on one camera?',
+    caption: 'The Canon took 55% of my photos in 2019. In 2024, the Sony led with just 21%.',
+    build: theme => showAllTicks(
+      buildSeriesOption(SHOWCASE_QUERIES.yearCamera.config, SAMPLE_OVERVIEW_CAMERA_ROWS, theme), 96
+    ),
   },
   {
     id: 'countries',
@@ -138,6 +158,12 @@ export const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
     caption: 'Just over half of my edited photos have no stars. That’s 1,006 out of 1,938.',
     build: theme => buildSeriesOption(SHOWCASE_QUERIES.ratings.config,
       SAMPLE_RATING_ROWS.map(row => ({ ...row, x_val: row.x_val.replace(' ★', '★') })), theme),
+  },
+  {
+    id: 'develop',
+    title: 'Which edits appear in my newer photos?',
+    caption: 'By capture year, AI Masks first appear in 2022, AI Denoise in 2023 and Generative Remove in 2024.',
+    build: theme => showAllTicks(buildDevelopTimelineOption(SAMPLE_DEVELOP_TIMELINE, 'line', theme), 96),
   },
   {
     id: 'denoise',

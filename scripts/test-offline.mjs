@@ -45,8 +45,8 @@ async function localPage(t, { hasTouch = false, deviceScaleFactor = 1 } = {}) {
   return { page, count, button, paths, blocked };
 }
 
-const showcaseOrder = ['hour', 'isoByHour', 'countries', 'clusters', 'picks', 'ratings',
-  'denoise', 'locations', 'cameras', 'focal'];
+const showcaseOrder = ['hour', 'isoByHour', 'yearCamera', 'countries', 'clusters', 'picks',
+  'ratings', 'develop', 'denoise', 'locations', 'cameras', 'focal'];
 const showcaseSlide = (page, id) => page.locator(`.carousel-slide[data-slide="${id}"]`);
 const showcaseMarker = (page, id) => page.locator('.carousel-marker').nth(showcaseOrder.indexOf(id));
 const sampleRequests = paths => [...paths].filter(path => /duckdb|\/sample\.lrstat$/.test(path));
@@ -159,7 +159,7 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
     assert.equal(pause.y, next.y);
     const rows = await page.locator('.carousel-marker').evaluateAll(markers =>
       new Set(markers.map(el => el.offsetTop)).size);
-    assert.equal(rows, 1, 'all ten markers should stay on one row');
+    assert.equal(rows, 1, 'all slide markers should stay on one row');
     if (wrapped) {
       assert.ok(example.y >= pause.y + pause.height);
     } else {
@@ -189,8 +189,8 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
     const title = await current.locator('h4').innerText();
     const example = page.getByRole('link', { name: 'Explore this example: ' + title, exact: true });
     const href = await example.getAttribute('href');
-    const map = id === 'countries' || id === 'clusters';
-    assert.ok(href.startsWith(map ? '#/travel?sample=1' : '#/explorer?sample=1'));
+    const tabs = { yearCamera: 'overview', develop: 'develop', countries: 'travel', clusters: 'travel' };
+    assert.ok(href.startsWith(`#/${tabs[id] ?? 'explorer'}?sample=1`));
     await page.waitForFunction(name => window.__lrstatPerf.getReport().spans
       .some(span => span.name === 'chart:setOption:' + name), title);
   }
@@ -225,7 +225,7 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
   await checkControls(true);
   await showcaseMarker(page, 'ratings').tap();
   await checkSlide('ratings');
-  for (const width of [375, 400]) {
+  for (const width of [320, 375, 400, 430, 476]) {
     await page.setViewportSize({ width, height: 800 });
     await checkControls(true);
   }
@@ -437,7 +437,7 @@ test('welcome autoplay freezes the drift on the live chart and resumes from that
   const chart = await active.locator('.carousel-chart-wrap').boundingBox();
   await page.mouse.move(chart.x - 100, chart.y + chart.height / 2);
   assert.equal(await page.locator('.carousel-slide[data-active=false]:hover').count(), 1);
-  await advanceTo('countries');
+  await advanceTo('yearCamera');
 });
 
 test('welcome autoplay continues with focus on the track or controls unless manually paused', async t => {
@@ -445,13 +445,13 @@ test('welcome autoplay continues with focus on the track or controls unless manu
   await track.focus();
   await advanceTo('isoByHour');
   await button('Next chart').click();
-  await advanceTo('clusters');
+  await advanceTo('countries');
   await button('Pause auto-advance').click();
   await page.mouse.move(1, 1);
   await active.getByText('Paused', { exact: true }).waitFor({ timeout: 1500 });
   assert.equal(await track.evaluate(el => el.getAnimations()[0].playState), 'paused');
   await button('Resume auto-advance').click();
-  await advanceTo('picks');
+  await advanceTo('clusters');
 });
 
 test('rapid arrow presses keep the visible charts mounted during a transition', async t => {

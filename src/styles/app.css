@@ -1542,20 +1542,35 @@
   gap: 5px;
 }
 
-/* Reserve both label widths so applying a filter cannot wrap the toolbar. */
-.map-viewport-filter-btn span {
-  grid-area: 1 / 2;
+/* Reserve the update, return and clear controls' footprint in every state.
+   Wrapping the toolbar would change the fullscreen viewport being filtered. */
+.map-viewport-filter {
+  inline-size: 152px;
 }
 
-.map-viewport-filter-btn span[aria-hidden='true'] {
-  visibility: hidden;
+.map-controls .map-viewport-filter button {
+  padding-inline: 5px;
 }
 
-.map-controls .map-viewport-filter-btn[aria-pressed='true'] {
+.map-viewport-filter-btn {
+  flex: 1;
+  grid-auto-flow: column;
+  justify-content: center;
+}
+
+.map-controls .map-viewport-filter-btn[aria-pressed='true'],
+.map-controls .map-viewport-filter-clear {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
   box-shadow: none;
+}
+
+@container (max-width: 280px) {
+  /* Keep the zoom controls alongside the area filter on narrow phones. */
+  .map-controls .segmented button {
+    padding-inline: 5px;
+  }
 }
 
 @container (max-width: 540px) {
@@ -1660,7 +1675,7 @@
 
 /* The map's three control groups need their own row before the title
    runs out of room. Keep card queries active in fullscreen too. */
-@container (max-width: 680px) {
+@container (max-width: 732px) {
   .world-map-card .card-header.has-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -1717,12 +1732,12 @@
   border: 1px solid var(--border-subtle);
 }
 
-/* MapLibre fits the vertical extent of Mercator into its container even
-   when zooming out. A tall card must still be able to show all longitudes. */
+/* WorldMapView fits the overview, then raises this limit as the user
+   zooms in. A regional view can be taller than the map is wide. */
 .gps-map-host > .world-map-canvas {
   position: absolute;
   inset: 0;
-  max-block-size: min(100cqi, var(--map-height, 100cqi));
+  max-block-size: var(--map-height, 100cqi);
   margin-block: auto;
 }
 
@@ -2528,7 +2543,13 @@
 }
 
 .carousel-chart-wrap {
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
+}
+
+.carousel-chart-wrap .chart-legend-pager {
+  margin-block-start: 4px;
 }
 
 .carousel-slide[data-active='false'] .carousel-chart-wrap {
@@ -2630,15 +2651,20 @@
 }
 
 /* Keep the three transport controls together without shrinking tap targets. */
-@container (width < 424px) {
+@container (width < 476px) {
   .carousel-footer-bar { padding-inline: 8px; }
   .carousel-markers { gap: 0; }
   .carousel-pause-btn { margin-inline-start: 0; }
 }
 
-@container (width < 382px) {
+@container (width < 430px) {
   .carousel-nav-group { flex-wrap: wrap; }
   .carousel-markers { order: -1; flex-basis: 100%; }
+}
+
+@container (width < 316px) {
+  .carousel-footer-bar { padding-inline: 0; }
+  .carousel-marker[aria-current='true'] { inline-size: 24px; }
 }
 
 .carousel-explore {

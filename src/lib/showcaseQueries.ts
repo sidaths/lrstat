@@ -1,5 +1,5 @@
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
-import { DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
+import { DEFAULT_EXPLORER_CONFIG, OVERVIEW_YEAR_CAMERA } from './explorerOptions';
 import { configureExplorer } from './explorerRules';
 import { createDefaultFilters } from './sqlQueryBuilder';
 
@@ -17,8 +17,11 @@ export const SHOWCASE_CLUSTERS = {
   gridStepDeg: 1.5,
 };
 
-// Each welcome chart and its link to Explorer use the same query and population.
+export const SHOWCASE_DEVELOP = { filters: createDefaultFilters() };
+
+// Each welcome chart and its sample link use the same query and population.
 export const SHOWCASE_QUERIES = {
+  yearCamera: { config: OVERVIEW_YEAR_CAMERA, filters: createDefaultFilters() },
   hour: showcaseQuery({ chartType: 'area', xDim: 'hour', breakdownDim: 'none' }),
   isoByHour: showcaseQuery({ chartType: 'heatmap', xDim: 'hour', yDim: 'year', metric: 'median_iso' }),
   countries: showcaseQuery({ chartType: 'world_map', xDim: 'country', sortOrder: 'metric_desc' }),

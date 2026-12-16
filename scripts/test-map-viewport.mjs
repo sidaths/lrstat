@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { registerTravelCountryCases } from './travel-country-cases.mjs';
 
 let browser, server, origin;
 before(async () => {
@@ -36,7 +37,7 @@ async function openMap(t, canvas, query = '') {
       };
     });
   }
-  await page.goto(origin + '/scripts/map-viewport.html' + query);
+  await page.goto(origin + (query.startsWith('/#/') ? query : '/scripts/map-viewport.html' + query));
   const stage = page.locator('.gps-map-stage');
   const button = name => page.getByRole('button', { name, exact: true });
   const subtitle = page.locator('.world-map-card .card-subtitle');
@@ -51,10 +52,115 @@ async function openMap(t, canvas, query = '') {
       return (option?.geo?.[0] ?? option?.series?.[0])?.map === 'world';
     });
   }
-  return { page, errors, stage, button, subtitle, waitForItems };
+  const clickMapCentre = async text => {
+    const map = stage.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').first();
+    await map.scrollIntoViewIfNeeded();
+    // The count can arrive before the country tiles or points are painted.
+    await page.waitForFunction(({ el, text }) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent('mousemove', {
+        bubbles: true, clientX: left + width / 2, clientY: top + height / 2,
+      }));
+      return el.closest('.gps-map-stage').textContent.includes(text);
+    }, { el: await map.elementHandle(), text });
+    await map.click();
+  };
+  return { page, errors, stage, button, subtitle, waitForItems, clickMapCentre };
 }
 
+registerTravelCountryCases(openMap);
+
 for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} zooms into a mixed GPS cluster without picking a country`, async t => {
+    const { page, errors, button, subtitle, waitForItems, clickMapCentre } =
+      await openMap(t, renderer === 'ECharts', '?mixed');
+    await button('Clusters').click();
+    await waitForItems(3);
+    if (renderer === 'ECharts') {
+      // A wheel gesture can take the fallback close to its zoom limit.
+      // The marker click must keep zooming in, even at that scale.
+      await page.evaluate(() => {
+        const chart = window.getChart();
+        chart.dispatchAction({
+          type: 'geoRoam', componentType: 'geo', geoIndex: 0,
+          originX: chart.getWidth() / 2, originY: chart.getHeight() / 2,
+          zoom: 190 / chart.getOption().geo[0].zoom,
+        });
+      });
+      await subtitle.filter({ hasText: '190.0×' }).waitFor();
+      await waitForItems(3);
+    }
+    const zoom = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
+    await clickMapCentre('2 countries · 3 cities');
+    await page.waitForFunction(previous =>
+      !document.querySelector('.world-map-card .card-subtitle').textContent.includes(previous), zoom);
+    await waitForItems(3);
+    const nextZoom = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
+    const number = text => Number(text.replace(/[z×]/g, ''));
+    assert.ok(number(nextZoom) > number(zoom), `${zoom} → ${nextZoom}`);
+    assert.equal(await page.locator('main').getAttribute('data-countries'), null);
+    assert.deepEqual(errors, []);
+  });
+
+  test(`${renderer} can return to, update and clear a selected area after moving`, async t => {
+    const { page, errors, stage, button, waitForItems } =
+      await openMap(t, renderer === 'ECharts', '?dateline#bookmark');
+    const selection = () => page.locator('main').getAttribute('data-selection');
+    const clear = button('Clear map viewport location filter');
+    const update = button('Update map area filter to current view');
+    const back = button('Return to selected area');
+    await waitForItems(2);
+    await button('Filter catalog to items in current map view').click();
+    const applied = await selection();
+    assert.equal(await clear.innerText(), 'Clear filter');
+    await button('View World Photo Coverage full screen').click();
+    await page.setViewportSize({ width: 320, height: 720 });
+    // Wait for the renderer to finish resizing before starting a new gesture.
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.gps-map-stage');
+      const canvas = stage.querySelector('canvas');
+      return canvas.clientHeight === stage.clientHeight && canvas.clientWidth === stage.clientWidth;
+    });
+    await button('Reset map zoom').click();
+    await update.and(page.locator('button:disabled')).waitFor();
+    assert.equal(await selection(), applied);
+    assert.ok(await clear.isEnabled());
+    const header = page.locator('.world-map-card .card-header');
+    assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await back.click();
+    await page.waitForFunction(() => history.state.bounds !== null);
+    assert.deepEqual(await page.evaluate(() => history.state.bounds), JSON.parse(applied));
+    assert.equal(await selection(), applied);
+    await waitForItems(2);
+
+    await button('Zoom in map').click();
+    await update.and(page.locator('button:enabled')).waitFor();
+    await page.waitForFunction(() => window.travelChanges.length === 3);
+    assert.equal(await selection(), applied);
+    const height = await stage.evaluate(el => el.clientHeight);
+    await update.click();
+    assert.notEqual(await selection(), applied);
+    assert.equal(await clear.innerText(), 'Clear filter');
+    assert.equal(await stage.evaluate(el => el.clientHeight), height);
+
+    // The same portrait panel should recover the exact selected edges,
+    // both from another regional view and from the shorter world canvas.
+    for (const move of ['Zoom in map', 'Reset map zoom']) {
+      const before = await page.evaluate(() => window.travelChanges.length);
+      await button(move).click();
+      await page.waitForFunction(n => window.travelChanges.length > n, before);
+      await back.click();
+      await page.locator('.map-viewport-filter-btn').filter({ hasText: 'Clear filter' }).waitFor({ timeout: 3000 });
+    }
+    await button('Reset map zoom').click();
+    await update.and(page.locator('button:disabled')).waitFor();
+    await clear.click();
+    await waitForItems(3);
+    assert.equal(await selection(), 'null');
+    assert.ok(await button('Filter catalog to items in current map view').isDisabled());
+    assert.deepEqual(errors, []);
+  });
+
   test(`${renderer} restores Travel history without recording layout changes`, async t => {
     const canvas = renderer === 'ECharts';
     const { page, errors, stage, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark');
@@ -218,6 +324,45 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     await waitForItems(1);
   });
 }
+
+test('MapLibre fills tall panels after zooming and centres the whole world on reset', async t => {
+  const { page, stage, button, waitForItems, errors } = await openMap(t, false, '?dateline#bookmark');
+  await waitForItems(2);
+  const canvas = stage.locator('.maplibregl-canvas');
+  const fillsStage = () => page.waitForFunction(() => {
+    const panel = document.querySelector('.gps-map-stage');
+    const map = panel.querySelector('.maplibregl-canvas');
+    return panel.clientHeight > 0 && map.clientHeight === panel.clientHeight &&
+      map.clientWidth === panel.clientWidth;
+  }, null, { timeout: 5000 });
+
+  // A bookmarked region should fill the panel even when its height exceeds
+  // its width. Test the painted canvas, not just the expanding outer frame.
+  await button('View World Photo Coverage full screen').click();
+  for (const viewport of [{ width: 920, height: 1200 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    assert.ok(await stage.evaluate(el => el.clientHeight > el.clientWidth));
+    await fillsStage();
+  }
+  assert.deepEqual(await page.evaluate(() => window.travelChanges), []);
+
+  await button('Countries').click();
+  await button('Reset map zoom').click();
+  await button('Zoom out map').and(page.locator('button:disabled')).waitFor();
+  const overview = await canvas.boundingBox();
+  const panel = await stage.boundingBox();
+  assert.ok(overview.height < panel.width);
+  assert.ok(Math.abs(overview.y + overview.height / 2 - panel.y - panel.height / 2) < 1);
+
+  await button('Zoom in map').click();
+  await button('Zoom in map').click();
+  await fillsStage();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await fillsStage();
+  await button('Exit full screen for World Photo Coverage').click();
+  await fillsStage();
+  assert.deepEqual(errors, []);
+});
 
 test('ECharts draws both date-line spellings on the visible edge of a cached grid', async t => {
   const { page, errors, button, waitForItems } = await openMap(t, true, '?dateline');

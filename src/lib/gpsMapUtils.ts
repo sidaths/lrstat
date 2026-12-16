@@ -19,6 +19,7 @@ export const MAPLIBRE_TILE_SIZE = 512;
 export const MERCATOR_MAX_LAT = 85;
 export const ECHARTS_DEFAULT_BOX_FIT = 0.8;
 export const DEFAULT_ECHARTS_WORLD_ZOOM = 1.18;
+export const MAX_ECHARTS_WORLD_ZOOM = 200;
 
 // Reset fits both axes, so on a short card the height decides the zoom.
 // Ask the camera for that fit even when an earlier, larger panel set a
@@ -322,10 +323,22 @@ export function computeGpsPointRadius(cnt: number): number {
   return Math.max(2.5, Math.min(10.5, Number(raw.toFixed(2))));
 }
 
-export interface GpsPointFeatureProperties {
-  cnt: number;
-  country: string;
-  city: string;
+type ClusterLocation = Omit<GpsPointRow, 'lat' | 'lon' | 'cnt'>;
+
+export function isMixedCountryCluster(point: ClusterLocation): boolean {
+  return !!(point.countryCount || point.hasUnknownCountry);
+}
+
+export function gpsClusterLabel(point: ClusterLocation): string {
+  const countries = point.countryCount
+    ? `${point.countryCount.toLocaleString()} countries`
+    : point.hasUnknownCountry ? '1 country' : point.country;
+  const cities = point.cityCount ? `${point.cityCount.toLocaleString()} cities` : point.city;
+  return [countries + (point.hasUnknownCountry ? ' + unknown' : ''), cities]
+    .filter(Boolean).join(' · ');
+}
+
+export interface GpsPointFeatureProperties extends Omit<GpsPointRow, 'lat' | 'lon'> {
   radius: number;
 }
 
@@ -347,18 +360,16 @@ export interface GpsPointFeatureCollection {
 export function gpsPointsToGeoJson(points: readonly GpsPointRow[]): GpsPointFeatureCollection {
   return {
     type: 'FeatureCollection',
-    features: points.map((pt, idx) => ({
+    features: points.map(({ lat, lon, ...point }, idx) => ({
       type: 'Feature',
       id: idx,
       geometry: {
         type: 'Point',
-        coordinates: [pt.lon, pt.lat],
+        coordinates: [lon, lat],
       },
       properties: {
-        cnt: pt.cnt,
-        country: pt.country,
-        city: pt.city,
-        radius: computeGpsPointRadius(pt.cnt),
+        ...point,
+        radius: computeGpsPointRadius(point.cnt),
       },
     })),
   };
@@ -560,7 +571,9 @@ export function computeEChartsGeoViewFromBounds(
 
   const zoomX = lonSpanAtZoom1 / Math.max(0.05, fit.maxLon - fit.minLon);
   const zoomY = mercYSpanAtZoom1 / Math.max(0.05, maxY - minY);
-  const zoom = Math.max(1, Math.min(180, Number(Math.min(zoomX, zoomY).toFixed(4))));
+  // Rounding a fit up can clip an item right on the selected edge (notably
+  // ±180°). Allow for floating-point error in the inverse pixel transform.
+  const zoom = Math.max(1, Math.min(MAX_ECHARTS_WORLD_ZOOM, Math.min(zoomX, zoomY) * (1 - 1e-10)));
   return { zoom, center };
 }
 

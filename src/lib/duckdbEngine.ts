@@ -331,6 +331,11 @@ export interface GpsPointRow {
   cnt: number;
   country: string;
   city: string;
+  /** Counts are present only for multiple known places in one cell. */
+  countryCount?: number;
+  cityCount?: number;
+  /** Some, but not all, photos in the cell lack a country. */
+  hasUnknownCountry?: true;
 }
 
 export interface LocationStats {
@@ -1259,17 +1264,35 @@ export class DuckDbEngine {
     const cond = this.buildGpsMapWhere(filters, options?.bounds);
     const limit = Math.max(100, Math.min(8000, options?.limit ?? 3500));
 
+    // A marker can filter by country only if every photo has that country.
+    // Group repeated place names before normalising and counting them. Carry
+    // coordinate sums so every photo still weighs equally in the centroid.
+    type Cell = GpsPointRow & { countries: number; cities: number; missing_country: boolean };
     const [rows, totalPhotosInView] = await Promise.all([
-      this.runRows<GpsPointRow>(`
+      this.runRows<Cell>(`
+        WITH locations AS (
+          SELECT
+            CAST(FLOOR(lat / ${gridStepDeg}) AS BIGINT) AS lat_cell,
+            CAST(FLOOR(lon / ${gridStepDeg}) AS BIGINT) AS lon_cell,
+            SUM(lat) AS lat_sum, SUM(lon) AS lon_sum, COUNT(*) AS photos,
+            CASE WHEN LOWER(country) NOT IN ('', 'unknown') THEN country END AS known_country,
+            CASE WHEN LOWER(TRIM(city)) NOT IN ('', 'unknown') THEN TRIM(city) END AS known_city
+          FROM photos_clean
+          ${cond}
+          GROUP BY lat_cell, lon_cell, country, city
+        )
         SELECT
-          AVG(lat) AS lat,
-          AVG(lon) AS lon,
-          COUNT(*) AS cnt,
-          ANY_VALUE(country) AS country,
-          COALESCE(ANY_VALUE(NULLIF(city, '')), '') AS city
-        FROM photos_clean
-        ${cond}
-        GROUP BY CAST(FLOOR(lat / ${gridStepDeg}) AS BIGINT), CAST(FLOOR(lon / ${gridStepDeg}) AS BIGINT)
+          SUM(lat_sum) / SUM(photos) AS lat,
+          SUM(lon_sum) / SUM(photos) AS lon,
+          SUM(photos)::BIGINT AS cnt,
+          COUNT(DISTINCT known_country) AS countries,
+          -- Namesakes across a border are distinct cities.
+          COUNT(DISTINCT (known_country, known_city)) FILTER (WHERE known_city IS NOT NULL) AS cities,
+          COUNT(known_country) < COUNT(*) AS missing_country,
+          COALESCE(MIN(known_country), 'Unknown') AS country,
+          CASE WHEN COUNT(known_city) = COUNT(*) THEN MIN(known_city) ELSE '' END AS city
+        FROM locations
+        GROUP BY lat_cell, lon_cell
         ORDER BY cnt DESC
         LIMIT ${limit}
       `,
@@ -1279,13 +1302,20 @@ export class DuckDbEngine {
     ]);
 
     return {
-      points: rows.map((r) => ({
-        lat: Number(r.lat),
-        lon: Number(r.lon),
-        cnt: Number(r.cnt),
-        country: String(r.country ?? 'Unknown'),
-        city: String(r.city ?? ''),
-      })),
+      points: rows.map((r): GpsPointRow => {
+        const hasUnknownCountry = r.missing_country && r.countries > 0;
+        const mixed = r.countries > 1 || hasUnknownCountry;
+        return {
+          lat: Number(r.lat),
+          lon: Number(r.lon),
+          cnt: Number(r.cnt),
+          country: mixed ? 'Unknown' : r.country,
+          city: mixed || r.cities > 1 ? '' : r.city,
+          ...(r.countries > 1 && { countryCount: r.countries }),
+          ...(r.cities > 1 && { cityCount: r.cities }),
+          ...(hasUnknownCountry && { hasUnknownCountry: true }),
+        };
+      }),
       totalPhotosInView,
       gridStepDeg,
       truncated: rows.length >= limit,

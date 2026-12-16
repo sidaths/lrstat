@@ -5,7 +5,7 @@ import { buildCountryMapData, buildCountryMapOption } from '../chartOptions';
 import { buildWorldGeoJson } from '../geoLookup';
 import { DEFAULT_ECHARTS_WORLD_ZOOM, ECHARTS_MERCATOR_WORLD_CENTER, projectMercatorY } from '../gpsMapUtils';
 import { SAMPLE_COUNTRY_ROWS } from '../sampleShowcaseData';
-import { SHOWCASE_CLUSTERS, SHOWCASE_QUERIES } from '../showcaseQueries';
+import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../showcaseQueries';
 import { SHOWCASE_MAP, SHOWCASE_SLIDES, showcaseHref, type ShowcaseSlide } from '../showcaseSlides';
 import { parseUrlState } from '../urlState';
 
@@ -24,8 +24,17 @@ describe('welcome previews', () => {
       expect(state.travel).toMatchObject({ mode: 'gps', bounds: null });
       return;
     }
+    if (id === 'develop') {
+      expect(state.tab).toBe('develop');
+      expect(state.timelineMode).toBe('line');
+      expect(state.filters).toEqual(SHOWCASE_DEVELOP.filters);
+      return;
+    }
     expect(state.filters).toEqual(SHOWCASE_QUERIES[id].filters);
-    if (id === 'countries') {
+    if (id === 'yearCamera') {
+      expect(state.tab).toBe('overview');
+      expect(state.yearCameraMode).toBe('stacked_bar');
+    } else if (id === 'countries') {
       expect(state.tab).toBe('travel');
       expect(state.travel.mode).toBe('choropleth');
     } else {
@@ -36,13 +45,14 @@ describe('welcome previews', () => {
 
   it('follows the country map with clusters and covers every graphical family', () => {
     expect(SHOWCASE_SLIDES.map(({ id }) =>
-      id === 'clusters' ? id : SHOWCASE_QUERIES[id].config.chartType
+      id === 'clusters' ? id : id === 'develop' ? 'line' : SHOWCASE_QUERIES[id].config.chartType
     )).toEqual([
-      'area', 'heatmap', 'world_map', 'clusters', 'hbar', 'treemap', 'stacked_bar_100', 'pie', 'stacked_bar', 'line',
+      'area', 'heatmap', 'stacked_bar', 'world_map', 'clusters', 'hbar', 'treemap',
+      'line', 'stacked_bar_100', 'pie', 'stacked_bar', 'line',
     ]);
   });
 
-  it.each(['dark', 'light'] as const)('builds the ten previews in the %s theme', theme => {
+  it.each(['dark', 'light'] as const)('builds the previews in the %s theme', theme => {
     const chart = (id: ShowcaseSlide['id']) => slide(id).build(theme);
     expect(chart('hour').series).toMatchObject([
       { type: 'line', areaStyle: expect.any(Object) },
@@ -88,6 +98,15 @@ describe('welcome previews', () => {
       { name: 'No Denoise', stack: 'total' }, { name: 'AI Denoise', stack: 'total' },
     ]);
     const cameras = ['Canon EOS 5D Mark IV', 'Sony α7R III'];
+    const years = Array.from({ length: 8 }, (_, i) => String(2019 + i));
+    expect(chart('yearCamera')).toMatchObject({
+      xAxis: { data: years },
+      series: Array.from({ length: 7 }, () => ({ type: 'bar', stack: 'total' })),
+    });
+    expect(chart('develop')).toMatchObject({
+      xAxis: { data: years },
+      series: Array.from({ length: 7 }, () => ({ type: 'line', stack: undefined })),
+    });
     expect(chart('cameras').series).toMatchObject(cameras.map(name => ({ name, stack: 'total' })));
     const focal = chart('focal');
     expect(Array.isArray(focal.series) && focal.series.slice(0, 2))
@@ -139,7 +158,7 @@ describe('welcome previews', () => {
       const offsets = SHOWCASE_SLIDES.map((_, idx) =>
         computeCyclicSlideOffset(idx, anchor, count)
       ).sort((a, b) => a - b);
-      expect(offsets).toEqual([-5, -4, -3, -2, -1, 0, 1, 2, 3, 4]);
+      expect(offsets).toEqual(Array.from({ length: count }, (_, i) => i - Math.floor(count / 2)));
     }
   });
 });

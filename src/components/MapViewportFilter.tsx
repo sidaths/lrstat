@@ -1,4 +1,4 @@
-import { Filter } from 'lucide-react';
+import { Filter, FilterX, LocateFixed, X } from 'lucide-react';
 import type { GpsViewportBounds } from '../lib/duckdbEngine';
 import { boundsNearlyEqual, isSubGlobalBounds } from '../lib/gpsMapUtils';
 
@@ -6,33 +6,55 @@ interface MapViewportFilterProps {
   bounds?: GpsViewportBounds;
   applied: GpsViewportBounds | null;
   onChange: (bounds: GpsViewportBounds | null) => void;
+  onReturn: () => void;
 }
 
-export function MapViewportFilter({ bounds, applied, onChange }: MapViewportFilterProps) {
-  const active = boundsNearlyEqual(bounds, applied, 1e-6);
-  const disabled = !active && !isSubGlobalBounds(bounds);
-  const action = active
-    ? 'Clear map viewport location filter'
+const clearLabel = 'Clear map viewport location filter';
+const returnLabel = 'Return to selected area';
+
+export function MapViewportFilter({ bounds, applied, onChange, onReturn }: MapViewportFilterProps) {
+  // A pan, resize or reset moves the camera but leaves the catalog filtered.
+  const matches = boundsNearlyEqual(bounds, applied, 1e-6);
+  const moved = applied !== null && !matches;
+  const disabled = !matches && !isSubGlobalBounds(bounds);
+  const action = matches ? clearLabel : moved
+    ? 'Update map area filter to current view'
     : 'Filter catalog to items in current map view';
 
   return (
-    <div className="segmented" role="group" aria-label="Map viewport filter">
+    <div className="segmented map-viewport-filter" role="group" aria-label="Map viewport filter">
       <button
         type="button"
         className="map-viewport-filter-btn"
-        aria-pressed={active}
+        aria-pressed={matches}
         disabled={disabled}
         title={disabled ? 'Zoom in to filter by map area' : action}
         aria-label={action}
         onClick={() => {
-          if (active) onChange(null);
+          if (matches) onChange(null);
           else if (bounds && !disabled) onChange(bounds);
         }}
       >
-        <Filter size={13} aria-hidden="true" />
-        <span aria-hidden={active}>Filter view</span>
-        <span aria-hidden={!active}>Filtered</span>
+        {matches && <FilterX size={13} aria-hidden="true" />}
+        {!applied && <Filter size={13} aria-hidden="true" />}
+        {matches ? 'Clear filter' : moved ? 'Update area' : 'Filter view'}
       </button>
+      {moved && (
+        <>
+          <button type="button" aria-label={returnLabel} title={returnLabel} onClick={onReturn}>
+            <LocateFixed size={13} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="map-viewport-filter-clear"
+            aria-label={clearLabel}
+            title={clearLabel}
+            onClick={() => onChange(null)}
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </>
+      )}
     </div>
   );
 }

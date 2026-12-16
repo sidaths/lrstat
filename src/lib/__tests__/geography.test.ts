@@ -67,6 +67,47 @@ it('preserves location evidence while filtering all GPS-inferred countries toget
   }
 });
 
+it('labels GPS cells only from locations shared by the whole group', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  let id = 0;
+  function cell(lon: number, places: [country: string, city: string][]) {
+    for (const [country_raw, city] of places) {
+      encoder.append({ ...photo(++id, 49, lon), country_raw, city });
+    }
+  }
+  // The same city name on either side of a border denotes two places.
+  cell(1, [['Canada', 'Bridge'], ['United States', 'Bridge'], ['United States of America', 'Bridge']]);
+  // Counts and coordinates must weight repeated places by their photo count.
+  encoder.append({ ...photo(++id, 49.5, 1.5), country_raw: 'Canada', city: 'Bridge' });
+  cell(2, [['England', ' London '], ['United Kingdom', 'London'], ['United Kingdom', 'Oxford']]);
+  cell(3, [['Canada', 'North'], ['Canada', '   '], ['Canada', 'Unknown']]);
+  cell(4, [['Canada', 'North'], ['Unknown', '']]);
+  cell(5, [['', 'Harbour'], ['Unknown', 'Harbour']]);
+  cell(6, [['Canada', 'North'], ['United States', '']]);
+  cell(7, [['Canada', 'North'], ['United States', 'North'], ['unknown', ' UNKNOWN ']]);
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const filters = createDefaultFilters();
+    const options = { gridStepDeg: 1 };
+    const result = await engine.queryGpsPoints(filters, options);
+    expect(result.totalPhotosInView).toBe(id);
+    expect(result.points[0].cnt).toBe(4);
+    expect(result.points.sort((a, b) => a.lon - b.lon)).toEqual([
+      { lat: 49.125, lon: 1.125, cnt: 4, country: 'Unknown', city: '', countryCount: 2, cityCount: 2 },
+      { lat: 49, lon: 2, cnt: 3, country: 'United Kingdom', city: '', cityCount: 2 },
+      { lat: 49, lon: 3, cnt: 3, country: 'Canada', city: '' },
+      { lat: 49, lon: 4, cnt: 2, country: 'Unknown', city: '', hasUnknownCountry: true },
+      { lat: 49, lon: 5, cnt: 2, country: 'Unknown', city: 'Harbour' },
+      { lat: 49, lon: 6, cnt: 2, country: 'Unknown', city: '', countryCount: 2 },
+      { lat: 49, lon: 7, cnt: 3, country: 'Unknown', city: '', countryCount: 2, cityCount: 2, hasUnknownCountry: true },
+    ]);
+    const us = await engine.queryGpsPoints({ ...filters, countries: ['United States'] }, options);
+    expect(us.points).toContainEqual({ lat: 49, lon: 1, cnt: 2, country: 'United States', city: 'Bridge' });
+  } finally {
+    close();
+  }
+});
+
 describe('GPS analytics across the antimeridian', () => {
   const defaults = createDefaultFilters();
   const wrapped: GpsViewportBounds = { minLat: -20, maxLat: 20, minLon: 170, maxLon: -170 };

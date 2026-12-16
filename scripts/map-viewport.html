@@ -13,6 +13,7 @@
   import { duckdbEngine } from '/src/lib/duckdbEngine';
   import { createDefaultCleanupRules } from '/src/lib/defaultCleanupRules';
   import { createDefaultFilters } from '/src/lib/sqlQueryBuilder';
+  import { ECHARTS_MERCATOR_WORLD_CENTER, unprojectMercatorY } from '/src/lib/gpsMapUtils';
 
   // After two zoom steps the wide panel includes all three photos. Only
   // the middle one fits a 525 px panel. No snapshot or extension download.
@@ -20,7 +21,12 @@
   const encoder = createPhotoArrowAccumulator();
   const longitudes = location.search === '?dateline' ? [-180, 180, 150] : [-68, 0, 68];
   longitudes.forEach((lon, i) => {
-    encoder.append({ ...row, id: i + 1, has_gps: true, lat: 40 + i, lon });
+    // Put a single mixed-country grid cell at the centre of either renderer.
+    const locationData = location.search === '?mixed' ? {
+      lat: unprojectMercatorY(ECHARTS_MERCATOR_WORLD_CENTER[1]), lon: 0,
+      country_raw: i ? 'France' : 'Spain', city: ['A', 'B', 'C'][i],
+    } : { lat: 40 + i, lon };
+    encoder.append({ ...row, id: i + 1, has_gps: true, ...locationData });
   });
   await duckdbEngine.loadFromArrowIPC(encoder.finish(), createDefaultCleanupRules());
 
@@ -54,6 +60,7 @@
         setTravel(next);
       } : undefined,
       onCrossFilter(patch) {
+        if (patch.countries) document.querySelector('main').dataset.countries = JSON.stringify(patch.countries);
         document.querySelector('main').dataset.selection = JSON.stringify(patch.locationBounds);
         setFilters(current => ({ ...current, ...patch }));
       },

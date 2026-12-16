@@ -69,6 +69,34 @@ test('a welcome example opens its filtered chart and Exit Sample returns to the 
   assert.equal(hash(page), '');
 });
 
+for (const [id, marker, tab, title] of [
+  ['yearCamera', /Go to slide .*one camera/, 'Overview', 'Shots per Year by Camera Model'],
+  ['develop', /Go to slide .*Which edits/, 'Develop & AI', 'Develop & AI Feature Adoption by Year'],
+]) {
+  test(`the welcome ${id} example opens the same seven series in ${tab}`, async t => {
+    const page = await start(t, '');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const readSeries = async host => {
+      const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+      const result = await page.waitForFunction(({ el, core: { echarts } }) => {
+        const option = echarts.getInstanceByDom(el)?.getOption();
+        if (option?.series?.length !== 7 || !option.series[0].data.length) return false;
+        return {
+          years: option.xAxis[0].data,
+          series: option.series.map(({ name, type, stack, data }) => ({ name, type, stack, data })),
+        };
+      }, { el: await host.elementHandle(), core });
+      return result.jsonValue();
+    };
+    await page.getByRole('button', { name: marker }).click();
+    const preview = await readSeries(page.locator(`[data-slide="${id}"][data-active=true] .chart-host`));
+    await page.getByRole('link', { name: /^Explore this example/ }).click();
+    await active(page, tab);
+    const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title }) });
+    assert.deepEqual(await readSeries(card.locator('.chart-host')), preview);
+  });
+}
+
 test('the welcome clusters open Travel on all 3,008 geotagged photos', async t => {
   const page = await start(t, '');
   await page.emulateMedia({ reducedMotion: 'reduce' });

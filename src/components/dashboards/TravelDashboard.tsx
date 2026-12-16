@@ -32,7 +32,9 @@ import {
   DEFAULT_MAPLIBRE_ZOOM,
   ECHARTS_MERCATOR_WORLD_CENTER,
   gridStepForMercatorZoom,
+  isMixedCountryCluster,
   isSubGlobalBounds,
+  MAX_ECHARTS_WORLD_ZOOM,
   padBounds,
   pointInGpsBounds,
   unprojectMercatorY,
@@ -443,8 +445,10 @@ export function TravelDashboard({
     };
   }, [filters]);
 
+  const soleCountry = filters.countries.length === 1 ? filters.countries[0] : null;
   const handleCountryClick = (country: string) => {
-    if (country && country !== 'Unknown') onCrossFilter({ countries: [country] });
+    if (!country || country === 'Unknown') return;
+    onCrossFilter({ countries: country === soleCountry ? [] : [country] });
   };
 
   const handleDownloadMapPng = async () => {
@@ -462,7 +466,7 @@ export function TravelDashboard({
 
   const canvasMinZoom = mapMode === 'choropleth' ? DEFAULT_ECHARTS_WORLD_ZOOM : 1;
   const minZoom = useCanvas ? canvasMinZoom : view.minZoom;
-  const adjustMapZoom = (factor: number | 'reset') => {
+  const adjustMapZoom = (factor: number | 'reset', center?: [number, number]) => {
     if (!useCanvas) {
       const handle = mapRef.current;
       if (factor === 'reset') handle?.resetView();
@@ -474,8 +478,8 @@ export function TravelDashboard({
     if (!chart) return;
     const reset = factor === 'reset';
     const zoom = reset ? DEFAULT_ECHARTS_WORLD_ZOOM :
-      Math.max(canvasMinZoom, Math.min(180, Math.round(view.zoom * factor * 100) / 100));
-    const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : { zoom };
+      Math.max(canvasMinZoom, Math.min(MAX_ECHARTS_WORLD_ZOOM, Math.round(view.zoom * factor * 100) / 100));
+    const patch = reset ? { zoom, center: ECHARTS_MERCATOR_WORLD_CENTER } : center ? { zoom, center } : { zoom };
     chart.setOption(mapMode === 'gps' ? { geo: patch } : { series: [patch] });
     const live = readFallbackView();
     if (live?.bounds) recordCamera(live.bounds);
@@ -516,6 +520,18 @@ export function TravelDashboard({
     }
   };
   useEffect(restoreCamera, [target, useCanvas, mapMode, restoreRevision]);
+
+  const returnToArea = () => {
+    const bounds = filters.locationBounds;
+    if (!bounds) return;
+    discardPending();
+    mapRef.current?.cancelMotion();
+    // A passive resize can move the visible edges without changing the
+    // bookmark. Refit even in that case, without adding duplicate history.
+    committed.current = undefined;
+    if (!sameCamera(target, bounds)) changeTravel({ bounds });
+    setRestoreRevision(n => n + 1);
+  };
 
   const applyViewport = (requested: GpsViewportBounds | null) => {
     // Back should remove the filter before undoing the preceding wheel gesture.
@@ -619,7 +635,8 @@ export function TravelDashboard({
     : mapLoading || !visibleGpsStats?.items;
   const countrySubtitle = countryMapLoading ? 'Loading countries…'
     : worldRows.length === 0 ? 'No matching items with country names'
-    : `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · click a country to filter`;
+    : `${worldRows.length.toLocaleString()} ${worldRows.length === 1 ? 'country' : 'countries'} · ` +
+      (soleCountry ? 'click again to clear' : 'click a country to filter');
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
       countrySubtitle
@@ -652,12 +669,14 @@ export function TravelDashboard({
         bounds={activeMapBounds}
         applied={filters.locationBounds}
         onChange={applyViewport}
+        onReturn={returnToArea}
       />
       <div className="segmented" role="group" aria-label="Map zoom controls">
         <button
           type="button"
           aria-label="Zoom in map"
           title="Zoom in"
+          disabled={useCanvas && view.zoom >= MAX_ECHARTS_WORLD_ZOOM}
           onClick={() => adjustMapZoom(2)}
         >
           <Plus size={13} aria-hidden="true" />
@@ -822,7 +841,15 @@ export function TravelDashboard({
               fullscreen={worldCardFullscreen}
               onChartReady={chart => { chartRef.current = chart; }}
               onMapViewChange={readFallbackView}
-              onPointClick={point => handleCountryClick(point.name)}
+              onPointClick={({ name, value, dataIndex }) => {
+                if (mapMode === 'choropleth') return handleCountryClick(name);
+                // Ignore clicks on the underlying atlas in Clusters mode.
+                if (dataIndex === undefined || !Array.isArray(value)) return;
+                const point = gpsPoints[dataIndex];
+                if (!point) return;
+                if (isMixedCountryCluster(point)) adjustMapZoom(2, [value[0], value[1]]);
+                else handleCountryClick(point.country);
+              }}
             />
           ) : (
             <Suspense fallback={<div className="gps-map-host gps-map-loading">Loading map…</div>}>
@@ -927,13 +954,11 @@ export function TravelDashboard({
       <EChartCard
         className="col-6"
         title="Top Countries"
-        subtitle="Click a bar to filter by country"
+        subtitle={soleCountry ? 'Click again to clear the country filter' : 'Click a bar to filter by country'}
         loading={chartsLoading}
         emptyMessage={!chartsLoading && countryRows.length === 0 ? 'No matching items with country names' : undefined}
         option={countriesOption}
-        onPointClick={(p) => {
-          if (p.name) onCrossFilter({ countries: [p.name] });
-        }}
+        onPointClick={p => handleCountryClick(p.name)}
         onOpenInExplorer={() => onOpenInExplorer(TOP_COUNTRIES_CONFIG)}
       />
 

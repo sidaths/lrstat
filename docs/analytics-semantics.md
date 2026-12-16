@@ -177,7 +177,7 @@ extension downloads disabled.
 
 ## Welcome charts
 
-The ten questions cover all nine graphical families, counting both bar
+The twelve questions cover all nine graphical families, counting both bar
 orientations together, plus Travel's GPS clusters. Follow the evening peak
 with ISO at that hour, country counts with GPS clusters and the
 change of camera with focal length. The location donut appears later to
@@ -187,20 +187,22 @@ avoid three consecutive questions about geography.
 | --- | --- |
 | Hourly area | 18:00 is busiest. The line at 16:06 is the median capture time. |
 | ISO heatmap | In each of eight years the hourly median goes from 400 at 18:00 to at least 1600 at 19:00. |
+| Overview camera history | Stack the counts of all seven cameras. Canon leads with 162 of 296 photos in 2019 (55%). Sony leads with 123 of 589 in 2024 (21%). |
 | Country map | 3,008 photos have a country. The other 407 stay off the map. |
 | GPS clusters | The 37 groups cover all 3,008 geotagged photos. The UK accounts for 368 photos around London and 128 around Edinburgh. |
 | Lens pick rates | The Canon 5D Mark IV filter and 50–69 mm range yield only 50 mm shots. Count picks separately for each lens, 59/178 and 4/55. |
 | Rating treemap | Of 1,938 edited photos, 1,006 are unrated. A pick flag says nothing about the star rating. |
+| Develop timeline | The first photos with AI Masks, AI Denoise and Generative Remove have capture years 2022, 2023 and 2024 respectively. One photo can contribute to several lines. |
 | Denoise share | Include edits with no enhancement in each ISO column. The 2023–26 share at ISO 1600 or higher is 173/352 across photos. Averaging the bar percentages would weight sparse ranges too heavily. |
 | Location donut | The denominator is all 3,415 photos. Offline lookup adds 499 country labels and four countries. |
-| Cameras by year | Compare only the Canon 5D Mark IV and Sony α7R III. Sony takes the lead in 2023. |
+| Two cameras by year | Compare only the Canon 5D Mark IV and Sony α7R III. Sony takes the lead in 2023. |
 | Focal length | Keep those same cameras. Sony has the shorter median, yet a larger fraction at 70 mm or longer (223/603 vs 180/683). |
 
 Start both maps at world scale. The first compares country totals and
 the second shows concentrations within countries. A regional crop would
 magnify the simplified coastline and hide the rest of the sample.
 Use the same logarithmic marker sizes and tooltips as Travel's ECharts
-fallback. A place name comes from a photo in the cell. A permanent label
+fallback. Show a place name only if the whole cell shares it. A permanent label
 would make the cell count look like a city total.
 
 The preview uses Travel's coarsest 1.5° grid. Hover or tap for details and
@@ -213,6 +215,13 @@ cleanup, buckets, eligibility and medians follow Explorer. The stationary
 **Explore this example** link uses the same settings and filters in a sample
 URL. Both maps open Travel at world scale without a country or area filter.
 Only previews shorten lens and location labels to fit phone screens.
+
+Keep the full camera history separate from the two-camera comparison.
+Overview shows how the mix changes across the entire sample. The final
+two examples hold the pair of cameras constant to compare focal lengths.
+The Develop preview uses the live dashboard's feature definitions and
+opens its line chart. Group edits by the date the photo was taken.
+The catalog does not tell us when each feature was applied.
 
 Regenerate with
 `npm run generate:sample -- --showcase-only` to leave the snapshot untouched.
@@ -608,6 +617,13 @@ cache hit. Use cluster centres only for the displayed cluster count. When
 the initial load and a pan overlap, only the newest request can publish
 points, counts and readiness.
 
+A GPS marker describes the entire grid cell. Show a country or city name
+only when every item shares it. Count distinct known cities within each
+cleaned country, keeping namesakes across borders separate. If some items
+lack a country, report that alongside the known country count. Clicking
+a cell with more than one country or with partial country coverage zooms
+in. Filtering by any single country would discard part of that cell.
+
 Show a pending count until a result matches both the current filters and
 the measured viewport. A resize can happen before the browser delivers
 its resize notification. **Filter view** synchronizes the renderer with
@@ -634,6 +650,12 @@ including Lightroom labels on photos without GPS. Clusters requires GPS.
 Switching views preserves the camera within the new mode's zoom range
 and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
+
+Selecting a country on the Travel map, a single-country cluster or a
+**Top Countries** bar narrows the country filter to that name. Selecting
+it again clears just that filter. Test the actual filter state here.
+The map can show a single country because of a date or area selection
+even when the country filter is empty or includes several names.
 
 Use the normalized Natural Earth 1:10 million atlas for all catalogue
 country maps and the local cluster basemap. The extra detail matters for
@@ -719,9 +741,12 @@ panning across the date line. Reset also restores the original centre.
 The display atlas omits Antarctica. Centre the overview on the midpoint
 of the projected land bounds. A square Mercator canvas forces MapLibre
 back to the equator and leaves a large empty area below the map. Let the
-canvas grow vertically as the user zooms in. Size it against the outer
-panel so that resizing the canvas cannot undo the user's zoom. Refit the
-world on resize only at overview scale, keeping the chosen longitude.
+canvas grow vertically as the user zooms in. At regional zoom the canvas
+can fill a tall panel. A second limit based on the panel width would
+cut the map off at a square even when the camera can show more latitude.
+Size it against the outer panel so that resizing the canvas cannot undo
+the user's zoom. Refit the world on resize only at overview scale,
+keeping the chosen longitude.
 Regional views keep their zoom, so a larger panel can show more of the
 surrounding area. Resizing never reapplies a location filter.
 
@@ -735,8 +760,12 @@ pan would be lost at the end of the zoom.
 Keep **Filter view** in the toolbar when the camera shows the world.
 Removing it can change how the title and controls wrap, which moves the
 map and can resize the fullscreen viewport. Disable it until there is a
-region to apply or the current view matches the filter to clear. Reserve
-space for both button labels so **Filtered** keeps the same footprint.
+region to apply. Once applied, show **Clear filter** while the two areas
+match. If the view changes, reserve the same space for **Update area**,
+**Return to selected area** and **Clear**. Only Update replaces the
+selected rectangle. Keep Return and Clear available at world scale.
+Return fits the saved area to the current panel, which can show extra
+land after a resize. Record only the camera change in browser history.
 
 Switching to Clusters can show the points on the local atlas before
 the street style arrives. MapLibre clears the canvas while replacing

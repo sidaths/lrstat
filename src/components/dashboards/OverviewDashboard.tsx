@@ -8,6 +8,7 @@ import {
   EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
 import { buildHeatmapEChartOption, buildSeriesOption } from '../../lib/chartOptions';
+import { OVERVIEW_YEAR_CAMERA } from '../../lib/explorerOptions';
 import {
   formatBytes,
   formatBytesPerItem,
@@ -35,16 +36,6 @@ const MONTH_LABELS = [
   'Nov',
   'Dec',
 ];
-
-const YEAR_CAMERA_BASE: Omit<ExplorerChartConfig, 'chartType'> = {
-  xDim: 'year',
-  yDim: 'month',
-  breakdownDim: 'camera',
-  metric: 'count',
-  topN: 10,
-  sortOrder: 'dim_asc',
-  hideUnknown: false,
-};
 
 const HEATMAP_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'heatmap',
@@ -140,7 +131,7 @@ export function OverviewDashboard({
 
     Promise.all([
       duckdbEngine.querySummaryKpis(filters),
-      duckdbEngine.queryExplorer({ ...YEAR_CAMERA_BASE, chartType: 'stacked_bar' }, filters),
+      duckdbEngine.queryExplorer(OVERVIEW_YEAR_CAMERA, filters),
       duckdbEngine.queryHeatmap('year', 'month', 'count', filters),
       duckdbEngine.queryExplorer(HOUR_CONFIG, filters),
       duckdbEngine.queryExplorer(RATING_CONFIG, filters),
@@ -189,7 +180,7 @@ export function OverviewDashboard({
   }, [filters]);
 
   const yearCameraConfig = useMemo<ExplorerChartConfig>(
-    () => ({ ...YEAR_CAMERA_BASE, chartType: yearCameraMode }),
+    () => ({ ...OVERVIEW_YEAR_CAMERA, chartType: yearCameraMode }),
     [yearCameraMode]
   );
 

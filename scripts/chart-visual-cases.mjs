@@ -154,6 +154,38 @@ export function registerChartVisualTests(openApp) {
       for (const hour of ['18:00', '19:00']) assert.ok(ticks.some(l => l.text === hour), hour);
     });
 
+    for (const [id, marker, years, series] of [
+      ['yearCamera', /Go to slide .*rely on one camera/, ['2019', '2024'], [
+        'Canon EOS 5D Mark IV', 'Fujifilm X100F', 'Hasselblad DJI Mavic 2 Pro',
+        'iPhone XS', 'Leica Q2', 'Nikon Z 7', 'Sony α7R III',
+      ]],
+      ['develop', /Go to slide .*Which edits/, ['2022', '2023', '2024'], [
+        'AI Masks', 'Generative Remove', 'HDR Edit Mode', 'HDR Merge', 'Panorama', 'AI Denoise', 'Cropped',
+      ]],
+    ]) {
+      visual(`welcome ${id} shows the caption years and exposes every series`, async t => {
+        const page = await openApp(t, '', options);
+        await page.getByRole('button', { name: marker }).click();
+        const slide = page.locator(`[data-slide="${id}"][data-active=true]`);
+        const next = slide.getByRole('button', { name: 'Next legend page' });
+        const names = [];
+        while (true) {
+          const frame = await painted(slide.locator('.chart-host'));
+          const ticks = frame.labels.filter(l => /^20\d\d$/.test(l.text));
+          const key = frame.labels.filter(l => /[A-Za-z]/.test(l.text));
+          inside(frame, ticks);
+          inside(frame, key);
+          for (const year of years) assert.ok(ticks.some(l => l.text === year), year);
+          assert.ok(Math.max(...ticks.map(l => l.bottom)) < Math.min(...key.map(l => l.y)));
+          names.push(...key.map(l => l.text));
+          assert.ok(names.length <= series.length, 'duplicate series after page change');
+          if (!await next.isVisible() || !await next.isEnabled()) break;
+          await next.click();
+        }
+        assert.deepEqual(names.sort(), series.sort());
+      });
+    }
+
     visual('welcome map keeps its scale and range labels below the world', async t => {
       const page = await openApp(t, '', options);
       await page.getByRole('button', { name: /Go to slide .*Where have I taken/ }).click();

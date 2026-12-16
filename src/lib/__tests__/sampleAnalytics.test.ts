@@ -5,16 +5,18 @@ import type { DuckDbEngine } from '../duckdbEngine';
 import {
   SAMPLE_COUNTRY_ROWS,
   SAMPLE_DENOISE_ROWS,
+  SAMPLE_DEVELOP_TIMELINE,
   SAMPLE_FOCAL_BY_CAMERA_ROWS,
   SAMPLE_GPS_POINTS,
   SAMPLE_HOUR_ROWS,
   SAMPLE_ISO_BY_HOUR_CELLS,
   SAMPLE_LOCATION_ROWS,
+  SAMPLE_OVERVIEW_CAMERA_ROWS,
   SAMPLE_PICK_ROWS,
   SAMPLE_RATING_ROWS,
   SAMPLE_YEAR_CAMERA_ROWS,
 } from '../sampleShowcaseData';
-import { SHOWCASE_CLUSTERS, SHOWCASE_QUERIES } from '../showcaseQueries';
+import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../showcaseQueries';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openSnapshot } from './analyticsHarness';
 
@@ -229,7 +231,29 @@ describe('bundled sample snapshot', () => {
     expect(countMatching(filters, 'iso >= 1600 AND is_ai_denoise')).toBe(173);
   });
 
-  it('matches the welcome camera chart and the change of lead between 2022 and 2023', async () => {
+  it('keeps the Overview camera shares based on all seven cameras', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.yearCamera;
+    const rows = await engine.queryExplorer(config, filters);
+    expect(rows).toEqual(SAMPLE_OVERVIEW_CAMERA_ROWS);
+    expect(countRows(rows)).toBe(3415);
+    expect(new Set(rows.map(row => row.series_val)).size).toBe(7);
+    for (const [year, camera, share] of [['2019', CANON, 55], ['2024', SONY, 21]] as const) {
+      const inYear = rows.filter(row => row.x_val === year);
+      const [leader] = inYear.sort((a, b) => b.row_count - a.row_count);
+      expect(leader.series_val).toBe(camera);
+      expect(Math.round(100 * leader.row_count / countRows(inYear))).toBe(share);
+    }
+  });
+
+  it('checks the first capture year represented for each featured edit', async () => {
+    const timeline = await engine.queryDevelopTimeline(SHOWCASE_DEVELOP.filters);
+    expect(timeline).toEqual(SAMPLE_DEVELOP_TIMELINE);
+    expect(timeline.find(row => row.aiMasks)?.year).toBe(2022);
+    expect(timeline.find(row => row.aiDenoise)?.year).toBe(2023);
+    expect(timeline.find(row => row.generativeRemove)?.year).toBe(2024);
+  });
+
+  it('matches the two-camera comparison and the change of lead between 2022 and 2023', async () => {
     const { config, filters } = SHOWCASE_QUERIES.cameras;
     const rows = await engine.queryExplorer(config, filters);
     expect(rows).toEqual(SAMPLE_YEAR_CAMERA_ROWS);

@@ -31,6 +31,8 @@ import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
   ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
+  gpsClusterLabel,
+  MAX_ECHARTS_WORLD_ZOOM,
   projectMercatorY,
   projectWorldGeoJsonToMercator,
 } from './gpsMapUtils';
@@ -1726,7 +1728,7 @@ export function buildCountryMapOption(
         boundingCoords: ECHARTS_MERCATOR_WORLD_BOUNDS,
         center: ECHARTS_MERCATOR_WORLD_CENTER,
         zoom: DEFAULT_ECHARTS_WORLD_ZOOM,
-        scaleLimit: { min: DEFAULT_ECHARTS_WORLD_ZOOM, max: 200 },
+        scaleLimit: { min: DEFAULT_ECHARTS_WORLD_ZOOM, max: MAX_ECHARTS_WORLD_ZOOM },
         emphasis: {
           label: {
             show: true,
@@ -1759,7 +1761,7 @@ export function buildGpsClusterOption(
     dateLine?: number;
   }
 ): EChartsOption {
-  const { map, center, zoom, maxZoom = 200, dateLine } = options;
+  const { map, center, zoom, maxZoom = MAX_ECHARTS_WORLD_ZOOM, dateLine } = options;
   const tc = getThemeColors(theme);
 
   return {
@@ -1771,14 +1773,13 @@ export function buildGpsClusterOption(
       formatter: (params: unknown) => {
         const p = params as {
           name?: string;
-          data?: { city?: string };
+          data?: Omit<GpsPointRow, 'lat' | 'lon' | 'cnt' | 'country'>;
           value?: unknown;
         };
-        const country = escapeHtml(p.name || 'Unknown');
-        const city = p.data?.city ? ` · ${escapeHtml(p.data.city)}` : '';
+        const label = gpsClusterLabel({ ...(p.data ?? { city: '' }), country: p.name || 'Unknown' });
         const coords = Array.isArray(p.value) ? p.value : [];
         const cnt = Number(coords[2] ?? 0);
-        return `${country}${city}<br/>Items: <b>${cnt.toLocaleString()}</b>`;
+        return `${escapeHtml(label)}<br/>Items: <b>${cnt.toLocaleString()}</b>`;
       },
     },
     geo: {
@@ -1809,12 +1810,12 @@ export function buildGpsClusterOption(
         tooltip: { show: true },
         animation: false,
         progressive: 0,
-        data: points.map((pt) => {
-          const lon = Math.abs(pt.lon) === 180 && dateLine !== undefined ? dateLine : pt.lon;
+        data: points.map(({ lon, lat, cnt, country, ...location }) => {
+          const x = Math.abs(lon) === 180 && dateLine !== undefined ? dateLine : lon;
           return {
-            name: pt.country,
-            city: pt.city,
-            value: [lon, projectMercatorY(pt.lat), pt.cnt],
+            name: country,
+            ...location,
+            value: [x, projectMercatorY(lat), cnt],
           };
         }),
         symbolSize: (val: unknown) => {
