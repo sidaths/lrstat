@@ -54,12 +54,16 @@ export class CloudAuthExpiredError extends Error {
   }
 }
 
+export const CLOUD_SESSION_STORAGE_KEY = 'lrstat.cloud.session.v1';
+export const CLOUD_ACCOUNT_STORAGE_KEY = 'lrstat.cloud.account.v1';
+
 export interface CloudStorageProvider {
   readonly id: CloudProviderId;
   readonly label: string;
   isConfigured(): boolean;
   restoreSession(): CloudSession | null;
-  signIn(options?: { prompt?: '' | 'select_account' | 'consent' }): Promise<CloudSession>;
+  restoreRememberedAccount(): CloudAccount | null;
+  signIn(options?: { prompt?: '' | 'select_account' | 'consent'; hint?: string }): Promise<CloudSession>;
   signOut(): Promise<void>;
   listSnapshots(): Promise<CloudSnapshotItem[]>;
   saveSnapshot(input: {

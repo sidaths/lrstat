@@ -1,5 +1,7 @@
 import type { SnapshotMetadata, WorkspaceConfig } from '../../types/photo';
 import {
+  CLOUD_ACCOUNT_STORAGE_KEY,
+  CLOUD_SESSION_STORAGE_KEY,
   CloudAuthExpiredError,
   type CloudAccount,
   type CloudSession,
@@ -13,7 +15,6 @@ const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
-const SESSION_STORAGE_KEY = 'lrstat.cloud.session.v1';
 const FILE_FIELDS = 'id,name,size,modifiedTime,appProperties';
 const SESSION_EXPIRY_BUFFER_MS = 60_000;
 
@@ -30,7 +31,7 @@ interface GisError {
 }
 
 interface GisTokenClient {
-  requestAccessToken(overrideConfig?: { prompt?: string }): void;
+  requestAccessToken(overrideConfig?: { prompt?: string; hint?: string }): void;
 }
 
 interface GisGlobal {
@@ -39,6 +40,7 @@ interface GisGlobal {
       initTokenClient(config: {
         client_id: string;
         scope: string;
+        hint?: string;
         callback: (response: GisTokenResponse) => void;
         error_callback?: (error: GisError) => void;
       }): GisTokenClient;
@@ -228,8 +230,8 @@ export class GoogleDriveProvider implements CloudStorageProvider {
     this.storage =
       options.storage !== undefined
         ? options.storage
-        : typeof sessionStorage !== 'undefined'
-          ? sessionStorage
+        : typeof localStorage !== 'undefined'
+          ? localStorage
           : null;
     this.useXhrUpload = options.useXhrUpload ?? (options.fetchFn === undefined && typeof XMLHttpRequest !== 'undefined');
   }
@@ -239,13 +241,21 @@ export class GoogleDriveProvider implements CloudStorageProvider {
   }
 
   restoreSession(): CloudSession | null {
-    if (this.session && this.session.expiresAt > Date.now() + SESSION_EXPIRY_BUFFER_MS) {
-      return this.session;
+    if (!this.storage) {
+      if (this.session && this.session.expiresAt > Date.now() + SESSION_EXPIRY_BUFFER_MS) {
+        return this.session;
+      }
+      this.session = null;
+      this.folderIds = {};
+      return null;
     }
-    if (!this.storage) return null;
     try {
-      const raw = this.storage.getItem(SESSION_STORAGE_KEY);
-      if (!raw) return null;
+      const raw = this.storage.getItem(CLOUD_SESSION_STORAGE_KEY);
+      if (!raw) {
+        this.session = null;
+        this.folderIds = {};
+        return null;
+      }
       const parsed = JSON.parse(raw) as Partial<CloudSession>;
       if (
         parsed.providerId !== this.id ||
@@ -256,17 +266,51 @@ export class GoogleDriveProvider implements CloudStorageProvider {
         !parsed.account ||
         typeof parsed.account.email !== 'string'
       ) {
-        this.storage.removeItem(SESSION_STORAGE_KEY);
+        this.session = null;
+        this.folderIds = {};
+        this.storage.removeItem(CLOUD_SESSION_STORAGE_KEY);
         return null;
+      }
+      if (this.session?.accessToken !== parsed.accessToken) {
+        this.folderIds = {};
       }
       this.session = parsed as CloudSession;
       return this.session;
+    } catch {
+      this.session = null;
+      this.folderIds = {};
+      return null;
+    }
+  }
+
+  restoreRememberedAccount(): CloudAccount | null {
+    if (!this.storage) return null;
+    try {
+      const raw = this.storage.getItem(CLOUD_ACCOUNT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { providerId?: unknown; account?: Partial<CloudAccount> };
+      if (
+        parsed.providerId !== this.id ||
+        !parsed.account ||
+        typeof parsed.account.displayName !== 'string' ||
+        typeof parsed.account.email !== 'string'
+      ) {
+        this.storage.removeItem(CLOUD_ACCOUNT_STORAGE_KEY);
+        return null;
+      }
+      return {
+        displayName: parsed.account.displayName,
+        email: parsed.account.email,
+        photoUrl: typeof parsed.account.photoUrl === 'string' ? parsed.account.photoUrl : undefined,
+      };
     } catch {
       return null;
     }
   }
 
-  async signIn(options: { prompt?: '' | 'select_account' | 'consent' } = {}): Promise<CloudSession> {
+  async signIn(
+    options: { prompt?: '' | 'select_account' | 'consent'; hint?: string } = {},
+  ): Promise<CloudSession> {
     if (!this.isConfigured()) {
       throw new Error(
         'Google Drive is not configured for this build (missing VITE_GOOGLE_CLIENT_ID). See docs/cloud-storage.md.',
@@ -279,10 +323,14 @@ export class GoogleDriveProvider implements CloudStorageProvider {
       throw new Error('Google OAuth client is unavailable.');
     }
 
+    const effectiveHint = options.hint?.trim() || this.restoreRememberedAccount()?.email || undefined;
+    const effectivePrompt = options.prompt ?? (effectiveHint ? '' : 'select_account');
+
     const tokenResp = await new Promise<GisTokenResponse>((resolve, reject) => {
       const client = oauth2.initTokenClient({
         client_id: this.clientId,
         scope: DRIVE_FILE_SCOPE,
+        ...(effectiveHint ? { hint: effectiveHint } : {}),
         callback: (response) => {
           if (response.error || !response.access_token) {
             reject(
@@ -304,7 +352,10 @@ export class GoogleDriveProvider implements CloudStorageProvider {
           }
         },
       });
-      client.requestAccessToken({ prompt: options.prompt ?? 'select_account' });
+      client.requestAccessToken({
+        prompt: effectivePrompt,
+        ...(effectiveHint ? { hint: effectiveHint } : {}),
+      });
     });
 
     const accessToken = tokenResp.access_token!;
@@ -325,8 +376,8 @@ export class GoogleDriveProvider implements CloudStorageProvider {
   }
 
   async signOut(): Promise<void> {
-    const token = this.session?.accessToken;
-    this.clearLocalSession();
+    const token = this.restoreSession()?.accessToken ?? this.session?.accessToken;
+    this.clearAllLocalState();
     if (token) {
       try {
         await new Promise<void>((resolve) => {
@@ -552,18 +603,32 @@ export class GoogleDriveProvider implements CloudStorageProvider {
   private persistSession(session: CloudSession): void {
     if (!this.storage) return;
     try {
-      this.storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      this.storage.setItem(CLOUD_SESSION_STORAGE_KEY, JSON.stringify(session));
+      this.storage.setItem(
+        CLOUD_ACCOUNT_STORAGE_KEY,
+        JSON.stringify({ providerId: this.id, account: session.account }),
+      );
     } catch {
       // Ignore storage quota failures; in-memory session remains valid.
     }
   }
 
-  private clearLocalSession(): void {
+  private clearTokenOnly(): void {
     this.session = null;
     this.folderIds = {};
     if (!this.storage) return;
     try {
-      this.storage.removeItem(SESSION_STORAGE_KEY);
+      this.storage.removeItem(CLOUD_SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private clearAllLocalState(): void {
+    this.clearTokenOnly();
+    if (!this.storage) return;
+    try {
+      this.storage.removeItem(CLOUD_ACCOUNT_STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }
@@ -572,7 +637,7 @@ export class GoogleDriveProvider implements CloudStorageProvider {
   private requireAccessToken(): string {
     const session = this.restoreSession();
     if (!session) {
-      this.clearLocalSession();
+      this.clearTokenOnly();
       throw new CloudAuthExpiredError();
     }
     return session.accessToken;
@@ -602,7 +667,7 @@ export class GoogleDriveProvider implements CloudStorageProvider {
     headers.set('Authorization', `Bearer ${accessToken}`);
     const response = await this.fetchFn(url, { ...init, headers });
     if (response.status === 401) {
-      this.clearLocalSession();
+      this.clearTokenOnly();
       throw new CloudAuthExpiredError();
     }
     if (!response.ok) {
@@ -725,7 +790,7 @@ export class GoogleDriveProvider implements CloudStorageProvider {
         };
         xhr.onload = () => {
           if (xhr.status === 401) {
-            this.clearLocalSession();
+            this.clearTokenOnly();
             reject(new CloudAuthExpiredError());
             return;
           }
@@ -760,7 +825,7 @@ export class GoogleDriveProvider implements CloudStorageProvider {
       body: bytes as unknown as BodyInit,
     });
     if (response.status === 401) {
-      this.clearLocalSession();
+      this.clearTokenOnly();
       throw new CloudAuthExpiredError();
     }
     if (!response.ok) {

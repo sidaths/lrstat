@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata, WorkspaceConfig } from '../../types/photo';
 import { getDefaultCloudProvider } from './registry';
 import {
+  CLOUD_ACCOUNT_STORAGE_KEY,
+  CLOUD_SESSION_STORAGE_KEY,
   CloudAuthExpiredError,
   type CloudAccount,
   type CloudSnapshotItem,
@@ -14,13 +16,15 @@ export type CloudAuthStatus = 'signed_out' | 'signing_in' | 'signed_in' | 'expir
 export function useCloudStorage() {
   const provider = useMemo(() => getDefaultCloudProvider(), []);
   const initialSession = useMemo(() => provider.restoreSession(), [provider]);
+  const initialAccount = useMemo(
+    () => initialSession?.account ?? provider.restoreRememberedAccount(),
+    [initialSession, provider],
+  );
 
   const [status, setStatus] = useState<CloudAuthStatus>(() =>
-    initialSession ? 'signed_in' : 'signed_out',
+    initialSession ? 'signed_in' : initialAccount ? 'expired' : 'signed_out',
   );
-  const [account, setAccount] = useState<CloudAccount | null>(() =>
-    initialSession ? initialSession.account : null,
-  );
+  const [account, setAccount] = useState<CloudAccount | null>(() => initialAccount);
   const [snapshots, setSnapshots] = useState<CloudSnapshotItem[]>([]);
   const [workspaces, setWorkspaces] = useState<CloudWorkspaceItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -82,6 +86,37 @@ export function useCloudStorage() {
     };
   }, [initialSession, provider]);
 
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (
+        ev.key !== null &&
+        ev.key !== CLOUD_SESSION_STORAGE_KEY &&
+        ev.key !== CLOUD_ACCOUNT_STORAGE_KEY
+      ) {
+        return;
+      }
+      const nextSession = provider.restoreSession();
+      const nextAccount = nextSession?.account ?? provider.restoreRememberedAccount();
+      setAccount(nextAccount);
+      if (nextSession) {
+        setStatus('signed_in');
+        setError(null);
+        void refreshFiles().catch(() => {});
+      } else if (nextAccount) {
+        setTransfer(null);
+        setStatus('expired');
+      } else {
+        setTransfer(null);
+        setSnapshots([]);
+        setWorkspaces([]);
+        setError(null);
+        setStatus('signed_out');
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [provider, refreshFiles]);
+
   const signIn = useCallback(
     async (prompt?: '' | 'select_account' | 'consent'): Promise<boolean> => {
       const hadAccount = account !== null;
@@ -89,7 +124,10 @@ export function useCloudStorage() {
       setError(null);
       let signedIn = false;
       try {
-        const session = await provider.signIn({ prompt });
+        const session = await provider.signIn({
+          prompt,
+          hint: account?.email || undefined,
+        });
         signedIn = true;
         setAccount(session.account);
         setStatus('signed_in');

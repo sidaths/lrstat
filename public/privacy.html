@@ -489,9 +489,11 @@
               to show which account is connected in the header menu and cloud storage dialog.
             </li>
             <li>
-              <strong>Authentication tokens:</strong> OAuth access tokens are stored only in your
-              browser's <code>sessionStorage</code> for the current browser session so LRStat can
-              make direct API requests to Google Drive on your behalf. Tokens are never sent to
+              <strong>Authentication tokens:</strong> Short-lived (~1 hour) OAuth access tokens and
+              a remembered account hint (display name, email address, and profile photo URL) are
+              stored in your browser's <code>localStorage</code> so your sign-in persists across
+              tabs and supports one-click reconnection when the token expires. Expired tokens are
+              removed automatically, signing out clears both entries, and tokens are never sent to
               LRStat.
             </li>
             <li>

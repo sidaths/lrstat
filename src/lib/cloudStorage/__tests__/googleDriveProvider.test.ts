@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SnapshotMetadata, WorkspaceConfig } from '../../../types/photo';
 import { createDefaultWorkspace } from '../../workspaceStore';
 import { GoogleDriveProvider } from '../googleDriveProvider';
-import { CloudAuthExpiredError } from '../types';
+import {
+  CLOUD_ACCOUNT_STORAGE_KEY,
+  CLOUD_SESSION_STORAGE_KEY,
+  CloudAuthExpiredError,
+} from '../types';
 
 function createMemoryStorage() {
   const map = new Map<string, string>();
@@ -123,12 +127,17 @@ describe('GoogleDriveProvider', () => {
     const restored = reloaded.restoreSession();
     expect(restored?.accessToken).toBe('tok-123');
     expect(restored?.account.email).toBe('ada@example.com');
+    expect(reloaded.restoreRememberedAccount()).toEqual({
+      displayName: 'Ada Lovelace',
+      email: 'ada@example.com',
+      photoUrl: 'https://lh3.googleusercontent.com/avatar.jpg',
+    });
   });
 
-  it('ignores near-expired sessions on restoreSession', () => {
+  it('ignores near-expired sessions on restoreSession while keeping remembered account and uses hint on reconnect', async () => {
     const storage = createMemoryStorage();
     storage.setItem(
-      'lrstat.cloud.session.v1',
+      CLOUD_SESSION_STORAGE_KEY,
       JSON.stringify({
         providerId: 'google-drive',
         accessToken: 'stale-token',
@@ -136,12 +145,62 @@ describe('GoogleDriveProvider', () => {
         account: { displayName: 'Ada', email: 'ada@example.com' },
       }),
     );
+    storage.setItem(
+      CLOUD_ACCOUNT_STORAGE_KEY,
+      JSON.stringify({
+        providerId: 'google-drive',
+        account: { displayName: 'Ada', email: 'ada@example.com' },
+      }),
+    );
+    const { initTokenClient, requestAccessToken } = installMockGis({
+      access_token: 'tok-reconnected',
+      expires_in: 3600,
+    });
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          user: { displayName: 'Ada', emailAddress: 'ada@example.com' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
     const provider = new GoogleDriveProvider({
       clientId: 'test-client-id',
+      fetchFn: fetchMock as unknown as typeof fetch,
       storage,
       useXhrUpload: false,
     });
+
     expect(provider.restoreSession()).toBeNull();
+    expect(storage.getItem(CLOUD_SESSION_STORAGE_KEY)).toBeNull();
+    expect(provider.restoreRememberedAccount()).toEqual({
+      displayName: 'Ada',
+      email: 'ada@example.com',
+      photoUrl: undefined,
+    });
+
+    // Reconnecting passes hint + prompt: ''
+    await provider.signIn();
+    expect(initTokenClient).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hint: 'ada@example.com',
+      }),
+    );
+    expect(requestAccessToken).toHaveBeenLastCalledWith({
+      prompt: '',
+      hint: 'ada@example.com',
+    });
+
+    // Explicit sign-out clears both session and remembered account, reverting to select_account
+    await provider.signOut();
+    expect(storage.getItem(CLOUD_SESSION_STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(CLOUD_ACCOUNT_STORAGE_KEY)).toBeNull();
+    expect(provider.restoreRememberedAccount()).toBeNull();
+
+    await provider.signIn();
+    expect(requestAccessToken).toHaveBeenLastCalledWith({
+      prompt: 'select_account',
+    });
   });
 
   it('lists snapshots and workspaces with metadata parsed from appProperties', async () => {
@@ -431,12 +490,20 @@ describe('GoogleDriveProvider', () => {
     await provider.deleteFile('ws-9');
 
     fail401 = true;
-    await expect(provider.listSnapshots()).rejects.toBeInstanceOf(CloudAuthExpiredError);
-    expect(storage.getItem('lrstat.cloud.session.v1')).toBeNull();
-
-    // Sign out revokes if active
     storage.setItem(
-      'lrstat.cloud.session.v1',
+      CLOUD_ACCOUNT_STORAGE_KEY,
+      JSON.stringify({
+        providerId: 'google-drive',
+        account: { displayName: 'Ada', email: 'ada@example.com' },
+      }),
+    );
+    await expect(provider.listSnapshots()).rejects.toBeInstanceOf(CloudAuthExpiredError);
+    expect(storage.getItem(CLOUD_SESSION_STORAGE_KEY)).toBeNull();
+    expect(provider.restoreRememberedAccount()?.email).toBe('ada@example.com');
+
+    // Sign out revokes if active and clears both session and remembered account
+    storage.setItem(
+      CLOUD_SESSION_STORAGE_KEY,
       JSON.stringify({
         providerId: 'google-drive',
         accessToken: 'tok-revoke',
@@ -447,6 +514,7 @@ describe('GoogleDriveProvider', () => {
     expect(provider.restoreSession()?.accessToken).toBe('tok-revoke');
     await provider.signOut();
     expect(revoke).toHaveBeenCalledWith('tok-revoke', expect.any(Function));
-    expect(storage.getItem('lrstat.cloud.session.v1')).toBeNull();
+    expect(storage.getItem(CLOUD_SESSION_STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(CLOUD_ACCOUNT_STORAGE_KEY)).toBeNull();
   });
 });
