@@ -215,6 +215,9 @@
 }
 
 .header-actions .btn-icon {
+  inline-size: 36px;
+  block-size: 32px;
+  padding: 0;
   background: transparent;
   border-color: transparent;
   transition:
@@ -3105,8 +3108,8 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 /* Header Avatar & Cloud Storage Dialog */
 .header-actions .header-avatar-btn {
-  padding: 3px;
-  border-radius: 999px;
+  padding: 0;
+  border-radius: var(--radius-sm);
 }
 
 .cloud-avatar {
@@ -3188,8 +3191,9 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 .cloud-dialog-title-wrap {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   min-inline-size: 0;
 }
 
@@ -3284,18 +3288,24 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .cloud-save-form {
   display: flex;
   gap: 8px;
-  align-items: center;
+  align-items: stretch;
 }
 
 .cloud-input {
   flex: 1;
   min-inline-size: 0;
-  padding: 7px 10px;
+  block-size: 36px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-size: 13px;
+}
+
+.cloud-save-form .btn {
+  block-size: 36px;
+  padding-block: 0;
 }
 
 .cloud-input:disabled {
@@ -3368,6 +3378,19 @@ a.header-menu-item:is(:hover, :focus-visible) {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.cloud-item-actions .btn {
+  block-size: 30px;
+  padding-block: 0;
+  padding-inline: 10px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.cloud-item-actions .cloud-item-delete {
+  inline-size: 30px;
+  padding: 0;
 }
 
 .cloud-footer-note {

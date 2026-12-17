@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import {
-  Cloud,
   Download,
   RefreshCw,
   Save,
@@ -258,16 +257,13 @@ export function CloudStorageDialog({
       <div className="dialog-body">
         <div className="dialog-header">
           <div className="cloud-dialog-title-wrap">
-            <Cloud size={18} color="var(--accent)" aria-hidden="true" />
-            <div>
-              <h1 id={titleId}>{cloud.providerLabel}</h1>
-              {cloud.account && (
-                <div className="cloud-dialog-account">
-                  <CloudAvatar account={cloud.account} size="sm" expired={cloud.status === 'expired'} />
-                  <span>{cloud.account.email || cloud.account.displayName}</span>
-                </div>
-              )}
-            </div>
+            <h1 id={titleId}>{cloud.providerLabel}</h1>
+            {cloud.account && (
+              <div className="cloud-dialog-account">
+                <CloudAvatar account={cloud.account} size="sm" expired={cloud.status === 'expired'} />
+                <span>{cloud.account.email || cloud.account.displayName}</span>
+              </div>
+            )}
           </div>
 
           <div className="cloud-dialog-header-actions">
@@ -386,7 +382,7 @@ export function CloudStorageDialog({
               />
               <button
                 type="submit"
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary"
                 disabled={!canSaveSnapshot || isBusy || cloud.status !== 'signed_in'}
               >
                 <Save size={14} aria-hidden="true" />
@@ -430,7 +426,7 @@ export function CloudStorageDialog({
                         disabled={isBusy || cloud.status !== 'signed_in'}
                         onClick={() => void handleLoadSnapshot(item.id)}
                       >
-                        <Download size={13} aria-hidden="true" />
+                        <Download size={14} aria-hidden="true" />
                         <span>Load</span>
                       </button>
                       {canSaveSnapshot && (
@@ -441,18 +437,19 @@ export function CloudStorageDialog({
                           onClick={() => void handleOverwriteSnapshot(item.id, item.name)}
                           title="Overwrite this Drive file with the currently open catalog"
                         >
-                          Replace
+                          <Upload size={14} aria-hidden="true" />
+                          <span>Replace</span>
                         </button>
                       )}
                       <button
                         type="button"
-                        className="btn btn-danger-ghost btn-sm"
+                        className="btn btn-danger-ghost btn-sm cloud-item-delete"
                         disabled={isBusy || cloud.status !== 'signed_in'}
                         onClick={() => void handleDelete(item.id, item.name)}
                         aria-label={`Delete ${item.name}`}
                         title="Move to Google Drive Trash"
                       >
-                        <Trash2 size={13} aria-hidden="true" />
+                        <Trash2 size={14} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -477,7 +474,7 @@ export function CloudStorageDialog({
               />
               <button
                 type="submit"
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary"
                 disabled={isBusy || cloud.status !== 'signed_in'}
               >
                 <Save size={14} aria-hidden="true" />
@@ -517,7 +514,7 @@ export function CloudStorageDialog({
                         disabled={isBusy || cloud.status !== 'signed_in'}
                         onClick={() => void handleLoadWorkspace(item.id, item.workspaceName)}
                       >
-                        <Download size={13} aria-hidden="true" />
+                        <Download size={14} aria-hidden="true" />
                         <span>Load</span>
                       </button>
                       <button
@@ -527,17 +524,18 @@ export function CloudStorageDialog({
                         onClick={() => void handleOverwriteWorkspace(item.id, item.workspaceName)}
                         title="Overwrite this Drive workspace with your current local workspace"
                       >
-                        Replace
+                        <Upload size={14} aria-hidden="true" />
+                        <span>Replace</span>
                       </button>
                       <button
                         type="button"
-                        className="btn btn-danger-ghost btn-sm"
+                        className="btn btn-danger-ghost btn-sm cloud-item-delete"
                         disabled={isBusy || cloud.status !== 'signed_in'}
                         onClick={() => void handleDelete(item.id, item.workspaceName)}
                         aria-label={`Delete ${item.workspaceName}`}
                         title="Move to Google Drive Trash"
                       >
-                        <Trash2 size={13} aria-hidden="true" />
+                        <Trash2 size={14} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
