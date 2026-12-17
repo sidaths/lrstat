@@ -98,15 +98,23 @@ function normalizeSnapshotFilename(name: string): string {
 
 function normalizeWorkspaceFilename(displayName: string): string {
   const cleaned = displayName.replace(/[\\/:\x00-\x1f]/g, '-').trim();
-  const stem = cleaned.replace(/\.lrstat-workspace\.json$/i, '').replace(/\.json$/i, '').trim() || 'workspace';
-  return `${stem}.lrstat-workspace.json`;
+  const stem =
+    cleaned
+      .replace(/\.lrstat-workspace\.json$/i, '')
+      .replace(/\.lrstat-workspace$/i, '')
+      .replace(/\.json$/i, '')
+      .trim() || 'workspace';
+  return `${stem}.lrstat-workspace`;
 }
 
 function defaultDisplayWorkspaceName(fileName: string): string {
-  return fileName
-    .replace(/\.lrstat-workspace\.json$/i, '')
-    .replace(/\.json$/i, '')
-    .trim() || 'Workspace';
+  return (
+    fileName
+      .replace(/\.lrstat-workspace\.json$/i, '')
+      .replace(/\.lrstat-workspace$/i, '')
+      .replace(/\.json$/i, '')
+      .trim() || 'Workspace'
+  );
 }
 
 function mapSnapshotRecord(file: DriveFileRecord): CloudSnapshotItem {

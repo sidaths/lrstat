@@ -156,7 +156,7 @@ for (const touch of [false, true]) {
 test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
   const page = await start(t, '?perf=1#/overview?y=2023');
   await button(page, 'Import .lrcat or Open .lrstat').click();
-  await page.locator('input[accept*=".lrstat"]').setInputFiles('public/sample.lrstat');
+  await page.locator('input[accept*=".lrcat"]').setInputFiles('public/sample.lrstat');
   await total(page, '532');
   await page.reload();
   await total(page, '532');

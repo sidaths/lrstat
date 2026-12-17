@@ -399,7 +399,7 @@ export function Header({
                 }}
               >
                 <SlidersHorizontal size={15} aria-hidden="true" />
-                <span>Export Workspace JSON</span>
+                <span>Export Workspace</span>
               </button>
 
               <button
@@ -412,7 +412,7 @@ export function Header({
                 }}
               >
                 <Upload size={15} aria-hidden="true" />
-                <span>Load Workspace JSON</span>
+                <span>Load Workspace</span>
               </button>
 
               <div className="header-menu-divider" role="separator" />
@@ -574,7 +574,7 @@ export function Header({
           <input
             ref={workspaceInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".lrstat-workspace,.json,application/json"
             style={{ display: 'none' }}
             onChange={(e) => {
               const f = e.target.files?.[0];

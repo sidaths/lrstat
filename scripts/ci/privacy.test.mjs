@@ -41,6 +41,7 @@ test('allows the bundled sample and synthetic SQL, even with private files outsi
   write('scripts/fixtures/ingestion.sql');
   write('data/lrstat-workspace.json', fakeToken);
   write('data/lrstat-original-workspace (1).json');
+  write('data/Studio.lrstat-workspace');
   symlinkSync('data/lrstat-workspace.json', join(cwd, 'link'));
   git('add', '.');
   assert.match(git('ls-files'), /public\/sample\.lrstat/);
@@ -54,7 +55,7 @@ test('rejects forced private files and escapes unusual filenames in the report',
   const paths = [
     'nested/sample.lrstat', 'data.PARQUET', 'catalog.lrcat', 'catalog.lrcat-wal',
     'catalog.lrcat.lock', 'catalog.lrcat-data/index', 'notes\n::warning::file.lrstat',
-    'lrstat-workspace (2).json', 'backup/lrstat-original-workspace.json', '.env.local',
+    'lrstat-workspace (2).json', 'backup/lrstat-original-workspace.json', 'Travel.lrstat-workspace', '.env.local',
     'secret.key', 'service-account.json', 'private/.npmrc',
   ];
   for (const path of paths) write(path);

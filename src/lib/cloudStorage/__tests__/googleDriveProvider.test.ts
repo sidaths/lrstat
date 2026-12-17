@@ -244,7 +244,7 @@ describe('GoogleDriveProvider', () => {
           files: [
             {
               id: 'ws-1',
-              name: 'Travel.lrstat-workspace.json',
+              name: 'Travel.lrstat-workspace',
               size: '2048',
               modifiedTime: '2026-12-16T11:00:00Z',
               appProperties: {
@@ -252,6 +252,15 @@ describe('GoogleDriveProvider', () => {
                 workspaceName: 'Travel Rules',
                 savedChartsCount: '4',
                 lensProfilesCount: '2',
+              },
+            },
+            {
+              id: 'ws-legacy',
+              name: 'Legacy.lrstat-workspace.json',
+              size: '1024',
+              modifiedTime: '2026-12-15T11:00:00Z',
+              appProperties: {
+                lrstatKind: 'workspace',
               },
             },
           ],
@@ -277,12 +286,16 @@ describe('GoogleDriveProvider', () => {
     });
 
     const workspaces = await provider.listWorkspaces();
-    expect(workspaces).toHaveLength(1);
+    expect(workspaces).toHaveLength(2);
     expect(workspaces[0]).toMatchObject({
       id: 'ws-1',
       workspaceName: 'Travel Rules',
       savedChartsCount: 4,
       lensProfilesCount: 2,
+    });
+    expect(workspaces[1]).toMatchObject({
+      id: 'ws-legacy',
+      workspaceName: 'Legacy',
     });
   });
 
@@ -403,7 +416,7 @@ describe('GoogleDriveProvider', () => {
           status: 200,
         });
       }
-      return new Response(JSON.stringify({ id: 'ws-1', name: 'My.lrstat-workspace.json' }), {
+      return new Response(JSON.stringify({ id: 'ws-1', name: 'My.lrstat-workspace' }), {
         status: 200,
       });
     });
@@ -424,7 +437,7 @@ describe('GoogleDriveProvider', () => {
     expect(percents).toEqual([0, 50, 100]);
 
     const ws = await provider.loadWorkspace('ws-1');
-    expect(ws.name).toBe('My.lrstat-workspace.json');
+    expect(ws.name).toBe('My.lrstat-workspace');
     expect(ws.json).toBe('{"version":4}');
   });
 
@@ -454,11 +467,12 @@ describe('GoogleDriveProvider', () => {
       const method = init?.method ?? 'GET';
       if (href.includes('uploadType=multipart')) {
         expect(method).toBe('PATCH');
+        expect(String(init?.body)).toContain('"name":"Studio.lrstat-workspace"');
         expect(String(init?.body)).toContain('"workspaceName":"Studio"');
         return new Response(
           JSON.stringify({
             id: 'ws-9',
-            name: 'Studio.lrstat-workspace.json',
+            name: 'Studio.lrstat-workspace',
             size: '1500',
             modifiedTime: '2026-12-16T21:00:00Z',
             appProperties: { lrstatKind: 'workspace', workspaceName: 'Studio' },

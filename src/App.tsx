@@ -148,7 +148,7 @@ export function App() {
     try {
       await session.importWorkspace(file);
     } catch (err) {
-      alert(`Failed to import workspace JSON: ${err instanceof Error ? err.message : String(err)}`);
+      alert(`Failed to import workspace: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 

@@ -8,7 +8,7 @@ LRStat supports optional, zero-backend cloud storage so you can keep `.lrstat` s
 - **Drive folder layout:**
   - `LRStat/` (`appProperties.lrstatRole = "root"`)
   - `LRStat/Snapshots/` (`appProperties.lrstatRole = "snapshots"`) — multiple `.lrstat` Parquet snapshots (`appProperties.lrstatKind = "snapshot"`)
-  - `LRStat/Workspaces/` (`appProperties.lrstatRole = "workspaces"`) — multiple workspace JSON files (`appProperties.lrstatKind = "workspace"`)
+  - `LRStat/Workspaces/` (`appProperties.lrstatRole = "workspaces"`) — multiple workspace files (`.lrstat-workspace`, `appProperties.lrstatKind = "workspace"`)
 - **Zero cold-load network requests:** Google Identity Services (`https://accounts.google.com/gsi/client`) is only loaded after the user clicks **Sign in with Google** (or **Reconnect**).
 - **Cross-tab session persistence & 1-click reconnect:** Short-lived (~1 hour) OAuth access tokens (`lrstat.cloud.session.v1`) and the remembered account (`lrstat.cloud.account.v1`) are stored in `localStorage` so sessions persist across tabs and sync on sign-in/sign-out. When a token expires, the expired token is cleared while the remembered email provides a `hint` (`prompt: ''`) for 1-click reconnection; explicit sign-out clears both entries. Local OPFS and workspace data remain unaffected.
 
