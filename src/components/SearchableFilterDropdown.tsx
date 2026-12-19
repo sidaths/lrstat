@@ -1,6 +1,7 @@
 import { coveredByBrand } from '../lib/gearBrands';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -15,14 +16,18 @@ import { ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
   createDefaultDropdownValue,
+  filterDatePresets,
+  isDatePresetActive,
   isDropdownValueActive,
   matchesSearch,
   resolveSearchEnter,
   selectOnlyOption,
   selectRadioOption,
+  setDateRangeBounds,
   setRangeBounds,
   setToggleValue,
   toggleCheckboxOption,
+  toggleDatePreset,
   toggleModelExclusion,
   withMissingSelections,
   type CheckboxSectionConfig,
@@ -324,7 +329,10 @@ export function SearchableFilterDropdown({
   }, [draft, getDraftCount, open]);
 
   const reversedRange = Object.values(draft).some(v =>
-    v.kind === 'range' && v.from !== null && v.to !== null && v.from > v.to
+    (v.kind === 'range' || v.kind === 'date-range') &&
+    v.from !== null &&
+    v.to !== null &&
+    v.from > v.to
   );
   const queryActive = searchQuery.trim().length > 0;
 
@@ -353,7 +361,9 @@ export function SearchableFilterDropdown({
     if (!queryActive) return true;
     return visibleSections.some(
       ({ sec, filteredOptions }) =>
-        sec.kind === 'range' || (filteredOptions !== null && filteredOptions.length > 0)
+        sec.kind === 'range' ||
+        sec.kind === 'date-range' ||
+        (filteredOptions !== null && filteredOptions.length > 0)
     );
   }, [queryActive, visibleSections]);
 
@@ -756,6 +766,128 @@ export function SearchableFilterDropdown({
                           </label>
                         </div>
                       </div>
+                    );
+                  }
+
+                  if (sec.kind === 'date-range') {
+                    const cur = draft[sec.id];
+                    const fromVal = cur?.kind === 'date-range' ? cur.from : null;
+                    const toVal = cur?.kind === 'date-range' ? cur.to : null;
+                    const minBound = sec.minDate
+                      ? [sec.minDate, fromVal, toVal].filter((d): d is string => Boolean(d)).sort()[0]
+                      : undefined;
+                    const maxBound = sec.maxDate
+                      ? [sec.maxDate, fromVal, toVal].filter((d): d is string => Boolean(d)).sort().at(-1)
+                      : undefined;
+                    const { decades, years } = filterDatePresets(
+                      sec.availableYears ?? [],
+                      searchQuery
+                    );
+                    return (
+                      <Fragment key={sec.id}>
+                        <div className="sfd-section" role="group" aria-label={sec.label}>
+                          <div className="sfd-section-header">
+                            <span className="sfd-section-title">{sec.label}</span>
+                          </div>
+                          <div className="sfd-range">
+                            <label className="sfd-range-field">
+                              <span>{sec.fromLabel ?? 'Start date'}</span>
+                              <input
+                                type="date"
+                                aria-label={`${sec.label} ${sec.fromLabel ?? 'Start date'}`}
+                                min={minBound}
+                                max={maxBound}
+                                value={fromVal ?? ''}
+                                onChange={(e) =>
+                                  setDraft((prev) =>
+                                    setDateRangeBounds(prev, sec.id, { from: e.target.value || null })
+                                  )
+                                }
+                              />
+                            </label>
+                            <label className="sfd-range-field">
+                              <span>{sec.toLabel ?? 'End date'}</span>
+                              <input
+                                type="date"
+                                aria-label={`${sec.label} ${sec.toLabel ?? 'End date'}`}
+                                min={minBound}
+                                max={maxBound}
+                                value={toVal ?? ''}
+                                onChange={(e) =>
+                                  setDraft((prev) =>
+                                    setDateRangeBounds(prev, sec.id, { to: e.target.value || null })
+                                  )
+                                }
+                              />
+                            </label>
+                          </div>
+                        </div>
+                        {decades.length > 0 && (
+                          <div className="sfd-section" role="group" aria-label="Decades">
+                            <div className="sfd-section-header">
+                              <span className="sfd-section-title">Decades</span>
+                            </div>
+                            <div className="sfd-year-presets">
+                              {decades.map((d) => {
+                                const decadeYears = Array.from({ length: 10 }, (_, i) => d + i);
+                                const active = isDatePresetActive(cur, decadeYears);
+                                return (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    className={`sfd-year-pill${active ? ' is-active' : ''}`}
+                                    aria-pressed={active}
+                                    onClick={(e) =>
+                                      setDraft((prev) =>
+                                        toggleDatePreset(
+                                          prev,
+                                          sec.id,
+                                          decadeYears,
+                                          e.metaKey || e.ctrlKey
+                                        )
+                                      )
+                                    }
+                                  >
+                                    {`${d}s`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                        {years.length > 0 && (
+                          <div className="sfd-section" role="group" aria-label="Years">
+                            <div className="sfd-section-header">
+                              <span className="sfd-section-title">Years</span>
+                            </div>
+                            <div className="sfd-year-presets">
+                              {years.map((y) => {
+                                const active = isDatePresetActive(cur, [y]);
+                                return (
+                                  <button
+                                    key={y}
+                                    type="button"
+                                    className={`sfd-year-pill${active ? ' is-active' : ''}`}
+                                    aria-pressed={active}
+                                    onClick={(e) =>
+                                      setDraft((prev) =>
+                                        toggleDatePreset(
+                                          prev,
+                                          sec.id,
+                                          [y],
+                                          e.metaKey || e.ctrlKey
+                                        )
+                                      )
+                                    }
+                                  >
+                                    {y}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </Fragment>
                     );
                   }
 

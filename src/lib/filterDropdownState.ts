@@ -43,6 +43,17 @@ export interface RangeSectionConfig {
   placeholderTo?: string;
 }
 
+export interface DateRangeSectionConfig {
+  id: string;
+  kind: 'date-range';
+  label: string;
+  fromLabel?: string;
+  toLabel?: string;
+  minDate?: string | null;
+  maxDate?: string | null;
+  availableYears?: number[];
+}
+
 export interface ToggleSectionConfig {
   id: string;
   kind: 'toggle';
@@ -56,6 +67,7 @@ export type FilterSectionConfig =
   | RadioSectionConfig
   | CheckboxSectionConfig
   | RangeSectionConfig
+  | DateRangeSectionConfig
   | ToggleSectionConfig;
 
 export interface RadioSectionValue {
@@ -76,6 +88,13 @@ export interface RangeSectionValue {
   to: number | null;
 }
 
+export interface DateRangeSectionValue {
+  kind: 'date-range';
+  from: string | null;
+  to: string | null;
+  years?: number[];
+}
+
 export interface ToggleSectionValue {
   kind: 'toggle';
   checked: boolean;
@@ -85,6 +104,7 @@ export type SectionValue =
   | RadioSectionValue
   | CheckboxSectionValue
   | RangeSectionValue
+  | DateRangeSectionValue
   | ToggleSectionValue;
 
 export type FilterDropdownValue = Record<string, SectionValue>;
@@ -140,6 +160,9 @@ export function createDefaultDropdownValue(
       case 'range':
         result[sec.id] = { kind: 'range', from: null, to: null };
         break;
+      case 'date-range':
+        result[sec.id] = { kind: 'date-range', from: null, to: null };
+        break;
       case 'toggle':
         result[sec.id] = { kind: 'toggle', checked: sec.defaultChecked };
         break;
@@ -164,6 +187,14 @@ export function isDropdownValueActive(
         break;
       case 'range':
         if (v.kind === 'range' && (v.from !== null || v.to !== null)) return true;
+        break;
+      case 'date-range':
+        if (
+          v.kind === 'date-range' &&
+          (v.from !== null || v.to !== null || (v.years?.length ?? 0) > 0)
+        ) {
+          return true;
+        }
         break;
       case 'toggle':
         if (v.kind === 'toggle' && v.checked !== sec.defaultChecked) return true;
@@ -336,6 +367,207 @@ export function setRangeBounds(
   };
 }
 
+export function setDateRangeBounds(
+  value: FilterDropdownValue,
+  sectionId: string,
+  bounds: { from?: string | null; to?: string | null }
+): FilterDropdownValue {
+  const prev = value[sectionId];
+  const curFrom = prev?.kind === 'date-range' ? prev.from : null;
+  const curTo = prev?.kind === 'date-range' ? prev.to : null;
+  return {
+    ...value,
+    [sectionId]: {
+      kind: 'date-range',
+      from: bounds.from !== undefined ? bounds.from : curFrom,
+      to: bounds.to !== undefined ? bounds.to : curTo,
+    },
+  };
+}
+
+function expandFullYearSpan(cur: DateRangeSectionValue | undefined): number[] {
+  if (!cur) return [];
+  if (cur.years && cur.years.length > 0) return [...cur.years];
+  if (
+    cur.from &&
+    cur.to &&
+    /^\d{4}-01-01$/.test(cur.from) &&
+    /^\d{4}-12-31$/.test(cur.to)
+  ) {
+    const start = Number(cur.from.slice(0, 4));
+    const end = Number(cur.to.slice(0, 4));
+    if (start > 0 && end >= start) {
+      return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    }
+  }
+  return [];
+}
+
+export function compressYearRuns(years: readonly number[]): Array<[number, number]> {
+  const sorted = [...new Set(years)]
+    .filter((y) => Number.isInteger(y) && y > 0)
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return [];
+  const runs: Array<[number, number]> = [];
+  let start = sorted[0];
+  let end = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    const y = sorted[i];
+    if (y === end + 1) {
+      end = y;
+    } else {
+      runs.push([start, end]);
+      start = y;
+      end = y;
+    }
+  }
+  runs.push([start, end]);
+  return runs;
+}
+
+function normalizePresetYears(years: Iterable<number>): DateRangeSectionValue {
+  const sorted = [...new Set(years)].filter((y) => Number.isInteger(y) && y > 0).sort((a, b) => a - b);
+  if (sorted.length === 0) return { kind: 'date-range', from: null, to: null };
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  if (last - first + 1 === sorted.length) {
+    return {
+      kind: 'date-range',
+      from: `${String(first).padStart(4, '0')}-01-01`,
+      to: `${String(last).padStart(4, '0')}-12-31`,
+    };
+  }
+  return { kind: 'date-range', from: null, to: null, years: sorted };
+}
+
+export function isDatePresetActive(
+  cur: SectionValue | undefined,
+  presetYears: readonly number[]
+): boolean {
+  if (cur?.kind !== 'date-range' || presetYears.length === 0) return false;
+  const selected = new Set(expandFullYearSpan(cur));
+  return selected.size > 0 && presetYears.every((y) => selected.has(y));
+}
+
+export function toggleDatePreset(
+  value: FilterDropdownValue,
+  sectionId: string,
+  presetYears: readonly number[],
+  multi: boolean
+): FilterDropdownValue {
+  const prev = value[sectionId]?.kind === 'date-range' ? value[sectionId] : undefined;
+  const sortedPreset = [...new Set(presetYears)].sort((a, b) => a - b);
+  const currentYears = expandFullYearSpan(prev);
+  if (!multi) {
+    const exactMatch =
+      currentYears.length === sortedPreset.length &&
+      sortedPreset.every((y, i) => currentYears[i] === y);
+    return {
+      ...value,
+      [sectionId]: exactMatch
+        ? { kind: 'date-range', from: null, to: null }
+        : normalizePresetYears(sortedPreset),
+    };
+  }
+  const next = new Set(currentYears);
+  const allSelected = sortedPreset.every((y) => next.has(y));
+  if (allSelected) {
+    for (const y of sortedPreset) next.delete(y);
+  } else {
+    for (const y of sortedPreset) next.add(y);
+  }
+  return {
+    ...value,
+    [sectionId]: normalizePresetYears(next),
+  };
+}
+
+export function computeDateDecades(years: readonly number[]): number[] {
+  const decades = new Set<number>();
+  for (const year of years) {
+    if (Number.isInteger(year) && year > 0) {
+      decades.add(Math.floor(year / 10) * 10);
+    }
+  }
+  return Array.from(decades).sort((a, b) => b - a);
+}
+
+export function filterDatePresets(
+  years: readonly number[],
+  query: string
+): { decades: number[]; years: number[] } {
+  const sortedYears = Array.from(new Set(years)).sort((a, b) => b - a);
+  const allDecades = computeDateDecades(sortedYears);
+  const q = query.trim().toLowerCase().replace(/\*+$/, '');
+  if (!q) {
+    return { decades: allDecades, years: sortedYears };
+  }
+  const decades = allDecades.filter((d) => `${String(d).padStart(4, '0')}s`.startsWith(q) || `${d}s`.startsWith(q));
+  const matchedYears = sortedYears.filter((y) => String(y).padStart(4, '0').startsWith(q));
+  return { decades, years: matchedYears };
+}
+
+function resolveDateRangeEnter(
+  sec: DateRangeSectionConfig,
+  currentDraft: FilterDropdownValue,
+  query: string
+): { applied: boolean; nextValue: FilterDropdownValue } {
+  const q = query.trim().toLowerCase();
+  const availableYears = sec.availableYears;
+  const availableDecades = availableYears ? computeDateDecades(availableYears) : null;
+
+  const decadeMatch = /^(\d{3})0s$/i.exec(q);
+  if (decadeMatch) {
+    const decade = Number(decadeMatch[1]) * 10;
+    if (availableDecades && !availableDecades.includes(decade)) {
+      return { applied: false, nextValue: currentDraft };
+    }
+    const start = String(decade).padStart(4, '0');
+    const end = String(decade + 9).padStart(4, '0');
+    return {
+      applied: true,
+      nextValue: {
+        ...currentDraft,
+        [sec.id]: { kind: 'date-range', from: `${start}-01-01`, to: `${end}-12-31` },
+      },
+    };
+  }
+
+  if (/^\d{4}$/.test(q)) {
+    const year = Number(q);
+    if (year <= 0 || (availableYears && !availableYears.includes(year))) {
+      return { applied: false, nextValue: currentDraft };
+    }
+    return {
+      applied: true,
+      nextValue: {
+        ...currentDraft,
+        [sec.id]: { kind: 'date-range', from: `${q}-01-01`, to: `${q}-12-31` },
+      },
+    };
+  }
+
+  const prefixMatch = /^(\d{1,3})\*?$/.exec(q);
+  if (prefixMatch && availableYears) {
+    const prefix = prefixMatch[1];
+    const matched = availableYears.filter((y) => String(y).padStart(4, '0').startsWith(prefix));
+    if (matched.length === 0) {
+      return { applied: false, nextValue: currentDraft };
+    }
+    const minYear = String(Math.min(...matched)).padStart(4, '0');
+    const maxYear = String(Math.max(...matched)).padStart(4, '0');
+    return {
+      applied: true,
+      nextValue: {
+        ...currentDraft,
+        [sec.id]: { kind: 'date-range', from: `${minYear}-01-01`, to: `${maxYear}-12-31` },
+      },
+    };
+  }
+
+  return { applied: false, nextValue: currentDraft };
+}
+
 export function setToggleValue(
   value: FilterDropdownValue,
   sectionId: string,
@@ -403,6 +635,11 @@ export function resolveSearchEnter(
       applied: true,
       nextValue: selectRadioOption(sections, currentDraft, match.sectionId, match.optionValue),
     };
+  }
+
+  const dateSection = sections.find((sec): sec is DateRangeSectionConfig => sec.kind === 'date-range');
+  if (dateSection) {
+    return resolveDateRangeEnter(dateSection, currentDraft, searchQuery);
   }
 
   return { applied: false, nextValue: currentDraft };

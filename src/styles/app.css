@@ -1102,7 +1102,8 @@
 }
 
 .sfd-range-field select,
-.sfd-range-field input[type='number'] {
+.sfd-range-field input[type='number'],
+.sfd-range-field input[type='date'] {
   inline-size: 100%;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -1110,6 +1111,36 @@
   padding: 5px 8px;
   font-size: 12px;
   color: var(--text-primary);
+}
+
+.sfd-year-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sfd-year-pill {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.sfd-year-pill:hover,
+.sfd-year-pill:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--accent-border);
+}
+
+.sfd-year-pill.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .sfd-footer {

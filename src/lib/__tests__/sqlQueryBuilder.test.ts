@@ -11,6 +11,7 @@ import {
   buildHeatmapQuery,
   buildWhereClause,
   createDefaultFilters,
+  isValidIsoDate,
 } from '../sqlQueryBuilder';
 
 describe('sqlQueryBuilder', () => {
@@ -103,6 +104,45 @@ describe('sqlQueryBuilder', () => {
     const invalidViewport = createDefaultFilters();
     invalidViewport.locationBounds = { minLat: 50, maxLat: 20, minLon: 0, maxLon: 10 };
     expect(buildWhereClause(invalidViewport)).not.toContain('lat BETWEEN');
+  });
+
+  it('validates ISO dates and gives dateFrom/dateTo precedence over year bounds', () => {
+    expect(isValidIsoDate('2024-02-29')).toBe(true);
+    expect(isValidIsoDate('2023-02-29')).toBe(false);
+    expect(isValidIsoDate('2024-02-30')).toBe(false);
+    expect(isValidIsoDate('0000-01-01')).toBe(false);
+    expect(isValidIsoDate('0099-12-31')).toBe(true);
+    expect(isValidIsoDate('2024-13-01')).toBe(false);
+    expect(isValidIsoDate('2024-1-1')).toBe(false);
+
+    const dated = createDefaultFilters();
+    dated.yearFrom = 2020;
+    dated.yearTo = 2025;
+    dated.dateFrom = '2023-03-01';
+    dated.dateTo = '2023-06-30';
+    const datedWhere = buildWhereClause(dated);
+    expect(datedWhere).toContain("capture_date >= DATE '2023-03-01'");
+    expect(datedWhere).toContain("capture_date <= DATE '2023-06-30'");
+    expect(datedWhere).not.toContain('year >= 2020');
+    expect(datedWhere).not.toContain('year <= 2025');
+
+    const invalidDate = createDefaultFilters();
+    invalidDate.yearFrom = 2021;
+    invalidDate.dateFrom = '2024-02-30';
+    invalidDate.dateTo = "2023-06-30' OR 1=1";
+    const invalidWhere = buildWhereClause(invalidDate);
+    expect(invalidWhere).not.toContain('capture_date >=');
+    expect(invalidWhere).not.toContain('capture_date <=');
+    expect(invalidWhere).toContain('year >= 2021');
+
+    const disjoint = createDefaultFilters();
+    disjoint.yearFrom = 2020;
+    disjoint.dateFrom = '2023-01-01';
+    disjoint.years = [2024, 2020, 2024];
+    const disjointWhere = buildWhereClause(disjoint);
+    expect(disjointWhere).toContain('year IN (2024, 2020)');
+    expect(disjointWhere).not.toContain('year >= 2020');
+    expect(disjointWhere).not.toContain('capture_date >=');
   });
 
   it('unions models and brands within each picker before excluding individual models', () => {
