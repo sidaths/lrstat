@@ -56,23 +56,58 @@ export function recognizeLens(cameraRaw: string, lensRaw: string): LensEvidence 
   };
 }
 
+export const CONVERTER_PATTERN = /(?:\+|converter|extender|\b(?:TC|EC)-?\d)/i;
+
+export interface ParsedLensOptics {
+  focal: string;
+  aperture: string;
+  suffix: string;
+  prefix?: 'E' | 'FE';
+}
+
 // Compare both ends of the reported focal and maximum aperture ranges.
 // A constant f/2.8 may be written F2.8-2.8, and a prime has one focal length.
-const optics = /(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?\s*mm\s*(?:f\/?|\/)(\d+(?:\.\d+)?)(?:-(?:f\/?)?(\d+(?:\.\d+)?))?/i;
+const OPTICS_PATTERN = /(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?\s*mm(?:\s*(?:f\/?|\/)(\d+(?:\.\d+)?)(?:-(?:f\/?)?(\d+(?:\.\d+)?))?)?/i;
 
-function opticsKey(label: string, generic: boolean): string | null {
+export function parseLensOptics(
+  label: string,
+  options: { generic?: boolean; allowFocalOnly?: boolean; allowSuffixes?: readonly string[] } = {},
+): ParsedLensOptics | null {
+  if (CONVERTER_PATTERN.test(label)) return null;
+  const { generic = false, allowFocalOnly = false, allowSuffixes } = options;
   // A spaced or typographic dash must not turn one end of a zoom into a prime.
-  const text = label.trim().replace(/^(?:E|FE)\s+/i, '').replace(/\s*[-–—]\s*/g, '-');
-  const match = optics.exec(text);
-  // A generic label must contain only optics. Don't discard a model suffix.
-  if (!match || (generic && match[0] !== text)) return null;
+  let text = label.trim().replace(/\s*[-–—]\s*/g, '-');
+  const prefix = /^(?:Sony\s+)?(FE|E)\s+/i.exec(text)?.[1].toUpperCase() as 'E' | 'FE' | undefined;
+  if (generic) text = text.replace(/^(?:E|FE)\s+/i, '');
+  // Some named Sigma primes are recorded as "35/1.4 EX HSM".
+  if (!generic) text = text.replace(/\b(\d{2,3})\/(\d\.\d+)\b/, '$1mm f/$2');
+  const match = OPTICS_PATTERN.exec(text);
+  if (!match || (generic && match.index !== 0)) return null;
   const [, short, long = short, wide, narrow = wide] = match;
-  const values = [short, long, wide, narrow].map(Number);
-  return values.every(value => value > 0 && Number.isFinite(value)) ? values.join('/') : null;
+  if (!allowFocalOnly && !wide) return null;
+  const suffix = text.slice(match.index + match[0].length).trim().toUpperCase();
+  // A generic label must contain only optics unless a suffix is explicitly allowed.
+  if (generic && suffix && !allowSuffixes?.includes(suffix)) return null;
+  const values = (wide ? [short, long, wide, narrow] : [short, long]).map(Number);
+  if (!values.every(value => value > 0 && Number.isFinite(value))) return null;
+  if (+short > +long || (wide && +wide > +narrow)) return null;
+  return {
+    focal: `${+short}/${+long}`,
+    aperture: wide ? `${+wide}/${+narrow}` : '',
+    suffix,
+    prefix,
+  };
+}
+
+export function lensPrefixesCompatible(a?: 'E' | 'FE', b?: 'E' | 'FE'): boolean {
+  return !(a && b && a !== b);
 }
 
 // Only suggest matches for review against explicitly identified lenses.
 export function matchesLensOptics(generic: string, named: string): boolean {
-  const key = opticsKey(generic, true);
-  return key !== null && key === opticsKey(named, false);
+  const g = parseLensOptics(generic, { generic: true, allowFocalOnly: false });
+  const n = parseLensOptics(named, { generic: false, allowFocalOnly: false });
+  return Boolean(
+    g && n && g.focal === n.focal && g.aperture === n.aperture && lensPrefixesCompatible(g.prefix, n.prefix),
+  );
 }

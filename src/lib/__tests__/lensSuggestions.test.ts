@@ -54,10 +54,13 @@ it('keeps focal-only alternatives available but separate from full range matches
   expect(candidates(row(), [], [slower])).toEqual([]);
 });
 
-it('rejects mismatched ranges, conflicting codes, converters and unsupported suffixes', () => {
+it('rejects mismatched ranges, inverted ranges, conflicting codes, converters and unsupported suffixes', () => {
   for (const model of ['24 – 35mm F1.4', '35-70mm f/1.4', '35mm F1.4-2', '35mm F1.4 + 1.4x']) {
     expect(candidates(row(), [], [{ ...multi, model }])).toEqual([]);
   }
+  expect(candidates(row({ lensRaw: '70-24mm F2.8' }), [], [{ ...multi, model: 'Tamron 70-24mm F2.8' }])).toEqual([]);
+  expect(candidates(row({ lensRaw: '70-300mm F5.6-4.0' }), [],
+    [{ ...multi, model: 'Tamron 70-300mm F5.6-4.0' }])).toEqual([]);
   expect(candidates(row({ lensRaw: '35mm F1.4 A057' }), [], [multi])).toEqual([]);
   expect(candidates(row({ lensRaw: '35mm F1.4 G SSM' }), [], [multi])).toEqual([]);
   expect(candidates(row({ lensRaw: '70-200mm F4 OSS' }), [],
