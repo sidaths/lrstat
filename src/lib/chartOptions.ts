@@ -2039,6 +2039,32 @@ export function buildSeriesOption(
     config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
 
+  if (seriesNames.length > 1) {
+    const seriesRowTotals = new Map<string, number>();
+    const seriesMetricTotals = new Map<string, number>();
+    for (const r of rows) {
+      seriesRowTotals.set(
+        r.series_val,
+        (seriesRowTotals.get(r.series_val) ?? 0) + r.row_count
+      );
+      if (r.metric_val !== null && Number.isFinite(r.metric_val) && r.metric_val > 0) {
+        seriesMetricTotals.set(
+          r.series_val,
+          (seriesMetricTotals.get(r.series_val) ?? 0) + r.metric_val
+        );
+      }
+    }
+    const useRowTotals = Array.from(seriesRowTotals.values()).some((v) => v > 0);
+    const totals = useRowTotals ? seriesRowTotals : seriesMetricTotals;
+    const origIndex = new Map(seriesNames.map((name, i) => [name, i]));
+    seriesNames.sort(
+      (a, b) =>
+        Number(a === 'Other') - Number(b === 'Other') ||
+        (totals.get(b) ?? 0) - (totals.get(a) ?? 0) ||
+        origIndex.get(a)! - origIndex.get(b)!
+    );
+  }
+
   // Within-X shares already have the correct denominator. Normalizing
   // them twice loses precision and shows two percentages in the tooltip.
   const normalizeStack = isStacked100 && kind !== 'share';

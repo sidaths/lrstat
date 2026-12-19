@@ -413,8 +413,8 @@ describe('chartOptions theming', () => {
     expect(hStacked.yAxis.data).toEqual(['France', 'Japan']);
     expect(hStacked.series).toHaveLength(2);
     expect(hStacked.series.every((s) => s.type === 'bar' && s.stack === 'total')).toBe(true);
-    expect(hStacked.series[0].data).toEqual([30, 60]);
-    expect(hStacked.series[1].data).toEqual([70, 40]);
+    expect(hStacked.series[0].data).toEqual([70, 40]);
+    expect(hStacked.series[1].data).toEqual([30, 60]);
 
     const hStacked100 = buildSeriesOption(
       { chartType: 'stacked_hbar_100', metric: 'count' },
@@ -431,8 +431,8 @@ describe('chartOptions theming', () => {
     expect(hStacked100.yAxis.type).toBe('category');
     expect(hStacked100.yAxis.data).toEqual(['France', 'Japan']);
     expect(hStacked100.series.every((s) => s.type === 'bar' && s.stack === 'total')).toBe(true);
-    expect(hStacked100.series[0].data).toEqual([30, 60]);
-    expect(hStacked100.series[1].data).toEqual([70, 40]);
+    expect(hStacked100.series[0].data).toEqual([70, 40]);
+    expect(hStacked100.series[1].data).toEqual([30, 60]);
   });
 
   it('shortens pie labels only when all names are visible in the key', () => {
@@ -513,7 +513,9 @@ describe('chartOptions theming', () => {
       metric_val: 50 + i,
       row_count: 50 + i,
     }));
-    const tenNames = tenSeriesRows.map((r) => r.series_val);
+    const tenNames = [...tenSeriesRows]
+      .sort((a, b) => b.row_count - a.row_count)
+      .map((r) => r.series_val);
     const baseOpt = buildSeriesOption(
       { chartType: 'stacked_bar', metric: 'count' },
       tenSeriesRows,
@@ -1111,7 +1113,7 @@ describe('chartOptions theming', () => {
     ], 'dark') as {
       series: Array<{ name: string; data: number[]; markLine?: { data: unknown[] } }>;
     };
-    expect(option.series[0].data).toEqual([1, 9]);
+    expect(option.series.slice(0, 2)).toMatchObject([{ name: 'A', data: [0, 20] }, { name: 'Other', data: [1, 9] }]);
     const markers = option.series.filter(s => s.markLine);
     expect(markers.map(s => s.name)).toEqual(['Other']);
     expect(markers[0].markLine?.data[0]).toMatchObject({
@@ -1858,5 +1860,57 @@ describe('chartOptions theming', () => {
     expect(flatItems.find((item) => item.name === 'Sony A7 IV')?.textStyle.opacity).toBe(1);
     expect(flatItems.find((item) => item.name === 'Leica Q3')?.textStyle.opacity).toBe(0.25);
     expect(flatItems.find((item) => item.name === 'Ricoh GR III')?.lineStyle.opacity).toBe(0.25);
+  });
+
+  it('sorts multi-series chart series and legends descending by frequency while keeping Other last', () => {
+    const rows: ExplorerRow[] = [
+      { x_val: '2022', series_val: 'Small Cam', metric_val: 10, row_count: 10 },
+      { x_val: '2022', series_val: 'Other', metric_val: 200, row_count: 200 },
+      { x_val: '2023', series_val: 'Tie A', metric_val: 25, row_count: 25 },
+      { x_val: '2023', series_val: 'Tie B', metric_val: 25, row_count: 25 },
+      { x_val: '2024', series_val: 'Main Cam', metric_val: 90, row_count: 90 },
+      { x_val: '2024', series_val: 'Small Cam', metric_val: 5, row_count: 5 },
+    ];
+    const expectedOrder = ['Main Cam', 'Tie A', 'Tie B', 'Small Cam', 'Other'];
+
+    for (const chartType of [
+      'stacked_bar',
+      'stacked_bar_100',
+      'bar',
+      'hbar',
+      'stacked_hbar',
+      'stacked_hbar_100',
+    ] as const) {
+      const opt = buildSeriesOption({ chartType, metric: 'count' }, rows, 'dark') as {
+        series: Array<{ name: string }>;
+      };
+      expect(opt.series.map((s) => s.name)).toEqual(expectedOrder);
+      expect(extractLegendNames(opt)).toEqual(expectedOrder);
+    }
+
+    // Falls back to finite positive metric_val totals when all row_count values are 0
+    const metricOnlyRows: ExplorerRow[] = [
+      { x_val: '2023', series_val: 'Low', metric_val: 12, row_count: 0 },
+      { x_val: '2024', series_val: 'High', metric_val: 80, row_count: 0 },
+      { x_val: '2024', series_val: 'Other', metric_val: 500, row_count: 0 },
+      { x_val: '2024', series_val: 'Mid', metric_val: 40, row_count: 0 },
+    ];
+    const metricOnlyOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'avg_iso' },
+      metricOnlyRows,
+      'light'
+    );
+    expect(extractLegendNames(metricOnlyOpt)).toEqual(['High', 'Mid', 'Low', 'Other']);
+
+    // Line and area charts also sort descending by frequency while keeping Other last
+    for (const chartType of ['line', 'area'] as const) {
+      const rawOpt = buildSeriesOption({ chartType, metric: 'count' }, rows, 'dark');
+      const opt = rawOpt as {
+        series: Array<{ name: string; markLine?: unknown }>;
+      };
+      const dataSeries = opt.series.filter((s) => !s.markLine);
+      expect(dataSeries.map((s) => s.name)).toEqual(expectedOrder);
+      expect(extractLegendNames(rawOpt)).toEqual(expectedOrder);
+    }
   });
 });
