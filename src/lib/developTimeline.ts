@@ -1,7 +1,7 @@
 import {
+  attachActiveAxisTooltip,
   buildLegendOption,
   computeLegendLayout,
-  createStackedTooltipFormatter,
   getThemeColors,
 } from './chartOptions';
 import type { DevelopTimelineRow } from './duckdbEngine';
@@ -51,7 +51,7 @@ export function buildDevelopTimelineOption(
   const legendLayout = computeLegendLayout(legendNames);
   const hasRotatedYears = years.length > 14;
 
-  return {
+  const option: EChartsOption = {
     color: tc.palette,
     tooltip: {
       trigger: 'axis',
@@ -63,11 +63,9 @@ export function buildDevelopTimelineOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      confine: !isLine ? true : undefined,
-      extraCssText: !isLine
-        ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
-        : tc.tooltipShadow,
-      formatter: !isLine ? createStackedTooltipFormatter({ tc }) : undefined,
+      confine: true,
+      extraCssText: `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`,
+      formatter: undefined,
     },
     legend: buildLegendOption(legendNames, tc),
     grid: {
@@ -109,4 +107,7 @@ export function buildDevelopTimelineOption(
       data: timeline.map((r) => r[s.key]),
     })),
   };
+  (option.tooltip as { formatter?: (params: unknown) => string }).formatter =
+    attachActiveAxisTooltip(option, { tc }, !isLine);
+  return option;
 }

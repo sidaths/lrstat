@@ -4,6 +4,7 @@ import {
   applyResponsiveLegend,
   buildActiveLegendPatch,
   buildActiveMedianPatch,
+  buildActiveTooltipPatch,
   buildCountryMapData,
   buildHeatmapEChartOption,
   buildSeriesOption,
@@ -13,6 +14,7 @@ import {
   computeAreaMedian,
   computeHeatmapLeftLayout,
   computeLegendLayout,
+  createStackedTooltipFormatter,
   deriveSeriesMedianColor,
   deriveSeriesMedianLabelColor,
   extractLegendNames,
@@ -748,8 +750,15 @@ describe('chartOptions theming', () => {
       { chartType: 'bar', metric: 'count' },
       rows,
       'dark'
+    ) as { tooltip: { formatter?: (params: unknown) => string } };
+    expect(typeof barOpt.tooltip.formatter).toBe('function');
+
+    const singleBarOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count' },
+      [{ x_val: '2024', series_val: 'Total', metric_val: 10, row_count: 10 }],
+      'dark'
     ) as { tooltip: { formatter?: unknown } };
-    expect(barOpt.tooltip.formatter).toBeUndefined();
+    expect(singleBarOpt.tooltip.formatter).toBeUndefined();
   });
 
   it('bounds the space taken by long rotated gear labels on a heatmap', () => {
@@ -1912,5 +1921,99 @@ describe('chartOptions theming', () => {
       expect(dataSeries.map((s) => s.name)).toEqual(expectedOrder);
       expect(extractLegendNames(rawOpt)).toEqual(expectedOrder);
     }
+  });
+
+  it('highlights the active series row in multi-series axis tooltips across themes', () => {
+    const sampleParams = [
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Sony A7 IV', marker: '', value: 60 },
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Leica Q3', marker: '', value: 40 },
+    ];
+
+    for (const theme of ['dark', 'light'] as const) {
+      const tc = getThemeColors(theme);
+      const activeFmt = createStackedTooltipFormatter({
+        tc,
+        activeSeriesName: 'Leica Q3',
+      });
+      const activeHtml = activeFmt(sampleParams);
+      const baseRowStyle =
+        'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
+      expect(activeHtml).toContain(
+        `<div style="${baseRowStyle};color:${tc.tooltipActiveText};background:${tc.tooltipActiveBg};box-shadow:inset 0 0 0 1px ${tc.tooltipActiveBorder}">`
+      );
+      expect(activeHtml).toContain(`<div style="${baseRowStyle};opacity:0.7">`);
+      expect(activeHtml).toContain('font-weight:500">40<');
+      expect(activeHtml).toContain('font-weight:500">60<');
+      expect(activeHtml).not.toContain('font-weight:700;color:');
+      expect(activeHtml).not.toContain('font-weight:700">40<');
+
+      // null or absent activeSeriesName leaves all rows unhighlighted with identical geometry
+      for (const inactiveName of [null, 'Missing Camera'] as const) {
+        const plainHtml = createStackedTooltipFormatter({
+          tc,
+          activeSeriesName: inactiveName,
+        })(sampleParams);
+        expect(plainHtml).toContain(`<div style="${baseRowStyle}">`);
+        expect(plainHtml).not.toContain(tc.tooltipActiveBg);
+        expect(plainHtml).not.toContain(tc.tooltipActiveBorder);
+        expect(plainHtml).not.toContain('opacity:0.7');
+        expect(plainHtml).toContain('font-weight:500">60<');
+        expect(plainHtml).toContain('font-weight:500">40<');
+      }
+    }
+
+    const multiRows: ExplorerRow[] = [
+      { x_val: '2024', series_val: 'Sony A7 IV', metric_val: 60, row_count: 60 },
+      { x_val: '2024', series_val: 'Leica Q3', metric_val: 40, row_count: 40 },
+    ];
+
+    // All multi-series axis chart types support buildActiveTooltipPatch
+    for (const chartType of [
+      'stacked_bar',
+      'stacked_bar_100',
+      'bar',
+      'hbar',
+      'stacked_hbar',
+      'stacked_hbar_100',
+      'line',
+      'area',
+    ] as const) {
+      const opt = buildSeriesOption({ chartType, metric: 'count' }, multiRows, 'dark');
+      const patch = buildActiveTooltipPatch(opt, 'Sony A7 IV') as {
+        tooltip: { formatter: (params: unknown) => string };
+      } | null;
+      expect(patch).not.toBeNull();
+      const dark = getThemeColors('dark');
+      const html = patch!.tooltip.formatter(sampleParams);
+      expect(html).toContain(dark.tooltipActiveText);
+      expect(html).toContain(dark.tooltipActiveBg);
+      expect(html).toContain('opacity:0.7');
+
+      const resetPatch = buildActiveTooltipPatch(opt, null) as {
+        tooltip: { formatter: (params: unknown) => string };
+      };
+      const resetHtml = resetPatch.tooltip.formatter(sampleParams);
+      expect(resetHtml).not.toContain(dark.tooltipActiveBg);
+      expect(resetHtml).not.toContain('opacity:0.7');
+    }
+
+    // Non-axis / single-item charts return null
+    for (const chartType of ['pie', 'treemap'] as const) {
+      const nonAxisOpt = buildSeriesOption({ chartType, metric: 'count' }, multiRows, 'dark');
+      expect(buildActiveTooltipPatch(nonAxisOpt, 'Sony A7 IV')).toBeNull();
+    }
+    const heatmapOpt = buildHeatmapEChartOption(
+      [{ x_val: '2024', y_val: 'Jan', metric_val: 10, row_count: 10 }],
+      'dark'
+    );
+    expect(buildActiveTooltipPatch(heatmapOpt, 'Sony A7 IV')).toBeNull();
+
+    // Single-series chart returns null
+    const singleOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count' },
+      [{ x_val: '2024', series_val: 'Total', metric_val: 10, row_count: 10 }],
+      'light'
+    );
+    expect(buildActiveTooltipPatch(singleOpt, 'Total')).toBeNull();
   });
 });

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { extractLegendNames } from '../chartOptions';
+import {
+  buildActiveTooltipPatch,
+  extractLegendNames,
+  getThemeColors,
+} from '../chartOptions';
 import { buildDevelopTimelineOption } from '../developTimeline';
 import type { DevelopTimelineRow } from '../duckdbEngine';
 
@@ -76,6 +80,54 @@ describe('buildDevelopTimelineOption', () => {
       ];
       const tiedOpt = buildDevelopTimelineOption(tiedRows, mode, 'light');
       expect(extractLegendNames(tiedOpt)).toEqual(canonical);
+    }
+  );
+
+  it.each([
+    ['line', 'dark'],
+    ['line', 'light'],
+    ['stacked_bar', 'dark'],
+    ['stacked_bar', 'light'],
+  ] as const)(
+    'supports active-series tooltip highlighting for %s in %s theme',
+    (mode, theme) => {
+      const tc = getThemeColors(theme);
+      const opt = buildDevelopTimelineOption(TIMELINE_ROWS, mode, theme);
+      const params = [
+        { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Cropped', marker: '', value: 50 },
+        { axisValueLabel: '2024', axisValue: '2024', seriesName: 'AI Denoise', marker: '', value: 50 },
+        { axisValueLabel: '2024', axisValue: '2024', seriesName: 'HDR Merge', marker: '', value: 0 },
+      ];
+
+      const activePatch = buildActiveTooltipPatch(opt, 'AI Denoise') as {
+        tooltip: { formatter: (p: unknown) => string };
+      } | null;
+      expect(activePatch).not.toBeNull();
+      const activeHtml = activePatch!.tooltip.formatter(params);
+      const baseRowStyle =
+        'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
+      expect(activeHtml).toContain(
+        `<div style="${baseRowStyle};color:${tc.tooltipActiveText};background:${tc.tooltipActiveBg};box-shadow:inset 0 0 0 1px ${tc.tooltipActiveBorder}">`
+      );
+      expect(activeHtml).toContain(`<div style="${baseRowStyle};opacity:0.7">`);
+      expect(activeHtml).not.toContain('font-weight:700;color:');
+      expect(activeHtml).not.toContain('font-weight:700">50<');
+      expect(activeHtml).toContain('font-weight:500">50<');
+
+      if (mode === 'stacked_bar') {
+        expect(activeHtml).not.toContain('HDR Merge');
+        expect(activeHtml).toContain('>Total<');
+      } else {
+        expect(activeHtml).toContain('HDR Merge');
+        expect(activeHtml).not.toContain('>Total<');
+      }
+
+      const resetPatch = buildActiveTooltipPatch(opt, null) as {
+        tooltip: { formatter: (p: unknown) => string };
+      };
+      const resetHtml = resetPatch.tooltip.formatter(params);
+      expect(resetHtml).not.toContain(tc.tooltipActiveBg);
+      expect(resetHtml).not.toContain('opacity:0.7');
     }
   );
 });
