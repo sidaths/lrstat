@@ -1542,20 +1542,18 @@
   gap: 5px;
 }
 
-/* Reserve the update, return and clear controls' footprint in every state.
-   Wrapping the toolbar would change the fullscreen viewport being filtered. */
-.map-viewport-filter {
-  inline-size: 152px;
-}
-
+/* Let the label button hug its text while icon-only actions stay compact.
+   Narrow containers pin the mode switcher to a second row in every state so
+   toggling the filter cannot wrap the toolbar and resize a fullscreen map. */
 .map-controls .map-viewport-filter button {
   padding-inline: 5px;
 }
 
-.map-viewport-filter-btn {
-  flex: 1;
+.map-controls .map-viewport-filter .map-viewport-filter-btn {
   grid-auto-flow: column;
   justify-content: center;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
 
 .map-controls .map-viewport-filter-btn[aria-pressed='true'],
@@ -1564,6 +1562,19 @@
   border-color: var(--accent-border);
   color: var(--accent);
   box-shadow: none;
+}
+
+@container (max-width: 440px) {
+  .map-controls {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: start;
+  }
+
+  .map-controls > :last-child {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
 
 @container (max-width: 280px) {
