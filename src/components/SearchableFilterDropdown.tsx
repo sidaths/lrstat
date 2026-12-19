@@ -115,6 +115,7 @@ export function SearchableFilterDropdown({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const countSeqRef = useRef(0);
+  const backdropPointerDownRef = useRef(false);
 
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
@@ -127,6 +128,7 @@ export function SearchableFilterDropdown({
 
   const closeDiscard = useCallback(
     (refocusTrigger: boolean) => {
+      backdropPointerDownRef.current = false;
       setOpen(false);
       setDraft(value);
       setSearchQuery('');
@@ -143,6 +145,7 @@ export function SearchableFilterDropdown({
 
   const commitAndClose = useCallback(
     (nextValue: FilterDropdownValue) => {
+      backdropPointerDownRef.current = false;
       onApply(nextValue);
       setOpen(false);
       setSearchQuery('');
@@ -255,6 +258,7 @@ export function SearchableFilterDropdown({
     });
 
     const onPointerDown = (e: PointerEvent) => {
+      if (isSheet) return;
       const target = e.target as Node;
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
@@ -795,7 +799,25 @@ export function SearchableFilterDropdown({
           </div>
             );
             return coords.placement === 'sheet' ? (
-              <div className="sfd-sheet-backdrop">{popoverNode}</div>
+              <div
+                className="sfd-sheet-backdrop"
+                onPointerDown={(e) => {
+                  backdropPointerDownRef.current = e.target === e.currentTarget;
+                  if (e.target === e.currentTarget) e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  const shouldClose =
+                    e.target === e.currentTarget && backdropPointerDownRef.current;
+                  backdropPointerDownRef.current = false;
+                  if (shouldClose) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeDiscard(true);
+                  }
+                }}
+              >
+                {popoverNode}
+              </div>
             ) : (
               popoverNode
             );

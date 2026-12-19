@@ -329,6 +329,45 @@ test('Explorer clears search before closing and restores the selected highlight'
   assert.match(hash(page), /e\.type=table/);
 });
 
+test('tapping the mobile dropdown sheet backdrop does not click through to underlying controls', async t => {
+  const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = page.locator('#exp-chart-type');
+  await trigger.waitFor();
+  await trigger.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  await trigger.tap();
+  const backdrop = page.locator('.sfd-sheet-backdrop');
+  await backdrop.waitFor({ state: 'visible' });
+  await page.locator('.sfd-sheet-backdrop .sfd-popover').waitFor({ state: 'visible' });
+  const target = await page.evaluate(() => {
+    const popoverRect = document.querySelector('.sfd-sheet-backdrop .sfd-popover')?.getBoundingClientRect();
+    const candidates = ['#exp-x-dim', '#exp-breakdown', '#exp-metric', '#exp-sort'];
+    for (const selector of candidates) {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const outsidePopover = popoverRect && (
+        x < popoverRect.left || x > popoverRect.right ||
+        y < popoverRect.top || y > popoverRect.bottom
+      );
+      const inViewport = x >= 0 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight;
+      if (outsidePopover && inViewport &&
+          document.elementFromPoint(x, y)?.classList.contains('sfd-sheet-backdrop')) {
+        return { selector, x, y };
+      }
+    }
+    return null;
+  });
+  assert.ok(target, 'expected an underlying Explorer dropdown trigger covered by .sfd-sheet-backdrop');
+  await page.touchscreen.tap(target.x, target.y);
+  await backdrop.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(await backdrop.count(), 0);
+  assert.equal(await page.locator('[aria-expanded="true"]').count(), 0);
+});
+
 test('only the latest pending filter change refreshes the menus', async t => {
   const page = await start(t, '?perf=1#/overview?sample=1');
   await total(page, '3,415');

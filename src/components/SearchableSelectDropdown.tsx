@@ -68,6 +68,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   const listboxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const backdropPointerDownRef = useRef(false);
 
   const selectedLabel = useMemo(() => {
     for (const group of groups) {
@@ -98,6 +99,7 @@ export function SearchableSelectDropdown<T extends string = string>({
 
   const closePopover = useCallback(
     (refocusTrigger: boolean) => {
+      backdropPointerDownRef.current = false;
       setOpen(false);
       setSearchQuery('');
       setHighlightedIndex(-1);
@@ -226,6 +228,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
+      if (isSheet) return;
       const target = e.target as Node;
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
@@ -508,7 +511,25 @@ export function SearchableSelectDropdown<T extends string = string>({
             );
 
             return isSheetMode ? (
-              <div className="sfd-sheet-backdrop">{popoverNode}</div>
+              <div
+                className="sfd-sheet-backdrop"
+                onPointerDown={(e) => {
+                  backdropPointerDownRef.current = e.target === e.currentTarget;
+                  if (e.target === e.currentTarget) e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  const shouldClose =
+                    e.target === e.currentTarget && backdropPointerDownRef.current;
+                  backdropPointerDownRef.current = false;
+                  if (shouldClose) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closePopover(true);
+                  }
+                }}
+              >
+                {popoverNode}
+              </div>
             ) : (
               popoverNode
             );
