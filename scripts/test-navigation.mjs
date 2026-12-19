@@ -456,21 +456,27 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=none');
   // Check the live ECharts option after each asynchronous query as well
   // as the checkbox. An old secondary axis must not survive a change.
-  const expectLine = (axis, savedCard = false) => page.waitForFunction(async ({ axis, savedCard }) => {
-    const { echarts } = await import('/src/lib/echartsCore.ts');
-    const plot = [...document.querySelectorAll('.chart-host')].find(el =>
-      !savedCard || el.closest('.card')?.textContent.includes('Monthly exposure'));
-    if (!plot) return false;
-    const option = echarts.getInstanceByDom(plot)?.getOption();
-    if (option?.series?.[0]?.data?.length !== 96) return false;
-    const line = option.series.find(s => s.markLine)?.markLine.data[0];
-    if (axis === 'x') return option.xAxis.length === 2 && Number.isFinite(line?.xAxis);
-    if (option.xAxis.length !== 1) return false;
-    return axis === 'y'
-      ? line?.yAxis === 400 && line.lineStyle.opacity === 1 && line.label.show &&
-        line.label.formatter === 'Median photo ISO: 400'
-      : !line;
-  }, { axis, savedCard });
+  const expectLine = async (axis, savedCard = false) => {
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      await page.waitForFunction(({ axis, savedCard, core: { echarts } }) => {
+        const plot = [...document.querySelectorAll('.chart-host')].find(el =>
+          !savedCard || el.closest('.card')?.textContent.includes('Monthly exposure'));
+        if (!plot) return false;
+        const option = echarts.getInstanceByDom(plot)?.getOption();
+        if (option?.series?.[0]?.data?.length !== 96) return false;
+        const line = option.series.find(s => s.markLine)?.markLine.data[0];
+        if (axis === 'x') return option.xAxis.length === 2 && Number.isFinite(line?.xAxis);
+        if (option.xAxis.length !== 1) return false;
+        return axis === 'y'
+          ? line?.yAxis === 400 && line.lineStyle.opacity === 1 && line.label.show &&
+            line.label.formatter === 'Median photo ISO: 400'
+          : !line;
+      }, { axis, savedCard, core });
+    } finally {
+      await core.dispose();
+    }
+  };
   const chooseMetric = async metric => {
     await page.locator('#exp-metric').click();
     await page.locator(`[role=option][id$="-opt-${metric}"]`).click();
@@ -517,38 +523,43 @@ test('Explorer keeps a single median label visible and reveals breakdown labels 
     const multiple = breakdown === 'camera';
     if (multiple) await page.goto(`${origin}/${route}&e.by=${breakdown}`);
     await plot.scrollIntoViewIfNeeded();
-    const expectMedian = visible => page.waitForFunction(async ({ multiple, visible }) => {
-      const { echarts } = await import('/src/lib/echartsCore.ts');
-      const chart = echarts.getInstanceByDom(document.querySelector('.chart-host'));
-      const markers = chart?.getOption().series?.flatMap(s => s.markLine?.data ?? []) ?? [];
-      if (multiple ? markers.length < 2 : markers.length !== 1) return false;
-      const visibleLines = markers.filter(m => Number.isFinite(m.yAxis) && m.lineStyle.opacity === 1);
-      if (visibleLines.length !== 1 || (!multiple && visibleLines[0].yAxis !== 400)) return false;
-      if (visibleLines[0].label.show !== visible) return false;
-      // Check the painted text too. A merged option can leave a stale label on the canvas.
-      const labels = chart.getZr().storage.getDisplayList()
-        .filter(el => el.type === 'tspan' && el.style.text?.startsWith('Median photo ISO:'));
-      if (!visible) return labels.length === 0;
-      return labels.length === 1 && visibleLines[0].label.fontWeight === 'normal' &&
-        (multiple ? /^Median photo ISO: [\d,.]+$/.test(labels[0].style.text)
-          : labels[0].style.text === 'Median photo ISO: 400');
-    }, { multiple, visible });
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      const expectMedian = visible => page.waitForFunction(({ multiple, visible, core: { echarts } }) => {
+        const chart = echarts.getInstanceByDom(document.querySelector('.chart-host'));
+        if (!chart?.getZr().animation.isFinished()) return false;
+        const markers = chart.getOption().series?.flatMap(s => s.markLine?.data ?? []) ?? [];
+        if (multiple ? markers.length < 2 : markers.length !== 1) return false;
+        const visibleLines = markers.filter(m => Number.isFinite(m.yAxis) && m.lineStyle.opacity === 1);
+        if (visibleLines.length !== 1 || (!multiple && visibleLines[0].yAxis !== 400)) return false;
+        if (visibleLines[0].label.show !== visible) return false;
+        // Check the painted text too. A merged option can leave a stale label on the canvas.
+        const labels = chart.getZr().storage.getDisplayList()
+          .filter(el => el.type === 'tspan' && el.style.text?.startsWith('Median photo ISO:'));
+        if (!visible) return labels.length === 0;
+        return labels.length === 1 && visibleLines[0].label.fontWeight === 'normal' &&
+          (multiple ? /^Median photo ISO: [\d,.]+$/.test(labels[0].style.text)
+            : labels[0].style.text === 'Median photo ISO: 400');
+      }, { multiple, visible, core });
 
-    await expectMedian(!multiple);
-    const { x, y, top } = await plot.evaluate(async host => {
-      const { echarts } = await import('/src/lib/echartsCore.ts');
-      const chart = echarts.getInstanceByDom(host);
-      const [series] = chart.getOption().series;
-      const readings = series.data.flatMap((value, index) => Number.isFinite(value) ? [[index, value]] : []);
-      const [px, py] = chart.convertToPixel({ seriesIndex: 0 }, readings[Math.floor(readings.length / 2)]);
-      const rect = host.getBoundingClientRect();
-      return { x: rect.left + px, y: rect.top + py, top: rect.top };
-    });
-    await page.mouse.move(x, y);
-    await expectMedian(true);
-    await page.mouse.move(x, top + 7);
-    await expectMedian(!multiple);
-    await page.mouse.move(0, 0);
+      await expectMedian(!multiple);
+      const { x, y, top } = await plot.evaluate(async host => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const chart = echarts.getInstanceByDom(host);
+        const [series] = chart.getOption().series;
+        const readings = series.data.flatMap((value, index) => Number.isFinite(value) ? [[index, value]] : []);
+        const [px, py] = chart.convertToPixel({ seriesIndex: 0 }, readings[Math.floor(readings.length / 2)]);
+        const rect = host.getBoundingClientRect();
+        return { x: rect.left + px, y: rect.top + py, top: rect.top };
+      });
+      await page.mouse.move(x, y);
+      await expectMedian(true);
+      await page.mouse.move(x, top + 7);
+      await expectMedian(!multiple);
+      await page.mouse.move(0, 0);
+    } finally {
+      await core.dispose();
+    }
   }
 });
 
