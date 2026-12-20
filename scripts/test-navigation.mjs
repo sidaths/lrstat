@@ -43,6 +43,32 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
+for (const path of ['privacy.html', 'terms.html']) {
+  test(`${path} keeps its visible theme icon, label and workspace in sync`, async t => {
+    const page = await start(t, path);
+    const toggle = page.locator('#theme-toggle');
+    const check = async theme => {
+      const icons = toggle.locator('[data-theme-icon]:visible');
+      assert.equal(await icons.count(), 1);
+      assert.equal(await icons.getAttribute('data-theme-icon'), theme);
+      assert.match(await toggle.getAttribute('aria-label'), new RegExp('^Theme: ' + theme, 'i'));
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme === 'system' ? null : theme);
+    };
+    await check('system');
+    await page.evaluate(() => {
+      localStorage.setItem('lrstat.workspace.v1', JSON.stringify({ theme: 'system', savedCharts: [] }));
+    });
+    for (const theme of ['dark', 'light', 'system']) {
+      await toggle.click();
+      await check(theme);
+      await page.reload();
+      await check(theme);
+      assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1'))),
+        { theme, savedCharts: [] });
+    }
+  });
+}
+
 test('a welcome example opens its filtered chart and Exit Sample returns to the welcome page', async t => {
   const page = await start(t, '');
   await page.emulateMedia({ reducedMotion: 'reduce' });

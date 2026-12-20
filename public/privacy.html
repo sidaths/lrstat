@@ -16,35 +16,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <title>Privacy Policy — LRStat</title>
-    <script>
-      (function () {
-        var STORAGE_KEY = 'lrstat.workspace.v1';
-        function readStoredTheme() {
-          try {
-            var raw = localStorage.getItem(STORAGE_KEY);
-            var parsed = raw ? JSON.parse(raw) : null;
-            var theme = parsed && parsed.theme;
-            return theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system';
-          } catch (e) {
-            return 'system';
-          }
-        }
-        function applyTheme(theme) {
-          var root = document.documentElement;
-          if (theme === 'light' || theme === 'dark') {
-            root.dataset.theme = theme;
-          } else {
-            delete root.dataset.theme;
-          }
-          var meta = document.querySelector('meta[name="color-scheme"]');
-          if (meta) meta.content = theme === 'light' || theme === 'dark' ? theme : 'light dark';
-          window.__lrstatPrivacyTheme = theme;
-        }
-        applyTheme(readStoredTheme());
-        window.__applyLrstatPrivacyTheme = applyTheme;
-        window.__readLrstatPrivacyTheme = readStoredTheme;
-      })();
-    </script>
+    <script src="./policy-theme.js"></script>
     <style>
       :root {
         color-scheme: light dark;
@@ -624,64 +596,5 @@
         </small>
       </footer>
     </div>
-
-    <script>
-      (function () {
-        var STORAGE_KEY = 'lrstat.workspace.v1';
-        var toggle = document.getElementById('theme-toggle');
-        var icons = toggle ? toggle.querySelectorAll('[data-theme-icon]') : [];
-        var mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-        var order = ['system', 'dark', 'light'];
-        var names = { system: 'System', dark: 'Dark', light: 'Light' };
-
-        function syncButton(theme) {
-          var active = names[theme] ? theme : 'system';
-          var next = order[(order.indexOf(active) + 1) % order.length];
-          for (var i = 0; i < icons.length; i++) {
-            icons[i].hidden = icons[i].getAttribute('data-theme-icon') !== active;
-          }
-          if (!toggle) return;
-          var systemMode = mql && mql.matches ? 'Dark' : 'Light';
-          var currentLabel = active === 'system' ? 'System (' + systemMode + ')' : names[active];
-          var nextLabel = names[next];
-          toggle.setAttribute('aria-label', 'Theme: ' + currentLabel + '. Switch to ' + nextLabel);
-          toggle.setAttribute('title', 'Theme: ' + currentLabel + ' (click for ' + nextLabel + ')');
-        }
-
-        syncButton(window.__lrstatPrivacyTheme || 'system');
-
-        if (toggle) {
-          toggle.addEventListener('click', function () {
-            var current = window.__lrstatPrivacyTheme || 'system';
-            var next = order[(order.indexOf(current) + 1) % order.length];
-            if (window.__applyLrstatPrivacyTheme) window.__applyLrstatPrivacyTheme(next);
-            syncButton(next);
-            try {
-              var raw = localStorage.getItem(STORAGE_KEY);
-              if (raw) {
-                var parsed = JSON.parse(raw);
-                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                  parsed.theme = next;
-                  localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-                }
-              }
-            } catch (e) {}
-          });
-        }
-
-        if (mql && typeof mql.addEventListener === 'function') {
-          mql.addEventListener('change', function () {
-            syncButton(window.__lrstatPrivacyTheme || 'system');
-          });
-        }
-
-        window.addEventListener('storage', function (ev) {
-          if (ev.key !== STORAGE_KEY) return;
-          var next = window.__readLrstatPrivacyTheme ? window.__readLrstatPrivacyTheme() : 'system';
-          if (window.__applyLrstatPrivacyTheme) window.__applyLrstatPrivacyTheme(next);
-          syncButton(next);
-        });
-      })();
-    </script>
   </body>
 </html>
