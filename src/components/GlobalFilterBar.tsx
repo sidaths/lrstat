@@ -305,7 +305,187 @@ export function GlobalFilterBar({
     filters.sensorFormatsMatchNone,
   ]);
 
-  // 3. A brand follows new catalog members. An explicit model list stays fixed.
+  // 3. Lens Specs (Lens Type + Max Aperture + Aperture Type + Primary Focal Class + Focal Coverage + Special Traits)
+  const lensSpecsSections = useMemo<FilterSectionConfig[]>(
+    () => [
+      {
+        id: 'lensTypes',
+        kind: 'checkbox',
+        label: 'Lens Type',
+        options: options.lensTypes.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensSpeedClasses',
+        kind: 'checkbox',
+        label: 'Max Aperture',
+        options: options.lensSpeedClasses.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensApertureTypes',
+        kind: 'checkbox',
+        label: 'Aperture Type',
+        options: options.lensApertureTypes.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensFocalClasses',
+        kind: 'checkbox',
+        label: 'Primary Focal Class',
+        options: options.lensFocalClasses.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensFocalCoverages',
+        kind: 'checkbox',
+        label: 'Focal Coverage (Overlap)',
+        options: options.lensFocalCoverages.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensTraits',
+        kind: 'checkbox',
+        label: 'Special Traits',
+        options: options.lensTraits.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+    ],
+    [
+      options.lensApertureTypes,
+      options.lensFocalClasses,
+      options.lensFocalCoverages,
+      options.lensSpeedClasses,
+      options.lensTraits,
+      options.lensTypes,
+    ]
+  );
+
+  const lensSpecsValue = useMemo<FilterDropdownValue>(() => {
+    const toSectionState = (
+      selected: readonly string[],
+      matchNone: boolean
+    ): CheckboxSectionValue =>
+      matchNone
+        ? { kind: 'checkbox', mode: 'custom', selected: [] }
+        : selected.length > 0
+          ? { kind: 'checkbox', mode: 'custom', selected: [...selected] }
+          : { kind: 'checkbox', mode: 'all', selected: [] };
+    return {
+      lensTypes: toSectionState(filters.lensTypes, filters.lensTypesMatchNone),
+      lensSpeedClasses: toSectionState(filters.lensSpeedClasses, filters.lensSpeedClassesMatchNone),
+      lensApertureTypes: toSectionState(filters.lensApertureTypes, filters.lensApertureTypesMatchNone),
+      lensFocalClasses: toSectionState(filters.lensFocalClasses, filters.lensFocalClassesMatchNone),
+      lensFocalCoverages: toSectionState(filters.lensFocalCoverages, filters.lensFocalCoveragesMatchNone),
+      lensTraits: toSectionState(filters.lensTraits, filters.lensTraitsMatchNone),
+    };
+  }, [
+    filters.lensApertureTypes,
+    filters.lensApertureTypesMatchNone,
+    filters.lensFocalClasses,
+    filters.lensFocalClassesMatchNone,
+    filters.lensFocalCoverages,
+    filters.lensFocalCoveragesMatchNone,
+    filters.lensSpeedClasses,
+    filters.lensSpeedClassesMatchNone,
+    filters.lensTraits,
+    filters.lensTraitsMatchNone,
+    filters.lensTypes,
+    filters.lensTypesMatchNone,
+  ]);
+
+  const applyLensSpecsDraft = (draft: FilterDropdownValue): GlobalFilters => {
+    const resolveCheckbox = (sec: FilterDropdownValue[string]) => {
+      if (sec?.kind !== 'checkbox' || sec.mode === 'all') {
+        return { selected: [] as string[], matchNone: false };
+      }
+      if (sec.selected.length === 0) {
+        return { selected: [] as string[], matchNone: true };
+      }
+      return { selected: sec.selected, matchNone: false };
+    };
+    const lt = resolveCheckbox(draft.lensTypes);
+    const ls = resolveCheckbox(draft.lensSpeedClasses);
+    const la = resolveCheckbox(draft.lensApertureTypes);
+    const lf = resolveCheckbox(draft.lensFocalClasses);
+    const lc = resolveCheckbox(draft.lensFocalCoverages);
+    const tr = resolveCheckbox(draft.lensTraits);
+    return {
+      ...filters,
+      lensTypes: lt.selected,
+      lensTypesMatchNone: lt.matchNone,
+      lensSpeedClasses: ls.selected,
+      lensSpeedClassesMatchNone: ls.matchNone,
+      lensApertureTypes: la.selected,
+      lensApertureTypesMatchNone: la.matchNone,
+      lensFocalClasses: lf.selected,
+      lensFocalClassesMatchNone: lf.matchNone,
+      lensFocalCoverages: lc.selected,
+      lensFocalCoveragesMatchNone: lc.matchNone,
+      lensTraits: tr.selected,
+      lensTraitsMatchNone: tr.matchNone,
+    };
+  };
+
+  const lensSpecsSummary = useMemo(() => {
+    if (
+      filters.lensTypesMatchNone ||
+      filters.lensSpeedClassesMatchNone ||
+      filters.lensApertureTypesMatchNone ||
+      filters.lensFocalClassesMatchNone ||
+      filters.lensFocalCoveragesMatchNone ||
+      filters.lensTraitsMatchNone
+    ) {
+      return 'No specs (0)';
+    }
+    const parts: string[] = [];
+    if (filters.lensTypes.length === 1) parts.push(filters.lensTypes[0]);
+    else if (filters.lensTypes.length > 1) parts.push(`${filters.lensTypes.length} types`);
+    if (filters.lensSpeedClasses.length === 1) parts.push(filters.lensSpeedClasses[0]);
+    else if (filters.lensSpeedClasses.length > 1) parts.push(`${filters.lensSpeedClasses.length} speeds`);
+    if (filters.lensApertureTypes.length === 1) parts.push(filters.lensApertureTypes[0]);
+    else if (filters.lensApertureTypes.length > 1) parts.push(`${filters.lensApertureTypes.length} aperture types`);
+    if (filters.lensFocalClasses.length === 1) parts.push(`Class ${filters.lensFocalClasses[0]}`);
+    else if (filters.lensFocalClasses.length > 1) parts.push(`${filters.lensFocalClasses.length} classes`);
+    if (filters.lensFocalCoverages.length === 1) parts.push(`Covers ${filters.lensFocalCoverages[0]}`);
+    else if (filters.lensFocalCoverages.length > 1) parts.push(`Covers ${filters.lensFocalCoverages.length} bands`);
+    if (filters.lensTraits.length === 1) parts.push(filters.lensTraits[0]);
+    else if (filters.lensTraits.length > 1) parts.push(`${filters.lensTraits.length} traits`);
+    return parts.length > 0 ? parts.join(' · ') : 'All specs';
+  }, [
+    filters.lensApertureTypes,
+    filters.lensApertureTypesMatchNone,
+    filters.lensFocalClasses,
+    filters.lensFocalClassesMatchNone,
+    filters.lensFocalCoverages,
+    filters.lensFocalCoveragesMatchNone,
+    filters.lensSpeedClasses,
+    filters.lensSpeedClassesMatchNone,
+    filters.lensTraits,
+    filters.lensTraitsMatchNone,
+    filters.lensTypes,
+    filters.lensTypesMatchNone,
+  ]);
+
+  // 4. A brand follows new catalog members. An explicit model list stays fixed.
   const { gearBrands } = duckdbEngine;
   const camera = useMemo(() => gearPicker(
     'camera', options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
@@ -875,6 +1055,18 @@ export function GlobalFilterBar({
     hasDateFilter(filters) ||
     cameraSpecsSummary !== 'All specs' ||
     camera.summary !== camera.defaultSummary ||
+    filters.lensTypes.length > 0 ||
+    filters.lensTypesMatchNone ||
+    filters.lensSpeedClasses.length > 0 ||
+    filters.lensSpeedClassesMatchNone ||
+    filters.lensApertureTypes.length > 0 ||
+    filters.lensApertureTypesMatchNone ||
+    filters.lensFocalClasses.length > 0 ||
+    filters.lensFocalClassesMatchNone ||
+    filters.lensFocalCoverages.length > 0 ||
+    filters.lensFocalCoveragesMatchNone ||
+    filters.lensTraits.length > 0 ||
+    filters.lensTraitsMatchNone ||
     lens.summary !== lens.defaultSummary ||
     locationSummary !== 'All locations' ||
     ratingSummary !== 'All ratings' ||
@@ -924,6 +1116,19 @@ export function GlobalFilterBar({
           searchPlaceholder="Search camera brands or models..."
           onApply={(d) => onChange(applyCameraDraft(d))}
           getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraDraft(d))}
+        />
+
+        <SearchableFilterDropdown
+          id="lens-specs"
+          label="Lens Specs"
+          headerLabel="Lens Specs"
+          defaultSummary="All specs"
+          summary={lensSpecsSummary}
+          sections={lensSpecsSections}
+          value={lensSpecsValue}
+          searchPlaceholder="Search prime/zoom, speed, focal class, or trait..."
+          onApply={(d) => onChange(applyLensSpecsDraft(d))}
+          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensSpecsDraft(d))}
         />
 
         <SearchableFilterDropdown

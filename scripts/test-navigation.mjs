@@ -841,6 +841,24 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   assert.equal(hash(page), chartHash);
 });
 
+test('Gear lens spec links keep unknown secondary values visible', async t => {
+  const page = await start(t, '#/gear?sample=1');
+  for (const [title, category, breakdown] of [
+    ['Prime vs. Zoom', 'lens_type', 'lens_speed_class'],
+    ['Lens Speed Class', 'lens_speed_class', 'lens_type'],
+  ]) {
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    await active(page, 'Chart Explorer');
+    const params = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(params.get('e.x'), category);
+    assert.equal(params.get('e.by'), breakdown);
+    assert.equal(params.get('e.bunk'), '1');
+    assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
+    await page.goBack();
+    await active(page, 'Gear & Optics');
+  }
+});
+
 async function readHeatmap(plot) {
   const page = plot.page();
   const host = await plot.elementHandle();
@@ -1438,4 +1456,51 @@ test('focal coverage names the overlapping unit in the chart, table and CSV', as
   assert.ok(cameras.size > 1);
   for (const { total, denominator } of cameras.values()) assert.equal(total, denominator);
   assert.ok([...cameras.values()].reduce((sum, c) => sum + c.total, 0) > 3415);
+});
+
+test('nine filter controls fit at desktop and tablet widths and stay usable on phones', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await total(page, '3,415');
+  await page.evaluate(() => document.fonts.ready);
+  const controls = page.locator('.filter-controls');
+  const cases = [
+    [1920, [9]], [1440, [9]], [1320, [9]], [1280, [9]], [1024, [5, 4]], [768, [3, 3, 3]],
+    [640, [3, 3, 3]], [390, [2, 2, 2, 2, 1]], [320, Array(9).fill(1)],
+  ];
+  for (const [width, expected] of cases) {
+    await page.setViewportSize({ width, height: 850 });
+    const result = await controls.evaluate(el => {
+      const rows = new Map();
+      for (const field of el.querySelectorAll('.sfd-field')) {
+        const bottom = Math.round(field.getBoundingClientRect().bottom);
+        rows.set(bottom, (rows.get(bottom) ?? 0) + 1);
+      }
+      const clipped = [...el.querySelectorAll('.sfd-trigger-label')]
+        .filter(label => label.scrollWidth > label.clientWidth + 1).map(label => label.textContent);
+      return { rows: [...rows.values()], clipped, overflow: el.scrollWidth > el.clientWidth + 1 };
+    });
+    assert.deepEqual(result, { rows: expected, clipped: [], overflow: false }, String(width));
+  }
+  const specs = controls.getByRole('button', { name: 'Lens Specs: All specs' });
+  await specs.tap();
+  await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await specs.waitFor();
+});
+
+test('a lens class and a covered band have different labels, totals and links', async t => {
+  const band = 'Wide (24–<35mm)';
+  for (const [param, prefix, count] of [['lfocal', 'Class', '329'], ['lcov', 'Covers', '1,256']]) {
+    const page = await start(t, '#/overview?sample=1&' + param + '=' + encodeURIComponent(band));
+    await page.setViewportSize({ width: 390, height: 850 });
+    await total(page, count);
+    const trigger = button(page, 'Lens Specs: ' + prefix + ' ' + band);
+    assert.equal((await trigger.innerText()).trim(), prefix + ' ' + band);
+    await trigger.press('Enter');
+    await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await button(page, 'Reset lens specs filter').click();
+    await total(page, '3,415');
+    assert.doesNotMatch(hash(page), /lfocal=|lcov=/);
+  }
 });

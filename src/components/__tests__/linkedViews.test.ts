@@ -3,10 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { buildCleanupNeeds } from '../../lib/cleanupNeeds';
 import { createDefaultCleanupRules } from '../../lib/defaultCleanupRules';
+import { createEmptyFilterOptions } from '../../lib/duckdbEngine';
 import { DEFAULT_EXPLORER_CONFIG } from '../../lib/explorerOptions';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import { CleanupManagerView } from '../CleanupManagerView';
 import { ExplorerView } from '../ExplorerView';
+import { GlobalFilterBar } from '../GlobalFilterBar';
 import { CullingDashboard } from '../dashboards/CullingDashboard';
 import { DevelopDashboard } from '../dashboards/DevelopDashboard';
 import { OverviewDashboard } from '../dashboards/OverviewDashboard';
@@ -117,4 +119,19 @@ it('renders separate primary category and breakdown limit controls when applicab
   }));
   expect(fixedX).not.toContain('aria-label="Category limit mode"');
   expect(fixedX).not.toContain('id="exp-x-topn"');
+});
+
+it('renders the Lens Specs dropdown before Lenses and displays its selected summary', () => {
+  const html = renderToStaticMarkup(createElement(GlobalFilterBar, {
+    filters: { ...createDefaultFilters(), lensTypes: ['Prime'] },
+    options: createEmptyFilterOptions(),
+    onChange: () => {},
+  }));
+  const lensSpecsIdx = html.indexOf('data-filter-id="lens-specs"');
+  const lensesIdx = html.indexOf('data-filter-id="lens"');
+  expect(lensSpecsIdx).toBeGreaterThan(-1);
+  expect(lensesIdx).toBeGreaterThan(-1);
+  expect(lensSpecsIdx).toBeLessThan(lensesIdx);
+  expect(html).toContain('aria-label="Lens Specs: Prime"');
+  expect(html).toContain('>Prime<');
 });

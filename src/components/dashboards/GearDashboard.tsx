@@ -20,6 +20,8 @@ import {
   formatGearMedianAperture,
   formatGearMedianFocal,
   formatSharePct,
+  LENS_SPEED_CLASSES_CONFIG,
+  LENS_TYPES_CONFIG,
   SENSOR_FORMATS_CONFIG,
   TOP_CAMERA_BRANDS_CONFIG,
   TOP_CAMERAS_CONFIG,
@@ -99,6 +101,8 @@ interface GearData {
   cameraMounts: ExplorerRow[];
   lenses: ExplorerRow[];
   lensBrands: ExplorerRow[];
+  lensTypes: ExplorerRow[];
+  lensSpeedClasses: ExplorerRow[];
   lensCoverage: Awaited<ReturnType<typeof duckdbEngine.queryLensCoverage>>;
   focalLengths: ExplorerRow[];
   apertures: ExplorerRow[];
@@ -115,6 +119,8 @@ const EMPTY_DATA: GearData = {
   cameraMounts: [],
   lenses: [],
   lensBrands: [],
+  lensTypes: [],
+  lensSpeedClasses: [],
   lensCoverage: { total: 0, unknown: 0, inferred: 0 },
   focalLengths: [],
   apertures: [],
@@ -151,6 +157,8 @@ export function GearDashboard({
       duckdbEngine.queryExplorer(CAMERA_MOUNTS_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENSES_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENS_BRANDS_CONFIG, filters),
+      duckdbEngine.queryExplorer(LENS_TYPES_CONFIG, filters),
+      duckdbEngine.queryExplorer(LENS_SPEED_CLASSES_CONFIG, filters),
       duckdbEngine.queryLensCoverage(filters),
       duckdbEngine.queryExplorer(FOCAL_LENGTH_CONFIG, filters),
       duckdbEngine.queryExplorer(APERTURE_CONFIG, filters),
@@ -172,6 +180,8 @@ export function GearDashboard({
           cameraMounts,
           lenses,
           lensBrands,
+          lensTypes,
+          lensSpeedClasses,
           lensCoverage,
           focalLengths,
           apertures,
@@ -188,6 +198,8 @@ export function GearDashboard({
             cameraMounts,
             lenses,
             lensBrands,
+            lensTypes,
+            lensSpeedClasses,
             lensCoverage,
             focalLengths,
             apertures,
@@ -240,6 +252,16 @@ export function GearDashboard({
   const lensBrandsOption = useMemo(
     () => buildSeriesOption({ ...TOP_LENS_BRANDS_CONFIG, media }, data.lensBrands, theme),
     [data.lensBrands, theme, media]
+  );
+
+  const lensTypesOption = useMemo(
+    () => buildSeriesOption({ ...LENS_TYPES_CONFIG, media }, data.lensTypes, theme),
+    [data.lensTypes, theme, media]
+  );
+
+  const lensSpeedClassesOption = useMemo(
+    () => buildSeriesOption({ ...LENS_SPEED_CLASSES_CONFIG, media }, data.lensSpeedClasses, theme),
+    [data.lensSpeedClasses, theme, media]
   );
 
   const sensorFormatsOption = useMemo(
@@ -449,6 +471,36 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ lensBrands: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(TOP_LENS_BRANDS_CONFIG)}
+        />
+
+        <EChartCard
+          title="Prime vs. Zoom"
+          subtitle="Lens types by max aperture speed class · Unknown when speed is unavailable"
+          className="col-6"
+          height={280}
+          option={lensTypesOption}
+          loading={loading}
+          emptyMessage={
+            !loading && data.lensTypes.length === 0 ? 'No matching lens type data' : undefined
+          }
+          onPointClick={(p) => onCrossFilter({ lensTypes: [p.name] })}
+          onOpenInExplorer={() => onOpenInExplorer(LENS_TYPES_CONFIG)}
+        />
+
+        <EChartCard
+          title="Lens Speed Class"
+          subtitle="Rated wide-open aperture tiers by lens type · Unknown when type is unavailable"
+          className="col-6"
+          height={280}
+          option={lensSpeedClassesOption}
+          loading={loading}
+          emptyMessage={
+            !loading && data.lensSpeedClasses.length === 0
+              ? 'No matching lens speed class data'
+              : undefined
+          }
+          onPointClick={(p) => onCrossFilter({ lensSpeedClasses: [p.name] })}
+          onOpenInExplorer={() => onOpenInExplorer(LENS_SPEED_CLASSES_CONFIG)}
         />
 
         <EChartCard

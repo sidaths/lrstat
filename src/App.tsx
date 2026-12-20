@@ -183,6 +183,24 @@ export function App() {
         next.lenses = patch.lenses ?? [];
         next.lensesMatchNone = false;
       }
+      if ('lensTypes' in patch) {
+        next.lensTypesMatchNone = false;
+      }
+      if ('lensSpeedClasses' in patch) {
+        next.lensSpeedClassesMatchNone = false;
+      }
+      if ('lensApertureTypes' in patch) {
+        next.lensApertureTypesMatchNone = false;
+      }
+      if ('lensFocalClasses' in patch) {
+        next.lensFocalClassesMatchNone = false;
+      }
+      if ('lensFocalCoverages' in patch) {
+        next.lensFocalCoveragesMatchNone = false;
+      }
+      if ('lensTraits' in patch) {
+        next.lensTraitsMatchNone = false;
+      }
       if ('countries' in patch) {
         next.countriesMatchNone = false;
       }

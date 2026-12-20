@@ -93,11 +93,26 @@ export const CAMERA_MOUNTS_CONFIG: ExplorerChartConfig = {
   showUnknownBreakdown: true,
 };
 
-export const GEAR_CHART_CONFIGS = [
-  TOP_CAMERAS_CONFIG,
-  TOP_LENSES_CONFIG,
-  TOP_CAMERA_BRANDS_CONFIG,
-  TOP_LENS_BRANDS_CONFIG,
-  SENSOR_FORMATS_CONFIG,
-  CAMERA_MOUNTS_CONFIG,
-] as const;
+export const LENS_TYPES_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'lens_type',
+  yDim: 'lens_speed_class',
+  breakdownDim: 'lens_speed_class',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const LENS_SPEED_CLASSES_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'lens_speed_class',
+  yDim: 'lens_type',
+  breakdownDim: 'lens_type',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};

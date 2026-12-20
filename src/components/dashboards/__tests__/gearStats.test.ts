@@ -5,7 +5,8 @@ import {
   formatGearMedianAperture,
   formatGearMedianFocal,
   formatSharePct,
-  GEAR_CHART_CONFIGS,
+  LENS_SPEED_CLASSES_CONFIG,
+  LENS_TYPES_CONFIG,
   SENSOR_FORMATS_CONFIG,
   TOP_CAMERA_BRANDS_CONFIG,
   TOP_CAMERAS_CONFIG,
@@ -50,50 +51,22 @@ describe('gearStats', () => {
     });
   });
 
-  describe('GEAR_CHART_CONFIGS', () => {
-    it('defines valid stacked_hbar configs with expected breakdowns', () => {
-      expect(GEAR_CHART_CONFIGS).toHaveLength(6);
-
-      for (const cfg of GEAR_CHART_CONFIGS) {
-        expect(metricIssue(cfg, cfg.metric)).toBeNull();
-        expect(chartIssue(cfg)).toBeNull();
-        expect(cfg.chartType).toBe('stacked_hbar');
-        expect(cfg.hideUnknown).toBe(true);
-      }
-
-      expect([
-        TOP_CAMERAS_CONFIG.xTopN,
-        TOP_LENSES_CONFIG.xTopN,
-        TOP_CAMERA_BRANDS_CONFIG.xTopN,
-        TOP_LENS_BRANDS_CONFIG.xTopN,
-        SENSOR_FORMATS_CONFIG.xTopN,
-        CAMERA_MOUNTS_CONFIG.xTopN,
-      ]).toEqual([15, 15, undefined, undefined, undefined, undefined]);
-
-      expect([
-        TOP_CAMERAS_CONFIG.topN,
-        TOP_LENSES_CONFIG.topN,
-        TOP_CAMERA_BRANDS_CONFIG.topN,
-        TOP_LENS_BRANDS_CONFIG.topN,
-        SENSOR_FORMATS_CONFIG.topN,
-        CAMERA_MOUNTS_CONFIG.topN,
-      ]).toEqual([50, 50, 12, 12, 12, 12]);
-
-      expect([
-        [TOP_CAMERAS_CONFIG.xDim, TOP_CAMERAS_CONFIG.breakdownDim],
-        [TOP_LENSES_CONFIG.xDim, TOP_LENSES_CONFIG.breakdownDim],
-        [TOP_CAMERA_BRANDS_CONFIG.xDim, TOP_CAMERA_BRANDS_CONFIG.breakdownDim],
-        [TOP_LENS_BRANDS_CONFIG.xDim, TOP_LENS_BRANDS_CONFIG.breakdownDim],
-        [SENSOR_FORMATS_CONFIG.xDim, SENSOR_FORMATS_CONFIG.breakdownDim],
-        [CAMERA_MOUNTS_CONFIG.xDim, CAMERA_MOUNTS_CONFIG.breakdownDim],
-      ]).toEqual([
-        ['camera', 'lens'],
-        ['lens', 'camera'],
-        ['camera_brand', 'sensor_format'],
-        ['lens_brand', 'camera_brand'],
-        ['sensor_format', 'camera_brand'],
-        ['camera_mount', 'camera_brand'],
-      ]);
+  it.each([
+    ['camera', 'lens', 15, 50, TOP_CAMERAS_CONFIG],
+    ['lens', 'camera', 15, 50, TOP_LENSES_CONFIG],
+    ['camera_brand', 'sensor_format', undefined, 12, TOP_CAMERA_BRANDS_CONFIG],
+    ['lens_brand', 'camera_brand', undefined, 12, TOP_LENS_BRANDS_CONFIG],
+    ['sensor_format', 'camera_brand', undefined, 12, SENSOR_FORMATS_CONFIG],
+    ['camera_mount', 'camera_brand', undefined, 12, CAMERA_MOUNTS_CONFIG],
+    ['lens_type', 'lens_speed_class', undefined, 12, LENS_TYPES_CONFIG],
+    ['lens_speed_class', 'lens_type', undefined, 12, LENS_SPEED_CLASSES_CONFIG],
+  ] as const)('stacks %s by %s with independent limits', (xDim, breakdownDim, xTopN, topN, config) => {
+    expect(metricIssue(config, config.metric)).toBeNull();
+    expect(chartIssue(config)).toBeNull();
+    expect(config).toMatchObject({
+      chartType: 'stacked_hbar', hideUnknown: true, showUnknownBreakdown: true,
+      xDim, breakdownDim, topN,
     });
+    expect(config.xTopN).toBe(xTopN);
   });
 });

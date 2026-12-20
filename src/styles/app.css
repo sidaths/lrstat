@@ -550,7 +550,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .filter-controls {
-  --filter-cols: 8;
+  --filter-cols: 9;
   --filter-col-gap: 10px;
   display: flex;
   flex-wrap: wrap;
@@ -569,12 +569,18 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 @container (max-width: 1180px) {
   .filter-controls {
-    --filter-cols: 4;
+    --filter-cols: 5;
     --filter-col-gap: 12px;
   }
 }
 
-@container (max-width: 680px) {
+@container (max-width: 760px) {
+  .filter-controls {
+    --filter-cols: 3;
+  }
+}
+
+@container (max-width: 490px) {
   .filter-controls {
     --filter-cols: 2;
     --filter-col-gap: 10px;
