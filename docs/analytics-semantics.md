@@ -149,6 +149,10 @@ periods while `row_count` describes only the current period.
 
 ## Heatmaps
 
+Month of Year, Focal Length (35mm) and Aperture Bucket retain their full
+axis order in dashboards, Explorer and saved cards. Empty buckets reserve
+space in the chart. Table and CSV rows describe cells with matching entries.
+
 Each cell has a metric and a separate row count. For two entries at ISO 100
 and 300, the table and CSV must show an average of 200 and a count of 2.
 Missing values do not contribute to the average. When a cell contains entries

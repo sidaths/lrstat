@@ -8,7 +8,7 @@ import {
   type ParameterAverageRow,
   EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
-import { buildHeatmapEChartOption, buildSeriesOption } from '../../lib/chartOptions';
+import { buildHeatmapEChartOption, buildSeriesOption, heatmapAxisLabels } from '../../lib/chartOptions';
 import { OVERVIEW_YEAR_CAMERA } from '../../lib/explorerOptions';
 import {
   formatBytes,
@@ -22,21 +22,6 @@ import { PanelCard } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import type { DashboardProps } from './types';
-
-const MONTH_LABELS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
 
 const HEATMAP_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'heatmap',
@@ -191,7 +176,10 @@ export function OverviewDashboard({
   );
 
   const heatmapOption = useMemo(
-    () => buildHeatmapEChartOption(heatmapCells, theme, undefined, MONTH_LABELS),
+    () => buildHeatmapEChartOption(
+      heatmapCells, theme, undefined,
+      heatmapAxisLabels(HEATMAP_EXPLORER_CONFIG.yDim, heatmapCells.map(cell => cell.y_val))
+    ),
     [heatmapCells, theme]
   );
 

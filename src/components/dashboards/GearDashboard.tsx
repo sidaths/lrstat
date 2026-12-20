@@ -8,11 +8,8 @@ import {
 import {
   buildHeatmapEChartOption,
   buildSeriesOption,
+  heatmapAxisLabels,
 } from '../../lib/chartOptions';
-import {
-  APERTURE_BUCKET_ORDER,
-  FOCAL_LENGTH_BUCKET_ORDER,
-} from '../../lib/exifFormat';
 import type { ExplorerChartConfig } from '../../types/photo';
 import type { DashboardProps } from './types';
 
@@ -136,13 +133,6 @@ const HEATMAP_CONFIG: ExplorerChartConfig = {
   sortOrder: 'dim_asc',
   hideUnknown: true,
 };
-
-const FOCAL_X_ORDER: string[] = FOCAL_LENGTH_BUCKET_ORDER.filter(
-  (b) => b !== 'Unknown'
-);
-const APERTURE_Y_ORDER: string[] = APERTURE_BUCKET_ORDER.filter(
-  (b) => b !== 'Unknown'
-);
 
 interface GearData {
   cameras: ExplorerRow[];
@@ -301,16 +291,15 @@ export function GearDashboard({
     [data.isos, theme]
   );
 
-  const heatmapOption = useMemo(
-    () =>
-      buildHeatmapEChartOption(
-        data.heatmap,
-        theme,
-        FOCAL_X_ORDER,
-        APERTURE_Y_ORDER
-      ),
-    [data.heatmap, theme]
-  );
+  const heatmap = useMemo(() => {
+    const focalLengths = heatmapAxisLabels(HEATMAP_CONFIG.xDim, data.heatmap.map(cell => cell.x_val));
+    const apertures = heatmapAxisLabels(HEATMAP_CONFIG.yDim, data.heatmap.map(cell => cell.y_val));
+    return {
+      option: buildHeatmapEChartOption(data.heatmap, theme, focalLengths, apertures),
+      focalLengths,
+      apertures,
+    };
+  }, [data.heatmap, theme]);
 
   const { total, unknown, inferred } = data.lensCoverage;
   return (
@@ -469,7 +458,7 @@ export function GearDashboard({
         subtitle="Shot density across 35mm-equivalent focal length and aperture combinations"
         className="col-12"
         height={380}
-        option={heatmapOption}
+        option={heatmap.option}
         loading={loading}
         emptyMessage={
           !loading && data.heatmap.length === 0
@@ -478,8 +467,8 @@ export function GearDashboard({
         }
         onPointClick={(p) => {
           if (Array.isArray(p.value) && p.value.length >= 2) {
-            const fl = FOCAL_X_ORDER[Number(p.value[0])];
-            const ap = APERTURE_Y_ORDER[Number(p.value[1])];
+            const fl = heatmap.focalLengths[Number(p.value[0])];
+            const ap = heatmap.apertures[Number(p.value[1])];
             if (fl && ap) {
               onCrossFilter({ focalLength35mmBucket: fl, apertureBucket: ap });
             }

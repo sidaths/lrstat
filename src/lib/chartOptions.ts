@@ -2421,6 +2421,21 @@ export function buildSeriesOption(
   return option;
 }
 
+const HEATMAP_AXIS_ORDER: Partial<Record<DimensionKey, readonly string[]>> = {
+  month: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  focal_length_35mm_bucket: FOCAL_LENGTH_BUCKET_LIMITS.map(([label]) => label),
+  aperture_bucket: APERTURE_BUCKET_LIMITS.map(([label]) => label),
+};
+
+/** Keep empty buckets visible and retain any additional labels in the data. */
+export function heatmapAxisLabels(
+  dimension: DimensionKey | undefined,
+  observed: string[]
+): string[] {
+  const ordered = dimension ? HEATMAP_AXIS_ORDER[dimension] : undefined;
+  return Array.from(new Set([...(ordered ?? []), ...observed]));
+}
+
 export function buildHeatmapEChartOption(
   cells: HeatmapCell[],
   theme: 'dark' | 'light',
@@ -2433,8 +2448,8 @@ export function buildHeatmapEChartOption(
 ): EChartsOption {
   const tc = getThemeColors(theme);
   const suffix = metricSuffix(metric);
-  const xs = xOrder ?? Array.from(new Set(cells.map((c) => c.x_val)));
-  const ys = yOrder ?? Array.from(new Set(cells.map((c) => c.y_val)));
+  const xs = xOrder ?? heatmapAxisLabels(config.xDim, cells.map(cell => cell.x_val));
+  const ys = yOrder ?? heatmapAxisLabels(config.yDim, cells.map(cell => cell.y_val));
   const xIdx = new Map(xs.map((v, i) => [v, i]));
   const yIdx = new Map(ys.map((v, i) => [v, i]));
   const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);

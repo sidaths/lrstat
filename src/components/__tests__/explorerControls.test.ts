@@ -45,6 +45,29 @@ describe('Explorer compatibility', () => {
     expect(heatmap.visualMap.formatter(1)).toBe('0.17%');
   });
 
+  it('places heatmap cells on canonical axes and leaves unmeasured cells blank', () => {
+    const options = buildExplorerCardOptions({
+      chartType: 'heatmap', xDim: 'month', yDim: 'aperture_bucket', metric: 'avg_iso',
+    }, [], [
+      { x_val: 'Dec', y_val: 'Unknown', metric_val: 100 },
+      { x_val: 'Jan', y_val: 'f/1.8–2.0', metric_val: 200 },
+      { x_val: 'Jun', y_val: 'f/18+', metric_val: null },
+    ], 'light').option as {
+      xAxis: { data: string[] };
+      yAxis: { data: string[] };
+      series: { data: number[][] }[];
+    };
+    expect(options.xAxis.data).toEqual([
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ]);
+    expect(options.yAxis.data).toEqual([
+      '<=f/1.4', 'f/1.8–2.0', 'f/2.2–2.8', 'f/3.2–4.0', 'f/4.5–5.6',
+      'f/6.3–8.0', 'f/9–11', 'f/13–16', 'f/18+', 'Unknown',
+    ]);
+    expect(options.series[0].data.map(point => point.slice(0, 3)))
+      .toEqual([[11, 9, 100], [0, 1, 200]]);
+  });
+
   it.each(['bar', 'table'] as const)('asks for a new metric on a saved combined %s', chartType => {
     // JSON workspaces can still contain the removed option.
     const config = { ...base, chartType, metric: 'keeper_rate' as MetricKey };

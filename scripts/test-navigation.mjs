@@ -604,6 +604,78 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
 });
 
+async function readHeatmap(plot) {
+  const page = plot.page();
+  const host = await plot.elementHandle();
+  const charts = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  try {
+    const reading = await page.waitForFunction(({ host, charts: { echarts } }) => {
+      const option = echarts.getInstanceByDom(host)?.getOption();
+      const values = option?.series?.[0]?.data;
+      if (!values?.length || option.series[0].type !== 'heatmap') return false;
+      const xs = option.xAxis[0].data;
+      const ys = option.yAxis[0].data;
+      return { xs, ys, cells: values.map(([x, y, metric]) => [xs[x], ys[y], metric]) };
+    }, { host, charts });
+    return await reading.jsonValue();
+  } finally {
+    await charts.dispose();
+    await host.dispose();
+  }
+}
+
+for (const [tab, title, fixedX, fixedY] of [
+  ['overview', 'Shooting Activity: Year × Month', 1, 12],
+  ['gear', 'Focal Length (35mm) × Aperture Heatmap', 11, 9],
+]) {
+  test(`${tab} heatmap keeps empty buckets in Explorer links and saved cards`, async t => {
+    const page = await start(t, `#/${tab}?sample=1&d=2023-12-31..2024-01-01`);
+    const dashboard = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    });
+    const source = await readHeatmap(dashboard.locator('.chart-host'));
+    assert.equal(source.xs.length, fixedX);
+    assert.equal(source.ys.length, fixedY);
+    assert.ok(source.cells.length < fixedX * fixedY);
+
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    const explorer = page.locator('.explorer-layout .chart-host');
+    assert.deepEqual(await readHeatmap(explorer), source);
+    await page.reload();
+    assert.deepEqual(await readHeatmap(explorer), source);
+
+    const [file] = await Promise.all([
+      page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    ]);
+    const csv = (await readFile(await file.path(), 'utf8')).trim().split('\n').slice(1);
+    assert.deepEqual(csv.map(row => row.split(',').slice(0, 4).join(',')),
+      source.cells.map(([x, y, count]) => `"${x}","${y}",${count},${count}`));
+
+    await page.locator('#exp-save-title').fill('Saved heatmap');
+    await button(page, 'Save').click();
+    await link(page, 'Custom Board').click();
+    const card = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: 'Saved heatmap', exact: true }),
+    });
+    assert.deepEqual(await readHeatmap(card.locator('.chart-host')), source);
+  });
+}
+
+for (const title of ['File Formats', 'Pick Rate by Camera Model']) {
+  test(`Culling ${title} can switch to a heatmap immediately after opening Explorer`, async t => {
+    const page = await start(t, '#/culling?sample=1');
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    await page.locator('#exp-chart-type').click();
+    await page.getByRole('option', { name: '2D Heatmap', exact: true }).click();
+    assert.match(await page.locator('#exp-y-dim').innerText(), /Month of Year/);
+    const plot = page.locator('.explorer-layout .chart-host');
+    const result = await readHeatmap(plot);
+    assert.equal(result.ys.length, 12);
+    await page.reload();
+    assert.deepEqual(await readHeatmap(plot), result);
+  });
+}
+
 test('Explorer remembers median choices in history and saved cards', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=none');
   // Check the live ECharts option after each asynchronous query as well

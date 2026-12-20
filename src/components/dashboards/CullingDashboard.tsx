@@ -16,7 +16,7 @@ import type { DashboardProps } from './types';
 const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
   chartType: 'pie',
   xDim: 'file_format',
-  yDim: 'file_format',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 10,
@@ -27,7 +27,7 @@ const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
 const ORIENTATION_CONFIG: ExplorerChartConfig = {
   chartType: 'pie',
   xDim: 'orientation',
-  yDim: 'orientation',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 10,
@@ -38,7 +38,7 @@ const ORIENTATION_CONFIG: ExplorerChartConfig = {
 const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
   xDim: 'color_label',
-  yDim: 'color_label',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 10,
@@ -49,7 +49,7 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
 const TOP_KEYWORDS_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
   xDim: 'keyword',
-  yDim: 'keyword',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 18,
@@ -60,7 +60,7 @@ const TOP_KEYWORDS_CONFIG: ExplorerChartConfig = {
 const TOP_COLLECTIONS_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
   xDim: 'collection',
-  yDim: 'collection',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 18,
@@ -91,7 +91,7 @@ function CullingRateChart({
   dimension, metric, onChangeMetric, filters, theme, onOpenInExplorer, onSelect,
 }: RateChartProps) {
   const config = useMemo<ExplorerChartConfig>(() => ({
-    chartType: 'hbar', xDim: dimension, yDim: dimension, breakdownDim: 'none',
+    chartType: 'hbar', xDim: dimension, yDim: 'month', breakdownDim: 'none',
     metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
   }), [dimension, metric]);
   const { rows, issue, loading } = useExplorerData(config, filters);
