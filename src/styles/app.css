@@ -1299,15 +1299,19 @@ a.header-menu-item:is(:hover, :focus-visible) {
   vertical-align: -0.125em;
 }
 
-.footer-version {
+.footer-meta {
   display: block;
   font-size: 10px;
   line-height: 20px;
   color: color-mix(in srgb, var(--text-muted) 55%, transparent);
 }
 
+.footer-sep {
+  margin-inline: 5px;
+}
+
 @media (prefers-contrast: more) {
-  .footer-version {
+  .footer-meta {
     color: var(--text-primary);
   }
 }

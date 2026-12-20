@@ -312,7 +312,7 @@ test('the offline build version has balanced spacing below the footer credit', a
       const credit = el.querySelector('p').getBoundingClientRect();
       const mark = el.querySelector('.footer-source svg').getBoundingClientRect();
       const text = document.createRange();
-      text.selectNodeContents(el.querySelector('.footer-version'));
+      text.selectNodeContents(el.querySelector('.footer-meta'));
       const row = text.getBoundingClientRect();
       return {
         creditTop: credit.top - bounds.top,
@@ -351,6 +351,13 @@ test('the offline build version has balanced spacing below the footer credit', a
   } else {
     assert.equal(await link.count(), 0);
   }
+  const privacy = footer.getByRole('link', { name: 'Privacy Policy' });
+  assert.equal(await privacy.getAttribute('href'), 'privacy.html');
+  assert.equal(await privacy.getAttribute('target'), '_blank');
+  const privacyResting = await privacy.evaluate(el => getComputedStyle(el).color);
+  await privacy.hover();
+  assert.notEqual(await privacy.evaluate(el => getComputedStyle(el).color), privacyResting);
+  await page.mouse.move(0, 0);
   assert.deepEqual(blocked, []);
 });
 
