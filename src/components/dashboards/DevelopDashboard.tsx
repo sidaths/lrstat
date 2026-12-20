@@ -1,5 +1,5 @@
 import { toggleYearFilter } from '../../lib/dateFilters';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import { buildSeriesOption } from '../../lib/chartOptions';
@@ -118,6 +118,8 @@ export function DevelopDashboard({
   onCrossFilter,
   onOpenInExplorer,
 }: DevelopDashboardProps) {
+  const retouchDescriptionId = useId();
+  const mergeDescriptionId = useId();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<DevelopStats>(EMPTY_STATS);
@@ -364,25 +366,54 @@ export function DevelopDashboard({
         <EChartCard
           className="col-6"
           title="Retouching & Removal Tools"
-          subtitle="Photos using Heal, Clone, Content-Aware, or Generative Remove"
+          subtitle={
+            <span id={retouchDescriptionId}>
+              A photo counts under every tool used. Chart Explorer assigns one retouch category per photo.
+            </span>
+          }
           option={retouchOption}
           height={320}
           loading={loading}
           emptyMessage={!loading && !hasRetouchData ? 'No retouching tool usage' : undefined}
-          onOpenInExplorer={() => onOpenInExplorer(RETOUCH_EXPLORER_CONFIG)}
+          headerRight={
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Retouch categories in Chart Explorer"
+              aria-describedby={retouchDescriptionId}
+              onClick={() => onOpenInExplorer(RETOUCH_EXPLORER_CONFIG)}
+            >
+              Retouch categories
+            </button>
+          }
         />
 
         <EChartCard
           className="col-6"
           title="Photo Merge & AI Enhance"
-          subtitle="HDR Merge, Panorama, AI Denoise, Super Resolution, and Raw Details"
+          subtitle={
+            <span id={mergeDescriptionId}>
+              A photo can count in several bars. Chart Explorer covers merges only.
+              AI Denoise, Super Resolution and Raw Details are counted here.
+            </span>
+          }
           option={mergeOption}
           height={320}
           loading={loading}
           emptyMessage={
             !loading && !hasMergeData ? 'No photo merge or AI enhance usage' : undefined
           }
-          onOpenInExplorer={() => onOpenInExplorer(MERGE_EXPLORER_CONFIG)}
+          headerRight={
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Merge types only in Chart Explorer"
+              aria-describedby={mergeDescriptionId}
+              onClick={() => onOpenInExplorer(MERGE_EXPLORER_CONFIG)}
+            >
+              Merge types only
+            </button>
+          }
         />
 
         <EChartCard

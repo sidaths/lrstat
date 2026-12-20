@@ -79,6 +79,76 @@ test('a direct sample link starts one catalog read, even during Strict Mode repl
   assert.equal(reads, 1);
 });
 
+test('Develop describes related Explorer analyses for a photo with overlapping flags', async t => {
+  const page = await openApp(t, '', { viewport: { width: 390, height: 844 } });
+  await selectFile(page, snapshot('Develop flags.lrstat', 1, {
+    capture_time: ['2019-02-09T17:10:16'],
+    has_retouch: [true],
+    has_heal: [true],
+    has_clone: [true],
+    has_content_aware_remove: [true],
+    has_generative_remove: [true],
+    is_hdr_merge: [true],
+    is_pano: [true],
+    is_ai_denoise: [true],
+    is_super_res: [true],
+    is_raw_details: [true],
+  }));
+  await page.locator('.brand-title').filter({ hasText: 'Develop flags.lrstat' }).waitFor();
+  await page.goto(origin + '/#/develop?y=2019');
+  const checks = [
+    {
+      title: 'Retouching & Removal Tools',
+      action: 'Retouch categories in Chart Explorer',
+      explanation: 'A photo counts under every tool used. Chart Explorer assigns one retouch category per photo.',
+      bars: ['Heal', 'Clone', 'Content-Aware Remove', 'Generative Remove'],
+      dimension: 'retouch_type',
+      category: 'Generative Remove',
+    },
+    {
+      title: 'Photo Merge & AI Enhance',
+      action: 'Merge types only in Chart Explorer',
+      explanation: /Chart Explorer covers merges only. AI Denoise, Super Resolution and Raw Details are counted here/,
+      bars: ['HDR Merge', 'Panorama', 'HDR Panorama', 'AI Denoise', 'Super Resolution', 'Raw Details'],
+      dimension: 'merge_type',
+      category: 'HDR Panorama',
+    },
+  ];
+  for (const { title, action, explanation, bars, dimension, category } of checks) {
+    const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    const button = card.getByRole('button', { name: action, exact: true });
+    const subtitle = card.locator('.card-subtitle span').filter({ hasText: explanation });
+    await subtitle.waitFor();
+    assert.equal(await button.getAttribute('aria-describedby'), await subtitle.getAttribute('id'));
+    const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+    await page.waitForFunction(({ echarts, title, bars }) => {
+      const card = [...document.querySelectorAll('section.card')].find(
+        panel => panel.querySelector('h3')?.textContent === title
+      );
+      const host = card?.querySelector('.chart-host');
+      const option = host && echarts.getInstanceByDom(host)?.getOption();
+      const labels = option?.yAxis?.[0]?.data ?? [];
+      return labels.length === bars.length
+        && bars.every(label => option.series[0].data[labels.indexOf(label)] === 1);
+    }, { echarts, title, bars });
+
+    await button.press('Enter');
+    const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+    assert.equal(params.get('e.x'), dimension);
+    assert.equal(params.get('y'), '2019');
+    const checkExplorerRows = async () => {
+      await page.getByRole('button', { name: 'Show underlying data table' }).click();
+      const rows = page.locator('.explorer-table tbody tr');
+      await rows.getByText(category, { exact: true }).waitFor();
+      assert.deepEqual(await rows.locator('td').allTextContents(), [category, 'Total', '1']);
+    };
+    await checkExplorerRows();
+    await page.reload();
+    await checkExplorerRows();
+    await page.goBack();
+  }
+});
+
 test('a pending clear blocks a second request and failure leaves the current view intact', async t => {
   const page = await openApp(t);
   const a = snapshot('A.lrstat', 3);
