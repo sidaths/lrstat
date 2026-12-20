@@ -7,7 +7,7 @@ export function Footer() {
   return (
     <footer className="app-footer">
       <p>
-        LRStat is made with ❤️‍🔥 and ☕️ in 🇬🇧,{' '}
+        LRStat is made in 🇬🇧{' '}
         <span>
           and lives in{' '}
           <a

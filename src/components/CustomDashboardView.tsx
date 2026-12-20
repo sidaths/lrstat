@@ -109,10 +109,10 @@ function SavedChartCard({
         type="button"
         className="btn btn-ghost btn-sm"
         onClick={onToggleHeight}
-        title={isFullHeight ? 'Switch to half height' : 'Switch to full height'}
+        title={isFullHeight ? 'Switch to 1/2 height' : 'Switch to full height'}
         aria-label={
           isFullHeight
-            ? `Switch ${chart.title} to half height`
+            ? `Switch ${chart.title} to 1/2 height`
             : `Switch ${chart.title} to full height`
         }
       >

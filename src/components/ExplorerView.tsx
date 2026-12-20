@@ -69,7 +69,7 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
     id: 'height',
     label: 'Card Height',
     options: [
-      { value: 'half', label: 'Half Height' },
+      { value: 'half', label: '1/2 Height' },
       { value: 'full', label: 'Full Height' },
     ],
   },
