@@ -18,7 +18,11 @@ it('describes camera counts and groups as models across the dashboards', () => {
   expect(overview).toContain('class="kpi-label">Camera Models<');
   expect(overview).not.toContain('distinct bodies');
   expect(overview).toContain('Shots per Year by Camera Model');
-  const gear = renderToStaticMarkup(createElement(GearDashboard, dashboardProps));
+  const gear = renderToStaticMarkup(createElement(GearDashboard, {
+    ...dashboardProps,
+    gear: { cameraMode: 'stacked_hbar', lensMode: 'stacked_hbar' },
+    onGearChange: () => {},
+  }));
   expect(gear).toContain('Top Camera Models');
   expect(gear).toContain('Photos by Camera Brand');
   const culling = renderToStaticMarkup(createElement(CullingDashboard, {

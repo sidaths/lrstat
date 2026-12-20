@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboards/gearStats';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
+import { buildSeriesOption } from '../chartOptions';
 import { perfMonitor } from '../perfMonitor';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
@@ -425,6 +427,67 @@ describe('analytics on a small catalog', () => {
         totalShots: 1, topCamera: { name: 'Camera C', count: 1 }, topLens: null,
       });
       expect((await fixture.queryGearKpis({ ...defaults, media: 'all' })).totalShots).toBe(25);
+    } finally {
+      close();
+    }
+  });
+
+  it('keeps missing Gear stacks outside both limits and agrees with primary clicks', async () => {
+    const [base] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    const groups = [
+      ['Camera A', 'Unknown', 10],
+      ['Camera A', 'Lens X', 4],
+      ['Camera A', 'Lens Y', 2],
+      ['Camera A', 'Lens Z', 1],
+      ['Camera B', 'Lens X', 2],
+      ['Unknown', 'Lens Z', 9],
+      ['Unknown', 'Unknown', 20],
+    ] as const;
+    let id = 0;
+    for (const [camera_raw, lens_raw, count] of groups) {
+      for (let n = 0; n < count; n++) encoder.append({ ...base, id: ++id, camera_raw, lens_raw });
+    }
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const cameraChart = { ...TOP_CAMERAS_CONFIG, xTopN: 1, topN: 2 };
+      const rows = await fixture.queryExplorer(cameraChart, defaults);
+      expect(rows.map(({ x_val, series_val, row_count }) => [x_val, series_val, row_count])).toEqual([
+        ['Camera A', 'Unknown', 10],
+        ['Camera A', 'Lens X', 4],
+        ['Camera A', 'Lens Y', 2],
+        ['Camera A', 'Other', 1],
+      ]);
+      expect(rows.at(-1)?.series_is_remainder).toBe(true);
+      expect(await fixture.queryFilterCount({ ...defaults, cameras: ['Camera A'] })).toBe(17);
+      expect(rows.reduce((sum, row) => sum + row.row_count, 0)).toBe(17);
+
+      const asShare = { ...cameraChart, chartType: 'stacked_hbar_100' } as const;
+      const option = buildSeriesOption(asShare, rows, 'light') as {
+        series: { name: string; data: number[] }[];
+      };
+      expect(option.series.map(({ name, data }) => [name, data[0]])).toEqual([
+        ['Unknown', 58.8], ['Lens X', 23.5], ['Lens Y', 11.8], ['Other', 5.9],
+      ]);
+
+      const percentile = await fixture.queryExplorer({
+        ...cameraChart, topMode: 'percentile', topPercentile: 50,
+      }, defaults);
+      expect(percentile.map(({ series_val, row_count }) => [series_val, row_count]))
+        .toEqual([['Unknown', 10], ['Lens X', 4], ['Other', 3]]);
+      const visibleBoth = await fixture.queryExplorer({ ...cameraChart, hideUnknown: false }, defaults);
+      expect([...new Set(visibleBoth.map(row => row.x_val))]).toEqual(['Unknown']);
+
+      const reverse = await fixture.queryExplorer({ ...TOP_LENSES_CONFIG, xTopN: 1 }, defaults);
+      expect(reverse.map(({ x_val, series_val, row_count }) => [x_val, series_val, row_count])).toEqual([
+        ['Lens Z', 'Unknown', 9], ['Lens Z', 'Camera A', 1],
+      ]);
+      expect(await fixture.queryFilterCount({ ...defaults, lenses: ['Lens Z'] })).toBe(10);
+      expect(await fixture.queryGearKpis(defaults)).toMatchObject({
+        totalShots: 48,
+        topCamera: { name: 'Camera A', count: 17 },
+        topLens: { name: 'Lens Z', count: 10 },
+      });
     } finally {
       close();
     }

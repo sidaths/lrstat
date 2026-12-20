@@ -171,6 +171,14 @@ it('distinguishes dashboard measures from temporary UI controls', () => {
   }
 });
 
+it('round trips Gear camera and lens modes independently', () => {
+  const cameras = roundTrip('#/gear?v.cam=pct').gear;
+  expect(cameras).toEqual({ cameraMode: 'stacked_hbar_100', lensMode: 'stacked_hbar' });
+  const lenses = roundTrip('#/gear?v.lens=pct').gear;
+  expect(lenses).toEqual({ cameraMode: 'stacked_hbar', lensMode: 'stacked_hbar_100' });
+  expect(formatHash({ ...createNavigation(), tab: 'gear' })).toBe('#/gear');
+});
+
 it('keeps match-none visible instead of restoring contradictory inclusions', () => {
   const result = parseUrlState('#/gear?none=cam,r,pick&cam=A&cbrand=B&r=3-&pick=picked');
   expect(result.warning).toBe(true);
@@ -222,6 +230,13 @@ it('round trips separate primary category limits and omits them when inactive', 
   const singleDim = parseUrlState('#/explorer?e.type=hbar&e.x=camera&e.by=none&e.xtop=5').state;
   expect(singleDim.explorer.xTopN).toBeUndefined();
   expect(formatHash(singleDim)).not.toContain('e.xtop');
+});
+
+it('round trips a visible Unknown breakdown with hidden Unknown categories', () => {
+  const state = roundTrip('#/explorer?e.type=stacked_hbar_100&e.x=camera&e.by=lens&e.bunk=1&e.top=50&e.xtop=15');
+  expect(state.explorer).toMatchObject({ showUnknownBreakdown: true, hideUnknown: true });
+  const single = parseUrlState('#/explorer?e.type=pie&e.bunk=1').state;
+  expect(single.explorer.showUnknownBreakdown).toBeUndefined();
 });
 
 it('round trips disjoint year selections and rejects invalid lists', () => {

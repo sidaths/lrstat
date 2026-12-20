@@ -751,6 +751,93 @@ test('Explorer preserves primary limits across controls and keyboard gestures', 
   }
 });
 
+test('Gear primary clicks, 100% links and saved charts keep the same selection', async t => {
+  const page = await start(t, '#/gear?sample=1&media=all');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('heading', { name: 'Items by Camera Brand', exact: true }).waitFor();
+  const card = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: 'Top Camera Models', exact: true }),
+  });
+  const plot = card.locator('.chart-host');
+  const cameraScale = page.getByRole('group', { name: 'Top cameras scale' });
+  const lensScale = page.getByRole('group', { name: 'Top lenses scale' });
+  const mode = (group, name) => group.getByRole('button', { name, exact: true });
+  const expectModes = async (cameras, lenses) => {
+    await cameraScale.getByRole('button', { name: cameras, pressed: true, exact: true }).waitFor();
+    await lensScale.getByRole('button', { name: lenses, pressed: true, exact: true }).waitFor();
+  };
+  await mode(lensScale, '100%').click();
+  assert.match(hash(page), /v.lens=pct/);
+  await mode(cameraScale, '100%').click();
+  assert.match(hash(page), /v.cam=pct/);
+  await page.goBack();
+  await expectModes('Count', '100%');
+  await page.goForward();
+  await expectModes('100%', '100%');
+  await page.reload();
+  await expectModes('100%', '100%');
+  await plot.scrollIntoViewIfNeeded();
+  const host = await plot.elementHandle();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  let target;
+  try {
+    const hit = await page.waitForFunction(({ host, core: { echarts } }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const option = chart?.getOption();
+      const labels = option?.yAxis?.[0]?.data;
+      if (!labels?.length || !chart.getZr().animation.isFinished()) return false;
+      const index = labels.length - 1;
+      const values = option.series.map(series => series.data[index]);
+      if (Math.abs(values.reduce((sum, value) => sum + value, 0) - 100) > 0.5) return false;
+      const value = values.find(value => value > 0);
+      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [value / 2, index]);
+      const rect = host.getBoundingClientRect();
+      return { x: rect.left + x, y: rect.top + y, label: labels[index] };
+    }, { host, core });
+    target = await hit.jsonValue();
+    await hit.dispose();
+  } finally {
+    await core.dispose();
+    await host.dispose();
+  }
+  await page.mouse.click(target.x, target.y);
+  await page.waitForFunction(label =>
+    new URLSearchParams(location.hash.split('?')[1]).get('cam') === label, target.label);
+  await button(page, 'Open Top Camera Models in Chart Explorer').click();
+  await active(page, 'Chart Explorer');
+  const chartHash = hash(page);
+  const params = new URLSearchParams(chartHash.split('?')[1]);
+  assert.equal(params.get('e.type'), 'stacked_hbar_100');
+  assert.equal(params.get('e.bunk'), '1');
+  assert.equal(params.get('e.xtop'), '15');
+  assert.equal(params.get('e.top'), '50');
+  assert.equal(params.get('cam'), target.label);
+  assert.equal(params.get('media'), 'all');
+
+  await page.goBack();
+  await expectModes('100%', '100%');
+  await button(page, 'Open Top Lenses in Chart Explorer').click();
+  await active(page, 'Chart Explorer');
+  const lensParams = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(lensParams.get('e.type'), 'stacked_hbar_100');
+  assert.equal(lensParams.get('e.x'), 'lens');
+  assert.equal(lensParams.get('e.bunk'), '1');
+  await page.goBack();
+  await expectModes('100%', '100%');
+  await button(page, 'Open Top Camera Models in Chart Explorer').click();
+  await active(page, 'Chart Explorer');
+  assert.equal(hash(page), chartHash);
+  await page.reload();
+  assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
+  await page.locator('#exp-save-title').fill('Camera usage test');
+  await button(page, 'Save').click();
+  await page.getByText('Saved "Camera usage test" to Custom Board', { exact: true }).waitFor();
+  await link(page, 'Custom Board').click();
+  await page.reload();
+  await button(page, 'Open Camera usage test in Chart Explorer').click();
+  assert.equal(hash(page), chartHash);
+});
+
 async function readHeatmap(plot) {
   const page = plot.page();
   const host = await plot.elementHandle();

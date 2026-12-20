@@ -31,12 +31,20 @@ export const DEFAULT_TRAVEL: TravelState = {
   mode: 'choropleth', bounds: null, gpsYearMode: 'stacked_bar_100', breakdownMode: 'gps',
 };
 
+type GearStackedMode = 'stacked_hbar' | 'stacked_hbar_100';
+
+export interface GearState {
+  cameraMode: GearStackedMode;
+  lensMode: GearStackedMode;
+}
+
 export interface NavigationState {
   tab: ActiveTab;
   sample: boolean;
   filters: GlobalFilters;
   explorer: ExplorerChartConfig;
   travel: TravelState;
+  gear: GearState;
   cleanup: keyof CleanupRules;
   yearCameraMode: 'stacked_bar' | 'stacked_bar_100';
   timelineMode: 'line' | 'stacked_bar';
@@ -48,6 +56,7 @@ export function createNavigation(): NavigationState {
   return {
     tab: 'overview', sample: false, filters: createDefaultFilters(),
     explorer: { ...DEFAULT_EXPLORER_CONFIG }, travel: { ...DEFAULT_TRAVEL },
+    gear: { cameraMode: 'stacked_hbar', lensMode: 'stacked_hbar' },
     cleanup: 'camera', yearCameraMode: 'stacked_bar', timelineMode: 'line',
     cameraRate: 'pick_rate', lensRate: 'pick_rate',
   };
@@ -138,7 +147,10 @@ function writeExplorer(q: Writer, c: ExplorerChartConfig) {
   q.set('e.type', c.chartType, d.chartType);
   q.set('e.x', c.xDim, d.xDim);
   if (c.chartType === 'heatmap') q.set('e.y', c.yDim, d.yDim);
-  else if (supportsBreakdown(c.chartType)) q.set('e.by', c.breakdownDim, d.breakdownDim);
+  else if (supportsBreakdown(c.chartType)) {
+    q.set('e.by', c.breakdownDim, d.breakdownDim);
+    if (explorerLimitTarget(c) === 'series' && c.showUnknownBreakdown) q.set('e.bunk', '1');
+  }
   q.set('e.m', c.metric, d.metric);
   if (explorerLimitTarget(c)) {
     if (c.topMode === 'percentile') q.set('e.top', (c.topPercentile ?? 90) + 'p');
@@ -167,6 +179,10 @@ export function formatHash(s: NavigationState): string {
       q.bounds('v.view', s.travel.bounds);
       if (s.travel.gpsYearMode === 'stacked_bar') q.set('v.year', 'count');
       if (s.travel.breakdownMode === 'source') q.set('v.by', 'source');
+      break;
+    case 'gear':
+      if (s.gear.cameraMode === 'stacked_hbar_100') q.set('v.cam', 'pct');
+      if (s.gear.lensMode === 'stacked_hbar_100') q.set('v.lens', 'pct');
       break;
     case 'culling':
       if (s.cameraRate === 'rated_3_plus_rate') q.set('v.cam', 'stars');
@@ -340,6 +356,7 @@ function readExplorer(q: Reader) {
   if (c.chartType === 'heatmap') c.yDim = q.choice('e.y', DIMENSIONS, c.yDim);
   else if (supportsBreakdown(c.chartType)) {
     c.breakdownDim = q.choice('e.by', [...DIMENSIONS, 'none'] as const, c.breakdownDim);
+    if (q.flag('e.bunk')) c.showUnknownBreakdown = true;
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice('e.m', [...METRICS, 'keeper_rate' as MetricKey], c.metric);
@@ -397,6 +414,10 @@ export function parseUrlState(hash: string) {
       state.travel.bounds = q.bounds('v.view');
       if (q.flag('v.year', 'count')) state.travel.gpsYearMode = 'stacked_bar';
       if (q.flag('v.by', 'source')) state.travel.breakdownMode = 'source';
+      break;
+    case 'gear':
+      if (q.flag('v.cam', 'pct')) state.gear.cameraMode = 'stacked_hbar_100';
+      if (q.flag('v.lens', 'pct')) state.gear.lensMode = 'stacked_hbar_100';
       break;
     case 'culling':
       if (q.flag('v.cam', 'stars')) state.cameraRate = 'rated_3_plus_rate';

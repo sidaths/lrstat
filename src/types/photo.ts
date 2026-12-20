@@ -217,6 +217,7 @@ export interface ExplorerChartConfig {
   xTopPercentile?: number;
   sortOrder: SortOrder;
   hideUnknown: boolean;
+  showUnknownBreakdown?: boolean;
   colorScale?: ColorScaleMode;
   median?: 'off' | 'x' | 'y';
 }

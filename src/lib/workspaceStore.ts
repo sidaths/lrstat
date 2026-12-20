@@ -73,6 +73,7 @@ function readableChart(chart: SavedChart): boolean {
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
     && (config.median === undefined || isMedianChoice(config, config.median))
     && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)
+    && (config.showUnknownBreakdown === undefined || typeof config.showUnknownBreakdown === 'boolean')
     && (config.topMode === undefined || ['count', 'percentile', 'all'].includes(config.topMode))
     && (config.topPercentile === undefined || Number.isFinite(config.topPercentile))
     && (config.xTopN === undefined || Number.isFinite(config.xTopN))

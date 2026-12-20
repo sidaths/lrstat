@@ -14,78 +14,19 @@ import {
   heatmapAxisLabels,
 } from '../../lib/chartOptions';
 import type { ExplorerChartConfig } from '../../types/photo';
+import type { GearState } from '../../lib/urlState';
 import {
+  CAMERA_MOUNTS_CONFIG,
   formatGearMedianAperture,
   formatGearMedianFocal,
   formatSharePct,
+  SENSOR_FORMATS_CONFIG,
+  TOP_CAMERA_BRANDS_CONFIG,
+  TOP_CAMERAS_CONFIG,
+  TOP_LENS_BRANDS_CONFIG,
+  TOP_LENSES_CONFIG,
 } from './gearStats';
 import type { DashboardProps } from './types';
-
-const TOP_CAMERAS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'camera',
-  yDim: 'lens',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 15,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
-
-const TOP_LENSES_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'lens',
-  yDim: 'camera',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 15,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
-
-const TOP_CAMERA_BRANDS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'camera_brand',
-  yDim: 'lens_brand',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 15,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
-
-const TOP_LENS_BRANDS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'lens_brand',
-  yDim: 'camera_brand',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 15,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
-
-const SENSOR_FORMATS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'sensor_format',
-  yDim: 'camera_brand',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 15,
-  sortOrder: 'dim_asc',
-  hideUnknown: true,
-};
-
-const CAMERA_MOUNTS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'camera_mount',
-  yDim: 'camera_brand',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 15,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
 
 const TRUNCATED_KPI_VALUE_STYLE = {
   fontSize: 18,
@@ -182,12 +123,19 @@ const EMPTY_DATA: GearData = {
   heatmap: [],
 };
 
+interface GearDashboardProps extends DashboardProps {
+  gear: GearState;
+  onGearChange: (patch: Partial<GearState>) => void;
+}
+
 export function GearDashboard({
+  gear: { cameraMode, lensMode },
+  onGearChange,
   filters,
   theme,
   onCrossFilter,
   onOpenInExplorer,
-}: DashboardProps) {
+}: GearDashboardProps) {
   const [data, setData] = useState<GearData>(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
 
@@ -234,12 +182,12 @@ export function GearDashboard({
           if (cancelled) return;
           setData({
             kpis,
-            cameras: cameras.slice(0, TOP_CAMERAS_CONFIG.topN),
-            cameraBrands: cameraBrands.slice(0, TOP_CAMERA_BRANDS_CONFIG.topN),
-            sensorFormats: sensorFormats.slice(0, SENSOR_FORMATS_CONFIG.topN),
-            cameraMounts: cameraMounts.slice(0, CAMERA_MOUNTS_CONFIG.topN),
-            lenses: lenses.slice(0, TOP_LENSES_CONFIG.topN),
-            lensBrands: lensBrands.slice(0, TOP_LENS_BRANDS_CONFIG.topN),
+            cameras,
+            cameraBrands,
+            sensorFormats,
+            cameraMounts,
+            lenses,
+            lensBrands,
             lensCoverage,
             focalLengths,
             apertures,
@@ -262,55 +210,66 @@ export function GearDashboard({
     };
   }, [filters]);
 
+  const activeCamerasConfig = useMemo<ExplorerChartConfig>(
+    () => ({ ...TOP_CAMERAS_CONFIG, chartType: cameraMode }),
+    [cameraMode]
+  );
 
+  const activeLensesConfig = useMemo<ExplorerChartConfig>(
+    () => ({ ...TOP_LENSES_CONFIG, chartType: lensMode }),
+    [lensMode]
+  );
+
+  const media = filters.media;
+  const mediaLabel = media === 'all' ? 'Items' : media === 'videos' ? 'Videos' : 'Photos';
   const camerasOption = useMemo(
-    () => buildSeriesOption(TOP_CAMERAS_CONFIG, data.cameras, theme),
-    [data.cameras, theme]
+    () => buildSeriesOption({ ...activeCamerasConfig, media }, data.cameras, theme),
+    [activeCamerasConfig, data.cameras, theme, media]
   );
 
   const lensesOption = useMemo(
-    () => buildSeriesOption(TOP_LENSES_CONFIG, data.lenses, theme),
-    [data.lenses, theme]
+    () => buildSeriesOption({ ...activeLensesConfig, media }, data.lenses, theme),
+    [activeLensesConfig, data.lenses, theme, media]
   );
 
   const cameraBrandsOption = useMemo(
-    () => buildSeriesOption(TOP_CAMERA_BRANDS_CONFIG, data.cameraBrands, theme),
-    [data.cameraBrands, theme]
+    () => buildSeriesOption({ ...TOP_CAMERA_BRANDS_CONFIG, media }, data.cameraBrands, theme),
+    [data.cameraBrands, theme, media]
   );
 
   const lensBrandsOption = useMemo(
-    () => buildSeriesOption(TOP_LENS_BRANDS_CONFIG, data.lensBrands, theme),
-    [data.lensBrands, theme]
+    () => buildSeriesOption({ ...TOP_LENS_BRANDS_CONFIG, media }, data.lensBrands, theme),
+    [data.lensBrands, theme, media]
   );
 
   const sensorFormatsOption = useMemo(
-    () => buildSeriesOption(SENSOR_FORMATS_CONFIG, data.sensorFormats, theme),
-    [data.sensorFormats, theme]
+    () => buildSeriesOption({ ...SENSOR_FORMATS_CONFIG, media }, data.sensorFormats, theme),
+    [data.sensorFormats, theme, media]
   );
 
   const cameraMountsOption = useMemo(
-    () => buildSeriesOption(CAMERA_MOUNTS_CONFIG, data.cameraMounts, theme),
-    [data.cameraMounts, theme]
+    () => buildSeriesOption({ ...CAMERA_MOUNTS_CONFIG, media }, data.cameraMounts, theme),
+    [data.cameraMounts, theme, media]
   );
 
   const focalOption = useMemo(
-    () => buildSeriesOption(FOCAL_LENGTH_CONFIG, data.focalLengths, theme),
-    [data.focalLengths, theme]
+    () => buildSeriesOption({ ...FOCAL_LENGTH_CONFIG, media }, data.focalLengths, theme),
+    [data.focalLengths, theme, media]
   );
 
   const apertureOption = useMemo(
-    () => buildSeriesOption(APERTURE_CONFIG, data.apertures, theme),
-    [data.apertures, theme]
+    () => buildSeriesOption({ ...APERTURE_CONFIG, media }, data.apertures, theme),
+    [data.apertures, theme, media]
   );
 
   const shutterOption = useMemo(
-    () => buildSeriesOption(SHUTTER_CONFIG, data.shutters, theme),
-    [data.shutters, theme]
+    () => buildSeriesOption({ ...SHUTTER_CONFIG, media }, data.shutters, theme),
+    [data.shutters, theme, media]
   );
 
   const isoOption = useMemo(
-    () => buildSeriesOption(ISO_CONFIG, data.isos, theme),
-    [data.isos, theme]
+    () => buildSeriesOption({ ...ISO_CONFIG, media }, data.isos, theme),
+    [data.isos, theme, media]
   );
 
   const heatmap = useMemo(() => {
@@ -401,7 +360,7 @@ export function GearDashboard({
       <div className="dashboard-grid">
         <EChartCard
           title="Top Camera Models"
-          subtitle="Top 15 camera models by photo count (click bar to filter)"
+          subtitle="Top 15 cameras by lens · up to 50 named lenses, Unknown and Other"
           className="col-6"
           height={360}
           option={camerasOption}
@@ -409,13 +368,31 @@ export function GearDashboard({
           emptyMessage={
             !loading && data.cameras.length === 0 ? 'No matching camera model data' : undefined
           }
+          headerRight={
+            <div className="segmented" role="group" aria-label="Top cameras scale">
+              <button
+                type="button"
+                aria-pressed={cameraMode === 'stacked_hbar'}
+                onClick={() => onGearChange({ cameraMode: 'stacked_hbar' })}
+              >
+                Count
+              </button>
+              <button
+                type="button"
+                aria-pressed={cameraMode === 'stacked_hbar_100'}
+                onClick={() => onGearChange({ cameraMode: 'stacked_hbar_100' })}
+              >
+                100%
+              </button>
+            </div>
+          }
           onPointClick={(p) => onCrossFilter({ cameras: [p.name] })}
-          onOpenInExplorer={() => onOpenInExplorer(TOP_CAMERAS_CONFIG)}
+          onOpenInExplorer={() => onOpenInExplorer(activeCamerasConfig)}
         />
 
         <EChartCard
           title="Top Lenses"
-          subtitle="Top 15 lenses by photo count (click bar to filter)"
+          subtitle="Top 15 lenses by camera · up to 50 named cameras, Unknown and Other"
           className="col-6"
           height={360}
           option={lensesOption}
@@ -423,13 +400,31 @@ export function GearDashboard({
           emptyMessage={
             !loading && data.lenses.length === 0 ? 'No matching lens data' : undefined
           }
+          headerRight={
+            <div className="segmented" role="group" aria-label="Top lenses scale">
+              <button
+                type="button"
+                aria-pressed={lensMode === 'stacked_hbar'}
+                onClick={() => onGearChange({ lensMode: 'stacked_hbar' })}
+              >
+                Count
+              </button>
+              <button
+                type="button"
+                aria-pressed={lensMode === 'stacked_hbar_100'}
+                onClick={() => onGearChange({ lensMode: 'stacked_hbar_100' })}
+              >
+                100%
+              </button>
+            </div>
+          }
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
-          onOpenInExplorer={() => onOpenInExplorer(TOP_LENSES_CONFIG)}
+          onOpenInExplorer={() => onOpenInExplorer(activeLensesConfig)}
         />
 
         <EChartCard
-          title="Photos by Camera Brand"
-          subtitle="Camera brands by photo count (click bar to filter)"
+          title={`${mediaLabel} by Camera Brand`}
+          subtitle="Camera brands stacked by sensor format (click bar to filter)"
           className="col-6"
           height={300}
           option={cameraBrandsOption}
@@ -442,8 +437,8 @@ export function GearDashboard({
         />
 
         <EChartCard
-          title="Photos by Lens Brand"
-          subtitle={`Brand available for ${(total - unknown).toLocaleString()} of ${total.toLocaleString()} items`
+          title={`${mediaLabel} by Lens Brand`}
+          subtitle={`Stacked by camera brand · Brand available for ${(total - unknown).toLocaleString()} of ${total.toLocaleString()} items`
             + ` · ${inferred.toLocaleString()} inferred · ${unknown.toLocaleString()} unknown`}
           className="col-6"
           height={300}
@@ -457,8 +452,8 @@ export function GearDashboard({
         />
 
         <EChartCard
-          title="Photos by Sensor Format"
-          subtitle="Sensor size classes derived from crop factor (click bar to filter)"
+          title={`${mediaLabel} by Sensor Format`}
+          subtitle="Sensor size classes stacked by camera brand (click bar to filter)"
           className="col-6"
           height={300}
           option={sensorFormatsOption}
@@ -473,8 +468,8 @@ export function GearDashboard({
         />
 
         <EChartCard
-          title="Photos by Lens Mount"
-          subtitle="Camera lens mounts and fixed-lens systems (click bar to filter)"
+          title={`${mediaLabel} by Lens Mount`}
+          subtitle="Camera lens mounts stacked by camera brand (click bar to filter)"
           className="col-6"
           height={300}
           option={cameraMountsOption}
@@ -487,7 +482,7 @@ export function GearDashboard({
         />
 
       <EChartCard
-        title="Photos by Focal Length (35mm)"
+        title={`${mediaLabel} by Focal Length (35mm)`}
         subtitle="35mm-equivalent focal length range (click a bar to filter)"
         className="col-6"
         height={310}
@@ -550,7 +545,7 @@ export function GearDashboard({
 
       <EChartCard
         title="Focal Length (35mm) × Aperture Heatmap"
-        subtitle="Shot density across 35mm-equivalent focal length and aperture combinations"
+        subtitle="35mm-equivalent focal length and aperture combinations"
         className="col-12"
         height={380}
         option={heatmap.option}

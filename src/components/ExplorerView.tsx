@@ -412,6 +412,7 @@ export function ExplorerView({
       xTopPercentile: config.xTopPercentile,
       sortOrder: config.sortOrder,
       hideUnknown: config.hideUnknown,
+      showUnknownBreakdown: config.showUnknownBreakdown,
     }),
     [
       config.chartType,
@@ -428,6 +429,7 @@ export function ExplorerView({
       config.xTopPercentile,
       config.sortOrder,
       config.hideUnknown,
+      config.showUnknownBreakdown,
     ]
   );
 
@@ -818,8 +820,18 @@ export function ExplorerView({
             checked={config.hideUnknown}
             onChange={(e) => patch({ hideUnknown: e.target.checked })}
           />
-          <span>Hide Unknown / Empty</span>
+          <span>{config.showUnknownBreakdown ? 'Hide Unknown / Empty Categories' : 'Hide Unknown / Empty'}</span>
         </label>
+        {limitTarget === 'series' && (
+          <label className="filter-toggle">
+            <input
+              type="checkbox"
+              checked={config.showUnknownBreakdown ?? false}
+              onChange={(e) => patch({ showUnknownBreakdown: e.target.checked || undefined })}
+            />
+            <span>Keep Unknown in the breakdown</span>
+          </label>
+        )}
 
         <hr style={{ border: 0, borderBlockStart: '1px solid var(--border-subtle)', inlineSize: '100%' }} />
 

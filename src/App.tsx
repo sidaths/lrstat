@@ -367,6 +367,8 @@ export function App() {
               >
                 {activeTab === 'gear' && (
                   <GearDashboard
+                    gear={navigation.gear}
+                    onGearChange={patch => navigate(s => ({ gear: { ...s.gear, ...patch } }))}
                     filters={filters}
                     theme={resolvedTheme}
                     onCrossFilter={handleCrossFilter}

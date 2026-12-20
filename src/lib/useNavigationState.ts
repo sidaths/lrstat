@@ -21,6 +21,7 @@ function restore(previous: NavigationState, incoming: NavigationState): Navigati
     case 'overview': next.yearCameraMode = incoming.yearCameraMode; break;
     case 'explorer': next.explorer = incoming.explorer; break;
     case 'travel': next.travel = incoming.travel; break;
+    case 'gear': next.gear = incoming.gear; break;
     case 'cleanup': next.cleanup = incoming.cleanup; break;
     case 'develop': next.timelineMode = incoming.timelineMode; break;
     case 'culling':

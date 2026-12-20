@@ -999,7 +999,8 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
 function buildFromWithUnnest(
   whereSql: string,
   specs: DimensionSpec[],
-  extraConditions: string[]
+  extraConditions: string[],
+  preserveEmptyList?: string
 ): string {
   const unnestCols = new Map<string, string>();
   for (const s of specs) {
@@ -1014,7 +1015,8 @@ function buildFromWithUnnest(
     // UNNESTs in one SELECT would zip keywords and collections by position.
     let source = `photos_clean ${whereSql}`;
     for (const [col, alias] of unnestCols.entries()) {
-      source = `(SELECT *, UNNEST(${col}) AS ${alias} FROM ${source})`;
+      const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
+      source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
     }
     return `FROM ${source}${extraConditions.length ? ` WHERE ${extraConditions.join(' AND ')}` : ''}`;
   }
@@ -1035,6 +1037,8 @@ function topFractionSql(percentile?: number): string {
 
 function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
   const topN = normalizeLimitCount(config.topN, 'series');
+  // Missing data gets its own stack and does not use the budget for named series.
+  const namedSeries = config.showUnknownBreakdown ? "WHERE b_raw != 'Unknown'" : '';
   const counts = `series_counts AS (
   SELECT b_raw, COUNT(*) AS cnt
   FROM base
@@ -1055,6 +1059,7 @@ series_ranked AS (
       0
     ) AS prev_cum
   FROM series_counts
+  ${namedSeries}
 ),
 top_series AS (
   SELECT b_raw
@@ -1067,14 +1072,42 @@ top_series AS (
 top_series AS (
   SELECT b_raw
   FROM series_counts
+  ${namedSeries}
   ORDER BY cnt DESC, b_raw ASC
   LIMIT ${topN}
 )`;
 }
 
-// The visible series and their exact medians must use identical filters,
-// ranking and remainder membership. NULL identifies the remainder. A missing
-// raw breakdown value also falls into it, along with the non-retained names.
+function buildBreakdownInput(
+  config: ExplorerChartConfig, whereSql: string, xSpec: DimensionSpec, bSpec: DimensionSpec
+): { fromSql: string; breakdown: string } {
+  const conditions: string[] = [];
+  if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
+  if (config.hideUnknown && !config.showUnknownBreakdown && bSpec.unknownFilterExpr) {
+    conditions.push(bSpec.unknownFilterExpr);
+  }
+  const preserveEmptyList = config.showUnknownBreakdown ? bSpec.unnestColumn : undefined;
+  const validBreakdown = bSpec.unknownFilterExpr ?? `NULLIF(${bSpec.selectExpr}, '') IS NOT NULL`;
+  return {
+    fromSql: buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions, preserveEmptyList),
+    breakdown: config.showUnknownBreakdown
+      ? `CASE WHEN ${validBreakdown} THEN ${bSpec.selectExpr} ELSE 'Unknown' END`
+      : bSpec.selectExpr,
+  };
+}
+
+// NULL identifies the remainder after ranking. Keep this expression shared by
+// charts and medians so the same names contribute to both.
+function bucketedSeriesSql(config: ExplorerChartConfig): string {
+  const retainUnknown = config.showUnknownBreakdown ? "b_raw = 'Unknown' OR " : '';
+  return `bucketed AS (
+  SELECT
+    * EXCLUDE (b_raw),
+    CASE WHEN ${retainUnknown}b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
+  FROM base
+)`;
+}
+
 function buildBreakdownCtes(
   config: ExplorerChartConfig,
   whereSql: string,
@@ -1082,24 +1115,16 @@ function buildBreakdownCtes(
   bSpec: DimensionSpec,
   columns: string
 ): string {
-  const conditions = config.hideUnknown
-    ? [xSpec.unknownFilterExpr, bSpec.unknownFilterExpr].filter((expr): expr is string => !!expr)
-    : [];
-  const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions);
+  const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
   return `
 WITH base AS (
   SELECT
-    ${bSpec.selectExpr} AS b_raw,
+    ${breakdown} AS b_raw,
     ${columns}
   ${fromSql}
 ),
 ${buildTopSeriesCtesSql(config)},
-bucketed AS (
-  SELECT
-    * EXCLUDE (b_raw),
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
-  FROM base
-)`;
+${bucketedSeriesSql(config)}`;
 }
 
 // Label the remainder after grouping. Pick the first available label across
@@ -1326,10 +1351,7 @@ ${pageLimit}
 
   let ranked: string;
   if (rankXCategories) {
-    const conditions = config.hideUnknown
-      ? [xSpec.unknownFilterExpr, bSpec.unknownFilterExpr].filter((expr): expr is string => !!expr)
-      : [];
-    const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions);
+    const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
     const xRankSource = rankUniqueEntries
       ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM raw_base)'
       : 'raw_base';
@@ -1369,7 +1391,7 @@ top_x AS (
     ranked = `
 WITH raw_base AS (
   SELECT
-    ${bSpec.selectExpr} AS b_raw,
+    ${breakdown} AS b_raw,
     ${columns.join(', ')}
   ${fromSql}
 ),
@@ -1381,12 +1403,7 @@ base AS (
   SEMI JOIN top_x tx ON rb.x_val IS NOT DISTINCT FROM tx.x_val
 ),
 ${buildTopSeriesCtesSql(config)},
-bucketed AS (
-  SELECT
-    * EXCLUDE (b_raw),
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
-  FROM base
-),
+${bucketedSeriesSql(config)},
 ${remainderLabelCtes(config.breakdownDim)}`;
   } else {
     // Top N ranks series only. A dimension sort needs no second aggregation.

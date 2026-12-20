@@ -17,6 +17,7 @@ it('rejects malformed chart imports before they can replace a working board', ()
     [{ ...chart, config: { ...chart.config, xTopN: 'bad' } }],
     [{ ...chart, config: { ...chart.config, xTopMode: 'bogus' } }],
     [{ ...chart, config: { ...chart.config, xTopPercentile: null } }],
+    [{ ...chart, config: { ...chart.config, showUnknownBreakdown: 'bad' } }],
   ]) {
     expect(() => parseWorkspaceImport(JSON.stringify({ savedCharts }), current)).toThrow(/chart/i);
   }
@@ -67,6 +68,7 @@ it('restores and imports saved charts with separate primary category limits', ()
     chartType: 'stacked_hbar',
     xDim: 'camera',
     breakdownDim: 'lens',
+    showUnknownBreakdown: true,
     xTopN: 15,
     topN: 50,
   };

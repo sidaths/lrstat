@@ -146,6 +146,24 @@ it('keeps legacy missing assignments in the remainder when Hide Unknown is off',
   }
 });
 
+it('keeps an explicit Unknown breakdown for an empty list', async () => {
+  const [photo] = createAnalyticsCatalog();
+  const encoder = createPhotoArrowAccumulator();
+  encoder.append({ ...photo, keywords: [] });
+  const catalog = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const rows = await catalog.engine.queryExplorer(
+      { ...config, showUnknownBreakdown: true }, createDefaultFilters()
+    );
+    expect(rows).toMatchObject([
+      { series_val: 'Unknown', row_count: 1, denominator_count: 1, metric_val: 100 },
+    ]);
+    expect(rows[0].series_is_remainder).toBeUndefined();
+  } finally {
+    catalog.close();
+  }
+});
+
 it('keeps chart cells separate when their labels contain the old separator', () => {
   const rows = [
     { x_val: 'X:::Y', series_val: 'Z', metric_val: 3, row_count: 3 },

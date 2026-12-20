@@ -147,6 +147,14 @@ the chosen share of the population, up to 50 categories or series. Sorting
 changes their display order. Top N selects categories in the requested
 order and ranks breakdown series by volume.
 
+Gear ranks known camera and lens names independently. Each top card shows
+the winner's share of all matching entries, including entries with missing
+names. Its stacked charts retain every known primary value up to the
+category limit. **Keep Unknown in the breakdown** gives missing secondary
+values their own stack outside the budget for named series. A photo with
+a known camera and missing lens still counts towards the camera's total.
+Opening the chart in Explorer or saving it to a board preserves this rule.
+
 Explorer and Custom Board display 200 grouped rows per table page.
 Compute series, percentages and cumulative totals before paging, with
 stable secondary ordering for ties. Standalone tables request one page

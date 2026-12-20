@@ -131,6 +131,7 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   const next = { ...config };
   if (next.chartType === 'world_map') next.xDim = 'country';
   if (!supportsBreakdown(next.chartType) || next.breakdownDim === next.xDim) next.breakdownDim = 'none';
+  if (next.breakdownDim === 'none') delete next.showUnknownBreakdown;
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
   if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
   return normalizeExplorerLimits(next);
