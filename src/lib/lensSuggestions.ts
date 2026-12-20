@@ -1,5 +1,11 @@
 import type { LensDecision } from '../types/photo';
-import { isMissingLens } from './lensEvidence';
+import {
+  CONVERTER_PATTERN,
+  isMissingLens,
+  lensPrefixesCompatible,
+  parseLensOptics,
+  type ParsedLensOptics,
+} from './lensEvidence';
 import type { LensReviewRow } from './lensReview';
 
 export interface LensReference {
@@ -12,27 +18,12 @@ export interface LensReference {
 
 // Shortlisting accepts focal-only reports as weak clues. It is intentionally
 // independent of the stricter resolver used to identify a lens.
-// Compare both ends of the reported focal and maximum aperture ranges.
-// A constant f/2.8 may be written F2.8-2.8, and a prime has one focal length.
-const optics = /(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?\s*mm(?:\s*(?:f\/?|\/)(\d+(?:\.\d+)?)(?:-(?:f\/?)?(\d+(?:\.\d+)?))?)?/i;
-const converterPattern = /(?:\+|converter|extender|\b(?:TC|EC)-?\d)/i;
-
 function readLensOptics(label: string, generic = false) {
-  if (converterPattern.test(label)) return null;
-  // A spaced or typographic dash must not turn one end of a zoom into a prime.
-  let text = label.trim().replace(/\s*[-–—]\s*/g, '-');
-  const prefix = /^(?:Sony\s+)?(FE|E)\s+/i.exec(text)?.[1].toUpperCase();
-  if (generic) text = text.replace(/^(?:E|FE)\s+/i, '');
-  // Some named Sigma primes are recorded as "35/1.4 EX HSM".
-  if (!generic) text = text.replace(/\b(\d{2,3})\/(\d\.\d+)\b/, '$1mm f/$2');
-  const match = optics.exec(text);
-  if (!match || (generic && match.index !== 0)) return null;
-  const [, short, long = short, wide, narrow = wide] = match;
-  const suffix = text.slice(match.index + match[0].length).trim().toUpperCase();
-  if (generic && suffix && !['OSS', 'G SSM'].includes(suffix)) return null;
-  const values = (wide ? [short, long, wide, narrow] : [short, long]).map(Number);
-  if (!values.every(value => value > 0 && Number.isFinite(value)) || +short > +long) return null;
-  return { focal: values.slice(0, 2).join('/'), aperture: values.slice(2).join('/'), suffix, prefix };
+  return parseLensOptics(label, {
+    generic,
+    allowFocalOnly: true,
+    allowSuffixes: generic ? ['OSS', 'G SSM'] : undefined,
+  });
 }
 
 export interface CatalogLens extends LensReference {
@@ -104,10 +95,10 @@ export function lensOptions(
     used.set(d.lensRaw, list);
   }
 
-  type Entry = LensReference & { spec: NonNullable<ReturnType<typeof readLensOptics>>; seen?: LensReviewRow };
+  type Entry = LensReference & { spec: ParsedLensOptics; seen?: LensReviewRow };
   const byFocal = new Map<string, Entry[]>();
   function index(lens: LensReference, seen?: LensReviewRow) {
-    if (converterPattern.test(lens.english ?? '')) return;
+    if (CONVERTER_PATTERN.test(lens.english ?? '')) return;
     const spec = readLensOptics(lens.model);
     if (!spec?.aperture) return;
     const list = byFocal.get(spec.focal) ?? [];
@@ -176,7 +167,7 @@ export function lensOptions(
       if (target.aperture && target.aperture !== spec.aperture) continue;
       if (target.suffix && !(' ' + spec.suffix.replace(/\s+/g, ' ') + ' ').includes(' ' + target.suffix + ' ')) continue;
       const label = entry.model.toLowerCase();
-      if (target.prefix && spec.prefix && target.prefix !== spec.prefix) continue;
+      if (!lensPrefixesCompatible(target.prefix, spec.prefix)) continue;
       const model = displayName(entry);
       const key = keyFor(brand, model);
       if (strong.has(key)) continue;
