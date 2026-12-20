@@ -156,7 +156,7 @@ for (const touch of [false, true]) {
 test('a bookmark survives first import and reload, and sample links leave the cache intact', async t => {
   const page = await start(t, '?perf=1#/overview?y=2023');
   await button(page, 'Import .lrcat or Open .lrstat').click();
-  await page.locator('input[accept*=".lrstat"]').setInputFiles('public/sample.lrstat');
+  await page.locator('input[accept*=".lrcat"]').setInputFiles('public/sample.lrstat');
   await total(page, '532');
   await page.reload();
   await total(page, '532');
@@ -191,18 +191,29 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   const info = menu.getByRole('menuitem', { name: 'Catalog Info' });
   const copy = menu.getByRole('menuitem', { name: 'Copy view link' });
   const light = menu.getByRole('menuitemradio', { name: 'Light' });
+  const privacy = menu.getByRole('menuitem', { name: 'Privacy Policy' });
+  const signIn = menu.getByRole('menuitem', { name: 'Sign in with Google' });
   const catalogInfo = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await active(page, 'Overview');
   await trigger.press('Enter');
   await info.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await copy.and(page.locator(':focus')).waitFor();
+  assert.equal(await privacy.getAttribute('href'), 'privacy.html');
   await page.keyboard.press('Escape');
   await trigger.and(page.locator(':focus')).waitFor();
   await menu.waitFor({ state: 'hidden' });
 
   await trigger.press('ArrowUp');
+  await signIn.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowUp');
+  await privacy.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowUp');
   await light.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await privacy.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await signIn.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await info.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Enter');
@@ -214,7 +225,7 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await trigger.press('ArrowDown');
   await info.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('End');
-  await light.and(page.locator(':focus')).waitFor();
+  await signIn.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await menu.waitFor({ state: 'hidden' });
   await button(page, 'Import Your Catalog').and(page.locator(':focus')).waitFor();

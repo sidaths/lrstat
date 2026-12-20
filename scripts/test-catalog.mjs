@@ -59,7 +59,7 @@ async function selectFile(page, file) {
   await page.locator('.welcome-actions button').first().or(
     page.getByRole('button', { name: 'Import catalog or snapshot' })
   ).click();
-  await page.locator('input[accept*=".lrstat"]').setInputFiles(file);
+  await page.locator('input[accept*=".lrcat"]').setInputFiles(file);
 }
 
 async function checkCatalog(page, file, count) {
@@ -826,8 +826,8 @@ test('Explorer keeps the inspected horizontal median across chart layouts', asyn
   await page.setViewportSize({ width: 1360, height: 900 });
   const plot = page.locator('.chart-host');
   const full = page.getByTitle('Full screen', { exact: true });
-  const defaultSeries = 'iPhone XS';
-  const inspectedSeries = 'Hasselblad DJI Mavic 2 Pro';
+  const defaultSeries = 'Canon EOS 5D Mark IV';
+  const inspectedSeries = 'Fujifilm X100F';
   const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
   const expectLine = (name, reading, labelShown, minWidth = 0, maxWidth = Infinity) =>
     page.waitForFunction(({ echarts, name, reading, labelShown, minWidth, maxWidth }) => {
@@ -844,22 +844,22 @@ test('Explorer keeps the inspected horizontal median across chart layouts', asyn
   const inspect = async () => {
     await plot.press('ArrowDown');
     await plot.press('ArrowDown');
-    await expectLine(inspectedSeries, 28, true);
+    await expectLine(inspectedSeries, 35.1, true);
     await full.focus();
-    await expectLine(inspectedSeries, 28, false);
+    await expectLine(inspectedSeries, 35.1, false);
   };
 
-  await expectLine(defaultSeries, 39, false);
+  await expectLine(defaultSeries, 50, false);
   await inspect();
   await full.click();
-  await expectLine(inspectedSeries, 28, false, 1200);
+  await expectLine(inspectedSeries, 35.1, false, 1200);
   await page.keyboard.press('Escape');
-  await expectLine(inspectedSeries, 28, false, 0, 1000);
+  await expectLine(inspectedSeries, 35.1, false, 0, 1000);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expectLine(inspectedSeries, 28, false, 0, 390);
+  await expectLine(inspectedSeries, 35.1, false, 0, 390);
   await page.getByRole('button', { name: 'Next legend page' }).click();
-  await expectLine(inspectedSeries, 28, false);
+  await expectLine(inspectedSeries, 35.1, false);
   await page.getByRole('button', { name: 'Previous legend page' }).click();
 
   const toggleSeries = name => plot.evaluate(async (el, seriesName) => {
@@ -867,9 +867,9 @@ test('Explorer keeps the inspected horizontal median across chart layouts', asyn
     echarts.getInstanceByDom(el).dispatchAction({ type: 'legendToggleSelect', name: seriesName });
   }, name);
   await toggleSeries(inspectedSeries);
-  await expectLine(defaultSeries, 39, false);
+  await expectLine(defaultSeries, 50, false);
   await toggleSeries(inspectedSeries);
-  await expectLine(defaultSeries, 39, false);
+  await expectLine(defaultSeries, 50, false);
 
   await inspect();
   await page.evaluate(fragment => { location.hash = fragment; }, route.replace('avg_focal_length_35mm', 'avg_iso'));
