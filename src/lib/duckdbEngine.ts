@@ -98,6 +98,42 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
   maxYear: null,
 };
 
+export interface GearKpis {
+  totalShots: number;
+  topCamera: { name: string; count: number } | null;
+  topLens: { name: string; count: number } | null;
+  camerasCount: number;
+  lensesCount: number;
+  cameraBrandsCount: number;
+  lensBrandsCount: number;
+  sensorFormatsCount: number;
+  cameraMountsCount: number;
+  focalCount: number;
+  apertureCount: number;
+  isoCount: number;
+  medianFocalLength35mm: number | null;
+  medianAperture: number | null;
+  medianIso: number | null;
+}
+
+export const EMPTY_GEAR_KPIS: GearKpis = {
+  totalShots: 0,
+  topCamera: null,
+  topLens: null,
+  camerasCount: 0,
+  lensesCount: 0,
+  cameraBrandsCount: 0,
+  lensBrandsCount: 0,
+  sensorFormatsCount: 0,
+  cameraMountsCount: 0,
+  focalCount: 0,
+  apertureCount: 0,
+  isoCount: 0,
+  medianFocalLength35mm: null,
+  medianAperture: null,
+  medianIso: null,
+};
+
 export interface BrandedFilterOption {
   value: string;
   brands: string[];
@@ -918,6 +954,97 @@ export class DuckDbEngine {
       editedPct: Number(r?.edited_pct ?? 0),
       minYear: r?.min_year !== null && r?.min_year !== undefined ? Number(r.min_year) : null,
       maxYear: r?.max_year !== null && r?.max_year !== undefined ? Number(r.max_year) : null,
+    };
+  }
+
+  async queryGearKpis(filters: GlobalFilters): Promise<GearKpis> {
+    if (!this.hasData) return { ...EMPTY_GEAR_KPIS };
+    const whereSql = buildWhereClause(filters);
+    const rows = await this.runRows<{
+      total_shots: number;
+      top_camera: string | null;
+      top_camera_count: number | null;
+      top_lens: string | null;
+      top_lens_count: number | null;
+      cameras_count: number;
+      lenses_count: number;
+      camera_brands_count: number;
+      lens_brands_count: number;
+      sensor_formats_count: number;
+      camera_mounts_count: number;
+      focal_count: number;
+      aperture_count: number;
+      iso_count: number;
+      median_focal_length_35mm: number | null;
+      median_aperture: number | null;
+      median_iso: number | null;
+    }>(`
+      WITH filtered AS (
+        SELECT camera, lens, camera_brand, lens_brand, sensor_format, camera_mount,
+          CASE WHEN focal_length_35mm > 0 THEN focal_length_35mm END AS focal,
+          CASE WHEN aperture > 0 THEN aperture END AS aperture, iso
+        FROM photos_clean
+        ${whereSql}
+      ),
+      top_camera AS (
+        SELECT camera AS name, COUNT(*) AS count
+        FROM filtered
+        WHERE camera != 'Unknown'
+        GROUP BY camera
+        ORDER BY count DESC, camera ASC
+        LIMIT 1
+      ),
+      top_lens AS (
+        SELECT lens AS name, COUNT(*) AS count
+        FROM filtered
+        WHERE lens != 'Unknown'
+        GROUP BY lens
+        ORDER BY count DESC, lens ASC
+        LIMIT 1
+      )
+      SELECT
+        COUNT(*) AS total_shots,
+        (SELECT name FROM top_camera) AS top_camera,
+        (SELECT count FROM top_camera) AS top_camera_count,
+        (SELECT name FROM top_lens) AS top_lens,
+        (SELECT count FROM top_lens) AS top_lens_count,
+        COUNT(DISTINCT NULLIF(camera, 'Unknown')) AS cameras_count,
+        COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
+        COUNT(DISTINCT NULLIF(camera_brand, 'Unknown')) AS camera_brands_count,
+        COUNT(DISTINCT NULLIF(lens_brand, 'Unknown')) AS lens_brands_count,
+        COUNT(DISTINCT NULLIF(sensor_format, 'Unknown')) AS sensor_formats_count,
+        COUNT(DISTINCT NULLIF(camera_mount, 'Unknown')) AS camera_mounts_count,
+        COUNT(focal) AS focal_count,
+        COUNT(aperture) AS aperture_count,
+        COUNT(iso) AS iso_count,
+        MEDIAN(focal) AS median_focal_length_35mm,
+        MEDIAN(aperture) AS median_aperture,
+        ${METRIC_DEFINITIONS.median_iso.aggregateSql} AS median_iso
+      FROM filtered
+    `,
+      'gearKpis'
+    );
+
+    const r = rows[0];
+    const finiteOrNull = (v: unknown): number | null =>
+      v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null;
+    const medianIso = finiteOrNull(r?.median_iso);
+    return {
+      totalShots: Number(r?.total_shots ?? 0),
+      topCamera: r?.top_camera ? { name: r.top_camera, count: Number(r.top_camera_count) } : null,
+      topLens: r?.top_lens ? { name: r.top_lens, count: Number(r.top_lens_count) } : null,
+      camerasCount: Number(r?.cameras_count ?? 0),
+      lensesCount: Number(r?.lenses_count ?? 0),
+      cameraBrandsCount: Number(r?.camera_brands_count ?? 0),
+      lensBrandsCount: Number(r?.lens_brands_count ?? 0),
+      sensorFormatsCount: Number(r?.sensor_formats_count ?? 0),
+      cameraMountsCount: Number(r?.camera_mounts_count ?? 0),
+      focalCount: Number(r?.focal_count ?? 0),
+      apertureCount: Number(r?.aperture_count ?? 0),
+      isoCount: Number(r?.iso_count ?? 0),
+      medianFocalLength35mm: finiteOrNull(r?.median_focal_length_35mm),
+      medianAperture: finiteOrNull(r?.median_aperture),
+      medianIso: medianIso !== null ? Math.round(medianIso) : null,
     };
   }
 

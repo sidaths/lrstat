@@ -298,4 +298,135 @@ describe('analytics on a small catalog', () => {
     expect(all).toContainEqual({ x_val: '2023', y_val: 'Unknown', metric_val: 9.09, row_count: 1, denominator_count: 11 });
     expect(known).toContainEqual({ x_val: '2023', y_val: '<=100', metric_val: 10, row_count: 1, denominator_count: 10 });
   });
+
+  it('computes gear KPI counts excluding Unknown and exact medians across filters', async () => {
+    const options = await engine.queryFilterOptions(defaults);
+    const expectedFormats = options.sensorFormats.filter(f => f.value !== 'Unknown' && f.count > 0).length;
+    const expectedMounts = options.cameraMounts.filter(m => m.value !== 'Unknown' && m.count > 0).length;
+
+    expect(await engine.queryGearKpis(defaults)).toEqual({
+      totalShots: 11,
+      topCamera: { name: 'Canon EOS R5', count: 6 },
+      topLens: { name: 'RF50mm F1.8 STM', count: 6 },
+      camerasCount: 2,
+      lensesCount: 2,
+      cameraBrandsCount: 2,
+      lensBrandsCount: 2,
+      sensorFormatsCount: expectedFormats,
+      cameraMountsCount: expectedMounts,
+      // 10 EXIF rows: [35,35,35,35,50,50,50,50,50,55] -> 50; aperture 5x f/2, 5x f/4 -> 3; ISO -> 350.
+      focalCount: 10, apertureCount: 10, isoCount: 10,
+      medianFocalLength35mm: 50,
+      medianAperture: 3,
+      medianIso: 350,
+    });
+
+    const nikonFilters: GlobalFilters = { ...defaults, cameraBrands: ['Nikon'] };
+    const nikonOptions = await engine.queryFilterOptions(nikonFilters);
+    expect(await engine.queryGearKpis(nikonFilters)).toEqual({
+      totalShots: 5,
+      topCamera: { name: 'Nikon Z 6', count: 5 },
+      topLens: { name: 'NIKKOR Z 35mm f/1.8 S', count: 5 },
+      camerasCount: 1,
+      lensesCount: 1,
+      cameraBrandsCount: 1,
+      lensBrandsCount: 1,
+      sensorFormatsCount: nikonOptions.sensorFormats.filter(f => f.value !== 'Unknown' && f.count > 0).length,
+      cameraMountsCount: nikonOptions.cameraMounts.filter(m => m.value !== 'Unknown' && m.count > 0).length,
+      // 5 Nikon rows: focal [35,35,35,35,55] -> 35; aperture all f/4 -> 4; ISO [100,300,600,800,800] -> 600.
+      focalCount: 5, apertureCount: 5, isoCount: 5,
+      medianFocalLength35mm: 35,
+      medianAperture: 4,
+      medianIso: 600,
+    });
+
+    expect(await engine.queryGearKpis({ ...defaults, camerasMatchNone: true })).toEqual({
+      totalShots: 0,
+      topCamera: null,
+      topLens: null,
+      camerasCount: 0,
+      lensesCount: 0,
+      cameraBrandsCount: 0,
+      lensBrandsCount: 0,
+      sensorFormatsCount: 0,
+      cameraMountsCount: 0,
+      focalCount: 0, apertureCount: 0, isoCount: 0,
+      medianFocalLength35mm: null,
+      medianAperture: null,
+      medianIso: null,
+    });
+
+    // Adding a photo with Unknown camera/lens/brand/format/mount raises totalShots only.
+    const encoder = createPhotoArrowAccumulator();
+    const base = createAnalyticsCatalog();
+    for (const row of base) encoder.append(row);
+    encoder.append({
+      ...base[0],
+      id: 99,
+      camera_raw: 'Unknown',
+      lens_raw: 'Unknown',
+      focal_length: null,
+      focal_length_35mm_raw: null,
+      aperture: null,
+      iso: null,
+    });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const kpis = await catalog.engine.queryGearKpis(defaults);
+      expect(kpis).toEqual({
+        totalShots: 12,
+        topCamera: { name: 'Canon EOS R5', count: 6 },
+        topLens: { name: 'RF50mm F1.8 STM', count: 6 },
+        camerasCount: 2,
+        lensesCount: 2,
+        cameraBrandsCount: 2,
+        lensBrandsCount: 2,
+        sensorFormatsCount: expectedFormats,
+        cameraMountsCount: expectedMounts,
+        focalCount: 10, apertureCount: 10, isoCount: 10,
+        medianFocalLength35mm: 50,
+        medianAperture: 3,
+        medianIso: 350,
+      });
+    } finally {
+      catalog.close();
+    }
+  });
+
+  it('ranks known Gear winners independently when camera or lens data is absent', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [base] = createAnalyticsCatalog();
+    const groups = [
+      { camera: 'Camera A', lens: 'Unknown', count: 10 },
+      { camera: 'Camera B', lens: 'Lens A', count: 2 },
+      { camera: 'Unknown', lens: 'Lens B', count: 9 },
+      { camera: 'Unknown', lens: 'Unknown', count: 3 },
+    ];
+    let id = 0;
+    for (const { camera, lens, count } of groups) {
+      for (let n = 0; n < count; n++) {
+        encoder.append({ ...base, id: ++id, camera_raw: camera, lens_raw: lens });
+      }
+    }
+    // Video enters the denominator only for the active media selection.
+    encoder.append({ ...base, id: ++id, camera_raw: 'Camera C', lens_raw: 'Unknown', is_video: true });
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const kpis = await fixture.queryGearKpis(defaults);
+      expect(kpis).toMatchObject({
+        totalShots: 24,
+        camerasCount: 2,
+        lensesCount: 2,
+        topCamera: { name: 'Camera A', count: 10 },
+        topLens: { name: 'Lens B', count: 9 },
+      });
+      const videos = { ...defaults, media: 'videos' } as const;
+      expect(await fixture.queryGearKpis(videos)).toMatchObject({
+        totalShots: 1, topCamera: { name: 'Camera C', count: 1 }, topLens: null,
+      });
+      expect((await fixture.queryGearKpis({ ...defaults, media: 'all' })).totalShots).toBe(25);
+    } finally {
+      close();
+    }
+  });
 });
