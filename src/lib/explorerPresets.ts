@@ -6,7 +6,7 @@ export interface ExplorerPreset {
   config: ExplorerChartConfig;
 }
 
-export const PRESETS_PER_PAGE = 10;
+export const PRESETS_PER_PAGE = 11;
 
 export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
@@ -517,6 +517,58 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       metric: 'count',
       topN: 6,
       sortOrder: 'metric_desc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Prime vs. Zoom / Year',
+    config: {
+      chartType: 'stacked_bar_100',
+      xDim: 'year',
+      yDim: 'month',
+      breakdownDim: 'lens_type',
+      metric: 'count',
+      topN: 6,
+      sortOrder: 'dim_asc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Pick Rate by Lens Speed',
+    config: {
+      chartType: 'bar',
+      xDim: 'lens_speed_class',
+      yDim: 'month',
+      breakdownDim: 'none',
+      metric: 'pick_rate',
+      topN: 10,
+      sortOrder: 'dim_asc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Focal Coverage by Camera',
+    config: {
+      chartType: 'stacked_hbar_100',
+      xDim: 'camera',
+      yDim: 'month',
+      breakdownDim: 'lens_focal_coverage',
+      metric: 'pct',
+      topN: 8,
+      sortOrder: 'metric_desc',
+      hideUnknown: true,
+    },
+  },
+  {
+    label: 'Lens Traits / Year',
+    config: {
+      chartType: 'stacked_bar',
+      xDim: 'year',
+      yDim: 'month',
+      breakdownDim: 'lens_trait',
+      metric: 'count',
+      topN: 10,
+      sortOrder: 'dim_asc',
       hideUnknown: true,
     },
   },

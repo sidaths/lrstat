@@ -66,6 +66,11 @@ const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'crop_factor',
   'sensor_format',
   'camera_type',
+  'lens_type',
+  'lens_speed_class',
+  'lens_aperture_type',
+  'lens_focal_class',
+  'lens_projection',
 ]);
 
 /** Whether the primary (X) dimension supports Top N / Percentile limiting. */

@@ -7,13 +7,19 @@ type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
 type Counts = Partial<PopulationCounts>;
 
-function membershipUnit(config: Context) {
+// These dimensions expand a list per photo. Two list dimensions form
+// every pair within that photo, independently of axis order.
+const memberships = [
+  ['keyword', 'keyword', 'keyword assignments'],
+  ['collection', 'collection', 'collection memberships'],
+  ['lens_focal_coverage', 'focal band', 'focal band memberships'],
+  ['lens_trait', 'lens trait', 'lens trait assignments'],
+] as const;
+
+export function membershipUnit(config: Omit<Context, 'metric'>) {
   const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  const keyword = config.xDim === 'keyword' || second === 'keyword';
-  const collection = config.xDim === 'collection' || second === 'collection';
-  if (keyword && collection) return 'keyword–collection pairs';
-  if (keyword) return 'keyword assignments';
-  if (collection) return 'collection memberships';
+  const [one, two] = memberships.filter(([dim]) => dim === config.xDim || dim === second);
+  return two ? `${one[1]}–${two[1]} pairs` : one?.[2];
 }
 
 export function countUnit(config: Context, media: MediaFilter) {

@@ -88,6 +88,18 @@ export interface GlobalFilters {
   excludedLenses: string[];
   lensesMatchNone: boolean;
   lensBrands: string[];
+  lensTypes: string[];
+  lensTypesMatchNone: boolean;
+  lensSpeedClasses: string[];
+  lensSpeedClassesMatchNone: boolean;
+  lensApertureTypes: string[];
+  lensApertureTypesMatchNone: boolean;
+  lensFocalClasses: string[];
+  lensFocalClassesMatchNone: boolean;
+  lensFocalCoverages: string[];
+  lensFocalCoveragesMatchNone: boolean;
+  lensTraits: string[];
+  lensTraitsMatchNone: boolean;
   countries: string[];
   countriesMatchNone: boolean;
   fileFormats: string[];
@@ -152,6 +164,13 @@ export type DimensionKey =
   | 'crop_factor'
   | 'lens'
   | 'lens_brand'
+  | 'lens_type'
+  | 'lens_speed_class'
+  | 'lens_aperture_type'
+  | 'lens_focal_class'
+  | 'lens_focal_coverage'
+  | 'lens_projection'
+  | 'lens_trait'
   | 'focal_length_bucket'
   | 'focal_length_35mm_bucket'
   | 'aperture_bucket'

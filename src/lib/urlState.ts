@@ -67,6 +67,8 @@ const lists = {
   cam: 'cameras', cbrand: 'cameraBrands', 'cam.exclude': 'excludedCameras',
   sensor: 'sensorFormats', ctype: 'cameraTypes', mount: 'cameraMounts',
   lens: 'lenses', lbrand: 'lensBrands', 'lens.exclude': 'excludedLenses',
+  ltype: 'lensTypes', lspeed: 'lensSpeedClasses', laptype: 'lensApertureTypes',
+  lfocal: 'lensFocalClasses', lcov: 'lensFocalCoverages', ltrait: 'lensTraits',
   country: 'countries', color: 'colorLabels', file: 'fileFormats',
 } as const;
 const chips = {
@@ -75,9 +77,12 @@ const chips = {
 } as const;
 const matchNone = {
   cam: 'camerasMatchNone', lens: 'lensesMatchNone', sensor: 'sensorFormatsMatchNone',
-  ctype: 'cameraTypesMatchNone', mount: 'cameraMountsMatchNone', country: 'countriesMatchNone',
-  file: 'fileFormatsMatchNone', r: 'ratingsMatchNone', pick: 'picksMatchNone',
-  color: 'colorLabelsMatchNone', feat: 'editFeaturesMatchNone',
+  ctype: 'cameraTypesMatchNone', mount: 'cameraMountsMatchNone',
+  ltype: 'lensTypesMatchNone', lspeed: 'lensSpeedClassesMatchNone',
+  laptype: 'lensApertureTypesMatchNone', lfocal: 'lensFocalClassesMatchNone',
+  lcov: 'lensFocalCoveragesMatchNone', ltrait: 'lensTraitsMatchNone',
+  country: 'countriesMatchNone', file: 'fileFormatsMatchNone', r: 'ratingsMatchNone',
+  pick: 'picksMatchNone', color: 'colorLabelsMatchNone', feat: 'editFeaturesMatchNone',
 } as const;
 const cleanupKeys = {
   camera: 'cam', cameraBrand: 'cbrand', lens: 'lens', lensBrand: 'lbrand',

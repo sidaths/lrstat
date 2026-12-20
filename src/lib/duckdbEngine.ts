@@ -21,6 +21,7 @@ import {
   buildHeatmapQuery,
   buildLensBrandNamesSql,
   buildLensContextSql,
+  buildLensFacetOptionsSql,
   buildLensRenameSql,
   buildLensScopeJoin,
   buildPopulationClauses,
@@ -50,6 +51,15 @@ import { SENSOR_FORMAT_ORDER } from './exifFormat';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
 import type { LensBrandInput } from './lensBrandPreview';
+import { lensMetadataKey, resolveLensSpecs } from './lensMetadata';
+import { loadLensDb } from './lensReferenceDb';
+import type { LensReference } from './lensSuggestions';
+import {
+  LENS_APERTURE_TYPE_ORDER,
+  LENS_FOCAL_CLASS_ORDER,
+  LENS_SPEED_ORDER,
+  LENS_TYPE_ORDER,
+} from './lensSpecsParser';
 import {
   canFormatBrand, groupLensReview, labelLenses, resolveLenses,
   type LensContext, type LensBodyGroup, type LensLabelInput,
@@ -178,6 +188,12 @@ export interface FilterOptions {
   cameraMounts: { value: string; count: number }[];
   lenses: BrandedFilterOption[];
   lensBrands: { value: string; count: number }[];
+  lensTypes: { value: string; count: number }[];
+  lensSpeedClasses: { value: string; count: number }[];
+  lensApertureTypes: { value: string; count: number }[];
+  lensFocalClasses: { value: string; count: number }[];
+  lensFocalCoverages: { value: string; count: number }[];
+  lensTraits: { value: string; count: number }[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
@@ -223,6 +239,12 @@ export function createEmptyFilterOptions(): FilterOptions {
     cameraMounts: [],
     lenses: [],
     lensBrands: [],
+    lensTypes: [],
+    lensSpeedClasses: [],
+    lensApertureTypes: [],
+    lensFocalClasses: [],
+    lensFocalCoverages: [],
+    lensTraits: [],
     countries: [],
     fileFormats: [],
     colorLabels: [],
@@ -463,7 +485,8 @@ interface EngineSession {
 export class DuckDbEngine {
   constructor(
     private session: EngineSession | null = null,
-    private readonly getSensorDb = loadCameraSensorDb
+    private readonly getSensorDb = loadCameraSensorDb,
+    private readonly getLensDb = loadLensDb
   ) {}
 
   private initPromise: Promise<void> | null = null;
@@ -472,6 +495,8 @@ export class DuckDbEngine {
   get gearBrands() { return this.brandIndex; }
   private needs = buildCleanupNeeds();
   get cleanupNeeds() { return this.needs; }
+  private lensDb: readonly LensReference[] | null = null;
+  get lensReference() { return this.lensDb; }
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
@@ -599,7 +624,7 @@ export class DuckDbEngine {
    * and saved. A separate worker also isolates failures in the WASM runtime.
    */
   async replaceCatalog<T>(prepare: (candidate: DuckDbEngine) => Promise<T>): Promise<T> {
-    const candidate = new DuckDbEngine(null, this.getSensorDb);
+    const candidate = new DuckDbEngine(null, this.getSensorDb, this.getLensDb);
     try {
       const result = await prepare(candidate);
       this.clear();
@@ -607,6 +632,7 @@ export class DuckDbEngine {
       this.hasData = candidate.hasData;
       this.brandIndex = candidate.brandIndex;
       this.needs = candidate.needs;
+      this.lensDb = candidate.lensDb;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
       return result;
     } catch (error) {
@@ -746,6 +772,7 @@ export class DuckDbEngine {
     this.hasData = false;
     this.brandIndex = indexGearBrands([]);
     this.needs = buildCleanupNeeds();
+    this.lensDb = null;
     this.lastEmbeddedMetadata = null;
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
@@ -782,7 +809,7 @@ export class DuckDbEngine {
   ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
-      const { cameras, identities } = await this.materializeCleanup(rules, decisions);
+      const { cameras, identities, lensDb } = await this.materializeCleanup(rules, decisions);
       // Both lookups already cover the full snapshot, including undated
       // items and copies excluded from facets. Reuse them instead of two
       // full scans for brands. Only country labels need a distinct read.
@@ -798,6 +825,7 @@ export class DuckDbEngine {
       await conn.query('COMMIT');
       this.brandIndex = brands;
       this.needs = needs;
+      this.lensDb = lensDb;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
@@ -833,13 +861,14 @@ export class DuckDbEngine {
       await populateAliasTable('alias_country', rules.country.aliases);
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
-      const [schemaRows, cameras] = await Promise.all([
+      const [schemaRows, cameras, lensDb] = await Promise.all([
         this.executeRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
         ).catch(() => [] as { column_name: string }[]),
         // The resolver runs inside this transaction. Only previews wait for it.
         resolveCameras(rules, this.getSensorDb(), this.executeRows.bind(this)),
+        this.getLensDb(),
       ]);
 
       const hasNativeFocal35 = schemaRows.some(
@@ -862,23 +891,60 @@ export class DuckDbEngine {
         await conn.query(`INSERT INTO camera_metadata VALUES ${metaRows}`);
       }
 
-      const contexts = await this.executeRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
+      const contexts = await this.executeRows<LensContext & { min_f: number | null; max_f: number | null }>(
+        buildLensContextSql(rules, decisions), 'lens:contexts',
+      );
       const identities = await this.resolveLensLabels(
         resolveLenses(contexts, rules, decisions), rules, this.executeRows.bind(this),
       );
+      const cameraMountsByRaw = new Map(cameras.map(c => [c.raw, c.mount]));
+      const observedFocalsByKey = new Map(contexts.flatMap(r => r.min_f !== null && r.max_f !== null ? [
+        [lensMetadataKey(r.cameraRaw, r.lensRaw, r.decisionId), { min: r.min_f, max: r.max_f }] as const,
+      ] : []));
+      const lensSpecsByKey = resolveLensSpecs(identities, lensDb ?? [], {
+        cameraMountsByRaw,
+        observedFocalsByKey,
+      });
+      const sqlNumber = (n: number | null | undefined) =>
+        n !== null && n !== undefined && Number.isFinite(n) ? String(n) : 'NULL';
+      const sqlStringList = (list: readonly string[] | undefined) =>
+        list && list.length > 0 ? `[${list.map(sqlQuote).join(', ')}]` : '[]::VARCHAR[]';
       await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
-        camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
-        model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR
+        lens_map_id INTEGER, camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
+        model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR,
+        lens_type VARCHAR, lens_focal_min DOUBLE, lens_focal_max DOUBLE,
+        lens_focal_class VARCHAR, lens_focal_classes VARCHAR[],
+        lens_max_aperture_wide DOUBLE, lens_max_aperture_tele DOUBLE,
+        lens_speed_class VARCHAR, lens_aperture_type VARCHAR,
+        lens_projection VARCHAR, lens_traits VARCHAR[], lens_spec_source VARCHAR
       )`);
       if (identities.length) {
-        const values = identities.map(row => [
-          row.cameraRaw, row.lensRaw, row.decisionId, row.chartName, row.model,
-          row.brand, row.beforeFormatting, row.modelSource, row.brandSource, row.reason,
-        ].map(s => s === null ? 'NULL' : sqlQuote(s)).join(', '));
+        const values = identities.map((row, index) => {
+          const specs = lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId));
+          const baseValues = [
+            row.cameraRaw, row.lensRaw, row.decisionId, row.chartName, row.model,
+            row.brand, row.beforeFormatting, row.modelSource, row.brandSource, row.reason,
+          ].map(s => s === null ? 'NULL' : sqlQuote(s));
+          const specValues = [
+            sqlQuote(specs?.lensType ?? 'Unknown'),
+            sqlNumber(specs?.focalMin),
+            sqlNumber(specs?.focalMax),
+            sqlQuote(specs?.focalClass ?? 'Unknown'),
+            sqlStringList(specs?.focalClasses),
+            sqlNumber(specs?.maxApWide),
+            sqlNumber(specs?.maxApTele),
+            sqlQuote(specs?.speedClass ?? 'Unknown'),
+            sqlQuote(specs?.apertureType ?? 'Unknown'),
+            sqlQuote(specs?.projection ?? 'Unknown'),
+            sqlStringList(specs?.traits),
+            sqlQuote(specs?.specSource ?? 'unmatched'),
+          ];
+          return [index, ...baseValues, ...specValues].join(', ');
+        });
         await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
       }
       await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
-      return { cameras, identities };
+      return { cameras, identities, lensDb };
     });
   }
 
@@ -1160,6 +1226,7 @@ export class DuckDbEngine {
         cameraTypeRows,
         cameraMountRows,
         lensRows,
+        lensSpecRows,
         countryRows,
         formatRows,
         labelRows,
@@ -1188,6 +1255,10 @@ export class DuckDbEngine {
         this.facetRows<{ value: string; brand: string; count: number }>(
           `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:lenses'
+        ),
+        this.facetRows<{ facet: string; value: string; count: number }>(
+          buildLensFacetOptionsSql(filters, baseScope),
+          'filterOpts:lensSpecs'
         ),
         this.facetRows<{ value: string; count: number }>(
           `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
@@ -1247,16 +1318,23 @@ export class DuckDbEngine {
       const editedCount = Number(s.edited_count ?? 0);
       const uneditedCount = Number(s.unedited_count ?? 0);
 
-      const sensorOrder = new Map<string, number>(
-        SENSOR_FORMAT_ORDER.map((label, idx) => [label, idx])
-      );
-      const sensorFormats = sensorFormatRows
-        .map((r) => ({ value: String(r.value), count: Number(r.count) }))
-        .sort(
-          (a, b) =>
-            (sensorOrder.get(a.value) ?? 999) - (sensorOrder.get(b.value) ?? 999) ||
-            b.count - a.count
-        );
+      const sortByCanonicalOrder = (
+        rows: { value: string; count: number }[],
+        order: readonly string[]
+      ) => {
+        const orderMap = new Map<string, number>(order.map((label, idx) => [label, idx]));
+        return rows
+          .map((r) => ({ value: String(r.value), count: Number(r.count) }))
+          .sort(
+            (a, b) =>
+              (orderMap.get(a.value) ?? 999) - (orderMap.get(b.value) ?? 999) ||
+              b.count - a.count ||
+              a.value.localeCompare(b.value)
+          );
+      };
+      const sensorFormats = sortByCanonicalOrder(sensorFormatRows, SENSOR_FORMAT_ORDER);
+      const lensOptions = (facet: string) => lensSpecRows
+        .filter(row => row.facet === facet).map(({ value, count }) => ({ value, count }));
 
       return {
         totalCount: Number(s.total_count ?? 0),
@@ -1277,6 +1355,12 @@ export class DuckDbEngine {
         })),
         lenses,
         lensBrands,
+        lensTypes: sortByCanonicalOrder(lensOptions('lensTypes'), LENS_TYPE_ORDER),
+        lensSpeedClasses: sortByCanonicalOrder(lensOptions('lensSpeedClasses'), LENS_SPEED_ORDER),
+        lensApertureTypes: sortByCanonicalOrder(lensOptions('lensApertureTypes'), LENS_APERTURE_TYPE_ORDER),
+        lensFocalClasses: sortByCanonicalOrder(lensOptions('lensFocalClasses'), LENS_FOCAL_CLASS_ORDER),
+        lensFocalCoverages: sortByCanonicalOrder(lensOptions('lensFocalCoverages'), LENS_FOCAL_CLASS_ORDER),
+        lensTraits: lensOptions('lensTraits'),
         countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),

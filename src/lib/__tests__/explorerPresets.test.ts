@@ -37,9 +37,9 @@ function semanticKey(config: ExplorerChartConfig): string {
 }
 
 describe('explorerPresets', () => {
-  it('defines 40 unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(40);
-    expect(PRESETS_PER_PAGE).toBe(10);
+  it('defines 44 unique, valid presets spanning all required chart families', () => {
+    expect(EXPLORER_PRESETS).toHaveLength(44);
+    expect(PRESETS_PER_PAGE).toBe(11);
     expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(4);
 
     const labels = new Set<string>();

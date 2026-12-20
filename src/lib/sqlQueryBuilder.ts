@@ -32,6 +32,12 @@ import {
   SHUTTER_BUCKET_CUTOFFS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
+import {
+  LENS_APERTURE_TYPE_ORDER,
+  LENS_FOCAL_CLASS_ORDER,
+  LENS_SPEED_ORDER,
+  LENS_TYPE_ORDER,
+} from './lensSpecsParser';
 
 export const EDIT_FEATURE_DEFS: readonly {
   key: EditFeatureKey;
@@ -100,6 +106,18 @@ export function createDefaultFilters(): GlobalFilters {
     excludedLenses: [],
     lensesMatchNone: false,
     lensBrands: [],
+    lensTypes: [],
+    lensTypesMatchNone: false,
+    lensSpeedClasses: [],
+    lensSpeedClassesMatchNone: false,
+    lensApertureTypes: [],
+    lensApertureTypesMatchNone: false,
+    lensFocalClasses: [],
+    lensFocalClassesMatchNone: false,
+    lensFocalCoverages: [],
+    lensFocalCoveragesMatchNone: false,
+    lensTraits: [],
+    lensTraitsMatchNone: false,
     countries: [],
     countriesMatchNone: false,
     fileFormats: [],
@@ -294,18 +312,19 @@ export function buildLensContextSql(
   rules: CleanupRules, decisions: readonly LensDecision[] = [], forReview = false
 ): string {
   const choices = decisions.filter(d => d.enabled);
-  // In review the committed decision IDs already include body and date
-  // scope. Count those groups once, independently of any pending mapping.
+  const scoped = choices.length > 0;
+  // Group focal observations only after the same scope join that assigns
+  // identities in photos_clean. Review uses already committed decision IDs.
   const observed = forReview
     ? `SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
          lens_decision_id AS choice_id, COUNT(*) AS n FROM photos_clean GROUP BY ALL`
-    : choices.length
-    ? `WITH ${validatedCaptureSql()}
-       SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
-         COALESCE(lens_raw, '') AS lens_raw, scope.choice_id
-       FROM validated_capture p LEFT ${buildLensScopeJoin(choices, 'p.capture_date')}`
-    : `SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
-         COALESCE(lens_raw, '') AS lens_raw, NULL::VARCHAR AS choice_id FROM photos_raw`;
+    : `${scoped ? `WITH ${validatedCaptureSql()}` : ''}
+       SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
+         ${scoped ? 'scope.choice_id' : 'NULL::VARCHAR AS choice_id'},
+         MIN(focal_length) FILTER (WHERE isfinite(focal_length) AND focal_length > 0) AS min_f,
+         MAX(focal_length) FILTER (WHERE isfinite(focal_length) AND focal_length > 0) AS max_f
+       FROM ${scoped ? `validated_capture p LEFT ${buildLensScopeJoin(choices, 'p.capture_date')}` : 'photos_raw'}
+       GROUP BY ALL`;
   const lensRxExpr = buildRegexListSql('lens_raw', rules.lens.regexes);
   const { model, brand } = lensExpressions(rules, forReview);
   return `WITH
@@ -337,7 +356,7 @@ SELECT
   lm.lens AS model,
   ${forReview
     ? `lm.rx_val AS key, lm.mid_lens AS mid, ${brand} AS "patternIndex", p.n AS count`
-    : `COALESCE(ab.to_val, ${brand}) AS brand`}
+    : `COALESCE(ab.to_val, ${brand}) AS brand, p.min_f, p.max_f`}
 FROM (${observed}) p
 JOIN lens_clean lm ON lm.lens_raw = p.lens_raw
 ${forReview
@@ -480,9 +499,22 @@ SELECT
   lm.brand_source AS lens_brand_source,
   lm.reason AS lens_reason,
   lm.decision_id AS lens_decision_id,
+  lm.lens_map_id,
   ctm.country,
   cm_db.camera_brand,
   lm.lens_brand,
+  COALESCE(lm.lens_type, 'Unknown') AS lens_type,
+  lm.lens_focal_min,
+  lm.lens_focal_max,
+  COALESCE(lm.lens_focal_class, 'Unknown') AS lens_focal_class,
+  COALESCE(lm.lens_focal_classes, []::VARCHAR[]) AS lens_focal_classes,
+  lm.lens_max_aperture_wide,
+  lm.lens_max_aperture_tele,
+  COALESCE(lm.lens_speed_class, 'Unknown') AS lens_speed_class,
+  COALESCE(lm.lens_aperture_type, 'Unknown') AS lens_aperture_type,
+  COALESCE(lm.lens_projection, 'Unknown') AS lens_projection,
+  COALESCE(lm.lens_traits, []::VARCHAR[]) AS lens_traits,
+  COALESCE(lm.lens_spec_source, 'unmatched') AS lens_spec_source,
   cm_db.crop_factor AS sensor_crop_factor,
   COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source,
   COALESCE(cm_db.camera_mount, 'Unknown') AS camera_mount,
@@ -569,6 +601,34 @@ function gearClauses(
   return clauses;
 }
 
+const LENS_SPEC_FACETS = [
+  { key: 'lensTypes', none: 'lensTypesMatchNone', column: 'lens_type' },
+  { key: 'lensSpeedClasses', none: 'lensSpeedClassesMatchNone', column: 'lens_speed_class' },
+  { key: 'lensApertureTypes', none: 'lensApertureTypesMatchNone', column: 'lens_aperture_type' },
+  { key: 'lensFocalClasses', none: 'lensFocalClassesMatchNone', column: 'lens_focal_class' },
+  { key: 'lensFocalCoverages', none: 'lensFocalCoveragesMatchNone', column: 'lens_focal_classes', many: true },
+  { key: 'lensTraits', none: 'lensTraitsMatchNone', column: 'lens_traits', many: true },
+] as const;
+
+type LensSpecFacet = typeof LENS_SPEC_FACETS[number];
+const LENS_SPEC_DEFAULTS = Object.fromEntries(LENS_SPEC_FACETS.flatMap(
+  ({ key, none }) => [[key, []], [none, false]] as const,
+));
+
+
+function lensSpecClauses(filters: GlobalFilters, omitted?: LensSpecFacet['key']): string[] {
+  return LENS_SPEC_FACETS.flatMap((facet) => {
+    if (facet.key === omitted) return [];
+    if (filters[facet.none]) return ['1 = 0'];
+    const values = filters[facet.key].map(sqlQuote);
+    if (!values.length) return [];
+    if ('many' in facet) {
+      return [`(${values.map(value => `list_contains(${facet.column}, ${value})`).join(' OR ')})`];
+    }
+    return [`${facet.column} IN (${values.join(', ')})`];
+  });
+}
+
 export function buildWhereClause(filters: GlobalFilters): string {
   const clauses = buildPopulationClauses(filters);
   if (filters.media === 'photos') {
@@ -619,6 +679,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push(`camera_mount IN (${filters.cameraMounts.map(sqlQuote).join(', ')})`);
   }
   clauses.push(...gearClauses('lens', filters.lenses, filters.lensBrands, filters.excludedLenses));
+  clauses.push(...lensSpecClauses(filters));
   if (filters.countries.length > 0) {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
   }
@@ -708,6 +769,31 @@ export function buildFacetCondition(
   return `(${where.replace(/^WHERE\s+/i, '')})`;
 }
 
+export function buildLensFacetOptionsSql(filters: GlobalFilters, baseScope: string): string {
+  const photoCondition = buildFacetCondition(filters, LENS_SPEC_DEFAULTS);
+  const columns = LENS_SPEC_FACETS.map(facet =>
+    `COALESCE(lm.${facet.column}, ${'many' in facet ? '[]::VARCHAR[]' : "'Unknown'"}) AS ${facet.column}`);
+  const optionRows = LENS_SPEC_FACETS.map(facet => {
+    const value = 'many' in facet ? `UNNEST(${facet.column})` : facet.column;
+    const requirements = lensSpecClauses(filters, facet.key).join(' AND ') || 'TRUE';
+    return `SELECT '${facet.key}' AS facet, ${value} AS value,
+      CASE WHEN ${requirements} THEN photo_count ELSE 0 END AS count FROM lens_facets`;
+  });
+  // Count base photos once. All optical attributes are constant per scoped
+  // lens identity, so selected lenses and array membership can be counted
+  // on the small grouped result before the option totals are assembled.
+  return `WITH lens_facet_counts AS (
+    SELECT lens_map_id, COUNT(*) FILTER (WHERE ${photoCondition}) AS photo_count
+    FROM photos_clean WHERE ${baseScope} GROUP BY lens_map_id
+  ), lens_facets AS MATERIALIZED (
+    SELECT photo_count, ${columns.join(', ')}
+    FROM lens_facet_counts LEFT JOIN lens_map lm USING (lens_map_id)
+  )
+  SELECT facet, value, SUM(count)::BIGINT AS count FROM (
+    ${optionRows.join('\n    UNION ALL\n    ')}
+  ) GROUP BY facet, value ORDER BY count DESC, value ASC`;
+}
+
 function buildBucketSortCase(colSql: string, order: readonly string[]): string {
   const whens = order
     .map((label, idx) => `WHEN ${sqlQuote(label)} THEN ${idx}`)
@@ -719,7 +805,7 @@ export interface DimensionSpec {
   selectExpr: string;
   orderExpr: string;
   unnestAlias?: string;
-  unnestColumn?: 'keywords' | 'collections';
+  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits';
   unknownFilterExpr?: string;
 }
 
@@ -813,6 +899,52 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: 'lens_brand',
         orderExpr: `${alias}`,
         unknownFilterExpr: "lens_brand != 'Unknown'",
+      };
+    case 'lens_type':
+      return {
+        selectExpr: 'lens_type',
+        orderExpr: buildBucketSortCase(alias, LENS_TYPE_ORDER),
+        unknownFilterExpr: "lens_type != 'Unknown'",
+      };
+    case 'lens_speed_class':
+      return {
+        selectExpr: 'lens_speed_class',
+        orderExpr: buildBucketSortCase(alias, LENS_SPEED_ORDER),
+        unknownFilterExpr: "lens_speed_class != 'Unknown'",
+      };
+    case 'lens_aperture_type':
+      return {
+        selectExpr: 'lens_aperture_type',
+        orderExpr: buildBucketSortCase(alias, LENS_APERTURE_TYPE_ORDER),
+        unknownFilterExpr: "lens_aperture_type != 'Unknown'",
+      };
+    case 'lens_focal_class':
+      return {
+        selectExpr: 'lens_focal_class',
+        orderExpr: buildBucketSortCase(alias, LENS_FOCAL_CLASS_ORDER),
+        unknownFilterExpr: "lens_focal_class != 'Unknown'",
+      };
+    case 'lens_focal_coverage':
+      return {
+        selectExpr: 'lcov_unnest',
+        orderExpr: buildBucketSortCase(alias, LENS_FOCAL_CLASS_ORDER),
+        unnestAlias: 'lcov_unnest',
+        unnestColumn: 'lens_focal_classes',
+        unknownFilterExpr: "lcov_unnest IS NOT NULL AND lcov_unnest != ''",
+      };
+    case 'lens_projection':
+      return {
+        selectExpr: 'lens_projection',
+        orderExpr: `${alias}`,
+        unknownFilterExpr: "lens_projection != 'Unknown'",
+      };
+    case 'lens_trait':
+      return {
+        selectExpr: 'ltrait_unnest',
+        orderExpr: `${alias}`,
+        unnestAlias: 'ltrait_unnest',
+        unnestColumn: 'lens_traits',
+        unknownFilterExpr: "ltrait_unnest IS NOT NULL AND ltrait_unnest != ''",
       };
     case 'focal_length_bucket':
       return {

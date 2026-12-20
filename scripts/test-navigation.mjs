@@ -1414,3 +1414,28 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   await selected(page);
   await selected(await start(t, route));
 });
+
+test('focal coverage names the overlapping unit in the chart, table and CSV', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Focal Coverage by Camera');
+  await page.getByText(/Each bar shows the share of focal band memberships/).waitFor();
+  await button(page, 'Show underlying data table').click();
+  await page.getByRole('columnheader', { name: 'Focal band memberships' }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').first().click(),
+  ]);
+  const [, ...lines] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
+  const cameras = new Map();
+  for (const line of lines) {
+    const [camera, , metric, count, unit, , denominator, scope] = line.split(',');
+    assert.equal(unit, 'focal band memberships');
+    assert.equal(scope, 'within_camera');
+    assert.ok(Math.abs(Number(metric) - 100 * Number(count) / Number(denominator)) < 0.006);
+    const current = cameras.get(camera) ?? { total: 0, denominator: Number(denominator) };
+    current.total += Number(count);
+    cameras.set(camera, current);
+  }
+  assert.ok(cameras.size > 1);
+  for (const { total, denominator } of cameras.values()) assert.equal(total, denominator);
+  assert.ok([...cameras.values()].reduce((sum, c) => sum + c.total, 0) > 3415);
+});

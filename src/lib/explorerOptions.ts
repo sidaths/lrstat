@@ -94,6 +94,13 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'lens', label: 'Lens', keywords: ['glass', 'optic'] },
       { value: 'lens_brand', label: 'Lens Brand', keywords: ['sigma', 'tamron', 'zeiss'] },
+      { value: 'lens_type', label: 'Lens Type', keywords: ['prime', 'zoom', 'fixed'] },
+      { value: 'lens_speed_class', label: 'Lens Speed (Max Aperture)', keywords: ['fast', 'bright', 'f/1.4', 'f/2.8', 'slow'] },
+      { value: 'lens_aperture_type', label: 'Aperture Type', keywords: ['constant', 'variable', 'zoom'] },
+      { value: 'lens_focal_class', label: 'Primary Focal Class', keywords: ['wide', 'standard', 'portrait', 'telephoto'] },
+      { value: 'lens_focal_coverage', label: 'Focal Coverage (Overlap)', keywords: ['zoom', 'range', 'overlap', 'wide', 'telephoto'] },
+      { value: 'lens_projection', label: 'Lens Projection', keywords: ['rectilinear', 'fisheye', 'panoramic'] },
+      { value: 'lens_trait', label: 'Lens Trait', keywords: ['macro', 'stabilized', 'is', 'vr', 'oss', 'tilt-shift', 'teleconverter', 'fisheye'] },
       { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
       { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
       { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },

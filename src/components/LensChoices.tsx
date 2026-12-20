@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Check, Search } from 'lucide-react';
 import type { LensReviewRow } from '../lib/lensReview';
 import { formatLensSpecSummary } from '../lib/lensSpecsParser';
@@ -9,19 +9,11 @@ import './LensChoices.css';
 
 export { lensShortcut } from '../lib/lensSuggestions';
 
-export function useLensChoices(rows: readonly LensReviewRow[], decisions: readonly LensDecision[]) {
-  const [reference, setReference] = useState<LensReference[] | null>();
-  useEffect(() => {
-    // This small, local index is optional. No workspace data enters the request.
-    const controller = new AbortController();
-    fetch(import.meta.env.BASE_URL + 'lensfun.json', { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(data => {
-        if (!controller.signal.aborted) setReference(Array.isArray(data?.lenses) ? data.lenses : null);
-      })
-      .catch(() => { if (!controller.signal.aborted) setReference(null); });
-    return () => controller.abort();
-  }, []);
+export function useLensChoices(
+  rows: readonly LensReviewRow[],
+  decisions: readonly LensDecision[],
+  reference: readonly LensReference[] | null | undefined,
+) {
   return useMemo(() => ({
     ...lensOptions(rows, reference ?? [], decisions), unavailable: reference === null,
   }), [rows, reference, decisions]);

@@ -23,7 +23,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
-import { populationDetail } from './metricPresentation';
+import { membershipUnit, populationDetail } from './metricPresentation';
 import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
@@ -812,6 +812,13 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   crop_factor: ['crop factor', 'crop factors'],
   lens: ['lens', 'lenses'],
   lens_brand: ['lens brand', 'lens brands'],
+  lens_type: ['lens type', 'lens types'],
+  lens_speed_class: ['speed class', 'speed classes'],
+  lens_aperture_type: ['aperture type', 'aperture types'],
+  lens_focal_class: ['focal class', 'focal classes'],
+  lens_focal_coverage: ['focal band', 'focal bands'],
+  lens_projection: ['projection', 'projections'],
+  lens_trait: ['trait', 'traits'],
   focal_length_35mm_bucket: ['focal length (35mm) bucket', 'focal length (35mm) buckets'],
   focal_length_bucket: ['focal length bucket', 'focal length buckets'],
   aperture_bucket: ['aperture bucket', 'aperture buckets'],
@@ -852,7 +859,8 @@ function formatDimensionCount(dim: DimensionKey, count: number): string {
  * "2 years, stacked with 30 lenses" instead of raw Cartesian row counts.
  */
 export function formatChartDataSummary(
-  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'yDim' | 'breakdownDim'>,
+  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'yDim' | 'breakdownDim'>
+    & Partial<Pick<ExplorerChartConfig, 'metric'>>,
   rows: ExplorerRow[],
   heatCells?: HeatmapCell[]
 ): string {
@@ -876,7 +884,12 @@ export function formatChartDataSummary(
 
   if (config.breakdownDim !== 'none') {
     if (isStacked) {
-      return `${formatDimensionCount(config.xDim, xCount)}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+      const summary = `${formatDimensionCount(config.xDim, xCount)}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+      const unit = membershipUnit(config);
+      if (unit && config.chartType.endsWith('_100') && config.metric !== 'total_megapixels') {
+        return `${summary} · Each bar shows the share of ${unit}`;
+      }
+      return summary;
     }
     if (
       config.chartType === 'bar' ||
@@ -2091,6 +2104,7 @@ export function buildSeriesOption(
     config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
   const metric = METRIC_DEFINITIONS[config.metric];
   const { kind, unit } = metric;
+  const memberships = kind === 'count' && membershipUnit(config);
   const rawSuffix = metricSuffix(config.metric);
   const ySuffix = isStacked100 ? '%' : rawSuffix;
 
@@ -2351,11 +2365,11 @@ export function buildSeriesOption(
 
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,
-    ySuffix,
+    ySuffix: memberships && !isStacked100 ? ` ${memberships}` : ySuffix,
     isStacked100: normalizeStack,
     rawLookup: normalizeStack ? lookup : undefined,
     colSums: normalizeStack ? colSums : undefined,
-    rawSuffix,
+    rawSuffix: memberships ? ` ${memberships}` : rawSuffix,
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1;
 

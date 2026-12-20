@@ -186,13 +186,24 @@ the matching rows in that group. Four additional fields explain them.
 
 | Field | Meaning |
 | --- | --- |
-| `count_unit` | Photos, videos, items, keyword assignments, collection memberships or keyword–collection pairs |
+| `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments or pairs of these list values |
 | `eligible_count` | Non-null readings for a mean, median or megapixel sum, including zero if all are missing |
 | `denominator_count` | Total used to compute a share or rate, before rounding |
 | `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
 
 Leave inapplicable fields empty. A running count accumulates previous
 periods while `row_count` describes only the current period.
+
+### Overlapping lens dimensions
+
+One exposure can belong to several focal bands and carry several traits.
+Explorer counts one membership per covered band or one assignment per trait.
+Crossing these dimensions gives every pair for each exposure. A lens covering
+three bands with two traits contributes six pairs. Counts in the table and
+CSV use those same units. In **Focal Coverage by Camera**, each percentage
+divides the band's memberships by all band memberships for that camera.
+A camera's bar totals 100% before rounding. The number of distinct photos
+may be smaller than the sum of the underlying counts.
 
 ## Heatmaps
 
@@ -596,6 +607,31 @@ An inactive decision or one matching no items cannot rename a filter.
 Overview counts distinct non-missing descriptions. Gear measures brand
 coverage over the entire filtered population and includes inferred brands
 in the available count.
+
+### Optical specifications
+
+Lensfun and the name parser describe the resolved lens. A personal model
+decision takes priority over the report. A compatible spelling or a saved
+display alias can still resolve to the reported lens. When a focal range is
+missing, a substantial EXIF spread can establish a zoom for that camera,
+report and decision. A single observed focal length leaves the type unknown.
+
+**Class** assigns a lens to one band using the geometric mean of its
+focal endpoints. **Covers** includes every band touched by its range.
+A zoom can cover Wide even when its primary class is Standard. For the
+actual setting of an exposure, use the focal length from the photo.
+
+Converter specifications describe the combined optical system when supported.
+For a rear teleconverter, reference generation requires an identified bare
+lens and a stated or recognizable converter factor. It preserves an adjusted
+XML range that agrees with the expected range. The Sony 21mm f/2.8 report
+describes the [FE 28mm lens with the SEL075UWC](https://www.sony.com/en-ae/electronics/converters-mount-adapters/sel075uwc/specifications).
+Ambiguous combined ranges and apertures remain unknown.
+
+Lens review and analytics use the validated Lensfun data from the same
+committed catalog revision. A failed or slow request leaves name parsing
+and scoped observations available. The next catalog load or Cleanup
+application retries the reference request.
 
 ### Photographer review
 

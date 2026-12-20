@@ -37,7 +37,10 @@ it('retains population switches, mixed gear, chips, selections and explicit none
   Object.assign(state.filters, {
     yearFrom: 1948, yearTo: 2025, cameras: ['X'], cameraBrands: ['Y'],
     lenses: ['Z'], lensBrands: ['W'], cameraMounts: ['mount'], sensorFormats: ['M'],
-    cameraTypes: ['DSLR'], countries: ['Japan'], fileFormats: ['RAW'], media: 'videos',
+    cameraTypes: ['DSLR'], lensTypes: ['Prime'], lensSpeedClasses: ['Fast (≤ f/2)'],
+    lensApertureTypes: ['Constant'], lensFocalClasses: ['Standard'],
+    lensFocalCoverages: ['Wide'], lensTraits: ['Macro'],
+    countries: ['Japan'], fileFormats: ['RAW'], media: 'videos',
     ratings: [3, 5], picks: ['picked', 'rejected'], gps: 'with_gps', colorLabels: ['Red'],
     editStatus: 'edited', editFeatures: ['bw', 'masks'], onlyHdr: true, onlyBw: true,
     includeOfflineGps: false, includeSuspectedClockResets: true, excludeVirtualCopies: false,
@@ -49,6 +52,19 @@ it('retains population switches, mixed gear, chips, selections and explicit none
     const empty = { ...state, filters: { ...createDefaultFilters(), [key]: true } };
     expect(roundTrip(formatHash(empty))).toEqual(empty);
   }
+  const lensSpecNone = parseUrlState(
+    '#/gear?none=ltype,lspeed,laptype,lfocal,lcov,ltrait&ltype=Prime&lspeed=Fast&laptype=Constant&lfocal=Wide&lcov=Standard&ltrait=Macro'
+  );
+  expect(lensSpecNone.warning).toBe(true);
+  expect(formatHash(lensSpecNone.state)).toBe('#/gear?none=laptype,lcov,lfocal,lspeed,ltrait,ltype');
+  expect(lensSpecNone.state.filters).toMatchObject({
+    lensTypesMatchNone: true,
+    lensSpeedClassesMatchNone: true,
+    lensApertureTypesMatchNone: true,
+    lensFocalClassesMatchNone: true,
+    lensFocalCoveragesMatchNone: true,
+    lensTraitsMatchNone: true,
+  });
   expect(roundTrip('#/gear?invdate=1').filters.excludeInvalidDates).toBe(false);
   expect(roundTrip('#/gear?r=4-').filters.minRating).toBe(4);
   expect(roundTrip('#/gear?r=4').filters.ratings).toEqual([4]);

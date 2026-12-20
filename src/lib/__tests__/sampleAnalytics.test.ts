@@ -30,6 +30,7 @@ function countRows(rows: readonly { row_count: number }[]) {
 
 describe('bundled sample snapshot', () => {
   let engine: DuckDbEngine;
+  let columns: Awaited<ReturnType<typeof openSnapshot>>['columns'];
   let countMatching: Awaited<ReturnType<typeof openSnapshot>>['countMatching'];
   const defaults = createDefaultFilters();
   const allEntries = {
@@ -39,6 +40,7 @@ describe('bundled sample snapshot', () => {
   beforeAll(async () => {
     const catalog = await openSnapshot();
     engine = catalog.engine;
+    columns = catalog.columns;
     countMatching = catalog.countMatching;
     return catalog.close;
   });
@@ -414,4 +416,70 @@ describe('bundled sample snapshot', () => {
     }
   );
 
+  it('materializes lens optical specs in photos_clean, populates filter options, and supports filtering & Explorer dimensions', async () => {
+    const cleanCols = columns('photos_clean');
+    for (const col of [
+      'lens_type',
+      'lens_focal_min',
+      'lens_focal_max',
+      'lens_focal_class',
+      'lens_focal_classes',
+      'lens_max_aperture_wide',
+      'lens_max_aperture_tele',
+      'lens_speed_class',
+      'lens_aperture_type',
+      'lens_projection',
+      'lens_traits',
+      'lens_spec_source',
+    ]) {
+      expect(cleanCols).toContain(col);
+    }
+
+    const opts = await engine.queryFilterOptions(defaults);
+    expect(opts.lensTypes.length).toBeGreaterThan(0);
+    expect(opts.lensSpeedClasses.length).toBeGreaterThan(0);
+    expect(opts.lensApertureTypes.length).toBeGreaterThan(0);
+    expect(opts.lensFocalClasses.length).toBeGreaterThan(0);
+    expect(opts.lensFocalCoverages.length).toBeGreaterThan(0);
+    expect(opts.lensTraits.length).toBeGreaterThan(0);
+
+    const primeCount = await engine.queryFilterCount({ ...defaults, lensTypes: ['Prime'] });
+    expect(primeCount).toBeGreaterThan(0);
+    expect(primeCount).toBe(countMatching(defaults, "lens_type = 'Prime'"));
+
+    const wideCovCount = await engine.queryFilterCount({
+      ...defaults,
+      lensFocalCoverages: ['Wide (24–<35mm)'],
+    });
+    expect(wideCovCount).toBeGreaterThan(0);
+    expect(wideCovCount).toBe(
+      countMatching(defaults, "list_contains(lens_focal_classes, 'Wide (24–<35mm)')")
+    );
+
+    const baseCfg = {
+      chartType: 'hbar' as const,
+      yDim: 'month' as const,
+      breakdownDim: 'none' as const,
+      metric: 'count' as const,
+      topN: 15,
+      sortOrder: 'dim_asc' as const,
+      hideUnknown: true,
+    };
+
+    const byType = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_type' }, defaults);
+    expect(byType.map(r => r.x_val)).toEqual(['Prime', 'Zoom']);
+    expect(byType.find(r => r.x_val === 'Prime')?.row_count).toBe(primeCount);
+
+    const bySpeed = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_speed_class' }, defaults);
+    expect(bySpeed.length).toBeGreaterThan(0);
+    expect(bySpeed.every(r => r.x_val !== 'Unknown')).toBe(true);
+
+    const byCov = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_focal_coverage' }, defaults);
+    expect(byCov.length).toBeGreaterThan(0);
+    expect(byCov.find(r => r.x_val === 'Wide (24–<35mm)')?.row_count).toBe(wideCovCount);
+
+    const byTrait = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_trait' }, defaults);
+    expect(byTrait.length).toBeGreaterThan(0);
+    expect(byTrait.every(r => r.row_count > 0)).toBe(true);
+  });
 });

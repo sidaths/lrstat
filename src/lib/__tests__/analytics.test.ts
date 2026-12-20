@@ -43,10 +43,12 @@ describe('analytics on a small catalog', () => {
     }
     try {
       const initial = await read(defaults);
-      expect(initial.queries).toHaveLength(10);
+      expect(initial.queries).toHaveLength(11);
+      expect(initial.queries.filter(name => name === 'filterOpts:lensSpecs')).toHaveLength(1);
       const canon = { ...defaults, cameraBrands: ['Canon'] };
       const chosen = await read(canon);
-      expect(chosen.queries).toHaveLength(8);
+      expect(chosen.queries).toHaveLength(9);
+      expect(chosen.queries).toContain('filterOpts:lensSpecs');
       expect(chosen.queries).not.toContain('filterOpts:years');
       expect(chosen.queries).not.toContain('filterOpts:cameras');
       expect(chosen.options.cameras).toEqual(initial.options.cameras);
@@ -54,10 +56,10 @@ describe('analytics on a small catalog', () => {
       expect(await read({ ...canon })).toEqual({ options: chosen.options, queries: [] });
 
       const copies = await read({ ...canon, excludeVirtualCopies: false });
-      expect(copies.queries).toHaveLength(10);
+      expect(copies.queries).toHaveLength(11);
       expect(copies.options.cameras).not.toEqual(initial.options.cameras);
       await db.applyCleanupRules(createDefaultCleanupRules());
-      expect((await read({ ...canon, excludeVirtualCopies: false })).queries).toHaveLength(10);
+      expect((await read({ ...canon, excludeVirtualCopies: false })).queries).toHaveLength(11);
     } finally {
       perfMonitor.reset();
       perfMonitor.setEnabled(wasEnabled);

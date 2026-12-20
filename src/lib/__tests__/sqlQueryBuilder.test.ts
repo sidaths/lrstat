@@ -887,4 +887,100 @@ describe('sqlQueryBuilder', () => {
       )
     ).toBeNull();
   });
+
+  it('projects lens optical specs, filters them (IN / list_contains / MatchNone), and queries all 7 dimensions', () => {
+    const viewSql = buildCleanupViewSql(createDefaultCleanupRules());
+    for (const col of [
+      "COALESCE(lm.lens_type, 'Unknown') AS lens_type",
+      'lm.lens_focal_min',
+      'lm.lens_focal_max',
+      "COALESCE(lm.lens_focal_class, 'Unknown') AS lens_focal_class",
+      "COALESCE(lm.lens_focal_classes, []::VARCHAR[]) AS lens_focal_classes",
+      'lm.lens_max_aperture_wide',
+      'lm.lens_max_aperture_tele',
+      "COALESCE(lm.lens_speed_class, 'Unknown') AS lens_speed_class",
+      "COALESCE(lm.lens_aperture_type, 'Unknown') AS lens_aperture_type",
+      "COALESCE(lm.lens_projection, 'Unknown') AS lens_projection",
+      "COALESCE(lm.lens_traits, []::VARCHAR[]) AS lens_traits",
+      "COALESCE(lm.lens_spec_source, 'unmatched') AS lens_spec_source",
+    ]) {
+      expect(viewSql).toContain(col);
+    }
+
+    const filtered = createDefaultFilters();
+    filtered.lensTypes = ['Prime'];
+    filtered.lensSpeedClasses = ['Fast (≤f/1.8)', 'Bright (>f/1.8–f/2.8)'];
+    filtered.lensApertureTypes = ['Constant'];
+    filtered.lensFocalClasses = ['Standard (35–<70mm)'];
+    filtered.lensFocalCoverages = ['Wide (24–<35mm)', 'Standard (35–<70mm)'];
+    filtered.lensTraits = ['Stabilized', 'Macro'];
+
+    const where = buildWhereClause(filtered);
+    expect(where).toContain("lens_type IN ('Prime')");
+    expect(where).toContain("lens_speed_class IN ('Fast (≤f/1.8)', 'Bright (>f/1.8–f/2.8)')");
+    expect(where).toContain("lens_aperture_type IN ('Constant')");
+    expect(where).toContain("lens_focal_class IN ('Standard (35–<70mm)')");
+    expect(where).toContain(
+      "(list_contains(lens_focal_classes, 'Wide (24–<35mm)') OR list_contains(lens_focal_classes, 'Standard (35–<70mm)'))"
+    );
+    expect(where).toContain(
+      "(list_contains(lens_traits, 'Stabilized') OR list_contains(lens_traits, 'Macro'))"
+    );
+
+    for (const key of [
+      'lensTypesMatchNone',
+      'lensSpeedClassesMatchNone',
+      'lensApertureTypesMatchNone',
+      'lensFocalClassesMatchNone',
+      'lensFocalCoveragesMatchNone',
+      'lensTraitsMatchNone',
+    ] as const) {
+      const f = createDefaultFilters();
+      f[key] = true;
+      expect(buildWhereClause(f)).toContain('1 = 0');
+    }
+
+    const baseCfg = {
+      chartType: 'hbar' as const,
+      yDim: 'month' as const,
+      breakdownDim: 'none' as const,
+      metric: 'count' as const,
+      topN: 10,
+      sortOrder: 'dim_asc' as const,
+      hideUnknown: true,
+    };
+
+    const lensTypeSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_type' }, createDefaultFilters());
+    expect(lensTypeSql).toContain('lens_type AS x_val');
+    expect(lensTypeSql).toContain("CASE x_val WHEN 'Prime' THEN 0 WHEN 'Zoom' THEN 1 WHEN 'Unknown' THEN 2 ELSE 999 END");
+    expect(lensTypeSql).toContain("lens_type != 'Unknown'");
+
+    const speedSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_speed_class' }, createDefaultFilters());
+    expect(speedSql).toContain('lens_speed_class AS x_val');
+    expect(speedSql).toContain("WHEN 'Fast (≤f/1.8)' THEN 0");
+    expect(speedSql).toContain("lens_speed_class != 'Unknown'");
+
+    const apTypeSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_aperture_type' }, createDefaultFilters());
+    expect(apTypeSql).toContain('lens_aperture_type AS x_val');
+    expect(apTypeSql).toContain("WHEN 'Constant' THEN 0 WHEN 'Variable' THEN 1");
+    expect(apTypeSql).toContain("lens_aperture_type != 'Unknown'");
+
+    const focalClassSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_focal_class' }, createDefaultFilters());
+    expect(focalClassSql).toContain('lens_focal_class AS x_val');
+    expect(focalClassSql).toContain("WHEN 'Ultra-Wide (<24mm)' THEN 0");
+    expect(focalClassSql).toContain("lens_focal_class != 'Unknown'");
+
+    const projSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_projection' }, createDefaultFilters());
+    expect(projSql).toContain('lens_projection AS x_val');
+    expect(projSql).toContain("lens_projection != 'Unknown'");
+
+    const covSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_focal_coverage' }, createDefaultFilters());
+    expect(covSql).toContain('UNNEST(lens_focal_classes) AS lcov_unnest');
+    expect(covSql).toContain("lcov_unnest IS NOT NULL AND lcov_unnest != ''");
+    expect(covSql).toContain("WHEN 'Ultra-Wide (<24mm)' THEN 0");
+
+    const traitSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_trait' }, createDefaultFilters());
+    expect(traitSql).toContain('UNNEST(lens_traits) AS ltrait_unnest');
+    expect(traitSql).toContain("ltrait_unnest IS NOT NULL AND ltrait_unnest != ''");
+  });
 });

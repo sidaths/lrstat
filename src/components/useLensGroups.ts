@@ -26,7 +26,7 @@ async function loadGroups({ rules, decisions }: Pick<ReviewConfig, 'rules' | 'de
     }
     return { id, row, value };
   });
-  return { rows, values, inputs };
+  return { rows, values, inputs, reference: duckdbEngine.lensReference };
 }
 
 export function useLensGroups({ revision, rules, decisions }: ReviewConfig, profiles: LensProfile[]) {
@@ -46,7 +46,7 @@ export function useLensGroups({ revision, rules, decisions }: ReviewConfig, prof
   const current = result?.request === request ? result : undefined;
   const rows = current?.data?.rows ?? empty;
   const allDecisions = useMemo(() => profiles.flatMap(p => p.decisions), [profiles]);
-  const choices = useLensChoices(rows, allDecisions);
+  const choices = useLensChoices(rows, allDecisions, current?.data?.reference);
   const pending = useMemo(() => new Set(pendingLenses(rows)), [rows]);
   const groups = useMemo(() => current?.data?.inputs.map(group => {
     const needsReview = pending.has(group.row);
