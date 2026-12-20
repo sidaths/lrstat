@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { Catalog } from '../lib/catalogSources';
 import { useDriveFiles } from '../lib/cloudStorage/useDriveFiles';
-import type { CloudSnapshotItem, CloudWorkspaceItem } from '../lib/cloudStorage/types';
+import { CloudMutationUnconfirmedError, type CloudSnapshotItem, type CloudWorkspaceItem } from '../lib/cloudStorage/types';
 import type { DriveConnection } from '../lib/cloudStorage/driveSession';
 import type { useCloudStorage } from '../lib/cloudStorage/useCloudStorage';
 import {
@@ -69,13 +69,13 @@ export function CloudStorageDialog({
   const [workspaceName, setWorkspaceName] = useState('Default Workspace');
   const [actionBusy, setActionBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<Error | null>(null);
 
   const { connection } = cloud;
   const files = useDriveFiles(cloud.session, connection);
   const isBusy = busy || actionBusy || cloud.status === 'signing_in';
   const canSaveSnapshot = !!catalog && !catalog.sample;
-  const activeError = localError ?? (cloud.message?.kind === 'error' ? cloud.message.text : null);
+  const activeError = localError?.message ?? (cloud.message?.kind === 'error' ? cloud.message.text : null);
 
   useEffect(() => {
     const el = dialogRef.current!;
@@ -103,7 +103,7 @@ export function CloudStorageDialog({
       if (refresh) void files.refreshFiles();
     } catch (error) {
       if (!connection.signal.aborted) {
-        setLocalError(error instanceof Error ? error.message : String(error));
+        setLocalError(error instanceof Error ? error : new Error(String(error)));
       }
     } finally {
       if (!connection.signal.aborted) {
@@ -203,7 +203,7 @@ export function CloudStorageDialog({
                 className="btn btn-ghost btn-sm"
                 disabled={isBusy || files.loadingList}
                 onClick={() => {
-                  setLocalError(null);
+                  if (!(localError instanceof CloudMutationUnconfirmedError)) setLocalError(null);
                   void files.refreshFiles();
                 }}
                 aria-label="Refresh files from Google Drive"
@@ -249,7 +249,17 @@ export function CloudStorageDialog({
 
         {activeError && (
           <div className="error-banner" role="alert">
-            {activeError}
+            <span>{activeError}</span>
+            {localError instanceof CloudMutationUnconfirmedError && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={isBusy || files.loadingList}
+                onClick={() => void files.refreshFiles()}
+              >
+                Check Drive file list
+              </button>
+            )}
           </div>
         )}
 

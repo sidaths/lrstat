@@ -57,3 +57,15 @@ export class CloudAuthExpiredError extends Error {
 
 export const CLOUD_SESSION_STORAGE_KEY = 'lrstat.cloud.session.v1';
 export const CLOUD_ACCOUNT_STORAGE_KEY = 'lrstat.cloud.account.v1';
+
+export class CloudMutationUnconfirmedError extends Error {
+  constructor(readonly action: 'save' | 'trash', options?: ErrorOptions) {
+    super(
+      action === 'save'
+        ? 'Google Drive did not confirm the save. Check the Drive file list before retrying.'
+        : 'Google Drive did not confirm the move to Trash. Check the Drive list and Trash before retrying.',
+      options,
+    );
+    this.name = 'CloudMutationUnconfirmedError';
+  }
+}

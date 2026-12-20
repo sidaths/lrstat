@@ -36,6 +36,7 @@ export function useDriveFiles(session: DriveSession, connection: DriveConnection
         setListError(error instanceof Error ? error.message : String(error));
       }
     } finally {
+      controller.abort();
       if (request === latest.current && !connection.signal.aborted) {
         pendingList.current = null;
         setLoadingList(false);

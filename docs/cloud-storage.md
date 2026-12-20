@@ -27,8 +27,10 @@ stops if it has changed. A separate client can still make an edit after
 that check.
 
 A successful save or Trash action is reported independently of a file list
-refresh. Use **Retry list** if the list fails. If Drive cannot confirm an
-upload, refresh the list and check the file before retrying the upload.
+refresh. Use **Retry list** if the list fails. If Drive cannot confirm a
+save or a move to Trash, use **Check Drive file list** and inspect the
+result before repeating the action. For a move to Trash, also look in
+Drive's Trash.
 
 ## Sign-in and browser storage
 

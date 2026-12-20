@@ -1,6 +1,7 @@
 import type { SnapshotMetadata, WorkspaceConfig } from '../../types/photo';
 import {
   CloudAuthExpiredError,
+  CloudMutationUnconfirmedError,
   type CloudAccount,
   type CloudSession,
   type CloudSnapshotItem,
@@ -15,9 +16,9 @@ const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
 const FILE_FIELDS = 'id,name,size,modifiedTime,version,trashed,appProperties';
-const UPLOAD_TIMEOUT_MS = 120_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const TRANSFER_TIMEOUT_MS = 120_000;
 const GIS_TIMEOUT_MS = 15_000;
-const CHECK_UPLOAD = 'Check the Drive file list before retrying.';
 
 interface GisTokenResponse {
   access_token?: string;
@@ -208,7 +209,36 @@ function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
   return result;
 }
 
-type Authorization = DriveConnection & { session: CloudSession };
+interface Authorization {
+  connection: DriveConnection & { session: CloudSession };
+  signal: AbortSignal;
+}
+
+class DriveRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+function checkDeadline(signal: AbortSignal) {
+  if (signal.reason?.name === 'TimeoutError') {
+    throw new Error('Google Drive did not respond in time. Try again.');
+  }
+  signal.throwIfAborted();
+}
+
+async function beforeDeadline<T>(signal: AbortSignal, action: () => Promise<T>): Promise<T> {
+  checkDeadline(signal);
+  let result: T;
+  try {
+    result = await action();
+  } catch (error) {
+    checkDeadline(signal);
+    throw error;
+  }
+  checkDeadline(signal);
+  return result;
+}
 type FolderRole = 'root' | 'snapshots' | 'workspaces';
 
 function readUploadRecord(body: string): DriveFileRecord {
@@ -220,7 +250,7 @@ function readUploadRecord(body: string): DriveFileRecord {
   } catch {
     // An invalid success response says nothing about whether Drive saved the file.
   }
-  throw new Error(`Google Drive did not confirm the upload. ${CHECK_UPLOAD}`);
+  throw new CloudMutationUnconfirmedError('save');
 }
 
 export class GoogleDriveProvider {
@@ -326,7 +356,7 @@ export class GoogleDriveProvider {
 
   async listSnapshots(connection = this.session.sync(), signal?: AbortSignal): Promise<CloudSnapshotItem[]> {
     const q = "trashed = false and appProperties has { key='lrstatKind' and value='snapshot' }";
-    const files = await this.queryFiles(q, this.session.require(connection), false, signal);
+    const files = await this.queryFiles(q, this.authorize(connection, REQUEST_TIMEOUT_MS, signal));
     return files.map(mapSnapshotRecord);
   }
 
@@ -338,7 +368,7 @@ export class GoogleDriveProvider {
     replace?: CloudFileVersion;
     onProgress?: (progress: CloudTransferProgress) => void;
   }, connection = this.session.sync()): Promise<CloudSnapshotItem> {
-    const auth = this.session.require(connection);
+    const auth = this.authorize(connection);
     const fileName = normalizeSnapshotFilename(input.name);
     const appProperties: Record<string, string> = {
       lrstatKind: 'snapshot',
@@ -380,14 +410,14 @@ export class GoogleDriveProvider {
 
     const uploadUrl = initResponse.headers.get('location');
     if (!uploadUrl) {
-      throw new Error(`Google Drive did not return a resumable upload URL. ${CHECK_UPLOAD}`);
+      throw new CloudMutationUnconfirmedError('save');
     }
 
     const record = await this.uploadResumablePayload(
       uploadUrl,
       input.bytes,
       fileName,
-      auth,
+      this.authorize(connection, TRANSFER_TIMEOUT_MS),
       input.onProgress,
     );
     return mapSnapshotRecord(record);
@@ -398,63 +428,65 @@ export class GoogleDriveProvider {
     onProgress?: (progress: CloudTransferProgress) => void,
     connection = this.session.sync(),
   ): Promise<{ bytes: Uint8Array; name: string }> {
-    const auth = this.session.require(connection);
+    const auth = this.authorize(connection, TRANSFER_TIMEOUT_MS);
     const meta = await this.getFileMetadata(fileId, auth);
     const mediaUrl = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
     const response = await this.authorizedFetch(mediaUrl, auth, { method: 'GET' });
 
-    const headerTotal = Number(response.headers.get('content-length')) || 0;
-    const knownTotal = Number(meta.size) || headerTotal || null;
-    onProgress?.({
-      phase: 'downloading',
-      label: `Downloading ${meta.name}...`,
-      bytesLoaded: 0,
-      bytesTotal: knownTotal,
-      percent: knownTotal ? 0 : null,
-    });
-
-    let bytes: Uint8Array;
-    if (response.body && typeof response.body.getReader === 'function') {
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let loaded = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          auth.check();
-          if (done) break;
-          chunks.push(value);
-          loaded += value.byteLength;
-          onProgress?.({
-            phase: 'downloading',
-            label: `Downloading ${meta.name}...`,
-            bytesLoaded: loaded,
-            bytesTotal: knownTotal,
-            percent: knownTotal ? Math.min(100, Math.round((loaded / knownTotal) * 100)) : null,
-          });
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      bytes = concatChunks(chunks, loaded);
-    } else {
-      bytes = new Uint8Array(await response.arrayBuffer());
-      auth.check();
+    return beforeDeadline(auth.signal, async () => {
+      const headerTotal = Number(response.headers.get('content-length')) || 0;
+      const knownTotal = Number(meta.size) || headerTotal || null;
       onProgress?.({
         phase: 'downloading',
         label: `Downloading ${meta.name}...`,
-        bytesLoaded: bytes.byteLength,
-        bytesTotal: bytes.byteLength,
-        percent: 100,
+        bytesLoaded: 0,
+        bytesTotal: knownTotal,
+        percent: knownTotal ? 0 : null,
       });
-    }
 
-    return { bytes, name: meta.name };
+      let bytes: Uint8Array;
+      if (response.body && typeof response.body.getReader === 'function') {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let loaded = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            auth.connection.check();
+            if (done) break;
+            chunks.push(value);
+            loaded += value.byteLength;
+            onProgress?.({
+              phase: 'downloading',
+              label: `Downloading ${meta.name}...`,
+              bytesLoaded: loaded,
+              bytesTotal: knownTotal,
+              percent: knownTotal ? Math.min(100, Math.round((loaded / knownTotal) * 100)) : null,
+            });
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        bytes = concatChunks(chunks, loaded);
+      } else {
+        bytes = new Uint8Array(await response.arrayBuffer());
+        auth.connection.check();
+        onProgress?.({
+          phase: 'downloading',
+          label: `Downloading ${meta.name}...`,
+          bytesLoaded: bytes.byteLength,
+          bytesTotal: bytes.byteLength,
+          percent: 100,
+        });
+      }
+
+      return { bytes, name: meta.name };
+    });
   }
 
   async listWorkspaces(connection = this.session.sync(), signal?: AbortSignal): Promise<CloudWorkspaceItem[]> {
     const q = "trashed = false and appProperties has { key='lrstatKind' and value='workspace' }";
-    const files = await this.queryFiles(q, this.session.require(connection), false, signal);
+    const files = await this.queryFiles(q, this.authorize(connection, REQUEST_TIMEOUT_MS, signal));
     return files.map(mapWorkspaceRecord);
   }
 
@@ -463,7 +495,7 @@ export class GoogleDriveProvider {
     config: WorkspaceConfig;
     replace?: CloudFileVersion;
   }, connection = this.session.sync()): Promise<CloudWorkspaceItem> {
-    const auth = this.session.require(connection);
+    const auth = this.authorize(connection);
     const displayName = input.name.trim() || 'Workspace';
     const fileName = normalizeWorkspaceFilename(displayName);
     const appProperties: Record<string, string> = {
@@ -507,47 +539,82 @@ export class GoogleDriveProvider {
       '',
     ].join('\r\n');
 
-    const response = await this.authorizedFetch(url, auth, {
-      method,
-      headers: {
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: multipartBody,
+    return this.confirmMutation(auth, 'save', async () => {
+      const response = await this.authorizedFetch(url, auth, {
+        method,
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      });
+      return mapWorkspaceRecord(readUploadRecord(await response.text()));
     });
-    const record = readUploadRecord(await response.text());
-    auth.check();
-    return mapWorkspaceRecord(record);
   }
 
   async loadWorkspace(fileId: string, connection = this.session.sync()): Promise<{ json: string; name: string }> {
-    const auth = this.session.require(connection);
+    const auth = this.authorize(connection);
     const meta = await this.getFileMetadata(fileId, auth);
     const mediaUrl = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
     const response = await this.authorizedFetch(mediaUrl, auth, { method: 'GET' });
-    const json = await response.text();
-    auth.check();
+    const json = await beforeDeadline(auth.signal, () => response.text());
+    connection.check();
     return { json, name: meta.name };
   }
 
   async deleteFile(file: CloudFileVersion, connection = this.session.sync()): Promise<void> {
-    const auth = this.session.require(connection);
+    const auth = this.authorize(connection);
     await this.checkVersion(file, auth);
-    await this.authorizedFetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(file.id)}`, auth, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-      body: JSON.stringify({ trashed: true }),
+    const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(file.id)}?fields=id,trashed`;
+    await this.confirmMutation(auth, 'trash', async () => {
+      const response = await this.authorizedFetch(url, auth, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({ trashed: true }),
+      });
+      const record = (await response.json()) as Pick<DriveFileRecord, 'id' | 'trashed'>;
+      if (record?.id !== file.id || record.trashed !== true) {
+        throw new CloudMutationUnconfirmedError('trash');
+      }
     });
+  }
+
+  private authorize(connection: DriveConnection, timeout = REQUEST_TIMEOUT_MS, signal = connection.signal): Authorization {
+    return {
+      connection: this.session.require(connection),
+      signal: AbortSignal.any([signal, connection.signal, AbortSignal.timeout(timeout)]),
+    };
+  }
+
+  private async confirmMutation<T>(
+    auth: Authorization, action: 'save' | 'trash', send: () => Promise<T>,
+  ): Promise<T> {
+    // Before transmission, a timeout is a failed preflight. Once sent,
+    // a missing or uncertain response can mean Drive performed the change.
+    checkDeadline(auth.signal);
+    try {
+      return await beforeDeadline(auth.signal, send);
+    } catch (error) {
+      auth.connection.check();
+      if (error instanceof CloudMutationUnconfirmedError) throw error;
+      if (error instanceof DriveRequestError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+        throw error;
+      }
+      throw new CloudMutationUnconfirmedError(action, { cause: error });
+    }
   }
 
   private async fetchAccount(accessToken: string, signal: AbortSignal): Promise<CloudAccount> {
     const url = `${DRIVE_API_BASE}/about?fields=${encodeURIComponent('user(displayName,emailAddress,photoLink)')}`;
-    const response = await this.fetchFn(url, {
-      headers: { Authorization: `Bearer ${accessToken}` }, signal,
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+    const data = await beforeDeadline(deadline, async () => {
+      const response = await this.fetchFn(url, {
+        headers: { Authorization: `Bearer ${accessToken}` }, signal: deadline,
+      });
+      if (!response.ok) throw new Error(await readDriveErrorMessage(response));
+      return (await response.json()) as {
+        user?: { displayName?: string; emailAddress?: string; photoLink?: string };
+      };
     });
-    if (!response.ok) throw new Error(await readDriveErrorMessage(response));
-    const data = (await response.json()) as {
-      user?: { displayName?: string; emailAddress?: string; photoLink?: string };
-    };
     const email = data.user?.emailAddress?.trim() || '';
     const displayName = data.user?.displayName?.trim() || email || 'Google Drive User';
     return {
@@ -558,23 +625,26 @@ export class GoogleDriveProvider {
   }
 
   private async authorizedFetch(url: string, auth: Authorization, init: RequestInit): Promise<Response> {
-    auth.check();
-    init.signal?.throwIfAborted();
+    auth.connection.check();
     const headers = new Headers(init.headers);
-    headers.set('Authorization', `Bearer ${auth.session.accessToken}`);
-    const response = await this.fetchFn(url, { ...init, headers, signal: init.signal ?? auth.signal });
-    auth.check();
-    init.signal?.throwIfAborted();
+    headers.set('Authorization', `Bearer ${auth.connection.session.accessToken}`);
+    const response = await beforeDeadline(auth.signal, () =>
+      this.fetchFn(url, { ...init, headers, signal: auth.signal }),
+    );
+    auth.connection.check();
     if (response.status === 401) {
-      this.session.expire(auth);
+      this.session.expire(auth.connection);
       throw new CloudAuthExpiredError();
     }
-    if (!response.ok) throw new Error(await readDriveErrorMessage(response));
+    if (!response.ok) {
+      const message = await beforeDeadline(auth.signal, () => readDriveErrorMessage(response));
+      throw new DriveRequestError(response.status, message);
+    }
     return response;
   }
 
   private async queryFiles(
-    q: string, auth: Authorization, firstMatch = false, signal?: AbortSignal,
+    q: string, auth: Authorization, firstMatch = false,
   ): Promise<DriveFileRecord[]> {
     const params = new URLSearchParams({
       q,
@@ -589,11 +659,12 @@ export class GoogleDriveProvider {
     do {
       if (pageToken) params.set('pageToken', pageToken);
       const response = await this.authorizedFetch(`${DRIVE_API_BASE}/files?${params}`, auth, {
-        method: 'GET', signal,
+        method: 'GET',
       });
-      const data = (await response.json()) as { files?: DriveFileRecord[]; nextPageToken?: string };
-      auth.check();
-      signal?.throwIfAborted();
+      const data = await beforeDeadline(auth.signal, () => response.json()) as {
+        files?: DriveFileRecord[]; nextPageToken?: string;
+      };
+      auth.connection.check();
       if (Array.isArray(data.files)) files.push(...data.files);
       if (firstMatch && files.length > 0) break;
       pageToken = data.nextPageToken;
@@ -606,7 +677,7 @@ export class GoogleDriveProvider {
   private async getFileMetadata(fileId: string, auth: Authorization): Promise<DriveFileRecord> {
     const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(FILE_FIELDS)}`;
     const response = await this.authorizedFetch(url, auth, { method: 'GET' });
-    return (await response.json()) as DriveFileRecord;
+    return beforeDeadline(auth.signal, () => response.json()) as Promise<DriveFileRecord>;
   }
 
   private async checkVersion(file: CloudFileVersion, auth: Authorization) {
@@ -622,8 +693,8 @@ export class GoogleDriveProvider {
   }
 
   private async ensureFolder(role: FolderRole, name: string, auth: Authorization, parentId?: string) {
-    const folders = this.folders.get(auth) ?? {};
-    this.folders.set(auth, folders);
+    const folders = this.folders.get(auth.connection) ?? {};
+    this.folders.set(auth.connection, folders);
     if (folders[role]) return folders[role];
 
     const q = `trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='lrstatRole' and value='${role}' }`;
@@ -645,8 +716,8 @@ export class GoogleDriveProvider {
       headers: { 'Content-Type': 'application/json; charset=UTF-8' },
       body: JSON.stringify(body),
     });
-    const created = (await createResp.json()) as { id: string };
-    auth.check();
+    const created = await beforeDeadline(auth.signal, () => createResp.json()) as { id: string };
+    auth.connection.check();
     folders[role] = created.id;
     return created.id;
   }
@@ -658,7 +729,7 @@ export class GoogleDriveProvider {
     auth: Authorization,
     onProgress?: (progress: CloudTransferProgress) => void,
   ): Promise<DriveFileRecord> {
-    auth.check();
+    auth.connection.check();
     const total = bytes.byteLength;
     onProgress?.({
       phase: 'uploading',
@@ -672,15 +743,15 @@ export class GoogleDriveProvider {
       return new Promise<DriveFileRecord>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open('PUT', uploadUrl);
-        xhr.timeout = UPLOAD_TIMEOUT_MS;
+        xhr.timeout = TRANSFER_TIMEOUT_MS;
         const abort = () => xhr.abort();
-        auth.signal.addEventListener('abort', abort, { once: true });
-        xhr.addEventListener('loadend', () => auth.signal.removeEventListener('abort', abort), { once: true });
-        const unconfirmed = () => reject(auth.signal.aborted ? auth.signal.reason :
-          new Error(`Google Drive did not confirm the upload. ${CHECK_UPLOAD}`));
+        auth.connection.signal.addEventListener('abort', abort, { once: true });
+        xhr.addEventListener('loadend', () => auth.connection.signal.removeEventListener('abort', abort), { once: true });
+        const unconfirmed = () => reject(auth.connection.signal.aborted
+          ? auth.connection.signal.reason : new CloudMutationUnconfirmedError('save'));
         xhr.setRequestHeader('Content-Type', 'application/octet-stream');
         xhr.upload.onprogress = (ev) => {
-          if (auth.signal.aborted) return;
+          if (auth.connection.signal.aborted) return;
           const loaded = ev.lengthComputable ? ev.loaded : Math.min(total, ev.loaded);
           const denom = ev.lengthComputable && ev.total > 0 ? ev.total : total;
           onProgress?.({
@@ -693,14 +764,15 @@ export class GoogleDriveProvider {
         };
         xhr.onload = () => {
           try {
-            auth.check();
+            auth.connection.check();
             if (xhr.status === 401) {
-              this.session.expire(auth);
+              this.session.expire(auth.connection);
               throw new CloudAuthExpiredError();
             }
-            if (xhr.status < 200 || xhr.status >= 300) {
-              throw new Error(`Google Drive upload failed (HTTP ${xhr.status}). ${CHECK_UPLOAD}`);
+            if (xhr.status >= 400 && xhr.status < 500 && xhr.status !== 408) {
+              throw new DriveRequestError(xhr.status, `Google Drive upload failed (HTTP ${xhr.status}).`);
             }
+            if (xhr.status < 200 || xhr.status >= 300) throw new CloudMutationUnconfirmedError('save');
             const record = readUploadRecord(xhr.responseText);
             onProgress?.({
               phase: 'uploading',
@@ -721,20 +793,22 @@ export class GoogleDriveProvider {
       });
     }
 
-    const response = await this.fetchFn(uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: bytes as unknown as BodyInit,
-      signal: auth.signal,
+    const record = await this.confirmMutation(auth, 'save', async () => {
+      const response = await this.fetchFn(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes as unknown as BodyInit,
+        signal: auth.signal,
+      });
+      auth.connection.check();
+      checkDeadline(auth.signal);
+      if (response.status === 401) {
+        this.session.expire(auth.connection);
+        throw new CloudAuthExpiredError();
+      }
+      if (!response.ok) throw new DriveRequestError(response.status, await readDriveErrorMessage(response));
+      return readUploadRecord(await response.text());
     });
-    auth.check();
-    if (response.status === 401) {
-      this.session.expire(auth);
-      throw new CloudAuthExpiredError();
-    }
-    if (!response.ok) {
-      throw new Error(await readDriveErrorMessage(response));
-    }
     onProgress?.({
       phase: 'uploading',
       label: `Uploading ${label}...`,
@@ -742,6 +816,6 @@ export class GoogleDriveProvider {
       bytesTotal: total,
       percent: 100,
     });
-    return readUploadRecord(await response.text());
+    return record;
   }
 }

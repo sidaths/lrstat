@@ -456,7 +456,7 @@ test('save and Trash stay successful when lists fail; Retry list performs no wri
       if (method === 'PATCH') {
         file = null;
         failList = true;
-        return route.fulfill({ json: { trashed: true } });
+        return route.fulfill({ json: { id: 'Saved workspace', trashed: true } });
       }
     }
     return reply(route, url, token, method);
@@ -714,4 +714,185 @@ test('a workspace download already preparing cleanup cannot publish after an acc
   await page.evaluate(() => window.resumeCleanup());
   await page.getByRole('button', { name: 'Close dialog' }).click();
   assert.equal(await storage(), before);
+});
+
+test('a failed refresh cancels its sibling before Retry list can succeed', { timeout: 30_000 }, async t => {
+  const { tab, mock, context } = await setup(t);
+  await context.addInitScript(() => {
+    const fetch = window.fetch;
+    window.fetch = async (url, options) => {
+      if (!window.firstDriveListSignal && new URL(url, location.href).searchParams.get('q')?.includes("'snapshot'")) {
+        window.firstDriveListSignal = options.signal;
+        // Deliver the delayed 401 despite cancellation to exercise the guard.
+        const response = await fetch(url, { ...options, signal: undefined });
+        window.lateDriveListReturned = true;
+        return response;
+      }
+      return fetch(url, options);
+    };
+  });
+
+  const delayed = pause();
+  t.after(() => delayed.release.resolve());
+  const reply = mock.reply;
+  let snapshots = 0;
+  let workspaces = 0;
+  mock.reply = async (route, url, token, method) => {
+    const query = url.searchParams.get('q');
+    if (query?.includes("'snapshot'") && ++snapshots === 1) {
+      delayed.started.resolve();
+      await delayed.release.promise;
+      return route.fulfill({ status: 401, json: { error: { message: 'Late credentials error' } } });
+    }
+    if (query?.includes("'workspace'") && ++workspaces === 1) {
+      await delayed.started.promise;
+      return route.fulfill({ status: 503, json: { error: { message: 'Drive list unavailable' } } });
+    }
+    return reply(route, url, token, method);
+  };
+  const other = await tab('/mock-session');
+  await seed(other, 'A');
+  const page = await tab();
+  await openDrive(page);
+  await showWorkspaces(page);
+  await page.getByRole('button', { name: 'Retry list' }).click();
+  await page.getByText('A workspace', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.firstDriveListSignal.aborted), true);
+  delayed.release.resolve();
+  await page.waitForFunction(() => window.lateDriveListReturned);
+  await checkAccount(page, 'A');
+  assert.equal(await other.evaluate(key => JSON.parse(localStorage.getItem(key)).accessToken, sessionKey), 'A');
+  assert.equal(await page.getByRole('button', { name: 'Load', exact: true }).isEnabled(), true);
+});
+
+test('a lost workspace save or Trash acknowledgement can be checked without a second mutation', {
+  timeout: 30_000,
+}, async t => {
+  const { tab, mock, requests } = await setup(t);
+  const reply = mock.reply;
+  let file;
+  mock.reply = (route, url, token, method) => {
+    if (url.searchParams.get('uploadType') === 'multipart' && method === 'POST') {
+      file = workspaceFile('Saved despite missing acknowledgement');
+      return route.abort('connectionreset');
+    }
+    if (url.searchParams.get('q')?.includes("'workspace'")) {
+      return route.fulfill({ json: { files: file ? [file] : [] } });
+    }
+    if (url.pathname.endsWith('Saved%20despite%20missing%20acknowledgement')) {
+      if (method === 'GET') return route.fulfill({ json: file });
+      if (method === 'PATCH') {
+        file = null;
+        return route.fulfill({ status: 503, json: { error: { message: 'Acknowledgement unavailable' } } });
+      }
+    }
+    return reply(route, url, token, method);
+  };
+  const other = await tab('/mock-session');
+  await seed(other, 'A');
+  const page = await tab();
+  page.on('dialog', dialog => dialog.accept());
+  await openDrive(page);
+  await showWorkspaces(page);
+  await page.getByText('No workspaces saved in Google Drive yet.').waitFor();
+
+  await page.getByRole('button', { name: 'Save workspace', exact: true }).click();
+  await page.getByRole('alert').getByText(/did not confirm the save/).waitFor();
+  const check = page.getByRole('button', { name: 'Check Drive file list' });
+  await check.click();
+  await page.getByText('Saved despite missing acknowledgement', { exact: true }).waitFor();
+
+  await page.getByRole('button', { name: 'Delete Saved despite missing acknowledgement' }).click();
+  await page.getByRole('alert').getByText(/did not confirm the move to Trash/).waitFor();
+  await check.click();
+  await page.getByText('No workspaces saved in Google Drive yet.').waitFor();
+  assert.equal(requests.filter(request => request.url.pathname.includes('/upload/') && request.method === 'POST').length, 1);
+  assert.equal(requests.filter(request => request.method === 'PATCH').length, 1);
+});
+
+test('Drive fetch deadlines release a stalled list, download and save', { timeout: 30_000 }, async t => {
+  const { tab, mock, context } = await setup(t);
+  await context.addInitScript(() => {
+    const timeout = AbortSignal.timeout;
+    const fetch = window.fetch;
+    window.driveDeadlines = [];
+    AbortSignal.timeout = duration => {
+      if (!window.controlDriveDeadlines) return timeout(duration);
+      const timer = new AbortController();
+      window.driveDeadlines.push({
+        duration,
+        expire: () => timer.abort(new DOMException('Test request deadline', 'TimeoutError')),
+      });
+      return timer.signal;
+    };
+    window.fetch = async (url, options) => {
+      const response = await fetch(url, options);
+      if (String(url).includes('alt=media')) {
+        return new Response(new ReadableStream({
+          start(controller) {
+            options.signal.addEventListener('abort', () => controller.error(options.signal.reason), { once: true });
+            window.driveBodyStarted = true;
+          },
+        }), { status: response.status });
+      }
+      return response;
+    };
+  });
+  const delayed = pause();
+  const save = pause();
+  t.after(() => {
+    delayed.release.resolve();
+    save.release.resolve();
+  });
+  const reply = mock.reply;
+  let first = true;
+  mock.reply = async (route, url, token, method) => {
+    if (url.searchParams.get('q')?.includes("'workspace'") && first) {
+      first = false;
+      delayed.started.resolve();
+      await delayed.release.promise;
+      return route.fulfill({ json: { files: [defaultWorkspace('A')] } }).catch(() => {});
+    }
+    if (url.searchParams.get('uploadType') === 'multipart' && method === 'POST') {
+      save.started.resolve();
+      await save.release.promise;
+      return route.fulfill({ json: workspaceFile('Late saved workspace') }).catch(() => {});
+    }
+    if (url.pathname.endsWith('A%20workspace')) {
+      return route.fulfill({ json: defaultWorkspace('A') });
+    }
+    return reply(route, url, token, method);
+  };
+  const other = await tab('/mock-session');
+  await seed(other, 'A');
+  const page = await tab();
+  await page.evaluate(() => { window.controlDriveDeadlines = true; });
+  await openDrive(page);
+  await showWorkspaces(page);
+  await delayed.started.promise;
+  const expire = () => page.evaluate(() => {
+    const deadlines = window.driveDeadlines.splice(0);
+    deadlines.forEach(deadline => deadline.expire());
+    return deadlines.map(deadline => deadline.duration);
+  });
+  assert.deepEqual(await expire(), [30_000, 30_000]);
+  await page.getByText(/did not respond in time/).waitFor();
+  delayed.release.resolve();
+  await page.getByRole('button', { name: 'Retry list' }).click();
+  const load = page.getByRole('button', { name: 'Load', exact: true });
+  await load.waitFor();
+  await page.evaluate(() => { window.driveDeadlines.length = 0; });
+  await load.click();
+  await page.waitForFunction(() => window.driveBodyStarted);
+  assert.deepEqual(await expire(), [30_000]);
+  await page.getByRole('alert').getByText(/did not respond in time/).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Close dialog' }).isEnabled(), true);
+  await page.getByRole('button', { name: 'Save workspace', exact: true }).click();
+  await save.started.promise;
+  assert.deepEqual(await expire(), [30_000]);
+  await page.getByRole('alert').getByText(/did not confirm the save/).waitFor();
+  save.release.resolve();
+  assert.equal(await page.getByRole('button', { name: 'Close dialog' }).isEnabled(), true);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Google Drive' }).waitFor({ state: 'hidden' });
 });

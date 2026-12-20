@@ -473,9 +473,9 @@ describe('GoogleDriveProvider', () => {
       if (method === 'GET' && href.includes('/files/ws-9?fields=')) {
         return new Response(JSON.stringify({ id: 'ws-9', name: 'Studio.lrstat-workspace', version: '7' }));
       }
-      if (method === 'PATCH' && href.endsWith('/files/ws-9')) {
+      if (method === 'PATCH' && href.endsWith('/files/ws-9?fields=id,trashed')) {
         expect(init?.body).toBe(JSON.stringify({ trashed: true }));
-        return new Response(JSON.stringify({ id: 'ws-9' }), { status: 200 });
+        return new Response(JSON.stringify({ id: 'ws-9', trashed: true }), { status: 200 });
       }
       throw new Error(`Unexpected fetch: ${method} ${href}`);
     });
