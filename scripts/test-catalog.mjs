@@ -504,9 +504,9 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   assert.equal(lines.reduce((n, line) => n + Number(line.split(',')[count]), 0), 3);
 });
 
-async function openSampleCameras(t) {
-  const page = await openApp(t);
-  await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
+async function openSampleCameras(t, fragment = '') {
+  const page = await openApp(t, fragment);
+  if (!fragment) await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
   await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
   const cameras = page.getByRole('region', { name: 'Cameras', exact: true });
   const rename = cameras.getByRole('button', { name: 'Rename ILCE-7RM3', exact: true });
@@ -1221,4 +1221,24 @@ test('city tables page on screen and export the full selection from any page', a
   await previous.click();
   await names.first().filter({ hasText: 'City 201' }).waitFor();
   assert.deepEqual(await names.allTextContents(), cities.slice(1).reverse());
+});
+
+test('Cleanup warns only for the selection that gained entries when the edit was saved', async t => {
+  const { page, cameras, rename, name, save, merge } =
+    await openSampleCameras(t, '#/overview?sample=1&cam=Fujifilm+X100F');
+  await rename.click();
+  await name.fill('Fujifilm X100F');
+  await merge.check();
+  await save.click();
+  await cameras.getByRole('button', { name: 'Undo', exact: true, disabled: false }).waitFor();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  const warning = page.getByRole('status').filter({ hasText: 'Cleanup added' });
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /603 items to the camera filter — Fujifilm X100F/);
+  await page.locator('.kpi-value').first().filter({ hasText: '1,185' }).waitFor();
+  await page.getByRole('button', { name: 'Reset all filters' }).click();
+  await warning.waitFor({ state: 'detached' });
+  await page.goBack();
+  await warning.getByRole('button', { name: 'Dismiss' }).click();
+  await warning.waitFor({ state: 'detached' });
 });

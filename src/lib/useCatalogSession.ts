@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CleanupRules, FieldCleanupRules, LensProfile, SnapshotMetadata, WorkspaceConfig } from '../types/photo';
 import { decisionsFor, prepareCatalog, type Catalog, type CatalogSource } from './catalogSources';
+import type { FilterGain } from './cleanupFilterImpact';
+import { filterKey } from './urlState';
 import { queryReviewValues, type ReviewField, type ReviewRow } from './cleanupReview';
 import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation';
 import { duckdbEngine, type ParquetLoadStage } from './duckdbEngine';
@@ -36,6 +38,7 @@ export interface CleanupReceipt extends HistoryStep {
   edit: CleanupEdit;
   rows: ReviewRow[];
   previous: FieldCleanupRules;
+  impact?: { selection: string; gains: FilterGain[] };
 }
 
 interface LensEdit {
@@ -45,6 +48,7 @@ interface LensEdit {
 
 export interface LensReceipt extends HistoryStep, LensEdit {
   previousProfiles: WorkspaceConfig['lensProfiles'];
+  impact?: { selection: string; gains: FilterGain[] };
 }
 
 type PendingReceipt = Omit<CleanupReceipt, 'revision'> | Omit<LensReceipt, 'revision'>;
@@ -282,22 +286,31 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       guard?.check();
       // Capture the whole field under the session guard using the current
       // rules and lens decisions. Failed reads and saves keep the prior action.
-      const receipt = edit && ('snapshotId' in edit ? {
+      const editField: ReviewField | undefined = edit
+        ? ('snapshotId' in edit ? 'lens' : edit.field)
+        : undefined;
+      const beforeRows = edit && !('snapshotId' in edit) && editField
+        ? await queryReviewValues(
+          duckdbEngine, editField, workspace.cleanupRules, decisionsFor(catalogId, workspace.lensProfiles),
+        )
+        : undefined;
+      const receipt: PendingReceipt | undefined = edit && ('snapshotId' in edit ? {
         // The previous immutable list preserves profile order and absence.
         // Undoing a first decision removes the profile it created.
         snapshotId: edit.snapshotId, label: edit.label, action, previousProfiles: workspace.lensProfiles,
       } : {
         edit, action, previous: workspace.cleanupRules[edit.field],
-        rows: await queryReviewValues(
-          duckdbEngine, edit.field, workspace.cleanupRules, decisionsFor(catalogId, workspace.lensProfiles),
-        ),
+        rows: beforeRows!,
       });
       const decisions = decisionsFor(catalogId, next.lensProfiles);
+      const apply = () => duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
+        guard?.check();
+        write?.save(next);
+      });
+      let gains: FilterGain[] = [];
       try {
-        await duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
-          guard?.check();
-          write?.save(next);
-        });
+        if (editField) gains = await duckdbEngine.trackCleanupEdit(editField, state.filters, apply);
+        else await apply();
       } catch (error) {
         // A database COMMIT can fail after the localStorage write succeeded.
         try {
@@ -307,6 +320,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
         }
         throw error;
       }
+      if (receipt && gains.length) receipt.impact = { selection: filterKey(state.filters), gains };
       setWorkspace(next);
       // A valid, explicitly imported JSON can replace broken settings
       // before the user chooses to open a temporary session.
@@ -378,6 +392,10 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     }
   }
 
+  const cleanupMergeImpact = history?.impact && history.impact.selection === filterKey(state.filters)
+    ? { revision: history.revision, gains: history.impact.gains }
+    : undefined;
+
   return {
     workspace, catalog, revision, operation, bootState, sampleError, clear,
     recovery, openTemporarily, saveRecoveredWorkspace,
@@ -388,7 +406,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace), undefined, 'undo', guard, true),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
       changeWorkspace(() => ({ ...workspace, cleanupRules }), edit),
-    cleanupReceipt, lensReceipt, reverseCleanupEdit,
+    cleanupReceipt, lensReceipt, cleanupMergeImpact, reverseCleanupEdit,
     changeLensProfile, updatePreferences,
   };
 }

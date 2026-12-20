@@ -33,6 +33,8 @@ import {
 import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
+import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
+import type { ReviewField } from './cleanupReview';
 import { buildCleanupNeeds } from './cleanupNeeds';
 import { projectCountryAliases, type CountryValue } from './countryPreview';
 import { perfMonitor } from './perfMonitor';
@@ -749,6 +751,10 @@ export class DuckDbEngine {
   }
 
   /** Keep every derived table at its previous revision if validation or saving fails. */
+  async trackCleanupEdit(field: ReviewField, filters: GlobalFilters, apply: () => Promise<void>) {
+    return trackFilterGains(field, filters, sql => this.runRows<FilterGain>(sql, 'cleanup:filterGains'), apply);
+  }
+
   async applyCleanupRules(
     rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void
   ): Promise<void> {

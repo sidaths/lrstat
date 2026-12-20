@@ -70,6 +70,7 @@ export function App() {
   } | null>(null);
   const [ingestProgress, setIngestProgress] = useState<IngestProgress | null>(null);
   const [ingestError, setIngestError] = useState<string | null>(null);
+  const [dismissedMergeRevision, setDismissedMergeRevision] = useState<number | null>(null);
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
   const cloud = useCloudStorage();
 
@@ -334,6 +335,13 @@ export function App() {
                 filters={filters}
                 options={filterOptions}
                 onChange={filters => navigate({ filters })}
+                cleanupMergeImpact={
+                  session.cleanupMergeImpact &&
+                  session.cleanupMergeImpact.revision !== dismissedMergeRevision
+                    ? session.cleanupMergeImpact
+                    : undefined
+                }
+                onDismissCleanupMergeImpact={setDismissedMergeRevision}
               />
             )}
             {!inCleanup && missingLensFilter && (

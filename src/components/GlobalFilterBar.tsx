@@ -1,5 +1,9 @@
 import { useMemo } from 'react';
 import { X } from 'lucide-react';
+import {
+  formatActiveFilterMergeWarning,
+  type FilterGain,
+} from '../lib/cleanupFilterImpact';
 import type { ModelBrands } from '../lib/gearBrands';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import {
@@ -27,6 +31,8 @@ interface GlobalFilterBarProps {
   filters: GlobalFilters;
   options: FilterOptions;
   onChange: (next: GlobalFilters) => void;
+  cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
+  onDismissCleanupMergeImpact?: (revision: number) => void;
 }
 
 const STAR_VALUES = [5, 4, 3, 2, 1, 0] as const;
@@ -101,7 +107,39 @@ function MissingCameraFilters({ filters, onChange }: Omit<GlobalFilterBarProps, 
   </div>;
 }
 
-export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarProps) {
+function CleanupMergeFilterWarning({
+  cleanupMergeImpact,
+  onDismiss,
+}: {
+  cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
+  onDismiss?: (revision: number) => void;
+}) {
+  if (!cleanupMergeImpact) return null;
+  return (
+    <div className="sample-banner" role="status">
+      <span style={{ overflowWrap: 'anywhere' }}>
+        {formatActiveFilterMergeWarning(cleanupMergeImpact.gains)}
+      </span>
+      {onDismiss && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => onDismiss(cleanupMergeImpact.revision)}
+        >
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function GlobalFilterBar({
+  filters,
+  options,
+  onChange,
+  cleanupMergeImpact,
+  onDismissCleanupMergeImpact,
+}: GlobalFilterBarProps) {
   const patch = (partial: Partial<GlobalFilters>) => onChange({ ...filters, ...partial });
 
   // 1. Dates
@@ -1002,6 +1040,10 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         </div>
       )}
       <MissingCameraFilters filters={filters} onChange={onChange} />
+      <CleanupMergeFilterWarning
+        cleanupMergeImpact={cleanupMergeImpact}
+        onDismiss={onDismissCleanupMergeImpact}
+      />
     </search>
   );
 }
