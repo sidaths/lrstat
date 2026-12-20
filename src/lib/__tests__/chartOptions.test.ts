@@ -4,6 +4,7 @@ import {
   applyResponsiveLegend,
   buildActiveLegendPatch,
   buildActiveMedianPatch,
+  buildActiveTooltipPatch,
   buildCountryMapData,
   buildHeatmapEChartOption,
   buildSeriesOption,
@@ -13,6 +14,7 @@ import {
   computeAreaMedian,
   computeHeatmapLeftLayout,
   computeLegendLayout,
+  createStackedTooltipFormatter,
   deriveSeriesMedianColor,
   deriveSeriesMedianLabelColor,
   extractLegendNames,
@@ -413,8 +415,8 @@ describe('chartOptions theming', () => {
     expect(hStacked.yAxis.data).toEqual(['France', 'Japan']);
     expect(hStacked.series).toHaveLength(2);
     expect(hStacked.series.every((s) => s.type === 'bar' && s.stack === 'total')).toBe(true);
-    expect(hStacked.series[0].data).toEqual([30, 60]);
-    expect(hStacked.series[1].data).toEqual([70, 40]);
+    expect(hStacked.series[0].data).toEqual([70, 40]);
+    expect(hStacked.series[1].data).toEqual([30, 60]);
 
     const hStacked100 = buildSeriesOption(
       { chartType: 'stacked_hbar_100', metric: 'count' },
@@ -431,8 +433,8 @@ describe('chartOptions theming', () => {
     expect(hStacked100.yAxis.type).toBe('category');
     expect(hStacked100.yAxis.data).toEqual(['France', 'Japan']);
     expect(hStacked100.series.every((s) => s.type === 'bar' && s.stack === 'total')).toBe(true);
-    expect(hStacked100.series[0].data).toEqual([30, 60]);
-    expect(hStacked100.series[1].data).toEqual([70, 40]);
+    expect(hStacked100.series[0].data).toEqual([70, 40]);
+    expect(hStacked100.series[1].data).toEqual([30, 60]);
   });
 
   it('shortens pie labels only when all names are visible in the key', () => {
@@ -513,7 +515,9 @@ describe('chartOptions theming', () => {
       metric_val: 50 + i,
       row_count: 50 + i,
     }));
-    const tenNames = tenSeriesRows.map((r) => r.series_val);
+    const tenNames = [...tenSeriesRows]
+      .sort((a, b) => b.row_count - a.row_count)
+      .map((r) => r.series_val);
     const baseOpt = buildSeriesOption(
       { chartType: 'stacked_bar', metric: 'count' },
       tenSeriesRows,
@@ -746,8 +750,15 @@ describe('chartOptions theming', () => {
       { chartType: 'bar', metric: 'count' },
       rows,
       'dark'
+    ) as { tooltip: { formatter?: (params: unknown) => string } };
+    expect(typeof barOpt.tooltip.formatter).toBe('function');
+
+    const singleBarOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count' },
+      [{ x_val: '2024', series_val: 'Total', metric_val: 10, row_count: 10 }],
+      'dark'
     ) as { tooltip: { formatter?: unknown } };
-    expect(barOpt.tooltip.formatter).toBeUndefined();
+    expect(singleBarOpt.tooltip.formatter).toBeUndefined();
   });
 
   it('bounds the space taken by long rotated gear labels on a heatmap', () => {
@@ -1111,7 +1122,7 @@ describe('chartOptions theming', () => {
     ], 'dark') as {
       series: Array<{ name: string; data: number[]; markLine?: { data: unknown[] } }>;
     };
-    expect(option.series[0].data).toEqual([1, 9]);
+    expect(option.series.slice(0, 2)).toMatchObject([{ name: 'A', data: [0, 20] }, { name: 'Other', data: [1, 9] }]);
     const markers = option.series.filter(s => s.markLine);
     expect(markers.map(s => s.name)).toEqual(['Other']);
     expect(markers[0].markLine?.data[0]).toMatchObject({
@@ -1858,5 +1869,151 @@ describe('chartOptions theming', () => {
     expect(flatItems.find((item) => item.name === 'Sony A7 IV')?.textStyle.opacity).toBe(1);
     expect(flatItems.find((item) => item.name === 'Leica Q3')?.textStyle.opacity).toBe(0.25);
     expect(flatItems.find((item) => item.name === 'Ricoh GR III')?.lineStyle.opacity).toBe(0.25);
+  });
+
+  it('sorts multi-series chart series and legends descending by frequency while keeping Other last', () => {
+    const rows: ExplorerRow[] = [
+      { x_val: '2022', series_val: 'Small Cam', metric_val: 10, row_count: 10 },
+      { x_val: '2022', series_val: 'Other', metric_val: 200, row_count: 200 },
+      { x_val: '2023', series_val: 'Tie A', metric_val: 25, row_count: 25 },
+      { x_val: '2023', series_val: 'Tie B', metric_val: 25, row_count: 25 },
+      { x_val: '2024', series_val: 'Main Cam', metric_val: 90, row_count: 90 },
+      { x_val: '2024', series_val: 'Small Cam', metric_val: 5, row_count: 5 },
+    ];
+    const expectedOrder = ['Main Cam', 'Tie A', 'Tie B', 'Small Cam', 'Other'];
+
+    for (const chartType of [
+      'stacked_bar',
+      'stacked_bar_100',
+      'bar',
+      'hbar',
+      'stacked_hbar',
+      'stacked_hbar_100',
+    ] as const) {
+      const opt = buildSeriesOption({ chartType, metric: 'count' }, rows, 'dark') as {
+        series: Array<{ name: string }>;
+      };
+      expect(opt.series.map((s) => s.name)).toEqual(expectedOrder);
+      expect(extractLegendNames(opt)).toEqual(expectedOrder);
+    }
+
+    // Falls back to finite positive metric_val totals when all row_count values are 0
+    const metricOnlyRows: ExplorerRow[] = [
+      { x_val: '2023', series_val: 'Low', metric_val: 12, row_count: 0 },
+      { x_val: '2024', series_val: 'High', metric_val: 80, row_count: 0 },
+      { x_val: '2024', series_val: 'Other', metric_val: 500, row_count: 0 },
+      { x_val: '2024', series_val: 'Mid', metric_val: 40, row_count: 0 },
+    ];
+    const metricOnlyOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'avg_iso' },
+      metricOnlyRows,
+      'light'
+    );
+    expect(extractLegendNames(metricOnlyOpt)).toEqual(['High', 'Mid', 'Low', 'Other']);
+
+    // Line and area charts also sort descending by frequency while keeping Other last
+    for (const chartType of ['line', 'area'] as const) {
+      const rawOpt = buildSeriesOption({ chartType, metric: 'count' }, rows, 'dark');
+      const opt = rawOpt as {
+        series: Array<{ name: string; markLine?: unknown }>;
+      };
+      const dataSeries = opt.series.filter((s) => !s.markLine);
+      expect(dataSeries.map((s) => s.name)).toEqual(expectedOrder);
+      expect(extractLegendNames(rawOpt)).toEqual(expectedOrder);
+    }
+  });
+
+  it('highlights the active series row in multi-series axis tooltips across themes', () => {
+    const sampleParams = [
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Sony A7 IV', marker: '', value: 60 },
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Leica Q3', marker: '', value: 40 },
+    ];
+
+    for (const theme of ['dark', 'light'] as const) {
+      const tc = getThemeColors(theme);
+      const activeFmt = createStackedTooltipFormatter({
+        tc,
+        activeSeriesName: 'Leica Q3',
+      });
+      const activeHtml = activeFmt(sampleParams);
+      const baseRowStyle =
+        'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
+      expect(activeHtml).toContain(
+        `<div style="${baseRowStyle};color:${tc.tooltipActiveText};background:${tc.tooltipActiveBg};box-shadow:inset 0 0 0 1px ${tc.tooltipActiveBorder}">`
+      );
+      expect(activeHtml).toContain(`<div style="${baseRowStyle};opacity:0.7">`);
+      expect(activeHtml).toContain('font-weight:500">40<');
+      expect(activeHtml).toContain('font-weight:500">60<');
+      expect(activeHtml).not.toContain('font-weight:700;color:');
+      expect(activeHtml).not.toContain('font-weight:700">40<');
+
+      // null or absent activeSeriesName leaves all rows unhighlighted with identical geometry
+      for (const inactiveName of [null, 'Missing Camera'] as const) {
+        const plainHtml = createStackedTooltipFormatter({
+          tc,
+          activeSeriesName: inactiveName,
+        })(sampleParams);
+        expect(plainHtml).toContain(`<div style="${baseRowStyle}">`);
+        expect(plainHtml).not.toContain(tc.tooltipActiveBg);
+        expect(plainHtml).not.toContain(tc.tooltipActiveBorder);
+        expect(plainHtml).not.toContain('opacity:0.7');
+        expect(plainHtml).toContain('font-weight:500">60<');
+        expect(plainHtml).toContain('font-weight:500">40<');
+      }
+    }
+
+    const multiRows: ExplorerRow[] = [
+      { x_val: '2024', series_val: 'Sony A7 IV', metric_val: 60, row_count: 60 },
+      { x_val: '2024', series_val: 'Leica Q3', metric_val: 40, row_count: 40 },
+    ];
+
+    // All multi-series axis chart types support buildActiveTooltipPatch
+    for (const chartType of [
+      'stacked_bar',
+      'stacked_bar_100',
+      'bar',
+      'hbar',
+      'stacked_hbar',
+      'stacked_hbar_100',
+      'line',
+      'area',
+    ] as const) {
+      const opt = buildSeriesOption({ chartType, metric: 'count' }, multiRows, 'dark');
+      const patch = buildActiveTooltipPatch(opt, 'Sony A7 IV') as {
+        tooltip: { formatter: (params: unknown) => string };
+      } | null;
+      expect(patch).not.toBeNull();
+      const dark = getThemeColors('dark');
+      const html = patch!.tooltip.formatter(sampleParams);
+      expect(html).toContain(dark.tooltipActiveText);
+      expect(html).toContain(dark.tooltipActiveBg);
+      expect(html).toContain('opacity:0.7');
+
+      const resetPatch = buildActiveTooltipPatch(opt, null) as {
+        tooltip: { formatter: (params: unknown) => string };
+      };
+      const resetHtml = resetPatch.tooltip.formatter(sampleParams);
+      expect(resetHtml).not.toContain(dark.tooltipActiveBg);
+      expect(resetHtml).not.toContain('opacity:0.7');
+    }
+
+    // Non-axis / single-item charts return null
+    for (const chartType of ['pie', 'treemap'] as const) {
+      const nonAxisOpt = buildSeriesOption({ chartType, metric: 'count' }, multiRows, 'dark');
+      expect(buildActiveTooltipPatch(nonAxisOpt, 'Sony A7 IV')).toBeNull();
+    }
+    const heatmapOpt = buildHeatmapEChartOption(
+      [{ x_val: '2024', y_val: 'Jan', metric_val: 10, row_count: 10 }],
+      'dark'
+    );
+    expect(buildActiveTooltipPatch(heatmapOpt, 'Sony A7 IV')).toBeNull();
+
+    // Single-series chart returns null
+    const singleOpt = buildSeriesOption(
+      { chartType: 'bar', metric: 'count' },
+      [{ x_val: '2024', series_val: 'Total', metric_val: 10, row_count: 10 }],
+      'light'
+    );
+    expect(buildActiveTooltipPatch(singleOpt, 'Total')).toBeNull();
   });
 });

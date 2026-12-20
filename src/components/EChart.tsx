@@ -5,6 +5,7 @@ import {
   applyResponsiveHeatmapGrid,
   buildActiveLegendPatch,
   buildActiveMedianPatch,
+  buildActiveTooltipPatch,
   buildCountryMapData,
   buildCountryMapOption,
   buildHeatmapEChartOption,
@@ -248,13 +249,15 @@ export function EChartCard({
         nextSeries,
         legendSelectedRef.current
       );
-      if (!medianPatch && !legendPatch) {
+      const tooltipPatch = buildActiveTooltipPatch(optionRef.current, nextSeries);
+      if (!medianPatch && !legendPatch && !tooltipPatch) {
         return;
       }
       chart.setOption(
         {
           ...(medianPatch ?? {}),
           ...(legendPatch ?? {}),
+          ...(tooltipPatch ?? {}),
         },
         { notMerge: false }
       );
@@ -374,9 +377,11 @@ export function EChartCard({
     chart.on('highlight', (params: unknown) => {
       if (internalHighlightRef.current) return;
       const p = params as {
+        notBlur?: boolean;
         seriesName?: unknown;
         batch?: Array<{ seriesName?: unknown }>;
       };
+      if (p?.notBlur) return;
       const name =
         typeof p?.seriesName === 'string' && p.seriesName.length > 0
           ? p.seriesName
@@ -388,10 +393,11 @@ export function EChartCard({
       }
     });
 
-    chart.on('downplay', () => {
-      if (!internalHighlightRef.current) {
-        scheduleMedianClear();
-      }
+    chart.on('downplay', (params: unknown) => {
+      if (internalHighlightRef.current) return;
+      const p = params as { notBlur?: boolean };
+      if (p?.notBlur) return;
+      scheduleMedianClear();
     });
 
     chart.on('click', (params: unknown) => {
@@ -594,6 +600,7 @@ export function EChartCard({
         ...buildActiveMedianPatch(optionRef.current, null, {
           selected: legendSelectedRef.current, previous: lastMedianSeriesRef.current, containerWidth: hostWidthRef.current,
         }),
+        ...(buildActiveTooltipPatch(optionRef.current, null) ?? {}),
       },
       { notMerge: false, replaceMerge: ['legend'] }
     );

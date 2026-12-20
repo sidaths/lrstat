@@ -1,7 +1,7 @@
 import {
+  attachActiveAxisTooltip,
   buildLegendOption,
   computeLegendLayout,
-  createStackedTooltipFormatter,
   getThemeColors,
 } from './chartOptions';
 import type { DevelopTimelineRow } from './duckdbEngine';
@@ -31,11 +31,27 @@ export function buildDevelopTimelineOption(
   const years = timeline.map((r) => String(r.year));
   const isLine = timelineMode === 'line';
 
-  const legendNames = TIMELINE_SERIES.map((s) => s.name);
+  const totals = new Map<string, number>();
+  for (const s of TIMELINE_SERIES) {
+    let sum = 0;
+    for (const r of timeline) {
+      const v = r[s.key];
+      if (Number.isFinite(v) && v > 0) sum += v;
+    }
+    totals.set(s.name, sum);
+  }
+  const origIndex = new Map(TIMELINE_SERIES.map((s, i) => [s.name, i]));
+  const orderedSeries = [...TIMELINE_SERIES].sort(
+    (a, b) =>
+      (totals.get(b.name) ?? 0) - (totals.get(a.name) ?? 0) ||
+      origIndex.get(a.name)! - origIndex.get(b.name)!
+  );
+
+  const legendNames = orderedSeries.map((s) => s.name);
   const legendLayout = computeLegendLayout(legendNames);
   const hasRotatedYears = years.length > 14;
 
-  return {
+  const option: EChartsOption = {
     color: tc.palette,
     tooltip: {
       trigger: 'axis',
@@ -47,11 +63,9 @@ export function buildDevelopTimelineOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      confine: !isLine ? true : undefined,
-      extraCssText: !isLine
-        ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
-        : tc.tooltipShadow,
-      formatter: !isLine ? createStackedTooltipFormatter({ tc }) : undefined,
+      confine: true,
+      extraCssText: `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`,
+      formatter: undefined,
     },
     legend: buildLegendOption(legendNames, tc),
     grid: {
@@ -82,7 +96,7 @@ export function buildDevelopTimelineOption(
       axisLabel: { color: tc.text },
       splitLine: { lineStyle: { color: tc.splitLine } },
     },
-    series: TIMELINE_SERIES.map((s) => ({
+    series: orderedSeries.map((s) => ({
       name: s.name,
       type: isLine ? 'line' : 'bar',
       stack: isLine ? undefined : 'total',
@@ -93,4 +107,7 @@ export function buildDevelopTimelineOption(
       data: timeline.map((r) => r[s.key]),
     })),
   };
+  (option.tooltip as { formatter?: (params: unknown) => string }).formatter =
+    attachActiveAxisTooltip(option, { tc }, !isLine);
+  return option;
 }

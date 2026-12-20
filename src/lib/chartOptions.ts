@@ -147,6 +147,9 @@ export interface ChartThemeColors {
   tooltipBg: string;
   tooltipBorder: string;
   tooltipShadow: string;
+  tooltipActiveText: string;
+  tooltipActiveBg: string;
+  tooltipActiveBorder: string;
   heatmapRange: string[];
   heatmapSplitArea: string;
   heatmapBorder: string;
@@ -214,6 +217,9 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#1b2130',
         tooltipBorder: '#343f5a',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);',
+        tooltipActiveText: '#ffffff',
+        tooltipActiveBg: 'rgba(148, 163, 184, 0.18)',
+        tooltipActiveBorder: 'rgba(203, 213, 225, 0.32)',
         heatmapRange: ['#1b2636', '#1c4252', '#216e70', '#c49a2a', '#f0701e', '#f43f3f'],
         heatmapSplitArea: 'rgba(148, 163, 184, 0.04)',
         heatmapBorder: '#151922',
@@ -248,6 +254,9 @@ export function getThemeColors(theme: 'dark' | 'light'): ChartThemeColors {
         tooltipBg: '#ffffff',
         tooltipBorder: '#cbd5e1',
         tooltipShadow: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);',
+        tooltipActiveText: '#020617',
+        tooltipActiveBg: 'rgba(15, 23, 42, 0.08)',
+        tooltipActiveBorder: 'rgba(15, 23, 42, 0.18)',
         heatmapRange: ['#edf2f6', '#c4dcdf', '#c4d8ad', '#f0c465', '#e6732e', '#bd2a3e'],
         heatmapSplitArea: 'rgba(15, 23, 42, 0.025)',
         heatmapBorder: '#ffffff',
@@ -910,6 +919,48 @@ export interface StackedTooltipOptions {
   rawLookup?: Map<string, number>;
   colSums?: Map<string, number>;
   rawSuffix?: string;
+  activeSeriesName?: string | null;
+}
+
+const tooltipFormatterFactories = new WeakMap<
+  EChartsOption,
+  (activeSeriesName: string | null) => (params: unknown) => string
+>();
+
+/**
+ * Returns a tooltip option patch highlighting `activeSeriesName` in multi-series
+ * axis tooltips, or `null` when the chart option has no active tooltip factory.
+ */
+export function buildActiveTooltipPatch(
+  option: EChartsOption,
+  activeSeriesName: string | null
+): Pick<EChartsOption, 'tooltip'> | null {
+  const factory = tooltipFormatterFactories.get(option);
+  if (!factory) return null;
+  return { tooltip: { formatter: factory(activeSeriesName) } };
+}
+
+/**
+ * Registers an axis tooltip formatter factory on `option` so hover/focus updates
+ * can highlight the active series row, and returns the initial unhighlighted
+ * formatter.
+ */
+export function attachActiveAxisTooltip(
+  option: EChartsOption,
+  opts: Omit<StackedTooltipOptions, 'activeSeriesName'>,
+  stacked: boolean,
+  details?: Map<string, string>,
+  count = false
+): (params: unknown) => string {
+  const factory = (activeSeriesName: string | null) =>
+    createAxisTooltipFormatter(
+      activeSeriesName === null ? opts : { ...opts, activeSeriesName },
+      stacked,
+      details,
+      count
+    );
+  tooltipFormatterFactories.set(option, factory);
+  return factory(null);
 }
 
 /**
@@ -988,6 +1039,12 @@ function createAxisTooltipFormatter(
       );
     }
 
+    const hasActive = Boolean(
+      opts.activeSeriesName &&
+        entries.length > 1 &&
+        entries.some((e) => e.seriesName === opts.activeSeriesName)
+    );
+
     let valSum = 0;
     let rawSum = 0;
     const rowsHtml = entries
@@ -1003,8 +1060,16 @@ function createAxisTooltipFormatter(
         const formattedVal = opts.isStacked100 && opts.rawLookup
           ? `${formatTooltipNumber(entry.val)}% (${value})`
           : value;
+        const isActive = hasActive && entry.seriesName === opts.activeSeriesName;
+        const baseRowStyle =
+          'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
+        const rowStyle = isActive
+          ? `${baseRowStyle};color:${opts.tc.tooltipActiveText};background:${opts.tc.tooltipActiveBg};box-shadow:inset 0 0 0 1px ${opts.tc.tooltipActiveBorder}`
+          : hasActive
+            ? `${baseRowStyle};opacity:0.7`
+            : baseRowStyle;
         return (
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5">' +
+          `<div style="${rowStyle}">` +
           `<span>${entry.marker}${escapeHtml(entry.seriesName)}</span>` +
           `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
           '</div>' + (count ? '' : populationNote(detail))
@@ -2039,6 +2104,32 @@ export function buildSeriesOption(
     config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
 
+  if (seriesNames.length > 1) {
+    const seriesRowTotals = new Map<string, number>();
+    const seriesMetricTotals = new Map<string, number>();
+    for (const r of rows) {
+      seriesRowTotals.set(
+        r.series_val,
+        (seriesRowTotals.get(r.series_val) ?? 0) + r.row_count
+      );
+      if (r.metric_val !== null && Number.isFinite(r.metric_val) && r.metric_val > 0) {
+        seriesMetricTotals.set(
+          r.series_val,
+          (seriesMetricTotals.get(r.series_val) ?? 0) + r.metric_val
+        );
+      }
+    }
+    const useRowTotals = Array.from(seriesRowTotals.values()).some((v) => v > 0);
+    const totals = useRowTotals ? seriesRowTotals : seriesMetricTotals;
+    const origIndex = new Map(seriesNames.map((name, i) => [name, i]));
+    seriesNames.sort(
+      (a, b) =>
+        Number(a === 'Other') - Number(b === 'Other') ||
+        (totals.get(b) ?? 0) - (totals.get(a) ?? 0) ||
+        origIndex.get(a)! - origIndex.get(b)!
+    );
+  }
+
   // Within-X shares already have the correct denominator. Normalizing
   // them twice loses precision and shows two percentages in the tooltip.
   const normalizeStack = isStacked100 && kind !== 'share';
@@ -2188,7 +2279,17 @@ export function buildSeriesOption(
       ? 64
       : 34;
 
-  return {
+  const tooltipBaseOpts: StackedTooltipOptions = {
+    tc,
+    ySuffix,
+    isStacked100: normalizeStack,
+    rawLookup: normalizeStack ? lookup : undefined,
+    colSums: normalizeStack ? colSums : undefined,
+    rawSuffix,
+  };
+  const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1;
+
+  const option: EChartsOption = {
     color: tc.palette,
     tooltip: {
       trigger: 'axis',
@@ -2203,7 +2304,7 @@ export function buildSeriesOption(
       backgroundColor: tc.tooltipBg,
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
-      confine: isStacked || markers.length || details.size ? true : undefined,
+      confine: useCustomTooltip || markers.length ? true : undefined,
       // A tap can leave the tooltip open. Keep the vertical median's
       // badge readable above the plot even on a narrow carousel card.
       position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
@@ -2211,19 +2312,10 @@ export function buildSeriesOption(
         const left = x + w + 12 <= viewSize[0] ? x + 12 : x - w - 12;
         return [left, Math.max(32, Math.min(y - h / 2, viewSize[1] - h))];
       } : undefined,
-      extraCssText: isStacked || details.size
+      extraCssText: useCustomTooltip
         ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
         : tc.tooltipShadow,
-      formatter: isStacked || details.size
-        ? createAxisTooltipFormatter({
-            tc,
-            ySuffix,
-            isStacked100: normalizeStack,
-            rawLookup: normalizeStack ? lookup : undefined,
-            colSums: normalizeStack ? colSums : undefined,
-            rawSuffix,
-          }, isStacked, details, kind === 'count')
-        : undefined,
+      formatter: undefined,
     },
     legend:
       seriesNames.length > 1 ? buildLegendOption(seriesNames, tc, containerWidth) : undefined,
@@ -2243,6 +2335,14 @@ export function buildSeriesOption(
       : (valueAxis as YAXisComponentOption),
     series,
   };
+  if (seriesNames.length > 1) {
+    (option.tooltip as { formatter?: (params: unknown) => string }).formatter =
+      attachActiveAxisTooltip(option, tooltipBaseOpts, isStacked, details, kind === 'count');
+  } else if (useCustomTooltip) {
+    (option.tooltip as { formatter?: (params: unknown) => string }).formatter =
+      createAxisTooltipFormatter(tooltipBaseOpts, isStacked, details, kind === 'count');
+  }
+  return option;
 }
 
 export function buildHeatmapEChartOption(

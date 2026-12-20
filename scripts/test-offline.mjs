@@ -101,7 +101,7 @@ for (const variant of ['eh', 'mvp']) {
 
     await button('Exit Sample').click();
     await page.locator('.welcome-actions button').first().click();
-    await page.locator('input[accept*=".lrstat"]').setInputFiles({
+    await page.locator('input[accept*=".lrcat"]').setInputFiles({
       name: download.suggestedFilename(), mimeType: 'application/octet-stream', buffer,
     });
     await checkOverview();
