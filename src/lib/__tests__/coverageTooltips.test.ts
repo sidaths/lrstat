@@ -51,7 +51,10 @@ it.each(['stacked_bar_100', 'stacked_hbar_100'] as const)(
       { x_val: '2023', series_val: 'B', metric_val: 66.67, row_count: 2, denominator_count: 3 },
     ];
     const option = buildSeriesOption(config, rows, 'dark');
-    expect(option.series).toMatchObject([{ data: [33.33] }, { data: [66.67] }]);
+    expect(option.series).toMatchObject([
+      { name: 'B', data: [66.67] },
+      { name: 'A', data: [33.33] },
+    ]);
     expect(chartType === 'stacked_bar_100' ? option.yAxis : option.xAxis).toMatchObject({ max: 100 });
     const html = tooltip(option, rows.map(row => ({
       axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val,

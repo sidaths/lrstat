@@ -536,6 +536,72 @@ export function formatBoundsShort(bounds: GpsViewportBounds): string {
   return `${formatLatEdge(bounds.minLat, decimals)}–${formatLatEdge(bounds.maxLat, decimals)}, ${formatLonEdge(bounds.minLon, decimals)}–${formatLonEdge(bounds.maxLon, decimals)}`;
 }
 
+const GPS_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const GPS_DATE_DAY_MONTH_YEAR_FMT = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const GPS_DATE_DAY_MONTH_FMT = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+const GPS_DATE_MONTH_YEAR_FMT = new Intl.DateTimeFormat('en-GB', {
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+function parseGpsDate(
+  value: string | null | undefined
+): { y: number; m: number; d: number; ms: number } | null {
+  if (!value) return null;
+  const match = GPS_DATE_RE.exec(value);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const ms = Date.UTC(y, m - 1, d);
+  const dt = new Date(ms);
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return { y, m, d, ms };
+}
+
+/**
+ * Formats a `YYYY-MM-DD` date span concisely for the Clusters map subtitle.
+ */
+export function formatGpsDateRange(
+  minDate: string | null,
+  maxDate: string | null
+): string | null {
+  const a = parseGpsDate(minDate);
+  const b = parseGpsDate(maxDate);
+  if (!a && !b) return null;
+  if (!a || !b) {
+    const only = (a ?? b)!;
+    return GPS_DATE_DAY_MONTH_YEAR_FMT.format(only.ms);
+  }
+  const [from, to] = a.ms <= b.ms ? [a, b] : [b, a];
+  if (from.ms === to.ms) {
+    return GPS_DATE_DAY_MONTH_YEAR_FMT.format(from.ms);
+  }
+  if (from.y === to.y && from.m === to.m) {
+    return `${from.d}–${GPS_DATE_DAY_MONTH_YEAR_FMT.format(to.ms)}`;
+  }
+  if (from.y === to.y) {
+    return `${GPS_DATE_DAY_MONTH_FMT.format(from.ms)} – ${GPS_DATE_DAY_MONTH_YEAR_FMT.format(to.ms)}`;
+  }
+  return `${GPS_DATE_MONTH_YEAR_FMT.format(from.ms)} – ${GPS_DATE_MONTH_YEAR_FMT.format(to.ms)}`;
+}
+
 /**
  * Computes ECharts `{ zoom, center }` for a pre-projected Web Mercator `'world'`
  * map matching `ECHARTS_MERCATOR_WORLD_BOUNDS` (`aspectScale: 1`) from WGS84 bounds.

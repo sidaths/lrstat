@@ -72,10 +72,13 @@ registerTravelCountryCases(openMap);
 
 for (const renderer of ['MapLibre', 'ECharts']) {
   test(`${renderer} zooms into a mixed GPS cluster without picking a country`, async t => {
-    const { page, errors, button, subtitle, waitForItems, clickMapCentre } =
+    const { page, errors, stage, button, subtitle, waitForItems, clickMapCentre } =
       await openMap(t, renderer === 'ECharts', '?mixed');
     await button('Clusters').click();
     await waitForItems(3);
+    const initialSubtitle = await subtitle.textContent();
+    assert.ok(!initialSubtitle.includes('° grid'), initialSubtitle);
+    assert.ok(initialSubtitle.includes('5 Jan 2022'), initialSubtitle);
     if (renderer === 'ECharts') {
       // A wheel gesture can take the fallback close to its zoom limit.
       // The marker click must keep zooming in, even at that scale.
@@ -87,17 +90,18 @@ for (const renderer of ['MapLibre', 'ECharts']) {
           zoom: 190 / chart.getOption().geo[0].zoom,
         });
       });
-      await subtitle.filter({ hasText: '190.0×' }).waitFor();
+      await page.waitForFunction(() =>
+        Number(document.querySelector('.gps-map-stage')?.getAttribute('data-zoom')) >= 190
+      );
       await waitForItems(3);
     }
-    const zoom = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
+    const zoom = Number(await stage.getAttribute('data-zoom'));
     await clickMapCentre('2 countries · 3 cities');
     await page.waitForFunction(previous =>
-      !document.querySelector('.world-map-card .card-subtitle').textContent.includes(previous), zoom);
+      Number(document.querySelector('.gps-map-stage')?.getAttribute('data-zoom')) > previous, zoom);
     await waitForItems(3);
-    const nextZoom = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
-    const number = text => Number(text.replace(/[z×]/g, ''));
-    assert.ok(number(nextZoom) > number(zoom), `${zoom} → ${nextZoom}`);
+    const nextZoom = Number(await stage.getAttribute('data-zoom'));
+    assert.ok(nextZoom > zoom, `${zoom} → ${nextZoom}`);
     assert.equal(await page.locator('main').getAttribute('data-countries'), null);
     assert.deepEqual(errors, []);
   });
@@ -264,24 +268,27 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     }
     await button('Clusters').click();
     await waitForItems(3);
+    const initialSubtitle = await subtitle.textContent();
+    assert.ok(!initialSubtitle.includes('° grid'), initialSubtitle);
+    assert.ok(initialSubtitle.includes('5 Jan 2022'), initialSubtitle);
     if (canvas) afterSwitch = await page.evaluate(() => window.getChart().getOption().geo[0].center[0]);
     for (let i = 0; i < 2; i++) {
-      const previous = (await subtitle.textContent()).match(/z[\d.]+|[\d.]+×/)[0];
+      const previous = Number(await stage.getAttribute('data-zoom'));
       await button('Zoom in map').click();
       await page.waitForFunction(zoom =>
-        !document.querySelector('.world-map-card .card-subtitle').textContent.includes(zoom), previous);
+        Number(document.querySelector('.gps-map-stage')?.getAttribute('data-zoom')) > zoom, previous);
       await waitForItems(3);
     }
 
     // Hold the actual count query so a stale subtitle is observable even on fast machines.
     await page.evaluate(async () => {
       const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
-      const original = duckdbEngine.queryGpsPhotoCount.bind(duckdbEngine);
-      duckdbEngine.queryGpsPhotoCount = async (...args) => {
-        duckdbEngine.queryGpsPhotoCount = original;
-        const count = await original(...args);
+      const original = duckdbEngine.queryGpsViewSummary.bind(duckdbEngine);
+      duckdbEngine.queryGpsViewSummary = async (...args) => {
+        duckdbEngine.queryGpsViewSummary = original;
+        const summary = await original(...args);
         await new Promise(resolve => { window.finishCount = resolve; });
-        return count;
+        return summary;
       };
     });
     const panel = page.locator('main');

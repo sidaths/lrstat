@@ -38,7 +38,7 @@ for (const path of files) {
   const name = path.split('/').at(-1);
   if (/\.(?:lrstat|parquet|lrcat(?:-[^/]+|\.lock)?)(?:\/|$)/i.test(path)) {
     reject(path, 'private catalog, sidecar or snapshot');
-  } else if (/^lrstat-(?:original-)?workspace.*\.json$/i.test(name)) {
+  } else if (/\.lrstat-workspace$/i.test(name) || /^lrstat-(?:original-)?workspace.*\.json$/i.test(name)) {
     reject(path, 'workspace export');
   } else if (credentialFiles.some(pattern => pattern.test(name))) {
     reject(path, 'credential file');

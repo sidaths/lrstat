@@ -215,6 +215,9 @@
 }
 
 .header-actions .btn-icon {
+  inline-size: 36px;
+  block-size: 32px;
+  padding: 0;
   background: transparent;
   border-color: transparent;
   transition:
@@ -276,10 +279,12 @@
   font-size: 13px;
   font-weight: 500;
   text-align: start;
+  text-decoration: none;
   white-space: nowrap;
 }
 
-.header-menu-item:enabled:is(:hover, :focus-visible) {
+.header-menu-item:enabled:is(:hover, :focus-visible),
+a.header-menu-item:is(:hover, :focus-visible) {
   background: var(--bg-subtle);
 }
 
@@ -513,11 +518,17 @@
   justify-self: end;
 }
 
-/* Global Filter Bar */
-.filter-bar {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+/* Global Filter Bar & Cleanup Category Panel */
+.filter-bar,
+.card.cleanup-categories {
+  background: var(--bg-elevated);
+  background: var(--filter-bar-bg);
+  border: 1px solid var(--filter-bar-border);
   border-radius: var(--radius-md);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-surface) 60%, transparent), var(--shadow-sm);
+}
+
+.filter-bar {
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -553,6 +564,7 @@
   inline-size: calc((100% - (var(--filter-cols) - 1) * var(--filter-col-gap) - 1px) / var(--filter-cols));
   max-inline-size: 100%;
   min-inline-size: 0;
+  gap: 5px;
 }
 
 @container (max-width: 1180px) {
@@ -689,9 +701,24 @@
   line-height: 1.2;
 }
 
+.filter-controls .sfd-field-label {
+  text-align: center;
+}
+
 .filter-controls .sfd-box {
   inline-size: 100%;
   max-inline-size: none;
+  background: var(--bg-surface);
+  border-color: var(--filter-bar-border);
+}
+
+.filter-controls .sfd-box:is(:hover, .is-open) {
+  border-color: var(--accent);
+}
+
+.filter-controls .sfd-box.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .filter-controls .sfd-trigger {
@@ -1080,7 +1107,8 @@
 }
 
 .sfd-range-field select,
-.sfd-range-field input[type='number'] {
+.sfd-range-field input[type='number'],
+.sfd-range-field input[type='date'] {
   inline-size: 100%;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -1088,6 +1116,36 @@
   padding: 5px 8px;
   font-size: 12px;
   color: var(--text-primary);
+}
+
+.sfd-year-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sfd-year-pill {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.sfd-year-pill:hover,
+.sfd-year-pill:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--accent-border);
+}
+
+.sfd-year-pill.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .sfd-footer {
@@ -1542,20 +1600,18 @@
   gap: 5px;
 }
 
-/* Reserve the update, return and clear controls' footprint in every state.
-   Wrapping the toolbar would change the fullscreen viewport being filtered. */
-.map-viewport-filter {
-  inline-size: 152px;
-}
-
+/* Let the label button hug its text while icon-only actions stay compact.
+   Narrow containers pin the mode switcher to a second row in every state so
+   toggling the filter cannot wrap the toolbar and resize a fullscreen map. */
 .map-controls .map-viewport-filter button {
   padding-inline: 5px;
 }
 
-.map-viewport-filter-btn {
-  flex: 1;
+.map-controls .map-viewport-filter .map-viewport-filter-btn {
   grid-auto-flow: column;
   justify-content: center;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
 
 .map-controls .map-viewport-filter-btn[aria-pressed='true'],
@@ -1564,6 +1620,19 @@
   border-color: var(--accent-border);
   color: var(--accent);
   box-shadow: none;
+}
+
+@container (max-width: 440px) {
+  .map-controls {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: start;
+  }
+
+  .map-controls > :last-child {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
 
 @container (max-width: 280px) {
@@ -3101,6 +3170,299 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Header Avatar & Cloud Storage Dialog */
+.header-actions .header-avatar-btn {
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.cloud-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.cloud-avatar-sm {
+  inline-size: 24px;
+  block-size: 24px;
+  font-size: 10px;
+}
+
+.cloud-avatar-md {
+  inline-size: 32px;
+  block-size: 32px;
+  font-size: 12px;
+}
+
+.cloud-avatar-img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cloud-avatar-fallback {
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.cloud-avatar.is-expired {
+  border-color: var(--danger);
+  opacity: 0.78;
+}
+
+.header-menu-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 8px;
+  min-inline-size: 0;
+}
+
+.header-menu-account-text {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.header-menu-account-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-menu-account-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cloud-dialog {
+  inline-size: min(680px, 94vw);
+}
+
+.cloud-dialog-title-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.cloud-dialog-account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.cloud-dialog-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cloud-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.cloud-banner-warn {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--text-primary);
+}
+
+.cloud-banner-ok {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+  color: var(--text-primary);
+}
+
+.cloud-transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cloud-transfer-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.cloud-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+
+.cloud-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cloud-tab:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.cloud-tab.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.cloud-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cloud-save-form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.cloud-input {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.cloud-save-form .btn {
+  block-size: 36px;
+  padding-block: 0;
+}
+
+.cloud-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cloud-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.cloud-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-block-size: min(320px, 42dvh);
+  overflow-y: auto;
+  padding-inline-end: 2px;
+}
+
+.cloud-empty {
+  margin: 0;
+  padding: 20px 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.cloud-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.cloud-item-main {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.cloud-item-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cloud-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cloud-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cloud-item-actions .btn {
+  block-size: 30px;
+  padding-block: 0;
+  padding-inline: 10px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.cloud-item-actions .cloud-item-delete {
+  inline-size: 30px;
+  padding: 0;
+}
+
+.cloud-footer-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 @media (max-width: 640px), (max-height: 500px) {
   .app-header {
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
@@ -3141,5 +3503,15 @@
 
   .dashboard-grid {
     gap: 12px;
+  }
+
+  .cloud-save-form,
+  .cloud-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cloud-item-actions {
+    justify-content: flex-end;
   }
 }

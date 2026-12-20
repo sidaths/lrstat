@@ -31,6 +31,7 @@ import {
   DEFAULT_ECHARTS_WORLD_ZOOM,
   DEFAULT_MAPLIBRE_ZOOM,
   ECHARTS_MERCATOR_WORLD_CENTER,
+  formatGpsDateRange,
   gridStepForMercatorZoom,
   isMixedCountryCluster,
   isSubGlobalBounds,
@@ -213,8 +214,9 @@ export function TravelDashboard({
     filters: GlobalFilters;
     bounds: GpsViewportBounds;
     items: number;
+    minDate: string | null;
+    maxDate: string | null;
   } | null>(null);
-  const [gpsStepDeg, setGpsStepDeg] = useState(1.5);
   const loadedQueryRef = useRef<CachedGpsQuery | null>(null);
   const previousMode = useRef(mapMode);
 
@@ -376,21 +378,25 @@ export function TravelDashboard({
     const loadGps = async () => {
       try {
         const result = reusePoints
-          ? await duckdbEngine.queryGpsPhotoCount(filters, bounds)
+          ? await duckdbEngine.queryGpsViewSummary(filters, bounds)
           : await duckdbEngine.queryGpsPoints(filters, {
               bounds: paddedBounds, countBounds: bounds, gridStepDeg: step, limit: 3500,
             });
         if (cancelled) return;
+        const isFullResult = 'points' in result;
         setGpsCount({
-          filters, bounds, items: typeof result === 'number' ? result : result.totalPhotosInView,
+          filters,
+          bounds,
+          items: isFullResult ? result.totalPhotosInView : result.total,
+          minDate: result.minDate,
+          maxDate: result.maxDate,
         });
-        if (typeof result !== 'number') {
+        if (isFullResult) {
           loadedQueryRef.current = {
             filters, gridStepDeg: result.gridStepDeg, paddedBounds,
             requestedBounds: bounds, truncated: result.truncated,
           };
           setGpsPoints(result.points);
-          setGpsStepDeg(result.gridStepDeg);
         }
       } finally {
         if (!cancelled) setMapLoading(false);
@@ -560,6 +566,7 @@ export function TravelDashboard({
     return {
       clusters: gpsPoints.filter(p => pointInGpsBounds(p.lat, p.lon, gpsCount.bounds)).length,
       items: gpsCount.items,
+      dateRange: formatGpsDateRange(gpsCount.minDate, gpsCount.maxDate),
     };
   }, [gpsPoints, activeMapBounds, gpsCount, filters]);
 
@@ -628,7 +635,6 @@ export function TravelDashboard({
   const pctOfTotal = (n: number) =>
     locStats.total > 0 ? ((n / locStats.total) * 100).toFixed(1) : '0.0';
 
-  const zoomLabel = gpsZoom.toFixed(1).replace(/^-0\.0$/, '0.0');
   const countryMapLoading = mapLoading || worldQueryFilters !== filters;
   const mapPngDisabled = mapMode === 'choropleth'
     ? countryMapLoading || worldRows.length === 0
@@ -646,11 +652,9 @@ export function TravelDashboard({
           <>
             {visibleGpsStats.clusters.toLocaleString()} {visibleGpsStats.clusters === 1 ? 'cluster' : 'clusters'}
             {' · '}{visibleGpsStats.items.toLocaleString()} {visibleGpsStats.items === 1 ? 'item' : 'items'} in view
+            {visibleGpsStats.dateRange ? ` · ${visibleGpsStats.dateRange}` : ''}
           </>
         ) : 'Counting items in view…'}
-        {' · '}
-        {useCanvas ? `${zoomLabel}×` : `z${zoomLabel}`}
-        {` (${gpsStepDeg}° grid)`}
         {!basemap.style && (basemap.loading ? ' · Loading streets…' : ' · Offline vector map')}
         {basemap.canRetry && (
           <>
@@ -827,6 +831,7 @@ export function TravelDashboard({
           ref={mapStageRef}
           onPointerDownCapture={() => { dragging.current = useCanvas; }}
           className="gps-map-stage"
+          data-zoom={gpsZoom.toFixed(2)}
           style={{ blockSize: worldCardFullscreen.isFullscreen ? undefined : 450 }}
         >
           {useCanvas ? (
@@ -905,8 +910,17 @@ export function TravelDashboard({
         onPointClick={(p) => {
           const yr = Number(p.name);
           if (!Number.isFinite(yr) || yr <= 0) return;
-          const isSameYear = filters.yearFrom === yr && filters.yearTo === yr;
-          onCrossFilter(isSameYear ? { yearFrom: null, yearTo: null } : { yearFrom: yr, yearTo: yr });
+          const isSameYear =
+            !filters.dateFrom &&
+            !filters.dateTo &&
+            filters.years.length === 0 &&
+            filters.yearFrom === yr &&
+            filters.yearTo === yr;
+          onCrossFilter(
+            isSameYear
+              ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
+              : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
+          );
         }}
         onOpenInExplorer={() => onOpenInExplorer(gpsYearConfig)}
       />

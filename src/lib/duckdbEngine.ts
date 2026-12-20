@@ -119,6 +119,8 @@ export interface FilterOptions {
   totalCount: number;
   suspectedClockResetCount: number;
   years: number[];
+  minDate: string | null;
+  maxDate: string | null;
   cameras: BrandedFilterOption[];
   cameraBrands: { value: string; count: number }[];
   sensorFormats: { value: string; count: number }[];
@@ -162,6 +164,8 @@ export function createEmptyFilterOptions(): FilterOptions {
     totalCount: 0,
     suspectedClockResetCount: 0,
     years: [],
+    minDate: null,
+    maxDate: null,
     cameras: [],
     cameraBrands: [],
     sensorFormats: [],
@@ -351,9 +355,17 @@ export interface LocationStats {
 
 export type { GpsViewportBounds };
 
+export interface GpsViewSummary {
+  total: number;
+  minDate: string | null;
+  maxDate: string | null;
+}
+
 export interface GpsQueryResult {
   points: GpsPointRow[];
   totalPhotosInView: number;
+  minDate: string | null;
+  maxDate: string | null;
   gridStepDeg: number;
   truncated: boolean;
 }
@@ -1011,6 +1023,8 @@ export class DuckDbEngine {
           `
         SELECT
           COUNT(*) AS total_count,
+          MIN(capture_date)::VARCHAR AS min_date,
+          MAX(capture_date)::VARCHAR AS max_date,
           ${resetCountSql} AS suspected_clock_reset_count,
           SUM(CASE WHEN (${gpsCond}) AND has_gps THEN 1 ELSE 0 END) AS with_gps,
           SUM(CASE WHEN (${gpsCond}) AND NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
@@ -1066,6 +1080,8 @@ export class DuckDbEngine {
         totalCount: Number(s.total_count ?? 0),
         suspectedClockResetCount: Number(s.suspected_clock_reset_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
+        minDate: (s.min_date as unknown as string | null) ?? null,
+        maxDate: (s.max_date as unknown as string | null) ?? null,
         cameras,
         cameraBrands,
         sensorFormats,
@@ -1232,14 +1248,23 @@ export class DuckDbEngine {
     }));
   }
 
-  async queryGpsPhotoCount(filters: GlobalFilters, bounds?: GpsViewportBounds): Promise<number> {
-    if (!this.hasData) return 0;
+  async queryGpsViewSummary(filters: GlobalFilters, bounds?: GpsViewportBounds): Promise<GpsViewSummary> {
+    if (!this.hasData) return { total: 0, minDate: null, maxDate: null };
     const condition = this.buildGpsMapWhere(filters, bounds);
-    const rows = await this.runRows<{ total: number }>(
-      `SELECT COUNT(*) AS total FROM photos_clean ${condition}`,
+    const rows = await this.runRows<{ total: number; min_date: string | null; max_date: string | null }>(
+      `SELECT COUNT(*) AS total, MIN(capture_date)::VARCHAR AS min_date, MAX(capture_date)::VARCHAR AS max_date FROM photos_clean ${condition}`,
       'gps:count'
     );
-    return Number(rows[0]?.total ?? 0);
+    const row = rows[0];
+    return {
+      total: Number(row?.total ?? 0),
+      minDate: row?.min_date ?? null,
+      maxDate: row?.max_date ?? null,
+    };
+  }
+
+  async queryGpsPhotoCount(filters: GlobalFilters, bounds?: GpsViewportBounds): Promise<number> {
+    return (await this.queryGpsViewSummary(filters, bounds)).total;
   }
 
   private buildGpsMapWhere(filters: GlobalFilters, bounds?: GpsViewportBounds): string {
@@ -1259,7 +1284,7 @@ export class DuckDbEngine {
   ): Promise<GpsQueryResult> {
     const gridStepDeg = Math.max(0.00005, options?.gridStepDeg ?? 1.5);
     if (!this.hasData) {
-      return { points: [], totalPhotosInView: 0, gridStepDeg, truncated: false };
+      return { points: [], totalPhotosInView: 0, minDate: null, maxDate: null, gridStepDeg, truncated: false };
     }
     const cond = this.buildGpsMapWhere(filters, options?.bounds);
     const limit = Math.max(100, Math.min(8000, options?.limit ?? 3500));
@@ -1268,7 +1293,7 @@ export class DuckDbEngine {
     // Group repeated place names before normalising and counting them. Carry
     // coordinate sums so every photo still weighs equally in the centroid.
     type Cell = GpsPointRow & { countries: number; cities: number; missing_country: boolean };
-    const [rows, totalPhotosInView] = await Promise.all([
+    const [rows, summary] = await Promise.all([
       this.runRows<Cell>(`
         WITH locations AS (
           SELECT
@@ -1298,7 +1323,7 @@ export class DuckDbEngine {
       `,
         'gps:points'
       ),
-      this.queryGpsPhotoCount(filters, options?.countBounds ?? options?.bounds),
+      this.queryGpsViewSummary(filters, options?.countBounds ?? options?.bounds),
     ]);
 
     return {
@@ -1316,7 +1341,9 @@ export class DuckDbEngine {
           ...(hasUnknownCountry && { hasUnknownCountry: true }),
         };
       }),
-      totalPhotosInView,
+      totalPhotosInView: summary.total,
+      minDate: summary.minDate,
+      maxDate: summary.maxDate,
       gridStepDeg,
       truncated: rows.length >= limit,
     };
