@@ -370,10 +370,27 @@
         z-index: 1;
         background: transparent;
         padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
-        padding-block: 24px calc(18px + env(safe-area-inset-bottom));
+        padding-block: 24px calc(4px + env(safe-area-inset-bottom));
         text-align: center;
         font-size: 13px;
         color: var(--text-secondary);
+      }
+
+      .footer-meta {
+        display: block;
+        font-size: 10px;
+        line-height: 20px;
+        color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+      }
+
+      .footer-sep {
+        margin-inline: 5px;
+      }
+
+      @media (prefers-contrast: more) {
+        .footer-meta {
+          color: var(--text-primary);
+        }
       }
 
       .app-footer p {
@@ -582,7 +599,7 @@
 
       <footer class="app-footer">
         <p>
-          LRStat is made with ❤️‍🔥 and ☕️ in 🇬🇧,
+          LRStat is made in 🇬🇧
           <span>
             and lives in
             <a
@@ -600,6 +617,11 @@
             </a>
           </span>
         </p>
+        <small class="footer-meta">
+          <a href="privacy.html">Privacy Policy</a>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <a href="terms.html">Terms of Service</a>
+        </small>
       </footer>
     </div>
 

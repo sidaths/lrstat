@@ -192,6 +192,7 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   const copy = menu.getByRole('menuitem', { name: 'Copy view link' });
   const light = menu.getByRole('menuitemradio', { name: 'Light' });
   const privacy = menu.getByRole('menuitem', { name: 'Privacy Policy' });
+  const terms = menu.getByRole('menuitem', { name: 'Terms of Service' });
   const signIn = menu.getByRole('menuitem', { name: 'Sign in with Google' });
   const catalogInfo = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await active(page, 'Overview');
@@ -200,6 +201,7 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await page.keyboard.press('ArrowDown');
   await copy.and(page.locator(':focus')).waitFor();
   assert.equal(await privacy.getAttribute('href'), 'privacy.html');
+  assert.equal(await terms.getAttribute('href'), 'terms.html');
   await page.keyboard.press('Escape');
   await trigger.and(page.locator(':focus')).waitFor();
   await menu.waitFor({ state: 'hidden' });
@@ -207,11 +209,15 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await trigger.press('ArrowUp');
   await signIn.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowUp');
+  await terms.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowUp');
   await privacy.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowUp');
   await light.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await privacy.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await terms.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await signIn.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
