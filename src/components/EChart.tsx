@@ -10,6 +10,7 @@ import {
   buildCountryMapOption,
   buildHeatmapEChartOption,
   buildSeriesOption,
+  createSeriesColorResolver,
   type CountryMapData,
   ensureWorldMapRegistered,
   extractLegendNames,
@@ -149,7 +150,7 @@ export function EChartCard({
   const mapViewChangeRef = useRef(onMapViewChange);
   mapViewChangeRef.current = onMapViewChange;
   const optionRef = useRef(option);
-  optionRef.current = option;
+  const [resolveColors] = useState(createSeriesColorResolver);
   const mergeOptionRef = useRef(mergeOption);
   mergeOptionRef.current = mergeOption;
   const titleRef = useRef(title);
@@ -551,8 +552,9 @@ export function EChartCard({
     const w = hostRef.current?.clientWidth || hostWidthRef.current || 640;
     hostWidthRef.current = w;
     syncSelectionForOption(option);
+    optionRef.current = resolveColors(option);
     const resolved = resolveResponsiveLegend(
-      option,
+      optionRef.current,
       w,
       legendPageRef.current,
       legendSelectedRef.current

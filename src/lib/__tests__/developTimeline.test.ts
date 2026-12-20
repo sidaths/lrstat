@@ -31,6 +31,15 @@ const TIMELINE_ROWS: DevelopTimelineRow[] = [
 ];
 
 describe('buildDevelopTimelineOption', () => {
+  it('keeps the same feature colours as their ranking changes', () => {
+    const colors = (rows: DevelopTimelineRow[]) => {
+      const option = buildDevelopTimelineOption(rows, 'line', 'light');
+      const palette = option.color as string[];
+      return Object.fromEntries(extractLegendNames(option).map((name, i) => [name, palette[i]]));
+    };
+    expect(colors(TIMELINE_ROWS)).toEqual(colors([]));
+  });
+
   it.each(['line', 'stacked_bar'] as const)(
     'sorts %s series and legends descending by total count with canonical tie-breaking',
     (mode) => {

@@ -14,6 +14,7 @@ import {
   computeAreaMedian,
   computeHeatmapLeftLayout,
   computeLegendLayout,
+  createSeriesColorResolver,
   createStackedTooltipFormatter,
   deriveSeriesMedianColor,
   deriveSeriesMedianLabelColor,
@@ -53,6 +54,24 @@ function contrastRatio(hexA: string, hexB: string): number {
 }
 
 describe('chartOptions theming', () => {
+  it('reserves surviving and remainder colours before assigning newcomers', () => {
+    const resolve = createSeriesColorResolver();
+    const series = (names: string[], breakdownDim: 'keyword' | 'collection' = 'keyword') =>
+      resolve(buildSeriesOption({ chartType: 'bar', metric: 'count', breakdownDim },
+        names.map((series_val, i): ExplorerRow => ({
+          series_val, series_is_remainder: i === names.length - 1 ? true : undefined,
+          x_val: '2023', metric_val: 10 - i, row_count: 10 - i,
+        })), 'light'));
+    const [first, second, rest] = CHART_PALETTE_LIGHT;
+    series(['A', 'B', 'Other']);
+    series([]);
+    const next = series(['Other', 'A', 'Remaining keywords']);
+    expect(next.color).toEqual([second, first, rest]);
+    expect(buildActiveTooltipPatch(next, 'A')).not.toBeNull();
+    expect(series(['Other', 'A', 'Remaining collections'], 'collection').color)
+      .toEqual(CHART_PALETTE_LIGHT);
+  });
+
   it('returns distinct theme color tokens for dark and light modes', () => {
     const dark = getThemeColors('dark');
     const light = getThemeColors('light');

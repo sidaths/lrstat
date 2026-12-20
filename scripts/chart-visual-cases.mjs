@@ -254,6 +254,27 @@ export function registerChartVisualTests(openApp) {
     });
   }
 
+  test('chart visuals · colour follows a camera and its median through rank changes', async t => {
+    const page = await openApp(t, 'scripts/axis-chart.html');
+    const plot = page.locator('.chart-host');
+    async function colours(reverse) {
+      await page.evaluate(reverse => window.renderChart('line', 3, reverse), reverse);
+      await page.waitForFunction(name => window.chart?.getOption()?.series[0].name === name,
+        reverse ? 'Camera 3' : 'Camera 1');
+      await painted(plot);
+      return page.evaluate(() => {
+        const series = window.chart.getModel().getSeries();
+        return Object.fromEntries(series.filter(s => !s.option.silent).map(s => {
+          const reference = series.find(m => m.option.silent && m.name === s.name);
+          return [s.name, [s.getData().getVisual('style').fill, reference.option.markLine.data[0].lineStyle.color]];
+        }));
+      });
+    }
+    const initial = await colours(false);
+    assert.equal(new Set(Object.values(initial).map(row => row[0])).size, 3);
+    assert.deepEqual(await colours(true), initial);
+  });
+
   for (const [kind, count, touch] of [
     ['stacked_bar', 3, false], ['line', 3, false], ['stacked_bar', 3, true], ['bar', 20, false],
   ]) {

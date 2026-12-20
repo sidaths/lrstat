@@ -312,6 +312,13 @@ Removing the entry earlier can move a different camera into the remainder and
 give the median of an entirely different set of photos. This applies to
 dates, clocks and EXIF values under both Top N and Top Percentile.
 
+Keep legend order by frequency. Within a chart, a camera or other series
+that remains visible through a filter change keeps its palette slot and
+matching median colour. Reuse freed slots for new names. The palette has
+twelve colours, so larger breakdowns repeat colours. The synthetic remainder
+has its own identity even when its display label changes. Develop has a
+fixed set of seven features, so each has a permanent slot across charts.
+
 Use the underlying row counts for median positions on percentage and
 cumulative charts. A camera can account for 100% of one small bucket
 and 10% of a much larger bucket. Its median should stay in the same

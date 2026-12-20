@@ -928,10 +928,56 @@ export interface StackedTooltipOptions {
   activeSeriesName?: string | null;
 }
 
-const remainderSeriesNames = new WeakMap<EChartsOption, string>();
+const axisSeries = new WeakMap<EChartsOption, {
+  names: string[];
+  remainderName?: string;
+  dimension?: SeriesConfig['breakdownDim'];
+  markers: MedianMarker[];
+  categoryCount: number;
+  theme: 'light' | 'dark';
+}>();
 
 export function getRemainderSeriesName(option: EChartsOption): string | undefined {
-  return remainderSeriesNames.get(option);
+  return axisSeries.get(option)?.remainderName;
+}
+
+// Each mounted chart owns its assignments. Reserve the surviving series'
+// colours before allocating any to newcomers, even if a newcomer ranks first.
+export function createSeriesColorResolver() {
+  const remainder = Symbol('remainder');
+  let dimension: SeriesConfig['breakdownDim'];
+  let previous = new Map<string | symbol, number>();
+  return (option: EChartsOption): EChartsOption => {
+    const meta = axisSeries.get(option);
+    if (!meta?.names.length || !Array.isArray(option.series)) return option;
+    if (dimension !== meta.dimension) previous.clear();
+    dimension = meta.dimension;
+    const { names, remainderName, theme, markers, categoryCount } = meta;
+    const tc = getThemeColors(theme);
+    const keys = names.map(name => name === remainderName ? remainder : name);
+    const free = new Set(tc.palette.keys());
+    const retained = keys.map(key => {
+      const slot = previous.get(key);
+      return slot !== undefined && free.delete(slot) ? slot : undefined;
+    });
+    const unused = free.values();
+    const slots = keys.map((key, i) =>
+      retained[i] ?? unused.next().value ?? previous.get(key) ?? (i % tc.palette.length)
+    );
+    previous = new Map(keys.map((key, i) => [key, slots[i]]));
+    if (slots.every((slot, i) => slot === i % tc.palette.length)) return option;
+
+    const palette = slots.map(slot => tc.palette[slot]);
+    const series = option.series.slice(0, names.length);
+    markers.forEach((marker, i) => {
+      series.push(medianSeries(marker, names.length > 1, i === 0, categoryCount, theme, { ...tc, palette }));
+    });
+    const colored = { ...option, color: palette, series };
+    axisSeries.set(colored, meta);
+    const factory = tooltipFormatterFactories.get(option);
+    if (factory) tooltipFormatterFactories.set(colored, factory);
+    return colored;
+  };
 }
 
 const tooltipFormatterFactories = new WeakMap<
@@ -2361,7 +2407,10 @@ export function buildSeriesOption(
       : (valueAxis as YAXisComponentOption),
     series,
   };
-  if (remainderName !== undefined) remainderSeriesNames.set(option, remainderName);
+  axisSeries.set(option, {
+    names: seriesNames, dimension: config.breakdownDim, remainderName,
+    markers, categoryCount: orderedCategories.length, theme,
+  });
   if (seriesNames.length > 1) {
     (option.tooltip as { formatter?: (params: unknown) => string }).formatter =
       attachActiveAxisTooltip(option, tooltipBaseOpts, isStacked, details, kind === 'count');
