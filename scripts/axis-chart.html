@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Axis interaction test</title>
+<main style="max-width:800px"></main>
+<script type="module">
+  import { createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import '/src/styles/global.css';
+  import '/src/styles/app.css';
+  import { EChartCard } from '/src/components/EChart';
+  import { buildSeriesOption } from '/src/lib/chartOptions';
+
+  const root = createRoot(document.querySelector('main'));
+  window.renderChart = (type, count, reverse = false) => {
+    const rows = [];
+    for (let i = 1; i <= count; ++i) {
+      const n = reverse ? 50 - count + i : 51 - i;
+      for (const x of ['2023', '2024', '2025']) {
+        rows.push({ x_val: x, series_val: 'Camera ' + i, metric_val: n, row_count: n });
+      }
+    }
+    const option = buildSeriesOption({
+      chartType: type, xDim: 'year', breakdownDim: 'camera', metric: 'count', showMedian: false,
+    }, rows, 'light');
+    option.animation = false;
+    root.render(createElement(EChartCard, {
+      title: 'Camera', option, bare: true, height: 400,
+      onChartReady: chart => { window.chart = chart; },
+    }));
+  };
+</script>

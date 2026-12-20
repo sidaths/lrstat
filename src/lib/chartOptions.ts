@@ -912,6 +912,8 @@ function formatTooltipNumber(val: number): string {
     : val.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
+const TOOLTIP_VISIBLE_ROWS = 8;
+
 export interface StackedTooltipOptions {
   tc: ChartThemeColors;
   ySuffix?: string;
@@ -1039,15 +1041,17 @@ function createAxisTooltipFormatter(
       );
     }
 
-    const hasActive = Boolean(
-      opts.activeSeriesName &&
-        entries.length > 1 &&
-        entries.some((e) => e.seriesName === opts.activeSeriesName)
-    );
+    const active = opts.activeSeriesName && entries.length > 1
+      ? entries.findIndex(entry => entry.seriesName === opts.activeSeriesName) : -1;
+    const hasActive = active >= 0;
+    // A long list may exceed the plot height. Bring the inspected row
+    // into view while preserving the relative order of the other rows.
+    const longList = entries.length > TOOLTIP_VISIBLE_ROWS;
+    if (longList && active > 0) entries.unshift(...entries.splice(active, 1));
 
     let valSum = 0;
     let rawSum = 0;
-    const rowsHtml = entries
+    const rows = entries
       .map((entry) => {
         valSum += entry.val;
         rawSum += entry.rawVal;
@@ -1070,13 +1074,20 @@ function createAxisTooltipFormatter(
             : baseRowStyle;
         return (
           `<div style="${rowStyle}">` +
-          `<span>${entry.marker}${escapeHtml(entry.seriesName)}</span>` +
+          `<span${isActive ? ' data-active-series' : ''}>${entry.marker}${escapeHtml(entry.seriesName)}</span>` +
           `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
           '</div>' + (count ? '' : populationNote(detail))
         );
-      })
-      .join('');
+      });
 
+    // Keep the heading, inspected value and totals outside the scrolling
+    // region. The region is recreated for each category, resetting scroll.
+    const pinned = longList && hasActive ? rows.shift()! : '';
+    const rowsHtml = longList
+      ? pinned + '<div role="region" tabindex="0" aria-label="Series values" ' +
+        'style="max-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">' +
+        rows.join('') + '</div>'
+      : rows.join('');
     const title = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>`;
     if (!stacked) return title + rowsHtml;
 
@@ -2305,6 +2316,8 @@ export function buildSeriesOption(
       borderColor: tc.tooltipBorder,
       textStyle: { color: tc.text },
       confine: useCustomTooltip || markers.length ? true : undefined,
+      className: 'chart-axis-tooltip',
+      enterable: seriesNames.length > TOOLTIP_VISIBLE_ROWS,
       // A tap can leave the tooltip open. Keep the vertical median's
       // badge readable above the plot even on a narrow carousel card.
       position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
@@ -2313,7 +2326,7 @@ export function buildSeriesOption(
         return [left, Math.max(32, Math.min(y - h / 2, viewSize[1] - h))];
       } : undefined,
       extraCssText: useCustomTooltip
-        ? `${tc.tooltipShadow} max-height: 360px; overflow-y: auto;`
+        ? `${tc.tooltipShadow} max-height: min(360px, 90%); overflow-y: auto; overscroll-behavior: contain;`
         : tc.tooltipShadow,
       formatter: undefined,
     },

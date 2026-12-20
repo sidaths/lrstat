@@ -254,6 +254,57 @@ export function registerChartVisualTests(openApp) {
     });
   }
 
+  for (const [kind, count, touch] of [
+    ['stacked_bar', 3, false], ['line', 3, false], ['stacked_bar', 3, true], ['bar', 20, false],
+  ]) {
+    const action = touch ? 'tap' : 'move';
+    test(`chart visuals · one ${action} updates the ${kind} tooltip across ${count} series`, async t => {
+      const page = await openApp(t, 'scripts/axis-chart.html', { hasTouch: touch });
+      await page.evaluate(([type, n]) => window.renderChart(type, n), [kind, count]);
+      const plot = page.locator('.chart-host');
+      const pager = page.getByRole('button', { name: 'Next legend page' });
+      await painted(plot);
+      if (count === 20) {
+        await pager.waitFor();
+        while (await pager.isEnabled()) await pager.click();
+      }
+      const tip = plot.locator('.chart-axis-tooltip');
+      const indices = count === 20 ? [count - 1] : [0, 2, 1];
+      for (const i of indices) {
+        const expected = 'Camera ' + (i + 1);
+        const [x, y] = await plot.evaluate((host, index) => {
+          const { left, top } = host.getBoundingClientRect();
+          const data = window.chart.getModel().getSeriesByIndex(index).getData();
+          const rect = data.getItemLayout(1);
+          const [x, y] = rect?.width
+            ? [rect.x + rect.width / 2, rect.y + rect.height / 2]
+            : window.chart.convertToPixel({ seriesIndex: index }, [1, 50 - index]);
+          return [left + x, top + y];
+        }, i);
+        if (touch) await page.touchscreen.tap(x, y);
+        else await page.mouse.move(x, y);
+        const row = tip.locator('[data-active-series]').filter({ hasText: expected }).locator('..');
+        await row.waitFor({ timeout: 2000 });
+        assert.deepEqual(await row.locator(':scope > span').allTextContents(), [expected, String(50 - i)]);
+        const selected = await page.evaluate(() => window.chart.getOption().legend
+          .flatMap(l => l.data).find(d => d.itemStyle?.opacity === 1)?.name);
+        assert.equal(selected, expected);
+        const bounds = await tip.boundingBox();
+        const active = await row.boundingBox();
+        assert.ok(active.y >= bounds.y && active.y + active.height <= bounds.y + bounds.height);
+        if (count === 20) {
+          assert.equal(await tip.evaluate(el => getComputedStyle(el).pointerEvents), 'auto');
+          const list = tip.getByRole('region', { name: 'Series values' });
+          await list.hover();
+          await page.mouse.wheel(0, 300);
+          await page.waitForFunction(el => el.scrollTop > 0, await list.elementHandle(), { timeout: 2000 });
+          await list.press('Home');
+          await page.waitForFunction(el => el.scrollTop === 0, await list.elementHandle(), { timeout: 2000 });
+        }
+      }
+    });
+  }
+
   test('chart visuals · switching to Cleanup during a heatmap paint releases the chart safely', async t => {
     const page = await openApp(t, sample);
     const plot = card(page, 'Shooting Activity: Year × Month').locator('.chart-host');

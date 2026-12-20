@@ -219,7 +219,11 @@ export function EChartCard({
       }
     };
 
-    const applyActiveMedianSeries = (nextSeries: string | null, selectionChanged = false) => {
+    const applyActiveMedianSeries = (
+      nextSeries: string | null,
+      selectionChanged = false,
+      pointer?: { offsetX: number; offsetY: number },
+    ) => {
       cancelPendingMedianClear();
       if (
         chart.isDisposed() ||
@@ -263,6 +267,14 @@ export function EChartCard({
       );
       internalHighlightRef.current = true;
       try {
+        // The axis tooltip is cached by category. Moving between two
+        // series at the same X does not invalidate its previous formatter.
+        // Refresh at the actual pointer, including line segments where
+        // ECharts supplies no data index.
+        if (tooltipPatch && pointer) {
+          chart.dispatchAction({ type: 'hideTip' });
+          chart.dispatchAction({ type: 'updateAxisPointer', x: pointer.offsetX, y: pointer.offsetY });
+        }
         if (prevSeries !== null) {
           chart.dispatchAction({ type: 'downplay', seriesName: prevSeries });
         }
@@ -308,7 +320,8 @@ export function EChartCard({
     // readable until the next tap, including taps on the empty plot.
     let touch = false;
     const pointerDown = (event: PointerEvent) => {
-      touch = event.pointerType === 'touch' && !!medianStatusRef.current;
+      touch = event.pointerType === 'touch' &&
+        (!!medianStatusRef.current || hasInteractiveSeriesLegend(optionRef.current));
       if (touch) applyActiveMedianSeries(null);
     };
     const pointerEnter = (event: PointerEvent) => {
@@ -349,6 +362,7 @@ export function EChartCard({
         componentType?: unknown;
         seriesName?: unknown;
         seriesId?: unknown;
+        event?: { offsetX: number; offsetY: number };
       };
       const seriesId = String(p?.seriesId ?? '');
       const isRealSeries =
@@ -358,7 +372,7 @@ export function EChartCard({
         typeof p.seriesName === 'string' &&
         p.seriesName.length > 0
       ) {
-        applyActiveMedianSeries(p.seriesName);
+        applyActiveMedianSeries(p.seriesName, false, p.event);
       }
     });
 
