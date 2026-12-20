@@ -1448,11 +1448,12 @@ export class DuckDbEngine {
       WITH usage AS (
         SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
           lens_decision_id, camera_mount AS mount, COALESCE(camera_sn, '') AS body, COUNT(*) AS count,
+          MIN(aperture) FILTER (WHERE aperture > 0 AND isfinite(aperture)) AS widest,
           MIN(capture_date)::VARCHAR AS "firstDate", MAX(capture_date)::VARCHAR AS "lastDate"
         FROM photos_clean GROUP BY ALL
       )
       SELECT u.camera_raw AS "cameraRaw", u.lens_raw AS "lensRaw", u.mount, u.body,
-        u.count, u."firstDate", u."lastDate", lm.model, lm.lens_brand AS brand, lm.maker,
+        u.count, u.widest, u."firstDate", u."lastDate", lm.model, lm.lens_brand AS brand, lm.maker,
         lm.model_source AS "modelSource", lm.brand_source AS "brandSource",
         lm.reason, lm.decision_id AS "decisionId"
       FROM usage u JOIN lens_map lm ON lm.camera_raw = u.camera_raw AND lm.lens_raw = u.lens_raw

@@ -558,6 +558,11 @@ mount improves rank. When a Lensfun identifier lacks readable optics, its
 English name can supply a review candidate. This never creates same-body
 evidence. Retain converter exclusions and reject invalid optical ranges
 even when a more readable name is available for manual selection.
+For a report with only a focal length, compare each candidate’s widest
+rated aperture with the group’s smallest positive recorded f-number.
+Flag and lower the rank of slower candidates, allowing about a sixth of
+a stop for rounded EXIF values. Keep them selectable. A shooting aperture
+does not establish the maximum aperture of a lens.
 Other mounts remain possible with adapters. Where a
 verified marketed month exists, show it for context. **All lenses** searches
 the full reference, including lenses an adapter may describe differently.

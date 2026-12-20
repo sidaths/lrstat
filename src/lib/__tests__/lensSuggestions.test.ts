@@ -54,6 +54,17 @@ it('keeps focal-only alternatives available but separate from full range matches
   expect(candidates(row(), [], [slower])).toEqual([]);
 });
 
+it('warns about slower focal-only candidates without suppressing them or treating a shot as a rating', () => {
+  const slower = { ...multi, model: 'Zeiss 35mm F2.8' };
+  const target = row({ lensRaw: '35mm', widest: 1.4 });
+  expect(candidates(target, [], [slower, multi])).toMatchObject([
+    { model: multi.model, slower: false }, { model: slower.model, slower: true },
+  ]);
+  // Encoded EXIF values can differ slightly from nominal f-numbers.
+  expect(candidates(row({ ...target, widest: 1.35 }), [], [multi])[0].slower).toBe(false);
+  expect(candidates(row({ ...target, widest: null }), [], [slower])[0].slower).toBe(false);
+});
+
 it('rejects mismatched ranges, inverted ranges, conflicting codes, converters and unsupported suffixes', () => {
   for (const model of ['24 – 35mm F1.4', '35-70mm f/1.4', '35mm F1.4-2', '35mm F1.4 + 1.4x']) {
     expect(candidates(row(), [], [{ ...multi, model }])).toEqual([]);

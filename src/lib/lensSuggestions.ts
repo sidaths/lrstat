@@ -35,6 +35,7 @@ export interface PotentialLens extends LensReference {
   cameraMountOnly: boolean;
   basis: 'label' | 'optics' | 'focal';
   otherMount: boolean;
+  slower: boolean;
 }
 
 const keyFor = (brand: string, model: string) => {
@@ -64,7 +65,8 @@ function isInterchangeable(mount: string) {
 
 function rank(item: PotentialLens) {
   // Body mount is a clue. A photographer may have used an adapter.
-  return (item.otherMount ? 4 : 0) + (item.seen ? 0 : item.basis === 'label' ? 1 : 2);
+  return (item.otherMount ? 8 : 0) + (item.slower ? 4 : 0)
+    + (item.seen ? 0 : item.basis === 'label' ? 1 : 2);
 }
 
 // Build this index only for review. No candidates ever enter photos_clean.
@@ -185,6 +187,9 @@ export function lensOptions(
         cameraMountOnly: !!seen && !byName.has(key),
         basis: raw === label ? 'label' : target.aperture ? 'optics' : 'focal',
         otherMount: isInterchangeable(row.mount) && !fits(row.mount, mounts),
+        // Allow about one sixth of a stop for nominal vs recorded apertures.
+        slower: !target.aperture && !!row.widest && spec.fastest !== null &&
+          spec.fastest > row.widest * 1.06,
       };
       const prior = matches.get(key);
       if (!prior || rank(match) < rank(prior)) matches.set(key, match);
