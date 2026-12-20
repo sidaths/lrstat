@@ -6,6 +6,7 @@ import {
   CloudUpload,
   Compass,
   Download,
+  FileText,
   FolderUp,
   Globe,
   Info,
@@ -476,6 +477,19 @@ export function Header({
               >
                 <ShieldCheck size={15} aria-hidden="true" />
                 <span>Privacy Policy</span>
+              </a>
+
+              <a
+                href="terms.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                role="menuitem"
+                tabIndex={-1}
+                className="header-menu-item"
+                onClick={() => closeMenu()}
+              >
+                <FileText size={15} aria-hidden="true" />
+                <span>Terms of Service</span>
               </a>
 
               <div className="header-menu-divider" role="separator" />

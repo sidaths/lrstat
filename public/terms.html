@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Terms of Service for LRStat — 100% client-side analytics for Adobe Lightroom Classic catalogs with optional Bring Your Own Storage via Google Drive."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0d0f14" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <title>Terms of Service — LRStat</title>
+    <script>
+      (function () {
+        var STORAGE_KEY = 'lrstat.workspace.v1';
+        function readStoredTheme() {
+          try {
+            var raw = localStorage.getItem(STORAGE_KEY);
+            var parsed = raw ? JSON.parse(raw) : null;
+            var theme = parsed && parsed.theme;
+            return theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system';
+          } catch (e) {
+            return 'system';
+          }
+        }
+        function applyTheme(theme) {
+          var root = document.documentElement;
+          if (theme === 'light' || theme === 'dark') {
+            root.dataset.theme = theme;
+          } else {
+            delete root.dataset.theme;
+          }
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.content = theme === 'light' || theme === 'dark' ? theme : 'light dark';
+          window.__lrstatPrivacyTheme = theme;
+        }
+        applyTheme(readStoredTheme());
+        window.__applyLrstatPrivacyTheme = applyTheme;
+        window.__readLrstatPrivacyTheme = readStoredTheme;
+      })();
+    </script>
+    <style>
+      :root {
+        color-scheme: light dark;
+        accent-color: var(--accent);
+        --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+        --radius-sm: 6px;
+        --radius-md: 10px;
+        --radius-lg: 14px;
+
+        --bg-canvas: #f5f6f8;
+        --bg-glow: #eccbc0;
+        --bg-glow-mid: #f1e2dc;
+        --bg-noise-opacity: 0.5;
+        --bg-noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.8 0 0 0 -0.4' result='a'/%3E%3CfeFlood flood-color='%23f5f6f8' result='c'/%3E%3CfeComposite in='c' in2='a' operator='in'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+        --bg-surface: #ffffff;
+        --bg-elevated: #eef1f6;
+        --bg-subtle: #e2e8f0;
+        --border-subtle: #dde3ec;
+        --border-strong: #c1cbd9;
+        --text-primary: #0f172a;
+        --text-secondary: #475569;
+        --text-muted: #5b6b82;
+        --accent: #c2410c;
+        --accent-hover: #9a3412;
+        --accent-soft: rgba(194, 65, 12, 0.1);
+        --accent-border: rgba(194, 65, 12, 0.28);
+        --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg-canvas: #0d0f14;
+          --bg-glow: #4a2e10;
+          --bg-glow-mid: #241a13;
+          --bg-noise-opacity: 0.5;
+          --bg-noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.8 0 0 0 -0.4' result='a'/%3E%3CfeFlood flood-color='%230d0f14' result='c'/%3E%3CfeComposite in='c' in2='a' operator='in'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+          --bg-surface: #151922;
+          --bg-elevated: #1b2130;
+          --bg-subtle: #202738;
+          --border-subtle: #252c3f;
+          --border-strong: #343f5a;
+          --text-primary: #f1f5f9;
+          --text-secondary: #94a3b8;
+          --text-muted: #7c8da6;
+          --accent: #f59e0b;
+          --accent-hover: #fbbf24;
+          --accent-soft: rgba(245, 158, 11, 0.14);
+          --accent-border: rgba(245, 158, 11, 0.3);
+          --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+        }
+      }
+
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --bg-canvas: #0d0f14;
+        --bg-glow: #4a2e10;
+        --bg-glow-mid: #241a13;
+        --bg-noise-opacity: 0.5;
+        --bg-noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.8 0 0 0 -0.4' result='a'/%3E%3CfeFlood flood-color='%230d0f14' result='c'/%3E%3CfeComposite in='c' in2='a' operator='in'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+        --bg-surface: #151922;
+        --bg-elevated: #1b2130;
+        --bg-subtle: #202738;
+        --border-subtle: #252c3f;
+        --border-strong: #343f5a;
+        --text-primary: #f1f5f9;
+        --text-secondary: #94a3b8;
+        --text-muted: #7c8da6;
+        --accent: #f59e0b;
+        --accent-hover: #fbbf24;
+        --accent-soft: rgba(245, 158, 11, 0.14);
+        --accent-border: rgba(245, 158, 11, 0.3);
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      }
+
+      :root[data-theme='light'] {
+        color-scheme: light;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scrollbar-gutter: stable;
+      }
+
+      body {
+        margin: 0;
+        min-block-size: 100dvh;
+        background-color: var(--bg-canvas);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 15px;
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app-shell {
+        position: relative;
+        isolation: isolate;
+        background-color: var(--bg-canvas);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 1fr auto;
+        min-block-size: 100dvh;
+        overflow-x: clip;
+      }
+
+      .app-shell::before,
+      .app-shell::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .app-shell::before {
+        z-index: -2;
+        background:
+          radial-gradient(
+            ellipse 75% 600px at 50% 0%,
+            var(--bg-glow) 0%,
+            var(--bg-glow-mid) 45%,
+            transparent 100%
+          ),
+          radial-gradient(
+            ellipse 75% 260px at 50% 100%,
+            var(--bg-glow) 0%,
+            var(--bg-glow-mid) 45%,
+            transparent 100%
+          );
+      }
+
+      .app-shell::after {
+        z-index: -1;
+        background-image: var(--bg-noise-image);
+        background-repeat: repeat;
+        background-size: 240px 240px;
+        opacity: var(--bg-noise-opacity);
+      }
+
+      .app-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        inline-size: 100%;
+        padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+        padding-block: max(10px, env(safe-area-inset-top)) 10px;
+      }
+
+      .brand-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text-primary);
+        text-decoration: none;
+        font-weight: 700;
+        font-size: 14px;
+        letter-spacing: -0.02em;
+      }
+
+      .brand-link:hover,
+      .brand-link:focus-visible {
+        color: var(--accent);
+      }
+
+      .header-controls {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .back-link {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text-secondary);
+        text-decoration: none;
+        white-space: nowrap;
+        transition: color 0.15s ease;
+      }
+
+      .back-link:hover,
+      .back-link:focus-visible {
+        color: var(--accent);
+      }
+
+      .btn-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 7px 9px;
+        border-radius: var(--radius-sm);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-primary);
+        font: inherit;
+        cursor: pointer;
+        transition:
+          background-color 0.15s ease,
+          border-color 0.15s ease,
+          color 0.15s ease;
+      }
+
+      .btn-icon:hover,
+      .btn-icon:focus-visible {
+        background: var(--bg-elevated);
+        border-color: var(--accent);
+      }
+
+      .btn-icon svg[hidden] {
+        display: none;
+      }
+
+      @media (max-width: 640px), (max-height: 500px) {
+        .app-header {
+          padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+          padding-block: max(8px, env(safe-area-inset-top)) 8px;
+        }
+      }
+
+      .page-main {
+        max-inline-size: 860px;
+        inline-size: 100%;
+        margin-inline: auto;
+        padding: 12px max(20px, env(safe-area-inset-right)) 40px max(20px, env(safe-area-inset-left));
+      }
+
+      .policy-card {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-lg);
+        padding: clamp(22px, 4vw, 38px);
+        box-shadow: var(--shadow-sm);
+      }
+
+      .policy-eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        border: 1px solid var(--accent-border);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 12px;
+      }
+
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(24px, 4vw, 30px);
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.2;
+      }
+
+      .policy-updated {
+        margin: 0 0 22px;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      .policy-lead {
+        font-size: 16px;
+        color: var(--text-primary);
+        margin: 0 0 22px;
+      }
+
+      h2 {
+        margin: 26px 0 10px;
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: -0.015em;
+        color: var(--text-primary);
+      }
+
+      p {
+        margin: 0 0 12px;
+        color: var(--text-secondary);
+      }
+
+      ul {
+        margin: 0 0 14px;
+        padding-inline-start: 20px;
+        color: var(--text-secondary);
+      }
+
+      li {
+        margin-bottom: 8px;
+      }
+
+      li strong {
+        color: var(--text-primary);
+      }
+
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.9em;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+      }
+
+      a {
+        color: var(--accent);
+        text-underline-offset: 2px;
+      }
+
+      a:hover,
+      a:focus-visible {
+        color: var(--accent-hover);
+      }
+
+      .app-footer {
+        position: relative;
+        z-index: 1;
+        background: transparent;
+        padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+        padding-block: 24px calc(4px + env(safe-area-inset-bottom));
+        text-align: center;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .footer-meta {
+        display: block;
+        font-size: 10px;
+        line-height: 20px;
+        color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+      }
+
+      .footer-sep {
+        margin-inline: 5px;
+      }
+
+      @media (prefers-contrast: more) {
+        .footer-meta {
+          color: var(--text-primary);
+        }
+      }
+
+      .app-footer p {
+        margin: 0;
+        color: inherit;
+      }
+
+      .app-footer span {
+        white-space: nowrap;
+      }
+
+      .footer-source {
+        display: inline-flex;
+        vertical-align: -0.125em;
+      }
+
+      .app-footer a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .app-footer a:is(:hover, :focus-visible) {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <a class="brand-link" href="./">
+          <img src="/favicon.svg" alt="" width="32" height="32" />
+          <span>LRStat</span>
+        </a>
+        <div class="header-controls">
+          <a class="back-link" href="./">← Back to LRStat</a>
+          <button type="button" class="btn-icon" id="theme-toggle" aria-label="Switch theme">
+            <svg data-theme-icon="system" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="20" height="14" x="2" y="3" rx="2"></rect>
+              <line x1="8" x2="16" y1="21" y2="21"></line>
+              <line x1="12" x2="12" y1="17" y2="21"></line>
+            </svg>
+            <svg data-theme-icon="dark" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path>
+            </svg>
+            <svg data-theme-icon="light" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2"></path>
+              <path d="M12 20v2"></path>
+              <path d="m4.93 4.93 1.41 1.41"></path>
+              <path d="m17.66 17.66 1.41 1.41"></path>
+              <path d="M2 12h2"></path>
+              <path d="M20 12h2"></path>
+              <path d="m6.34 17.66-1.41 1.41"></path>
+              <path d="m19.07 4.93-1.41 1.41"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="page-main">
+        <article class="policy-card">
+          <div class="policy-eyebrow">Open-Source &amp; Zero-Backend</div>
+          <h1>Terms of Service for LRStat</h1>
+          <p class="policy-updated">Last updated: December 20, 2026</p>
+
+          <p class="policy-lead">
+            By using LRStat (<code>https://lrstat.com</code>), you agree to these Terms of Service.
+            If you do not agree, please do not use the site.
+          </p>
+
+          <h2>1. About LRStat</h2>
+          <p>
+            LRStat is a free, open-source, 100% client-side web application for viewing statistics
+            and metadata from Adobe Lightroom Classic (<code>.lrcat</code>) catalogs. LRStat does
+            not operate backend servers that receive, process, or store your catalogs, photos, or
+            workspace files.
+          </p>
+
+          <h2>2. Your Files &amp; Backups</h2>
+          <ul>
+            <li>
+              <strong>Read-only catalog access:</strong> LRStat opens <code>.lrcat</code> catalogs
+              in read-only mode inside your browser and is designed not to modify them. However, you
+              remain solely responsible for maintaining backups of your Lightroom catalogs, exported
+              <code>.lrstat</code> snapshots, and <code>.lrstat-workspace</code> files.
+            </li>
+            <li>
+              <strong>Browser storage:</strong> Cached snapshots and workspace preferences are
+              stored locally in your browser (Origin Private File System, IndexedDB, and
+              <code>localStorage</code>). Browser updates, clearing site data, or storage eviction
+              can remove local data at any time.
+            </li>
+          </ul>
+
+          <h2>3. Optional Google Drive Integration</h2>
+          <p>
+            If you choose to connect your Google Drive account ("Bring Your Own Storage"), LRStat
+            communicates directly between your browser and Google Drive using the
+            <code>https://www.googleapis.com/auth/drive.file</code> scope. Your use of Google Drive
+            is governed by Google's own Terms of Service and Privacy Policy. See our
+            <a href="privacy.html">Privacy Policy</a> for details on how Google user data is
+            handled. Because LRStat has no backend access to your account, we cannot view, recover,
+            or restore files stored in or deleted from your Google Drive.
+          </p>
+
+          <h2>4. Accuracy of Derived Metadata</h2>
+          <p>
+            Some analytics shown in LRStat — including offline GPS-to-country lookups (using Natural
+            Earth boundaries), camera sensor crop factors, 35mm-equivalent focal lengths/apertures,
+            and default gear cleanup rules — are inferred from bundled third-party datasets and
+            heuristics. They are provided for informational use only and may be incomplete or
+            inaccurate for certain gear or locations.
+          </p>
+
+          <h2>5. Third-Party Services &amp; Trademarks</h2>
+          <ul>
+            <li>
+              <strong>Third-party services:</strong> LRStat is hosted on Google Firebase Hosting and
+              optionally loads vector map tiles from
+              <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>
+              (<code>tiles.openfreemap.org</code>) when viewing GPS Clusters. Use of those services
+              is subject to their respective terms and availability.
+            </li>
+            <li>
+              <strong>No affiliation:</strong> LRStat is an independent project and is not
+              affiliated with, sponsored by, or endorsed by Adobe Inc. Adobe and Lightroom Classic are
+              trademarks of Adobe Inc.
+            </li>
+          </ul>
+
+          <h2>6. Open-Source License</h2>
+          <p>
+            LRStat's source code is licensed under the
+            <a
+              href="https://github.com/sidaths/lrstat/blob/main/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+            >MIT License</a>.
+            Bundled third-party datasets and libraries remain subject to their respective licenses.
+          </p>
+
+          <h2>7. Disclaimer of Warranties &amp; Limitation of Liability</h2>
+          <p>
+            LRStat is provided <strong>"as is"</strong> and <strong>"as available"</strong>, without
+            warranties of any kind, express or implied, including warranties of merchantability,
+            fitness for a particular purpose, accuracy, or non-infringement. To the fullest extent
+            permitted by law, the author and contributors of LRStat are not liable for any direct,
+            indirect, incidental, consequential, or special damages, including loss of data, arising
+            out of or in connection with your use of LRStat.
+          </p>
+
+          <h2>8. Availability &amp; Changes</h2>
+          <p>
+            LRStat is offered free of charge and may be updated, modified, or discontinued at any
+            time without notice. These terms may also be updated periodically with a revised "Last
+            updated" date; continued use of LRStat after changes constitutes acceptance of the
+            updated terms.
+          </p>
+
+          <h2>9. Governing Law &amp; Contact</h2>
+          <p>
+            These terms are governed by the laws of England and Wales, without regard to
+            conflict-of-law principles. If you have questions about these terms, please open an
+            issue on
+            <a
+              href="https://github.com/sidaths/lrstat/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+            >GitHub</a>.
+          </p>
+        </article>
+      </main>
+
+      <footer class="app-footer">
+        <p>
+          LRStat is made in 🇬🇧
+          <span>
+            and lives in
+            <a
+              class="footer-source"
+              href="https://github.com/sidaths/lrstat"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Source on GitHub (opens in a new tab)"
+              title="Source on GitHub"
+            >
+              <!-- GitHub Octicons, mark-github-16. See public/assets/octicons/LICENSE.txt. -->
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" />
+              </svg>
+            </a>
+          </span>
+        </p>
+        <small class="footer-meta">
+          <a href="privacy.html">Privacy Policy</a>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <a href="terms.html">Terms of Service</a>
+        </small>
+      </footer>
+    </div>
+
+    <script>
+      (function () {
+        var STORAGE_KEY = 'lrstat.workspace.v1';
+        var toggle = document.getElementById('theme-toggle');
+        var icons = toggle ? toggle.querySelectorAll('[data-theme-icon]') : [];
+        var mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+        var order = ['system', 'dark', 'light'];
+        var names = { system: 'System', dark: 'Dark', light: 'Light' };
+
+        function syncButton(theme) {
+          var active = names[theme] ? theme : 'system';
+          var next = order[(order.indexOf(active) + 1) % order.length];
+          for (var i = 0; i < icons.length; i++) {
+            icons[i].hidden = icons[i].getAttribute('data-theme-icon') !== active;
+          }
+          if (!toggle) return;
+          var systemMode = mql && mql.matches ? 'Dark' : 'Light';
+          var currentLabel = active === 'system' ? 'System (' + systemMode + ')' : names[active];
+          var nextLabel = names[next];
+          toggle.setAttribute('aria-label', 'Theme: ' + currentLabel + '. Switch to ' + nextLabel);
+          toggle.setAttribute('title', 'Theme: ' + currentLabel + ' (click for ' + nextLabel + ')');
+        }
+
+        syncButton(window.__lrstatPrivacyTheme || 'system');
+
+        if (toggle) {
+          toggle.addEventListener('click', function () {
+            var current = window.__lrstatPrivacyTheme || 'system';
+            var next = order[(order.indexOf(current) + 1) % order.length];
+            if (window.__applyLrstatPrivacyTheme) window.__applyLrstatPrivacyTheme(next);
+            syncButton(next);
+            try {
+              var raw = localStorage.getItem(STORAGE_KEY);
+              if (raw) {
+                var parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  parsed.theme = next;
+                  localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+                }
+              }
+            } catch (e) {}
+          });
+        }
+
+        if (mql && typeof mql.addEventListener === 'function') {
+          mql.addEventListener('change', function () {
+            syncButton(window.__lrstatPrivacyTheme || 'system');
+          });
+        }
+
+        window.addEventListener('storage', function (ev) {
+          if (ev.key !== STORAGE_KEY) return;
+          var next = window.__readLrstatPrivacyTheme ? window.__readLrstatPrivacyTheme() : 'system';
+          if (window.__applyLrstatPrivacyTheme) window.__applyLrstatPrivacyTheme(next);
+          syncButton(next);
+        });
+      })();
+    </script>
+  </body>
+</html>

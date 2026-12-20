@@ -342,6 +342,8 @@ test('the offline build version has balanced spacing below the footer credit', a
       assert.equal(await colour(), resting);
       await footer.getByRole('link', { name: /Source on GitHub/ }).focus();
       await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
       assert.equal(await colour(), hover);
       await link.blur();
       await page.emulateMedia({ contrast: 'more' });
@@ -351,12 +353,20 @@ test('the offline build version has balanced spacing below the footer credit', a
   } else {
     assert.equal(await link.count(), 0);
   }
+  const metaText = (await footer.locator('.footer-meta').innerText()).trim();
+  assert.ok(metaText.endsWith(version), `Expected footer meta to end with ${version}: ${metaText}`);
   const privacy = footer.getByRole('link', { name: 'Privacy Policy' });
   assert.equal(await privacy.getAttribute('href'), 'privacy.html');
   assert.equal(await privacy.getAttribute('target'), '_blank');
   const privacyResting = await privacy.evaluate(el => getComputedStyle(el).color);
   await privacy.hover();
   assert.notEqual(await privacy.evaluate(el => getComputedStyle(el).color), privacyResting);
+  const terms = footer.getByRole('link', { name: 'Terms of Service' });
+  assert.equal(await terms.getAttribute('href'), 'terms.html');
+  assert.equal(await terms.getAttribute('target'), '_blank');
+  const termsResting = await terms.evaluate(el => getComputedStyle(el).color);
+  await terms.hover();
+  assert.notEqual(await terms.evaluate(el => getComputedStyle(el).color), termsResting);
   await page.mouse.move(0, 0);
   assert.deepEqual(blocked, []);
 });

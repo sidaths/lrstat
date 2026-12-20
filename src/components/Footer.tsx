@@ -26,6 +26,24 @@ export function Footer() {
         </span>
       </p>
       <small className="footer-meta">
+        <a
+          className="footer-privacy"
+          href="privacy.html"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Privacy Policy
+        </a>
+        <span className="footer-sep" aria-hidden="true">·</span>
+        <a
+          className="footer-terms"
+          href="terms.html"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Terms of Service
+        </a>
+        <span className="footer-sep" aria-hidden="true">·</span>
         <span className="footer-version">
           {commit ? (
             <a
@@ -39,15 +57,6 @@ export function Footer() {
             </a>
           ) : version}
         </span>
-        <span className="footer-sep" aria-hidden="true">·</span>
-        <a
-          className="footer-privacy"
-          href="privacy.html"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Privacy Policy
-        </a>
       </small>
     </footer>
   );
