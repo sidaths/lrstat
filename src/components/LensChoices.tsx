@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Search } from 'lucide-react';
 import type { LensReviewRow } from '../lib/lensReview';
+import { formatLensSpecSummary } from '../lib/lensSpecsParser';
 import { lensOptions, searchLenses, type CatalogLens, type LensReference, type PotentialLens } from '../lib/lensSuggestions';
 import type { LensDecision } from '../types/photo';
 import { LensAutocomplete } from './LensAutocomplete';
@@ -137,10 +138,12 @@ function ReferenceResults({ matches, state }: { matches: Result[]; state: Props 
     {matches.slice(0, limit).map((lens, index) => {
       const suggestion = 'basis' in lens ? lens : undefined;
       const seen = suggestion?.seen;
+      const specSummary = formatLensSpecSummary(lens);
       return <ChoiceButton key={JSON.stringify([lens.model, lens.brand])}
         tabIndex={index === focused ? 0 : -1} state={state} choice={lens}>
         {lens.brand} · {seen ? 'Seen on ' + seen.cameraRaw : 'Lensfun'} · {lens.mounts.join(', ')}
         <Release value={lens.marketed} />
+        {specSummary && <small>{specSummary}</small>}
         {suggestion && <small>
           {basis[suggestion.basis]}{suggestion.cameraMountOnly && ' · Camera mount only'}
           {suggestion.otherMount && ' · Other mount, check adapter'}

@@ -7,6 +7,7 @@ import {
   type ParsedLensOptics,
 } from './lensEvidence';
 import type { LensReviewRow } from './lensReview';
+import type { LensProjectionType, LensTraitKey } from './lensSpecsParser';
 
 export interface LensReference {
   brand: string;
@@ -14,6 +15,11 @@ export interface LensReference {
   english?: string;
   mounts: string[];
   marketed?: string;
+  type?: LensProjectionType;
+  crop?: number;
+  focal?: [number, number];
+  maxAp?: [number, number];
+  traits?: LensTraitKey[];
 }
 
 // Shortlisting accepts focal-only reports as weak clues. It is intentionally
@@ -154,6 +160,11 @@ export function lensOptions(
     const key = JSON.stringify([lens.brand, model]);
     const entry: CatalogLens = catalog.get(key) ?? { brand: lens.brand, model, mounts: [], aliases: [] };
     entry.mounts = [...new Set([...entry.mounts, ...lens.mounts])];
+    if (lens.type && !entry.type) entry.type = lens.type;
+    if (lens.crop !== undefined && (entry.crop === undefined || lens.crop < entry.crop)) entry.crop = lens.crop;
+    if (lens.focal && !entry.focal) entry.focal = lens.focal;
+    if (lens.maxAp && !entry.maxAp) entry.maxAp = lens.maxAp;
+    if (lens.traits?.length) entry.traits = [...new Set([...(entry.traits ?? []), ...lens.traits])];
     for (const name of [lens.model, lens.english]) {
       if (name && name !== model && !entry.aliases.includes(name)) entry.aliases.push(name);
     }
@@ -191,6 +202,11 @@ export function lensOptions(
         slower: !target.aperture && !!row.widest && spec.fastest !== null &&
           spec.fastest > row.widest * 1.06,
       };
+      if (entry.type) match.type = entry.type;
+      if (entry.crop !== undefined) match.crop = entry.crop;
+      if (entry.focal) match.focal = entry.focal;
+      if (entry.maxAp) match.maxAp = entry.maxAp;
+      if (entry.traits?.length) match.traits = entry.traits;
       const prior = matches.get(key);
       if (!prior || rank(match) < rank(prior)) matches.set(key, match);
     }
