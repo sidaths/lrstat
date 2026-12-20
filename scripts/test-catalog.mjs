@@ -1,3 +1,4 @@
+import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -17,6 +18,8 @@ import { registerWorkspaceTabTests } from './workspace-tab-cases.mjs';
 let browser, server, origin, photos;
 before(async () => {
   server = await createServer({
+    // Parallel browser suites must not replace one another's optimized modules.
+    cacheDir: 'node_modules/.vite-tests/catalog',
     server: { host: '127.0.0.1', port: 0, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
@@ -491,7 +494,7 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   assert.equal(await models.innerText(), '1');
   await page.keyboard.press('Escape');
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
-  await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
+  await selectPreset(page, 'Camera Models / Year (100%)');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();
   const csv = await readFile(await (await download).path(), 'utf8');

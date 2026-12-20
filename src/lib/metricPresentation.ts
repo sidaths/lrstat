@@ -72,7 +72,11 @@ export function populationValue(row: Counts) {
 export function populationDetail(config: Context, row: Counts, media: MediaFilter = 'photos') {
   if (row.row_count === undefined) return '';
   const measured = row.eligible_count !== undefined;
-  if (!membershipUnit(config) && row.denominator_count === undefined &&
+  // A perfect rate for a single shot is otherwise indistinguishable from
+  // a perfect rate over an entire trip. Each group's row count is its base.
+  const groupedRate = METRIC_DEFINITIONS[config.metric]?.kind === 'rate' &&
+    config.chartType !== 'world_map' && config.chartType !== 'heatmap';
+  if (!groupedRate && !membershipUnit(config) && row.denominator_count === undefined &&
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
   const singular = (row.denominator_count ?? row.row_count) === 1;

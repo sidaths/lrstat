@@ -2928,6 +2928,26 @@ a.header-menu-item:is(:hover, :focus-visible) {
   resize: vertical;
 }
 
+.preset-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preset-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.preset-pager .chart-legend-pager-label {
+  min-inline-size: 32px;
+}
+
 .preset-list {
   display: flex;
   flex-wrap: wrap;

@@ -1,3 +1,4 @@
+import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -7,6 +8,8 @@ import { createServer } from 'vite';
 let server, browser, origin;
 before(async () => {
   server = await createServer({
+    // Parallel browser suites must not replace one another's optimized modules.
+    cacheDir: 'node_modules/.vite-tests/navigation',
     define: { 'import.meta.env.VITE_GOOGLE_CLIENT_ID': '""' },
     server: { host: '127.0.0.1', port: 0, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
@@ -967,7 +970,7 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   await button(page, 'Open Monthly exposure in Chart Explorer').click();
   assert.equal(await iso.isChecked(), true);
   assert.equal(hash(page), saved);
-  await button(page, 'Pick Rate by Lens').click();
+  await selectPreset(page, 'Pick Rate by Lens');
   assert.equal(await page.locator('#exp-median').count(), 0);
   assert.doesNotMatch(hash(page), /e\.median/);
 });
@@ -1383,4 +1386,31 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   await row.waitFor();
   assert.deepEqual(await headers(), expected);
   assert.deepEqual(await row.locator('td').allTextContents(), values);
+});
+
+test('a late-page preset follows its link across tabs, return visits and reshuffles', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const pager = page.getByRole('navigation', { name: 'Preset pages' });
+  const next = button(page, 'Next preset page');
+  const prev = button(page, 'Previous preset page');
+  await pager.waitFor();
+  for (let i = 0; i < 3 && await next.isEnabled(); i++) await next.click();
+  const late = await page.locator('.preset-chip:not(.is-active)').first().innerText();
+  const latePage = await pager.innerText();
+  for (let i = 0; i < 3 && await prev.isEnabled(); i++) await prev.click();
+  assert.equal(await button(page, late).count(), 0);
+  await selectPreset(page, late);
+  const selected = p => p.locator('.preset-chip[aria-pressed=true]').filter({ hasText: late }).waitFor();
+  await selected(page);
+  const route = hash(page);
+  await prev.click();
+  assert.equal(await button(page, late).count(), 0, 'manual paging stays possible');
+  await link(page, 'Overview').click();
+  await active(page, 'Overview');
+  await link(page, 'Chart Explorer').click();
+  await selected(page);
+  assert.equal(await pager.innerText(), latePage);
+  await page.reload();
+  await selected(page);
+  await selected(await start(t, route));
 });

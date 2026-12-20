@@ -6,6 +6,8 @@ import { createServer } from 'vite';
 let server, browser, origin;
 before(async () => {
   server = await createServer({
+    // Parallel browser suites must not replace one another's optimized modules.
+    cacheDir: 'node_modules/.vite-tests/dates',
     server: { host: '127.0.0.1', port: 0, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });

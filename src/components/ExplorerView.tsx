@@ -3,6 +3,8 @@ import {
   BarChart3,
   BarChartHorizontal,
   BookmarkPlus,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Grid2x2,
   PieChart,
@@ -17,7 +19,6 @@ import { formatChartDataSummary } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
   CHART_TYPE_GROUPS,
-  DEFAULT_EXPLORER_CONFIG,
   DIMENSION_GROUPS,
   DIMENSION_LABELS,
   METRIC_GROUPS,
@@ -30,6 +31,13 @@ import {
   metricIssue,
   supportsBreakdown,
 } from '../lib/explorerRules';
+import {
+  findMatchingPresetIndex,
+  getSessionExplorerPresets,
+  isPresetActive,
+  paginatePresets,
+  PRESETS_PER_PAGE,
+} from '../lib/explorerPresets';
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { countUnit, denominatorScope, metricLabel } from '../lib/metricPresentation';
 import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
@@ -101,156 +109,6 @@ function renderPresetIcon(chartType: ChartKind) {
       return <BarChart3 size={11} aria-hidden="true" />;
   }
 }
-
-const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
-  {
-    label: 'Camera Models / Year (100%)',
-    config: DEFAULT_EXPLORER_CONFIG,
-  },
-  {
-    label: 'Lenses / Year',
-    config: {
-      chartType: 'stacked_bar',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'lens',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Lens Brands / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'lens_brand',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Crop Factor / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'crop_factor',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Sensor Format / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'sensor_format',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Lens Mount / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'camera_mount',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Day × Hour Heatmap',
-    config: {
-      chartType: 'heatmap',
-      xDim: 'hour',
-      yDim: 'day_of_week',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 15,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Pick Rate by Lens',
-    config: {
-      chartType: 'hbar',
-      xDim: 'lens',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'pick_rate',
-      topN: 15,
-      sortOrder: 'metric_desc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Countries by Year',
-    config: {
-      chartType: 'stacked_bar',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'country',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'GPS Coverage / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'gps_status',
-      metric: 'count',
-      topN: 5,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Process Version / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'process_version',
-      metric: 'count',
-      topN: 8,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Retouch Tools',
-    config: {
-      chartType: 'hbar',
-      xDim: 'retouch_type',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'metric_desc',
-      hideUnknown: true,
-    },
-  },
-];
 
 const RANGE_KEYS = [
   'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
@@ -390,6 +248,15 @@ export function ExplorerView({
   onSaveChart,
 }: ExplorerViewProps) {
   const [showTable, setShowTable] = useState(false);
+  const presets = useMemo(() => getSessionExplorerPresets(), []);
+  // Recompute against this tab's shuffle on entry, without fighting manual paging.
+  const [presetPage, setPresetPage] = useState(() =>
+    Math.floor(Math.max(0, findMatchingPresetIndex(config, presets)) / PRESETS_PER_PAGE)
+  );
+  const pagedPresets = useMemo(
+    () => paginatePresets(presets, presetPage, PRESETS_PER_PAGE),
+    [presets, presetPage]
+  );
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
   const [saveHeight, setSaveHeight] = useState<SavedChartHeight>('half');
@@ -597,16 +464,39 @@ export function ExplorerView({
     <div className="explorer-layout">
       <aside className="explorer-sidebar" aria-label="Chart configuration">
         <div className="form-group">
-          <label>Quick Presets</label>
+          <div className="preset-header">
+            <label>Quick Presets</label>
+            {pagedPresets.totalPages > 1 && (
+              <div className="preset-pager" role="navigation" aria-label="Preset pages">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm chart-legend-pager-btn"
+                  disabled={pagedPresets.page <= 0}
+                  onClick={() => setPresetPage((p) => Math.max(0, p - 1))}
+                  aria-label="Previous preset page"
+                >
+                  <ChevronLeft size={13} aria-hidden="true" />
+                </button>
+                <span className="chart-legend-pager-label" aria-live="polite">
+                  {pagedPresets.page + 1} / {pagedPresets.totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm chart-legend-pager-btn"
+                  disabled={pagedPresets.page >= pagedPresets.totalPages - 1}
+                  onClick={() =>
+                    setPresetPage((p) => Math.min(pagedPresets.totalPages - 1, p + 1))
+                  }
+                  aria-label="Next preset page"
+                >
+                  <ChevronRight size={13} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </div>
           <div className="preset-list">
-            {STARTER_PRESETS.map((p) => {
-              const isActive =
-                config.chartType === p.config.chartType &&
-                config.xDim === p.config.xDim &&
-                (config.chartType !== 'heatmap' || config.yDim === p.config.yDim) &&
-                config.breakdownDim === p.config.breakdownDim &&
-                config.metric === p.config.metric &&
-                config.sortOrder === p.config.sortOrder;
+            {pagedPresets.items.map((p) => {
+              const isActive = isPresetActive(config, p);
               return (
                 <button
                   key={p.label}

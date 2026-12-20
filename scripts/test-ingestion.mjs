@@ -1,3 +1,4 @@
+import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -95,7 +96,7 @@ async function checkCatalog(page) {
   // Include the scan, which has no camera. The copy, videos and invalid
   // capture stay outside the default population.
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
-  await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
+  await selectPreset(page, 'Camera Models / Year (100%)');
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
   const csv = await download(page, 'Download underlying data as CSV');
   assert.deepEqual(csv.toString().trim().split(/\r?\n/), [
