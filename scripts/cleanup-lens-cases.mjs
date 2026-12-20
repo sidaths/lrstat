@@ -172,6 +172,25 @@ export function registerLensTests({
     assert.deepEqual(await readWorkspace(page), saved);
   });
 
+  test('partial same-body evidence opens review but cannot assign the whole report', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Mixed bodies.lrstat', 4, {
+      camera_raw: Array(4).fill('ILCE-7'),
+      lens_raw: ['35mm F1.4', '35mm F1.4', '35mm F1.4', 'Sigma 35/1.4 EX HSM'],
+      camera_sn: ['S1', 'S2', '', 'S1'],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    const panel = await openLenses(page);
+    const row = panel.getByRole('row').filter({ hasText: '35mm F1.4' });
+    await button(row, /^1 same-body match$/).waitFor();
+    assert.equal(await button(row, /^Decide now$/).count(), 0);
+    await button(row, /^1 same-body match$/).click();
+    await button(panel, /Sigma 35\/1.4 EX HSM.*S1/).waitFor();
+    assert.deepEqual((await readWorkspace(page)).lensProfiles, []);
+  });
+
   test('keeping a reported name can be reversed and skipping never writes a decision', async t => {
     const page = await openApp(t);
     const file = snapshot('Manual lens.lrstat', 3, {

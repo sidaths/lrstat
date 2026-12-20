@@ -547,12 +547,18 @@ available for inspecting or correcting it.
 **Same body** requires a named, confirmed lens on the same recorded
 camera and nonempty body serial, with matching focal and maximum aperture
 ranges. Show the dates and counts of those other items so a photographer
-can judge the match. Only one distinct model and brand can qualify for
-**Decide now**. Competing identities still matter when reopening a decision.
+can judge the match. **Decide now** would cover the whole report. Offer
+it only when every item has a known body serial and each body supports the
+same model and brand. Leave partial evidence available in the scope editor.
+Competing identities still matter when reopening a decision.
 
 **Possible matches** uses [optical comparisons](../src/lib/lensSuggestions.ts)
 with other confirmed models and the bundled Lensfun reference. A matching
-mount improves rank. Other mounts remain possible with adapters. Where a
+mount improves rank. When a Lensfun identifier lacks readable optics, its
+English name can supply a review candidate. This never creates same-body
+evidence. Retain converter exclusions and reject invalid optical ranges
+even when a more readable name is available for manual selection.
+Other mounts remain possible with adapters. Where a
 verified marketed month exists, show it for context. **All lenses** searches
 the full reference, including lenses an adapter may describe differently.
 Personal decisions provide completion text and **Used by you** results.

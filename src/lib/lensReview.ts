@@ -212,7 +212,7 @@ export function groupLensReview(rows: LensBodyGroup[]): LensReviewRow[] {
     } else {
       groups.set(key, { ...item, bodies: new Map([[body, item.count]]), suggestions: [] });
     }
-    if (body && body !== 'Unknown' && !item.decisionId
+    if (body.trim() && body !== 'Unknown' && !item.decisionId
         && item.modelSource === 'confirmed' && item.brandSource === 'confirmed') {
       const k = bodyKey(item.cameraRaw, body);
       const list = evidence.get(k) ?? [];
