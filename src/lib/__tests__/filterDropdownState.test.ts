@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { compressYearRuns } from '../dateFilters';
 import {
   bulkUpdateShown,
-  compressYearRuns,
   computeDateDecades,
   createDefaultDropdownValue,
   filterDatePresets,

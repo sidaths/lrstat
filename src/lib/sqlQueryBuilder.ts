@@ -12,6 +12,7 @@ import type {
   RegexRule,
 } from '../types/photo';
 import { OFFLINE_GPS_SOURCES } from '../types/photo';
+import { createDateFilters, parseIsoDate } from './dateFilters';
 import { medianAxis } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
 import {
@@ -76,25 +77,9 @@ const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
   none: 'No Location Name',
 };
 
-export function isValidIsoDate(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  if (y < 1) return false;
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCFullYear(y);
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-}
-
 export function createDefaultFilters(): GlobalFilters {
   return {
-    yearFrom: null,
-    yearTo: null,
-    dateFrom: null,
-    dateTo: null,
-    years: [],
+    ...createDateFilters(),
     cameras: [],
     excludedCameras: [],
     camerasMatchNone: false,
@@ -588,12 +573,12 @@ export function buildWhereClause(filters: GlobalFilters): string {
       clauses.push(`year IN (${uniqueYears.join(', ')})`);
     }
   } else {
-    if (filters.dateFrom !== null && isValidIsoDate(filters.dateFrom)) {
+    if (filters.dateFrom !== null && parseIsoDate(filters.dateFrom)) {
       clauses.push(`capture_date >= DATE ${sqlQuote(filters.dateFrom)}`);
     } else if (filters.yearFrom !== null) {
       clauses.push(`year >= ${Math.trunc(filters.yearFrom)}`);
     }
-    if (filters.dateTo !== null && isValidIsoDate(filters.dateTo)) {
+    if (filters.dateTo !== null && parseIsoDate(filters.dateTo)) {
       clauses.push(`capture_date <= DATE ${sqlQuote(filters.dateTo)}`);
     } else if (filters.yearTo !== null) {
       clauses.push(`year <= ${Math.trunc(filters.yearTo)}`);

@@ -1,3 +1,4 @@
+import { toggleYearFilter } from '../../lib/dateFilters';
 import { useEffect, useMemo, useState } from 'react';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
@@ -217,17 +218,7 @@ export function DevelopDashboard({
   const handleYearClick = ({ name }: { name: string }) => {
     const yr = Number(name);
     if (!Number.isFinite(yr) || yr <= 0) return;
-    const isSameYear =
-      !filters.dateFrom &&
-      !filters.dateTo &&
-      filters.years.length === 0 &&
-      filters.yearFrom === yr &&
-      filters.yearTo === yr;
-    onCrossFilter(
-      isSameYear
-        ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
-        : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
-    );
+    onCrossFilter(toggleYearFilter(filters, yr));
   };
 
   const handleLensClick = (lens: string) => {

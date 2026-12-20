@@ -748,6 +748,7 @@ describe('gpsMapUtils', () => {
     expect(formatGpsDateRange(null, '2024-07-22')).toBe('22 Jul 2024');
     expect(formatGpsDateRange('invalid', '2024-07-22')).toBe('22 Jul 2024');
     expect(formatGpsDateRange('2024-02-29', '2024-02-29')).toBe('29 Feb 2024');
+    expect(formatGpsDateRange('0004-02-29', '0099-12-31')).toBe('Feb 4 – Dec 99');
     expect(formatGpsDateRange('2023-02-29', null)).toBeNull();
   });
 });

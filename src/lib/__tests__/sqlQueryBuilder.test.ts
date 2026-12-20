@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { parseIsoDate } from '../dateFilters';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import {
   buildAreaExactMedianQuery,
@@ -11,7 +12,6 @@ import {
   buildHeatmapQuery,
   buildWhereClause,
   createDefaultFilters,
-  isValidIsoDate,
 } from '../sqlQueryBuilder';
 
 describe('sqlQueryBuilder', () => {
@@ -107,13 +107,12 @@ describe('sqlQueryBuilder', () => {
   });
 
   it('validates ISO dates and gives dateFrom/dateTo precedence over year bounds', () => {
-    expect(isValidIsoDate('2024-02-29')).toBe(true);
-    expect(isValidIsoDate('2023-02-29')).toBe(false);
-    expect(isValidIsoDate('2024-02-30')).toBe(false);
-    expect(isValidIsoDate('0000-01-01')).toBe(false);
-    expect(isValidIsoDate('0099-12-31')).toBe(true);
-    expect(isValidIsoDate('2024-13-01')).toBe(false);
-    expect(isValidIsoDate('2024-1-1')).toBe(false);
+    expect(parseIsoDate('2024-02-29')?.toISOString()).toBe('2024-02-29T00:00:00.000Z');
+    expect(parseIsoDate('0004-02-29')?.toISOString()).toBe('0004-02-29T00:00:00.000Z');
+    expect(parseIsoDate('0099-12-31')?.toISOString()).toBe('0099-12-31T00:00:00.000Z');
+    for (const invalid of ['2023-02-29', '2024-02-30', '0000-01-01', '2024-13-01', '2024-1-1', '12023-01-01']) {
+      expect(parseIsoDate(invalid)).toBeNull();
+    }
 
     const dated = createDefaultFilters();
     dated.yearFrom = 2020;

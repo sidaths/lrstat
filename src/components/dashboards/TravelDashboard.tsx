@@ -1,3 +1,4 @@
+import { toggleYearFilter } from '../../lib/dateFilters';
 import {
   Suspense,
   useEffect,
@@ -910,17 +911,7 @@ export function TravelDashboard({
         onPointClick={(p) => {
           const yr = Number(p.name);
           if (!Number.isFinite(yr) || yr <= 0) return;
-          const isSameYear =
-            !filters.dateFrom &&
-            !filters.dateTo &&
-            filters.years.length === 0 &&
-            filters.yearFrom === yr &&
-            filters.yearTo === yr;
-          onCrossFilter(
-            isSameYear
-              ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
-              : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
-          );
+          onCrossFilter(toggleYearFilter(filters, yr));
         }}
         onOpenInExplorer={() => onOpenInExplorer(gpsYearConfig)}
       />
