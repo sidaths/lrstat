@@ -119,6 +119,8 @@ export interface FilterOptions {
   totalCount: number;
   suspectedClockResetCount: number;
   years: number[];
+  minDate: string | null;
+  maxDate: string | null;
   cameras: BrandedFilterOption[];
   cameraBrands: { value: string; count: number }[];
   sensorFormats: { value: string; count: number }[];
@@ -162,6 +164,8 @@ export function createEmptyFilterOptions(): FilterOptions {
     totalCount: 0,
     suspectedClockResetCount: 0,
     years: [],
+    minDate: null,
+    maxDate: null,
     cameras: [],
     cameraBrands: [],
     sensorFormats: [],
@@ -1019,6 +1023,8 @@ export class DuckDbEngine {
           `
         SELECT
           COUNT(*) AS total_count,
+          MIN(capture_date)::VARCHAR AS min_date,
+          MAX(capture_date)::VARCHAR AS max_date,
           ${resetCountSql} AS suspected_clock_reset_count,
           SUM(CASE WHEN (${gpsCond}) AND has_gps THEN 1 ELSE 0 END) AS with_gps,
           SUM(CASE WHEN (${gpsCond}) AND NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
@@ -1074,6 +1080,8 @@ export class DuckDbEngine {
         totalCount: Number(s.total_count ?? 0),
         suspectedClockResetCount: Number(s.suspected_clock_reset_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
+        minDate: (s.min_date as unknown as string | null) ?? null,
+        maxDate: (s.max_date as unknown as string | null) ?? null,
         cameras,
         cameraBrands,
         sensorFormats,

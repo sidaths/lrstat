@@ -18,6 +18,9 @@
   --bg-subtle: #e2e8f0;
   --border-subtle: #dde3ec;
   --border-strong: #c1cbd9;
+  --filter-bar-bg: #fdf3eb;
+  --filter-bar-border: rgba(194, 65, 12, 0.24);
+  --filter-bar-track: #f5e2d3;
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-muted: #5b6b82;
@@ -82,6 +85,9 @@
     --bg-subtle: #202738;
     --border-subtle: #252c3f;
     --border-strong: #343f5a;
+    --filter-bar-bg: color-mix(in srgb, var(--bg-elevated) 75%, var(--bg-surface));
+    --filter-bar-border: var(--border-strong);
+    --filter-bar-track: var(--bg-elevated);
     --text-primary: #f1f5f9;
     --text-secondary: #94a3b8;
     --text-muted: #7c8da6;
@@ -147,6 +153,9 @@
   --bg-subtle: #202738;
   --border-subtle: #252c3f;
   --border-strong: #343f5a;
+  --filter-bar-bg: color-mix(in srgb, var(--bg-elevated) 75%, var(--bg-surface));
+  --filter-bar-border: var(--border-strong);
+  --filter-bar-track: var(--bg-elevated);
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
   --text-muted: #7c8da6;
@@ -211,6 +220,9 @@
   --bg-subtle: #e2e8f0;
   --border-subtle: #dde3ec;
   --border-strong: #c1cbd9;
+  --filter-bar-bg: #fdf3eb;
+  --filter-bar-border: rgba(194, 65, 12, 0.24);
+  --filter-bar-track: #f5e2d3;
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-muted: #5b6b82;

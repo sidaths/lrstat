@@ -1,9 +1,15 @@
 import type { CleanupRules, ExplorerChartConfig, GlobalFilters, GpsViewportBounds, MetricKey } from '../types/photo';
-import { createDefaultFilters, EDIT_FEATURE_DEFS, explorerLimitTarget } from './sqlQueryBuilder';
+import {
+  createDefaultFilters,
+  EDIT_FEATURE_DEFS,
+  explorerLimitTarget,
+  isValidIsoDate,
+} from './sqlQueryBuilder';
 import {
   CHART_TYPES, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import { configureExplorer, supportsBreakdown } from './explorerRules';
+import { compressYearRuns } from './filterDropdownState';
 import { isMedianChoice } from './medianRules';
 import type { CullingRate } from './metrics';
 
@@ -90,7 +96,15 @@ class Writer {
 }
 
 function writeFilters(q: Writer, f: GlobalFilters) {
-  if (f.yearFrom !== null || f.yearTo !== null) {
+  if (f.years.length > 0) {
+    const runs = compressYearRuns(f.years);
+    if (runs.length > 0) {
+      const tokens = runs.map(([start, end]) => (start === end ? String(start) : `${start}-${end}`));
+      q.parts.push('y=' + tokens.join(','));
+    }
+  } else if (f.dateFrom !== null || f.dateTo !== null) {
+    q.set('d', f.dateFrom === f.dateTo ? f.dateFrom! : `${f.dateFrom ?? ''}..${f.dateTo ?? ''}`);
+  } else if (f.yearFrom !== null || f.yearTo !== null) {
     q.set('y', f.yearFrom === f.yearTo ? String(f.yearFrom) : (f.yearFrom ?? '') + '-' + (f.yearTo ?? ''));
   }
   for (const [key, field] of Object.entries(lists)) q.list(key, f[field]);
@@ -243,11 +257,65 @@ function readFilters(q: Reader): GlobalFilters {
   }
   const year = q.one('y');
   if (year) {
-    const match = /^(\d{1,4})?(?:-(\d{1,4})?)?$/.exec(year);
-    const from = match?.[1] ? Number(match[1]) : null;
-    const to = year.includes('-') ? (match?.[2] ? Number(match[2]) : null) : from;
-    if ((!from && !to) || from === 0 || to === 0 || (from && to && from > to)) q.warning = true;
-    else { f.yearFrom = from; f.yearTo = to; }
+    if (year.includes(',')) {
+      const tokens = year.split(',');
+      const expanded = new Set<number>();
+      let valid = true;
+      for (const token of tokens) {
+        const match = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(token);
+        if (!match) {
+          valid = false;
+          break;
+        }
+        const from = Number(match[1]);
+        const to = match[2] !== undefined ? Number(match[2]) : from;
+        if (from <= 0 || to <= 0 || from > to || to - from > 500) {
+          valid = false;
+          break;
+        }
+        for (let y = from; y <= to; y++) expanded.add(y);
+      }
+      if (!valid || expanded.size === 0) {
+        q.warning = true;
+      } else {
+        const sorted = [...expanded].sort((a, b) => a - b);
+        if (sorted[sorted.length - 1] - sorted[0] + 1 === sorted.length) {
+          f.yearFrom = sorted[0];
+          f.yearTo = sorted[sorted.length - 1];
+        } else {
+          f.years = sorted;
+        }
+      }
+    } else {
+      const match = /^(\d{1,4})?(?:-(\d{1,4})?)?$/.exec(year);
+      const from = match?.[1] ? Number(match[1]) : null;
+      const to = year.includes('-') ? (match?.[2] ? Number(match[2]) : null) : from;
+      if ((!from && !to) || from === 0 || to === 0 || (from && to && from > to)) q.warning = true;
+      else { f.yearFrom = from; f.yearTo = to; }
+    }
+  }
+  const dateRange = q.one('d');
+  if (dateRange) {
+    const match = /^(\d{4}-\d{2}-\d{2})?(?:\.\.(\d{4}-\d{2}-\d{2})?)?$/.exec(dateRange);
+    const from = match?.[1] || null;
+    const to = dateRange.includes('..') ? (match?.[2] || null) : from;
+    if (
+      (!from && !to) ||
+      (from && !isValidIsoDate(from)) ||
+      (to && !isValidIsoDate(to)) ||
+      (from && to && from > to)
+    ) {
+      q.warning = true;
+    } else {
+      f.dateFrom = from;
+      f.dateTo = to;
+      if (f.yearFrom !== null || f.yearTo !== null || f.years.length > 0) {
+        f.yearFrom = null;
+        f.yearTo = null;
+        f.years = [];
+        q.warning = true;
+      }
+    }
   }
   for (const [key, field] of Object.entries(lists)) f[field] = canonical(q.take(key, true));
   const gps = q.choice('gps', ['yes', 'no'], '');

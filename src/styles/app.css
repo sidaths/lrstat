@@ -513,11 +513,17 @@
   justify-self: end;
 }
 
-/* Global Filter Bar */
-.filter-bar {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+/* Global Filter Bar & Cleanup Category Panel */
+.filter-bar,
+.card.cleanup-categories {
+  background: var(--bg-elevated);
+  background: var(--filter-bar-bg);
+  border: 1px solid var(--filter-bar-border);
   border-radius: var(--radius-md);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-surface) 60%, transparent), var(--shadow-sm);
+}
+
+.filter-bar {
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -553,6 +559,7 @@
   inline-size: calc((100% - (var(--filter-cols) - 1) * var(--filter-col-gap) - 1px) / var(--filter-cols));
   max-inline-size: 100%;
   min-inline-size: 0;
+  gap: 5px;
 }
 
 @container (max-width: 1180px) {
@@ -689,9 +696,24 @@
   line-height: 1.2;
 }
 
+.filter-controls .sfd-field-label {
+  text-align: center;
+}
+
 .filter-controls .sfd-box {
   inline-size: 100%;
   max-inline-size: none;
+  background: var(--bg-surface);
+  border-color: var(--filter-bar-border);
+}
+
+.filter-controls .sfd-box:is(:hover, .is-open) {
+  border-color: var(--accent);
+}
+
+.filter-controls .sfd-box.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .filter-controls .sfd-trigger {
@@ -1080,7 +1102,8 @@
 }
 
 .sfd-range-field select,
-.sfd-range-field input[type='number'] {
+.sfd-range-field input[type='number'],
+.sfd-range-field input[type='date'] {
   inline-size: 100%;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -1088,6 +1111,36 @@
   padding: 5px 8px;
   font-size: 12px;
   color: var(--text-primary);
+}
+
+.sfd-year-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sfd-year-pill {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.sfd-year-pill:hover,
+.sfd-year-pill:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--accent-border);
+}
+
+.sfd-year-pill.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .sfd-footer {

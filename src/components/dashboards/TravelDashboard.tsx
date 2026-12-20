@@ -910,8 +910,17 @@ export function TravelDashboard({
         onPointClick={(p) => {
           const yr = Number(p.name);
           if (!Number.isFinite(yr) || yr <= 0) return;
-          const isSameYear = filters.yearFrom === yr && filters.yearTo === yr;
-          onCrossFilter(isSameYear ? { yearFrom: null, yearTo: null } : { yearFrom: yr, yearTo: yr });
+          const isSameYear =
+            !filters.dateFrom &&
+            !filters.dateTo &&
+            filters.years.length === 0 &&
+            filters.yearFrom === yr &&
+            filters.yearTo === yr;
+          onCrossFilter(
+            isSameYear
+              ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
+              : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
+          );
         }}
         onOpenInExplorer={() => onOpenInExplorer(gpsYearConfig)}
       />

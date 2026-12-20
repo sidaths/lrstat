@@ -224,8 +224,17 @@ export function OverviewDashboard({
   const handleYearCameraClick = ({ name }: { name: string; seriesName?: string }) => {
     const yr = Number(name);
     if (!Number.isFinite(yr) || yr <= 0) return;
-    const isSameYear = filters.yearFrom === yr && filters.yearTo === yr;
-    onCrossFilter(isSameYear ? { yearFrom: null, yearTo: null } : { yearFrom: yr, yearTo: yr });
+    const isSameYear =
+      !filters.dateFrom &&
+      !filters.dateTo &&
+      filters.years.length === 0 &&
+      filters.yearFrom === yr &&
+      filters.yearTo === yr;
+    onCrossFilter(
+      isSameYear
+        ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
+        : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
+    );
   };
 
   const handleHeatmapClick = ({ value }: { name: string; value?: unknown }) => {
@@ -233,8 +242,17 @@ export function OverviewDashboard({
     const xs = Array.from(new Set(heatmapCells.map((c) => c.x_val)));
     const yr = Number(xs[Number(value[0])]);
     if (!Number.isFinite(yr) || yr <= 0) return;
-    const isSameYear = filters.yearFrom === yr && filters.yearTo === yr;
-    onCrossFilter(isSameYear ? { yearFrom: null, yearTo: null } : { yearFrom: yr, yearTo: yr });
+    const isSameYear =
+      !filters.dateFrom &&
+      !filters.dateTo &&
+      filters.years.length === 0 &&
+      filters.yearFrom === yr &&
+      filters.yearTo === yr;
+    onCrossFilter(
+      isSameYear
+        ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
+        : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
+    );
   };
 
   const handleRatingClick = ({ name }: { name: string }) => {

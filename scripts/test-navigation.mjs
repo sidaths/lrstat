@@ -329,6 +329,45 @@ test('Explorer clears search before closing and restores the selected highlight'
   assert.match(hash(page), /e\.type=table/);
 });
 
+test('tapping the mobile dropdown sheet backdrop does not click through to underlying controls', async t => {
+  const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = page.locator('#exp-chart-type');
+  await trigger.waitFor();
+  await trigger.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  await trigger.tap();
+  const backdrop = page.locator('.sfd-sheet-backdrop');
+  await backdrop.waitFor({ state: 'visible' });
+  await page.locator('.sfd-sheet-backdrop .sfd-popover').waitFor({ state: 'visible' });
+  const target = await page.evaluate(() => {
+    const popoverRect = document.querySelector('.sfd-sheet-backdrop .sfd-popover')?.getBoundingClientRect();
+    const candidates = ['#exp-x-dim', '#exp-breakdown', '#exp-metric', '#exp-sort'];
+    for (const selector of candidates) {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const outsidePopover = popoverRect && (
+        x < popoverRect.left || x > popoverRect.right ||
+        y < popoverRect.top || y > popoverRect.bottom
+      );
+      const inViewport = x >= 0 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight;
+      if (outsidePopover && inViewport &&
+          document.elementFromPoint(x, y)?.classList.contains('sfd-sheet-backdrop')) {
+        return { selector, x, y };
+      }
+    }
+    return null;
+  });
+  assert.ok(target, 'expected an underlying Explorer dropdown trigger covered by .sfd-sheet-backdrop');
+  await page.touchscreen.tap(target.x, target.y);
+  await backdrop.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(await backdrop.count(), 0);
+  assert.equal(await page.locator('[aria-expanded="true"]').count(), 0);
+});
+
 test('only the latest pending filter change refreshes the menus', async t => {
   const page = await start(t, '?perf=1#/overview?sample=1');
   await total(page, '3,415');
@@ -360,16 +399,86 @@ test('only the latest pending filter change refreshes the menus', async t => {
   assert.deepEqual(await page.evaluate(() => window.years), [2022, null]);
 });
 
-test('the Dates picker never publishes an inverted year range', async t => {
+test('the Dates picker never publishes an inverted range and supports exact calendar dates', async t => {
   const page = await start(t, '#/overview?sample=1&y=2023');
   await total(page, '532');
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
-  const startYear = page.getByRole('combobox', { name: 'Capture Years From' });
-  await startYear.selectOption('2024');
+  const dialog = page.getByRole('dialog');
+  const search = dialog.getByRole('textbox', { name: 'Search dates options' });
+  const startDate = page.getByLabel('Date Range Start date');
+  const endDate = page.getByLabel('Date Range End date');
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await startDate.inputValue(), '2023-01-01');
+  assert.equal(await endDate.inputValue(), '2023-12-31');
+  // Cmd/Ctrl+click selects disjoint years without filling the gap.
+  const multiMod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click({ modifiers: [multiMod] });
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), '#/overview?sample=1&y=2020,2023');
+  // Disjoint multi-year runs compress into comma-separated ranges in the URL.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2019', exact: true }).click({ modifiers: [multiMod] });
+  await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2024', exact: true }).click({ modifiers: [multiMod] });
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), '#/overview?sample=1&y=2019-2020,2023-2024');
+  // Consecutive decades keep both decade chips and their years highlighted.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  const decadesGroup = dialog.getByRole('group', { name: 'Decades' });
+  const yearsGroup = dialog.getByRole('group', { name: 'Years' });
+  await decadesGroup.getByRole('button', { name: '2010s', exact: true }).click();
+  await decadesGroup.getByRole('button', { name: '2020s', exact: true }).click({ modifiers: [multiMod] });
+  assert.equal(await decadesGroup.getByRole('button', { name: '2010s', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await decadesGroup.getByRole('button', { name: '2020s', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await yearsGroup.getByRole('button', { name: '2019', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await yearsGroup.getByRole('button', { name: '2023', exact: true }).getAttribute('aria-pressed'), 'true');
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), '#/overview?sample=1&y=2010-2029');
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  // Typing '2020' surfaces both 2020 and 2020s, but Enter selects only 2020.
+  await search.fill('2020');
+  await dialog.getByRole('group', { name: 'Decades' }).getByRole('button', { name: '2020s', exact: true }).waitFor();
+  await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).waitFor();
+  await search.press('Enter');
+  assert.equal(hash(page), '#/overview?sample=1&y=2020');
+  // Typing '2020s' with trailing 's' selects the decade.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  await search.fill('2020s');
+  await search.press('Enter');
+  assert.equal(hash(page), '#/overview?sample=1&y=2020-2029');
+  // Typing '202' and hitting Enter selects the matching 202* years.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  const shownYears = await dialog.getByRole('group', { name: 'Years' }).getByRole('button').allTextContents();
+  const expected202 = shownYears.map(Number).filter(y => y >= 2020 && y <= 2029);
+  const expectedHash = `#/overview?sample=1&y=${Math.min(...expected202)}-${Math.max(...expected202)}`;
+  await search.fill('202');
+  await search.press('Enter');
+  assert.equal(hash(page), expectedHash);
+  // Clicking a Decades pill toggles the decade selection.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  await dialog.getByRole('group', { name: 'Decades' }).getByRole('button', { name: '2020s', exact: true }).click();
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), '#/overview?sample=1&y=2020-2029');
+  // Manual calendar date inputs remain at the top and reject inverted ranges.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  await startDate.fill('2025-01-01');
+  await endDate.fill('2023-12-31');
   assert.equal(await button(page, 'Apply').isDisabled(), true);
-  await startYear.selectOption('2022');
+  await startDate.fill('2022-01-01');
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&y=2022-2023');
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  await startDate.fill('2023-03-01');
+  await endDate.fill('2023-06-30');
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), '#/overview?sample=1&d=2023-03-01..2023-06-30');
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
   await page.goBack();
   await total(page, '532');
 });
