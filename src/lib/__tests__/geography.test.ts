@@ -175,8 +175,9 @@ describe('GPS analytics across the antimeridian', () => {
     const options = { bounds: padBounds(viewport), countBounds: viewport };
     const result = await engine.queryGpsPoints(defaults, options);
     expect(result.points.reduce((total, point) => total + point.cnt, 0)).toBeGreaterThan(3);
-    expect(result.totalPhotosInView).toBe(3);
-    expect(await engine.queryGpsPhotoCount(defaults, viewport)).toBe(3);
+    const dates = { minDate: '2024-06-15', maxDate: '2024-06-15' };
+    expect(result).toMatchObject({ totalPhotosInView: 3, ...dates });
+    expect(await engine.queryGpsViewSummary(defaults, viewport)).toEqual({ total: 3, ...dates });
   });
 
   it('distinguishes mappable coordinates from Lightroom location names and GPS placeholders', async () => {

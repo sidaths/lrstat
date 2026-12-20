@@ -45,9 +45,16 @@ async function openMap(t, canvas, query = '') {
   await stage.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').waitFor();
 
   if (canvas) {
-    await page.waitForFunction(async () => {
+    // Import once. Poll a boolean, since a Promise can satisfy the wait
+    // before its resolved value says the map has finished loading.
+    await page.evaluate(async () => {
       const { echarts } = await import('/src/lib/echartsCore.ts');
-      window.getChart = () => echarts.getInstanceByDom(document.querySelector('.gps-map-stage .chart-host'));
+      window.getChart = () => {
+        const host = document.querySelector('.gps-map-stage .chart-host');
+        return host && echarts.getInstanceByDom(host);
+      };
+    });
+    await page.waitForFunction(() => {
       const option = window.getChart()?.getOption();
       return (option?.geo?.[0] ?? option?.series?.[0])?.map === 'world';
     });

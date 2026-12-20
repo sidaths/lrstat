@@ -1263,10 +1263,6 @@ export class DuckDbEngine {
     };
   }
 
-  async queryGpsPhotoCount(filters: GlobalFilters, bounds?: GpsViewportBounds): Promise<number> {
-    return (await this.queryGpsViewSummary(filters, bounds)).total;
-  }
-
   private buildGpsMapWhere(filters: GlobalFilters, bounds?: GpsViewportBounds): string {
     const where = buildWhereClause(filters);
     const gps = bounds ? buildGpsBoundsClause(bounds) : 'has_gps';
