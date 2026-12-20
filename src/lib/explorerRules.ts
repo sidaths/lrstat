@@ -57,6 +57,75 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   return null;
 }
 
+const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
+  'year',
+  'year_month',
+  'month',
+  'day_of_week',
+  'hour',
+  'crop_factor',
+  'sensor_format',
+  'camera_type',
+]);
+
+/** Whether the primary (X) dimension supports Top N / Percentile limiting. */
+export function canLimitExplorerCategories(
+  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric'>
+): boolean {
+  const { chartType, xDim, metric } = config;
+  if (chartType === 'heatmap' || chartType === 'world_map' || chartType === 'table') {
+    return false;
+  }
+  if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
+    return false;
+  }
+  if (FIXED_CATEGORY_DIMS.has(xDim) || xDim.endsWith('_bucket')) {
+    return false;
+  }
+  return true;
+}
+
+/** Keep Explorer controls in sync with what the query actually ranks. */
+export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'categories' | null {
+  const { chartType, xDim, breakdownDim } = config;
+  if (chartType === 'heatmap') return null;
+  if (supportsBreakdown(chartType) && breakdownDim !== 'none' && breakdownDim !== xDim) return 'series';
+  return canLimitExplorerCategories(config) ? 'categories' : null;
+}
+
+export function normalizeLimitCount(value: number, target: 'series' | 'categories'): number {
+  return Math.max(target === 'series' ? 2 : 1, Math.min(50, Math.trunc(value)));
+}
+
+export function normalizeLimitPercentile(value = 90): number {
+  return Math.max(50, Math.min(99, Math.round(value)));
+}
+
+/** Normalize saved limits without changing the chart or its metric. */
+export function normalizeExplorerLimits(config: ExplorerChartConfig): ExplorerChartConfig {
+  const next = { ...config };
+  const target = explorerLimitTarget(next);
+  if (target) next.topN = normalizeLimitCount(next.topN, target);
+  if (next.topMode === 'percentile' || next.topPercentile !== undefined) {
+    next.topPercentile = normalizeLimitPercentile(next.topPercentile);
+  }
+  if (next.topMode === 'all' && target === 'series') delete next.topMode;
+
+  if (target !== 'series' || !canLimitExplorerCategories(next)) {
+    delete next.xTopN;
+    delete next.xTopMode;
+    delete next.xTopPercentile;
+  } else if (next.xTopMode === 'percentile') {
+    next.xTopPercentile = normalizeLimitPercentile(next.xTopPercentile);
+    delete next.xTopN;
+  } else {
+    if (next.xTopN !== undefined) next.xTopN = normalizeLimitCount(next.xTopN, 'categories');
+    delete next.xTopMode;
+    delete next.xTopPercentile;
+  }
+  return next;
+}
+
 /** Resolve dependent controls when editing. Never silently change a metric. */
 export function configureExplorer(config: ExplorerChartConfig): ExplorerChartConfig {
   const next = { ...config };
@@ -64,5 +133,36 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   if (!supportsBreakdown(next.chartType) || next.breakdownDim === next.xDim) next.breakdownDim = 'none';
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
   if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
-  return next;
+  return normalizeExplorerLimits(next);
+}
+
+/** Move the active primary limit when a control adds or removes the breakdown. */
+export function editExplorer(
+  config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
+): ExplorerChartConfig {
+  const from = explorerLimitTarget(config);
+  const next = configureExplorer({ ...config, ...patch });
+  const to = explorerLimitTarget(next);
+  if (from === 'series' && to === 'categories') {
+    if (config.xTopMode === 'percentile') {
+      next.topMode = 'percentile';
+      next.topPercentile = config.xTopPercentile;
+    } else if (config.xTopN !== undefined) {
+      next.topMode = 'count';
+      next.topN = config.xTopN;
+    } else {
+      next.topMode = 'all';
+    }
+  } else if (
+    from === 'categories' && to === 'series' && canLimitExplorerCategories(next) &&
+    patch.xTopN === undefined && patch.xTopMode === undefined
+  ) {
+    if (config.topMode === 'percentile') {
+      next.xTopMode = 'percentile';
+      next.xTopPercentile = config.topPercentile;
+    } else if (config.topMode !== 'all') {
+      next.xTopN = config.topN;
+    }
+  }
+  return normalizeExplorerLimits(next);
 }

@@ -31,7 +31,8 @@ beforeAll(async () => {
   ];
   for (const [day, iso, keywords] of readings) {
     const capture_time = `2023-01-${String(day).padStart(2, '0')}T12:00:00`;
-    encoder.append({ ...photo, id: id++, capture_time, iso, keywords });
+    const camera_raw = day === 5 || day >= 9 ? 'Camera A' : 'Camera B';
+    encoder.append({ ...photo, id: id++, capture_time, iso, keywords, camera_raw });
   }
   const catalog = await openAnalyticsCatalog(encoder.finish());
   engine = catalog.engine;
@@ -55,6 +56,32 @@ it('keeps literal Other at 3/6 when switching from Top 3 to Top 2', async () => 
     },
   ]);
 });
+
+it.each(['count', 'percentile'] as const)(
+  'keeps literal Other separate under a dual %s limit', async mode => {
+    const rows = await engine.queryExplorer({
+      ...config, chartType: 'bar', xDim: 'camera', xTopN: 1, xTopMode: mode,
+      xTopPercentile: 50, topMode: mode, topPercentile: 80,
+    }, { ...createDefaultFilters(), yearTo: 2022 });
+    expect(rows).toMatchObject([
+      { series_val: 'Other', row_count: 3, denominator_count: 6, metric_val: 50 },
+      { series_val: 'A', row_count: 2, denominator_count: 6, metric_val: 33.33 },
+      { series_val: 'Remaining keywords', series_is_remainder: true, row_count: 1 },
+    ]);
+    expect(rows[0].series_is_remainder).toBeUndefined();
+  }
+);
+
+it.each(['count', 'percentile'] as const)(
+  'breaks a primary %s ranking tie by label after counting each photo once', async mode => {
+    const rows = await engine.queryExplorer({
+      ...config, chartType: 'bar', xDim: 'camera', metric: 'count', sortOrder: 'metric_desc',
+      xTopMode: mode, xTopN: 1, xTopPercentile: 50,
+    }, { ...createDefaultFilters(), yearFrom: 2023 });
+    // Both cameras have three photos. B has more keyword assignments.
+    expect([...new Set(rows.map(row => row.x_val))]).toEqual(['Camera A']);
+  }
+);
 
 it.each(['count', 'percentile'] as const)(
   'keeps exact X and Y medians separate with a %s series limit', async topMode => {

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { ExplorerChartConfig } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DuckDbEngine } from '../duckdbEngine';
@@ -365,4 +366,52 @@ describe('bundled sample snapshot', () => {
     const counts = rows.map(r => Number(r.metric_val));
     expect(counts).toEqual([...counts].sort((a, b) => b - a));
   });
+
+  it('applies separate primary category and breakdown series limits in DuckDB', async () => {
+    const limitedBoth = await engine.queryExplorer({
+      chartType: 'stacked_hbar', xDim: 'camera', yDim: 'lens', breakdownDim: 'lens',
+      metric: 'count', xTopN: 3, topN: 2, sortOrder: 'metric_desc', hideUnknown: true,
+    }, defaults);
+    expect(new Set(limitedBoth.map(r => r.x_val)).size).toBe(3);
+    const limitedBothSeries = new Set(limitedBoth.map(r => r.series_val));
+    expect(limitedBothSeries.size).toBeLessThanOrEqual(3);
+    expect(limitedBothSeries.has('Other')).toBe(true);
+
+    const wideSecondary = await engine.queryExplorer({
+      chartType: 'stacked_hbar', xDim: 'lens', yDim: 'camera', breakdownDim: 'camera',
+      metric: 'count', xTopN: 5, topN: 50, sortOrder: 'metric_desc', hideUnknown: true,
+    }, defaults);
+    expect(new Set(wideSecondary.map(r => r.x_val)).size).toBe(5);
+    expect(new Set(wideSecondary.map(r => r.series_val)).has('Other')).toBe(false);
+
+  });
+
+  it.each([
+    ['dim_asc', 'count'],
+    ['dim_desc', 'count'],
+    ['metric_asc', 'count'],
+    ['metric_desc', 'count'],
+    ['dim_asc', 'percentile'],
+    ['dim_desc', 'percentile'],
+    ['metric_asc', 'percentile'],
+    ['metric_desc', 'percentile'],
+  ] as const)('keeps primary categories with %s and a %s limit after adding lenses',
+    async (sortOrder, topMode) => {
+      const config: ExplorerChartConfig = {
+        chartType: 'bar', xDim: 'camera', yDim: 'lens', breakdownDim: 'none',
+        metric: 'count', topN: 3, topMode, topPercentile: 50, sortOrder, hideUnknown: true,
+      };
+      const single = await engine.queryExplorer(config, defaults);
+      const grouped = await engine.queryExplorer({
+        ...config, breakdownDim: 'lens', xTopN: 3, xTopMode: topMode, xTopPercentile: 50,
+      }, defaults);
+      expect(single.length).toBeGreaterThan(1);
+      const totals = new Map<string, number>();
+      for (const row of grouped) {
+        totals.set(row.x_val, (totals.get(row.x_val) ?? 0) + row.row_count);
+      }
+      expect([...totals]).toEqual(single.map(row => [row.x_val, row.row_count]));
+    }
+  );
+
 });

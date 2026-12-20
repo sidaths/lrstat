@@ -107,6 +107,8 @@ it.each([
   '#/gear?kw=%XX', '#/gear?media=bad', '#/gear?none=__proto__',
   '#/cleanup?v.field=constructor', '#/gear?unknown=1', '#/gear?cam=%00',
   '#/explorer?e.top=51', '#/explorer?e.top=1', '#/explorer?e.m=not_a_metric', '#/explorer?e.top=150p', '#/gear?y=0',
+  '#/explorer?e.x=camera&e.by=lens&e.xtop=0', '#/explorer?e.x=camera&e.by=lens&e.xtop=51',
+  '#/explorer?e.x=camera&e.by=lens&e.xtop=150p',
   '#/explorer?e.median=y', '#/explorer?e.type=line&e.median=y',
   '#/explorer?e.type=line&e.m=avg_iso&e.median=x', '#/explorer?e.type=area&e.median=bogus',
   '#/gear?d=2024-02-30', '#/gear?d=0000-01-01', '#/gear?d=2023-06-30..2023-03-01',
@@ -194,6 +196,32 @@ it('keeps category Top 1 and ignores inactive limits in map links', () => {
   roundTrip('#/explorer?e.type=hbar&e.x=lens&e.by=none&e.top=1');
   const map = parseUrlState('#/explorer?e.type=world_map&e.top=200').state;
   expect(formatHash(map)).toBe('#/explorer?e.type=world_map&e.x=country');
+});
+
+it('round trips an unlimited primary selection', () => {
+  const { explorer } = roundTrip('#/explorer?e.type=pie&e.x=camera&e.top=all');
+  expect(explorer.topMode).toBe('all');
+  const { warning, state } = parseUrlState('#/explorer?e.type=bar&e.x=camera&e.by=lens&e.top=all');
+  expect(warning).toBe(true);
+  expect(state.explorer.topMode).toBeUndefined();
+});
+
+it('round trips separate primary category limits and omits them when inactive', () => {
+  const count = roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=50&e.xtop=15');
+  expect(count.explorer).toMatchObject({ xTopN: 15, topN: 50 });
+  expect(count.explorer.xTopMode).toBeUndefined();
+
+  const pct = roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=25&e.xtop=80p');
+  expect(pct.explorer).toMatchObject({ xTopMode: 'percentile', xTopPercentile: 80, topN: 25 });
+  expect(pct.explorer.xTopN).toBeUndefined();
+
+  const fixedX = parseUrlState('#/explorer?e.type=stacked_bar&e.x=year&e.by=camera&e.xtop=5').state;
+  expect(fixedX.explorer.xTopN).toBeUndefined();
+  expect(formatHash(fixedX)).not.toContain('e.xtop');
+
+  const singleDim = parseUrlState('#/explorer?e.type=hbar&e.x=camera&e.by=none&e.xtop=5').state;
+  expect(singleDim.explorer.xTopN).toBeUndefined();
+  expect(formatHash(singleDim)).not.toContain('e.xtop');
 });
 
 it('round trips disjoint year selections and rejects invalid lists', () => {

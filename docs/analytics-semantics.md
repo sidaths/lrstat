@@ -135,11 +135,17 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
-Rank only when the interface offers a limit. A camera breakdown ranks
-cameras across all cities, so every matching city still contributes to
-the chart and reference lines. A fixed axis, country map or standalone
-table has no implicit category cap. Percentile controls target a fraction
-of the filtered population, up to the advertised 50 categories or series.
+Choose the primary categories before ranking breakdown series. With cities
+on X and cameras in the breakdown, **All** ranks cameras across all matching
+cities. Select three cities and the series ranking, remainder and medians
+use those cities alone. The category limit follows X when a chart change
+adds or removes a breakdown. A fixed axis, country map or standalone table
+has no implicit category cap.
+
+Top Percentile takes the most frequent values until their counts reach
+the chosen share of the population, up to 50 categories or series. Sorting
+changes their display order. Top N selects categories in the requested
+order and ranks breakdown series by volume.
 
 Explorer and Custom Board display 200 grouped rows per table page.
 Compute series, percentages and cumulative totals before paging, with

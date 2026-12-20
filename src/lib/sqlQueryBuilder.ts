@@ -1,3 +1,9 @@
+import {
+  canLimitExplorerCategories,
+  explorerLimitTarget,
+  normalizeLimitCount,
+  normalizeLimitPercentile,
+} from './explorerRules';
 import type {
   CleanupRules,
   FieldCleanupRules,
@@ -1022,13 +1028,13 @@ function buildFromWithUnnest(
   return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
 }
 
-function topFractionSql(config: ExplorerChartConfig): string {
-  const pct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
+function topFractionSql(percentile?: number): string {
+  const pct = normalizeLimitPercentile(percentile);
   return (pct / 100).toFixed(4);
 }
 
 function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
-  const topN = Math.max(2, Math.min(50, config.topN));
+  const topN = normalizeLimitCount(config.topN, 'series');
   const counts = `series_counts AS (
   SELECT b_raw, COUNT(*) AS cnt
   FROM base
@@ -1053,7 +1059,7 @@ series_ranked AS (
 top_series AS (
   SELECT b_raw
   FROM series_ranked
-  WHERE prev_cum < total_cnt * ${topFractionSql(config)}
+  WHERE prev_cum < total_cnt * ${topFractionSql(config.topPercentile)}
   ORDER BY cnt DESC, b_raw ASC
   LIMIT 50
 )`
@@ -1117,24 +1123,6 @@ remainder_label AS (
 )`;
 }
 
-function isCalendarAxis(dim: DimensionKey): boolean {
-  return dim === 'year' || dim === 'year_month';
-}
-
-/** Keep Explorer controls in sync with what the query actually ranks. */
-export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'categories' | null {
-  const { chartType, xDim, breakdownDim } = config;
-  if (chartType === 'heatmap') return null;
-  if (breakdownDim !== 'none' && breakdownDim !== xDim) return 'series';
-  if (
-    chartType === 'world_map' || chartType === 'table' || isCalendarAxis(xDim) ||
-    xDim === 'month' || xDim === 'day_of_week' || xDim === 'hour' ||
-    xDim === 'crop_factor' || xDim === 'sensor_format' || xDim === 'camera_type' ||
-    xDim.endsWith('_bucket')
-  ) return null;
-  return 'categories';
-}
-
 // A photo can contribute to several X categories or to several labels
 // grouped into the remainder. Count its reading once per displayed series, even
 // when two photos have the same value. Ordinary dimensions need no IDs.
@@ -1190,17 +1178,19 @@ export function buildExplorerQuery(
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
   const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
   const sortDirection = sortOrder === 'metric_desc' || sortOrder === 'dim_desc' ? 'DESC' : 'ASC';
+  const orderCategories = (metric: string, dimension: DimensionSpec, label = 'x_val') =>
+    `${sortByMetric ? metric : dimension.orderExpr} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
-    const rankCategories = !isCumulative && explorerLimitTarget(config) === 'categories';
+    const rankCategories =
+      !isCumulative && explorerLimitTarget(config) === 'categories' && config.topMode !== 'all';
     const limitSql = rankCategories
-      ? `LIMIT ${Math.max(1, Math.min(50, Math.trunc(config.topN)))}`
+      ? `LIMIT ${normalizeLimitCount(config.topN, 'categories')}`
       : pageLimit;
 
-    const sortExpr = sortByMetric ? 'metric_val' : xSpec.orderExpr;
-    const orderBy = `${sortExpr} ${sortDirection} NULLS LAST, x_val ASC NULLS LAST`;
+    const orderBy = orderCategories('metric_val', xSpec);
 
     // Both limits describe a subset of the same filtered population. The
     // percentile query has already removed categories by the final SELECT.
@@ -1248,7 +1238,7 @@ ranked AS (
 ),
 filtered AS (
   SELECT * FROM ranked
-  WHERE prev_cum < total_cnt * ${topFractionSql(config)}
+  WHERE prev_cum < total_cnt * ${topFractionSql(config.topPercentile)}
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
 )` : '';
@@ -1285,9 +1275,13 @@ ORDER BY ${orderBy}
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
   const aggregateSortMetric = sortByMetric && kind !== 'count' && kind !== 'share';
-  const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
-  const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
-  const rankUniqueEntries = bSpec.unnestColumn !== undefined && sortByMetric;
+  const xMetric = aggregateSortMetric ? 'x_metric' : 'x_total';
+  const xOrderExpr = orderCategories(xMetric, bOrderSpec, 'b.x_val');
+  const canRankX = !isCumulative && canLimitExplorerCategories(config);
+  const useXPercentile = canRankX && config.xTopMode === 'percentile';
+  const useXCount = canRankX && !useXPercentile && config.xTopN !== undefined;
+  const rankXCategories = useXPercentile || useXCount;
+  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByMetric || rankXCategories);
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
@@ -1325,25 +1319,91 @@ FROM periods b
 CROSS JOIN series s
 LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val
   AND c.series_val IS NOT DISTINCT FROM s.series_val
-ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('s')}
+ORDER BY ${xOrderExpr}, row_count DESC, ${seriesOrder('s')}
 ${pageLimit}
 `.trim();
   }
 
-  // Top N ranks series only. A dimension sort needs no second aggregation.
-  // Keyword and collection breakdowns can repeat an entry within one X value.
-  // Keep those memberships in the series while ranking X by unique entries.
-  const xRankSource = rankUniqueEntries
-    ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
-    : 'base';
-  const ranked = sortByMetric ? `
+  let ranked: string;
+  if (rankXCategories) {
+    const conditions = config.hideUnknown
+      ? [xSpec.unknownFilterExpr, bSpec.unknownFilterExpr].filter((expr): expr is string => !!expr)
+      : [];
+    const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions);
+    const xRankSource = rankUniqueEntries
+      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM raw_base)'
+      : 'raw_base';
+    const xTotalsCte = `x_totals AS (
+  SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
+  FROM ${xRankSource}
+  GROUP BY x_val
+)`;
+    const topXCte = useXPercentile
+      ? `x_ranked AS (
+  SELECT
+    x_val,
+    x_total,
+    SUM(x_total) OVER () AS total_cnt,
+    COALESCE(
+      SUM(x_total) OVER (
+        ORDER BY x_total DESC, x_val ASC NULLS LAST
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ),
+      0
+    ) AS prev_cum
+  FROM x_totals
+),
+top_x AS (
+  SELECT x_val
+  FROM x_ranked
+  WHERE prev_cum < total_cnt * ${topFractionSql(config.xTopPercentile)}
+  ORDER BY x_total DESC, x_val ASC NULLS LAST
+  LIMIT 50
+)`
+      : `top_x AS (
+  SELECT x_val
+  FROM x_totals
+  ORDER BY ${orderCategories(xMetric, xSpec)}
+  LIMIT ${normalizeLimitCount(config.xTopN!, 'categories')}
+)`;
+    ranked = `
+WITH raw_base AS (
+  SELECT
+    ${bSpec.selectExpr} AS b_raw,
+    ${columns.join(', ')}
+  ${fromSql}
+),
+${xTotalsCte},
+${topXCte},
+base AS (
+  SELECT rb.*
+  FROM raw_base rb
+  SEMI JOIN top_x tx ON rb.x_val IS NOT DISTINCT FROM tx.x_val
+),
+${buildTopSeriesCtesSql(config)},
+bucketed AS (
+  SELECT
+    * EXCLUDE (b_raw),
+    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
+  FROM base
+),
+${remainderLabelCtes(config.breakdownDim)}`;
+  } else {
+    // Top N ranks series only. A dimension sort needs no second aggregation.
+    // Keyword and collection breakdowns can repeat an entry within one X value.
+    // Keep those memberships in the series while ranking X by unique entries.
+    const xRankSource = rankUniqueEntries
+      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
+      : 'base';
+    ranked = sortByMetric ? `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
 )` : breakdownCtes;
-  const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('b')}`;
+  }
+  const orderBy = `${xOrderExpr}, row_count DESC, ${seriesOrder('b')}`;
   const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
   const cells = `

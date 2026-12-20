@@ -70,6 +70,51 @@ it.each([['none', 1], ['camera', 2], ['camera', 10]] as const)(
         ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'lens', breakdownDim, topN,
       },
     }));
-    expect(html).toContain(`min="${Math.min(3, topN)}" max="50" value="${topN}"`);
+    expect(html).toContain(`min="${breakdownDim === 'none' ? 1 : 2}" max="50" value="${topN}"`);
   }
 );
+
+it('renders separate primary category and breakdown limit controls when applicable', () => {
+  const dualCount = renderToStaticMarkup(createElement(ExplorerView, {
+    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar', xDim: 'camera',
+      breakdownDim: 'lens', xTopN: 15, topN: 50,
+    },
+  }));
+  expect(dualCount).toMatch(/id="exp-x-topn"[^>]*value="15"/);
+  expect(dualCount).toMatch(/id="exp-topn"[^>]*value="50"/);
+  expect(dualCount).toContain('aria-label="Category limit mode"');
+
+  const dualPct = renderToStaticMarkup(createElement(ExplorerView, {
+    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar', xDim: 'camera',
+      breakdownDim: 'lens', xTopMode: 'percentile', xTopPercentile: 80, topN: 25,
+    },
+  }));
+  expect(dualPct).toContain('Top Percentile categories (80%, max 50)');
+  expect(dualPct).toMatch(/id="exp-x-topn"[^>]*value="80"/);
+  expect(dualPct).toMatch(/id="exp-topn"[^>]*value="25"/);
+
+  const allCategories = renderToStaticMarkup(createElement(ExplorerView, {
+    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar', xDim: 'camera',
+      breakdownDim: 'lens', topN: 10,
+    },
+  }));
+  expect(allCategories).toContain('Primary (X) categories (All)');
+  expect(allCategories).not.toContain('id="exp-x-topn"');
+  expect(allCategories).toMatch(/id="exp-topn"[^>]*value="10"/);
+
+  const fixedX = renderToStaticMarkup(createElement(ExplorerView, {
+    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', xDim: 'year',
+      breakdownDim: 'camera', topN: 10,
+    },
+  }));
+  expect(fixedX).not.toContain('aria-label="Category limit mode"');
+  expect(fixedX).not.toContain('id="exp-x-topn"');
+});

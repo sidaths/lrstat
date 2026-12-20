@@ -719,6 +719,38 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
 });
 
+test('Explorer preserves primary limits across controls and keyboard gestures', async t => {
+  const url = '#/explorer?sample=1&e.type=bar&e.x=camera&e.by=lens&e.top=2&e.xtop=1';
+  const page = await start(t, url);
+  const waitLimit = (key, value) => page.waitForFunction(([key, value]) =>
+    new URLSearchParams(location.hash.split('?')[1]).get(key) === value, [key, value]);
+
+  for (const [id, key, min] of [['exp-x-topn', 'e.xtop', 1], ['exp-topn', 'e.top', 2]]) {
+    const slider = page.locator('#' + id);
+    assert.equal(await slider.inputValue(), String(min));
+    await slider.press('ArrowRight');
+    await waitLimit(key, String(min + 1));
+    await slider.press('Home');
+    await waitLimit(key, String(min));
+    assert.equal(await slider.inputValue(), String(min));
+  }
+
+  const choose = async (id, name) => {
+    await page.locator('#exp-' + id).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  for (const [xtop, top] of [['3', '3'], ['70p', '70p'], [null, 'all']]) {
+    const params = new URLSearchParams(url.split('?')[1]);
+    params.set('e.top', '6');
+    if (xtop) params.set('e.xtop', xtop);
+    else params.delete('e.xtop');
+    await page.goto(origin + '/#/explorer?' + params);
+    await choose('chart-type', 'Donut / Pie');
+    await waitLimit('e.top', top);
+    await waitLimit('e.xtop', null);
+  }
+});
+
 async function readHeatmap(plot) {
   const page = plot.page();
   const host = await plot.elementHandle();

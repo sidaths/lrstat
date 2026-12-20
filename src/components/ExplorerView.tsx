@@ -23,12 +23,17 @@ import {
   METRIC_GROUPS,
   SORT_ORDER_GROUPS,
 } from '../lib/explorerOptions';
-import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
+import {
+  canLimitExplorerCategories,
+  editExplorer,
+  explorerLimitTarget,
+  metricIssue,
+  supportsBreakdown,
+} from '../lib/explorerRules';
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { countUnit, denominatorScope, metricLabel } from '../lib/metricPresentation';
 import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
-import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
 import {
   getPresetChartTone,
@@ -252,14 +257,33 @@ const RANGE_KEYS = [
 ];
 
 interface ExplorerLimitProps {
-  config: ExplorerChartConfig;
+  id: string;
   target: NonNullable<ReturnType<typeof explorerLimitTarget>>;
-  patch: (changes: Partial<ExplorerChartConfig>) => void;
+  mode: 'all' | 'count' | 'percentile';
+  countValue: number;
+  percentileValue: number;
+  allowAll?: boolean;
+  labelPrefix?: string;
+  modeGroupLabel: string;
+  onModeChange: (mode: 'all' | 'count' | 'percentile') => void;
+  onCommit: (value: number) => void;
 }
 
-function ExplorerLimit({ config, target, patch }: ExplorerLimitProps) {
-  const percentile = config.topMode === 'percentile';
-  const value = percentile ? config.topPercentile ?? 90 : config.topN;
+function ExplorerLimit({
+  id,
+  target,
+  mode,
+  countValue,
+  percentileValue,
+  allowAll = false,
+  labelPrefix,
+  modeGroupLabel,
+  onModeChange,
+  onCommit,
+}: ExplorerLimitProps) {
+  const percentile = mode === 'percentile';
+  const isAll = mode === 'all';
+  const value = percentile ? percentileValue : countValue;
   const [preview, setPreview] = useState<number>();
   const gesture = useRef<'pointer' | 'keyboard' | 'cancelled' | null>(null);
   const shown = preview ?? value;
@@ -280,7 +304,7 @@ function ExplorerLimit({ config, target, patch }: ExplorerLimitProps) {
   }, []);
 
   function commit(next: number) {
-    if (next !== value) patch(percentile ? { topPercentile: next } : { topN: next });
+    if (next !== value) onCommit(next);
   }
 
   function finish() {
@@ -294,44 +318,61 @@ function ExplorerLimit({ config, target, patch }: ExplorerLimitProps) {
       <div style={{
         display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6,
       }}>
-        <label htmlFor="exp-topn">
-          {percentile ? `Top Percentile (${shown}%, max 50)` : `Top N ${target} (${shown})`}
-        </label>
-        <div className="segmented" role="group" aria-label="Series limit mode">
-          <button type="button" aria-pressed={!percentile} onClick={() => patch({ topMode: 'count' })}>
+        {isAll ? (
+          <span style={{ fontSize: 12, fontWeight: 600 }}>
+            {labelPrefix ?? `Top N ${target}`} (All)
+          </span>
+        ) : (
+          <label htmlFor={id}>
+            {percentile
+              ? labelPrefix
+                ? `Top Percentile ${target} (${shown}%, max 50)`
+                : `Top Percentile (${shown}%, max 50)`
+              : `Top N ${target} (${shown})`}
+          </label>
+        )}
+        <div className="segmented" role="group" aria-label={modeGroupLabel}>
+          {allowAll && (
+            <button type="button" aria-pressed={isAll} onClick={() => onModeChange('all')}>
+              All
+            </button>
+          )}
+          <button type="button" aria-pressed={mode === 'count'} onClick={() => onModeChange('count')}>
             Top N
           </button>
           <button
             type="button"
             aria-pressed={percentile}
-            onClick={() => patch({ topMode: 'percentile', topPercentile: config.topPercentile ?? 90 })}
+            onClick={() => onModeChange('percentile')}
           >
             Percentile
           </button>
         </div>
       </div>
-      <input
-        id="exp-topn"
-        type="range"
-        min={percentile ? 50 : Math.min(3, value)}
-        max={percentile ? 99 : 50}
-        value={shown}
-        onPointerDown={() => { gesture.current = 'pointer'; }}
-        onPointerUp={finish}
-        onPointerCancel={() => { gesture.current = null; setPreview(undefined); }}
-        onKeyDown={e => {
-          if (!e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && RANGE_KEYS.includes(e.key)) {
-            gesture.current = 'keyboard';
-          }
-        }}
-        onKeyUp={e => { if (RANGE_KEYS.includes(e.key)) finish(); }}
-        onBlur={finish}
-        onChange={e => {
-          const next = e.currentTarget.valueAsNumber;
-          if (!gesture.current) commit(next);
-          else if (gesture.current !== 'cancelled') setPreview(next);
-        }}
-      />
+      {!isAll && (
+        <input
+          id={id}
+          type="range"
+          min={percentile ? 50 : target === 'series' ? 2 : 1}
+          max={percentile ? 99 : 50}
+          value={shown}
+          onPointerDown={() => { gesture.current = 'pointer'; }}
+          onPointerUp={finish}
+          onPointerCancel={() => { gesture.current = null; setPreview(undefined); }}
+          onKeyDown={e => {
+            if (!e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && RANGE_KEYS.includes(e.key)) {
+              gesture.current = 'keyboard';
+            }
+          }}
+          onKeyUp={e => { if (RANGE_KEYS.includes(e.key)) finish(); }}
+          onBlur={finish}
+          onChange={e => {
+            const next = e.currentTarget.valueAsNumber;
+            if (!gesture.current) commit(next);
+            else if (gesture.current !== 'cancelled') setPreview(next);
+          }}
+        />
+      )}
       {percentile && (
         <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           Targets {shown}% coverage (up to 50 {target})
@@ -366,6 +407,9 @@ export function ExplorerView({
       topN: config.topN,
       topMode: config.topMode,
       topPercentile: config.topPercentile,
+      xTopN: config.xTopN,
+      xTopMode: config.xTopMode,
+      xTopPercentile: config.xTopPercentile,
       sortOrder: config.sortOrder,
       hideUnknown: config.hideUnknown,
     }),
@@ -379,6 +423,9 @@ export function ExplorerView({
       config.topN,
       config.topMode,
       config.topPercentile,
+      config.xTopN,
+      config.xTopMode,
+      config.xTopPercentile,
       config.sortOrder,
       config.hideUnknown,
     ]
@@ -541,14 +588,8 @@ export function ExplorerView({
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
-  const patch = (p: Partial<ExplorerChartConfig>) => {
-    const next = configureExplorer({ ...config, ...p });
-    // A map can seed Top 200 and Top 1 is valid only for categories.
-    // Switching charts should show the same limit that the query applies.
-    const target = explorerLimitTarget(next);
-    if (target) next.topN = Math.min(50, Math.max(target === 'series' ? 2 : 1, next.topN));
-    onChangeConfig(next);
-  };
+  const patch = (change: Partial<ExplorerChartConfig>) =>
+    onChangeConfig(editExplorer(config, change));
 
   return (
     <div className="explorer-layout">
@@ -716,8 +757,59 @@ export function ExplorerView({
           </div>
         )}
 
+        {limitTarget === 'series' && canLimitExplorerCategories(config) && (
+          <ExplorerLimit
+            id="exp-x-topn"
+            target="categories"
+            allowAll
+            labelPrefix="Primary (X) categories"
+            modeGroupLabel="Category limit mode"
+            mode={config.xTopMode === 'percentile' ? 'percentile' : config.xTopN !== undefined ? 'count' : 'all'}
+            countValue={config.xTopN ?? 15}
+            percentileValue={config.xTopPercentile ?? 90}
+            onModeChange={(nextMode) => {
+              if (nextMode === 'all') {
+                patch({ xTopN: undefined, xTopMode: undefined, xTopPercentile: undefined });
+              } else if (nextMode === 'percentile') {
+                patch({ xTopMode: 'percentile', xTopPercentile: config.xTopPercentile ?? 90, xTopN: undefined });
+              } else {
+                patch({ xTopMode: 'count', xTopN: config.xTopN ?? 15, xTopPercentile: undefined });
+              }
+            }}
+            onCommit={(next) =>
+              patch(
+                config.xTopMode === 'percentile'
+                  ? { xTopPercentile: next }
+                  : { xTopN: next }
+              )
+            }
+          />
+        )}
+
         {limitTarget && (
-          <ExplorerLimit config={config} target={limitTarget} patch={patch} />
+          <ExplorerLimit
+            id="exp-topn"
+            target={limitTarget}
+            allowAll={limitTarget === 'categories'}
+            modeGroupLabel={limitTarget === 'categories' ? 'Category limit mode' : 'Series limit mode'}
+            mode={config.topMode ?? 'count'}
+            countValue={config.topN}
+            percentileValue={config.topPercentile ?? 90}
+            onModeChange={(nextMode) => {
+              if (nextMode === 'percentile') {
+                patch({ topMode: 'percentile', topPercentile: config.topPercentile ?? 90 });
+              } else {
+                patch({ topMode: nextMode });
+              }
+            }}
+            onCommit={(next) =>
+              patch(
+                config.topMode === 'percentile'
+                  ? { topPercentile: next }
+                  : { topN: next }
+              )
+            }
+          />
         )}
 
         <label className="filter-toggle">

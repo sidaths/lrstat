@@ -210,8 +210,11 @@ export interface ExplorerChartConfig {
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
   topN: number;
-  topMode?: TopSeriesMode;
+  topMode?: TopSeriesMode | 'all';
   topPercentile?: number;
+  xTopN?: number;
+  xTopMode?: TopSeriesMode;
+  xTopPercentile?: number;
   sortOrder: SortOrder;
   hideUnknown: boolean;
   colorScale?: ColorScaleMode;

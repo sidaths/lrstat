@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
-import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
-import { chartIssue } from '../lib/explorerRules';
+import { canLimitExplorerCategories, chartIssue, explorerLimitTarget } from '../lib/explorerRules';
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 
 interface Result {
@@ -58,10 +57,22 @@ export function useExplorerData(config: ExplorerChartConfig, filters: GlobalFilt
   // label with the last result, even if the replacement query fails.
   const current = result?.config === config && result.filters === filters ? result : null;
   const rows = current?.rows ?? noRows;
-  const ranked = rows.length && config.metric !== 'cumulative' && explorerLimitTarget(config) === 'categories';
-  const limitNote = !ranked ? '' : config.topMode === 'percentile'
-    ? ` · ${config.topPercentile ?? 90}% target (max 50)`
-    : rows.length >= config.topN ? ` · Top ${config.topN}` : '';
+  const limitTarget = explorerLimitTarget(config);
+  const rankedCategories = rows.length > 0 && config.metric !== 'cumulative' && limitTarget === 'categories';
+  const rankedPrimary = rows.length > 0 && limitTarget === 'series' && canLimitExplorerCategories(config);
+  let limitNote = '';
+  if (rankedCategories && config.topMode !== 'all') {
+    limitNote = config.topMode === 'percentile'
+      ? ` · ${config.topPercentile ?? 90}% target (max 50)`
+      : rows.length >= config.topN ? ` · Top ${config.topN}` : '';
+  } else if (rankedPrimary) {
+    if (config.xTopMode === 'percentile') {
+      limitNote = ` · ${config.xTopPercentile ?? 90}% X target (max 50)`;
+    } else if (config.xTopN !== undefined) {
+      const distinctX = new Set(rows.map((r) => r.x_val)).size;
+      if (distinctX >= config.xTopN) limitNote = ` · Top ${config.xTopN}`;
+    }
+  }
   return {
     rows,
     limitNote,

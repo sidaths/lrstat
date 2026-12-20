@@ -2,12 +2,11 @@ import type { CleanupRules, ExplorerChartConfig, GlobalFilters, GpsViewportBound
 import {
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
-  explorerLimitTarget,
 } from './sqlQueryBuilder';
 import {
   CHART_TYPES, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
-import { configureExplorer, supportsBreakdown } from './explorerRules';
+import { canLimitExplorerCategories, configureExplorer, explorerLimitTarget, supportsBreakdown } from './explorerRules';
 import {
   compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
 } from './dateFilters';
@@ -143,7 +142,12 @@ function writeExplorer(q: Writer, c: ExplorerChartConfig) {
   q.set('e.m', c.metric, d.metric);
   if (explorerLimitTarget(c)) {
     if (c.topMode === 'percentile') q.set('e.top', (c.topPercentile ?? 90) + 'p');
+    else if (c.topMode === 'all') q.set('e.top', 'all');
     else q.set('e.top', String(c.topN), String(d.topN));
+  }
+  if (explorerLimitTarget(c) === 'series' && canLimitExplorerCategories(c)) {
+    if (c.xTopMode === 'percentile') q.set('e.xtop', (c.xTopPercentile ?? 90) + 'p');
+    else if (c.xTopN !== undefined) q.set('e.xtop', String(c.xTopN));
   }
   q.set('e.sort', c.sortOrder, d.sortOrder);
   if (!c.hideUnknown) q.set('e.unk', '1');
@@ -349,11 +353,22 @@ function readExplorer(q: Reader) {
   const target = explorerLimitTarget(config);
   const top = q.one('e.top');
   if (top && target) {
-    if (/^[5-9]\dp$/.test(top)) {
+    if (top === 'all' && target === 'categories') {
+      config.topMode = 'all';
+    } else if (/^[5-9]\dp$/.test(top)) {
       config.topMode = 'percentile';
       config.topPercentile = Number(top.slice(0, -1));
     } else if (/^\d{1,2}$/.test(top) && Number(top) >= (target === 'series' ? 2 : 1) && Number(top) <= 50) {
       config.topN = Number(top);
+    } else q.warning = true;
+  }
+  const xtop = q.one('e.xtop');
+  if (xtop && target === 'series' && canLimitExplorerCategories(config)) {
+    if (/^[5-9]\dp$/.test(xtop)) {
+      config.xTopMode = 'percentile';
+      config.xTopPercentile = Number(xtop.slice(0, -1));
+    } else if (/^\d{1,2}$/.test(xtop) && Number(xtop) >= 1 && Number(xtop) <= 50) {
+      config.xTopN = Number(xtop);
     } else q.warning = true;
   }
   return config;

@@ -12,6 +12,11 @@ it('rejects malformed chart imports before they can replace a working board', ()
     [{ ...chart, config: { ...chart.config, sortOrder: null } }],
     [{ ...chart, config: { ...chart.config, chartType: 'line', median: 'bogus' } }],
     [{ ...chart, config: { ...chart.config, chartType: 'line', median: 'y' } }],
+    [{ ...chart, config: { ...chart.config, topMode: 'bogus' } }],
+    [{ ...chart, config: { ...chart.config, topPercentile: 'bad' } }],
+    [{ ...chart, config: { ...chart.config, xTopN: 'bad' } }],
+    [{ ...chart, config: { ...chart.config, xTopMode: 'bogus' } }],
+    [{ ...chart, config: { ...chart.config, xTopPercentile: null } }],
   ]) {
     expect(() => parseWorkspaceImport(JSON.stringify({ savedCharts }), current)).toThrow(/chart/i);
   }
@@ -52,4 +57,49 @@ it('keeps retired metric names available to the editor for an explicit replaceme
   const retired = { ...chart, config: { ...chart.config, metric: 'keeper_rate' } };
   const imported = parseWorkspaceImport(JSON.stringify({ savedCharts: [retired] }), current);
   expect(imported.savedCharts[0].config.metric).toBe('keeper_rate');
+});
+
+it('restores and imports saved charts with separate primary category limits', () => {
+  const current = createDefaultWorkspace();
+  const [first, second] = current.savedCharts;
+  first.config = {
+    ...first.config,
+    chartType: 'stacked_hbar',
+    xDim: 'camera',
+    breakdownDim: 'lens',
+    xTopN: 15,
+    topN: 50,
+  };
+  second.config = {
+    ...second.config,
+    chartType: 'stacked_hbar',
+    xDim: 'camera',
+    breakdownDim: 'lens',
+    xTopMode: 'percentile',
+    xTopPercentile: 80,
+    topN: 25,
+  };
+  const json = JSON.stringify(current);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
+  expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
+});
+
+it.each([
+  [{ xTopN: 0, topN: 1 }, { xTopN: 1, topN: 2 }],
+  [{ xTopN: -25, topN: 80 }, { xTopN: 1, topN: 50 }],
+  [{ xTopN: 1.9, topN: 8.8 }, { xTopN: 1, topN: 8 }],
+  [{ xTopN: 51 }, { xTopN: 50 }],
+  [{ xTopMode: 'percentile', xTopPercentile: 110 }, { xTopPercentile: 99 }],
+  [{ topMode: 'percentile', topPercentile: 22 }, { topPercentile: 50 }],
+])('normalizes saved limits %j on import and restore', (overrides, expected) => {
+  const current = createDefaultWorkspace();
+  const [chart] = current.savedCharts;
+  const saved = { ...chart, config: {
+    ...chart.config, xDim: 'camera', breakdownDim: 'lens', ...overrides,
+  } };
+  const json = JSON.stringify({ ...current, savedCharts: [saved] });
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts[0].config).toMatchObject(expected);
+  expect(parseWorkspaceImport(json, current).savedCharts[0].config).toMatchObject(expected);
 });

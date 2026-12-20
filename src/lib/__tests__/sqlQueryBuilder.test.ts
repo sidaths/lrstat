@@ -405,6 +405,67 @@ describe('sqlQueryBuilder', () => {
     expect(pctSingle).toContain('LIMIT 50');
   });
 
+  it('supports separate primary category (xTopN/xTopMode) and breakdown series limits', () => {
+    const filters = createDefaultFilters();
+    const dualCount = buildExplorerQuery(
+      {
+        chartType: 'stacked_hbar',
+        xDim: 'camera',
+        yDim: 'lens',
+        breakdownDim: 'lens',
+        metric: 'count',
+        xTopN: 15,
+        topN: 50,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(dualCount).toContain('raw_base AS (');
+    expect(dualCount).toContain('top_x AS (');
+    expect(dualCount).toContain('LIMIT 15');
+    expect(dualCount).toContain('SEMI JOIN top_x tx ON rb.x_val IS NOT DISTINCT FROM tx.x_val');
+    expect(dualCount).toContain('LIMIT 50');
+    expect(dualCount.match(/x_totals AS \(/g)).toHaveLength(1);
+
+    const dualPercentile = buildExplorerQuery(
+      {
+        chartType: 'stacked_hbar',
+        xDim: 'camera',
+        yDim: 'lens',
+        breakdownDim: 'lens',
+        metric: 'count',
+        xTopMode: 'percentile',
+        xTopPercentile: 80,
+        topN: 25,
+        sortOrder: 'metric_desc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(dualPercentile).toContain('x_ranked AS (');
+    expect(dualPercentile).toContain('prev_cum < total_cnt * 0.8000');
+    expect(dualPercentile).toContain('LIMIT 50');
+    expect(dualPercentile).toContain('LIMIT 25');
+
+    const fixedX = buildExplorerQuery(
+      {
+        chartType: 'stacked_bar',
+        xDim: 'year',
+        yDim: 'month',
+        breakdownDim: 'camera',
+        metric: 'count',
+        xTopN: 3,
+        topN: 10,
+        sortOrder: 'dim_asc',
+        hideUnknown: true,
+      },
+      filters
+    );
+    expect(fixedX).not.toContain('top_x AS (');
+    expect(fixedX).toContain('LIMIT 10');
+  });
+
   it('derives focal_length_35mm and focal_length_35mm_bucket and supports filtering/querying them', () => {
     const rules = createDefaultCleanupRules();
     const viewSql = buildCleanupViewSql(rules);

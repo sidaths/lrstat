@@ -6,6 +6,7 @@ import type {
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, DIMENSIONS, SORT_ORDERS } from './explorerOptions';
+import { normalizeExplorerLimits } from './explorerRules';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
@@ -71,7 +72,12 @@ function readableChart(chart: SavedChart): boolean {
     && (config.breakdownDim === 'none' || DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
     && (config.median === undefined || isMedianChoice(config, config.median))
-    && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN);
+    && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)
+    && (config.topMode === undefined || ['count', 'percentile', 'all'].includes(config.topMode))
+    && (config.topPercentile === undefined || Number.isFinite(config.topPercentile))
+    && (config.xTopN === undefined || Number.isFinite(config.xTopN))
+    && (config.xTopMode === undefined || config.xTopMode === 'count' || config.xTopMode === 'percentile')
+    && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile));
 }
 
 function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'import'): SavedChart[] {
@@ -96,6 +102,7 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
     }
     charts.push({
       ...card,
+      config: normalizeExplorerLimits(card.config),
       width: width === 'third' || width === 'two_thirds' || width === 'full' ? width : 'half',
       height: height === 'full' ? 'full' : 'half',
       ...(typeof row === 'number' && Number.isInteger(row) && row >= 0 ? { row } : {}),
