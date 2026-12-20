@@ -207,3 +207,65 @@ describe('GPS analytics across the antimeridian', () => {
     });
   });
 });
+
+it('reports GPS view date bounds respecting viewport bounds and filters', async () => {
+  const dated = (id: number, lat: number, lon: number, captureTime: string | null, rating = 0) =>
+    normalizeCatalogRow(
+      catalogRow({
+        id_local: id,
+        captureTime,
+        fileFormat: 'RAW',
+        rating,
+        pick: 0,
+        hasGPS: 1,
+        gpsLatitude: lat,
+        gpsLongitude: lon,
+      }),
+      lookups,
+      false
+    );
+  const encoder = createPhotoArrowAccumulator();
+  encoder.append(dated(1, 35.6, 139.7, '2019-07-01T10:00:00', 5));
+  encoder.append(dated(2, 35.7, 139.8, '2024-03-14T10:00:00', 2));
+  encoder.append(dated(3, 48.8, 2.3, '2025-10-31T10:00:00', 5));
+  encoder.append(dated(4, 35.8, 139.9, null, 5));
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const defaults = createDefaultFilters();
+    expect(await engine.queryGpsViewSummary(defaults)).toEqual({
+      total: 3, minDate: '2019-07-01', maxDate: '2025-10-31',
+    });
+    const includeUndated = { ...defaults, excludeInvalidDates: false };
+    expect(await engine.queryGpsViewSummary(includeUndated)).toEqual({
+      total: 4, minDate: '2019-07-01', maxDate: '2025-10-31',
+    });
+    const allPoints = await engine.queryGpsPoints(includeUndated);
+    expect(allPoints).toMatchObject({
+      totalPhotosInView: 4, minDate: '2019-07-01', maxDate: '2025-10-31',
+    });
+
+    const tokyo: GpsViewportBounds = { minLat: 35, maxLat: 36, minLon: 139, maxLon: 140 };
+    expect(await engine.queryGpsViewSummary(includeUndated, tokyo)).toEqual({
+      total: 3, minDate: '2019-07-01', maxDate: '2024-03-14',
+    });
+    const padded = await engine.queryGpsPoints(includeUndated, {
+      bounds: { minLat: 30, maxLat: 55, minLon: 0, maxLon: 145 },
+      countBounds: tokyo,
+    });
+    expect(padded).toMatchObject({
+      totalPhotosInView: 3, minDate: '2019-07-01', maxDate: '2024-03-14',
+    });
+
+    const highRated = { ...includeUndated, minRating: 5 };
+    expect(await engine.queryGpsViewSummary(highRated, tokyo)).toEqual({
+      total: 2, minDate: '2019-07-01', maxDate: '2019-07-01',
+    });
+    const empty = await engine.queryGpsViewSummary(
+      includeUndated,
+      { minLat: -10, maxLat: -5, minLon: -10, maxLon: -5 }
+    );
+    expect(empty).toEqual({ total: 0, minDate: null, maxDate: null });
+  } finally {
+    close();
+  }
+});

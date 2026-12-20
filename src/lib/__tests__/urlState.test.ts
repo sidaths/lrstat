@@ -59,6 +59,37 @@ it.each(['1948', '1948-', '-2024', '1948-2024'])('restores year range %s', year 
   roundTrip('#/gear?y=' + year);
 });
 
+it.each([
+  ['2023-03-01', '2023-03-01', '2023-03-01'],
+  ['2023-03-01..', '2023-03-01', null],
+  ['..2023-06-30', null, '2023-06-30'],
+  ['2023-03-01..2023-06-30', '2023-03-01', '2023-06-30'],
+])('restores date range %s', (param, dateFrom, dateTo) => {
+  const state = roundTrip('#/gear?d=' + param);
+  expect(state.filters.dateFrom).toBe(dateFrom);
+  expect(state.filters.dateTo).toBe(dateTo);
+});
+
+it('prefers d= over y= and omits y= when formatting a date range', () => {
+  const parsed = parseUrlState('#/gear?y=2022&d=2023-03-01..2023-06-30');
+  expect(parsed.warning).toBe(true);
+  expect(parsed.state.filters).toMatchObject({
+    yearFrom: null,
+    yearTo: null,
+    dateFrom: '2023-03-01',
+    dateTo: '2023-06-30',
+  });
+  expect(formatHash(parsed.state)).toBe('#/gear?d=2023-03-01..2023-06-30');
+
+  const both = createNavigation();
+  both.tab = 'gear';
+  both.filters.yearFrom = 2020;
+  both.filters.yearTo = 2024;
+  both.filters.dateFrom = '2023-03-01';
+  both.filters.dateTo = '2023-03-01';
+  expect(formatHash(both)).toBe('#/gear?d=2023-03-01');
+});
+
 it('never widens the date-line filter to the visible map or rounds boundary values', () => {
   const hash = '#/travel?bbox=-10.1234567890123,20,170,-170&v.map=gps&v.view=-25,25,165,-165';
   const { filters, travel } = roundTrip(hash);
@@ -76,6 +107,8 @@ it.each([
   '#/explorer?e.top=51', '#/explorer?e.top=1', '#/explorer?e.m=not_a_metric', '#/explorer?e.top=150p', '#/gear?y=0',
   '#/explorer?e.median=y', '#/explorer?e.type=line&e.median=y',
   '#/explorer?e.type=line&e.m=avg_iso&e.median=x', '#/explorer?e.type=area&e.median=bogus',
+  '#/gear?d=2024-02-30', '#/gear?d=0000-01-01', '#/gear?d=2023-06-30..2023-03-01',
+  '#/gear?d=..', '#/gear?d=2023-03-01..2023-06-30..2023-09-01',
 ])('reports dropped criteria on %s', hash => {
   const parsed = parseUrlState(hash);
   expect(parsed.warning).toBe(true);
@@ -159,4 +192,51 @@ it('keeps category Top 1 and ignores inactive limits in map links', () => {
   roundTrip('#/explorer?e.type=hbar&e.x=lens&e.by=none&e.top=1');
   const map = parseUrlState('#/explorer?e.type=world_map&e.top=200').state;
   expect(formatHash(map)).toBe('#/explorer?e.type=world_map&e.x=country');
+});
+
+it('round trips disjoint year selections and rejects invalid lists', () => {
+  const parsed = parseUrlState('#/overview?y=2024,2020,2024');
+  expect(parsed.warning).toBe(false);
+  expect(parsed.state.filters.years).toEqual([2020, 2024]);
+  expect(formatHash(parsed.state)).toBe('#/overview?y=2020,2024');
+
+  // Disjoint decades serialize as compact comma-separated ranges.
+  const decades = parseUrlState('#/overview?y=2000-2009,2020-2029');
+  expect(decades.warning).toBe(false);
+  expect(decades.state.filters.years).toEqual([
+    ...Array.from({ length: 10 }, (_, i) => 2000 + i),
+    ...Array.from({ length: 10 }, (_, i) => 2020 + i),
+  ]);
+  expect(formatHash(decades.state)).toBe('#/overview?y=2000-2009,2020-2029');
+
+  // Mixed single years and ranges preserve numeric order.
+  const mixed = parseUrlState('#/overview?y=2025,2020-2022,999');
+  expect(mixed.warning).toBe(false);
+  expect(mixed.state.filters.years).toEqual([999, 2020, 2021, 2022, 2025]);
+  expect(formatHash(mixed.state)).toBe('#/overview?y=999,2020-2022,2025');
+
+  // Contiguous unions normalize back to a single range / year.
+  const union = parseUrlState('#/overview?y=2020-2022,2023-2024');
+  expect(union.warning).toBe(false);
+  expect(union.state.filters.years).toEqual([]);
+  expect(union.state.filters.yearFrom).toBe(2020);
+  expect(union.state.filters.yearTo).toBe(2024);
+  expect(formatHash(union.state)).toBe('#/overview?y=2020-2024');
+
+  const duplicate = parseUrlState('#/overview?y=2020,2020');
+  expect(duplicate.warning).toBe(false);
+  expect(duplicate.state.filters.years).toEqual([]);
+  expect(formatHash(duplicate.state)).toBe('#/overview?y=2020');
+
+  for (const invalid of ['2020,abc', '2024-2020,2000', '2000-,2020', '1-2024,2025']) {
+    const bad = parseUrlState(`#/overview?y=${invalid}`);
+    expect(bad.warning).toBe(true);
+    expect(bad.state.filters.years).toEqual([]);
+  }
+
+  const override = parseUrlState('#/overview?y=2020,2024&d=2023-03-01..2023-06-30');
+  expect(override.warning).toBe(true);
+  expect(override.state.filters.years).toEqual([]);
+  expect(override.state.filters.dateFrom).toBe('2023-03-01');
+  expect(override.state.filters.dateTo).toBe('2023-06-30');
 });

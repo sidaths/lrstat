@@ -71,6 +71,9 @@ export type EditFeatureKey =
 export interface GlobalFilters {
   yearFrom: number | null;
   yearTo: number | null;
+  dateFrom: string | null;
+  dateTo: string | null;
+  years: number[];
   cameras: string[];
   excludedCameras: string[];
   camerasMatchNone: boolean;

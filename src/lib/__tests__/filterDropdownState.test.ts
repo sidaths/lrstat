@@ -1,16 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
   bulkUpdateShown,
+  compressYearRuns,
+  computeDateDecades,
   createDefaultDropdownValue,
+  filterDatePresets,
   withMissingSelections,
   gearSelection,
   toggleModelExclusion,
+  isDatePresetActive,
   isDropdownValueActive,
   resolveSearchEnter,
   selectOnlyOption,
   selectRadioOption,
+  setDateRangeBounds,
   setRangeBounds,
   toggleCheckboxOption,
+  toggleDatePreset,
   type CheckboxSectionValue,
   type FilterSectionConfig,
 } from '../filterDropdownState';
@@ -277,5 +283,172 @@ describe('filterDropdownState', () => {
     val = setRangeBounds(val, 'years', { from: 2021 });
     expect(isDropdownValueActive(sections, val)).toBe(true);
     expect(val.years).toEqual({ kind: 'range', from: 2021, to: null });
+  });
+
+  it('tracks optional inclusive date-range bounds as active', () => {
+    const sections: FilterSectionConfig[] = [
+      {
+        id: 'dates',
+        kind: 'date-range',
+        label: 'Capture Dates',
+        minDate: '2020-01-01',
+        maxDate: '2024-12-31',
+        availableYears: [2020, 2021, 2022, 2023, 2024],
+      },
+    ];
+    let val = createDefaultDropdownValue(sections);
+    expect(val.dates).toEqual({ kind: 'date-range', from: null, to: null });
+    expect(isDropdownValueActive(sections, val)).toBe(false);
+    val = setDateRangeBounds(val, 'dates', { from: '2023-03-01' });
+    expect(isDropdownValueActive(sections, val)).toBe(true);
+    expect(val.dates).toEqual({ kind: 'date-range', from: '2023-03-01', to: null });
+    val = setDateRangeBounds(val, 'dates', { to: '2023-06-30' });
+    expect(val.dates).toEqual({ kind: 'date-range', from: '2023-03-01', to: '2023-06-30' });
+    val = setDateRangeBounds(val, 'dates', { from: null, to: null });
+    expect(isDropdownValueActive(sections, val)).toBe(false);
+  });
+
+  it('filters decade and year chips and resolves Enter strictly by trailing s or prefix', () => {
+    const years = [1998, 2000, 2001, 2004, 2009, 2015, 2022, 2023, 2024];
+    const sections: FilterSectionConfig[] = [
+      { id: 'dates', kind: 'date-range', label: 'Capture Dates', availableYears: years },
+    ];
+    const draft = createDefaultDropdownValue(sections);
+
+    expect(computeDateDecades(years)).toEqual([2020, 2010, 2000, 1990]);
+    expect(filterDatePresets(years, '')).toEqual({
+      decades: [2020, 2010, 2000, 1990],
+      years: [2024, 2023, 2022, 2015, 2009, 2004, 2001, 2000, 1998],
+    });
+
+    // '2004' shows only the matching year chip and selects 2004 on Enter.
+    expect(filterDatePresets(years, '2004')).toEqual({ decades: [], years: [2004] });
+    expect(resolveSearchEnter(sections, draft, '2004')).toEqual({
+      applied: true,
+      nextValue: { dates: { kind: 'date-range', from: '2004-01-01', to: '2004-12-31' } },
+    });
+
+    // '2000' surfaces both 2000s and 2000, but Enter picks ONLY 2000 without 's'.
+    expect(filterDatePresets(years, '2000')).toEqual({ decades: [2000], years: [2000] });
+    expect(resolveSearchEnter(sections, draft, '2000')).toEqual({
+      applied: true,
+      nextValue: { dates: { kind: 'date-range', from: '2000-01-01', to: '2000-12-31' } },
+    });
+
+    // '2000s' surfaces and selects the decade.
+    expect(filterDatePresets(years, '2000s')).toEqual({ decades: [2000], years: [] });
+    expect(resolveSearchEnter(sections, draft, '2000s')).toEqual({
+      applied: true,
+      nextValue: { dates: { kind: 'date-range', from: '2000-01-01', to: '2009-12-31' } },
+    });
+    expect(resolveSearchEnter(sections, draft, '2020S')).toEqual({
+      applied: true,
+      nextValue: { dates: { kind: 'date-range', from: '2020-01-01', to: '2029-12-31' } },
+    });
+
+    // '200' / '200*' selects all matching 200* years.
+    expect(filterDatePresets(years, '200')).toEqual({
+      decades: [2000],
+      years: [2009, 2004, 2001, 2000],
+    });
+    expect(resolveSearchEnter(sections, draft, '200')).toEqual({
+      applied: true,
+      nextValue: { dates: { kind: 'date-range', from: '2000-01-01', to: '2009-12-31' } },
+    });
+    expect(resolveSearchEnter(sections, draft, '202*')).toEqual({
+      applied: true,
+      nextValue: { dates: { kind: 'date-range', from: '2022-01-01', to: '2024-12-31' } },
+    });
+
+    // Missing year '2000' without 's' must never fall back to the 2000s decade.
+    const no2000: FilterSectionConfig[] = [
+      { id: 'dates', kind: 'date-range', label: 'Capture Dates', availableYears: [2001, 2004] },
+    ];
+    expect(resolveSearchEnter(no2000, draft, '2000').applied).toBe(false);
+    expect(resolveSearchEnter(sections, draft, '198').applied).toBe(false);
+    expect(resolveSearchEnter(sections, draft, '2004s').applied).toBe(false);
+  });
+
+  it('supports Cmd/Ctrl multi-select of disjoint years and decades', () => {
+    const years = [1998, 2000, 2001, 2004, 2009, 2015, 2022, 2023, 2024];
+    const sections: FilterSectionConfig[] = [
+      { id: 'dates', kind: 'date-range', label: 'Date Range', availableYears: years },
+    ];
+    let val = createDefaultDropdownValue(sections);
+
+    // Select 2020, then Cmd/Ctrl+click 2024 -> disjoint [2020, 2024].
+    val = toggleDatePreset(val, 'dates', [2020], false);
+    expect(isDatePresetActive(val.dates, [2020])).toBe(true);
+    val = toggleDatePreset(val, 'dates', [2024], true);
+    expect(val.dates).toEqual({ kind: 'date-range', from: null, to: null, years: [2020, 2024] });
+    expect(isDatePresetActive(val.dates, [2020])).toBe(true);
+    expect(isDatePresetActive(val.dates, [2024])).toBe(true);
+    expect(isDatePresetActive(val.dates, [2022])).toBe(false);
+    expect(isDropdownValueActive(sections, val)).toBe(true);
+
+    // Cmd/Ctrl+click 2020 again -> collapses back to single year 2024.
+    val = toggleDatePreset(val, 'dates', [2020], true);
+    expect(val.dates).toEqual({ kind: 'date-range', from: '2024-01-01', to: '2024-12-31' });
+
+    // Multi-select two disjoint decades -> 2000s and 2020s both active.
+    const d2000 = Array.from({ length: 10 }, (_, i) => 2000 + i);
+    const d2020 = Array.from({ length: 10 }, (_, i) => 2020 + i);
+    val = toggleDatePreset(createDefaultDropdownValue(sections), 'dates', d2020, false);
+    val = toggleDatePreset(val, 'dates', d2000, true);
+    expect(val.dates).toEqual({
+      kind: 'date-range',
+      from: null,
+      to: null,
+      years: [...d2000, ...d2020],
+    });
+    expect(isDatePresetActive(val.dates, d2000)).toBe(true);
+    expect(isDatePresetActive(val.dates, d2020)).toBe(true);
+    expect(isDatePresetActive(val.dates, [2015])).toBe(false);
+
+    // Adjacent multi-select normalizes back to a contiguous full-year span.
+    val = toggleDatePreset(createDefaultDropdownValue(sections), 'dates', [2022], false);
+    val = toggleDatePreset(val, 'dates', [2023], true);
+    expect(val.dates).toEqual({ kind: 'date-range', from: '2022-01-01', to: '2023-12-31' });
+
+    // Editing Start/End date inputs clears disjoint multi-select.
+    val = toggleDatePreset(val, 'dates', [2020], true);
+    val = setDateRangeBounds(val, 'dates', { from: '2021-05-01' });
+    expect(val.dates).toEqual({ kind: 'date-range', from: '2021-05-01', to: null });
+
+    // Compressing sorted unique year runs.
+    expect(compressYearRuns([2024, 2020, 2022, 2021, 2020, 2025])).toEqual([
+      [2020, 2022],
+      [2024, 2025],
+    ]);
+
+    // Single decade highlights both the decade and year chips beneath it.
+    const d2010 = Array.from({ length: 10 }, (_, i) => 2010 + i);
+    val = toggleDatePreset(createDefaultDropdownValue(sections), 'dates', d2000, false);
+    expect(isDatePresetActive(val.dates, d2000)).toBe(true);
+    expect(isDatePresetActive(val.dates, [2004])).toBe(true);
+    expect(isDatePresetActive(val.dates, [2015])).toBe(false);
+
+    // Consecutive decades keep both decade chips and their years highlighted.
+    val = toggleDatePreset(val, 'dates', d2010, true);
+    expect(val.dates).toEqual({ kind: 'date-range', from: '2000-01-01', to: '2019-12-31' });
+    expect(isDatePresetActive(val.dates, d2000)).toBe(true);
+    expect(isDatePresetActive(val.dates, d2010)).toBe(true);
+    expect(isDatePresetActive(val.dates, [2004])).toBe(true);
+    expect(isDatePresetActive(val.dates, [2015])).toBe(true);
+    expect(isDatePresetActive(val.dates, d2020)).toBe(false);
+
+    // Plain-clicking a subset narrows to it instead of clearing.
+    const narrowed = toggleDatePreset(val, 'dates', d2000, false);
+    expect(narrowed.dates).toEqual({ kind: 'date-range', from: '2000-01-01', to: '2009-12-31' });
+    const narrowedYear = toggleDatePreset(narrowed, 'dates', [2004], false);
+    expect(narrowedYear.dates).toEqual({ kind: 'date-range', from: '2004-01-01', to: '2004-12-31' });
+
+    // Cmd/Ctrl-clicking a subset removes just that subset.
+    const without2010s = toggleDatePreset(val, 'dates', d2010, true);
+    expect(without2010s.dates).toEqual({ kind: 'date-range', from: '2000-01-01', to: '2009-12-31' });
+    const without2004 = toggleDatePreset(narrowed, 'dates', [2004], true);
+    expect(isDatePresetActive(without2004.dates, d2000)).toBe(false);
+    expect(isDatePresetActive(without2004.dates, [2004])).toBe(false);
+    expect(isDatePresetActive(without2004.dates, [2001])).toBe(true);
   });
 });

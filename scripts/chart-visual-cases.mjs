@@ -14,10 +14,12 @@ async function painted(plot) {
   const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
   const result = await page.waitForFunction(({ el, core: { echarts } }) => {
     const chart = echarts.getInstanceByDom(el);
-    if (!chart?.getOption()?.series?.[0]?.data?.length || !chart.getZr().animation.isFinished()
+    const zr = chart?.getZr();
+    if (!chart?.getOption()?.series?.[0]?.data?.length || !zr?.animation.isFinished()
         || chart.getWidth() !== el.clientWidth) return false;
+    zr.flush();
 
-    const items = chart.getZr().storage.getDisplayList().filter(item =>
+    const items = zr.storage.getDisplayList(true).filter(item =>
       !item.invisible && item.style.opacity !== 0);
     const box = item => {
       const rect = item.getBoundingRect().clone();

@@ -76,10 +76,25 @@ const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
   none: 'No Location Name',
 };
 
+export function isValidIsoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (y < 1) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCFullYear(y);
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export function createDefaultFilters(): GlobalFilters {
   return {
     yearFrom: null,
     yearTo: null,
+    dateFrom: null,
+    dateTo: null,
+    years: [],
     cameras: [],
     excludedCameras: [],
     camerasMatchNone: false,
@@ -567,11 +582,22 @@ export function buildWhereClause(filters: GlobalFilters): string {
   } else if (filters.media === 'videos') {
     clauses.push('is_video = TRUE');
   }
-  if (filters.yearFrom !== null) {
-    clauses.push(`year >= ${Math.trunc(filters.yearFrom)}`);
-  }
-  if (filters.yearTo !== null) {
-    clauses.push(`year <= ${Math.trunc(filters.yearTo)}`);
+  if (filters.years.length > 0) {
+    const uniqueYears = [...new Set(filters.years.map((y) => Math.trunc(y)).filter((y) => y > 0))];
+    if (uniqueYears.length > 0) {
+      clauses.push(`year IN (${uniqueYears.join(', ')})`);
+    }
+  } else {
+    if (filters.dateFrom !== null && isValidIsoDate(filters.dateFrom)) {
+      clauses.push(`capture_date >= DATE ${sqlQuote(filters.dateFrom)}`);
+    } else if (filters.yearFrom !== null) {
+      clauses.push(`year >= ${Math.trunc(filters.yearFrom)}`);
+    }
+    if (filters.dateTo !== null && isValidIsoDate(filters.dateTo)) {
+      clauses.push(`capture_date <= DATE ${sqlQuote(filters.dateTo)}`);
+    } else if (filters.yearTo !== null) {
+      clauses.push(`year <= ${Math.trunc(filters.yearTo)}`);
+    }
   }
   if (
     filters.camerasMatchNone ||

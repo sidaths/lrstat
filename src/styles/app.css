@@ -518,11 +518,17 @@ a.header-menu-item:is(:hover, :focus-visible) {
   justify-self: end;
 }
 
-/* Global Filter Bar */
-.filter-bar {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+/* Global Filter Bar & Cleanup Category Panel */
+.filter-bar,
+.card.cleanup-categories {
+  background: var(--bg-elevated);
+  background: var(--filter-bar-bg);
+  border: 1px solid var(--filter-bar-border);
   border-radius: var(--radius-md);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-surface) 60%, transparent), var(--shadow-sm);
+}
+
+.filter-bar {
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -558,6 +564,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
   inline-size: calc((100% - (var(--filter-cols) - 1) * var(--filter-col-gap) - 1px) / var(--filter-cols));
   max-inline-size: 100%;
   min-inline-size: 0;
+  gap: 5px;
 }
 
 @container (max-width: 1180px) {
@@ -694,9 +701,24 @@ a.header-menu-item:is(:hover, :focus-visible) {
   line-height: 1.2;
 }
 
+.filter-controls .sfd-field-label {
+  text-align: center;
+}
+
 .filter-controls .sfd-box {
   inline-size: 100%;
   max-inline-size: none;
+  background: var(--bg-surface);
+  border-color: var(--filter-bar-border);
+}
+
+.filter-controls .sfd-box:is(:hover, .is-open) {
+  border-color: var(--accent);
+}
+
+.filter-controls .sfd-box.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .filter-controls .sfd-trigger {
@@ -1085,7 +1107,8 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .sfd-range-field select,
-.sfd-range-field input[type='number'] {
+.sfd-range-field input[type='number'],
+.sfd-range-field input[type='date'] {
   inline-size: 100%;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -1093,6 +1116,36 @@ a.header-menu-item:is(:hover, :focus-visible) {
   padding: 5px 8px;
   font-size: 12px;
   color: var(--text-primary);
+}
+
+.sfd-year-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sfd-year-pill {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.sfd-year-pill:hover,
+.sfd-year-pill:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--accent-border);
+}
+
+.sfd-year-pill.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .sfd-footer {
@@ -1547,20 +1600,18 @@ a.header-menu-item:is(:hover, :focus-visible) {
   gap: 5px;
 }
 
-/* Reserve the update, return and clear controls' footprint in every state.
-   Wrapping the toolbar would change the fullscreen viewport being filtered. */
-.map-viewport-filter {
-  inline-size: 152px;
-}
-
+/* Let the label button hug its text while icon-only actions stay compact.
+   Narrow containers pin the mode switcher to a second row in every state so
+   toggling the filter cannot wrap the toolbar and resize a fullscreen map. */
 .map-controls .map-viewport-filter button {
   padding-inline: 5px;
 }
 
-.map-viewport-filter-btn {
-  flex: 1;
+.map-controls .map-viewport-filter .map-viewport-filter-btn {
   grid-auto-flow: column;
   justify-content: center;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
 
 .map-controls .map-viewport-filter-btn[aria-pressed='true'],
@@ -1569,6 +1620,19 @@ a.header-menu-item:is(:hover, :focus-visible) {
   border-color: var(--accent-border);
   color: var(--accent);
   box-shadow: none;
+}
+
+@container (max-width: 440px) {
+  .map-controls {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: start;
+  }
+
+  .map-controls > :last-child {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
 
 @container (max-width: 280px) {

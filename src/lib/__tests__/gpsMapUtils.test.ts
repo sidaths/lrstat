@@ -20,6 +20,7 @@ import {
   ECHARTS_MERCATOR_WORLD_BOUNDS,
   ECHARTS_MERCATOR_WORLD_CENTER,
   formatBoundsShort,
+  formatGpsDateRange,
   getMapPaintOverrides,
   getOpenFreeMapStyleUrl,
   gpsClusterLabel,
@@ -729,5 +730,24 @@ describe('gpsMapUtils', () => {
     } finally {
       chart.dispose();
     }
+  });
+
+  it('formats GPS date ranges in UTC without shifting across local timezones', () => {
+    expect(formatGpsDateRange('2024-07-14', '2024-07-14')).toBe('14 Jul 2024');
+    expect(formatGpsDateRange('2024-07-14', '2024-07-22')).toBe('14–22 Jul 2024');
+    expect(formatGpsDateRange('2024-03-14', '2024-08-22')).toBe('14 Mar – 22 Aug 2024');
+    expect(formatGpsDateRange('2019-07-01', '2025-10-31')).toBe('Jul 2019 – Oct 2025');
+    expect(formatGpsDateRange('2022-01-05', '2022-01-05')).toBe('5 Jan 2022');
+    expect(formatGpsDateRange('2024-07-22', '2024-07-14')).toBe('14–22 Jul 2024');
+
+    expect(formatGpsDateRange(null, null)).toBeNull();
+    expect(formatGpsDateRange('2024-02-30', '2024-13-01')).toBeNull();
+    expect(formatGpsDateRange('not-a-date', '2024-07-14T10:00:00')).toBeNull();
+
+    expect(formatGpsDateRange('2024-07-14', null)).toBe('14 Jul 2024');
+    expect(formatGpsDateRange(null, '2024-07-22')).toBe('22 Jul 2024');
+    expect(formatGpsDateRange('invalid', '2024-07-22')).toBe('22 Jul 2024');
+    expect(formatGpsDateRange('2024-02-29', '2024-02-29')).toBe('29 Feb 2024');
+    expect(formatGpsDateRange('2023-02-29', null)).toBeNull();
   });
 });

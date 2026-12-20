@@ -13,6 +13,8 @@
   align-self: center;
   justify-content: center;
   flex-wrap: wrap;
+  background: var(--filter-bar-track);
+  border-color: var(--filter-bar-border);
 }
 
 .cleanup-categories .segmented button {
