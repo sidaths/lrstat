@@ -186,7 +186,7 @@ export function exportWorkspaceJson(config: WorkspaceConfig | string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = original ? 'lrstat-original-workspace.json' : 'lrstat-workspace.json';
+  a.download = original ? 'lrstat-original.lrstat-workspace' : 'lrstat.lrstat-workspace';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

@@ -10,6 +10,7 @@ dist/
 !public/sample.lrstat
 lrstat-workspace*.json
 lrstat-original-workspace*.json
+*.lrstat-workspace
 .DS_Store
 coverage/
 .firebase/
