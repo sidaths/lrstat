@@ -6,7 +6,7 @@ import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation'
 import { duckdbEngine, type ParquetLoadStage } from './duckdbEngine';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
-import { localSnapshotStore, type SnapshotLoadProgress } from './snapshotStore';
+import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } from './snapshotStore';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
 import { loadWorkspace, parseWorkspaceImport, recoverySource, saveWorkspace } from './workspaceStore';
@@ -70,6 +70,7 @@ export interface WorkspaceRecovery {
   invalid: InvalidCleanupRules;
   // Retain the input for retry only until the temporary catalog opens.
   source?: CatalogSource;
+  guard?: PublicationGuard;
   error?: string;
 }
 
@@ -115,7 +116,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     }
   }
 
-  async function open(source: CatalogSource, settings: WorkspaceConfig, signal?: AbortSignal) {
+  async function open(source: CatalogSource, settings: WorkspaceConfig, signal?: AbortSignal, guard?: PublicationGuard) {
     const importing = source.kind === 'snapshot' || source.kind === 'lightroom';
     const next = await duckdbEngine.replaceCatalog(async candidate => {
       // Avoid repeating a long Lightroom scan for an inherited invalid
@@ -126,7 +127,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       }
       const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
-      if (importing) await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata);
+      if (importing) await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
       return prepared;
     });
     setCatalog(next);
@@ -135,28 +136,43 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     bindCatalog(next.id, importing ? (catalog ? 'replace' : 'first') : source.kind);
   }
 
-  async function requestOpen(source: CatalogSource, signal?: AbortSignal) {
+  async function requestOpen(source: CatalogSource, signal?: AbortSignal, guard?: PublicationGuard) {
     try {
-      await open(source, workspace, signal);
+      await open(source, workspace, signal, guard);
     } catch (error) {
       if (signal?.aborted || !(error instanceof InvalidCleanupRules)) throw error;
+      guard?.check();
       const saved = recoverySource(workspace.cleanupRules);
       if (!saved) throw error;
       setWorkspace(saved.workspace);
-      setRecovery({ source, original: saved.original, invalid: error });
+      setRecovery({ source, original: saved.original, invalid: error, guard });
     }
   }
 
+  // A downloaded file awaiting confirmation still belongs to its connection.
+  // Drop the file on sign-out, but leave a completed local recovery alone.
+  const recoveryGuard = recovery?.guard;
+  useEffect(() => {
+    if (!recoveryGuard) return;
+    const { signal } = recoveryGuard;
+    const discard = () => setRecovery(current => current?.guard === recoveryGuard ? undefined : current);
+    if (signal.aborted) discard();
+    else signal.addEventListener('abort', discard, { once: true });
+    return () => signal.removeEventListener('abort', discard);
+  }, [recoveryGuard]);
+
   async function openTemporarily() {
     if (!recovery?.source) return;
-    const { source, original, invalid } = recovery;
+    const { source, original, invalid, guard } = recovery;
     await run('workspace', async () => {
       const temporary = { ...workspace, cleanupRules: invalid.disableInvalid(workspace.cleanupRules) };
       try {
-        await open(source, temporary);
+        guard?.check();
+        await open(source, temporary, guard?.signal, guard);
         setWorkspace(temporary);
         setRecovery({ original, invalid });
       } catch (error) {
+        if (guard?.signal.aborted) return;
         setRecovery({ ...recovery, error: error instanceof Error ? error.message : String(error) });
       }
     });
@@ -232,6 +248,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     build: () => WorkspaceConfig | Promise<WorkspaceConfig>,
     edit?: CleanupEdit | LensEdit,
     action: HistoryStep['action'] = 'undo',
+    guard?: PublicationGuard,
   ) {
     return run('workspace', async () => {
       const catalogId = catalog?.id ?? '';
@@ -242,6 +259,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
         throw new Error('The active snapshot has changed.');
       }
       const next = await build();
+      guard?.check();
       // Capture the whole field under the session guard using the current
       // rules and lens decisions. Failed reads and saves keep the prior action.
       const receipt = edit && ('snapshotId' in edit ? {
@@ -258,6 +276,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       let saved = false;
       try {
         await duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
+          guard?.check();
           if (recovery && !recovery.source) return;
           if (!saveWorkspace(next)) {
             throw new Error('Could not save the workspace. Check available browser storage.');
@@ -334,9 +353,11 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
   return {
     workspace, catalog, revision, operation, bootState, sampleError, clear,
     recovery, openTemporarily, saveRecoveredWorkspace,
-    importFile: (source: FileSource) => run('import', () => requestOpen(source)),
+    importFile: (source: FileSource, guard?: PublicationGuard) =>
+      run('import', () => requestOpen(source, guard?.signal, guard)),
     loadSample: () => run('sample', () => openSample()),
-    importWorkspace: (file: File) => changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace)),
+    importWorkspace: (file: File, guard?: PublicationGuard) =>
+      changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace), undefined, 'undo', guard),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
       changeWorkspace(() => ({ ...workspace, cleanupRules }), edit),
     cleanupReceipt, lensReceipt, reverseCleanupEdit,

@@ -1,37 +1,76 @@
-# Cloud Storage (Bring Your Own Storage)
+# Google Drive storage
 
-LRStat supports optional, zero-backend cloud storage so you can keep `.lrstat` snapshots and workspaces in your own Google Drive account and access them across devices.
+LRStat can save a `.lrstat` snapshot or a workspace file directly from
+your browser to your Google Drive. Open **More actions** to sign in and
+choose **Save to Google Drive** or **Load from Google Drive**. The commands
+appear when the build has a Google OAuth client ID.
 
-## How It Works
+- **Snapshots** contain derived catalog metadata, potentially including
+  filenames, capture dates and GPS coordinates. Saving a snapshot uploads
+  that file to Drive. Opening your Lightroom catalog reads the original
+  `.lrcat` locally.
+- **Workspaces** save the theme, saved charts, cleanup rules and lens
+  decisions as JSON in a `.lrstat-workspace` file. Loading a full workspace
+  replaces those settings in this browser. Older JSON imports can omit
+  sections, which keep their current settings. Local import accepts
+  `.lrstat-workspace` and legacy `.json` files, including
+  `.lrstat-workspace.json`. The Drive picker lists legacy files that LRStat
+  previously saved as workspaces.
 
-- **Google Drive (`drive.file` scope):** LRStat requests only `https://www.googleapis.com/auth/drive.file`, which limits access exclusively to files and folders created by LRStat (or explicitly opened with LRStat).
-- **Drive folder layout:**
-  - `LRStat/` (`appProperties.lrstatRole = "root"`)
-  - `LRStat/Snapshots/` (`appProperties.lrstatRole = "snapshots"`) — multiple `.lrstat` Parquet snapshots (`appProperties.lrstatKind = "snapshot"`)
-  - `LRStat/Workspaces/` (`appProperties.lrstatRole = "workspaces"`) — multiple workspace files (`.lrstat-workspace`, `appProperties.lrstatKind = "workspace"`)
-- **Zero cold-load network requests:** Google Identity Services (`https://accounts.google.com/gsi/client`) is only loaded after the user clicks **Sign in with Google** (or **Reconnect**).
-- **Cross-tab session persistence & 1-click reconnect:** Short-lived (~1 hour) OAuth access tokens (`lrstat.cloud.session.v1`) and the remembered account (`lrstat.cloud.account.v1`) are stored in `localStorage` so sessions persist across tabs and sync on sign-in/sign-out. When a token expires, the expired token is cleared while the remembered email provides a `hint` (`prompt: ''`) for 1-click reconnection; explicit sign-out clears both entries. Local OPFS and workspace data remain unaffected.
+LRStat creates the `LRStat/Snapshots` and `LRStat/Workspaces` folders in
+Drive. The app requests Google's [per-file access scope](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+(`drive.file`). LRStat lists the files it marks as snapshots and workspaces.
+**Replace** keeps the Drive filename. **Trash** moves the selected file to
+Drive's Trash, where it can be recovered using Drive. LRStat compares the
+listed file version with Drive immediately before Replace or Trash and
+stops if it has changed. A separate client can still make an edit after
+that check.
 
-## Configuring `VITE_GOOGLE_CLIENT_ID`
+A successful save or Trash action is reported independently of a file list
+refresh. Use **Retry list** if the list fails. If Drive cannot confirm an
+upload, refresh the list and check the file before retrying the upload.
+
+## Sign-in and browser storage
+
+Google Identity Services loads when you sign in, reconnect, or disconnect.
+A fresh, signed-out visit makes no Drive or Google Identity requests. A
+returning visit can display your remembered profile picture from Google.
+The Drive file list is requested when you open the Drive dialog.
+
+LRStat uses `localStorage` to share your short-lived access token (typically
+valid for about an hour) and remembered account across tabs and reloads.
+This lets a returning visit open Drive without another Google prompt while
+the token is valid. Scripts running on the same site can read browser
+storage. If the browser blocks local storage, you can connect for the
+current tab. When the token expires or Drive rejects it, **Reconnect**
+asks Google for a new token and passes your remembered email.
+
+- **Sign out** clears the saved Drive connection and remembered account
+  from this browser. It leaves the Google authorization in place.
+- **Disconnect Google Drive** asks Google to revoke LRStat's access and
+  signs you out locally when Google confirms the revocation. If your
+  session expired, reconnect first or remove LRStat from your
+  [Google Account connections](https://myaccount.google.com/connections).
+- **Clear Cached Catalog** removes the cached catalog. Your workspace settings and
+  Drive connection stay in the browser.
+
+## Configure a build
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and select or create a project.
-2. Enable the **Google Drive API** under *APIs & Services → Library*.
-3. Configure the **OAuth consent screen** (*External* or *Internal*):
-   - Add the non-sensitive scope `https://www.googleapis.com/auth/drive.file`.
-   - Set the privacy policy URL to `https://lrstat.com/privacy.html`.
-   - Add test users while the app is in Testing mode, or submit for standard verification for public access.
-4. Create an **OAuth client ID** of type **Web application**:
-   - **Authorized JavaScript origins:**
-     - `http://localhost:5173` (Vite dev)
-     - `http://127.0.0.1:4173` (Vite preview, if testing locally)
-     - `https://lrstat.com` (production)
-   - No client secret is used in browser-only SPAs.
-5. Create `.env.local` (gitignored and never committed) in `source/`:
+2. Under **APIs & Services → Library**, enable the **Google Drive API**.
+3. Configure the OAuth consent screen with the
+   `https://www.googleapis.com/auth/drive.file` scope and set the privacy
+   policy URL to `https://lrstat.com/privacy.html`. Add test users while
+   the OAuth app is in Testing mode.
+4. Create a **Web application** OAuth client ID and add the JavaScript
+   origins where you run LRStat. Common origins are `http://localhost:5173`
+   for Vite, `http://127.0.0.1:4173` for preview and `https://lrstat.com`
+   for production.
+5. Create `.env.local` in the repository root next to `package.json`. The
+   browser uses a client ID and requires no client secret.
    ```sh
    VITE_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
    ```
-6. Rebuild (`npm run build`) before deploying (`npm run deploy:hosting`).
-
-## Adding Future Providers
-
-The UI and `useCloudStorage` hook talk only to the `CloudStorageProvider` interface in `src/lib/cloudStorage/types.ts`. Additional BYOS providers (such as Dropbox, OneDrive, or a local synced folder via File System Access API) can be added by implementing `CloudStorageProvider` and registering it in `src/lib/cloudStorage/registry.ts`.
+6. Rebuild with `npm run build`. Run the local Drive regression tests with
+   `node --test scripts/test-drive.mjs` and Chrome installed. The tests
+   simulate Google Identity and Drive.

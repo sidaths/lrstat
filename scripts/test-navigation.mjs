@@ -7,6 +7,7 @@ import { createServer } from 'vite';
 let server, browser, origin;
 before(async () => {
   server = await createServer({
+    define: { 'import.meta.env.VITE_GOOGLE_CLIENT_ID': '""' },
     server: { host: '127.0.0.1', port: 0, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
@@ -228,13 +229,12 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await copy.and(page.locator(':focus')).waitFor();
   assert.equal(await privacy.getAttribute('href'), 'privacy.html');
   assert.equal(await terms.getAttribute('href'), 'terms.html');
+  assert.equal(await signIn.count(), 0);
   await page.keyboard.press('Escape');
   await trigger.and(page.locator(':focus')).waitFor();
   await menu.waitFor({ state: 'hidden' });
 
   await trigger.press('ArrowUp');
-  await signIn.and(page.locator(':focus')).waitFor();
-  await page.keyboard.press('ArrowUp');
   await terms.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowUp');
   await privacy.and(page.locator(':focus')).waitFor();
@@ -244,8 +244,6 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await privacy.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await terms.and(page.locator(':focus')).waitFor();
-  await page.keyboard.press('ArrowDown');
-  await signIn.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await info.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Enter');
@@ -257,7 +255,7 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await trigger.press('ArrowDown');
   await info.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('End');
-  await signIn.and(page.locator(':focus')).waitFor();
+  await terms.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await menu.waitFor({ state: 'hidden' });
   await button(page, 'Import Your Catalog').and(page.locator(':focus')).waitFor();

@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel } from './components/CacheBootPanel';
-import { CloudStorageDialog } from './components/CloudStorageDialog';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
@@ -65,7 +64,10 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
-  const [cloudDialog, setCloudDialog] = useState<{ mode: 'save' | 'load' } | null>(null);
+  const [cloudDialog, setCloudDialog] = useState<{
+    mode: 'save' | 'load';
+    Dialog: typeof import('./components/CloudStorageDialog').CloudStorageDialog;
+  } | null>(null);
   const [ingestProgress, setIngestProgress] = useState<IngestProgress | null>(null);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
@@ -237,22 +239,38 @@ export function App() {
         onClearSnapshot={() => void handleClearCachedCatalog()}
         onExportWorkspace={() => exportWorkspaceJson(workspace)}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
+        cloudConfigured={cloud.isConfigured}
+        cloudDisconnecting={cloud.disconnecting}
         cloudStatus={cloud.status}
         cloudAccount={cloud.account}
         cloudProviderLabel={cloud.providerLabel}
         onCloudSignIn={() => void cloud.signIn()}
-        onCloudSignOut={() => void cloud.signOut()}
-        onOpenCloudDialog={(mode) => {
-          cloud.clearError();
-          setCloudDialog({ mode });
+        onCloudSignOut={cloud.signOut}
+        onCloudDisconnect={() => {
+          if (window.confirm('Disconnect Google Drive? This removes LRStat’s access in Google. Your Drive files will remain.')) {
+            void cloud.disconnect();
+          }
+        }}
+        onOpenCloudDialog={async (mode) => {
+          cloud.clearMessage();
+          // A missing optional chunk must leave the local catalog usable.
+          try {
+            const { CloudStorageDialog } = await import('./components/CloudStorageDialog');
+            cloud.connection.check();
+            setCloudDialog({ mode, Dialog: CloudStorageDialog });
+          } catch {
+            if (!cloud.connection.signal.aborted) {
+              cloud.reportError('Could not load Google Drive. Check your connection and reload LRStat.');
+            }
+          }
         }}
       />
 
       <main className="app-main" inert={operation === 'clear' || operation === 'workspace'}>
-        {cloud.error && !cloudDialog && (
-          <div className="sample-banner" role="alert">
-            <span>{cloud.error}</span>
-            <button type="button" className="btn btn-sm" onClick={cloud.clearError}>
+        {cloud.message && !cloudDialog && (
+          <div className="sample-banner" role={cloud.message.kind === 'error' ? 'alert' : 'status'}>
+            <span>{cloud.message.text}</span>
+            <button type="button" className="btn btn-sm" onClick={cloud.clearMessage}>
               Dismiss
             </button>
           </div>
@@ -446,23 +464,25 @@ export function App() {
       )}
 
       {cloudDialog && (
-        <CloudStorageDialog
+        <cloudDialog.Dialog
+          key={cloud.connection.generation}
           initialMode={cloudDialog.mode}
           onClose={() => setCloudDialog(null)}
           cloud={cloud}
           catalog={catalog}
           workspace={workspace}
           busy={operation !== null}
-          onLoadSnapshotFile={async (file) => {
+          onLoadSnapshotFile={async (file, connection) => {
             try {
-              await session.importFile({ kind: 'snapshot', file, progress: setIngestProgress });
+              await session.importFile({
+                kind: 'snapshot', file,
+                progress: (progress) => { if (!connection.signal.aborted) setIngestProgress(progress); },
+              }, connection);
             } finally {
               setIngestProgress(null);
             }
           }}
-          onLoadWorkspaceFile={async (file) => {
-            await session.importWorkspace(file);
-          }}
+          onLoadWorkspaceFile={(file, connection) => session.importWorkspace(file, connection)}
         />
       )}
 

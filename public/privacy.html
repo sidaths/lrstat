@@ -426,7 +426,7 @@
         <article class="policy-card">
           <div class="policy-eyebrow">Local-First &amp; Zero-Backend</div>
           <h1>Privacy Policy for LRStat</h1>
-          <p class="policy-updated">Last updated: December 16, 2026</p>
+          <p class="policy-updated">Last updated: December 20, 2026</p>
 
           <p class="policy-lead">
             LRStat (<code>https://lrstat.com</code>) is a
@@ -440,16 +440,16 @@
             <li>
               <strong>Catalog &amp; snapshot files (<code>.lrcat</code>, <code>.lrstat</code>):</strong>
               When you open a Lightroom catalog or <code>.lrstat</code> snapshot in LRStat, all file
-              reading, SQL querying, and charting run locally inside your web browser. Your catalog
-              files never leave your device and are never uploaded to LRStat.
+              reading, SQL querying, and charting run locally inside your web browser. LRStat
+              never uploads the original <code>.lrcat</code> file. You can choose to upload a
+              snapshot of its metadata directly to your own Google Drive.
             </li>
             <li>
               <strong>Local cache &amp; workspace settings:</strong> For fast reloads and offline
               support, LRStat stores your active <code>.lrstat</code> snapshot in your browser's
               local storage (Origin Private File System and IndexedDB) and saves your preferences
               (theme, cleanup rules, lens decisions, and custom dashboard charts) in
-              <code>localStorage</code>. You can clear this data at any time from inside LRStat or
-              via your browser settings.
+              <code>localStorage</code>. Section 5 explains how to remove this data.
             </li>
           </ul>
 
@@ -460,10 +460,11 @@
           </p>
           <ul>
             <li>
-              <strong>What is stored:</strong> Only the files you choose to save — specifically
-              your <code>.lrstat</code> catalog snapshots (stored in <code>LRStat/Snapshots/</code>)
-              and your LRStat workspace configurations (stored in <code>LRStat/Workspaces/</code>,
-              containing your theme, cleanup rules, lens decisions, and saved charts).
+              <strong>What is stored:</strong> You choose which files to save. A <code>.lrstat</code>
+              snapshot in <code>LRStat/Snapshots/</code> can include filenames, capture dates and
+              GPS coordinates. A <code>.lrstat-workspace</code> file in <code>LRStat/Workspaces/</code>
+              contains your theme, cleanup rules, lens decisions and saved charts. Loading a full
+              workspace replaces those settings in this browser.
             </li>
             <li>
               <strong>Google Drive permission scope:</strong> LRStat requests only the
@@ -474,16 +475,18 @@
             </li>
             <li>
               <strong>Basic account display:</strong> While signed in, LRStat fetches your Google
-              display name, email address, and profile photo URL from the Google Drive API solely
-              to show which account is connected in the header menu and cloud storage dialog.
+              display name, email address and profile photo URL from the Google Drive API.
+              A return visit may load your remembered profile picture from Google. LRStat
+              requests the file lists when you open the Drive dialog. It loads Google Identity
+              Services when you sign in, reconnect or disconnect.
             </li>
             <li>
               <strong>Authentication tokens:</strong> Short-lived (~1 hour) OAuth access tokens and
               a remembered account hint (display name, email address, and profile photo URL) are
               stored in your browser's <code>localStorage</code> so your sign-in persists across
-              tabs and supports one-click reconnection when the token expires. Expired tokens are
-              removed automatically, signing out clears both entries, and tokens are never sent to
-              LRStat.
+              tabs and reloads. Scripts running on this site can read this storage. If storage is
+              unavailable, a new connection works in the current tab only. LRStat discards expired
+              tokens and uses the remembered email to help you reconnect through Google.
             </li>
             <li>
               <strong>No developer access or sharing:</strong> Because LRStat has no backend server
@@ -531,19 +534,23 @@
           <h2>5. Data Retention, Deletion &amp; Revoking Access</h2>
           <ul>
             <li>
-              <strong>Local browser data:</strong> Use <em>Clear Cached Catalog</em> in LRStat or
-              clear site storage in your browser settings at any time.
+              <strong>Local browser data:</strong> <em>Clear Cached Catalog</em> removes the
+              cached snapshot. Your workspace and Drive connection remain. Clear site data in
+              your browser settings to remove all locally stored data for LRStat.
             </li>
             <li>
               <strong>Google Drive files:</strong> Snapshots and workspaces saved to Google Drive
-              remain in your own account under your control. You can delete them at any time from
-              LRStat's Google Drive dialog or directly in Google Drive.
+              remain in your own account. You can move them to Trash from LRStat’s Drive dialog
+              and manage them directly in Google Drive.
             </li>
             <li>
-              <strong>Revoking Google access:</strong> You can sign out inside LRStat at any time,
-              and you can permanently revoke LRStat's access from your
+              <strong>Revoking Google access:</strong> <em>Sign out</em> clears the local
+              connection and remembered account. Google authorization stays in place.
+              <em>Disconnect Google Drive</em> asks Google to revoke access and signs you out
+              locally when Google confirms. If your session has expired, reconnect first or
+              remove access in your
               <a
-                href="https://myaccount.google.com/permissions"
+                href="https://myaccount.google.com/connections"
                 target="_blank"
                 rel="noopener noreferrer"
               >Google Account Third-Party Access settings</a>.

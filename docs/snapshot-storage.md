@@ -47,6 +47,20 @@ use only one worker. Opening the sample never saves it to the cache.
 Restore derives counts from the actual rows. A failed or unsupported
 restore must never clear a newer import made by a different tab.
 
+## Drive ownership
+
+A [Drive download](cloud-storage.md) belongs to the connection that
+requested it. Check that connection again after preparing the candidate
+and before publishing the active record. If another tab changes accounts,
+abort an outstanding publication transaction and discard any unpublished
+staged file. A snapshot that has already been committed is a local catalog
+and remains available after sign-out.
+
+A file waiting for **Open temporarily** is still pending. Drop the file
+when its connection changes. Opening it for the same account uses the
+usual cleanup recovery path and preserves the original workspace until
+the user chooses to save.
+
 ## Verification
 
 Run `npm test -- src/lib/__tests__/snapshotStore.test.ts` for fault injection

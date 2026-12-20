@@ -53,11 +53,14 @@ interface HeaderProps {
   onClearSnapshot: () => void;
   onExportWorkspace: () => void;
   onImportWorkspace: (file: File) => void;
+  cloudConfigured: boolean;
+  cloudDisconnecting: boolean;
   cloudStatus: CloudAuthStatus;
   cloudAccount: CloudAccount | null;
   cloudProviderLabel: string;
   onCloudSignIn: () => void;
   onCloudSignOut: () => void;
+  onCloudDisconnect: () => void;
   onOpenCloudDialog: (mode: 'save' | 'load') => void;
 }
 
@@ -117,11 +120,14 @@ export function Header({
   onClearSnapshot,
   onExportWorkspace,
   onImportWorkspace,
+  cloudConfigured,
+  cloudDisconnecting,
   cloudStatus,
   cloudAccount,
   cloudProviderLabel,
   onCloudSignIn,
   onCloudSignOut,
+  onCloudDisconnect,
   onOpenCloudDialog,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -492,94 +498,115 @@ export function Header({
                 <span>Terms of Service</span>
               </a>
 
-              <div className="header-menu-divider" role="separator" />
-
-              {!cloudAccount ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className="header-menu-item"
-                  disabled={cloudStatus === 'signing_in'}
-                  onClick={() => {
-                    closeMenu();
-                    onCloudSignIn();
-                  }}
-                >
-                  <GoogleMarkIcon />
-                  <span>{cloudStatus === 'signing_in' ? 'Signing in…' : 'Sign in with Google'}</span>
-                </button>
-              ) : (
+              {cloudConfigured && (
                 <>
-                  <div className="header-menu-account">
-                    <CloudAvatar account={cloudAccount} size="sm" expired={cloudStatus === 'expired'} />
-                    <div className="header-menu-account-text">
-                      <div className="header-menu-account-name">{cloudAccount.displayName}</div>
-                      <div className="header-menu-account-sub">
-                        {cloudStatus === 'expired'
-                          ? 'Session expired'
-                          : cloudAccount.email || cloudProviderLabel}
-                      </div>
-                    </div>
-                  </div>
+                  <div className="header-menu-divider" role="separator" />
 
-                  {cloudStatus === 'expired' && (
+                  {!cloudAccount ? (
                     <button
                       type="button"
                       role="menuitem"
                       tabIndex={-1}
                       className="header-menu-item"
+                      disabled={cloudStatus === 'signing_in' || cloudDisconnecting}
                       onClick={() => {
                         closeMenu();
                         onCloudSignIn();
                       }}
                     >
-                      <RefreshCw size={15} aria-hidden="true" />
-                      <span>Reconnect {cloudProviderLabel}</span>
+                      <GoogleMarkIcon />
+                      <span>{cloudStatus === 'signing_in' ? 'Signing in…' : 'Sign in with Google'}</span>
                     </button>
+                  ) : (
+                    <>
+                      <div className="header-menu-account">
+                        <CloudAvatar account={cloudAccount} size="sm" expired={cloudStatus === 'expired'} />
+                        <div className="header-menu-account-text">
+                          <div className="header-menu-account-name">{cloudAccount.displayName}</div>
+                          <div className="header-menu-account-sub">
+                            {cloudStatus === 'expired'
+                              ? 'Session expired'
+                              : cloudAccount.email || cloudProviderLabel}
+                          </div>
+                        </div>
+                      </div>
+
+                      {cloudStatus === 'expired' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          tabIndex={-1}
+                          className="header-menu-item"
+                          onClick={() => {
+                            closeMenu();
+                            onCloudSignIn();
+                          }}
+                        >
+                          <RefreshCw size={15} aria-hidden="true" />
+                          <span>Reconnect {cloudProviderLabel}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        className="header-menu-item"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenCloudDialog('save');
+                        }}
+                      >
+                        <CloudUpload size={15} aria-hidden="true" />
+                        <span>Save to {cloudProviderLabel}…</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        className="header-menu-item"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenCloudDialog('load');
+                        }}
+                      >
+                        <CloudDownload size={15} aria-hidden="true" />
+                        <span>Load from {cloudProviderLabel}…</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        className="header-menu-item header-menu-item-danger"
+                        disabled={cloudDisconnecting}
+                        onClick={() => {
+                          closeMenu();
+                          onCloudSignOut();
+                        }}
+                      >
+                        <LogOut size={15} aria-hidden="true" />
+                        <span>Sign out</span>
+                      </button>
+                      {cloudStatus === 'signed_in' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          tabIndex={-1}
+                          className="header-menu-item header-menu-item-danger"
+                          disabled={cloudDisconnecting}
+                          onClick={() => {
+                            closeMenu();
+                            onCloudDisconnect();
+                          }}
+                        >
+                          <LogOut size={15} aria-hidden="true" />
+                          <span>{cloudDisconnecting ? 'Disconnecting…' : 'Disconnect Google Drive'}</span>
+                        </button>
+                      )}
+                    </>
                   )}
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className="header-menu-item"
-                    onClick={() => {
-                      closeMenu();
-                      onOpenCloudDialog('save');
-                    }}
-                  >
-                    <CloudUpload size={15} aria-hidden="true" />
-                    <span>Save to {cloudProviderLabel}…</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className="header-menu-item"
-                    onClick={() => {
-                      closeMenu();
-                      onOpenCloudDialog('load');
-                    }}
-                  >
-                    <CloudDownload size={15} aria-hidden="true" />
-                    <span>Load from {cloudProviderLabel}…</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className="header-menu-item header-menu-item-danger"
-                    onClick={() => {
-                      closeMenu();
-                      onCloudSignOut();
-                    }}
-                  >
-                    <LogOut size={15} aria-hidden="true" />
-                    <span>Sign out</span>
-                  </button>
                 </>
               )}
             </div>

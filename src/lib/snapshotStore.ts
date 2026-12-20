@@ -12,9 +12,14 @@ export interface SnapshotLoadProgress {
   bytesTotal?: number;
 }
 
+export interface PublicationGuard {
+  signal: AbortSignal;
+  check(): void;
+}
+
 export interface SnapshotStore {
   loadSnapshot(onProgress?: (ev: SnapshotLoadProgress) => void): Promise<StoredSnapshot | null>;
-  saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata): Promise<void>;
+  saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata, guard?: PublicationGuard): Promise<void>;
   clearSnapshot(): Promise<void>;
 }
 
@@ -43,9 +48,10 @@ function openIdb(): Promise<IDBDatabase> {
 // One transaction owns the choice of backend as well as the metadata.
 // Always read the displaced entry inside that transaction so a competing
 // writer can never cause us to delete a newer file. Null means clear.
-async function activeEntry(next?: CacheEntry | null): Promise<CacheEntry | undefined> {
+async function activeEntry(next?: CacheEntry | null, guard?: PublicationGuard): Promise<CacheEntry | undefined> {
   const db = await openIdb();
   try {
+    guard?.check();
     return await new Promise((resolve, reject) => {
       // The old file may be unlinked as soon as oncomplete fires.
       const tx = next === undefined
@@ -53,8 +59,19 @@ async function activeEntry(next?: CacheEntry | null): Promise<CacheEntry | undef
         : db.transaction(IDB_STORE, 'readwrite', { durability: 'strict' });
       const store = tx.objectStore(IDB_STORE);
       const current = store.get(ACTIVE);
-      tx.onabort = () => reject(tx.error ?? new Error('Snapshot transaction aborted.'));
-      tx.oncomplete = () => resolve(current.result);
+      const abort = () => {
+        try { tx.abort(); } catch { /* The transaction already settled. */ }
+      };
+      const detach = () => guard?.signal.removeEventListener('abort', abort);
+      guard?.signal.addEventListener('abort', abort, { once: true });
+      tx.onabort = () => {
+        detach();
+        reject(guard?.signal.reason ?? tx.error ?? new Error('Snapshot transaction aborted.'));
+      };
+      tx.oncomplete = () => {
+        detach();
+        resolve(current.result);
+      };
       if (next === undefined) return;
 
       // Never fall back to the old, independently written cache.
@@ -200,18 +217,20 @@ export class LocalOpfsStore implements SnapshotStore {
     });
   }
 
-  async saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata): Promise<void> {
+  async saveSnapshot(bytes: Uint8Array, metadata: SnapshotMetadata, guard?: PublicationGuard): Promise<void> {
     validateMetadata(metadata, bytes.byteLength);
     await withSnapshotLock(async () => {
+      guard?.check();
       const root = await getDirectory();
       const generation = await stageFile(root, bytes);
       let old: CacheEntry | undefined;
       try {
         old = await activeEntry(generation
           ? { metadata, generation }
-          : { metadata, bytes: bytes.slice().buffer });
+          : { metadata, bytes: bytes.slice().buffer }, guard);
       } catch (cause) {
         if (generation) await discardFile(root, filename(generation));
+        guard?.signal.throwIfAborted();
         throw new Error('Could not save the snapshot. Check browser storage access and available space.', { cause });
       }
       await discardPrevious(root, old);
