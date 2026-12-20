@@ -79,7 +79,7 @@ async function readSnapshot(source: Exclude<CatalogSource, { kind: 'lightroom' }
     if (!response.ok) throw new Error(`Could not load sample catalog (HTTP ${response.status})`);
     return { bytes: new Uint8Array(await response.arrayBuffer()), name: 'LRStat-Sample-Catalog.lrcat' };
   }
-  source.progress({ stage: 'building_parquet', percent: 45, message: `Loading ${source.file.name}...` });
+  source.progress({ stage: 'opening', percent: null, message: `Reading ${source.file.name}...` });
   return { bytes: new Uint8Array(await source.file.arrayBuffer()), name: source.file.name };
 }
 
@@ -91,8 +91,14 @@ export async function prepareCatalog(
   const { bytes, name } = await readSnapshot(source);
   const id = await snapshotFingerprint(bytes);
   const restore = source.kind === 'restore' ? source : undefined;
+  const onProgress: Parameters<DuckDbEngine['loadFromParquet']>[2] = source.kind === 'snapshot'
+    ? (_, percent, message) => {
+      // A manual import still has to publish the cache after the engine is ready.
+      if (percent < 100) source.progress({ stage: 'building_parquet', percent, message });
+    }
+    : restore?.progress;
   const { embeddedMetadata, ...counts } = await engine.loadFromParquet(
-    bytes, workspace.cleanupRules, restore?.progress, decisionsFor(id, workspace.lensProfiles)
+    bytes, workspace.cleanupRules, onProgress, decisionsFor(id, workspace.lensProfiles)
   );
   if (embeddedMetadata && embeddedMetadata.schemaVersion !== 2) {
     throw new Error('Unsupported snapshot version.');

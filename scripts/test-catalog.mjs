@@ -72,6 +72,50 @@ async function checkCatalog(page, file, count) {
   assert.deepEqual(await readFile(await (await download).path()), file.buffer);
 }
 
+test('manual snapshot progress follows the file, engine and cache before reload', async t => {
+  const page = await openApp(t);
+  await page.evaluate(async () => {
+    const { localSnapshotStore } = await import('/src/lib/snapshotStore.ts');
+    const read = File.prototype.arrayBuffer;
+    const save = localSnapshotStore.saveSnapshot.bind(localSnapshotStore);
+    File.prototype.arrayBuffer = async function () {
+      if (this.name === 'steps.lrstat') await new Promise(resolve => { window.resumeRead = resolve; });
+      return read.call(this);
+    };
+    localSnapshotStore.saveSnapshot = async (...args) => {
+      await new Promise(resolve => { window.resumeSave = resolve; });
+      return save(...args);
+    };
+  });
+  // Stop the engine at its first real milestone, after the read and fingerprint.
+  let resumeEngine;
+  const held = new Promise(resolve => { resumeEngine = resolve; });
+  await page.route(/duckdb.*\.wasm/, async route => {
+    await held;
+    await route.continue();
+  });
+  const file = snapshot('steps.lrstat', 3);
+  const panel = page.locator('.import-progress-panel');
+  const progress = panel.locator('progress');
+  const active = panel.locator('[aria-current="step"]');
+  await selectFile(page, file);
+  await page.waitForFunction(() => !!window.resumeRead);
+  assert.equal(await active.innerText(), 'Reading snapshot file');
+  assert.equal(await progress.getAttribute('value'), null);
+  await page.evaluate(() => window.resumeRead());
+  await panel.getByRole('progressbar', { name: /Starting DuckDB/ }).waitFor();
+  assert.equal(await active.innerText(), 'Loading snapshot & DuckDB engine');
+  assert.equal(await progress.getAttribute('value'), '45');
+  resumeEngine();
+  await page.waitForFunction(() => !!window.resumeSave);
+  await panel.getByRole('progressbar', { name: /Saving snapshot to browser cache/ }).waitFor();
+  assert.equal(await progress.getAttribute('value'), null);
+  await page.evaluate(() => window.resumeSave());
+  await checkCatalog(page, file, 3);
+  await page.reload();
+  await checkCatalog(page, file, 3);
+});
+
 test('a direct sample link starts one catalog read, even during Strict Mode replay', async t => {
   const page = await openApp(t, '#/overview?sample=1&y=2023');
   await page.locator('.kpi-value').first().filter({ hasText: /^532$/ }).waitFor();

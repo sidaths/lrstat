@@ -3,6 +3,7 @@ import sqliteWasmUrl from 'wa-sqlite/dist/wa-sqlite.wasm?url';
 import * as SQLite from 'wa-sqlite/src/sqlite-api.js';
 import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
+import { formatBytes } from '../lib/snapshotMeta';
 import { preloadCountryLookup } from '../lib/geoLookup';
 import { buildMainPhotoQuery, type DevelopColumnAvailability } from './lrcatProjection';
 import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
@@ -250,7 +251,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
   postProgress({
     stage: 'opening',
     percent: 5,
-    message: `Opening ${file.name} (${(file.size / (1024 * 1024 * 1024)).toFixed(2)} GB) read-only...`,
+    message: `Opening ${file.name} (${formatBytes(file.size)}) read-only...`,
   });
 
   const module = await SQLiteESMFactory({

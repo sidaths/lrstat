@@ -130,9 +130,13 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       }
       const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
-      if (importing) await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
+      if (importing) {
+        source.progress({ stage: 'building_parquet', percent: null, message: 'Saving snapshot to browser cache...' });
+        await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
+      }
       return prepared;
     });
+    if (importing) source.progress({ stage: 'done', percent: 100, message: 'Ready' });
     setCatalog(next);
     advanceRevision();
     setSampleError(null);

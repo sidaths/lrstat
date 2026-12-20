@@ -467,7 +467,8 @@ export function App() {
 
       {cloudDialog && (
         <cloudDialog.Dialog
-          key={cloud.connection.generation}
+          key={cloud.account?.email ?? 'signed-out'}
+          progress={ingestProgress}
           initialMode={cloudDialog.mode}
           onClose={() => setCloudDialog(null)}
           cloud={cloud}

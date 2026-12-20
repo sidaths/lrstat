@@ -301,7 +301,7 @@ export interface SnapshotMetadata {
 
 export interface IngestProgress {
   stage: 'opening' | 'reading_lookups' | 'querying_photos' | 'normalizing' | 'building_parquet' | 'done';
-  percent: number;
+  percent: number | null;
   message: string;
   rowsProcessed?: number;
   totalRows?: number;

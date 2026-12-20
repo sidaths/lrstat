@@ -8,7 +8,7 @@ export function useDriveFiles(session: DriveSession, connection: DriveConnection
   const [snapshots, setSnapshots] = useState<CloudSnapshotItem[]>([]);
   const [workspaces, setWorkspaces] = useState<CloudWorkspaceItem[]>([]);
   const [listError, setListError] = useState<string>();
-  const [loadingList, setLoadingList] = useState(false);
+  const [loadingList, setLoadingList] = useState(!!connection.session);
   const [transfer, setTransfer] = useState<CloudTransferProgress | null>(null);
   const latest = useRef(0);
   const pendingList = useRef<AbortController | null>(null);

@@ -154,7 +154,21 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     }
     await page.getByRole('button', { name: 'Import .lrcat or Open .lrstat' }).click();
     const dialog = page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' });
+    if (path === catalog && !recover) {
+      await page.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (...args) {
+          if (args[0]?.type !== 'ingest') return post.apply(this, args);
+          window.resumeScan = () => post.apply(this, args);
+        };
+      });
+    }
     await dialog.locator('input[type=file]').setInputFiles(path);
+    if (path === catalog && !recover) {
+      await dialog.getByRole('heading', { name: 'Importing Lightroom Catalog' }).waitFor();
+      assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Opening Lightroom catalog');
+      await page.evaluate(() => window.resumeScan());
+    }
     if (recover) {
       const retry = page.getByRole('button', { name: 'Open temporarily' });
       await retry.waitFor();

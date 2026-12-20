@@ -18,7 +18,7 @@ import {
   formatBytes,
   formatProcessedTimestamp,
 } from '../lib/snapshotMeta';
-import type { WorkspaceConfig } from '../types/photo';
+import type { IngestProgress, WorkspaceConfig } from '../types/photo';
 import { CloudAvatar } from './CloudAvatar';
 
 interface CloudStorageDialogProps {
@@ -28,6 +28,7 @@ interface CloudStorageDialogProps {
   catalog: Catalog | null;
   workspace: WorkspaceConfig;
   busy: boolean;
+  progress: IngestProgress | null;
   onLoadSnapshotFile: (file: File, connection: DriveConnection) => Promise<void>;
   onLoadWorkspaceFile: (file: File, connection: DriveConnection) => Promise<void>;
 }
@@ -44,7 +45,18 @@ function outside(event: PointerEvent<HTMLDialogElement>) {
   );
 }
 
-export function CloudStorageDialog({
+// Keep only the selected section across same-account expiry and reconnect.
+// Every connection gets fresh rows, drafts, progress and error states.
+export function CloudStorageDialog(props: CloudStorageDialogProps) {
+  const [section, setSection] = useState<ActiveSection>('snapshots');
+  return <DriveDialog key={props.cloud.connection.generation} {...props}
+    section={section} setSection={setSection} />;
+}
+
+function DriveDialog({
+  section,
+  setSection,
+  progress,
   initialMode,
   onClose,
   cloud,
@@ -53,7 +65,10 @@ export function CloudStorageDialog({
   busy,
   onLoadSnapshotFile,
   onLoadWorkspaceFile,
-}: CloudStorageDialogProps) {
+}: CloudStorageDialogProps & {
+  section: ActiveSection;
+  setSection: (section: ActiveSection) => void;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
   const titleId = useId();
@@ -62,7 +77,6 @@ export function CloudStorageDialog({
   const snapshotInputId = useId();
   const workspaceInputId = useId();
 
-  const [section, setSection] = useState<ActiveSection>('snapshots');
   const [snapshotName, setSnapshotName] = useState(() =>
     catalog && !catalog.sample ? buildLrstatDownloadFilename(catalog.metadata.sourceFileName) : '',
   );
@@ -74,6 +88,11 @@ export function CloudStorageDialog({
   const { connection } = cloud;
   const files = useDriveFiles(cloud.session, connection);
   const isBusy = busy || actionBusy || cloud.status === 'signing_in';
+  const signedIn = cloud.status === 'signed_in';
+  const listed = signedIn && !files.loadingList && !files.listError;
+  const importing = actionBusy ? progress : null;
+  const transfer = files.transfer;
+  const percent = importing ? importing.percent : transfer?.percent;
   const canSaveSnapshot = !!catalog && !catalog.sample;
   const activeError = localError?.message ?? (cloud.message?.kind === 'error' ? cloud.message.text : null);
 
@@ -282,22 +301,19 @@ export function CloudStorageDialog({
           </div>
         )}
 
-        {files.transfer && (
+        {(importing || transfer) && (
           <div className="cloud-transfer" aria-live="polite">
             <div className="cloud-transfer-row">
-              <span>{files.transfer.label}</span>
-              <span className="tabular">
-                {files.transfer.bytesTotal
-                  ? `${formatBytes(files.transfer.bytesLoaded)} / ${formatBytes(files.transfer.bytesTotal)}`
-                  : formatBytes(files.transfer.bytesLoaded)}
-              </span>
+              <span>{importing?.message ?? transfer?.label}</span>
+              {!importing && transfer && (
+                <span className="tabular">
+                  {formatBytes(transfer.bytesLoaded)}
+                  {transfer.bytesTotal ? ` / ${formatBytes(transfer.bytesTotal)}` : ''}
+                </span>
+              )}
             </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ inlineSize: `${files.transfer.percent ?? 100}%` }}
-              />
-            </div>
+            <progress className="boot-progress" aria-label={importing?.message ?? transfer?.label}
+              max={100} value={percent ?? undefined} />
           </div>
         )}
 
@@ -311,7 +327,7 @@ export function CloudStorageDialog({
             onClick={() => setSection('snapshots')}
           >
             <Upload size={14} aria-hidden="true" />
-            <span>Snapshots ({files.snapshots.length})</span>
+            <span>Snapshots{listed && ` (${files.snapshots.length})`}</span>
           </button>
           <button
             id={workspaceTabId}
@@ -322,7 +338,7 @@ export function CloudStorageDialog({
             onClick={() => setSection('workspaces')}
           >
             <SlidersHorizontal size={14} aria-hidden="true" />
-            <span>Workspaces ({files.workspaces.length})</span>
+            <span>Workspaces{listed && ` (${files.workspaces.length})`}</span>
           </button>
         </div>
 
@@ -360,7 +376,7 @@ export function CloudStorageDialog({
             )}
 
             <div className="cloud-list" aria-busy={files.loadingList}>
-              {files.loadingList && files.snapshots.length === 0 ? (
+              {!signedIn ? null : files.loadingList && files.snapshots.length === 0 ? (
                 <p className="cloud-empty">Loading snapshots from Google Drive...</p>
               ) : files.snapshots.length === 0 ? (
                 <p className="cloud-empty">
@@ -448,7 +464,7 @@ export function CloudStorageDialog({
             </p>
 
             <div className="cloud-list" aria-busy={files.loadingList}>
-              {files.loadingList && files.workspaces.length === 0 ? (
+              {!signedIn ? null : files.loadingList && files.workspaces.length === 0 ? (
                 <p className="cloud-empty">Loading workspaces from Google Drive...</p>
               ) : files.workspaces.length === 0 ? (
                 <p className="cloud-empty">{files.listError ? 'Workspaces unavailable.' : 'No workspaces saved in Google Drive yet.'}</p>

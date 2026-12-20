@@ -602,7 +602,13 @@ test('an account change during snapshot staging leaves the active catalog intact
   await openDrive(page);
   await page.getByRole('button', { name: 'Load', exact: true }).click();
   await page.waitForFunction(() => window.resumeStage);
+  const saving = page.getByRole('dialog').getByRole('progressbar', { name: /Saving snapshot to browser cache/ });
+  await saving.waitFor();
+  // Only the active dialog owns this import. The local picker stays idle.
+  assert.equal(await page.locator('dialog progress').count(), 1);
+  assert.equal(await saving.getAttribute('value'), null);
   await replaceAccount(page, other);
+  assert.equal(await page.locator('.cloud-transfer').count(), 0);
   await page.evaluate(() => window.resumeStage());
   await page.getByRole('button', { name: 'Close dialog' }).click();
   await page.locator('.brand-title').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
@@ -895,4 +901,41 @@ test('Drive fetch deadlines release a stalled list, download and save', { timeou
   assert.equal(await page.getByRole('button', { name: 'Close dialog' }).isEnabled(), true);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Google Drive' }).waitFor({ state: 'hidden' });
+});
+
+test('open dialogs distinguish an expired session from a successful empty list', { timeout: 35_000 }, async t => {
+  const { tab, context, requests } = await setup(t);
+  const now = Date.now();
+  await context.clock.install({ time: now });
+  const witness = await tab('/mock-session');
+  await seed(witness, 'A', now + 120_000);
+  const tabs = [await tab(), await tab()];
+  for (const page of tabs) {
+    await openDrive(page);
+    await page.getByText(/snapshots saved in Google Drive yet/).waitFor();
+    await showWorkspaces(page);
+    await page.getByText('A workspace', { exact: true }).waitFor();
+  }
+  const before = requests.length;
+  await context.clock.fastForward(120_500);
+  for (const page of tabs) {
+    const dialog = page.getByRole('dialog', { name: 'Google Drive' });
+    await dialog.getByRole('button', { name: 'Reconnect' }).waitFor();
+    await checkAccount(page, 'A');
+    await dialog.getByRole('tab', { name: 'Workspaces', exact: true, selected: true }).waitFor();
+    assert.equal(await dialog.locator('.cloud-empty, .cloud-item').count(), 0);
+    assert.equal(await dialog.getByRole('button', { name: 'Save workspace' }).isDisabled(), true);
+  }
+  assert.equal(requests.length, before);
+  await tabs[0].getByRole('dialog').getByRole('button', { name: 'Reconnect' }).click();
+  for (const page of tabs) await page.getByText('A workspace', { exact: true }).waitFor();
+  assert.deepEqual(await tabs[0].evaluate(() => window.oauthRequest),
+    ['A@example.invalid', { login_hint: 'A@example.invalid', prompt: '' }]);
+  await seed(witness, null);
+  for (const page of tabs) {
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Sign in with Google' }).waitFor();
+    await dialog.getByRole('tab', { name: 'Snapshots', exact: true, selected: true }).waitFor();
+    assert.equal(await dialog.locator('.cloud-empty, .cloud-item, .cloud-dialog-account').count(), 0);
+  }
 });

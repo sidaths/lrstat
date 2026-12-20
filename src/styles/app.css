@@ -1993,18 +1993,21 @@ a.header-menu-item:is(:hover, :focus-visible) {
   background: var(--accent-soft);
 }
 
-.progress-track {
-  inline-size: 100%;
-  block-size: 8px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  overflow: hidden;
+.import-progress-panel {
+  padding: 20px 8px 8px;
+  inline-size: min(460px, 100%);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
 }
 
-.progress-fill {
-  block-size: 100%;
-  background: var(--accent);
-  transition: inline-size 0.2s ease;
+.import-progress-panel h2 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 /* Welcome / Empty State, Carousel, Boot Panel & Footer */
