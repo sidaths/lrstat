@@ -955,6 +955,85 @@ test('chart screenshots wait for the whole line to render', async t => {
   assert.match(file.suggestedFilename(), /\.png$/);
 });
 
+test('Explorer separates literal Other from the remainder in the chart, table and CSV', async t => {
+  const route = 'e.x=year&e.by=keyword&e.m=pct&e.top=2';
+  const chartRoute = `#/explorer?e.type=stacked_bar_100&${route}`;
+  const page = await openApp(t, `${chartRoute}&y=2024`, {
+    viewport: { width: 1320, height: 900 }, reducedMotion: 'reduce',
+  });
+  const tags = ['Other', 'Other', 'Other', 'A', 'A', 'B', 'C', 'D', 'E'];
+  await selectFile(page, snapshot('Keywords.lrstat', tags.length, {
+    keywords: tags.map(tag => [tag]),
+    capture_time: tags.map((_, i) => `${i < 6 ? 2024 : 2023}-01-01T12:00:00`),
+    is_video: tags.map(() => false),
+    is_virtual_copy: tags.map(() => false),
+  }));
+
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const result = await page.waitForFunction(charts => {
+    const plot = document.querySelector('.explorer-layout .chart-host');
+    const chart = plot && charts.getInstanceByDom(plot);
+    const option = chart?.getOption();
+    if (!option?.series?.[0]?.data?.length || !chart.getZr().animation.isFinished()) return false;
+    const drawn = chart.getZr().storage.getDisplayList().filter(item => item.type === 'tspan');
+    return {
+      series: option.series.map(({ name, data }) => [name, ...data]),
+      legend: option.legend.flatMap(row => row.data),
+      labels: drawn.map(item => item.style.text),
+    };
+  }, echarts);
+  const { series, legend, labels } = await result.jsonValue();
+  assert.deepEqual(series, [['Other', 50], ['A', 33.33], ['Remaining keywords', 16.67]]);
+  assert.deepEqual(legend, ['Other', 'A', 'Remaining keywords']);
+  for (const label of legend) assert.ok(labels.includes(label), `Missing legend label ${label}`);
+
+  const [chartFile] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+  ]);
+  const csv = await readFile(await chartFile.path(), 'utf8');
+  assert.deepEqual(csv.trim().split('\n').slice(1), [
+    '"2024","Other",50,3,keyword assignments,,6,within_year',
+    '"2024","A",33.33,2,keyword assignments,,6,within_year',
+    '"2024","Remaining keywords",16.67,1,keyword assignments,,6,within_year',
+  ]);
+
+  const tableCells = ['2024', 'Other', '50', '3 of 6',
+    '2024', 'A', '33.33', '2 of 6', '2024', 'Remaining keywords', '16.67', '1 of 6'];
+  await page.getByRole('button', { name: 'Show underlying data table' }).click();
+  const cells = page.locator('tbody td');
+  await cells.first().waitFor();
+  assert.deepEqual(await cells.allTextContents(), tableCells);
+  // Standalone tables get their page from DuckDB, unlike the chart table.
+  await page.goto(new URL(`#/explorer?e.type=table&${route}&y=2024`, page.url()).href);
+  await page.locator('.explorer-layout .chart-host').waitFor({ state: 'detached' });
+  await cells.first().waitFor();
+  assert.deepEqual(await cells.allTextContents(), tableCells);
+  const [tableFile] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+  ]);
+  assert.equal(await readFile(await tableFile.path(), 'utf8'), csv);
+
+  const visitYear = year => page.goto(new URL(`${chartRoute}&y=${year}`, page.url()).href);
+  const legendFor = year => page.waitForFunction(({ echarts, year }) => {
+    const plot = document.querySelector('.explorer-layout .chart-host');
+    const option = plot && echarts.getInstanceByDom(plot)?.getOption();
+    if (option?.xAxis?.[0]?.data?.[0] !== String(year)) return false;
+    return Object.assign({}, ...option.legend.map(row => row.selected));
+  }, { echarts, year });
+  await visitYear(2023);
+  await legendFor(2023);
+  await page.locator('.explorer-layout .chart-host').evaluate((plot, echarts) => {
+    echarts.getInstanceByDom(plot).dispatchAction({ type: 'legendToggleSelect', name: 'Other' });
+  }, echarts);
+  assert.equal((await (await legendFor(2023)).jsonValue()).Other, false);
+  await visitYear(2024);
+  const selection = await (await legendFor(2024)).jsonValue();
+  assert.notEqual(selection.Other, false);
+  assert.equal(selection['Remaining keywords'], false);
+});
+
 test('city tables page on screen and export the full selection from any page', async t => {
   const cities = Array.from({ length: 201 }, (_, i) => 'City ' + String(i + 1).padStart(3, '0'));
   const page = await openApp(t, '#/explorer?e.type=table&e.x=city&e.by=none');

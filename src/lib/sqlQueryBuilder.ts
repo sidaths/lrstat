@@ -1041,12 +1041,13 @@ function topFractionSql(config: ExplorerChartConfig): string {
 
 function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
   const topN = Math.max(2, Math.min(50, config.topN));
-  return config.topMode === 'percentile'
-    ? `series_counts AS (
+  const counts = `series_counts AS (
   SELECT b_raw, COUNT(*) AS cnt
   FROM base
   GROUP BY b_raw
-),
+)`;
+  return config.topMode === 'percentile'
+    ? `${counts},
 series_ranked AS (
   SELECT
     b_raw,
@@ -1068,17 +1069,18 @@ top_series AS (
   ORDER BY cnt DESC, b_raw ASC
   LIMIT 50
 )`
-    : `top_series AS (
+    : `${counts},
+top_series AS (
   SELECT b_raw
-  FROM base
-  GROUP BY b_raw
-  ORDER BY COUNT(*) DESC, b_raw ASC
+  FROM series_counts
+  ORDER BY cnt DESC, b_raw ASC
   LIMIT ${topN}
 )`;
 }
 
 // The visible series and their exact medians must use identical filters,
-// ranking and Other membership. Only the projected values differ.
+// ranking and remainder membership. NULL identifies the remainder. A missing
+// raw breakdown value also falls into it, along with the non-retained names.
 function buildBreakdownCtes(
   config: ExplorerChartConfig,
   whereSql: string,
@@ -1101,8 +1103,29 @@ ${buildTopSeriesCtesSql(config)},
 bucketed AS (
   SELECT
     * EXCLUDE (b_raw),
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val
+    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
   FROM base
+)`;
+}
+
+// Label the remainder after grouping. Pick the first available label across
+// the filtered population, so page boundaries and absent cells cannot rename it.
+function remainderLabelCtes(dim: ExplorerChartConfig['breakdownDim']): string {
+  const label = sqlQuote(dim === 'keyword' ? 'Remaining keywords'
+    : dim === 'collection' ? 'Remaining collections' : 'Remaining series');
+  return `label_conflicts AS (
+  SELECT b_raw FROM series_counts
+  WHERE b_raw IN ('Other', ${label}) OR starts_with(b_raw, ${label} || ' (')
+),
+remainder_label AS (
+  SELECT label FROM (
+    SELECT i, CASE i WHEN 0 THEN 'Other' WHEN 1 THEN ${label}
+      ELSE ${label} || ' (' || i || ')' END AS label
+    FROM range((SELECT COUNT(*) + 1 FROM label_conflicts)) AS candidates(i)
+  )
+  WHERE label NOT IN (SELECT b_raw FROM label_conflicts)
+  ORDER BY i
+  LIMIT 1
 )`;
 }
 
@@ -1125,7 +1148,7 @@ export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'ca
 }
 
 // A photo can contribute to several X categories or to several labels
-// grouped into Other. Count its reading once per displayed series, even
+// grouped into the remainder. Count its reading once per displayed series, even
 // when two photos have the same value. Ordinary dimensions need no IDs.
 function measurementMedianSql(
   input: string,
@@ -1269,7 +1292,7 @@ ORDER BY ${orderBy}
 `.trim();
   }
 
-  // Breakdown query: keep Top N (or percentile) series globally and collapse rest into 'Other'
+  // Keep Top N (or percentile) series globally and group the remainder.
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
@@ -1281,7 +1304,14 @@ ORDER BY ${orderBy}
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
   if (rankUniqueEntries || (measurement && repeatedReadings)) columns.push('id');
-  const breakdownCtes = buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', '));
+  const breakdownCtes = [
+    buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', ')),
+    remainderLabelCtes(config.breakdownDim),
+  ].join(',\n');
+  const fallbackLabel = '(SELECT label FROM remainder_label)';
+  const remainderLabel = (alias: string) =>
+    `CASE WHEN ${alias}.series_val IS NULL THEN ${fallbackLabel} END AS remainder_label`;
+  const seriesOrder = (alias: string) => `COALESCE(${alias}.series_val, ${fallbackLabel}) ASC`;
 
   if (isCumulative) {
     return `
@@ -1296,6 +1326,7 @@ series AS (SELECT DISTINCT series_val FROM period_counts)
 SELECT
   b.x_val,
   s.series_val,
+  ${remainderLabel('s')},
   SUM(COALESCE(c.row_count, 0)) OVER (
     PARTITION BY s.series_val
     ORDER BY ${bOrderSpec.orderExpr} ASC NULLS LAST, b.x_val ASC NULLS LAST
@@ -1304,8 +1335,9 @@ SELECT
   COALESCE(c.row_count, 0) AS row_count${pageCount}
 FROM periods b
 CROSS JOIN series s
-LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val AND c.series_val = s.series_val
-ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, s.series_val ASC
+LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val
+  AND c.series_val IS NOT DISTINCT FROM s.series_val
+ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('s')}
 ${pageLimit}
 `.trim();
   }
@@ -1323,13 +1355,14 @@ x_totals AS (
   FROM ${xRankSource}
   GROUP BY x_val
 )` : breakdownCtes;
-  const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC`;
+  const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('b')}`;
   const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
   const cells = `
 SELECT
   b.x_val,
   b.series_val${measurement ? sortColumns : ''},
+  ${remainderLabel('b')},
   ${
     kind === 'share'
       ? percentageSql('COUNT(*)', withinX)
@@ -1350,7 +1383,8 @@ displayed AS (${cells}
 medians AS (
   ${measurementMedianSql(measurement, 'bucketed', { bySeries: true, deduplicate: repeatedReadings })}
 )
-SELECT b.x_val, b.series_val, b.metric_val, b.row_count, b.eligible_count, m.y_median
+SELECT b.x_val, b.series_val, b.remainder_label, b.metric_val, b.row_count,
+  b.eligible_count, m.y_median
 FROM displayed b
 JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
 ORDER BY ${orderBy}
@@ -1435,7 +1469,7 @@ export function buildAreaExactMedianQuery(
   // series counts. MEDIAN skips NULL and returns NULL for an empty sample.
   const value = spec.filterExpr ? `CASE WHEN ${spec.filterExpr} THEN ${spec.expr} END` : spec.expr;
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
-  // Rank by memberships first. A photo with several labels in Other
+  // Rank by memberships first. A photo with several labels in the remainder
   // contributes just one reading to that series, as for a Y median.
   const columns = `${bSpec.unnestColumn ? 'id, ' : ''}${value} AS median_val`;
   const readings = bSpec.unnestColumn

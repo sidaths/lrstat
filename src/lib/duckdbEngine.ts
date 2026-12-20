@@ -200,15 +200,22 @@ function populationCounts(row: PopulationCounts): PopulationCounts {
 export interface ExplorerRow extends PopulationCounts {
   x_val: string;
   series_val: string;
+  series_is_remainder?: true;
   metric_val: number | null;
   x_median?: number | null;
   y_median?: number | null;
 }
 
-function explorerRow(row: ExplorerRow): ExplorerRow {
+interface ExplorerSqlRow extends Omit<ExplorerRow, 'series_val' | 'series_is_remainder'> {
+  series_val: string | null;
+  remainder_label?: string | null;
+}
+
+function explorerRow(row: ExplorerSqlRow): ExplorerRow {
   return {
     x_val: String(row.x_val ?? 'Unknown'),
-    series_val: String(row.series_val ?? 'Total'),
+    series_val: String(row.remainder_label ?? row.series_val ?? 'Total'),
+    ...(row.remainder_label == null ? {} : { series_is_remainder: true }),
     metric_val: row.metric_val === null ? null : Number(row.metric_val),
     ...populationCounts(row),
   };
@@ -1134,7 +1141,7 @@ export class DuckDbEngine {
 
   async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number) {
     const rows = this.hasData
-      ? await this.runRows<ExplorerRow & { total_rows: number }>(
+      ? await this.runRows<ExplorerSqlRow & { total_rows: number }>(
           buildExplorerQuery(config, filters, pageIndex), 'explorer:tablePage'
         )
       : [];
@@ -1150,25 +1157,25 @@ export class DuckDbEngine {
     const label = `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
     const medianSql = buildAreaExactMedianQuery(config, filters);
 
-    let rows: ExplorerRow[];
+    let rows: ExplorerSqlRow[];
     let scalarMedian: number | undefined;
-    let medianBySeries: Map<string, number> | null = null;
+    let medianBySeries: Map<string | null, number> | null = null;
 
     if (medianSql) {
       const [explorerRows, medianRows] = await Promise.all([
-        this.runRows<ExplorerRow>(sql, label),
-        this.runRows<{ series_val?: unknown; x_median: number | null }>(
+        this.runRows<ExplorerSqlRow>(sql, label),
+        this.runRows<{ series_val?: string | null; x_median: number | null }>(
           medianSql,
           `explorer:median:${config.xDim}`
         ),
       ]);
       rows = explorerRows;
-      if (medianRows.some((mr) => 'series_val' in mr && mr.series_val !== undefined)) {
-        medianBySeries = new Map<string, number>();
+      if (medianRows[0]?.series_val !== undefined) {
+        medianBySeries = new Map();
         for (const mr of medianRows) {
           const raw = mr.x_median;
           if (raw !== null && raw !== undefined && Number.isFinite(Number(raw))) {
-            medianBySeries.set(String(mr.series_val ?? 'Total'), Number(raw));
+            medianBySeries.set(mr.series_val ?? null, Number(raw));
           }
         }
       } else {
@@ -1178,14 +1185,13 @@ export class DuckDbEngine {
         }
       }
     } else {
-      rows = await this.runRows<ExplorerRow>(sql, label);
+      rows = await this.runRows<ExplorerSqlRow>(sql, label);
     }
 
     return rows.map((r) => {
-      const row = explorerRow(r);
-      const rowMedian = medianBySeries ? medianBySeries.get(row.series_val) : scalarMedian;
+      const rowMedian = medianBySeries ? medianBySeries.get(r.series_val) : scalarMedian;
       return {
-        ...row,
+        ...explorerRow(r),
         // Null means the series has no measured values. Omission means the
         // query did not request an exact median.
         ...(medianSql ? { x_median: rowMedian ?? null } : {}),

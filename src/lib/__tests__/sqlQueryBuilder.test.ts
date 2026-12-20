@@ -200,7 +200,7 @@ describe('sqlQueryBuilder', () => {
     expect(sql).toContain('LIMIT 15');
   });
 
-  it('builds Top-N + Other CTE for stacked breakdown charts and 2D heatmaps', () => {
+  it('builds Top-N with a separate remainder for stacked breakdown charts', () => {
     const filters = createDefaultFilters();
     const stacked = buildExplorerQuery(
       {
@@ -216,7 +216,8 @@ describe('sqlQueryBuilder', () => {
       filters
     );
     expect(stacked).toContain('top_series AS');
-    expect(stacked).toContain("ELSE 'Other' END AS series_val");
+    expect(stacked).toContain('THEN b_raw END AS series_val');
+    expect(stacked).toContain('remainder_label AS (');
     expect(stacked).toContain('LIMIT 8');
 
     const heatmap = buildHeatmapQuery('focal_length_bucket', 'aperture_bucket', 'count', filters);

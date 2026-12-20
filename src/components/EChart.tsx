@@ -13,6 +13,7 @@ import {
   type CountryMapData,
   ensureWorldMapRegistered,
   extractLegendNames,
+  getRemainderSeriesName,
   hasInteractiveSeriesLegend,
   hasSeriesMedians,
   isWorldMapRegistered,
@@ -161,6 +162,7 @@ export function EChartCard({
   const legendPageRef = useRef(0);
   const legendSelectedRef = useRef<Record<string, boolean>>({});
   const legendNamesKeyRef = useRef('');
+  const legendRemainderRef = useRef<string | undefined>(undefined);
   const activeMedianSeriesRef = useRef<string | null>(null);
   const lastMedianSeriesRef = useRef<string | null>(null);
   const clearMedianRafRef = useRef<number | null>(null);
@@ -176,18 +178,25 @@ export function EChartCard({
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);
-    const key = names.join('\0');
-    if (key !== legendNamesKeyRef.current) {
-      legendNamesKeyRef.current = key;
-      legendPageRef.current = 0;
-      setLegendPage(0);
-      const valid = new Set(names);
-      const nextSelected: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(legendSelectedRef.current)) {
-        if (valid.has(k)) nextSelected[k] = v;
-      }
-      legendSelectedRef.current = nextSelected;
-    }
+    // Explorer briefly clears its series while a replacement query runs.
+    if (loading && names.length === 0 && legendRemainderRef.current !== undefined) return;
+    const remainder = getRemainderSeriesName(opt);
+    const key = JSON.stringify([names, remainder]);
+    if (key === legendNamesKeyRef.current) return;
+    const previousRemainder = legendRemainderRef.current;
+    legendNamesKeyRef.current = key;
+    legendRemainderRef.current = remainder;
+    legendPageRef.current = 0;
+    setLegendPage(0);
+    // A new filter can rename the remainder when a literal series shares
+    // its previous label. Carry visibility forward by role in that case.
+    const selected = legendSelectedRef.current;
+    legendSelectedRef.current = Object.fromEntries(names.flatMap(name => {
+      const previousName = name === remainder ? previousRemainder
+        : name === previousRemainder ? undefined : name;
+      return previousName !== undefined && Object.hasOwn(selected, previousName)
+        ? [[name, selected[previousName]]] : [];
+    }));
   };
 
   useEffect(() => {

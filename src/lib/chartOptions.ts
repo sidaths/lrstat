@@ -914,6 +914,10 @@ function formatTooltipNumber(val: number): string {
 
 const TOOLTIP_VISIBLE_ROWS = 8;
 
+function seriesCellKey(category: string, seriesName: string): string {
+  return JSON.stringify([category, seriesName]);
+}
+
 export interface StackedTooltipOptions {
   tc: ChartThemeColors;
   ySuffix?: string;
@@ -922,6 +926,12 @@ export interface StackedTooltipOptions {
   colSums?: Map<string, number>;
   rawSuffix?: string;
   activeSeriesName?: string | null;
+}
+
+const remainderSeriesNames = new WeakMap<EChartsOption, string>();
+
+export function getRemainderSeriesName(option: EChartsOption): string | undefined {
+  return remainderSeriesNames.get(option);
 }
 
 const tooltipFormatterFactories = new WeakMap<
@@ -1016,7 +1026,7 @@ function createAxisTooltipFormatter(
           : rawPVal == null ? NaN : Number(rawPVal);
 
       if (opts.isStacked100 && opts.rawLookup) {
-        const rawVal = opts.rawLookup.get(`${rawCategory}:::${seriesName}`) ?? 0;
+        const rawVal = opts.rawLookup.get(seriesCellKey(rawCategory, seriesName)) ?? 0;
         if (!Number.isFinite(rawVal) || rawVal === 0) continue;
         entries.push({
           marker: typeof p.marker === 'string' ? p.marker : '',
@@ -1055,7 +1065,7 @@ function createAxisTooltipFormatter(
       .map((entry) => {
         valSum += entry.val;
         rawSum += entry.rawVal;
-        const detail = details?.get(`${rawCategory}:::${entry.seriesName}`) ?? '';
+        const detail = details?.get(seriesCellKey(rawCategory, entry.seriesName)) ?? '';
         // A count note already contains the value and its unit, e.g.
         // "3 keyword assignments". Avoid repeating the number.
         const suffix = opts.isStacked100 && opts.rawLookup ? rawSuffix : ySuffix;
@@ -2010,6 +2020,9 @@ export function buildSeriesOption(
   const tc = getThemeColors(theme);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
+  const remainderName = rows.find(r => r.series_is_remainder)?.series_val;
+  const namedSeriesFirst = (a: string, b: string) =>
+    Number(a === remainderName) - Number(b === remainderName);
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
@@ -2017,7 +2030,7 @@ export function buildSeriesOption(
   const axis = medianAxis(config);
   const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
-    const key = `${r.x_val}:::${r.series_val}`;
+    const key = seriesCellKey(r.x_val, r.series_val);
     const detail = populationDetail(config, r, config.media);
     if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
@@ -2043,7 +2056,7 @@ export function buildSeriesOption(
     );
     const formatSlice = (params: unknown) => {
       const { name, value, percent } = params as { name: string; value: number; percent?: number };
-      const detail = details.get(`${name}:::${seriesNames[0]}`) ?? '';
+      const detail = details.get(seriesCellKey(name, seriesNames[0])) ?? '';
       const text = kind === 'count' && detail ? escapeHtml(detail) : formatTooltipNumber(value);
       const share = config.chartType === 'pie' && percent !== undefined
         ? ` (${formatTooltipNumber(percent)}% of visible total)` : '';
@@ -2135,7 +2148,7 @@ export function buildSeriesOption(
     const origIndex = new Map(seriesNames.map((name, i) => [name, i]));
     seriesNames.sort(
       (a, b) =>
-        Number(a === 'Other') - Number(b === 'Other') ||
+        namedSeriesFirst(a, b) ||
         (totals.get(b) ?? 0) - (totals.get(a) ?? 0) ||
         origIndex.get(a)! - origIndex.get(b)!
     );
@@ -2148,7 +2161,7 @@ export function buildSeriesOption(
   if (normalizeStack) {
     for (const cat of categories) {
       let sum = 0;
-      for (const s of seriesNames) sum += lookup.get(`${cat}:::${s}`) ?? 0;
+      for (const s of seriesNames) sum += lookup.get(seriesCellKey(cat, s)) ?? 0;
       colSums.set(cat, sum);
     }
   }
@@ -2165,7 +2178,7 @@ export function buildSeriesOption(
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
     triggerLineEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
     data: orderedCategories.map((cat) => {
-      const raw = lookup.get(`${cat}:::${name}`);
+      const raw = lookup.get(seriesCellKey(cat, name));
       // ECharts uses '-' for an empty observation. A missing group only
       // implies zero for counts and their shares, never for an EXIF value.
       if (raw === undefined) {
@@ -2184,21 +2197,21 @@ export function buildSeriesOption(
     // rank its marker by the series' row counts, as for running totals.
     if (kind === 'share' || kind === 'running') {
       const rowCountWeights = orderedCategories.map((cat) =>
-        Math.max(0, rowCountLookup.get(`${cat}:::${seriesName}`) ?? 0)
+        Math.max(0, rowCountLookup.get(seriesCellKey(cat, seriesName)) ?? 0)
       );
       if (kind === 'share' || rowCountWeights.some((w) => w > 0)) {
         return rowCountWeights;
       }
       let prevCum = 0;
       return orderedCategories.map((cat) => {
-        const val = lookup.get(`${cat}:::${seriesName}`) ?? 0;
+        const val = lookup.get(seriesCellKey(cat, seriesName)) ?? 0;
         const delta = Math.max(0, val - prevCum);
         prevCum = val;
         return delta;
       });
     }
     return orderedCategories.map((cat) => {
-      const val = lookup.get(`${cat}:::${seriesName}`) ?? 0;
+      const val = lookup.get(seriesCellKey(cat, seriesName)) ?? 0;
       return Number.isFinite(val) && val > 0 ? val : 0;
     });
   };
@@ -2206,13 +2219,13 @@ export function buildSeriesOption(
   const markers: MedianMarker[] = [];
   if (axis === 'x') {
     // Cap simultaneous vertical lines by photo volume. Use a spare slot
-    // for Other only after every eligible named series has a marker.
+    // for the remainder after every eligible named series has a marker.
     const candidates = seriesNames.map((name, index) => {
       const weights = computeSeriesWeights(name);
       return { name, index, weights, total: weights.reduce((sum, n) => sum + n, 0) };
     }).filter(item => item.total > 0 && exactMedianBySeries.get(item.name) !== null);
     candidates.sort((a, b) =>
-      Number(a.name === 'Other') - Number(b.name === 'Other') || b.total - a.total
+      namedSeriesFirst(a.name, b.name) || b.total - a.total
     );
     for (const { name, index, weights } of candidates) {
       const median = computeAreaMedian(
@@ -2231,8 +2244,8 @@ export function buildSeriesOption(
         markers.push({ axis, name, index, value, label, shortLabel });
       }
     });
-    // Prefer a named series when the first visible cell belongs to Other.
-    markers.sort((a, b) => Number(a.name === 'Other') - Number(b.name === 'Other'));
+    // Prefer a named series when the first visible cell is the remainder.
+    markers.sort((a, b) => namedSeriesFirst(a.name, b.name));
   }
   markers.forEach((marker, i) => {
     series.push(medianSeries(marker, seriesNames.length > 1, i === 0, orderedCategories.length, theme, tc));
@@ -2348,6 +2361,7 @@ export function buildSeriesOption(
       : (valueAxis as YAXisComponentOption),
     series,
   };
+  if (remainderName !== undefined) remainderSeriesNames.set(option, remainderName);
   if (seriesNames.length > 1) {
     (option.tooltip as { formatter?: (params: unknown) => string }).formatter =
       attachActiveAxisTooltip(option, tooltipBaseOpts, isStacked, details, kind === 'count');

@@ -90,8 +90,12 @@ to both camera and lens pickers, pasted bookmarks and browser history.
 Year and Year-Month return every observed period. A timeline with 96 populated
 months should still have 96 months when the user changes Top N. Empty calendar
 months are not synthesized. With a breakdown, rank series by volume across
-the filtered data and group the rest into `Other`. A camera breakdown on the
-sample should still account for 3,415 shots when all cameras are included.
+the filtered data and group the rest into a separate remainder. It is labelled
+`Other` when that name is unused in the filtered population. If a real value is
+called `Other`, the remainder uses a label such as `Remaining keywords`, with
+a number appended if needed. The legend, table and CSV use the same unique
+label. A camera breakdown on the sample should still account for 3,415 shots
+when all cameras are included.
 
 For a single ranked dimension such as lens, Top N limits the result to N
 categories in the selected sort order. This lets dashboard cards, Explorer
@@ -117,8 +121,8 @@ and Hide Unknown. Keyword and collection axes count memberships. Top N and
 Top Percentile only choose which categories to display. For example, with
 counts 4, 3, 2 and 1, Top 3 by volume and 90% coverage both show 40%, 30%
 and 20%. The missing 10% belongs to the omitted category. A breakdown has
-a separate denominator within each X value, including `Other`. The metric
-names the scope, for example **% within year**. A 100% stacked chart
+a separate denominator within each X value, including the remainder. The
+metric names the scope, for example **% within year**. A 100% stacked chart
 keeps these percentages as returned. Normalizing a second time would
 change the rounding and show two different figures for one share.
 
@@ -267,9 +271,9 @@ between formats unreliable. The three counts sum to the denominator.
 
 ## Breakdowns and running totals
 
-Calculate each series in ascending dimension order, including `Other`, before
-applying display order. A period with entries in other series still has a
-running value for this series. Carry the preceding total forward or use zero
+Calculate each series in ascending dimension order, including the remainder,
+before applying display order. A period with entries in other series still
+has a running value for this series. Carry the preceding total forward or use zero
 if the series has yet to start. The row count for that period stays zero.
 For example, counts 2, 0, 3 produce totals 2, 2, 5. Reversing the axis shows
 5, 2, 2. Omitting periods before the running sum would undercount later totals.
@@ -287,7 +291,7 @@ Unknown. Otherwise adding a tag to a low-ISO photo can lower the year's
 average and reorder the years. Within a series, each membership still
 contributes. Divide within-X percentages by the total memberships so the
 shares sum to 100% before rounding. This also applies when several labels
-have been grouped into `Other`.
+have been grouped into the remainder.
 
 ### Median populations
 
@@ -304,7 +308,7 @@ Rank breakdown series by the same rules for the chart and its median
 query. Apply the global filters and Hide Unknown before ranking. With
 Unknown visible, an entry missing ISO still contributes to its camera's
 volume. Drop the missing measurement only when computing the median.
-Removing the entry earlier can move a different camera into `Other` and
+Removing the entry earlier can move a different camera into the remainder and
 give the median of an entirely different set of photos. This applies to
 dates, clocks and EXIF values under both Top N and Top Percentile.
 
@@ -367,7 +371,7 @@ Store this choice with the card and in `e.median` on shared links.
    as the displayed cells. Keep all readings until ranking is complete.
 2. Group breakdown labels into their displayed series. For either exact
    median, count each photo ID once per displayed series. A photo with
-   two keywords grouped into Other still adds two memberships to the
+   two keywords grouped into the remainder still adds two memberships to the
    plotted count and one reading to the median. Two photos with equal
    readings each contribute. Skip NULL and omit an empty reference.
 3. Compute the horizontal reference inside the existing chart query
@@ -475,7 +479,7 @@ across midnight, use that interval. For example, 23:50 and 00:10 give
 clock and the first afternoon clock. Subtract one day from the afternoon
 and evening observations before taking the median, then wrap it back
 onto the clock. Decide separately for each displayed series, including
-`Other`, after filtering. This describes a distribution of local times
+the remainder, after filtering. This describes a distribution of local times
 and makes no assumption that the photos belong to the same shoot.
 
 For wider distributions or an exact 12-hour tie, keep midnight-to-midnight
