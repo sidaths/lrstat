@@ -59,7 +59,7 @@ async function selectFile(page, file) {
   await page.locator('.welcome-actions button').first().or(
     page.getByRole('button', { name: 'Import catalog or snapshot' })
   ).click();
-  await page.locator('input[accept*=".lrstat"]').setInputFiles(file);
+  await page.locator('input[accept*=".lrcat"]').setInputFiles(file);
 }
 
 async function checkCatalog(page, file, count) {
