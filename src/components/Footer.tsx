@@ -25,18 +25,29 @@ export function Footer() {
           </a>
         </span>
       </p>
-      <small className="footer-version">
-        {commit ? (
-          <a
-            href={`${repository}/commit/${commit}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Version ${version}, view commit on GitHub (opens in a new tab)`}
-            title={`Commit ${commit}`}
-          >
-            {version}
-          </a>
-        ) : version}
+      <small className="footer-meta">
+        <span className="footer-version">
+          {commit ? (
+            <a
+              href={`${repository}/commit/${commit}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Version ${version}, view commit on GitHub (opens in a new tab)`}
+              title={`Commit ${commit}`}
+            >
+              {version}
+            </a>
+          ) : version}
+        </span>
+        <span className="footer-sep" aria-hidden="true">·</span>
+        <a
+          className="footer-privacy"
+          href="privacy.html"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Privacy Policy
+        </a>
       </small>
     </footer>
   );
