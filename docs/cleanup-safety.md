@@ -51,7 +51,7 @@ older than ten seconds so a cleared storage area cannot block future edits.
 Only the latest marker and write time are kept in the coordination database.
 
 A rule edit owns its field. A reset owns all rules, a lens edit owns the
-personal lens decisions, and an explicit import can replace every section.
+personal decisions and shared ratings, and an import can replace every section.
 Board actions operate on the latest list. Resizing or moving a card can
 coexist with another layout change. Replacing its analysis needs review.
 When the same section changed, keep the other save and report the conflict.

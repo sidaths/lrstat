@@ -7,6 +7,7 @@ import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { normalizeExplorerLimits } from './explorerRules';
+import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
@@ -58,6 +59,7 @@ export function createDefaultWorkspace(): WorkspaceConfig {
     theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
     lensProfiles: [],
+    lensSpecs: [],
     savedCharts: createDefaultSavedCharts(),
   };
 }
@@ -118,6 +120,7 @@ export function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceCon
     version: WORKSPACE_VERSION,
     theme: parseThemePreference(parsed.theme, 'system'),
     lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
+    lensSpecs: normalizeLensSpecOverrides(parsed.lensSpecs, 'restore'),
     cleanupRules:
       sourceVersion < WORKSPACE_VERSION
         ? createDefaultCleanupRules()
@@ -150,6 +153,8 @@ export function parseWorkspaceImport(json: string, current: WorkspaceConfig): Wo
     ...current,
     lensProfiles: parsed.lensProfiles === undefined
       ? current.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+    lensSpecs: parsed.lensSpecs === undefined
+      ? current.lensSpecs : normalizeLensSpecOverrides(parsed.lensSpecs),
     theme: parseThemePreference(parsed.theme, current.theme),
     cleanupRules: parsed.cleanupRules ? normalizeCleanupRules(parsed.cleanupRules) : current.cleanupRules,
     savedCharts: parsed.savedCharts === undefined

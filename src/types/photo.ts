@@ -1,3 +1,5 @@
+import type { LensSpecOverride } from '../lib/lensSpecOverrides';
+
 // The sample and existing snapshots record inference without the method.
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
 export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
@@ -283,6 +285,8 @@ export interface WorkspaceConfig {
   theme: ThemePreference;
   cleanupRules: CleanupRules;
   lensProfiles?: LensProfile[];
+  // User-supplied optical data belongs to a model across catalogs and bodies.
+  lensSpecs?: LensSpecOverride[];
   savedCharts: SavedChart[];
 }
 

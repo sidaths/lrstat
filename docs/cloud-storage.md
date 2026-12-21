@@ -9,8 +9,8 @@ appear when the build has a Google OAuth client ID.
   filenames, capture dates and GPS coordinates. Saving a snapshot uploads
   that file to Drive. Opening your Lightroom catalog reads the original
   `.lrcat` locally.
-- **Workspaces** save the theme, saved charts, cleanup rules and lens
-  decisions as JSON in a `.lrstat-workspace` file. Loading a full workspace
+- **Workspaces** save the theme, saved charts, cleanup rules, lens decisions
+  and custom lens specifications as JSON in a `.lrstat-workspace` file. Loading a full workspace
   replaces those settings in this browser. Older JSON imports can omit
   sections, which keep their current settings. Local import accepts
   `.lrstat-workspace` and legacy `.json` files, including

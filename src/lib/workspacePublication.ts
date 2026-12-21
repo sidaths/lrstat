@@ -51,6 +51,7 @@ export function workspaceWrite() {
           throw new Error('This board contains unreadable cards. Export the workspace before replacing it.');
         }
         if (next.lensProfiles === current.lensProfiles) output.lensProfiles = parsed.lensProfiles;
+        if (next.lensSpecs === current.lensSpecs) output.lensSpecs = parsed.lensSpecs;
         if (next.cleanupRules === current.cleanupRules) output.cleanupRules = parsed.cleanupRules ?? next.cleanupRules;
       }
       const json = JSON.stringify(output);
@@ -84,7 +85,9 @@ export function mergeWorkspaceEdit(
   }
   if (target === 'profiles') {
     checkBase(expected.lensProfiles, current.lensProfiles);
-    return { ...current, lensProfiles: next.lensProfiles };
+    // A lens receipt restores both collections together, including on Undo.
+    checkBase(expected.lensSpecs, current.lensSpecs);
+    return { ...current, lensProfiles: next.lensProfiles, lensSpecs: next.lensSpecs };
   }
   if (target === 'reset') {
     checkBase(expected.cleanupRules, current.cleanupRules);

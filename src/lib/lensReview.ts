@@ -1,5 +1,6 @@
 import type { AliasRule, CleanupRules, LensDecision, RegexRule } from '../types/photo';
 import { applyBrandLookup, applyFieldCleanup, createDefaultCleanupRules, matchBrandLookup } from './defaultCleanupRules';
+import type { ResolvedLensSpecs } from './lensMetadata';
 import { isMissingLens, matchesLensOptics, recognizeLens } from './lensEvidence';
 
 export type LensSource = 'confirmed' | 'inferred' | 'saved' | 'assigned' | 'unresolved' | 'missing';
@@ -44,6 +45,8 @@ export interface LensBodyGroup extends LensIdentity {
 type LensCandidate = Pick<LensBodyGroup, 'body' | 'model' | 'brand' | 'count' | 'firstDate' | 'lastDate'>;
 
 export interface LensReviewRow extends Omit<LensBodyGroup, 'body'> {
+  /** Published optical evidence for this exact camera, report and decision. */
+  specs?: ResolvedLensSpecs;
   /** Body counts across dates, including rows with no serial. */
   bodies: Map<string, number>;
   suggestions: LensCandidate[];
@@ -109,6 +112,16 @@ function identify(context: LensContext, rules: CleanupRules): LensResolution {
     reason: confirmed ? 'Brand or model identifier in the reported description' : 'No identifying brand or model code',
     lookup: prefix && { key: prefix.alias?.from ?? model, alias: prefix.alias, pattern: prefix.pattern },
   };
+}
+
+// An exact display rename may have removed the only maker or model text.
+// Recover an independently identified report for its optical settings.
+export function originalLensIdentity(cameraRaw: string, lensRaw: string) {
+  const model = applyFieldCleanup(lensRaw, defaults.lens);
+  const brand = applyBrandLookup(model, defaults.lensBrand);
+  const original = identify({ cameraRaw, lensRaw, model, decisionId: null,
+    brand: brand === 'Unknown' ? null : brand }, defaults);
+  return { model: original.model, maker: original.brand, modelSource: original.modelSource };
 }
 
 function assign(base: LensResolution, choice: LensDecision, rules: CleanupRules): LensResolution {

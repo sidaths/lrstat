@@ -58,12 +58,16 @@ async function fromLightroom(
     withoutGpsCount: result.withoutGpsCount, lightroomLocationCount: result.lightroomLocationCount,
     offlineGpsFilled: result.offlineGpsFilled, catalogDbVersion: result.catalogDbVersion,
   };
-  await engine.loadFromArrowIPC(new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embedded);
+  await engine.loadFromArrowIPC(
+    new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embedded, workspace.lensSpecs
+  );
   // Lightroom imports only acquire a fingerprint once the snapshot exists.
   const bytes = await engine.exportCurrentParquet();
   const id = await snapshotFingerprint(bytes);
   const decisions = decisionsFor(id, workspace.lensProfiles);
-  if (decisions.length) await engine.applyCleanupRules(workspace.cleanupRules, decisions);
+  if (decisions.length) {
+    await engine.applyCleanupRules(workspace.cleanupRules, decisions, undefined, workspace.lensSpecs);
+  }
   const { totalRows, photoCount, videoCount } = result;
   const metadata = { ...embedded, totalRows, photoCount, videoCount, parquetBytes: bytes.byteLength };
   return { bytes, metadata, id, sample: false };
@@ -98,7 +102,7 @@ export async function prepareCatalog(
     }
     : restore?.progress;
   const { embeddedMetadata, ...counts } = await engine.loadFromParquet(
-    bytes, workspace.cleanupRules, onProgress, decisionsFor(id, workspace.lensProfiles)
+    bytes, workspace.cleanupRules, onProgress, decisionsFor(id, workspace.lensProfiles), workspace.lensSpecs
   );
   if (embeddedMetadata && embeddedMetadata.schemaVersion !== 2) {
     throw new Error('Unsupported snapshot version.');

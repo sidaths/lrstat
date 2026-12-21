@@ -6,6 +6,7 @@ import { filterKey } from './urlState';
 import { queryReviewValues, type ReviewField, type ReviewRow } from './cleanupReview';
 import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation';
 import { duckdbEngine, type ParquetLoadStage } from './duckdbEngine';
+import { lensSpecKey, normalizeLensSpecOverrides, type LensSpecOverride } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
 import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } from './snapshotStore';
@@ -42,12 +43,14 @@ export interface CleanupReceipt extends HistoryStep {
 }
 
 interface LensEdit {
+  specKey?: string;
   snapshotId: string;
   label: string;
 }
 
 export interface LensReceipt extends HistoryStep, LensEdit {
   previousProfiles: WorkspaceConfig['lensProfiles'];
+  previousSpecs: WorkspaceConfig['lensSpecs'];
   impact?: { selection: string; gains: FilterGain[] };
 }
 
@@ -280,15 +283,15 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       if (edit && revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');
       }
-      if (edit && 'snapshotId' in edit && (!catalogId || edit.snapshotId !== catalogId)) {
+      if (edit && 'snapshotId' in edit && ((!catalogId && !edit.specKey) || edit.snapshotId !== catalogId)) {
         throw new Error('The active snapshot has changed.');
       }
       guard?.check();
       // Capture the whole field under the session guard using the current
       // rules and lens decisions. Failed reads and saves keep the prior action.
-      const editField: ReviewField | undefined = edit
-        ? ('snapshotId' in edit ? 'lens' : edit.field)
-        : undefined;
+      // Optical edits never merge the names monitored by trackCleanupEdit.
+      const editField: ReviewField | undefined = edit && !('specKey' in edit && edit.specKey)
+        ? ('snapshotId' in edit ? 'lens' : edit.field) : undefined;
       const beforeRows = edit && !('snapshotId' in edit) && editField
         ? await queryReviewValues(
           duckdbEngine, editField, workspace.cleanupRules, decisionsFor(catalogId, workspace.lensProfiles),
@@ -297,7 +300,8 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       const receipt: PendingReceipt | undefined = edit && ('snapshotId' in edit ? {
         // The previous immutable list preserves profile order and absence.
         // Undoing a first decision removes the profile it created.
-        snapshotId: edit.snapshotId, label: edit.label, action, previousProfiles: workspace.lensProfiles,
+        snapshotId: edit.snapshotId, label: edit.label, action, specKey: edit.specKey,
+        previousProfiles: workspace.lensProfiles, previousSpecs: workspace.lensSpecs,
       } : {
         edit, action, previous: workspace.cleanupRules[edit.field],
         rows: beforeRows!,
@@ -306,7 +310,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       const apply = () => duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
         guard?.check();
         write?.save(next);
-      });
+      }, next.lensSpecs);
       let gains: FilterGain[] = [];
       try {
         if (editField) gains = await duckdbEngine.trackCleanupEdit(editField, state.filters, apply);
@@ -336,10 +340,23 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       if (!history || history.revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');
       }
-      if ('snapshotId' in history) return { ...workspace, lensProfiles: history.previousProfiles };
+      if ('snapshotId' in history) {
+        return { ...workspace, lensProfiles: history.previousProfiles, lensSpecs: history.previousSpecs };
+      }
       const { edit, previous } = history;
       return { ...workspace, cleanupRules: { ...workspace.cleanupRules, [edit.field]: previous } };
     }, cleanupReceipt?.edit ?? lensReceipt, history?.action === 'undo' ? 'redo' : 'undo');
+  }
+
+  function changeLensSpecs(model: string, maker: string, value: LensSpecOverride | null) {
+    const specKey = lensSpecKey({ model, maker });
+    if (!specKey || (value && lensSpecKey(value) !== specKey)) {
+      return Promise.reject(new Error('Choose an identified lens before editing specifications.'));
+    }
+    return changeWorkspace(() => {
+      const others = (workspace.lensSpecs ?? []).filter(spec => lensSpecKey(spec) !== specKey);
+      return { ...workspace, lensSpecs: normalizeLensSpecOverrides(value ? [...others, value] : others) };
+    }, { specKey, snapshotId: catalog?.id ?? '', label: 'Lens specifications · ' + model });
   }
 
   function changeLensProfile(profile: LensProfile, label = 'Lens decision') {
@@ -407,6 +424,6 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
       changeWorkspace(() => ({ ...workspace, cleanupRules }), edit),
     cleanupReceipt, lensReceipt, cleanupMergeImpact, reverseCleanupEdit,
-    changeLensProfile, updatePreferences,
+    changeLensProfile, changeLensSpecs, updatePreferences,
   };
 }

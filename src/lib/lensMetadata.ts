@@ -1,5 +1,6 @@
 import type { LensDecision } from '../types/photo';
 import { isMissingLens } from './lensEvidence';
+import { lensSpecKey, type LensSpecOverride } from './lensSpecOverrides';
 import {
   LENS_TRAIT_LABELS,
   classifyApertureType,
@@ -16,12 +17,14 @@ import {
   type LensTraitKey,
   type LensTypeLabel,
 } from './lensSpecsParser';
-import type { LensSource } from './lensReview';
+import { originalLensIdentity, type LensSource } from './lensReview';
 import type { LensReference } from './lensSuggestions';
 
-type LensSpecSource = 'lensfun' | 'parsed' | 'observed' | 'unmatched';
+type LensSpecSource = 'lensfun' | 'parsed' | 'observed' | 'unmatched' | 'user';
 
 export interface ResolvedLensSpecs {
+  /** Identity shared by the editor and resolver, independent of the chart label. */
+  identity?: { model: string; maker: string };
   lensType: LensTypeLabel;
   focalMin: number | null;
   focalMax: number | null;
@@ -34,6 +37,8 @@ export interface ResolvedLensSpecs {
   projection: LensProjectionLabel;
   traits: string[];
   specSource: LensSpecSource;
+  /** Endpoints seen in photos, which may only cover part of the rated zoom range. */
+  observedFocal?: boolean;
 }
 
 export interface LensSpecIdentityInput {
@@ -42,8 +47,10 @@ export interface LensSpecIdentityInput {
   decisionId: string | null;
   model: string;
   modelSource?: LensSource;
+  brandSource?: LensSource;
   choice?: Pick<LensDecision, 'model' | 'brand' | 'unresolved'>;
   brand: string;
+  maker?: string | null;
   beforeFormatting?: string | null;
 }
 
@@ -55,6 +62,7 @@ export interface LensReferenceIndex {
 export interface ResolveLensSpecsOptions {
   cameraMountsByRaw?: ReadonlyMap<string, string>;
   observedFocalsByKey?: ReadonlyMap<string, { min: number; max: number }>;
+  overrides?: readonly LensSpecOverride[];
 }
 
 export function lensMetadataKey(
@@ -178,6 +186,28 @@ function lookupLensReference(
   return pickUnambiguousCandidate([...modelMatches], cameraMount);
 }
 
+function sharedIdentity(row: LensSpecIdentityInput, index: LensReferenceIndex) {
+  if (row.choice?.unresolved) return;
+  let model = row.model;
+  let maker = row.beforeFormatting ?? row.maker ?? row.brand;
+  if (row.modelSource === 'saved' && !row.choice?.model) {
+    const original = originalLensIdentity(row.cameraRaw, row.lensRaw);
+    if (lensSpecKey(original) && (row.brandSource === 'unresolved' ||
+        normalizeBrand(maker) === normalizeBrand(original.maker))) {
+      model = original.model;
+      maker = original.maker;
+    }
+  }
+  if (!lensSpecKey({ maker, model, modelSource: row.modelSource })) return;
+  // Only collapse reference aliases when the maker and spelling identify
+  // exactly one entry without consulting the current camera's mount.
+  const bucket = index.byBrandModel.get(normalizeBrand(maker) + ':' + normalizeModel(model, maker));
+  if (bucket?.length === 1 && lensSpecKey({ maker, model: bucket[0].model })) {
+    model = bucket[0].model;
+  }
+  return { maker, model };
+}
+
 function buildTraits(
   traitKeys: Iterable<LensTraitKey>,
   projection: LensProjectionLabel,
@@ -241,6 +271,11 @@ export function resolveLensSpecs(
 ): Map<string, ResolvedLensSpecs> {
   const index = indexLensReferenceDb(lensDb);
   const resolved = new Map<string, ResolvedLensSpecs>();
+  const overrides = new Map<string, LensSpecOverride>();
+  for (const override of options?.overrides ?? []) {
+    const key = lensSpecKey(override);
+    if (key) overrides.set(key, override);
+  }
 
   for (const row of identities) {
     const key = lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId);
@@ -275,20 +310,33 @@ export function resolveLensSpecs(
 
     const traits = match?.traits ?? parsed.traits;
     const adapted = traits.includes('tc') || traits.includes('converter');
-    const maxAp = match?.maxAp ?? parsed.maxAp;
+    const identity = sharedIdentity(row, index);
+    const overrideKey = overrides.size && identity ? lensSpecKey(identity) : null;
+    const override = overrideKey ? overrides.get(overrideKey) : undefined;
+    const typedAperture = override?.maxAp;
+    const variableAperture = typedAperture && typedAperture[0] !== typedAperture[1];
+    const editedType = override?.type ?? (override?.focal ? classifyLensType(override.focal)
+      : variableAperture ? 'Zoom' : undefined);
     const observed = options?.observedFocalsByKey?.get(key);
     // Converter metadata can still report the bare lens. Only a resolved
     // system can provide its combined range.
     const useObserved = !match?.focal && !parsed.focal && !adapted && isObservedZoom(observed);
-    const focal = match?.focal ?? parsed.focal ??
+    const inferredFocal = match?.focal ?? parsed.focal ??
       (useObserved ? [observed.min, observed.max] as const : undefined);
-    const lensType = classifyLensType(focal);
+    const inferredType = classifyLensType(inferredFocal);
+    const lensType = editedType ?? inferredType;
+    const focal = override?.focal ?? (lensType === inferredType ? inferredFocal : undefined);
+    const inferredAperture = match?.maxAp ?? parsed.maxAp;
+    const inconsistentAperture = override && lensType === 'Prime' && inferredAperture
+      && inferredAperture[0] !== inferredAperture[1];
+    const maxAp = typedAperture ?? (inconsistentAperture ? undefined : inferredAperture);
     const projection = classifyProjection(match?.type, !match?.type && parsed.fisheye,
       Boolean(match && (!adapted || match.focal)));
     const maxApWide = maxAp?.[0] ?? null;
     const maxApTele = maxAp?.[1] ?? null;
 
     resolved.set(key, {
+      identity,
       lensType,
       focalMin: focal?.[0] ?? null,
       focalMax: focal?.[1] ?? null,
@@ -297,10 +345,12 @@ export function resolveLensSpecs(
       maxApWide,
       maxApTele,
       speedClass: classifyLensSpeed(maxApWide),
-      apertureType: classifyApertureType(maxApWide, maxApTele, lensType),
+      apertureType: typedAperture ? (variableAperture ? 'Variable' : 'Constant')
+        : classifyApertureType(maxApWide, maxApTele, lensType),
       projection,
       traits: buildTraits(traits, projection),
-      specSource: match ? 'lensfun' : hasParsed ? 'parsed' : useObserved ? 'observed' : 'unmatched',
+      specSource: override ? 'user' : match ? 'lensfun' : hasParsed ? 'parsed' : useObserved ? 'observed' : 'unmatched',
+      ...(useObserved && focal === inferredFocal ? { observedFocal: true } : {}),
     });
   }
   return resolved;

@@ -449,7 +449,7 @@
               <strong>Local cache &amp; workspace settings:</strong> For fast reloads and offline
               support, LRStat stores your active <code>.lrstat</code> snapshot in your browser's
               local storage (Origin Private File System and IndexedDB) and saves your preferences
-              (theme, cleanup rules, lens decisions, and custom dashboard charts) in
+              (theme, cleanup rules, lens decisions, lens specifications and custom dashboard charts) in
               <code>localStorage</code>. To coordinate saves across tabs, a random marker for the
               latest write is stored in localStorage and in IndexedDB with the time of the write.
               Section 5 explains how to remove this data.
@@ -466,7 +466,7 @@
               <strong>What is stored:</strong> You choose which files to save. A <code>.lrstat</code>
               snapshot in <code>LRStat/Snapshots/</code> can include filenames, capture dates and
               GPS coordinates. A <code>.lrstat-workspace</code> file in <code>LRStat/Workspaces/</code>
-              contains your theme, cleanup rules, lens decisions and saved charts. Loading a full
+              contains your theme, cleanup rules, lens decisions, lens specifications and saved charts. Loading a full
               workspace replaces those settings in this browser.
             </li>
             <li>

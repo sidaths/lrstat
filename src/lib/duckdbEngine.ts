@@ -51,7 +51,8 @@ import { SENSOR_FORMAT_ORDER } from './exifFormat';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
 import type { LensBrandInput } from './lensBrandPreview';
-import { lensMetadataKey, resolveLensSpecs } from './lensMetadata';
+import { lensMetadataKey, resolveLensSpecs, type ResolvedLensSpecs } from './lensMetadata';
+import type { LensSpecOverride } from './lensSpecOverrides';
 import { loadLensDb } from './lensReferenceDb';
 import type { LensReference } from './lensSuggestions';
 import {
@@ -494,6 +495,7 @@ export class DuckDbEngine {
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
   private needs = buildCleanupNeeds();
+  private lensSpecs = new Map<string, ResolvedLensSpecs>();
   get cleanupNeeds() { return this.needs; }
   private lensDb: readonly LensReference[] | null = null;
   get lensReference() { return this.lensDb; }
@@ -632,6 +634,7 @@ export class DuckDbEngine {
       this.hasData = candidate.hasData;
       this.brandIndex = candidate.brandIndex;
       this.needs = candidate.needs;
+      this.lensSpecs = candidate.lensSpecs;
       this.lensDb = candidate.lensDb;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
       return result;
@@ -645,7 +648,8 @@ export class DuckDbEngine {
   async loadFromArrowIPC(
     ipcBytes: Uint8Array,
     rules: CleanupRules,
-    embeddedMeta?: EmbeddedSnapshotMetadata
+    embeddedMeta?: EmbeddedSnapshotMetadata,
+    overrides?: readonly LensSpecOverride[]
   ): Promise<void> {
     const { conn } = await this.ensureConn();
     await conn.query('DROP TABLE IF EXISTS photos_raw');
@@ -655,7 +659,7 @@ export class DuckDbEngine {
     });
     this.hasData = true;
     this.lastEmbeddedMetadata = embeddedMeta ?? null;
-    await this.applyCleanupRules(rules);
+    await this.applyCleanupRules(rules, [], undefined, overrides);
   }
 
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
@@ -663,7 +667,8 @@ export class DuckDbEngine {
     parquetBytes: Uint8Array,
     rules: CleanupRules,
     onProgress?: (stage: ParquetLoadStage, percent: number, message: string) => void,
-    decisions: readonly LensDecision[] = []
+    decisions: readonly LensDecision[] = [],
+    overrides?: readonly LensSpecOverride[]
   ): Promise<{
     totalRows: number;
     photoCount: number;
@@ -712,7 +717,7 @@ export class DuckDbEngine {
       this.lastEmbeddedMetadata = embeddedMetadata;
       onProgress?.('applying_rules', 82, 'Applying cleanup rules & camera sensor database...');
       await perfMonitor.measureAsync('duckdb', 'parquet:applyCleanupRules', () =>
-        this.applyCleanupRules(rules, decisions)
+        this.applyCleanupRules(rules, decisions, undefined, overrides)
       );
 
       onProgress?.('finalizing', 94, 'Preparing catalog summary...');
@@ -772,6 +777,7 @@ export class DuckDbEngine {
     this.hasData = false;
     this.brandIndex = indexGearBrands([]);
     this.needs = buildCleanupNeeds();
+    this.lensSpecs = new Map();
     this.lensDb = null;
     this.lastEmbeddedMetadata = null;
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
@@ -783,7 +789,8 @@ export class DuckDbEngine {
   }
 
   async applyCleanupRules(
-    rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void
+    rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void,
+    overrides: readonly LensSpecOverride[] = []
   ): Promise<void> {
     validateLensDecisions(decisions);
     const { conn } = await this.ensureConn();
@@ -793,7 +800,7 @@ export class DuckDbEngine {
       return;
     }
     this.lastFacets.clear();
-    const update = this.commitCleanup(conn, rules, decisions, persist);
+    const update = this.commitCleanup(conn, rules, decisions, overrides, persist);
     // Readers can proceed after either commit or rollback. Only the caller
     // applying the change needs to handle a rejected edit.
     this.cleanupSettled = update.catch(() => {});
@@ -805,11 +812,13 @@ export class DuckDbEngine {
   }
 
   private async commitCleanup(
-    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[], persist?: () => void
+    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[],
+    overrides: readonly LensSpecOverride[], persist?: () => void
   ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
-      const { cameras, identities, lensDb } = await this.materializeCleanup(rules, decisions);
+      const { cameras, identities, lensDb, lensSpecsByKey } =
+        await this.materializeCleanup(rules, decisions, overrides);
       // Both lookups already cover the full snapshot, including undated
       // items and copies excluded from facets. Reuse them instead of two
       // full scans for brands. Only country labels need a distinct read.
@@ -820,19 +829,25 @@ export class DuckDbEngine {
       const countries = await this.executeRows<Pick<CountryValue, 'raw' | 'name'>>(`
         SELECT DISTINCT COALESCE(country_raw, '') AS raw, country AS name FROM photos_clean
       `, 'country:labels');
-      const needs = buildCleanupNeeds(cameras, identities, countries);
+      const needs = buildCleanupNeeds(cameras, identities.map(row => ({
+        ...row, maker: row.beforeFormatting,
+        specs: lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId)),
+      })), countries);
       persist?.();
       await conn.query('COMMIT');
       this.brandIndex = brands;
       this.needs = needs;
       this.lensDb = lensDb;
+      this.lensSpecs = lensSpecsByKey;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
     }
   }
 
-  private async materializeCleanup(rules: CleanupRules, decisions: readonly LensDecision[]) {
+  private async materializeCleanup(
+    rules: CleanupRules, decisions: readonly LensDecision[], overrides: readonly LensSpecOverride[]
+  ) {
     return perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
       const { conn } = await this.ensureConn();
 
@@ -903,7 +918,7 @@ export class DuckDbEngine {
       ] : []));
       const lensSpecsByKey = resolveLensSpecs(identities, lensDb ?? [], {
         cameraMountsByRaw,
-        observedFocalsByKey,
+        observedFocalsByKey, overrides,
       });
       const sqlNumber = (n: number | null | undefined) =>
         n !== null && n !== undefined && Number.isFinite(n) ? String(n) : 'NULL';
@@ -944,7 +959,7 @@ export class DuckDbEngine {
         await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
       }
       await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
-      return { cameras, identities, lensDb };
+      return { cameras, identities, lensDb, lensSpecsByKey };
     });
   }
 
@@ -1722,7 +1737,10 @@ export class DuckDbEngine {
       FROM usage u JOIN lens_map lm ON lm.camera_raw = u.camera_raw AND lm.lens_raw = u.lens_raw
         AND lm.decision_id IS NOT DISTINCT FROM u.lens_decision_id
       ORDER BY u.body`, 'lens:review');
-    return groupLensReview(rows);
+    // The badge, editor and charts all use the same committed resolution.
+    return groupLensReview(rows).map(row => ({
+      ...row, specs: this.lensSpecs.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId)),
+    }));
   }
 
   async previewLensDecisions(choices: readonly LensDecision[]): Promise<number[]> {

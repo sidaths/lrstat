@@ -158,7 +158,7 @@ function DriveDialog({
 
   function saveWorkspace(replace?: CloudWorkspaceItem) {
     if (replace && !window.confirm(
-      `Replace workspace "${replace.workspaceName}" in Google Drive with your current settings, cleanup rules, and charts?`,
+      `Replace workspace "${replace.workspaceName}" in Google Drive with your current settings, cleanup rules, lens decisions, lens specifications and charts?`,
     )) return;
     void run(async () => {
       const name = replace?.workspaceName ?? (workspaceName.trim() || 'Default Workspace');
@@ -460,7 +460,7 @@ function DriveDialog({
               </button>
             </form>
             <p className="cloud-hint">
-              Loading a workspace replaces this browser’s theme, saved charts, cleanup rules, and lens decisions.
+              Loading a full workspace replaces this browser’s theme, saved charts, cleanup rules, lens decisions and lens specifications.
             </p>
 
             <div className="cloud-list" aria-busy={files.loadingList}>

@@ -616,6 +616,24 @@ display alias can still resolve to the reported lens. When a focal range is
 missing, a substantial EXIF spread can establish a zoom for that camera,
 report and decision. A single observed focal length leaves the type unknown.
 
+The [workspace](../src/lib/lensSpecOverrides.ts) can supply a lens type,
+focal endpoints and rated maximum aperture at each end. Each supplied
+field takes priority. A fixed focal length implies a prime. A focal range
+or variable maximum aperture implies a zoom. Discard incompatible automatic
+values, such as a zoom range on a corrected prime. Keep compatible fields
+and all actual exposure settings. An observed range remains provisional
+even if the user supplied the aperture.
+
+Share ratings only after identifying a maker and model. Match the maker
+before display formatting and ignore case, extra spaces, dash variants
+and a repeated maker prefix. A unique reference entry can join two names
+for the same model. Never use the camera mount to pick a shared definition
+from competing matches. A display rename can retain the original identified
+lens. A snapshot assignment selects the model for its own scope first.
+An unidentified report such as “50mm” cannot receive a shared rating.
+Leave unknown projections and absent trait evidence out of the review
+requirements. They cannot establish what the lens lacks.
+
 **Class** assigns a lens to one band using the geometric mean of its
 focal endpoints. **Covers** includes every band touched by its range.
 A zoom can cover Wide even when its primary class is Standard. For the

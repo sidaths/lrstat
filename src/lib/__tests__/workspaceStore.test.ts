@@ -105,3 +105,16 @@ it.each([
   expect(loadWorkspace().savedCharts[0].config).toMatchObject(expected);
   expect(parseWorkspaceImport(json, current).savedCharts[0].config).toMatchObject(expected);
 });
+
+it('restores lens specifications independently and rejects malformed imports before applying them', () => {
+  const lens = { maker: 'Optics', model: 'Glass Series', focal: [20, 35], maxAp: [3.2, 4] };
+  const empty = createDefaultWorkspace();
+  const current = parseWorkspaceImport(JSON.stringify({ lensSpecs: [lens] }), empty);
+  expect(current.lensSpecs).toEqual([lens]);
+  expect(parseWorkspaceImport('{"theme":"dark"}', current).lensSpecs).toEqual([lens]);
+  expect(parseWorkspaceImport('{"lensSpecs":[]}', current).lensSpecs).toEqual([]);
+  const damaged = JSON.stringify({ ...current, theme: 'dark', lensSpecs: [lens, { ...lens, focal: [80, 35] }] });
+  expect(() => parseWorkspaceImport(damaged, current)).toThrow(/focal length/i);
+  vi.stubGlobal('localStorage', { getItem: () => damaged });
+  expect(loadWorkspace()).toEqual({ ...current, theme: 'dark' });
+});
