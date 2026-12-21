@@ -26,6 +26,7 @@ import type {
   PickFilter,
 } from '../types/photo';
 import { ResetArrowIcon, SearchableFilterDropdown } from './SearchableFilterDropdown';
+import { ExposureFilter, hasExposureFilter } from './ExposureFilter';
 
 interface GlobalFilterBarProps {
   filters: GlobalFilters;
@@ -1015,24 +1016,6 @@ export function GlobalFilterBar({
       clear: () => patch({ focalLengthBucket: null }),
     });
   }
-  if (filters.apertureBucket) {
-    crossFilterChips.push({
-      label: `Aperture: ${filters.apertureBucket}`,
-      clear: () => patch({ apertureBucket: null }),
-    });
-  }
-  if (filters.isoBucket) {
-    crossFilterChips.push({
-      label: `ISO: ${filters.isoBucket}`,
-      clear: () => patch({ isoBucket: null }),
-    });
-  }
-  if (filters.shutterBucket) {
-    crossFilterChips.push({
-      label: `Shutter: ${filters.shutterBucket}`,
-      clear: () => patch({ shutterBucket: null }),
-    });
-  }
   if (filters.keyword) {
     crossFilterChips.push({
       label: `Keyword: ${filters.keyword}`,
@@ -1082,6 +1065,7 @@ export function GlobalFilterBar({
     filters.lensTraits.length > 0 ||
     filters.lensTraitsMatchNone ||
     lens.summary !== lens.defaultSummary ||
+    hasExposureFilter(filters) ||
     locationSummary !== 'All locations' ||
     ratingSummary !== 'All ratings' ||
     editSummary !== 'All edits' ||
@@ -1157,6 +1141,8 @@ export function GlobalFilterBar({
           onApply={(d) => onChange(applyLensDraft(d))}
           getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensDraft(d))}
         />
+
+        <ExposureFilter filters={filters} options={options.exposure} onChange={onChange} />
 
         <SearchableFilterDropdown
           id="location"

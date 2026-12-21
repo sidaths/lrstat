@@ -561,8 +561,8 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .filter-controls {
-  --filter-cols: 9;
-  --filter-col-gap: 10px;
+  --filter-cols: 5;
+  --filter-col-gap: 12px;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -578,14 +578,28 @@ a.header-menu-item:is(:hover, :focus-visible) {
   gap: 5px;
 }
 
-@container (max-width: 1180px) {
+@container (min-width: 1340px) {
   .filter-controls {
-    --filter-cols: 5;
-    --filter-col-gap: 12px;
+    --filter-cols: 10;
+    --filter-col-gap: 9px;
   }
 }
 
-@container (max-width: 760px) {
+@media (min-width: 761px) and (max-width: 850px) {
+  .filter-bar {
+    padding-inline: 10px;
+  }
+
+  .filter-bar .panel-corner-row {
+    column-gap: 6px;
+  }
+
+  .filter-controls {
+    --filter-col-gap: 7px;
+  }
+}
+
+@media (max-width: 760px) {
   .filter-controls {
     --filter-cols: 3;
   }

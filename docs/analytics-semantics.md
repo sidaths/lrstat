@@ -94,6 +94,16 @@ facet such as Media can therefore show more items in total than the selected
 view. Year choices span the available years independently of the selected
 range.
 
+Exposure combines one ISO range, one shot aperture range and one shutter speed
+range. A photo must match all selected ranges. Shot aperture is the setting
+used for the photo, distinct from the maximum aperture in Lens Specs. The
+picker and chart clicks use the same buckets and URL parameters.
+
+While editing Exposure, each range count reflects the other two draft choices.
+Cache counts of observed combinations under the other catalog filters, then
+sum them for each draft. This keeps the counts current without rescanning the
+catalog on each tap. The preview still counts the full draft independently.
+
 The option list and its `totalCount` start with the date and copy exclusions
 alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.

@@ -1659,14 +1659,15 @@ test('focal coverage names the overlapping unit in the chart, table and CSV', as
   assert.ok([...cameras.values()].reduce((sum, c) => sum + c.total, 0) > 3415);
 });
 
-test('nine filter controls fit at desktop and tablet widths and stay usable on phones', async t => {
+test('ten filter controls fit at desktop and tablet widths and stay usable on phones', async t => {
   const page = await start(t, '#/overview?sample=1', { hasTouch: true });
   await total(page, '3,415');
   await page.evaluate(() => document.fonts.ready);
   const controls = page.locator('.filter-controls');
   const cases = [
-    [1920, [9]], [1440, [9]], [1320, [9]], [1280, [9]], [1024, [5, 4]], [768, [3, 3, 3]],
-    [640, [3, 3, 3]], [390, [2, 2, 2, 2, 1]], [320, Array(9).fill(1)],
+    [1920, [10]], [1536, [10]], [1440, [10]], [1320, [5, 5]], [1280, [5, 5]],
+    [1024, [5, 5]], [768, [5, 5]], [761, [5, 5]],
+    [640, [3, 3, 3, 1]], [390, [2, 2, 2, 2, 2]], [320, Array(10).fill(1)],
   ];
   for (const [width, expected] of cases) {
     await page.setViewportSize({ width, height: 850 });
@@ -1687,6 +1688,105 @@ test('nine filter controls fit at desktop and tablet widths and stay usable on p
   await page.getByText('Primary Focal Class', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await specs.waitFor();
+});
+
+test('Exposure edits a chart selection using the existing link and focal-length filter', async t => {
+  const page = await start(t, '#/gear?sample=1&fl35=50%E2%80%9369+mm');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1320, height: 850 });
+  const chartHost = page.locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'ISO Sensitivity Distribution' }) })
+    .locator('.chart-host');
+  await chartHost.scrollIntoViewIfNeeded();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const hit = await page.waitForFunction(({ host, core: { echarts } }) => {
+    const chart = echarts.getInstanceByDom(host);
+    const option = chart?.getOption();
+    const labels = option?.xAxis?.[0]?.data;
+    const value = option?.series[0]?.data[0];
+    if (!labels?.length || !value || !chart.getZr().animation.isFinished()) return false;
+    const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [0, value / 2]);
+    const rect = host.getBoundingClientRect();
+    return { x: rect.left + x, y: rect.top + y, label: labels[0] };
+  }, { host: await chartHost.elementHandle(), core });
+  const { x, y, label } = await hit.jsonValue();
+  await hit.dispose();
+  await core.dispose();
+  await page.mouse.click(x, y);
+  const trigger = page.getByRole('button', { name: /^Exposure: ISO / });
+  await trigger.waitFor();
+  const chartHash = hash(page);
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('iso'), label);
+  assert.equal(params().get('fl35'), '50–69 mm');
+  assert.equal(await page.getByRole('button', { name: /^Remove ISO:/ }).count(), 0);
+  await page.getByRole('button', { name: /^Remove Focal \(35mm\):/ }).waitFor();
+
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  const iso = picker.getByRole('radiogroup', { name: 'ISO', exact: true });
+  const aperture = picker.getByRole('radiogroup', { name: 'Shot Aperture' });
+  const shutter = picker.getByRole('radiogroup', { name: 'Shutter Speed' });
+  const apply = button(picker, 'Apply');
+  const firstBucket = group => group.locator('.sfd-option-row:not(.is-zero) input[value]:not([value=""])').first();
+  await trigger.click();
+  assert.equal(await iso.locator('input:checked').inputValue(), label);
+  const allApertures = aperture.locator('.sfd-option-row').first().locator('.sfd-count');
+  const allShutters = shutter.locator('.sfd-option-row').first().locator('.sfd-count');
+  const count = async locator => Number((await locator.textContent()).replaceAll(',', ''));
+  const available = await count(allApertures);
+  assert.equal(await count(allShutters), available);
+  const nextAperture = firstBucket(aperture);
+  const apertureValue = await nextAperture.inputValue();
+  const apertureCount = await count(nextAperture.locator('..').locator('.sfd-count'));
+  assert.ok(apertureCount > 0 && apertureCount < available);
+  await nextAperture.check();
+  assert.equal(await count(allShutters), apertureCount);
+  const nextShutter = firstBucket(shutter);
+  const shutterValue = await nextShutter.inputValue();
+  await nextShutter.check();
+  await picker.getByText(/^\d[\d,]* matching$/).waitFor();
+  assert.equal(hash(page), chartHash);
+  await apply.click();
+  const appliedHash = hash(page);
+  assert.equal(params().get('iso'), label);
+  assert.equal(params().get('ap'), apertureValue);
+  assert.equal(params().get('shutter'), shutterValue);
+  await page.goBack();
+  assert.equal(hash(page), chartHash);
+  await page.goForward();
+  assert.equal(hash(page), appliedHash);
+  await page.reload();
+  await trigger.click();
+  assert.equal(await iso.locator('input:checked').inputValue(), label);
+  assert.equal(await aperture.locator('input:checked').inputValue(), apertureValue);
+  assert.equal(await shutter.locator('input:checked').inputValue(), shutterValue);
+  await aperture.getByRole('radio', { name: /^All shot apertures/ }).check();
+  await apply.click();
+  assert.equal(params().has('ap'), false);
+  assert.equal(params().get('shutter'), shutterValue);
+  await button(page, 'Reset exposure filter').click();
+  await button(page, 'Exposure: All exposures').waitFor();
+  assert.equal(params().has('iso'), false);
+  assert.equal(params().has('shutter'), false);
+  assert.equal(params().get('fl35'), '50–69 mm');
+});
+
+test('Exposure preserves an unavailable linked value as a zero-match selection', async t => {
+  const page = await start(t, '#/overview?sample=1&iso=Unavailable');
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await page.getByText('No matching items', { exact: true }).waitFor();
+  const trigger = button(page, 'Exposure: ISO Unavailable');
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  await trigger.press('Enter');
+  const unavailable = picker.getByRole('radio', { name: /Unavailable \(unavailable\) 0/, checked: true });
+  await unavailable.waitFor();
+  await picker.getByText('0 matching', { exact: true }).waitFor();
+  await button(picker, 'Clear filter').click();
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
+  assert.match(hash(page), /iso=Unavailable/);
+  await button(picker, 'Apply').click();
+  await total(page, '3,415');
+  assert.doesNotMatch(hash(page), /iso=/);
 });
 
 test('a lens class and a covered band have different labels, totals and links', async t => {

@@ -48,6 +48,7 @@ import {
   type CameraRenamePreview,
 } from './cameraPreview';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
+import type { ExposureDistributionRow } from './exposureFacets';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
 import type { LensBrandInput } from './lensBrandPreview';
@@ -195,6 +196,7 @@ export interface FilterOptions {
   lensFocalClasses: { value: string; count: number }[];
   lensFocalCoverages: { value: string; count: number }[];
   lensTraits: { value: string; count: number }[];
+  exposure: readonly ExposureDistributionRow[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
@@ -246,6 +248,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     lensFocalClasses: [],
     lensFocalCoverages: [],
     lensTraits: [],
+    exposure: [],
     countries: [],
     fileFormats: [],
     colorLabels: [],
@@ -1214,6 +1217,11 @@ export class DuckDbEngine {
         lensBrands: [],
         lensesMatchNone: false,
       });
+      // The selector can derive all three counts without a fresh query
+      // while only exposure selections change.
+      const exposureCond = buildFacetCondition(filters, {
+        isoBucket: null, apertureBucket: null, shutterBucket: null,
+      });
       const countryCond = buildFacetCondition(filters, {
         countries: [],
         countriesMatchNone: false,
@@ -1258,6 +1266,7 @@ export class DuckDbEngine {
         cameraMountRows,
         lensRows,
         lensSpecRows,
+        exposureRows,
         countryRows,
         formatRows,
         labelRows,
@@ -1290,6 +1299,13 @@ export class DuckDbEngine {
         this.facetRows<{ facet: string; value: string; count: number }>(
           buildLensFacetOptionsSql(filters, baseScope),
           'filterOpts:lensSpecs'
+        ),
+        this.facetRows<ExposureDistributionRow>(
+          `SELECT iso_bucket AS isoBucket, aperture_bucket AS apertureBucket,
+                 shutter_bucket AS shutterBucket, COUNT(*) FILTER (WHERE ${exposureCond}) AS count
+           FROM photos_clean WHERE ${baseScope}
+           GROUP BY iso_bucket, aperture_bucket, shutter_bucket`,
+          'filterOpts:exposure'
         ),
         this.facetRows<{ value: string; count: number }>(
           `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
@@ -1392,6 +1408,7 @@ export class DuckDbEngine {
         lensFocalClasses: sortByCanonicalOrder(lensOptions('lensFocalClasses'), LENS_FOCAL_CLASS_ORDER),
         lensFocalCoverages: sortByCanonicalOrder(lensOptions('lensFocalCoverages'), LENS_FOCAL_CLASS_ORDER),
         lensTraits: lensOptions('lensTraits'),
+        exposure: exposureRows,
         countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),

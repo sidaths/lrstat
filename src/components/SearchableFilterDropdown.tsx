@@ -44,7 +44,7 @@ export interface SearchableFilterDropdownProps {
   headerLabel?: string;
   defaultSummary: string;
   summary: string;
-  sections: FilterSectionConfig[];
+  sections: FilterSectionConfig[] | ((draft: FilterDropdownValue) => FilterSectionConfig[]);
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
   onReset?: () => void;
@@ -116,15 +116,19 @@ export function SearchableFilterDropdown({
   searchPlaceholder = 'Search...',
   popoverWidth = 360,
 }: SearchableFilterDropdownProps) {
-  const sections = useMemo(
-    () => withMissingSelections(suppliedSections, value),
-    [suppliedSections, value]
-  );
   const reactId = useId();
   const popoverId = `sfd-popover-${id}-${reactId}`;
 
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<FilterDropdownValue>(value);
+  const sectionValue = open && typeof suppliedSections === 'function' ? draft : value;
+  const sections = useMemo(
+    () => withMissingSelections(
+      typeof suppliedSections === 'function' ? suppliedSections(sectionValue) : suppliedSections,
+      value
+    ),
+    [suppliedSections, sectionValue, value]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
   const [multipleYears, setMultipleYears] = useState(false);

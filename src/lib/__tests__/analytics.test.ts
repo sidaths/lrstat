@@ -5,6 +5,7 @@ import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { buildSeriesOption } from '../chartOptions';
 import { perfMonitor } from '../perfMonitor';
+import { deriveExposureFacets } from '../exposureFacets';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -27,6 +28,51 @@ describe('analytics on a small catalog', () => {
     return catalog.close;
   });
 
+  it('uses chart buckets and counts exposure alternatives with sibling selections applied', async () => {
+    const options = await engine.queryFilterOptions(defaults);
+    const exposure = deriveExposureFacets(options.exposure, defaults);
+    for (const [key, xDim] of [
+      ['isoBucket', 'iso_bucket'],
+      ['apertureBucket', 'aperture_bucket'],
+      ['shutterBucket', 'shutter_bucket'],
+    ] as const) {
+      const chart = await engine.queryExplorer({ ...annual, xDim }, defaults);
+      expect(exposure[key].all).toBe(11);
+      expect(exposure[key].buckets).toEqual(chart.map(row => ({
+        value: row.x_val, count: row.row_count,
+      })));
+    }
+
+    const filters = {
+      ...defaults, yearFrom: 2022, yearTo: 2022, isoBucket: '250–400',
+      apertureBucket: 'f/1.8–2.0', shutterBucket: '>1/2000–1/500s',
+    };
+    const selected = deriveExposureFacets((await engine.queryFilterOptions(filters)).exposure, filters);
+    expect(selected.isoBucket.all).toBe(0);
+    expect(selected.isoBucket.buckets.every(row => row.count === 0)).toBe(true);
+    expect(selected.apertureBucket.all).toBe(1);
+    expect(selected.apertureBucket.buckets.find(row => row.value === 'f/3.2–4.0')?.count).toBe(1);
+    expect(selected.shutterBucket.all).toBe(1);
+    expect(selected.shutterBucket.buckets.find(row => row.value === '>1/500–1/125s')?.count).toBe(1);
+    expect(await engine.queryFilterCount(filters)).toBe(0);
+    expect(await engine.queryFilterCount({
+      ...filters, shutterBucket: null, focalLength35mmBucket: '50–69 mm',
+    })).toBe(1);
+    expect(await engine.queryFilterCount({
+      ...filters, shutterBucket: null, focalLength35mmBucket: '35–49 mm',
+    })).toBe(0);
+  });
+
+  it('includes missing bucket data when clearing an exposure field', () => {
+    const exposure = deriveExposureFacets([
+      { isoBucket: null, apertureBucket: 'f/1.8–2.0', shutterBucket: null, count: 2 },
+      { isoBucket: '<=100', apertureBucket: 'f/3.2–4.0', shutterBucket: '>10s', count: 1 },
+    ], { ...defaults, apertureBucket: 'f/1.8–2.0' });
+    expect(exposure.isoBucket).toEqual({ all: 2, buckets: [{ value: '<=100', count: 0 }] });
+    expect(exposure.shutterBucket).toEqual({ all: 2, buckets: [{ value: '>10s', count: 0 }] });
+    expect(exposure.apertureBucket.all).toBe(3);
+  });
+
   it('only reruns option queries whose own population changed', async () => {
     const encoder = createPhotoArrowAccumulator();
     for (const photo of createAnalyticsCatalog()) encoder.append(photo);
@@ -43,11 +89,12 @@ describe('analytics on a small catalog', () => {
     }
     try {
       const initial = await read(defaults);
-      expect(initial.queries).toHaveLength(11);
+      expect(initial.queries).toHaveLength(12);
       expect(initial.queries.filter(name => name === 'filterOpts:lensSpecs')).toHaveLength(1);
+      expect(initial.queries.filter(name => name === 'filterOpts:exposure')).toHaveLength(1);
       const canon = { ...defaults, cameraBrands: ['Canon'] };
       const chosen = await read(canon);
-      expect(chosen.queries).toHaveLength(9);
+      expect(chosen.queries).toHaveLength(10);
       expect(chosen.queries).toContain('filterOpts:lensSpecs');
       expect(chosen.queries).not.toContain('filterOpts:years');
       expect(chosen.queries).not.toContain('filterOpts:cameras');
@@ -56,10 +103,13 @@ describe('analytics on a small catalog', () => {
       expect(await read({ ...canon })).toEqual({ options: chosen.options, queries: [] });
 
       const copies = await read({ ...canon, excludeVirtualCopies: false });
-      expect(copies.queries).toHaveLength(11);
+      expect(copies.queries).toHaveLength(12);
       expect(copies.options.cameras).not.toEqual(initial.options.cameras);
+      const exposure = await read({ ...canon, excludeVirtualCopies: false, isoBucket: '<=100' });
+      expect(exposure.queries).not.toContain('filterOpts:exposure');
+      expect(exposure.options.exposure).toBe(copies.options.exposure);
       await db.applyCleanupRules(createDefaultCleanupRules());
-      expect((await read({ ...canon, excludeVirtualCopies: false })).queries).toHaveLength(11);
+      expect((await read({ ...canon, excludeVirtualCopies: false })).queries).toHaveLength(12);
     } finally {
       perfMonitor.reset();
       perfMonitor.setEnabled(wasEnabled);
