@@ -23,6 +23,7 @@ interface FilterBarLayoutProps {
 }
 
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
+const FILTER_GROUP_SEPARATOR = ' / ';
 
 function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | 'media'>) {
   if (counts === 'pending') return <>Updating…</>;
@@ -336,7 +337,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     const controlLocation = docked ? (dockExpansion ? 'docked' : 'hidden') : 'inline';
     const disclosureLabel = showGrid ? 'Hide filters' : 'Show filters';
     const canReset = selections.length > 0;
-    const description = selections.map(selection => selection.label).join(' · ');
+    const description = selections.map(selection => selection.label).join(FILTER_GROUP_SEPARATOR);
     return (
       <search
         ref={this.bar}
@@ -368,7 +369,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
             <span className="filter-summary-values" title={description}>
               {selections.map(({ icon, label }, index) => (
                 <span key={`${icon}:${label}`}>
-                  {index > 0 && ' · '}
+                  {index > 0 && FILTER_GROUP_SEPARATOR}
                   <GlobalFilterIcon id={icon} />
                   {label}
                 </span>

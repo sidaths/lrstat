@@ -1973,8 +1973,10 @@ test('desktop filters summarize the applied selection against the eligible media
   assert.ok(await reset.isDisabled());
   const initialHeight = (await bar.boundingBox()).height;
   const resetPosition = await reset.boundingBox();
-  await select({ iso: '250–400', ap: 'f/4.5–5.6', shutter: '>1/500–1/125s' });
-  await expectResult(1, 'ISO 250–400 · f/4.5–5.6 · >1/500–1/125s', '36 of 3,415 photos (1.1%)');
+  const exposure = { iso: '250–400', ap: 'f/4.5–5.6', shutter: '>1/500–1/125s' };
+  const exposureDescription = 'ISO 250–400 · f/4.5–5.6 · >1/500–1/125s';
+  await select(exposure);
+  await expectResult(1, exposureDescription, '36 of 3,415 photos (1.1%)');
   await page.getByRole('button', { name: /^Exposure: ISO/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Exposure filter' });
   await button(dialog, 'Clear filter').click();
@@ -1982,7 +1984,7 @@ test('desktop filters summarize the applied selection against the eligible media
   assert.equal(await result.textContent(), '36 of 3,415 photos (1.1%)');
   await page.keyboard.press('Escape');
   await select({ pick: 'picked', media: 'all' });
-  await expectResult(2, 'Picked · Photos + Videos', '846 of 3,547 items (23.9%)');
+  await expectResult(2, 'Picked / Photos + Videos', '846 of 3,547 items (23.9%)');
   await select({ media: 'videos' });
   await expectResult(1, 'Videos only', '132 of 132 videos (100%)');
   assert.equal((await bar.boundingBox()).height, initialHeight);
@@ -1992,7 +1994,9 @@ test('desktop filters summarize the applied selection against the eligible media
   assert.equal((await bar.boundingBox()).height, initialHeight);
   assert.deepEqual(await reset.boundingBox(), resetPosition);
   await select({ vc: '1', media: 'all' });
-  await expectResult(2, 'Photos + Videos · Include virtual copies', '3,600 of 3,600 items (100%)');
+  await expectResult(2, 'Photos + Videos / Include virtual copies', '3,600 of 3,600 items (100%)');
+  await select({ ...exposure, kw: 'MissingKeyword' });
+  await expectResult(2, exposureDescription + ' / Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
   await select({ kw: 'MissingKeyword' });
   await expectResult(1, 'Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
   await reset.press('Enter');
@@ -2108,7 +2112,16 @@ for (const width of [320, 1440]) {
     const [resetBox, pinBox, disclosureBox] = await Promise.all(
       [reset, pin, disclosure].map(action => action.boundingBox())
     );
+    const panel = await bar.boundingBox();
+    const inlineGrid = await controls.boundingBox();
     assert.ok(resetBox.x < pinBox.x && pinBox.x < disclosureBox.x);
+    assert.equal((await summary.boundingBox()).height, 32);
+    assert.deepEqual([resetBox.height, pinBox.height, disclosureBox.height], [32, 32, 32]);
+    assert.equal(pinBox.width, 32);
+    if (width === 320) {
+      assert.equal(resetBox.width, 32);
+      await show.getByText('Show filters', { exact: true }).waitFor();
+    }
     const applied = hash(page);
 
     const scrollPastFilters = () => bar.evaluate(el => {
@@ -2132,25 +2145,32 @@ for (const width of [320, 1440]) {
       const { top, bottom, left, width } = el.getBoundingClientRect();
       const { backdropFilter, backgroundColor } = getComputedStyle(el);
       const above = document.elementFromPoint(left + width / 2, top / 2);
-      return { top, bottom, gapClear: !el.contains(above), backdropFilter, backgroundColor };
+      return { top, bottom, left, width, gapClear: !el.contains(above), backdropFilter, backgroundColor };
     });
+    const overhang = width === 320 ? 4 : 8;
+    assert.equal(floating.left, panel.x - overhang);
+    assert.equal(floating.width, panel.width + 2 * overhang);
+    assert.equal(floating.bottom - floating.top, 54);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     assert.ok(floating.gapClear, 'the gap above the panel leaves the page exposed');
     const alpha = Number(floating.backgroundColor.match(/(?:\/|rgba\([^)]*,)\s*([\d.]+)\)$/)?.[1]);
     assert.ok(alpha > 0 && alpha < 1, floating.backgroundColor);
     assert.ok(Number.parseFloat(floating.backdropFilter.match(/blur\(([^)]+)\)/)?.[1]) > 0);
-    const showBox = await show.boundingBox();
+    const [floatingResetBox, floatingPinBox, showBox] = await Promise.all(
+      [reset, pin, show].map(action => action.boundingBox())
+    );
+    assert.deepEqual([floatingResetBox.height, floatingPinBox.height, showBox.height], [32, 32, 32]);
+    assert.equal(floatingPinBox.width, 32);
+    assert.equal(showBox.x + showBox.width, disclosureBox.x + disclosureBox.width);
     assert.ok(showBox.y >= floating.top && showBox.y + showBox.height <= floating.bottom);
     await summary.locator('.filter-summary-values').getByText('Picked', { exact: true }).waitFor();
     assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth));
     if (width === 320) {
-      for (const action of [reset, pin, show]) {
-        const box = await action.boundingBox();
-        assert.ok(box.width >= 44 && box.height >= 44);
-      }
+      assert.deepEqual([floatingResetBox.width, showBox.width], [32, 32]);
     }
 
     // Near the changeover the pin follows the page until it reaches its floating position.
-    const floatingPinTop = (await pin.boundingBox()).y;
+    const floatingPinTop = floatingPinBox.y;
     const changeover = naturalPinTop - floatingPinTop;
     const pinElement = await pin.elementHandle();
     for (const offset of [-4, 4]) {
@@ -2171,6 +2191,9 @@ for (const width of [320, 1440]) {
     await dates.waitFor();
     assert.equal(await controls.locator('.sfd-box:visible').count(), 10);
     const grid = await controls.boundingBox();
+    const editor = await bar.locator('.filter-editor').boundingBox();
+    assert.deepEqual([editor.x, editor.width], [floating.left, floating.width]);
+    assert.deepEqual([grid.x, grid.width], [inlineGrid.x, inlineGrid.width]);
     assert.ok(grid.y >= floating.bottom - 1 && grid.y + grid.height <= 700);
     assert.equal((await pin.boundingBox()).y, floatingPinTop);
     assert.equal(await chartTop(), before);

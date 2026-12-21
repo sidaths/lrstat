@@ -124,12 +124,12 @@ alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
 
-The desktop filter summary shows one icon per applied filter, in picker
-order. Keep the icon with the whole label because a middle dot can also
-separate values within a picker. Multiple exposure ranges count once and
-share the Exposure icon. A chart-only criterion counts separately unless
-a picker already represents it, as with an excluded camera. Editing a draft
-does not change the summary.
+The filter summary shows one icon per applied filter, in picker order.
+Use ` / ` between filters in both the row and its tooltip. A middle dot
+separates criteria within a picker, so `ISO 250–400 · f/4.5–5.6 / Picked`
+counts as two filters and shares one Exposure icon for ISO and aperture.
+A chart-only criterion counts separately unless a picker already represents
+it, as with an excluded camera. Editing a draft does not change the summary.
 
 Collapsing the desktop panel leaves the applied summary, counts and
 Reset all available. Hide the extra filter controls with the pickers, but
@@ -171,11 +171,19 @@ Returning to the top restores the inline layout unless a picker is still
 open and needs its button visible. Opening or closing the panel alone
 leaves filter links and history unchanged.
 
+Keep the action buttons 32 px tall at every width. On the smallest phones,
+let the active count wrap within that height so the compact panel leaves
+more of the chart visible.
+
 The floating summary sits 12 px below the top safe area. Use that same
 offset for the scroll marker and Explorer preview so the controls stay
-level as they float and the chart remains reachable. Only the background
-is translucent. Keep a solid theme colour when blur is unavailable or
-the user requests reduced transparency.
+level as they float and the chart remains reachable. Extend the floating
+surface 8 px past each side of the chart cards, or 4 px on phones. Add
+that distance to the padding so the buttons and pickers stay aligned.
+The shadow distinguishes the panel from the cards scrolling behind it.
+Clip the shadow at the join so the row and editor read as one panel.
+Only the background is translucent. Keep a solid theme colour when blur
+is unavailable or the user requests reduced transparency.
 
 Compare matches with all eligible entries of the same media type, keeping
 the current invalid-date, suspected clock-reset and virtual-copy policies

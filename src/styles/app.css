@@ -509,26 +509,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
   padding: 7px 9px;
 }
 
-/* Shared top-right action layout for panels & filter bar */
-.panel-corner-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px 12px;
-}
-
-.panel-corner-main {
-  min-inline-size: 0;
-}
-
-.panel-corner-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  justify-self: end;
-}
-
 /* Global Filter Bar & Cleanup Category Panel */
 .filter-bar,
 .filter-summary[data-docked='true'],
@@ -546,6 +526,25 @@ html {
   --filter-inset: calc(var(--filter-padding) + 1px);
   --filter-action-size: 32px;
   --filter-float-top: calc(12px + env(safe-area-inset-top));
+  --filter-float-overhang: 8px;
+  --filter-float-shadow:
+    0 0 0 1px rgb(38 25 15 / 5%),
+    0 1px 9px rgb(31 41 55 / 14%),
+    0 8px 22px -5px rgb(15 23 42 / 28%);
+  --filter-float-shadow-dark:
+    0 0 0 1px rgb(173 190 225 / 17%),
+    0 0 9px rgb(147 167 206 / 10%),
+    0 8px 22px -5px rgb(0 0 0 / 58%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --filter-float-shadow: var(--filter-float-shadow-dark);
+  }
+}
+
+:root[data-theme='dark'] {
+  --filter-float-shadow: var(--filter-float-shadow-dark);
 }
 
 html:has(.filter-pin[aria-pressed='true']) {
@@ -625,10 +624,11 @@ html:has(.filter-pin[aria-pressed='true']) {
 .filter-editor[data-location='docked'] {
   position: fixed;
   z-index: 15;
-  inline-size: calc(100cqi + 2 * var(--filter-inset));
-  margin-inline-start: calc(-1 * var(--filter-inset));
-  padding: var(--filter-padding);
-  box-shadow: var(--shadow-sm), 0 6px 18px -6px rgb(15 23 42 / 26%);
+  --filter-float-inset: calc(var(--filter-inset) + var(--filter-float-overhang));
+  inline-size: calc(100cqi + 2 * var(--filter-float-inset));
+  margin-inline-start: calc(-1 * var(--filter-float-inset));
+  padding: var(--filter-padding) calc(var(--filter-padding) + var(--filter-float-overhang));
+  box-shadow: var(--filter-float-shadow);
   pointer-events: auto;
 }
 
@@ -636,9 +636,12 @@ html:has(.filter-pin[aria-pressed='true']) {
   inset-block-start: var(--filter-float-top);
 }
 
-.filter-summary[data-open='true'] {
+/* The open summary and editor meet at their border boxes. Clip each
+   shadow across that edge so it stays outside the joined surface. */
+.filter-summary[data-docked='true'][data-open='true'] {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
+  clip-path: inset(-32px -32px 0);
 }
 
 /* Keep the space in the page without leaving a second outline or a strip
@@ -663,6 +666,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   border-block-start: 0;
   border-start-start-radius: 0;
   border-start-end-radius: 0;
+  clip-path: inset(0 -32px -32px);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -776,7 +780,6 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .filter-disclosure {
-  justify-content: space-between;
   inline-size: 112px;
   border: 1px solid var(--filter-bar-border);
   background: var(--bg-surface);
@@ -824,17 +827,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   cursor: default;
 }
 
-.filter-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.filter-field select,
-.filter-field input[type='number'],
-.filter-field input[type='text'],
 .input,
 .select {
   border: 1px solid var(--border-strong);
@@ -843,21 +835,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   font-size: 12px;
   color: var(--text-primary);
   min-inline-size: 0;
-}
-
-.filter-field select,
-.filter-field input[type='number'],
-.filter-field input[type='text'] {
-  background: var(--bg-elevated);
-}
-
-.input,
-.select {
   background: var(--bg-surface);
-}
-
-.filter-field select {
-  max-inline-size: 180px;
 }
 
 .filter-toggle {
@@ -1094,7 +1072,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 @media (max-width: 760px) {
   html {
-    --filter-action-size: 44px;
+    --filter-float-overhang: 4px;
   }
 
   .filter-summary {
@@ -1116,6 +1094,8 @@ html:has(.filter-pin[aria-pressed='true']) {
     color: var(--text-primary);
     font-size: 13px;
     font-weight: 650;
+    /* Keep the heading and a wrapped active count within the action row. */
+    line-height: 1.2;
   }
 
   .filter-bar-count {
@@ -1159,7 +1139,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 /* On narrow screens, reserve the pinned row for the applied labels.
-   The three buttons retain their names, order and full touch targets. */
+   The three buttons retain their names, order and shared action size. */
 @media (max-width: 520px) {
   .filter-reset-btn {
     inline-size: 86px;
@@ -1193,29 +1173,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   .filter-summary-values .sfd-field-icon {
     display: none;
   }
-}
-
-.filter-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-}
-
-.filter-icon-btn:hover,
-.filter-icon-btn:focus-visible {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-}
-
-.filter-icon-btn.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent);
 }
 
 .sfd-sheet-backdrop {
@@ -1825,14 +1782,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 16px;
 }
 
-.dashboard-grid-dense {
-  grid-auto-flow: dense;
-}
-
-.row-2 {
-  grid-row: span 2;
-}
-
 .col-12 {
   grid-column: span 12;
 }
@@ -1854,10 +1803,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   .col-6,
   .col-4 {
     grid-column: span 12;
-  }
-
-  .row-2 {
-    grid-row: auto;
   }
 }
 
@@ -2118,11 +2063,6 @@ html:has(.filter-pin[aria-pressed='true']) {
 .chart-host:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-.card.row-2:not(.is-fullscreen) .chart-host,
-.card.row-2:not(.is-fullscreen) .table-wrap {
-  flex: 1 0 auto;
 }
 
 .card.is-fullscreen {
@@ -3801,10 +3741,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   flex-direction: column;
   gap: 3px;
   min-inline-size: 0;
-}
-
-.catalog-info-item-wide {
-  grid-column: 1 / -1;
 }
 
 .catalog-info-label {
