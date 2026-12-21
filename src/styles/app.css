@@ -1334,6 +1334,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .sfd-option-list {
+  --only-width: 44px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1365,32 +1366,13 @@ html:has(.filter-pin[aria-pressed='true']) {
   cursor: pointer;
 }
 
-/* Reserve the same column for Select none and the per-option (only) action. */
-.sfd-option-list:has(.sfd-checkbox-actions) {
-  --only-width: 72px;
-}
-
-.sfd-checkbox-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-inline: 6px;
-}
-
-.sfd-body > .sfd-checkbox-actions {
+.sfd-body > .sfd-option-row {
   margin: 8px 12px 0;
 }
 
-.sfd-checkbox-actions .sfd-link-btn {
-  min-inline-size: var(--only-width, auto);
-  min-block-size: 26px;
-  text-align: end;
-  white-space: nowrap;
-}
-
-.sfd-checkbox-actions .sfd-link-btn[aria-pressed="true"] {
-  font-weight: 700;
-  text-decoration: underline;
+/* Align the Exposure total with counts in rows that have an (only) action. */
+.sfd-unrestricted .sfd-count {
+  margin-inline-end: calc(var(--only-width) + 4px);
 }
 
 .sfd-unrestricted {
@@ -1420,7 +1402,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .sfd-only-btn {
-  inline-size: var(--only-width, auto);
+  inline-size: var(--only-width);
   text-align: end;
   border: none;
   background: transparent;

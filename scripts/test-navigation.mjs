@@ -1835,32 +1835,17 @@ test('Exposure edits a chart selection using the existing link and focal-length 
 });
 
 test('Exposure distinguishes an unavailable linked range, no ranges, and all ranges', async t => {
-  const page = await start(t, '#/overview?sample=1&iso=Unavailable%2C+range');
+  const page = await start(t, '#/overview?sample=1&none=iso');
   await page.setViewportSize({ width: 1320, height: 850 });
   await page.getByText('No matching items', { exact: true }).waitFor();
-  const trigger = button(page, 'Exposure: ISO Unavailable, range');
   const picker = page.getByRole('dialog', { name: 'Exposure filter' });
   const iso = exposureGroup(picker, 'ISO');
-  const unavailable = iso.getByRole('checkbox', { name: 'Unavailable, range (unavailable) 0', exact: true });
   const all = iso.getByRole('button', { name: /^All ISO values / });
   const apply = button(picker, 'Apply');
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
-  await trigger.press('Enter');
-  assert.equal(await unavailable.isChecked(), true);
-  await picker.getByText('0 matching', { exact: true }).waitFor();
-  await button(iso, 'Select none').click();
-  assert.equal(await unavailable.isChecked(), false);
-  assert.equal(await all.getAttribute('aria-pressed'), 'false');
-  await picker.getByText('0 matching', { exact: true }).waitFor();
-  assert.equal(params().get('iso'), 'Unavailable, range');
-  await apply.click();
-  assert.equal(params().has('iso'), false);
-  assert.equal(params().get('none'), 'iso');
-
-  await page.reload();
-  await page.getByText('No matching items', { exact: true }).waitFor();
   await button(page, 'Exposure: No ISO values (0)').press('Enter');
   assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await picker.getByText('0 matching', { exact: true }).waitFor();
   await all.click();
   assert.equal(await all.getAttribute('aria-pressed'), 'true');
   await picker.getByText('3,415 matching', { exact: true }).waitFor();
@@ -1868,6 +1853,41 @@ test('Exposure distinguishes an unavailable linked range, no ranges, and all ran
   await apply.click();
   await total(page, '3,415');
   assert.equal(params().has('none'), false);
+
+  await page.goto(origin + '/#/overview?sample=1&iso=Unavailable%2C+range');
+  await button(page, 'Exposure: ISO Unavailable, range').press('Enter');
+  const unavailable = iso.getByRole('checkbox', { name: 'Unavailable, range (unavailable) 0', exact: true });
+  assert.equal(await unavailable.isChecked(), true);
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await picker.getByText('0 matching', { exact: true }).waitFor();
+  await unavailable.uncheck();
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await apply.click();
+  await total(page, '3,415');
+  assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('selecting only one country and unchecking it restores all locations', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const locations = button(page, 'Locations: All locations');
+  const picker = page.getByRole('dialog', { name: 'Locations filter' });
+  const japan = countedCheckbox(picker, 'Japan');
+  const all = button(picker, 'All countries');
+  const apply = button(picker, 'Apply');
+  await locations.click();
+  await japan.hover();
+  await button(picker, 'Select only Japan').click();
+  await apply.click();
+  await total(page, '418');
+  await button(page, 'Locations: Japan').click();
+  await japan.uncheck();
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
+  assert.equal(hash(page), '#/overview?sample=1&country=Japan');
+  await apply.click();
+  await total(page, '3,415');
+  assert.equal(hash(page), '#/overview?sample=1');
 });
 
 test('checkbox search applies bulk actions only to the shown ranges or formats', async t => {
@@ -1893,6 +1913,7 @@ test('checkbox search applies bulk actions only to the shown ranges or formats',
     const shownOption = countedCheckbox(group, shown);
     await button(page, trigger).press('Enter');
     await all.waitFor();
+    assert.equal(await button(picker, 'Select none').count(), 0);
     assert.equal(await all.getAttribute('aria-pressed'), 'true');
     await keptOption.check();
     await search.fill(shown);
@@ -1912,25 +1933,29 @@ test('checkbox search applies bulk actions only to the shown ranges or formats',
     assert.equal(await shownOption.isChecked(), false);
     await button(picker, 'Clear search').click();
     await all.waitFor();
-    await button(group, 'Select none').waitFor();
     assert.equal(await keptOption.isChecked(), true);
     assert.equal(await shownOption.isChecked(), false);
+    await keptOption.uncheck();
+    assert.equal(await all.getAttribute('aria-pressed'), 'true');
     await button(picker, 'Cancel').click();
     await picker.waitFor({ state: 'hidden' });
     assert.equal(hash(page), '#/overview?sample=1');
   }
 });
 
-test('camera bulk actions share one row and retain explicit model exclusions', async t => {
+test('clearing camera inclusions preserves explicit model exclusions', async t => {
   const page = await start(t, '#/overview?sample=1&cbrand=Canon&cam.exclude=Canon+EOS+5D+Mark+IV');
   const buttonForCamera = page.getByRole('button', { name: /^Camera Models: Canon/ });
   await buttonForCamera.click();
   const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
   const all = button(picker, 'All except excluded');
   await all.waitFor();
+  assert.equal(await button(picker, 'Select none').count(), 0);
   assert.equal(await all.getAttribute('aria-pressed'), 'false');
-  await button(picker, 'Select none').click();
-  await picker.getByText('0 matching', { exact: true }).waitFor();
+  const canon = countedCheckbox(picker, 'Canon');
+  await canon.uncheck();
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await canon.check();
   await all.click();
   await picker.getByText('2,732 matching', { exact: true }).waitFor();
   await button(picker, 'Apply').click();

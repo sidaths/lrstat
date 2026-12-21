@@ -21,7 +21,7 @@ import {
   bulkUpdateShown,
   checkboxValue,
   gearSelection,
-  setGearInclusions,
+  clearGearInclusions,
   createDefaultDropdownValue,
   filterDatePresets,
   getDateDraftError,
@@ -115,32 +115,23 @@ export const FilterTriggerFallbackContext = createContext<
 
 export const FilterControlLocationContext = createContext<'inline' | 'docked' | 'hidden'>('inline');
 
-function CheckboxActions({ label, count, all, none, onChange }: {
+function AllOption({ label, count, active, onSelect }: {
   label: string;
   count?: number;
-  all: boolean;
-  none: boolean;
-  onChange: (matchNone: boolean) => void;
+  active: boolean;
+  onSelect: () => void;
 }) {
   return (
-    <div className="sfd-checkbox-actions">
+    <div className="sfd-option-row">
       <button
         type="button"
         className="sfd-option sfd-unrestricted"
-        aria-pressed={all}
-        onClick={() => onChange(false)}
+        aria-pressed={active}
+        onClick={onSelect}
       >
         <Check aria-hidden="true" size={14} />
         <span className="sfd-option-label">{label}</span>
         {count !== undefined && <span className="sfd-count">{count.toLocaleString()}</span>}
-      </button>
-      <button
-        type="button"
-        className="sfd-link-btn"
-        aria-pressed={none}
-        onClick={() => onChange(true)}
-      >
-        Select none
       </button>
     </div>
   );
@@ -508,12 +499,11 @@ export function SearchableFilterDropdown({
 
         <div className="sfd-option-list">
           {sec.unrestricted && !queryActive && (
-            <CheckboxActions
+            <AllOption
               {...sec.unrestricted}
-              all={state?.kind === 'checkbox' && state.mode === 'all'}
-              none={state?.kind === 'checkbox' && state.mode === 'custom' && selected.size === 0}
-              onChange={matchNone => setDraft(prev => ({
-                ...prev, [sec.id]: checkboxValue([], matchNone),
+              active={state?.kind === 'checkbox' && state.mode === 'all'}
+              onSelect={() => setDraft(prev => ({
+                ...prev, [sec.id]: checkboxValue([], false),
               }))}
             />
           )}
@@ -676,11 +666,10 @@ export function SearchableFilterDropdown({
 
             <div ref={bodyRef} className="sfd-body">
               {gear && !queryActive && (
-                <CheckboxActions
+                <AllOption
                   label={gear.excluded.length ? 'All except excluded' : defaultSummary}
-                  all={!gear.matchNone && !gear.brands.length && !gear.models.length}
-                  none={gear.matchNone}
-                  onChange={matchNone => setDraft(prev => setGearInclusions(prev, matchNone))}
+                  active={!gear.matchNone && !gear.brands.length && !gear.models.length}
+                  onSelect={() => setDraft(clearGearInclusions)}
                 />
               )}
               {!hasAnyVisibleContent ? (

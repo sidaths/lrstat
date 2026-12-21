@@ -101,18 +101,22 @@ aperture in Lens Specs. A Gear chart click narrows its field to one range.
 The original single-range links still work. Multiple selections use the
 standard comma-separated lists in `iso`, `ap` and `shutter`.
 
-Checkbox groups offer **All** and **Select none** before a search. All
-removes one field's restriction, including rows with no recorded value.
-Select none deliberately matches nothing. The link records this with
-`none`. The empty field still offers alternatives even when other counts
-are zero. Brands and models share the same inclusion rule, so they also
-share one pair of actions. Both preserve explicit model exclusions.
+Checkbox groups offer **All** before a search. It removes one field's
+restriction, including rows with no recorded value. Unticking the last
+choice also restores All for that field. For example, removing Japan from
+Locations leaves a separate GPS restriction in place. An existing link
+with `none` still matches zero until the user chooses All or a value.
+The picker offers no action to deliberately empty the whole result.
+Brands and models share the same inclusion rule, so clearing the final
+inclusion across both restores All. Explicit model exclusions stay in effect.
 
 During search, **Select shown** and **Deselect shown** add or remove
 only the visible options in a list. They preserve explicit choices outside
-the search. Selecting every visible option can still omit rows with no
-reading and values added in a future catalog. Never derive the unrestricted
-count by summing overlapping options such as lens traits or edit types.
+the search. Deselect shown restores All when it removes the last choice
+and does nothing if no shown choice was checked. Selecting every visible
+option can still omit rows with no reading and values added in a future
+catalog. Never derive the unrestricted count by summing overlapping
+options such as lens traits or edit types.
 
 While editing Exposure, each range count reflects the other two draft choices.
 Cache counts of observed combinations under the other catalog filters, then

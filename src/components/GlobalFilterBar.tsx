@@ -11,7 +11,6 @@ import {
   gearSelection,
   resolveCheckbox,
   isDropdownValueActive,
-  type CheckboxSectionValue,
   type FilterDropdownValue,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
@@ -71,11 +70,8 @@ function gearPicker(
     },
   ];
   const value: FilterDropdownValue = {
-    brands: { kind: 'checkbox', mode: brands.length ? 'custom' : 'all', selected: brands },
-    models: {
-      kind: 'checkbox', mode: models.length || matchNone ? 'custom' : 'all',
-      selected: models, excluded,
-    },
+    brands: checkboxValue(brands, false),
+    models: { ...checkboxValue(models, matchNone && models.length === 0), excluded },
   };
   const noun = gear === 'camera' ? 'camera models' : 'lenses';
   const parts = [];
@@ -570,11 +566,7 @@ export function GlobalFilterBar({
   const locationValue = useMemo<FilterDropdownValue>(() => {
     const val: FilterDropdownValue = {
       gps: { kind: 'radio', value: filters.gps },
-      countries: filters.countriesMatchNone
-        ? { kind: 'checkbox', mode: 'custom', selected: [] }
-        : filters.countries.length > 0
-          ? { kind: 'checkbox', mode: 'custom', selected: filters.countries }
-          : { kind: 'checkbox', mode: 'all', selected: [] },
+      countries: checkboxValue(filters.countries, filters.countriesMatchNone),
       offlineGps: { kind: 'toggle', checked: filters.includeOfflineGps },
     };
     if (filters.locationBounds) {
@@ -591,13 +583,10 @@ export function GlobalFilterBar({
 
   const applyLocationDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const g = draft.gps;
-    const c = draft.countries;
     const off = draft.offlineGps;
     const area = draft.customArea;
     const gps: GpsFilter = g?.kind === 'radio' ? (g.value as GpsFilter) : 'all';
-    const countries = c?.kind === 'checkbox' && c.mode === 'custom' ? c.selected : [];
-    const countriesMatchNone =
-      c?.kind === 'checkbox' && c.mode === 'custom' && c.selected.length === 0;
+    const { selected: countries, matchNone: countriesMatchNone } = resolveCheckbox(draft.countries);
     const includeOfflineGps = off?.kind === 'toggle' ? off.checked : true;
     const locationBounds =
       area?.kind === 'toggle' && area.checked ? filters.locationBounds : null;
@@ -677,35 +666,18 @@ export function GlobalFilterBar({
   }, [options.colorLabels, options.pickCounts, options.ratingCounts, showColors]);
 
   const ratingValue = useMemo<FilterDropdownValue>(() => {
-    let stars: CheckboxSectionValue = { kind: 'checkbox', mode: 'all', selected: [] };
-    if (filters.ratingsMatchNone) {
-      stars = { kind: 'checkbox', mode: 'custom', selected: [] };
-    } else if (filters.ratings.length > 0) {
-      stars = { kind: 'checkbox', mode: 'custom', selected: filters.ratings.map(String) };
-    } else if (filters.minRating > 0) {
-      stars = {
-        kind: 'checkbox',
-        mode: 'custom',
-        selected: [5, 4, 3, 2, 1].filter((r) => r >= filters.minRating).map(String),
-      };
-    }
-
-    let flags: CheckboxSectionValue = { kind: 'checkbox', mode: 'all', selected: [] };
-    if (filters.picksMatchNone) {
-      flags = { kind: 'checkbox', mode: 'custom', selected: [] };
-    } else if (filters.picks.length > 0) {
-      flags = { kind: 'checkbox', mode: 'custom', selected: filters.picks };
-    } else if (filters.pick !== 'all') {
-      flags = { kind: 'checkbox', mode: 'custom', selected: [filters.pick] };
-    }
-
-    const res: FilterDropdownValue = { stars, flags };
+    const hasMinimum = filters.ratings.length === 0 && filters.minRating > 0;
+    const ratings = hasMinimum
+      ? STAR_VALUES.filter(rating => rating >= filters.minRating)
+      : filters.ratings;
+    const ratingsMatchNone = filters.ratingsMatchNone || (hasMinimum && ratings.length === 0);
+    const picks = filters.picks.length > 0 || filters.pick === 'all' ? filters.picks : [filters.pick];
+    const res: FilterDropdownValue = {
+      stars: checkboxValue(ratings.map(String), ratingsMatchNone),
+      flags: checkboxValue(picks, filters.picksMatchNone),
+    };
     if (showColors) {
-      res.colorLabels = filters.colorLabelsMatchNone
-        ? { kind: 'checkbox', mode: 'custom', selected: [] }
-        : filters.colorLabels.length > 0
-          ? { kind: 'checkbox', mode: 'custom', selected: filters.colorLabels }
-          : { kind: 'checkbox', mode: 'all', selected: [] };
+      res.colorLabels = checkboxValue(filters.colorLabels, filters.colorLabelsMatchNone);
     }
     return res;
   }, [
@@ -721,39 +693,22 @@ export function GlobalFilterBar({
   ]);
 
   const applyRatingDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const s = draft.stars;
-    const f = draft.flags;
-    const cl = draft.colorLabels;
-
-    const ratingsMatchNone =
-      s?.kind === 'checkbox' && s.mode === 'custom' && s.selected.length === 0;
-    const ratings =
-      s?.kind === 'checkbox' && s.mode === 'custom'
-        ? s.selected.map(Number).filter((n) => Number.isFinite(n))
-        : [];
-
-    const picksMatchNone =
-      f?.kind === 'checkbox' && f.mode === 'custom' && f.selected.length === 0;
-    const picks =
-      f?.kind === 'checkbox' && f.mode === 'custom'
-        ? (f.selected as Exclude<PickFilter, 'all'>[])
-        : [];
-
-    const colorLabelsMatchNone =
-      cl?.kind === 'checkbox' && cl.mode === 'custom' && cl.selected.length === 0;
-    const colorLabels =
-      cl?.kind === 'checkbox' && cl.mode === 'custom' ? cl.selected : [];
+    const stars = resolveCheckbox(draft.stars);
+    const flags = resolveCheckbox(draft.flags);
+    const { selected: colorLabels, matchNone: colorLabelsMatchNone } = resolveCheckbox(draft.colorLabels);
+    const ratings = stars.selected.map(Number).filter(Number.isFinite);
+    const picks = flags.selected as Exclude<PickFilter, 'all'>[];
 
     return {
       ...filters,
       minRating: 0,
       // Only these two facets have a fixed, exhaustive set of choices.
       ratings: STAR_VALUES.every(r => ratings.includes(r)) ? [] : ratings,
-      ratingsMatchNone,
+      ratingsMatchNone: stars.matchNone,
       // The pie chart toggles the same single flag before and after a reload.
       pick: picks.length === 1 ? picks[0] : 'all',
       picks: picks.length === 1 || PICK_OPTIONS.every(p => picks.includes(p.value)) ? [] : picks,
-      picksMatchNone,
+      picksMatchNone: flags.matchNone,
       colorLabels,
       colorLabelsMatchNone,
     };
@@ -846,35 +801,23 @@ export function GlobalFilterBar({
 
   const editValue = useMemo<FilterDropdownValue>(() => {
     const statusVal: EditStatusFilter = filters.onlyEdited ? 'edited' : filters.editStatus;
-    const featuresVal: CheckboxSectionValue = filters.editFeaturesMatchNone
-      ? { kind: 'checkbox', mode: 'custom', selected: [] }
-      : filters.editFeatures.length > 0
-        ? { kind: 'checkbox', mode: 'custom', selected: filters.editFeatures }
-        : { kind: 'checkbox', mode: 'all', selected: [] };
-
     return {
       status: { kind: 'radio', value: statusVal },
-      features: featuresVal,
+      features: checkboxValue(filters.editFeatures, filters.editFeaturesMatchNone),
     };
   }, [filters.editFeatures, filters.editFeaturesMatchNone, filters.editStatus, filters.onlyEdited]);
 
   const applyEditDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const st = draft.status;
-    const feat = draft.features;
     const editStatus: EditStatusFilter =
       st?.kind === 'radio' ? (st.value as EditStatusFilter) : 'all';
-    const editFeaturesMatchNone =
-      feat?.kind === 'checkbox' && feat.mode === 'custom' && feat.selected.length === 0;
-    const editFeatures =
-      feat?.kind === 'checkbox' && feat.mode === 'custom'
-        ? (feat.selected as EditFeatureKey[])
-        : [];
+    const features = resolveCheckbox(draft.features);
     return {
       ...filters,
       onlyEdited: false,
       editStatus,
-      editFeatures,
-      editFeaturesMatchNone,
+      editFeatures: features.selected as EditFeatureKey[],
+      editFeaturesMatchNone: features.matchNone,
     };
   };
 
@@ -924,23 +867,15 @@ export function GlobalFilterBar({
   const mediaValue = useMemo<FilterDropdownValue>(
     () => ({
       media: { kind: 'radio', value: filters.media },
-      formats: filters.fileFormatsMatchNone
-        ? { kind: 'checkbox', mode: 'custom', selected: [] }
-        : filters.fileFormats.length > 0
-          ? { kind: 'checkbox', mode: 'custom', selected: filters.fileFormats }
-          : { kind: 'checkbox', mode: 'all', selected: [] },
+      formats: checkboxValue(filters.fileFormats, filters.fileFormatsMatchNone),
     }),
     [filters.fileFormats, filters.fileFormatsMatchNone, filters.media]
   );
 
   const applyMediaDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const m = draft.media;
-    const f = draft.formats;
     const media: MediaFilter = m?.kind === 'radio' ? (m.value as MediaFilter) : 'photos';
-    const fileFormatsMatchNone =
-      f?.kind === 'checkbox' && f.mode === 'custom' && f.selected.length === 0;
-    const fileFormats =
-      f?.kind === 'checkbox' && f.mode === 'custom' ? f.selected : [];
+    const { selected: fileFormats, matchNone: fileFormatsMatchNone } = resolveCheckbox(draft.formats);
     return {
       ...filters, media, fileFormats, fileFormatsMatchNone,
       includeSuspectedClockResets: media !== 'photos' && filters.includeSuspectedClockResets,

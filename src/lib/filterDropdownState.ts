@@ -131,8 +131,8 @@ export function withMissingSelections(
   });
 }
 
-// The absence of a restriction includes every row. Explicitly deselecting
-// all the checkboxes must instead preserve an empty result, including in links.
+// A saved link can request an empty result. Unticking the last inclusion
+// in the picker always removes the restriction.
 export function checkboxValue(selected: readonly string[], matchNone: boolean): CheckboxSectionValue {
   return {
     kind: 'checkbox',
@@ -157,14 +157,13 @@ export function gearSelection(value: FilterDropdownValue) {
   return { brands, models, matchNone, excluded: m?.excluded ?? [] };
 }
 
-// Brands and models share one inclusion rule. A bulk action on that
-// rule preserves explicit exclusions, which have their own undo buttons.
-export function setGearInclusions(value: FilterDropdownValue, matchNone: boolean): FilterDropdownValue {
+// All clears brands and models together. Exclusions have their own undo buttons.
+export function clearGearInclusions(value: FilterDropdownValue): FilterDropdownValue {
   const { excluded } = gearSelection(value);
   return {
     ...value,
     brands: checkboxValue([], false),
-    models: { ...checkboxValue([], matchNone), excluded },
+    models: { ...checkboxValue([], false), excluded },
   };
 }
 
@@ -356,12 +355,14 @@ export function bulkUpdateShown(
     for (const v of visibleValues) nextSet.add(v);
   } else {
     for (const v of visibleValues) nextSet.delete(v);
+    // Leave the draft alone if no checked choices match the search.
+    if (nextSet.size === existing.length) return value;
   }
 
   next[sec.id] = {
     ...(prev?.kind === 'checkbox' ? prev : {}),
     kind: 'checkbox',
-    mode: 'custom',
+    mode: nextSet.size ? 'custom' : 'all',
     selected: dedupeInOrder(nextSet, sec.options),
   };
   // Absorb models in the draft immediately so unticking a brand in
@@ -373,7 +374,8 @@ export function bulkUpdateShown(
     if (models?.kind === 'checkbox' && brands?.kind === 'checkbox' &&
         modelSection?.kind === 'checkbox' && modelSection.modelBrands) {
       const selected = uncoveredModels(models.selected, brands.selected, modelSection.modelBrands);
-      if (selected !== models.selected) next.models = { ...models, selected };
+      // Removing a brand later must not revive an empty filter from a link.
+      next.models = { ...models, mode: selected.length ? 'custom' : 'all', selected };
     }
   }
   clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);

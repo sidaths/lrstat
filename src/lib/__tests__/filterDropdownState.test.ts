@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { compressYearRuns } from '../dateFilters';
 import {
   bulkUpdateShown,
+  checkboxValue,
   computeDateDecades,
   createDefaultDropdownValue,
   filterDatePresets,
   withMissingSelections,
   gearSelection,
-  setGearInclusions,
+  clearGearInclusions,
   toggleModelExclusion,
   isDatePresetActive,
   isDropdownValueActive,
@@ -106,18 +107,14 @@ describe('filterDropdownState', () => {
     const byBrand = toggleCheckboxOption(GEAR_SECTIONS, value, 'brands', 'Sony');
     const byBoth = toggleCheckboxOption(GEAR_SECTIONS, byBrand, 'models', 'Canon R5');
     const excluded = toggleModelExclusion(byBoth, 'Sony A7 IV');
-    const none = setGearInclusions(excluded, true);
-    expect(gearSelection(none)).toEqual({
-      brands: [], models: [], excluded: ['Sony A7 IV'], matchNone: true,
-    });
-    const all = setGearInclusions(none, false);
+    const all = clearGearInclusions(excluded);
     expect(gearSelection(all)).toEqual({
       brands: [], models: [], excluded: ['Sony A7 IV'], matchNone: false,
     });
     expect(gearSelection(excluded)).toMatchObject({ brands: ['Sony'], models: ['Canon R5'] });
   });
 
-  it('keeps explicit brands distinct from all known models or an empty choice', () => {
+  it('returns to all gear only after the last brand and model are removed', () => {
     let val = createDefaultDropdownValue(GEAR_SECTIONS);
     expect(gearSelection(val)).toEqual({ brands: [], models: [], excluded: [], matchNone: false });
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
@@ -126,8 +123,9 @@ describe('filterDropdownState', () => {
       brands: ['Sony'], models: ['Canon R5'], excluded: [], matchNone: false,
     });
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val)).toMatchObject({ brands: [], models: ['Canon R5'], matchNone: false });
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'models', 'Canon R5');
-    expect(gearSelection(val).matchNone).toBe(true);
+    expect(isDropdownValueActive(GEAR_SECTIONS, val)).toBe(false);
     val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Sony A7 IV', 'Sony A7R V'], 'select');
     expect(gearSelection(val)).toMatchObject({
       brands: [], models: ['Sony A7 IV', 'Sony A7R V'], matchNone: false,
@@ -150,7 +148,17 @@ describe('filterDropdownState', () => {
     val = bulkUpdateShown(GEAR_SECTIONS, val, 'brands', ['Canon'], 'select');
     expect(gearSelection(val).models).toEqual([]);
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Canon');
-    expect(gearSelection(val).matchNone).toBe(true);
+    expect(gearSelection(val)).toEqual({
+      brands: [], models: [], matchNone: false, excluded: ['Sony A7R V'],
+    });
+  });
+
+  it('clears an empty selection from a link when the last brand is unticked', () => {
+    const none = { ...createDefaultDropdownValue(GEAR_SECTIONS), models: checkboxValue([], true) };
+    expect(gearSelection(none).matchNone).toBe(true);
+    const sony = toggleCheckboxOption(GEAR_SECTIONS, none, 'brands', 'Sony');
+    const all = toggleCheckboxOption(GEAR_SECTIONS, sony, 'brands', 'Sony');
+    expect(isDropdownValueActive(GEAR_SECTIONS, all)).toBe(false);
   });
 
   it('keeps stale and shared names until all their brands are covered', () => {
@@ -227,6 +235,19 @@ describe('filterDropdownState', () => {
     expect(gearSelection(resolveSearchEnter(sections, value, 'Shared').nextValue)).toMatchObject({
       brands: [], models: ['Shared'],
     });
+  });
+
+  it('restores all countries without changing GPS and preserves an empty link on a no-op', () => {
+    const all = selectRadioOption(INDEPENDENT_SECTIONS,
+      createDefaultDropdownValue(INDEPENDENT_SECTIONS), 'gps', 'with_gps');
+    const japan = toggleCheckboxOption(INDEPENDENT_SECTIONS, all, 'countries', 'Japan');
+    expect(toggleCheckboxOption(INDEPENDENT_SECTIONS, japan, 'countries', 'Japan')).toEqual(all);
+    const clearJapan = (draft: typeof all) =>
+      bulkUpdateShown(INDEPENDENT_SECTIONS, draft, 'countries', ['Japan'], 'deselect');
+    expect(clearJapan(japan)).toEqual(all);
+    expect(clearJapan(all)).toEqual(all);
+    const none = { ...all, countries: checkboxValue([], true) };
+    expect(clearJapan(none)).toEqual(none);
   });
 
   it('preserves hidden selections during bulk select/deselect shown and narrows on (only)', () => {
