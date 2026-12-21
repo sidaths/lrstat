@@ -540,10 +540,10 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .filter-bar {
-  padding: 14px 16px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   container-type: inline-size;
   min-inline-size: 0;
 }
@@ -551,6 +551,8 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .filter-controls {
   --filter-cols: 5;
   --filter-col-gap: 12px;
+  /* Keep the disclosure before the pickers in tab order on both layouts. */
+  order: -1;
   display: grid;
   grid-template-columns: repeat(var(--filter-cols), minmax(0, 1fr));
   gap: 10px var(--filter-col-gap);
@@ -567,8 +569,11 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
-.filter-bar-heading,
-.filter-bar-phone-actions {
+/* Collapsed desktop keeps the applied values in the summary. Catalog
+   warnings still need to be visible even when their pickers are hidden. */
+.filter-controls[data-mode='collapsed'],
+.filter-controls[data-mode='collapsed'] ~ .filter-chips,
+.filter-bar-heading {
   display: none;
 }
 
@@ -618,6 +623,66 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 .filter-summary-count span {
   color: var(--text-muted);
+}
+
+.filter-bar-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.filter-disclosure,
+.filter-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-block-size: 32px;
+  padding-inline: 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .filter-disclosure,
+  .filter-reset-btn {
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+}
+
+.filter-disclosure {
+  justify-content: space-between;
+  inline-size: 112px;
+  border: 1px solid var(--filter-bar-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.filter-disclosure:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.filter-disclosure[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.filter-reset-btn {
+  border: none;
+  background: transparent;
+  color: var(--danger);
+}
+
+.filter-reset-btn:is(:hover, :focus-visible) {
+  background: var(--danger-soft);
+}
+
+.filter-reset-btn[aria-disabled='true'] {
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
 }
 
 .filter-field {
@@ -708,33 +773,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 /* Searchable Filter Dropdown */
-.filter-reset-btn {
-  display: inline-flex;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--danger);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.filter-reset-btn:hover,
-.filter-reset-btn:focus-visible {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.filter-bar .filter-reset-btn[aria-disabled='true'] {
-  background: transparent;
-  color: var(--text-muted);
-  cursor: default;
-}
-
 .sfd-box {
   display: inline-flex;
   align-items: center;
@@ -906,34 +944,23 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 @media (max-width: 760px) {
-  .filter-bar {
-    padding: 10px;
+  .filter-summary {
+    justify-content: space-between;
     gap: 8px;
   }
 
-  .filter-summary {
+  .filter-summary > strong,
+  .filter-summary-values,
+  .filter-summary-count {
     display: none;
   }
 
-  .filter-bar-content {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .filter-bar-phone-actions {
-    display: flex;
-    gap: 6px;
-  }
-
   .filter-bar-heading {
-    grid-area: 1 / 1;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 7px;
-    padding-inline-start: 2px;
+    color: var(--text-primary);
     font-size: 13px;
     font-weight: 650;
   }
@@ -947,46 +974,17 @@ a.header-menu-item:is(:hover, :focus-visible) {
   .filter-disclosure,
   .filter-reset-btn {
     min-block-size: 44px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 650;
-  }
-
-  .filter-bar .filter-reset-btn {
-    padding-inline: 8px;
-    color: var(--accent);
-  }
-
-  .filter-disclosure {
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    inline-size: 108px;
-    padding-inline: 9px;
-    white-space: nowrap;
-    border: 1px solid var(--filter-bar-border);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-  }
-
-  .filter-disclosure:is(:hover, [aria-expanded='true']) {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .filter-disclosure[aria-expanded='true'] svg {
-    transform: rotate(180deg);
   }
 
   .filter-controls {
     --filter-cols: 2;
-    grid-column: 1 / -1;
+    order: 0;
     gap: 8px;
   }
 
-  .filter-controls[data-expanded='false']:has(.is-active) > .sfd-field:not(:has(.is-active)),
-  .filter-controls[data-expanded='false']:not(:has(.is-active)) >
+  /* Restore the full grid before an open picker measures its desktop anchor. */
+  .filter-controls[data-mode='compact']:has(.is-active) > .sfd-field:not(:has(.is-active)),
+  .filter-controls[data-mode='compact']:not(:has(.is-active)) >
     .sfd-field:not(:has([data-filter-id='years'], [data-filter-id='camera'])) {
     display: none;
   }

@@ -131,6 +131,15 @@ share the Exposure icon. A chart-only criterion counts separately unless
 a picker already represents it, as with an excluded camera. Editing a draft
 does not change the summary.
 
+Collapsing the desktop panel leaves the applied summary, counts and
+Reset all available. Hide the extra filter controls with the pickers, but
+keep catalog warnings visible so an ineffective exclusion is still clear.
+Phones keep the active groups handy, or Dates and Camera Models by default.
+The two layouts remember their expansion choices separately while mounted.
+When changing layouts mid-edit, expand the destination so the picker stays
+attached to its button and keeps the draft. These choices leave the filter
+link and browser history untouched.
+
 Compare matches with all eligible entries of the same media type, keeping
 the current invalid-date, suspected clock-reset and virtual-copy policies
 on both sides. A selection of videos alone can therefore show 132 of 132

@@ -45,15 +45,59 @@ function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | '
 interface LayoutSnapshot {
   fields: Map<HTMLElement, { x: number; y: number }>;
   focused: Element | null;
-  focusedField: Element | null;
 }
 
-export class FilterBarLayout extends Component<FilterBarLayoutProps, { expanded: boolean }> {
-  state = { expanded: false };
+interface FilterBarLayoutState {
+  isPhone: boolean;
+  phoneExpanded: boolean;
+  desktopExpanded: boolean;
+}
+
+const PHONE_FILTER_QUERY = '(max-width: 760px)';
+
+export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLayoutState> {
+  private readonly phoneMedia = typeof window === 'undefined'
+    ? null
+    : window.matchMedia(PHONE_FILTER_QUERY);
+
+  state: FilterBarLayoutState = {
+    isPhone: this.phoneMedia?.matches ?? false,
+    phoneExpanded: false,
+    desktopExpanded: true,
+  };
 
   private readonly bar = createRef<HTMLElement>();
   private readonly controls = createRef<HTMLDivElement>();
   private readonly disclosure = createRef<HTMLButtonElement>();
+
+  componentDidMount() {
+    this.phoneMedia?.addEventListener('change', this.handlePhoneMediaChange);
+    if (this.phoneMedia && this.phoneMedia.matches !== this.state.isPhone) {
+      this.handlePhoneMediaChange(this.phoneMedia);
+    }
+  }
+
+  componentWillUnmount() {
+    this.phoneMedia?.removeEventListener('change', this.handlePhoneMediaChange);
+  }
+
+  private readonly handlePhoneMediaChange = ({ matches }: MediaQueryListEvent | MediaQueryList) => {
+    // Rotating a phone mid-edit must leave the picker anchored and its draft intact.
+    const editing = !!this.controls.current?.querySelector('.sfd-box.is-open');
+    this.setState(state => ({
+      isPhone: matches,
+      phoneExpanded: state.phoneExpanded || (matches && editing),
+      desktopExpanded: state.desktopExpanded || (!matches && editing),
+    }));
+  };
+
+  private readonly toggleExpanded = () => {
+    if (this.state.isPhone) {
+      this.setState(state => ({ phoneExpanded: !state.phoneExpanded }));
+    } else {
+      this.setState(state => ({ desktopExpanded: !state.desktopExpanded }));
+    }
+  };
 
   private fieldPositions() {
     const positions: LayoutSnapshot['fields'] = new Map();
@@ -68,29 +112,25 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, { expanded:
     return positions;
   }
 
-  // Read the old layout before React changes which fields the phone shows.
-  getSnapshotBeforeUpdate(): LayoutSnapshot | null {
-    if (!this.disclosure.current?.getClientRects().length) return null;
+  // Preserve focus when controls disappear. Measure field positions only for phone transitions.
+  getSnapshotBeforeUpdate(
+    _props: FilterBarLayoutProps,
+    previousState: FilterBarLayoutState
+  ): LayoutSnapshot {
     const active = document.activeElement;
     const focused = this.bar.current?.contains(active) ? active : null;
-    const focusedField = focused?.closest('.sfd-field') ?? null;
-    const fields = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? new Map()
-      : this.fieldPositions();
-    return { fields, focused, focusedField };
+    const animate = previousState.isPhone && this.state.isPhone &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return { fields: animate ? this.fieldPositions() : new Map(), focused };
   }
 
   componentDidUpdate(
     _props: FilterBarLayoutProps,
-    _state: { expanded: boolean },
-    snapshot: LayoutSnapshot | null
+    _state: FilterBarLayoutState,
+    snapshot: LayoutSnapshot
   ) {
-    if (!snapshot) return;
-    const { fields: before, focused, focusedField } = snapshot;
-    if (
-      focused &&
-      (focusedField ? !focusedField.getClientRects().length : !focused.isConnected)
-    ) {
+    const { fields: before, focused } = snapshot;
+    if (focused && !focused.getClientRects().length) {
       requestAnimationFrame(() => {
         const active = document.activeElement;
         // The browser may still report the hidden control until it dispatches
@@ -133,56 +173,23 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, { expanded:
 
   render() {
     const { selections, counts, media, controlsId, onReset, children, extras } = this.props;
-    const { expanded } = this.state;
+    const { isPhone, phoneExpanded, desktopExpanded } = this.state;
+    const expanded = isPhone ? phoneExpanded : desktopExpanded;
+    const mode = expanded ? 'expanded' : isPhone ? 'compact' : 'collapsed';
+    const disclosureLabel = isPhone
+      ? (expanded ? 'Show less' : 'All filters')
+      : (expanded ? 'Hide filters' : 'Show filters');
     const canReset = selections.length > 0;
     const description = selections.map(selection => selection.label).join(' · ');
-    const reset = (phone: boolean) => (
-      <button
-        type="button"
-        className="filter-reset-btn"
-        aria-label="Reset all filters"
-        aria-disabled={!canReset}
-        onClick={() => { if (canReset) onReset(); }}
-      >
-        {!phone && <ResetArrowIcon size={14} strokeWidth={2.2} />}
-        <span>{phone ? 'Reset' : 'Reset all'}</span>
-      </button>
-    );
     return (
       <search ref={this.bar} className="filter-bar" aria-label="Catalog filters">
-        <div className="filter-bar-content">
+        <div className="filter-summary">
           <div className="filter-bar-heading">
             <span>Filters</span>
             {canReset && (
               <span className="filter-bar-count">{selections.length} active</span>
             )}
           </div>
-          <div className="filter-bar-phone-actions">
-            {reset(true)}
-            <button
-              ref={this.disclosure}
-              type="button"
-              className="filter-disclosure"
-              aria-controls={controlsId}
-              aria-expanded={expanded}
-              onClick={() => this.setState(state => ({ expanded: !state.expanded }))}
-            >
-              {expanded ? 'Show less' : 'All filters'}
-              <ChevronDown size={14} aria-hidden="true" />
-            </button>
-          </div>
-          <div
-            ref={this.controls}
-            id={controlsId}
-            className="filter-controls"
-            data-expanded={expanded}
-          >
-            <FilterTriggerFallbackContext.Provider value={this.disclosure}>
-              {children}
-            </FilterTriggerFallbackContext.Provider>
-          </div>
-        </div>
-        <div className="filter-summary">
           <strong className={canReset ? 'is-active' : undefined}>
             {canReset
               ? `${selections.length} active ${selections.length === 1 ? 'filter' : 'filters'}`
@@ -204,7 +211,39 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, { expanded:
           >
             <FilterResult counts={counts} media={media} />
           </span>
-          {reset(false)}
+          <div className="filter-bar-actions">
+            <button
+              type="button"
+              className="filter-reset-btn"
+              aria-label="Reset all filters"
+              aria-disabled={!canReset}
+              onClick={() => { if (canReset) onReset(); }}
+            >
+              <ResetArrowIcon size={14} strokeWidth={2.2} />
+              <span>Reset all</span>
+            </button>
+            <button
+              ref={this.disclosure}
+              type="button"
+              className="filter-disclosure"
+              aria-controls={controlsId}
+              aria-expanded={expanded}
+              onClick={this.toggleExpanded}
+            >
+              {disclosureLabel}
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <div
+          ref={this.controls}
+          id={controlsId}
+          className="filter-controls"
+          data-mode={mode}
+        >
+          <FilterTriggerFallbackContext.Provider value={this.disclosure}>
+            {children}
+          </FilterTriggerFallbackContext.Provider>
         </div>
         {extras}
       </search>

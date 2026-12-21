@@ -1681,6 +1681,7 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   ];
   for (const [width, expected] of cases) {
     await page.setViewportSize({ width, height: 850 });
+    await button(page, width <= 760 ? 'All filters' : 'Hide filters').waitFor();
     const result = await controls.evaluate(el => {
       const rows = new Map();
       for (const field of el.querySelectorAll('.sfd-field')) {
@@ -1691,9 +1692,25 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
       const clipped = [...el.querySelectorAll('.sfd-trigger-label, .sfd-field-label')]
         .filter(label => label.getClientRects().length && label.scrollWidth > label.clientWidth + 1)
         .map(label => label.textContent);
-      return { rows: [...rows.values()], clipped, overflow: el.scrollWidth > el.clientWidth + 1 };
+      const panel = el.closest('.filter-bar');
+      const panelBounds = panel.getBoundingClientRect();
+      const contentBounds = [panel.querySelector('.filter-summary'), el]
+        .map(node => node.getBoundingClientRect());
+      const insets = [
+        Math.min(...contentBounds.map(r => r.top)) - panelBounds.top,
+        panelBounds.right - Math.max(...contentBounds.map(r => r.right)),
+        panelBounds.bottom - Math.max(...contentBounds.map(r => r.bottom)),
+        Math.min(...contentBounds.map(r => r.left)) - panelBounds.left,
+      ];
+      return {
+        rows: [...rows.values()], clipped,
+        overflow: [el, panel].some(node => node.scrollWidth > node.clientWidth + 1),
+        balancedPadding: Math.max(...insets) - Math.min(...insets) <= 1,
+      };
     });
-    assert.deepEqual(result, { rows: expected, clipped: [], overflow: false }, String(width));
+    assert.deepEqual(result, {
+      rows: expected, clipped: [], overflow: false, balancedPadding: true,
+    }, String(width));
   }
   await button(page, 'All filters').tap();
   for (const width of [320, 390]) {
@@ -1985,9 +2002,124 @@ test('desktop filters summarize the applied selection against the eligible media
   await page.goBack();
   await expectResult(1, 'Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await summary.isVisible(), false);
+  await summary.getByText('1 active', { exact: true }).waitFor();
+  assert.equal(await summary.locator('.filter-summary-values').isVisible(), false);
+  assert.equal(await result.isVisible(), false);
   await button(bar, 'Reset all filters').click();
   await total(page, '3,415');
+});
+
+test('desktop filters collapse to the applied summary and keep their own disclosure state', async t => {
+  const page = await start(t,
+    '#/overview?sample=1&media=all&resets=1&kw=MissingKeyword&cam.exclude=MissingCamera');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const summary = bar.locator('.filter-summary');
+  const values = summary.locator('.filter-summary-values');
+  const result = summary.locator('.filter-summary-count');
+  const controls = bar.locator('.filter-controls');
+  const disclosure = bar.locator('.filter-disclosure');
+  const reset = button(bar, 'Reset all filters');
+  const keyword = button(bar, 'Remove Keyword: MissingKeyword filter');
+  const clock = bar.getByRole('checkbox', { name: /Include videos with possible clock resets/ });
+  const warning = bar.getByText(/These camera exclusions have no effect/);
+  const media = button(controls, 'Media: Photos + Videos');
+  const focus = page.locator(':focus');
+  await result.filter({ hasText: /^0 of [\d,]+ items \(0%\)$/ }).waitFor();
+  await media.waitFor();
+  await keyword.waitFor();
+  await clock.waitFor();
+  await warning.waitFor();
+  const applied = hash(page);
+  const description = await values.innerText();
+  const count = await result.innerText();
+  assert.match(description, /Keyword: MissingKeyword/);
+  assert.equal(await disclosure.getAttribute('aria-controls'), await controls.getAttribute('id'));
+
+  await button(bar, 'Hide filters').press('Enter');
+  const show = bar.getByRole('button', { name: 'Show filters', exact: true, expanded: false });
+  await show.and(focus).waitFor();
+  await controls.waitFor({ state: 'hidden' });
+  await keyword.waitFor({ state: 'hidden' });
+  await clock.waitFor({ state: 'hidden' });
+  await warning.waitFor();
+  assert.equal(await values.innerText(), description);
+  assert.equal(await values.getAttribute('title'), description);
+  assert.equal(await result.innerText(), count);
+  assert.equal(hash(page), applied);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const all = bar.getByRole('button', { name: 'All filters', exact: true, expanded: false });
+  await all.and(focus).waitFor();
+  await media.waitFor();
+  await keyword.waitFor();
+  await clock.waitFor();
+  await all.press('Enter');
+  const less = bar.getByRole('button', { name: 'Show less', exact: true, expanded: true });
+  await less.and(focus).waitFor();
+  await media.focus();
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await show.and(focus).waitFor();
+  await controls.waitFor({ state: 'hidden' });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await less.and(focus).waitFor();
+  await button(controls, 'Dates: All dates').waitFor();
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await show.and(focus).waitFor();
+  await show.press('Enter');
+  await page.keyboard.press('Tab');
+  await button(controls, 'Dates: All dates').and(focus).waitFor();
+  await media.waitFor();
+  await keyword.waitFor();
+  await clock.waitFor();
+  assert.equal(hash(page), applied);
+
+  await button(bar, 'Hide filters').press('Enter');
+  await reset.press('Enter');
+  await total(page, '3,415');
+  await summary.getByText('No active filters', { exact: true }).waitFor();
+  await reset.and(focus).waitFor();
+  await show.waitFor();
+  await controls.waitFor({ state: 'hidden' });
+  assert.ok(await reset.isDisabled());
+  assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('phone filters keep a draft anchored when resizing to a collapsed desktop', async t => {
+  const page = await start(t, '#/overview?sample=1&pick=picked&media=all');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const media = button(bar, 'Media: Photos + Videos');
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  await media.waitFor();
+  const applied = hash(page);
+  await button(bar, 'Hide filters').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(bar, 'All filters').waitFor();
+  await media.press('Enter');
+  await picker.locator(':focus').waitFor();
+  const dng = picker.getByRole('checkbox', { name: /^DNG / });
+  await dng.check();
+
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await button(bar, 'Hide filters').waitFor();
+  await picker.locator(':focus').waitFor();
+  assert.ok(await dng.isChecked());
+  const trigger = await media.boundingBox();
+  const dialog = await picker.boundingBox();
+  assert.ok(dialog.y >= trigger.y + trigger.height && dialog.x + dialog.width >= trigger.x,
+    'the picker follows Media to the last column of the second row');
+
+  // Keyboard activation outside the picker must dismiss the draft like a pointer click.
+  await button(bar, 'Hide filters').press('Enter');
+  await picker.waitFor({ state: 'hidden' });
+  const show = button(bar, 'Show filters');
+  await show.and(page.locator(':focus')).waitFor();
+  assert.equal(hash(page), applied);
+  await show.press('Enter');
+  await media.press('Enter');
+  await picker.locator(':focus').waitFor();
+  assert.equal(await dng.isChecked(), false);
 });
 
 test('phone filters preserve the draft, active order, focus and history', async t => {

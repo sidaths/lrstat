@@ -332,13 +332,13 @@ export function SearchableFilterDropdown({
       }
     });
 
-    const onPointerDown = (e: PointerEvent) => {
+    const onOutsidePress = (e: MouseEvent) => {
       if (isSheet) return;
       const target = e.target as Node;
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
-      closeDiscard(isSheet);
+      closeDiscard(false);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -369,13 +369,17 @@ export function SearchableFilterDropdown({
     const onTraverse = () => closeDiscard(isSheet);
     window.addEventListener('popstate', onTraverse);
     window.addEventListener('hashchange', onTraverse);
-    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerdown', onOutsidePress);
+    // Keyboard activation of Hide filters has no pointerdown. Check the
+    // target before React can remove the pressed button from its picker.
+    document.addEventListener('click', onOutsidePress, true);
     document.addEventListener('keydown', onKeyDown);
     return () => {
       cancelAnimationFrame(focusTimer);
       window.removeEventListener('popstate', onTraverse);
       window.removeEventListener('hashchange', onTraverse);
-      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerdown', onOutsidePress);
+      document.removeEventListener('click', onOutsidePress, true);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [clearSearch, closeDiscard, isSheet, open, searchable]);
