@@ -254,7 +254,10 @@
   position: absolute;
   inset-block-start: calc(100% + 6px);
   inset-inline-end: 0;
-  min-inline-size: 230px;
+  inline-size: min(248px, calc(100vw - 24px));
+  max-block-size: calc(100dvh - 72px);
+  overflow: auto;
+  overscroll-behavior: contain;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -266,12 +269,16 @@
   z-index: 40;
 }
 
+.header-menu > * {
+  flex-shrink: 0;
+}
+
 .header-menu-item {
   display: flex;
   align-items: center;
   gap: 10px;
   inline-size: 100%;
-  padding: 8px 10px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -280,7 +287,11 @@
   font-weight: 500;
   text-align: start;
   text-decoration: none;
-  white-space: nowrap;
+  min-block-size: 32px;
+}
+
+.header-menu-item > svg {
+  flex: none;
 }
 
 .header-menu-item:enabled:is(:hover, :focus-visible),
@@ -304,7 +315,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .header-menu-divider {
   block-size: 1px;
   background: var(--border-subtle);
-  margin-block: 4px;
+  margin-block: 3px;
 }
 
 .header-menu-label {
@@ -3242,37 +3253,61 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .cloud-dialog {
-  inline-size: min(680px, 94vw);
+  inline-size: min(660px, calc(100vw - 24px));
+  max-inline-size: calc(100vw - 24px);
+  max-block-size: calc(100dvh - 28px);
 }
 
-.cloud-dialog-title-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-inline-size: 0;
+.cloud-dialog .dialog-body {
+  padding: clamp(14px, 3vw, 22px);
+  gap: 12px;
+}
+
+.cloud-dialog .dialog-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 6px;
+}
+
+.cloud-dialog .dialog-header h1 {
+  margin: 0;
 }
 
 .cloud-dialog-account {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 2px;
+  grid-column: 1 / -1;
   font-size: 12px;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cloud-dialog-account .cloud-avatar {
+  flex: none;
 }
 
 .cloud-dialog-header-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
+.cloud-dialog-header-actions .btn {
+  padding: 0;
+  inline-size: 36px;
+  block-size: 36px;
+}
+
+.cloud-dialog .error-banner,
 .cloud-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   font-size: 13px;
@@ -3315,6 +3350,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-block-size: 38px;
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
@@ -3324,21 +3360,38 @@ a.header-menu-item:is(:hover, :focus-visible) {
   font-weight: 500;
 }
 
+.cloud-tab > span {
+  white-space: nowrap;
+}
+
 .cloud-tab:hover {
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
 
-.cloud-tab.is-active {
+.cloud-tab[aria-selected="true"] {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
 }
 
 .cloud-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  gap: 14px;
+}
+
+.cloud-save {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.cloud-save label {
+  display: block;
+  margin-block-end: 5px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .cloud-save-form {
@@ -3354,7 +3407,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
   padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 13px;
 }
@@ -3375,22 +3428,41 @@ a.header-menu-item:is(:hover, :focus-visible) {
   color: var(--text-muted);
 }
 
-.cloud-list {
+.cloud-files {
+  display: grid;
+  gap: 6px;
+}
+
+.cloud-files-header {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
-  max-block-size: min(320px, 42dvh);
-  overflow-y: auto;
-  padding-inline-end: 2px;
+}
+
+.cloud-files-header h2 {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.cloud-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-block-size: max(144px, min(320px, 42dvh));
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
 }
 
 .cloud-empty {
   margin: 0;
-  padding: 20px 14px;
-  text-align: center;
+  padding: 14px 12px;
   font-size: 13px;
   color: var(--text-muted);
-  border: 1px dashed var(--border-subtle);
+  border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
 }
 
@@ -3398,11 +3470,12 @@ a.header-menu-item:is(:hover, :focus-visible) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+}
+
+.cloud-item + .cloud-item {
+  border-block-start: 1px solid var(--border-subtle);
 }
 
 .cloud-item-main {
@@ -3414,15 +3487,13 @@ a.header-menu-item:is(:hover, :focus-visible) {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .cloud-item-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 2px 10px;
   margin-top: 2px;
   font-size: 11px;
   color: var(--text-muted);
@@ -3432,21 +3503,19 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .cloud-item-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .cloud-item-actions .btn {
-  block-size: 30px;
+  min-block-size: 36px;
   padding-block: 0;
-  padding-inline: 10px;
+  padding-inline: 7px;
   font-size: 12px;
-  line-height: 1;
 }
 
 .cloud-item-actions .cloud-item-delete {
-  inline-size: 30px;
-  padding: 0;
+  margin-inline-start: 4px;
 }
 
 .cloud-footer-note {
@@ -3496,8 +3565,23 @@ a.header-menu-item:is(:hover, :focus-visible) {
   .dashboard-grid {
     gap: 12px;
   }
+}
 
-  .cloud-save-form,
+@media (max-width: 540px) {
+  .cloud-dialog .dialog-header h1 {
+    font-size: 17px;
+  }
+
+  .cloud-dialog-header-actions .btn {
+    inline-size: 32px;
+    block-size: 36px;
+  }
+
+  .cloud-tab {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+
   .cloud-item {
     flex-direction: column;
     align-items: stretch;
@@ -3505,5 +3589,19 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
   .cloud-item-actions {
     justify-content: flex-end;
+  }
+
+  .cloud-input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 370px) {
+  .cloud-save-form {
+    flex-direction: column;
+  }
+
+  .cloud-save-form .cloud-input {
+    flex: none;
   }
 }

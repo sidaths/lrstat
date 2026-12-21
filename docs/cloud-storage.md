@@ -1,9 +1,12 @@
 # Google Drive storage
 
 LRStat can save a `.lrstat` snapshot or a workspace file directly from
-your browser to your Google Drive. Open **More actions** to sign in and
-choose **Save to Google Drive** or **Load from Google Drive**. The commands
-appear when the build has a Google OAuth client ID.
+your browser to your Google Drive. In **More actions → Google Drive**,
+sign in and choose **Load from Google Drive** or **Save to Google Drive**.
+The dialog puts the selected operation first. Switch between **Snapshots**
+and **Workspaces** to see the relevant files and save options. The **On
+this device** group in the menu has the local import and export commands.
+The Drive group appears when the build has a Google OAuth client ID.
 
 - **Snapshots** contain derived catalog metadata, potentially including
   filenames, capture dates and GPS coordinates. Saving a snapshot uploads

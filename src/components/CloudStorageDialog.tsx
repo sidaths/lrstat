@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type PointerEvent } from 'react';
 import {
   Download,
   RefreshCw,
-  Save,
+  Camera,
+  CloudUpload,
   SlidersHorizontal,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import type { Catalog } from '../lib/catalogSources';
@@ -33,7 +33,53 @@ interface CloudStorageDialogProps {
   onLoadWorkspaceFile: (file: File, connection: DriveConnection) => Promise<void>;
 }
 
-type ActiveSection = 'snapshots' | 'workspaces';
+const SECTIONS = [
+  { id: 'snapshots', label: 'Snapshots', Icon: Camera },
+  { id: 'workspaces', label: 'Workspaces', Icon: SlidersHorizontal },
+] as const;
+type ActiveSection = typeof SECTIONS[number]['id'];
+
+function DriveFileRow({ name, details, loadFirst, disabled, onLoad, onReplace, onTrash }: {
+  name: string;
+  details: ReactNode;
+  loadFirst: boolean;
+  disabled: boolean;
+  onLoad: () => void;
+  onReplace?: () => void;
+  onTrash: () => void;
+}) {
+  const nameId = useId();
+  return (
+    <li className="cloud-item">
+      <div className="cloud-item-main">
+        <div className="cloud-item-name" id={nameId}>{name}</div>
+        <div className="cloud-item-meta">{details}</div>
+      </div>
+      <div className="cloud-item-actions">
+        <button type="button" className={`btn btn-sm${loadFirst ? ' btn-primary' : ''}`}
+          disabled={disabled} onClick={onLoad} aria-describedby={nameId} title="Load into this browser"
+        >
+          <Download size={14} aria-hidden="true" />
+          Load
+        </button>
+        {onReplace && (
+          <button type="button" className="btn btn-sm" disabled={disabled} onClick={onReplace}
+            aria-describedby={nameId} title="Overwrite the contents of this Drive file"
+          >
+            <CloudUpload size={14} aria-hidden="true" />
+            Replace
+          </button>
+        )}
+        <button type="button" className="btn btn-danger-ghost btn-sm cloud-item-delete"
+          disabled={disabled} onClick={onTrash} aria-describedby={nameId} title="Move to Google Drive Trash"
+        >
+          <Trash2 size={14} aria-hidden="true" />
+          Trash
+        </button>
+      </div>
+    </li>
+  );
+}
 
 function outside(event: PointerEvent<HTMLDialogElement>) {
   const r = event.currentTarget.getBoundingClientRect();
@@ -72,10 +118,11 @@ function DriveDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
   const titleId = useId();
-  const snapshotTabId = useId();
-  const workspaceTabId = useId();
-  const snapshotInputId = useId();
-  const workspaceInputId = useId();
+  const panelId = useId();
+  const inputId = useId();
+  const tabId = (id: ActiveSection) => `${panelId}-${id}`;
+  const loadFirst = initialMode === 'load';
+  const snapshots = section === 'snapshots';
 
   const [snapshotName, setSnapshotName] = useState(() =>
     catalog && !catalog.sample ? buildLrstatDownloadFilename(catalog.metadata.sourceFileName) : '',
@@ -89,6 +136,8 @@ function DriveDialog({
   const files = useDriveFiles(cloud.session, connection);
   const isBusy = busy || actionBusy || cloud.status === 'signing_in';
   const signedIn = cloud.status === 'signed_in';
+  const account = cloud.account?.email || cloud.account?.displayName;
+  const drive = account ? `Google Drive (${account})` : 'Google Drive';
   const listed = signedIn && !files.loadingList && !files.listError;
   const importing = actionBusy ? progress : null;
   const transfer = files.transfer;
@@ -98,7 +147,10 @@ function DriveDialog({
 
   useEffect(() => {
     const el = dialogRef.current!;
-    if (!el.open) el.showModal();
+    if (!el.open) {
+      el.showModal();
+      el.querySelector<HTMLElement>('[data-cloud-initial-focus]')?.focus();
+    }
   }, []);
 
   useEffect(() => {
@@ -134,7 +186,9 @@ function DriveDialog({
 
   function saveSnapshot(replace?: CloudSnapshotItem) {
     if (!canSaveSnapshot || !catalog) return;
-    if (replace && !window.confirm(`Replace "${replace.name}" in Google Drive with the open catalog?`)) return;
+    if (replace && !window.confirm(
+      `Replace "${replace.name}" in ${drive}? This overwrites the file with the open catalog and keeps its Drive filename.`,
+    )) return;
     void run(async () => {
       const name = replace?.name ?? (snapshotName.trim() || buildLrstatDownloadFilename(catalog.metadata.sourceFileName));
       const saved = await files.provider.saveSnapshot({
@@ -158,7 +212,7 @@ function DriveDialog({
 
   function saveWorkspace(replace?: CloudWorkspaceItem) {
     if (replace && !window.confirm(
-      `Replace workspace "${replace.workspaceName}" in Google Drive with your current settings, cleanup rules, lens decisions, lens specifications and charts?`,
+      `Replace workspace "${replace.workspaceName}" in ${drive}? This overwrites the file with this browser’s workspace and keeps its Drive filename.`,
     )) return;
     void run(async () => {
       const name = replace?.workspaceName ?? (workspaceName.trim() || 'Default Workspace');
@@ -177,12 +231,48 @@ function DriveDialog({
   }
 
   function trashFile(item: CloudSnapshotItem | CloudWorkspaceItem, displayName: string) {
-    if (!window.confirm(`Move "${displayName}" to your Google Drive Trash?`)) return;
+    if (!window.confirm(`Move "${displayName}" to Trash in ${drive}? You can restore this file in Google Drive.`)) return;
     void run(async () => {
       await files.provider.deleteFile(item, connection);
       return `Moved "${displayName}" to Google Drive Trash.`;
     }, true);
   }
+
+  const saveForm = (
+    <div className="cloud-save">
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (snapshots) saveSnapshot();
+        else saveWorkspace();
+      }}>
+        <label htmlFor={inputId}>{snapshots ? 'Snapshot filename' : 'Workspace name'}</label>
+        <div className="cloud-save-form">
+          <input
+            id={inputId}
+            type="text"
+            className="cloud-input"
+            value={snapshots ? snapshotName : workspaceName}
+            onChange={event => (snapshots ? setSnapshotName : setWorkspaceName)(event.target.value)}
+            disabled={isBusy}
+            data-cloud-initial-focus={!loadFirst ? true : undefined}
+          />
+          <button type="submit" className={`btn${loadFirst ? '' : ' btn-primary'}`} disabled={isBusy}>
+            <CloudUpload size={15} aria-hidden="true" />
+            {snapshots ? 'Save snapshot' : 'Save workspace'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+
+  const saveContent = !snapshots || canSaveSnapshot ? saveForm : (
+    <p className="cloud-hint">
+      {catalog?.sample
+        ? 'Import your own catalog to save a snapshot. The sample stays built in.'
+        : 'Open or import a catalog to save a snapshot to Google Drive.'}
+    </p>
+  );
+  const currentItems = snapshots ? files.snapshots : files.workspaces;
 
   return (
     <dialog
@@ -205,16 +295,7 @@ function DriveDialog({
     >
       <div className="dialog-body">
         <div className="dialog-header">
-          <div className="cloud-dialog-title-wrap">
-            <h1 id={titleId}>{cloud.providerLabel}</h1>
-            {cloud.account && (
-              <div className="cloud-dialog-account">
-                <CloudAvatar account={cloud.account} size="sm" expired={cloud.status === 'expired'} />
-                <span>{cloud.account.email || cloud.account.displayName}</span>
-              </div>
-            )}
-          </div>
-
+          <h1 id={titleId}>{loadFirst ? 'Load from' : 'Save to'} {cloud.providerLabel}</h1>
           <div className="cloud-dialog-header-actions">
             {cloud.status === 'signed_in' && (
               <button
@@ -241,12 +322,23 @@ function DriveDialog({
               <X size={18} aria-hidden="true" />
             </button>
           </div>
+
+          {cloud.account && (
+            <div className="cloud-dialog-account">
+              <CloudAvatar account={cloud.account} size="sm" expired={cloud.status === 'expired'} />
+              <span>{account}</span>
+            </div>
+          )}
         </div>
+
+        {cloud.status === 'signing_in' && (
+          <div className="cloud-banner cloud-banner-warn" role="status">Waiting for Google sign-in…</div>
+        )}
 
         {cloud.status === 'signed_out' && (
           <div className="cloud-banner cloud-banner-warn" role="status">
-            <span>Sign in to load or save files.</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => void cloud.signIn()}>
+            <span>Connect your Google Drive account.</span>
+            <button type="button" className="btn btn-primary btn-sm" data-cloud-initial-focus onClick={() => void cloud.signIn()}>
               Sign in with Google
             </button>
           </div>
@@ -254,11 +346,12 @@ function DriveDialog({
 
         {cloud.status === 'expired' && (
           <div className="cloud-banner cloud-banner-warn" role="status">
-            <span>Your Google Drive session expired. Reconnect to load or save files.</span>
+            <span>Your Google Drive session expired.</span>
             <button
               type="button"
               className="btn btn-primary btn-sm"
               disabled={isBusy}
+              data-cloud-initial-focus
               onClick={() => void cloud.signIn()}
             >
               Reconnect
@@ -294,17 +387,20 @@ function DriveDialog({
 
         {files.listError && (
           <div className="cloud-banner cloud-banner-warn" role="status">
-            <span>Could not refresh the Drive file list. {files.listError}</span>
+            <span>
+              Could not refresh the Drive file list. {files.listError}
+              {currentItems.length > 0 && ' Showing the last successful list.'}
+            </span>
             <button type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void files.refreshFiles()}>
               Retry list
             </button>
           </div>
         )}
 
-        {(importing || transfer) && (
+        {actionBusy && (
           <div className="cloud-transfer" aria-live="polite">
             <div className="cloud-transfer-row">
-              <span>{importing?.message ?? transfer?.label}</span>
+              <span>{importing?.message ?? transfer?.label ?? 'Waiting for Google Drive…'}</span>
               {!importing && transfer && (
                 <span className="tabular">
                   {formatBytes(transfer.bytesLoaded)}
@@ -312,220 +408,108 @@ function DriveDialog({
                 </span>
               )}
             </div>
-            <progress className="boot-progress" aria-label={importing?.message ?? transfer?.label}
+            <progress className="boot-progress" aria-label={importing?.message ?? transfer?.label ?? 'Waiting for Google Drive…'}
               max={100} value={percent ?? undefined} />
           </div>
         )}
 
-        <div className="cloud-tabs" role="tablist" aria-label="Cloud storage sections">
-          <button
-            id={snapshotTabId}
-            type="button"
-            role="tab"
-            aria-selected={section === 'snapshots'}
-            className={`cloud-tab${section === 'snapshots' ? ' is-active' : ''}`}
-            onClick={() => setSection('snapshots')}
-          >
-            <Upload size={14} aria-hidden="true" />
-            <span>Snapshots{listed && ` (${files.snapshots.length})`}</span>
-          </button>
-          <button
-            id={workspaceTabId}
-            type="button"
-            role="tab"
-            aria-selected={section === 'workspaces'}
-            className={`cloud-tab${section === 'workspaces' ? ' is-active' : ''}`}
-            onClick={() => setSection('workspaces')}
-          >
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            <span>Workspaces{listed && ` (${files.workspaces.length})`}</span>
-          </button>
+        <div className="cloud-tabs" role="tablist" aria-label="Google Drive file type" onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === 'Home' || (event.key !== 'End' && !snapshots)
+            ? 'snapshots' : 'workspaces';
+          setSection(next);
+          document.getElementById(tabId(next))?.focus();
+        }}>
+          {SECTIONS.map(({ id, Icon, label }) => (
+            <button
+              key={id}
+              id={tabId(id)}
+              type="button"
+              role="tab"
+              aria-controls={panelId}
+              aria-selected={section === id}
+              tabIndex={section === id ? 0 : -1}
+              className="cloud-tab"
+              data-cloud-initial-focus={signedIn && section === id && (loadFirst || (snapshots && !canSaveSnapshot))
+                ? true : undefined}
+              onClick={() => setSection(id)}
+            >
+              <Icon size={15} aria-hidden="true" />
+              <span>{label}{listed && ` (${files[id].length})`}</span>
+            </button>
+          ))}
         </div>
 
-        {section === 'snapshots' ? (
-          <div role="tabpanel" aria-labelledby={snapshotTabId} className="cloud-panel">
-            <form className="cloud-save-form" onSubmit={(event) => { event.preventDefault(); saveSnapshot(); }}>
-              <label htmlFor={snapshotInputId} className="visually-hidden">
-                Snapshot filename
-              </label>
-              <input
-                id={snapshotInputId}
-                type="text"
-                className="cloud-input"
-                placeholder="catalog-YYYY-MM-DD.lrstat"
-                value={snapshotName}
-                onChange={(e) => setSnapshotName(e.target.value)}
-                disabled={!canSaveSnapshot || isBusy || cloud.status !== 'signed_in'}
-                autoFocus={initialMode === 'save' && canSaveSnapshot}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={!canSaveSnapshot || isBusy || cloud.status !== 'signed_in'}
-              >
-                <Save size={14} aria-hidden="true" />
-                <span>Save snapshot</span>
-              </button>
-            </form>
-            {!canSaveSnapshot && (
-              <p className="cloud-hint">
-                {catalog?.sample
-                  ? 'The built-in sample catalog cannot be saved to Google Drive. Import your own catalog first.'
-                  : 'Open or import a catalog to save a .lrstat snapshot to Google Drive.'}
+        <div id={panelId} role="tabpanel" aria-labelledby={tabId(section)} className="cloud-panel">
+          {signedIn && (
+            <>
+              {!loadFirst && saveContent}
+              <section className="cloud-files" aria-label={snapshots ? 'Snapshots in Drive' : 'Workspaces in Drive'}>
+                <div className="cloud-files-header">
+                  <h2>{snapshots ? 'Snapshots in Drive' : 'Workspaces in Drive'}</h2>
+                  {files.loadingList && (
+                    <span className="cloud-hint" role="status">
+                      {currentItems.length ? 'Refreshing…' : 'Loading…'}
+                    </span>
+                  )}
+                </div>
+                {!snapshots && (
+                  <p className="cloud-hint">
+                    Loading a full workspace replaces this browser’s theme, saved charts, cleanup rules,
+                    lens decisions and lens specifications.
+                  </p>
+                )}
+                {currentItems.length > 0 ? (
+                  <ul className="cloud-list" role="list" aria-busy={files.loadingList}>
+                    {snapshots ? files.snapshots.map(item => (
+                      <DriveFileRow
+                        key={item.id}
+                        name={item.name}
+                        details={<>
+                          {item.totalRows !== undefined && <span>{item.totalRows.toLocaleString()} items</span>}
+                          <span>{formatBytes(item.sizeBytes)}</span>
+                          <span>{formatProcessedTimestamp(item.modifiedTime)}</span>
+                        </>}
+                        disabled={isBusy}
+                        loadFirst={loadFirst}
+                        onLoad={() => loadSnapshot(item.id)}
+                        onReplace={canSaveSnapshot ? () => saveSnapshot(item) : undefined}
+                        onTrash={() => trashFile(item, item.name)}
+                      />
+                    )) : files.workspaces.map(item => (
+                      <DriveFileRow
+                        key={item.id}
+                        name={item.workspaceName}
+                        details={<>
+                          {item.savedChartsCount !== undefined && <span>{item.savedChartsCount} charts</span>}
+                          {item.lensProfilesCount !== undefined && item.lensProfilesCount > 0 && (
+                            <span>{item.lensProfilesCount} lens profiles</span>
+                          )}
+                          <span>{formatProcessedTimestamp(item.modifiedTime)}</span>
+                        </>}
+                        disabled={isBusy}
+                        loadFirst={loadFirst}
+                        onLoad={() => loadWorkspace(item)}
+                        onReplace={() => saveWorkspace(item)}
+                        onTrash={() => trashFile(item, item.workspaceName)}
+                      />
+                    ))}
+                  </ul>
+                ) : listed && (
+                  <p className="cloud-empty">
+                    {snapshots ? <>No <code>.lrstat</code> snapshots saved in Google Drive yet.</>
+                      : 'No workspaces saved in Google Drive yet.'}
+                  </p>
+                )}
+              </section>
+              {loadFirst && saveContent}
+              <p className="cloud-footer-note">
+                Drive folder <code>LRStat/{snapshots ? 'Snapshots' : 'Workspaces'}</code>
               </p>
-            )}
-
-            <div className="cloud-list" aria-busy={files.loadingList}>
-              {!signedIn ? null : files.loadingList && files.snapshots.length === 0 ? (
-                <p className="cloud-empty">Loading snapshots from Google Drive...</p>
-              ) : files.snapshots.length === 0 ? (
-                <p className="cloud-empty">
-                  {files.listError ? 'Snapshots unavailable.' : <>No <code>.lrstat</code> snapshots saved in Google Drive yet.</>}
-                </p>
-              ) : (
-                files.snapshots.map((item) => (
-                  <div key={item.id} className="cloud-item">
-                    <div className="cloud-item-main">
-                      <div className="cloud-item-name" title={item.name}>
-                        {item.name}
-                      </div>
-                      <div className="cloud-item-meta">
-                        {item.totalRows !== undefined && (
-                          <span>{item.totalRows.toLocaleString()} items</span>
-                        )}
-                        <span>{formatBytes(item.sizeBytes)}</span>
-                        <span>{formatProcessedTimestamp(item.modifiedTime)}</span>
-                      </div>
-                    </div>
-                    <div className="cloud-item-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => loadSnapshot(item.id)}
-                      >
-                        <Download size={14} aria-hidden="true" />
-                        <span>Load</span>
-                      </button>
-                      {canSaveSnapshot && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={isBusy || cloud.status !== 'signed_in'}
-                          onClick={() => saveSnapshot(item)}
-                          title="Overwrite this Drive file with the currently open catalog"
-                        >
-                          <Upload size={14} aria-hidden="true" />
-                          <span>Replace</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-danger-ghost btn-sm cloud-item-delete"
-                        disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => trashFile(item, item.name)}
-                        aria-label={`Delete ${item.name}`}
-                        title="Move to Google Drive Trash"
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        ) : (
-          <div role="tabpanel" aria-labelledby={workspaceTabId} className="cloud-panel">
-            <form className="cloud-save-form" onSubmit={(event) => { event.preventDefault(); saveWorkspace(); }}>
-              <label htmlFor={workspaceInputId} className="visually-hidden">
-                Workspace name
-              </label>
-              <input
-                id={workspaceInputId}
-                type="text"
-                className="cloud-input"
-                placeholder="Workspace name (e.g. Travel Rules)"
-                value={workspaceName}
-                onChange={(e) => setWorkspaceName(e.target.value)}
-                disabled={isBusy || cloud.status !== 'signed_in'}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={isBusy || cloud.status !== 'signed_in'}
-              >
-                <Save size={14} aria-hidden="true" />
-                <span>Save workspace</span>
-              </button>
-            </form>
-            <p className="cloud-hint">
-              Loading a full workspace replaces this browser’s theme, saved charts, cleanup rules, lens decisions and lens specifications.
-            </p>
-
-            <div className="cloud-list" aria-busy={files.loadingList}>
-              {!signedIn ? null : files.loadingList && files.workspaces.length === 0 ? (
-                <p className="cloud-empty">Loading workspaces from Google Drive...</p>
-              ) : files.workspaces.length === 0 ? (
-                <p className="cloud-empty">{files.listError ? 'Workspaces unavailable.' : 'No workspaces saved in Google Drive yet.'}</p>
-              ) : (
-                files.workspaces.map((item) => (
-                  <div key={item.id} className="cloud-item">
-                    <div className="cloud-item-main">
-                      <div className="cloud-item-name" title={item.name}>
-                        {item.workspaceName}
-                      </div>
-                      <div className="cloud-item-meta">
-                        {item.savedChartsCount !== undefined && (
-                          <span>{item.savedChartsCount} charts</span>
-                        )}
-                        {item.lensProfilesCount !== undefined && item.lensProfilesCount > 0 && (
-                          <span>{item.lensProfilesCount} lens profiles</span>
-                        )}
-                        <span>{formatProcessedTimestamp(item.modifiedTime)}</span>
-                      </div>
-                    </div>
-                    <div className="cloud-item-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => loadWorkspace(item)}
-                      >
-                        <Download size={14} aria-hidden="true" />
-                        <span>Load</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => saveWorkspace(item)}
-                        title="Overwrite this Drive workspace with your current local workspace"
-                      >
-                        <Upload size={14} aria-hidden="true" />
-                        <span>Replace</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger-ghost btn-sm cloud-item-delete"
-                        disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => trashFile(item, item.workspaceName)}
-                        aria-label={`Delete ${item.workspaceName}`}
-                        title="Move to Google Drive Trash"
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        <p className="cloud-footer-note">
-          LRStat saves files in the <code>LRStat/</code> folder of your Google Drive.
-        </p>
+            </>
+          )}
+        </div>
       </div>
     </dialog>
   );
