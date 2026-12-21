@@ -140,6 +140,21 @@ When changing layouts mid-edit, expand the destination so the picker stays
 attached to its button and keeps the draft. These choices leave the filter
 link and browser history untouched.
 
+Keep the pickers above the summary at every width. Pin it by default so
+the active filters stay visible beside the charts. The Pin button changes
+this setting only while the panel is mounted. Keep one summary in the document
+so the count and buttons never have competing copies. As it reaches the
+top, leave its original space in place to avoid moving the chart beneath
+the pointer. On phones the pinned row shows the applied labels. Scroll
+back to restore the previous layout, or choose Show filters to return to
+the full grid. Unpinning leaves the current chart in view.
+
+The floating summary sits 12 px below the top safe area. Use that same
+offset for the scroll marker and Explorer preview so the controls stay
+level as they float and the chart remains reachable. Only the background
+is translucent. Keep a solid theme colour when blur is unavailable or
+the user requests reduced transparency.
+
 Compare matches with all eligible entries of the same media type, keeping
 the current invalid-date, suspected clock-reset and virtual-copy policies
 on both sides. A selection of videos alone can therefore show 132 of 132

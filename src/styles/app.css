@@ -531,6 +531,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 /* Global Filter Bar & Cleanup Category Panel */
 .filter-bar,
+.filter-summary[data-docked='true'],
 .card.cleanup-categories {
   background: var(--bg-elevated);
   background: var(--filter-bar-bg);
@@ -539,8 +540,20 @@ a.header-menu-item:is(:hover, :focus-visible) {
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-surface) 60%, transparent), var(--shadow-sm);
 }
 
+html {
+  --filter-padding: 10px;
+  --filter-inset: calc(var(--filter-padding) + 1px);
+  --filter-action-size: 32px;
+  --filter-float-top: calc(12px + env(safe-area-inset-top));
+}
+
+html:has(.filter-pin[aria-pressed='true']) {
+  --pinned-filter-height: calc(var(--filter-action-size) + 2 * var(--filter-inset) + var(--filter-float-top));
+  scroll-padding-block-start: var(--pinned-filter-height);
+}
+
 .filter-bar {
-  padding: 10px;
+  padding: var(--filter-padding);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -551,8 +564,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .filter-controls {
   --filter-cols: 5;
   --filter-col-gap: 12px;
-  /* Keep the disclosure before the pickers in tab order on both layouts. */
-  order: -1;
   display: grid;
   grid-template-columns: repeat(var(--filter-cols), minmax(0, 1fr));
   gap: 10px var(--filter-col-gap);
@@ -574,6 +585,71 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .filter-controls[data-mode='collapsed'],
 .filter-controls[data-mode='collapsed'] ~ .filter-chips,
 .filter-bar-heading {
+  display: none;
+}
+
+/* Keep the disclosure first in tab order. Reserve the original row while
+   pinned so scrolling past it never moves the content underneath. */
+.filter-summary-slot {
+  position: relative;
+  order: 1;
+  min-block-size: var(--filter-action-size);
+}
+
+/* The marker leaves the viewport when the controls reach the exact same
+   position inside the floating row. It stays with the in-flow slot. */
+.filter-pin-marker {
+  position: absolute;
+  inset-block-end: calc(100% + var(--filter-inset) + var(--filter-float-top));
+  inline-size: 1px;
+  block-size: 1px;
+  pointer-events: none;
+}
+
+.filter-summary[data-docked='true'] {
+  position: fixed;
+  z-index: 15;
+  inset-block-start: var(--filter-float-top);
+  inline-size: calc(100cqi + 2 * var(--filter-inset));
+  margin-inline-start: calc(-1 * var(--filter-inset));
+  padding: var(--filter-padding);
+  box-shadow: var(--shadow-sm), 0 6px 18px -6px rgb(15 23 42 / 26%);
+}
+
+/* Keep the space in the page without leaving a second outline or a strip
+   of clickable pickers in the gap above the floating row. */
+.filter-bar:has(.filter-summary[data-docked='true']) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.filter-bar:has(.filter-summary[data-docked='true']) > :not(.filter-summary-slot) {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Only tint the surface. Labels and actions remain fully opaque. */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .filter-summary[data-docked='true'] {
+    background-color: color-mix(in srgb, var(--filter-bar-bg) 78%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(115%);
+    backdrop-filter: blur(14px) saturate(115%);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .filter-summary[data-docked='true'] {
+    background-color: var(--filter-bar-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* A desktop picker lives outside the panel. Let it disappear with its
+   trigger and keep its draft if the user scrolls straight back. */
+body:has(.filter-summary[data-docked='true']) :is(.sfd-placement-bottom, .sfd-placement-top) {
   display: none;
 }
 
@@ -631,13 +707,12 @@ a.header-menu-item:is(:hover, :focus-visible) {
   flex-shrink: 0;
 }
 
-.filter-disclosure,
-.filter-reset-btn {
+.filter-bar-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-block-size: 32px;
+  min-block-size: var(--filter-action-size);
   padding-inline: 8px;
   border-radius: var(--radius-sm);
   font-size: 12px;
@@ -646,9 +721,24 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .filter-disclosure,
-  .filter-reset-btn {
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  .filter-bar:has(.filter-pin[aria-pressed='true']) {
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .filter-bar:has(.filter-pin[aria-pressed='true']) > :not(.filter-summary-slot) {
+    transition: opacity 140ms ease, visibility 140ms;
+  }
+
+  .filter-summary {
+    transition: box-shadow 140ms ease;
+  }
+
+  .filter-bar-actions button {
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .filter-bar-actions:has(.filter-pin[aria-pressed='true']) :is(.filter-disclosure, .filter-reset-btn) {
+    transition-property: background-color, border-color, color, inline-size;
   }
 }
 
@@ -667,6 +757,22 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 .filter-disclosure[aria-expanded='true'] svg {
   transform: rotate(180deg);
+}
+
+.filter-pin {
+  inline-size: var(--filter-action-size);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.filter-pin:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.filter-pin[aria-pressed='true'] svg {
+  fill: currentColor;
 }
 
 .filter-reset-btn {
@@ -943,7 +1049,21 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
+@media (min-width: 761px) and (max-width: 850px) {
+  .filter-summary {
+    gap: 6px;
+  }
+
+  .filter-bar-actions {
+    gap: 2px;
+  }
+}
+
 @media (max-width: 760px) {
+  html {
+    --filter-action-size: 44px;
+  }
+
   .filter-summary {
     justify-content: space-between;
     gap: 8px;
@@ -971,14 +1091,22 @@ a.header-menu-item:is(:hover, :focus-visible) {
     white-space: nowrap;
   }
 
-  .filter-disclosure,
-  .filter-reset-btn {
-    min-block-size: 44px;
+  .filter-summary[data-docked='true'] .filter-summary-values:not(:empty) {
+    display: block;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .filter-summary[data-docked='true'] .filter-bar-heading:has(.filter-bar-count) {
+    display: none;
+  }
+
+  .filter-bar-actions {
+    gap: 2px;
   }
 
   .filter-controls {
     --filter-cols: 2;
-    order: 0;
     gap: 8px;
   }
 
@@ -994,6 +1122,43 @@ a.header-menu-item:is(:hover, :focus-visible) {
     justify-content: center;
     min-inline-size: 24px;
     min-block-size: 24px;
+  }
+}
+
+/* On narrow screens, reserve the pinned row for the applied labels.
+   The three buttons retain their names, order and full touch targets. */
+@media (max-width: 520px) {
+  .filter-reset-btn {
+    inline-size: 86px;
+  }
+
+  .filter-bar-actions button span {
+    overflow: hidden;
+  }
+
+  .filter-bar-actions button svg {
+    flex-shrink: 0;
+  }
+
+  .filter-summary[data-docked='true'] :is(.filter-reset-btn, .filter-disclosure) {
+    inline-size: var(--filter-action-size);
+    justify-content: center;
+  }
+
+  .filter-summary[data-docked='true'] :is(.filter-reset-btn, .filter-disclosure) span {
+    display: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .filter-reset-btn {
+    /* Cap the width immediately, even halfway through the pin transition. */
+    max-inline-size: var(--filter-action-size);
+  }
+
+  .filter-reset-btn span,
+  .filter-summary-values .sfd-field-icon {
+    display: none;
   }
 }
 
@@ -3130,7 +3295,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 @media (min-width: 1021px) and (min-height: 720px) {
   .explorer-preview:not(:has(.explorer-table, .is-fullscreen)) {
     position: sticky;
-    inset-block-start: 16px;
+    inset-block-start: calc(var(--pinned-filter-height, 0px) + 16px);
   }
 }
 

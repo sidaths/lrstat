@@ -1,7 +1,7 @@
 import { Component, createRef, type ReactNode } from 'react';
 import { MEDIA_NOUNS } from '../lib/metricPresentation';
 import type { MediaFilter } from '../types/photo';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Pin } from 'lucide-react';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
 import { FilterTriggerFallbackContext, ResetArrowIcon } from './SearchableFilterDropdown';
 
@@ -51,6 +51,8 @@ interface FilterBarLayoutState {
   isPhone: boolean;
   phoneExpanded: boolean;
   desktopExpanded: boolean;
+  pinned: boolean;
+  docked: boolean;
 }
 
 const PHONE_FILTER_QUERY = '(max-width: 760px)';
@@ -64,13 +66,18 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     isPhone: this.phoneMedia?.matches ?? false,
     phoneExpanded: false,
     desktopExpanded: true,
+    pinned: true,
+    docked: false,
   };
 
   private readonly bar = createRef<HTMLElement>();
   private readonly controls = createRef<HTMLDivElement>();
   private readonly disclosure = createRef<HTMLButtonElement>();
+  private readonly pinMarker = createRef<HTMLSpanElement>();
+  private pinObserver?: IntersectionObserver;
 
   componentDidMount() {
+    this.observePinMarker();
     this.phoneMedia?.addEventListener('change', this.handlePhoneMediaChange);
     if (this.phoneMedia && this.phoneMedia.matches !== this.state.isPhone) {
       this.handlePhoneMediaChange(this.phoneMedia);
@@ -78,8 +85,31 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   }
 
   componentWillUnmount() {
+    this.pinObserver?.disconnect();
     this.phoneMedia?.removeEventListener('change', this.handlePhoneMediaChange);
   }
+
+  private readonly togglePin = () => {
+    if (this.state.pinned) {
+      this.pinObserver?.disconnect();
+      this.setState({ pinned: false, docked: false });
+      return;
+    }
+    this.setState({ pinned: true }, this.observePinMarker);
+  };
+
+  private readonly observePinMarker = () => {
+    const marker = this.pinMarker.current;
+    if (!marker) return;
+    // CSS places the marker at the handoff, including the safe area. Extend
+    // the bottom edge so a jump back past a tall phone grid still registers.
+    this.pinObserver = new IntersectionObserver(entries => {
+      const entry = entries[entries.length - 1];
+      const docked = entry.boundingClientRect.bottom < 0;
+      if (this.state.pinned && docked !== this.state.docked) this.setState({ docked });
+    }, { rootMargin: '0px 0px 100%' });
+    this.pinObserver.observe(marker);
+  };
 
   private readonly handlePhoneMediaChange = ({ matches }: MediaQueryListEvent | MediaQueryList) => {
     // Rotating a phone mid-edit must leave the picker anchored and its draft intact.
@@ -92,6 +122,15 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   };
 
   private readonly toggleExpanded = () => {
+    if (this.state.docked) {
+      // Let the observer release the row once it sees the return. Setting
+      // docked here can miss a second scroll in the same animation frame.
+      this.setState(state => ({
+        phoneExpanded: state.isPhone || state.phoneExpanded,
+        desktopExpanded: !state.isPhone || state.desktopExpanded,
+      }), () => this.bar.current?.scrollIntoView({ block: 'start' }));
+      return;
+    }
     if (this.state.isPhone) {
       this.setState(state => ({ phoneExpanded: !state.phoneExpanded }));
     } else {
@@ -173,66 +212,81 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   render() {
     const { selections, counts, media, controlsId, onReset, children, extras } = this.props;
-    const { isPhone, phoneExpanded, desktopExpanded } = this.state;
+    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked } = this.state;
     const expanded = isPhone ? phoneExpanded : desktopExpanded;
     const mode = expanded ? 'expanded' : isPhone ? 'compact' : 'collapsed';
-    const disclosureLabel = isPhone
-      ? (expanded ? 'Show less' : 'All filters')
-      : (expanded ? 'Hide filters' : 'Show filters');
+    const showGrid = expanded && !docked;
+    const disclosureLabel = showGrid ? 'Hide filters' : 'Show filters';
     const canReset = selections.length > 0;
     const description = selections.map(selection => selection.label).join(' · ');
     return (
       <search ref={this.bar} className="filter-bar" aria-label="Catalog filters">
-        <div className="filter-summary">
-          <div className="filter-bar-heading">
-            <span>Filters</span>
-            {canReset && (
-              <span className="filter-bar-count">{selections.length} active</span>
-            )}
-          </div>
-          <strong className={canReset ? 'is-active' : undefined}>
-            {canReset
-              ? `${selections.length} active ${selections.length === 1 ? 'filter' : 'filters'}`
-              : 'No active filters'}
-          </strong>
-          <span className="filter-summary-values" title={description}>
-            {selections.map(({ icon, label }, index) => (
-              <span key={`${icon}:${label}`}>
-                {index > 0 && ' · '}
-                <GlobalFilterIcon id={icon} />
-                {label}
-              </span>
-            ))}
-          </span>
-          <span
-            className="filter-summary-count"
-            role="status"
-            title="Share of eligible media under the current date, time and virtual copy settings"
-          >
-            <FilterResult counts={counts} media={media} />
-          </span>
-          <div className="filter-bar-actions">
-            <button
-              type="button"
-              className="filter-reset-btn"
-              aria-label="Reset all filters"
-              aria-disabled={!canReset}
-              onClick={() => { if (canReset) onReset(); }}
+        <div className="filter-summary-slot">
+          <span ref={this.pinMarker} className="filter-pin-marker" aria-hidden="true" />
+          <div className="filter-summary" data-docked={docked}>
+            <div className="filter-bar-heading">
+              <span>Filters</span>
+              {canReset && (
+                <span className="filter-bar-count">{selections.length} active</span>
+              )}
+            </div>
+            <strong className={canReset ? 'is-active' : undefined}>
+              {canReset
+                ? `${selections.length} active ${selections.length === 1 ? 'filter' : 'filters'}`
+                : 'No active filters'}
+            </strong>
+            <span className="filter-summary-values" title={description}>
+              {selections.map(({ icon, label }, index) => (
+                <span key={`${icon}:${label}`}>
+                  {index > 0 && ' · '}
+                  <GlobalFilterIcon id={icon} />
+                  {label}
+                </span>
+              ))}
+            </span>
+            <span
+              className="filter-summary-count"
+              role="status"
+              title="Share of eligible media under the current date, time and virtual copy settings"
             >
-              <ResetArrowIcon size={14} strokeWidth={2.2} />
-              <span>Reset all</span>
-            </button>
-            <button
-              ref={this.disclosure}
-              type="button"
-              className="filter-disclosure"
-              aria-controls={controlsId}
-              aria-expanded={expanded}
-              onClick={this.toggleExpanded}
-            >
-              {disclosureLabel}
-              <ChevronDown size={14} aria-hidden="true" />
-            </button>
+              <FilterResult counts={counts} media={media} />
+            </span>
+            <div className="filter-bar-actions">
+              <button
+                type="button"
+                className="filter-reset-btn"
+                aria-label="Reset all filters"
+                title="Reset all filters"
+                aria-disabled={!canReset}
+                onClick={() => { if (canReset) onReset(); }}
+              >
+                <ResetArrowIcon size={14} strokeWidth={2.2} />
+                <span>Reset all</span>
+              </button>
+              <button
+                type="button"
+                className="filter-pin"
+                aria-label="Pin filter summary"
+                title={pinned ? 'Unpin filter summary' : 'Keep the filter summary in view while scrolling'}
+                aria-pressed={pinned}
+                onClick={this.togglePin}
+              >
+                <Pin size={16} aria-hidden="true" />
+              </button>
+              <button
+                ref={this.disclosure}
+                type="button"
+                className="filter-disclosure"
+                aria-controls={controlsId}
+                aria-expanded={showGrid}
+                aria-label={disclosureLabel}
+                title={disclosureLabel}
+                onClick={this.toggleExpanded}
+              >
+                <span>{disclosureLabel}</span>
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
         <div

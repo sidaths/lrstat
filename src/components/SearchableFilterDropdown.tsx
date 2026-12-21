@@ -344,6 +344,8 @@ export function SearchableFilterDropdown({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (e.defaultPrevented || e.isComposing) return;
+        // A picker hidden behind the pinned summary must not intercept Escape.
+        if (!popoverRef.current?.getClientRects().length) return;
         e.preventDefault();
         if (e.repeat) return;
         if (searchInputRef.current?.value) clearSearch();
