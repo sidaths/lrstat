@@ -222,6 +222,8 @@ export type MetricKey =
 
 export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc';
 
+export type SeriesOrder = 'frequency' | 'dim_asc' | 'dim_desc';
+
 export type TopSeriesMode = 'count' | 'percentile';
 
 export type ColorScaleMode = 'adaptive' | 'linear';
@@ -239,6 +241,7 @@ export interface ExplorerViewConfig {
   xTopMode?: TopSeriesMode;
   xTopPercentile?: number;
   sortOrder: SortOrder;
+  seriesOrder?: SeriesOrder;
   hideUnknown: boolean;
   showUnknownBreakdown?: boolean;
   colorScale?: ColorScaleMode;

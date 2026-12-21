@@ -9,7 +9,7 @@ import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
-import { normalizeExplorerLimits } from './explorerRules';
+import { normalizeExplorerView, SERIES_ORDERS } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
@@ -76,6 +76,7 @@ function readableView(raw: unknown): raw is ExplorerViewConfig {
     && READABLE_DIMENSIONS.includes(config.yDim)
     && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
+    && (config.seriesOrder === undefined || SERIES_ORDERS.includes(config.seriesOrder))
     && (config.median === undefined || isMedianChoice(config, config.median))
     && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)
     && (config.showUnknownBreakdown === undefined || typeof config.showUnknownBreakdown === 'boolean')
@@ -108,7 +109,7 @@ function readChartConfig(chart: SavedChart): ExplorerChartConfig | null {
 
   return {
     ...config,
-    viewSwitch: { active, labels, alternates: others.map(normalizeExplorerLimits) },
+    viewSwitch: { active, labels, alternates: others.map(normalizeExplorerView) },
   };
 }
 
@@ -136,7 +137,7 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
     }
     charts.push({
       ...card,
-      config: normalizeExplorerLimits(card.config),
+      config: normalizeExplorerView(card.config),
       width: width === 'third' || width === 'two_thirds' || width === 'full' ? width : 'half',
       height: height === 'full' ? 'full' : 'half',
       ...(typeof row === 'number' && Number.isInteger(row) && row >= 0 ? { row } : {}),

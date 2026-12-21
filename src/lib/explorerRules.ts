@@ -1,4 +1,4 @@
-import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey } from '../types/photo';
+import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
 import { RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
@@ -6,6 +6,8 @@ import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'heatmap'].includes(chart);
 }
+
+export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
 
 const cumulativeAxes = new Set<DimensionKey>([
   'year', 'year_month', 'month', 'day_of_week', 'hour', 'rating', 'crop_factor',
@@ -102,6 +104,11 @@ export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'ca
   return canLimitExplorerCategories(config) ? 'categories' : null;
 }
 
+/** Display order applies to plotted series. Tables can still group their rows. */
+export function canOrderExplorerSeries(config: ExplorerChartConfig): boolean {
+  return config.chartType !== 'table' && explorerLimitTarget(config) === 'series';
+}
+
 // Older single-axis Year charts can carry an inactive topN. Use xTop for
 // explicit Year limits so those charts still include every year.
 export function usesSeparateExplorerCategoryLimit(config: ExplorerChartConfig): boolean {
@@ -116,9 +123,10 @@ export function normalizeLimitPercentile(value = 90): number {
   return Math.max(50, Math.min(99, Math.round(value)));
 }
 
-/** Normalize saved limits without changing the chart or its metric. */
-export function normalizeExplorerLimits(config: ExplorerChartConfig): ExplorerChartConfig {
+/** Normalize view options without changing the chart or its metric. */
+export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChartConfig {
   const next = { ...config };
+  if (next.seriesOrder === undefined || !canOrderExplorerSeries(next)) delete next.seriesOrder;
   const target = explorerLimitTarget(next);
   if (target) next.topN = normalizeLimitCount(next.topN, target);
   if (next.topMode === 'percentile' || next.topPercentile !== undefined) {
@@ -149,7 +157,7 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   if (next.breakdownDim === 'none') delete next.showUnknownBreakdown;
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
   if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
-  return normalizeExplorerLimits(next);
+  return normalizeExplorerView(next);
 }
 
 /** Move the active primary limit when a control adds or removes the breakdown. */
@@ -157,6 +165,7 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (updated.breakdownDim !== config.breakdownDim) delete updated.seriesOrder;
   if ((config.xDim === 'year') !== (updated.xDim === 'year')) {
     updated.xTopN = patch.xTopN;
     updated.xTopMode = patch.xTopMode;
@@ -196,5 +205,5 @@ export function editExplorer(
       next.xTopN = config.topN;
     }
   }
-  return normalizeExplorerLimits(next);
+  return normalizeExplorerView(next);
 }

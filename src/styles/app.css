@@ -3632,7 +3632,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 
   .explorer-setting-row > label {
-    flex-basis: 70px;
+    flex-basis: 76px;
   }
 
   .explorer-card-size .ssd-trigger,

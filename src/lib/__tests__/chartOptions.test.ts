@@ -1966,6 +1966,89 @@ describe('chartOptions theming', () => {
     expect(filtered.color).toEqual(CHART_PALETTE_LIGHT.slice(1, 4));
   });
 
+  it.each([
+    ['year_month', '2024-12', '2025-01'],
+    ['month', 'Feb', 'Aug'],
+    ['day_of_week', 'Mon', 'Sun'],
+    ['hour', '07:00', '15:00'],
+    ['focal_length_bucket', '35–49 mm', '100–150 mm'],
+    ['lens_focal_class', 'Wide (24–<35mm)', 'Portrait (70–<135mm)'],
+    ['lens_focal_coverage', 'Standard (35–<70mm)', 'Super-Telephoto (300mm+)'],
+    ['lens_speed_class', 'Fast (≤f/1.8)', 'Slow (>f/4)'],
+    ['aperture_bucket', 'f/6.3–8.0', 'f/9–11'],
+    ['aperture_35mm_bucket', 'f/9–11', 'f/13–16'],
+    ['iso_bucket', '500–800', '1000–1600'],
+    ['shutter_bucket', '>1/2000–1/500s', '>1/4–1s'],
+  ] as const)('orders %s breakdowns by their time or measurement', (breakdownDim, earlier, later) => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Camera', series_val: 'Other', series_is_remainder: true, metric_val: 90, row_count: 90 },
+      { x_val: 'Camera', series_val: later, metric_val: 50, row_count: 50 },
+      { x_val: 'Camera', series_val: 'Unknown', metric_val: 30, row_count: 30 },
+      { x_val: 'Camera', series_val: earlier, metric_val: 10, row_count: 10 },
+    ];
+    const option = buildSeriesOption({ chartType: 'bar', xDim: 'camera', breakdownDim, metric: 'count' }, rows, 'light');
+    expect(extractLegendNames(option)).toEqual([earlier, later, 'Unknown', 'Other']);
+  });
+
+  it.each([undefined, 'frequency'] as const)('keeps %s camera order consistent in every stack and tooltip', seriesOrder => {
+    const rows: ExplorerRow[] = [
+      { x_val: '2025', series_val: 'A', metric_val: 1, row_count: 1 },
+      { x_val: '2025', series_val: 'B', metric_val: 10, row_count: 10 },
+      { x_val: '2026', series_val: 'A', metric_val: 20, row_count: 20 },
+    ];
+    const option = buildSeriesOption({
+      chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim: 'camera', seriesOrder,
+    }, rows, 'light');
+    expect(extractLegendNames(option)).toEqual(['A', 'B']);
+    const tooltip = option.tooltip as { formatter: (params: unknown) => string };
+    const html = tooltip.formatter(rows.slice(0, 2).reverse().map(row => ({
+      axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val,
+    })));
+    expect(html.match(/>[AB]</g)).toEqual(['>A<', '>B<']);
+  });
+
+  it.each([
+    [undefined, ['35–49 mm', '100–150 mm', 'Other', 'Unknown', 'Remaining ranges']],
+    ['dim_asc', ['35–49 mm', '100–150 mm', 'Other', 'Unknown', 'Remaining ranges']],
+    ['dim_desc', ['100–150 mm', '35–49 mm', 'Other', 'Unknown', 'Remaining ranges']],
+    ['frequency', ['Other', '100–150 mm', 'Unknown', '35–49 mm', 'Remaining ranges']],
+  ] as const)('applies %s focal-length order to the percent stack, legend and tooltip', (seriesOrder, order) => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Camera', series_val: '100–150 mm', metric_val: 30, row_count: 60 },
+      { x_val: 'Camera', series_val: 'Remaining ranges', series_is_remainder: true, metric_val: 15, row_count: 30 },
+      { x_val: 'Camera', series_val: 'Unknown', metric_val: 10, row_count: 20 },
+      { x_val: 'Camera', series_val: '35–49 mm', metric_val: 5, row_count: 10 },
+      { x_val: 'Camera', series_val: 'Other', metric_val: 40, row_count: 80 },
+    ];
+    const option = buildSeriesOption({
+      chartType: 'stacked_hbar_100', metric: 'pct', xDim: 'camera', breakdownDim: 'focal_length_35mm_bucket', seriesOrder,
+    }, rows, 'light');
+    const percentages = new Map(rows.map(row => [row.series_val, row.metric_val]));
+    expect(extractLegendNames(option)).toEqual(order);
+    expect(option.series).toMatchObject(order.map(name => ({ name, data: [percentages.get(name)] })));
+
+    const tooltip = option.tooltip as { formatter: (params: unknown) => string };
+    const html = tooltip.formatter(rows.map(row => ({ axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val })));
+    expect(html.match(/35–49 mm|100–150 mm|Other|Unknown|Remaining ranges/g)).toEqual(order);
+  });
+
+  it.each([
+    ['camera', 'Camera 2', 'Camera 10'],
+    ['rating', 'Unrated', '2 ★'],
+    ['crop_factor', '1.15×', '1.2×'],
+    ['lens_focal_coverage', 'Ultra-Wide (<24mm)', 'Portrait (70–<135mm)'],
+  ] as const)('uses natural labels for explicit %s breakdown ordering', (breakdownDim, earlier, later) => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Jan', series_val: later, metric_val: 40, row_count: 40 },
+      { x_val: 'Jan', series_val: earlier, metric_val: 10, row_count: 10 },
+    ];
+    const config = { chartType: 'line', metric: 'count', xDim: 'month', breakdownDim } as const;
+    const order = (seriesOrder: 'dim_asc' | 'dim_desc') =>
+      extractLegendNames(buildSeriesOption({ ...config, seriesOrder }, rows, 'light'));
+    expect(order('dim_asc')).toEqual([earlier, later]);
+    expect(order('dim_desc')).toEqual([later, earlier]);
+  });
+
   it('hides overlapping count ticks only on horizontal value axes', () => {
     const rows: ExplorerRow[] = [
       { x_val: 'travel', series_val: '2025', metric_val: 300, row_count: 300 },

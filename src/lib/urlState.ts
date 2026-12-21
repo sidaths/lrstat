@@ -10,7 +10,8 @@ import {
   CHART_TYPES, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
-  configureExplorer, explorerLimitTarget, supportsBreakdown, usesSeparateExplorerCategoryLimit,
+  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
+  usesSeparateExplorerCategoryLimit,
 } from './explorerRules';
 import {
   compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
@@ -186,6 +187,9 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
     else if (c.xTopN !== undefined) q.set(`${prefix}.xtop`, String(c.xTopN));
   }
   q.set(`${prefix}.sort`, c.sortOrder, d.sortOrder);
+  if (c.seriesOrder && SERIES_ORDERS.includes(c.seriesOrder) && canOrderExplorerSeries(c)) {
+    q.set(`${prefix}.series`, c.seriesOrder);
+  }
   if (!c.hideUnknown) q.set(`${prefix}.unk`, '1');
   if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
   if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
@@ -422,6 +426,11 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   c.hideUnknown = !q.flag(`${prefix}.unk`);
   if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
   const config = configureExplorer(c);
+  const seriesOrder = q.choice(`${prefix}.series`, SERIES_ORDERS, '');
+  if (seriesOrder) {
+    if (canOrderExplorerSeries(config)) config.seriesOrder = seriesOrder;
+    else q.warning = true;
+  }
   const median = q.one(`${prefix}.median`);
   if (isMedianChoice(config, median)) config.median = median;
   else if (median) q.warning = true;

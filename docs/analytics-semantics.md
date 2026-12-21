@@ -279,6 +279,21 @@ the chosen share of the population, up to 50 categories or series. Sorting
 changes their display order. Top N selects categories in the requested
 order and ranks breakdown series by volume.
 
+**Series Order** applies after that ranking. It changes the plot, legend
+and tooltip without another query. The primary sort, percentages, table
+and CSV stay unchanged. For example, on a camera chart with eight focal
+length ranges, selecting Ascending keeps the eight most common ranges
+and draws them from wide to long. Selecting the shortest eight instead
+could hide the ranges that account for most photos.
+
+Use the calendar or bucket order for dates, hours, EXIF ranges, lens
+speed and lens focal classes. Other breakdowns default to frequency.
+Dimension ordering keeps Unknown after the named values in both
+directions. Frequency ordering includes Unknown at its observed volume.
+The generated remainder always comes last, even when a real series
+is named Other. Changing the breakdown starts with its own default.
+Links and saved cards retain the override independently in each view.
+
 Gear ranks known camera and lens names independently. Each top card shows
 the winner's share of all matching entries, including entries with missing
 names. Its stacked charts retain every known primary value up to the
@@ -513,7 +528,7 @@ Removing the entry earlier can move a different camera into the remainder and
 give the median of an entirely different set of photos. This applies to
 dates, clocks and EXIF values under both Top N and Top Percentile.
 
-Keep legend order by frequency. Within a chart, a camera or other series
+Keep the legend in series order. Within a chart, a camera or other series
 that remains visible through a filter change keeps its palette slot and
 matching median colour. Reuse freed slots for new names. The palette has
 twelve colours, so larger breakdowns repeat colours. The synthetic remainder

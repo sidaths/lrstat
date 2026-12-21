@@ -9,7 +9,7 @@ import { DEFAULT_VIEW_LABELS, selectChartView } from '../lib/chartViews';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
-import { formatChartDataSummary } from '../lib/chartOptions';
+import { defaultSeriesOrder, formatChartDataSummary } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
   CHART_TYPE_GROUPS,
@@ -20,6 +20,7 @@ import {
 } from '../lib/explorerOptions';
 import {
   canLimitExplorerCategories,
+  canOrderExplorerSeries,
   chartIssue,
   editExplorer,
   explorerLimitTarget,
@@ -38,6 +39,7 @@ import type {
   SavedChart,
   SavedChartHeight,
   SavedChartWidth,
+  SeriesOrder,
 } from '../types/photo';
 
 interface ExplorerViewProps {
@@ -51,6 +53,18 @@ interface ExplorerViewProps {
 }
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
+
+const SERIES_ORDER_GROUPS: SelectOptionGroup<SeriesOrder>[] = [
+  {
+    id: 'series-order',
+    label: 'Series Order',
+    options: [
+      { value: 'dim_asc', label: 'Ascending' },
+      { value: 'dim_desc', label: 'Descending' },
+      { value: 'frequency', label: 'Most frequent first' },
+    ],
+  },
+];
 
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
@@ -188,6 +202,7 @@ export function ExplorerView({
   const worldMap = config.chartType === 'world_map';
   const primaryLabel = heatmap ? 'X Axis Dimension' : 'Primary Dimension';
   const hasSeries = explorerLimitTarget(config) === 'series';
+  const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const metrics = METRIC_GROUPS.map(group => ({
     ...group,
     options: group.options.map(option => {
@@ -451,6 +466,20 @@ export function ExplorerView({
                   />
                 </div>
                 {hasSeries && <ExplorerLimit config={config} target="series" onChange={patch} />}
+                {canOrderExplorerSeries(config) && (
+                  <div className="form-group explorer-setting-row">
+                    <label htmlFor="exp-series-order">Series Order</label>
+                    <SearchableSelectDropdown
+                      id="exp-series-order"
+                      ariaLabel="Series Order"
+                      groups={SERIES_ORDER_GROUPS}
+                      value={config.seriesOrder ?? defaultOrder}
+                      searchable={false}
+                      popoverWidth={220}
+                      onChange={order => patch({ seriesOrder: order === defaultOrder ? undefined : order })}
+                    />
+                  </div>
+                )}
               </div>
             )}
 

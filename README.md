@@ -111,6 +111,14 @@ limits. **Categories** starts at **All** years. Choose **Top N** and sort
 the dimension descending for the latest years. **Series** sets the number
 of cameras to show separately within that selection.
 
+Use **Series Order** under **Breakdown** to rearrange the chart and its
+legend. Dates and ranges start in ascending order. Names start with the
+most frequent. For example, with cameras on the primary axis and focal
+length as the breakdown, **Top 8** keeps the eight most common ranges.
+**Ascending** draws those ranges from wide to long, followed by **Other**
+if any ranges remain. You can also choose **Descending** or **Most
+frequent first**. Each view remembers its own choice.
+
 Under the preview, **Save to Custom Board** saves all the tabs together.
 They share the card title, size and global filters. Switch views directly
 on the saved card or open it in Explorer to edit the settings.

@@ -19,10 +19,12 @@ import {
   formatShutterLabel,
   ISO_BUCKET_LIMITS,
   ISO_BUCKET_ORDER,
+  SENSOR_FORMAT_ORDER,
   SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
+import { LENS_FOCAL_CLASS_ORDER, LENS_SPEED_ORDER } from './lensSpecsParser';
 import { membershipUnit, populationDetail } from './metricPresentation';
 import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
@@ -938,6 +940,7 @@ export interface StackedTooltipOptions {
   colSums?: Map<string, number>;
   rawSuffix?: string;
   activeSeriesName?: string | null;
+  seriesOrder?: ReadonlyMap<string, number>;
 }
 
 const axisSeries = new WeakMap<EChartsOption, {
@@ -1103,7 +1106,10 @@ function createAxisTooltipFormatter(
       }
     }
 
-    if (stacked) {
+    const order = opts.seriesOrder;
+    if (order) {
+      entries.sort((a, b) => (order.get(a.seriesName) ?? order.size) - (order.get(b.seriesName) ?? order.size));
+    } else if (stacked) {
       entries.sort((a, b) =>
         opts.isStacked100 && opts.rawLookup ? b.rawVal - a.rawVal : b.val - a.val
       );
@@ -1746,7 +1752,7 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
 }
 
 type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
-  Partial<Pick<ExplorerChartConfig, 'xDim' | 'yDim' | 'breakdownDim' | 'sortOrder' | 'median'>> &
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'yDim' | 'breakdownDim' | 'sortOrder' | 'seriesOrder' | 'median'>> &
   { media?: MediaFilter };
 
 /** Both map renderers colour normalized values but report the original measurements. */
@@ -2065,6 +2071,51 @@ function medianSeries(
   };
 }
 
+const MONTH_ORDER = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly string[]>> = {
+  month: MONTH_ORDER,
+  day_of_week: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  focal_length_bucket: FOCAL_LENGTH_BUCKET_ORDER,
+  focal_length_35mm_bucket: FOCAL_LENGTH_BUCKET_ORDER,
+  aperture_bucket: APERTURE_BUCKET_ORDER,
+  aperture_35mm_bucket: APERTURE_BUCKET_ORDER,
+  iso_bucket: ISO_BUCKET_ORDER,
+  shutter_bucket: SHUTTER_BUCKET_ORDER,
+  lens_speed_class: LENS_SPEED_ORDER,
+  lens_focal_class: LENS_FOCAL_CLASS_ORDER,
+  lens_focal_coverage: LENS_FOCAL_CLASS_ORDER,
+};
+
+const UNRANKED_SERIES = Number.MAX_SAFE_INTEGER;
+const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
+  if (!dimension || dimension === 'none') return 'frequency';
+  return BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'year_month' || dimension === 'hour'
+    ? 'dim_asc' : 'frequency';
+}
+
+function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((name: string) => number) | undefined {
+  if (!dimension || dimension === 'none') return;
+  const order = dimension === 'sensor_format' ? SENSOR_FORMAT_ORDER : BREAKDOWN_VALUE_ORDER[dimension];
+  if (order) return name => {
+    const rank = order.indexOf(name);
+    return rank < 0 ? UNRANKED_SERIES : rank;
+  };
+  if (dimension === 'year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  if (dimension === 'hour') return name => Number(HOUR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  if (dimension === 'year_month') return name => {
+    const match = YEAR_MONTH_CATEGORY_RE.exec(name);
+    return match ? Number(match[1]) * 12 + Number(match[2]) : UNRANKED_SERIES;
+  };
+  if (dimension === 'rating') return name => parseStarRating(name) ?? UNRANKED_SERIES;
+  if (dimension === 'crop_factor') return name => {
+    const cropFactor = Number(name.replace(/×$/, ''));
+    return cropFactor > 0 && Number.isFinite(cropFactor) ? cropFactor : UNRANKED_SERIES;
+  };
+}
+
 export function buildSeriesOption(
   config: SeriesConfig,
   rows: ExplorerRow[],
@@ -2079,8 +2130,6 @@ export function buildSeriesOption(
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
   const remainderName = rows.find(r => r.series_is_remainder)?.series_val;
-  const namedSeriesFirst = (a: string, b: string) =>
-    Number(a === remainderName) - Number(b === remainderName);
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
@@ -2187,9 +2236,21 @@ export function buildSeriesOption(
     config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
 
-  if (seriesNames.length > 1 && config.breakdownDim === 'year') {
-    const yearOrder = (name: string) => name === 'Unknown' ? Number.MAX_SAFE_INTEGER : Number(name);
-    seriesNames.sort((a, b) => namedSeriesFirst(a, b) || yearOrder(a) - yearOrder(b));
+  // The query has already selected the top series. Order the retained values for display.
+  const seriesOrder = config.seriesOrder ?? defaultSeriesOrder(config.breakdownDim);
+  const namedSeriesFirst = (a: string, b: string) =>
+    Number(a === remainderName) - Number(b === remainderName);
+  if (seriesNames.length > 1 && seriesOrder !== 'frequency') {
+    const naturalRank = naturalSeriesRank(config.breakdownDim);
+    const direction = seriesOrder === 'dim_desc' ? -1 : 1;
+    seriesNames.sort((a, b) => {
+      const aRank = naturalRank?.(a) ?? UNRANKED_SERIES;
+      const bRank = naturalRank?.(b) ?? UNRANKED_SERIES;
+      return namedSeriesFirst(a, b) ||
+        Number(a === 'Unknown') - Number(b === 'Unknown') ||
+        Number(aRank === UNRANKED_SERIES) - Number(bRank === UNRANKED_SERIES) ||
+        direction * (aRank - bRank || seriesLabelOrder.compare(a, b) || a.localeCompare(b));
+    });
   } else if (seriesNames.length > 1) {
     const seriesRowTotals = new Map<string, number>();
     const seriesMetricTotals = new Map<string, number>();
@@ -2372,6 +2433,7 @@ export function buildSeriesOption(
     rawLookup: normalizeStack ? lookup : undefined,
     colSums: normalizeStack ? colSums : undefined,
     rawSuffix: memberships ? ` ${memberships}` : rawSuffix,
+    seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1;
 
@@ -2438,7 +2500,7 @@ export function buildSeriesOption(
 }
 
 const HEATMAP_AXIS_ORDER: Partial<Record<DimensionKey, readonly string[]>> = {
-  month: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  month: MONTH_ORDER,
   focal_length_35mm_bucket: FOCAL_LENGTH_BUCKET_LIMITS.map(([label]) => label),
   aperture_bucket: APERTURE_BUCKET_LIMITS.map(([label]) => label),
 };

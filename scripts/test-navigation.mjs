@@ -1870,6 +1870,64 @@ for (const [description, edit] of [
   });
 }
 
+test('Series Order rearranges focal ranges without changing cameras, percentages or queries', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
+    '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=25&e.view=1&e.n=1&e.label1=Line');
+  const order = button(page, 'Series Order');
+  const choose = async label => {
+    await order.click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+  };
+  const stack = async (host, first) => {
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    const chart = await page.waitForFunction(({ el, first, core: { echarts } }) => {
+      const option = echarts.getInstanceByDom(el)?.getOption();
+      if (option?.series?.[0]?.name !== first) return false;
+      return {
+        cameras: option.yAxis[0].data,
+        bands: option.series.map(s => s.name),
+        values: Object.fromEntries(option.series.map(s => [s.name, s.data])),
+      };
+    }, { el: await host.elementHandle(), first, core });
+    await core.dispose();
+    return chart.jsonValue();
+  };
+  const plot = page.locator('.explorer-preview .chart-host').first();
+  const original = await stack(plot, '0–14 mm');
+  assert.deepEqual(original.bands, [
+    '0–14 mm', '15–24 mm', '25–34 mm', '35–49 mm', '50–69 mm', '70–99 mm', '100–150 mm', '151–200 mm',
+  ]);
+  assert.equal(await order.innerText(), 'Ascending');
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    window.seriesQueries = 0;
+    duckdbEngine.queryExplorer = (...args) => { window.seriesQueries++; return query(...args); };
+  });
+  await choose('Most frequent first');
+  const frequent = await stack(plot, '25–34 mm');
+  assert.deepEqual(frequent.cameras, original.cameras);
+  assert.deepEqual(frequent.values, original.values);
+  await choose('Descending');
+  const reversed = await stack(plot, '151–200 mm');
+  assert.deepEqual(reversed.bands, [...original.bands].reverse());
+  assert.deepEqual(reversed.cameras, original.cameras);
+  assert.deepEqual(reversed.values, original.values);
+  assert.equal(await page.evaluate(() => window.seriesQueries), 0);
+  assert.match(hash(page), /e\.series=dim_desc/);
+  await page.reload();
+  assert.deepEqual(await stack(plot, '151–200 mm'), reversed);
+  await page.locator('#exp-save-title').fill('Focal ranges');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
+  assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
+  await button(card, 'Open Focal ranges in Chart Explorer').click();
+  await choose('Ascending');
+  assert.deepEqual(await stack(plot, '0–14 mm'), original);
+  assert.doesNotMatch(hash(page), /e\.series=/);
+});
+
 test('focal coverage names the overlapping unit in the chart, table and CSV', async t => {
   const page = await start(t, '#/explorer?sample=1');
   await selectPreset(page, 'Focal Coverage by Camera');
