@@ -2089,7 +2089,7 @@ test('desktop filters collapse to the applied summary and keep their own disclos
 });
 
 for (const width of [320, 1440]) {
-  test(`filter summary pins on scroll and returns to the pickers at ${width}px`, async t => {
+  test(`filter summary pins on scroll and opens the pickers in place at ${width}px`, async t => {
     const page = await start(t, '#/overview?sample=1&pick=picked', { hasTouch: width === 320 });
     await page.setViewportSize({ width, height: 700 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -2161,24 +2161,39 @@ for (const width of [320, 1440]) {
     }
     await scrollPastFilters();
     await show.waitFor();
-    await show.press('Enter');
+    const scrollY = await page.evaluate(() => window.scrollY);
+    const chartTop = () => page.locator('.kpi-value').first().evaluate(el => el.getBoundingClientRect().top);
+    const before = await chartTop();
+    if (width === 320) await show.tap();
+    else await show.press('Enter');
     await hide.waitFor();
     const dates = button(controls, 'Dates: All dates');
-    await page.waitForFunction(el => {
-      const { top, bottom } = el.getBoundingClientRect();
-      return top >= -1 && bottom <= innerHeight;
-    }, await dates.elementHandle());
+    await dates.waitFor();
     assert.equal(await controls.locator('.sfd-box:visible').count(), 10);
-    await page.waitForFunction(() => {
-      const row = document.querySelector('.filter-summary').getBoundingClientRect();
-      const grid = document.querySelector('.filter-controls').getBoundingClientRect();
-      return row.top >= grid.bottom - 1;
-    });
+    const grid = await controls.boundingBox();
+    assert.ok(grid.y >= floating.bottom - 1 && grid.y + grid.height <= 700);
+    assert.equal((await pin.boundingBox()).y, floatingPinTop);
+    assert.equal(await chartTop(), before);
+    assert.equal(await page.evaluate(() => window.scrollY), scrollY);
     assert.equal(hash(page), applied);
 
-    await scrollPastFilters();
+    if (width === 320) {
+      await button(controls, 'Ratings: Picked').tap();
+      const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+      await button(picker, 'Clear filter').tap();
+      await button(picker, 'Apply').tap();
+      await total(page, '3,415');
+      await button(controls, 'Ratings: All ratings').and(page.locator(':focus')).waitFor();
+      assert.equal(hash(page), '#/overview?sample=1');
+      await hide.tap();
+    } else {
+      await page.keyboard.press('Tab');
+      await dates.and(page.locator(':focus')).waitFor();
+      await page.keyboard.press('Escape');
+      await show.and(page.locator(':focus')).waitFor();
+    }
     await show.waitFor();
-    const scrollY = await page.evaluate(() => window.scrollY);
+    assert.equal(await page.evaluate(() => window.scrollY), scrollY);
     await pin.click();
     assert.equal(await pin.getAttribute('aria-pressed'), 'false');
     await waitForSummaryToScrollAway();
@@ -2189,11 +2204,190 @@ for (const width of [320, 1440]) {
     await waitForSummaryToScrollAway();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await pin.click();
+    await page.mouse.move(1, 1);
     assert.equal(await pin.getAttribute('aria-pressed'), 'true');
     await scrollPastFilters();
     await bar.locator('.filter-summary[data-docked="true"]').waitFor();
   });
 }
+
+test('pinned filters open on hover and let the pointer reach the picker without losing the chart', async t => {
+  const page = await start(t, '#/overview?sample=1&fl35=50%E2%80%9369+mm&pick=picked');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const chip = button(bar, 'Remove Focal (35mm): 50–69 mm filter');
+  await chip.waitFor();
+  const row = bar.locator('.filter-summary');
+  const pin = button(bar, 'Pin filter summary');
+  const naturalPinTop = (await pin.boundingBox()).y;
+  const rating = button(bar, 'Ratings: All ratings');
+  const pickedRating = button(bar, 'Ratings: Picked');
+  const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+  const show = button(bar, 'Show filters');
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => window.scrollTo(0, 800));
+  await show.waitFor();
+  const scrollY = await page.evaluate(() => window.scrollY);
+  const cardTop = () => page.locator('main .card').first().evaluate(el => el.getBoundingClientRect().top);
+  const before = await cardTop();
+  await row.hover();
+  await pickedRating.waitFor();
+  await page.mouse.move(1, 1);
+  await show.waitFor();
+  await pickedRating.waitFor({ state: 'hidden' });
+  await row.hover();
+  await button(bar, 'Reset ratings filter').click();
+  await rating.waitFor();
+  assert.doesNotMatch(hash(page), /pick=/);
+  await page.mouse.move(1, 1);
+  await show.waitFor();
+  await rating.waitFor({ state: 'hidden' });
+  await row.hover();
+  await chip.click();
+  await total(page, '3,415');
+  assert.equal(hash(page), '#/overview?sample=1');
+  assert.equal(await cardTop(), before, 'removing the final chip keeps the chart in place');
+  await row.hover();
+  await rating.click();
+  const picked = picker.getByRole('checkbox', { name: /^Picked/ });
+  await picker.waitFor();
+  // Cross the gap between the bar and the picker before choosing a value.
+  await page.mouse.move(1, 1);
+  await picked.check();
+  assert.doesNotMatch(hash(page), /pick=/);
+  const apply = button(picker, 'Apply');
+  await apply.hover();
+  assert.equal(await bar.evaluate(el => el.matches(':hover')), false);
+  await apply.click();
+  await row.locator('.filter-summary-values').getByText('Picked', { exact: true }).waitFor();
+  assert.match(hash(page), /pick=picked/);
+  assert.equal(await page.evaluate(() => window.scrollY), scrollY);
+
+  await show.waitFor();
+  await pickedRating.waitFor({ state: 'hidden' });
+  assert.equal(await cardTop(), before);
+  assert.equal(await page.evaluate(() => window.scrollY), scrollY);
+  // On the way back, the shorter grid must not pin the summary a second time.
+  const floatingPinTop = (await pin.boundingBox()).y;
+  await page.evaluate(top => window.scrollTo(0, top), naturalPinTop - floatingPinTop - 4);
+  await button(bar, 'Hide filters').waitFor();
+  assert.ok(Math.abs((await pin.boundingBox()).y - floatingPinTop - 4) <= 1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await button(bar, 'Hide filters').waitFor();
+  await button(bar, 'Ratings: Picked').waitFor();
+});
+
+test('hidden pinned filters ignore hover and open on demand without changing the inline layout', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const show = button(bar, 'Show filters');
+  const hide = button(bar, 'Hide filters');
+  const rating = button(bar, 'Ratings: All ratings');
+  await hide.click();
+  await page.evaluate(() => window.scrollTo(0, 800));
+  const row = bar.locator('.filter-summary[data-docked="true"]');
+  await row.waitFor();
+  // Wait past hover intent, even on a fast browser.
+  await page.clock.install();
+  await row.hover();
+  await page.clock.fastForward(500);
+  assert.equal(await show.getAttribute('aria-expanded'), 'false');
+  assert.ok(await rating.isHidden());
+  const scrollY = await page.evaluate(() => window.scrollY);
+  await show.click();
+  await rating.click();
+  const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+  await picker.waitFor();
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'hidden' });
+  await rating.and(page.locator(':focus')).waitFor();
+  await hide.click();
+  await show.waitFor();
+  // An explicit Show filters stays open when the mouse moves away.
+  await show.click();
+  await page.mouse.move(1, 1);
+  await hide.waitFor();
+  await page.mouse.click(1, 1);
+  await show.waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), scrollY);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await row.waitFor({ state: 'hidden' });
+  assert.equal(await show.getAttribute('aria-expanded'), 'false');
+  assert.ok(await rating.isHidden());
+});
+
+test('tabbing out of pinned filters leaves the next chart control unobscured', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => window.scrollTo(0, 500));
+  const show = button(bar, 'Show filters');
+  await show.press('Enter');
+  await button(bar, 'Media: Photos only').focus();
+  await page.keyboard.press('Tab');
+  await show.waitFor();
+  const next = page.locator('main :focus');
+  assert.ok(await next.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return !el.closest('search') && el.contains(document.elementFromPoint(
+      rect.left + rect.width / 2, rect.top + rect.height / 2
+    ));
+  }), 'the editor must yield focus and leave the chart control visible');
+});
+
+test('keyboard unpin continues at the visible chart without scrolling back to the filters', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const pin = button(bar, 'Pin filter summary');
+  const activity = page.getByRole('heading', { name: 'Shooting Activity: Year × Month' });
+  await pin.focus();
+  await activity.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await bar.locator('.filter-summary[data-docked="true"]').waitFor();
+  const scrollY = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('Enter');
+  await bar.locator('.filter-summary[data-docked="false"]').waitFor();
+  const focused = page.locator('main .card :focus');
+  await focused.waitFor();
+  for (const step of ['unpin', 'Tab']) {
+    if (step === 'Tab') await page.keyboard.press('Tab');
+    const box = await focused.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 700, step);
+    assert.equal(await page.evaluate(() => window.scrollY), scrollY, step);
+  }
+  assert.equal(await pin.getAttribute('aria-pressed'), 'false');
+
+  // At high zoom only the plot fits. Its panel is a temporary focus target.
+  await page.setViewportSize({ width: 1024, height: 240 });
+  await pin.press('Enter');
+  const card = page.locator('section.card').filter({ has: activity });
+  await card.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top + 120));
+  await bar.locator('.filter-summary[data-docked="true"]').waitFor();
+  const plotY = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('Space');
+  await card.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), plotY);
+  await page.keyboard.press('Tab');
+  assert.equal(await card.getAttribute('tabindex'), null);
+});
+
+test('pinned filters follow jumps past a grid taller than the viewport', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 256 });
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  await button(bar, 'Show filters').tap();
+  await page.evaluate(() => window.scrollTo(0, 800));
+  await bar.locator('.filter-summary[data-docked="true"]').waitFor();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await bar.locator('.filter-summary[data-docked="false"]').waitFor();
+  assert.ok((await bar.locator('.filter-summary').boundingBox()).y > 256);
+  await page.evaluate(() => window.scrollTo(0, 800));
+  await bar.locator('.filter-summary[data-docked="true"]').waitFor();
+});
 
 test('pinning preserves an open draft on scroll and supports reset with the grid hidden', async t => {
   const page = await start(t, '#/overview?sample=1&pick=picked');
@@ -2210,7 +2404,14 @@ test('pinning preserves an open draft on scroll and supports reset with the grid
   await scrollPastPanel();
   await show.waitFor();
   await picker.waitFor({ state: 'hidden' });
+  await show.and(page.locator(':focus')).waitFor();
+  const scrollY = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('Enter');
+  await picker.waitFor();
+  assert.ok(await dng.isChecked());
+  assert.equal(await page.evaluate(() => window.scrollY), scrollY);
   await page.evaluate(() => window.scrollTo(0, 0));
+  await bar.locator('.filter-summary[data-docked="false"]').waitFor();
   await picker.waitFor();
   assert.ok(await dng.isChecked());
   await page.keyboard.press('Escape');
@@ -2230,6 +2431,65 @@ test('pinning preserves an open draft on scroll and supports reset with the grid
   const showBox = await show.boundingBox();
   assert.ok(showBox.y >= rowBox.y && showBox.y + showBox.height <= rowBox.y + rowBox.height);
   assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('pinned filters keep a Media draft through a short phone viewport', async t => {
+  const page = await start(t, '#/overview?sample=1&pick=picked&media=all', { hasTouch: true });
+  const desktop = { width: 1280, height: 840 };
+  const phone = { width: 390, height: 360 };
+  await page.setViewportSize(desktop);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const row = bar.locator('.filter-summary[data-docked="true"]');
+  const editor = bar.locator('.filter-editor[data-location="docked"]');
+  const media = button(editor, 'Media: Photos + Videos');
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const sheet = picker.and(page.locator('[aria-modal="true"]'));
+  const dng = picker.getByRole('checkbox', { name: /^DNG / });
+  const app = page.locator('#root');
+  await button(bar, 'Media: Photos + Videos').waitFor();
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }));
+  await button(row, 'Show filters').press('Enter');
+  await media.press('Enter');
+  await dng.check();
+  const applied = hash(page);
+  const historyLength = await page.evaluate(() => history.length);
+
+  await page.setViewportSize(phone);
+  // On a touch screen the sheet itself takes focus to keep the keyboard closed.
+  await sheet.and(page.locator(':focus')).waitFor();
+  assert.ok(await app.evaluate(el => el.inert));
+  assert.ok(await dng.isChecked());
+
+  await page.setViewportSize(desktop);
+  await picker.and(page.locator('.sfd-placement-bottom')).waitFor();
+  await picker.locator(':focus').waitFor();
+  assert.equal(await app.evaluate(el => el.inert), false);
+  assert.ok(await dng.isChecked());
+  const trigger = await media.boundingBox();
+  const dialog = await picker.boundingBox();
+  const gap = dialog.y - (trigger.y + trigger.height);
+  assert.ok(gap >= 0 && gap <= 12 && dialog.x <= trigger.x && dialog.x + dialog.width > trigger.x,
+    'the desktop picker returns to the Media trigger in the floating grid');
+  await button(picker, 'Cancel').click();
+  await picker.waitFor({ state: 'hidden' });
+
+  await page.setViewportSize(phone);
+  const scrollY = await page.evaluate(() => window.scrollY);
+  assert.ok(await editor.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop > 0;
+  }), 'the last row is reachable by scrolling the floating editor');
+  await media.tap();
+  await sheet.waitFor();
+  await page.touchscreen.tap(2, 2);
+  await sheet.waitFor({ state: 'hidden' });
+  await media.and(page.locator(':focus')).waitFor();
+  await button(row, 'Hide filters').waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), scrollY);
+  assert.equal(hash(page), applied);
+  assert.equal(await page.evaluate(() => history.length), historyLength);
 });
 
 test('phone filters keep a draft anchored when resizing to a collapsed desktop', async t => {

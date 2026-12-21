@@ -140,14 +140,36 @@ When changing layouts mid-edit, expand the destination so the picker stays
 attached to its button and keeps the draft. These choices leave the filter
 link and browser history untouched.
 
-Keep the pickers above the summary at every width. Pin it by default so
-the active filters stay visible beside the charts. The Pin button changes
-this setting only while the panel is mounted. Keep one summary in the document
-so the count and buttons never have competing copies. As it reaches the
-top, leave its original space in place to avoid moving the chart beneath
-the pointer. On phones the pinned row shows the applied labels. Scroll
-back to restore the previous layout, or choose Show filters to return to
-the full grid. Unpinning leaves the current chart in view.
+Keep the pickers above the summary at every width. Pin the summary by
+default so active filters stay visible while browsing charts. Unpinning
+lasts until the panel unmounts. On phones the pinned
+row shows the applied labels. Show filters opens the full grid directly
+below the floating row so the buttons stay under the pointer. Include
+the chips for filters applied from charts, since some have no picker.
+Reuse the same controls and reserve their space in the page to keep the
+current chart in place and preserve draft selections.
+
+When the inline grid is expanded, a brief mouse hover over the pinned
+summary also reveals the grid. Leave Show filters available for a direct
+click. A collapsed desktop or compact phone layout requires an explicit
+click, tap or keyboard action. Moving away closes a hover preview, except
+while a picker is open. The picker sits outside the bar, so keep the draft
+available as the pointer crosses the gap. On Apply or Cancel, close the
+preview if the pointer is already outside. A change made inside the bar
+leaves it open until the pointer moves away.
+
+Unpinning keeps the current chart in place. If keyboard activation moves
+the Pin button offscreen, move focus to the first visible content control.
+When a plot fills the viewport, focus its section without adding a tab stop.
+
+When using the keyboard, touch or Show filters, keep the grid open until
+the user chooses Hide filters, clicks or tabs outside, or presses Escape.
+Tabbing out uncovers the next chart control. If scrolling hides a focused
+picker, move focus to Show filters so Enter can resume the draft. Escape
+clears a picker search and closes the picker before it closes the panel.
+Returning to the top restores the inline layout unless a picker is still
+open and needs its button visible. Opening or closing the panel alone
+leaves filter links and history unchanged.
 
 The floating summary sits 12 px below the top safe area. Use that same
 offset for the scroll marker and Explorer preview so the controls stay

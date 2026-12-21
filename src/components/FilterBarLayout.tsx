@@ -1,9 +1,11 @@
-import { Component, createRef, type ReactNode } from 'react';
+import { Component, createRef, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { MEDIA_NOUNS } from '../lib/metricPresentation';
 import type { MediaFilter } from '../types/photo';
 import { ChevronDown, Pin } from 'lucide-react';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
-import { FilterTriggerFallbackContext, ResetArrowIcon } from './SearchableFilterDropdown';
+import {
+  FilterControlLocationContext, FilterTriggerFallbackContext, ResetArrowIcon,
+} from './SearchableFilterDropdown';
 
 export interface FilterSelection {
   icon: string;
@@ -45,6 +47,7 @@ function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | '
 interface LayoutSnapshot {
   fields: Map<HTMLElement, { x: number; y: number }>;
   focused: Element | null;
+  returningMarker?: number;
 }
 
 interface FilterBarLayoutState {
@@ -52,10 +55,35 @@ interface FilterBarLayoutState {
   phoneExpanded: boolean;
   desktopExpanded: boolean;
   pinned: boolean;
-  docked: boolean;
+  docked: { inlineHeight: number } | null;
+  dockExpansion: 'hover' | 'explicit' | null;
 }
 
 const PHONE_FILTER_QUERY = '(max-width: 760px)';
+
+function focusVisibleContent(bar: HTMLElement) {
+  const main = bar.closest('main');
+  if (!main) return;
+  // Continue in reading order without sending the next Tab back up to the filters.
+  const controls = main.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]');
+  for (const control of controls) {
+    if (bar.contains(control) || control.tabIndex < 0 || control.matches(':disabled')) continue;
+    const { top, bottom, left, right, width, height } = control.getBoundingClientRect();
+    if (!width || !height || top < 0 || bottom > innerHeight) continue;
+    if (!control.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) continue;
+    control.focus({ preventScroll: true });
+    if (document.activeElement === control) return;
+  }
+
+  // A tall plot can fill the viewport with all its buttons offscreen.
+  const card = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('section');
+  const target = card && main.contains(card) ? card : main;
+  if (!target.hasAttribute('tabindex')) {
+    target.tabIndex = -1;
+    target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
+  }
+  target.focus({ preventScroll: true });
+}
 
 export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLayoutState> {
   private readonly phoneMedia = typeof window === 'undefined'
@@ -67,7 +95,8 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     phoneExpanded: false,
     desktopExpanded: true,
     pinned: true,
-    docked: false,
+    docked: null,
+    dockExpansion: null,
   };
 
   private readonly bar = createRef<HTMLElement>();
@@ -75,9 +104,13 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   private readonly disclosure = createRef<HTMLButtonElement>();
   private readonly pinMarker = createRef<HTMLSpanElement>();
   private pinObserver?: IntersectionObserver;
+  private hoverTimer?: number;
 
   componentDidMount() {
     this.observePinMarker();
+    document.addEventListener('pointerdown', this.dismissOnOutsideInteraction);
+    document.addEventListener('focusin', this.dismissOnOutsideInteraction);
+    document.addEventListener('keydown', this.dismissOnEscape);
     this.phoneMedia?.addEventListener('change', this.handlePhoneMediaChange);
     if (this.phoneMedia && this.phoneMedia.matches !== this.state.isPhone) {
       this.handlePhoneMediaChange(this.phoneMedia);
@@ -85,14 +118,32 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   }
 
   componentWillUnmount() {
+    document.removeEventListener('pointerdown', this.dismissOnOutsideInteraction);
+    document.removeEventListener('focusin', this.dismissOnOutsideInteraction);
+    document.removeEventListener('keydown', this.dismissOnEscape);
+    window.clearTimeout(this.hoverTimer);
     this.pinObserver?.disconnect();
     this.phoneMedia?.removeEventListener('change', this.handlePhoneMediaChange);
   }
 
-  private readonly togglePin = () => {
+  // The picker is portalled outside the bar. Follow the trigger's ownership
+  // link so a different dialog on the page never counts as part of this one.
+  private openPicker() {
+    const id = this.controls.current?.querySelector('.sfd-trigger[aria-controls]')
+      ?.getAttribute('aria-controls');
+    return id ? document.getElementById(id) : null;
+  }
+
+  private readonly togglePin = ({ currentTarget: pin, detail }: MouseEvent<HTMLButtonElement>) => {
     if (this.state.pinned) {
       this.pinObserver?.disconnect();
-      this.setState({ pinned: false, docked: false });
+      const keyboardUnpin = detail === 0 && !!this.state.docked;
+      this.setState({ pinned: false, docked: null, dockExpansion: null }, () => {
+        const bar = this.bar.current;
+        if (keyboardUnpin && bar && document.activeElement === pin && pin.getBoundingClientRect().top < 0) {
+          focusVisibleContent(bar);
+        }
+      });
       return;
     }
     this.setState({ pinned: true }, this.observePinMarker);
@@ -106,14 +157,25 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     this.pinObserver = new IntersectionObserver(entries => {
       const entry = entries[entries.length - 1];
       const docked = entry.boundingClientRect.bottom < 0;
-      if (this.state.pinned && docked !== this.state.docked) this.setState({ docked });
+      if (this.state.pinned && docked !== !!this.state.docked) {
+        // Reserve the original space until the panel returns inline. If
+        // an edit removes the last chip, closing must not move the chart.
+        const inlineHeight = docked ? this.controls.current?.getBoundingClientRect().height ?? 0 : 0;
+        const editing = !docked && this.state.dockExpansion !== null && !!this.openPicker();
+        this.setState(state => ({
+          docked: docked ? { inlineHeight } : null,
+          dockExpansion: null,
+          phoneExpanded: state.phoneExpanded || (state.isPhone && editing),
+          desktopExpanded: state.desktopExpanded || (!state.isPhone && editing),
+        }));
+      }
     }, { rootMargin: '0px 0px 100%' });
     this.pinObserver.observe(marker);
   };
 
   private readonly handlePhoneMediaChange = ({ matches }: MediaQueryListEvent | MediaQueryList) => {
     // Rotating a phone mid-edit must leave the picker anchored and its draft intact.
-    const editing = !!this.controls.current?.querySelector('.sfd-box.is-open');
+    const editing = !!this.openPicker();
     this.setState(state => ({
       isPhone: matches,
       phoneExpanded: state.phoneExpanded || (matches && editing),
@@ -123,18 +185,59 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   private readonly toggleExpanded = () => {
     if (this.state.docked) {
-      // Let the observer release the row once it sees the return. Setting
-      // docked here can miss a second scroll in the same animation frame.
-      this.setState(state => ({
-        phoneExpanded: state.isPhone || state.phoneExpanded,
-        desktopExpanded: !state.isPhone || state.desktopExpanded,
-      }), () => this.bar.current?.scrollIntoView({ block: 'start' }));
+      this.setState({ dockExpansion: this.state.dockExpansion ? null : 'explicit' });
       return;
     }
     if (this.state.isPhone) {
       this.setState(state => ({ phoneExpanded: !state.phoneExpanded }));
     } else {
       this.setState(state => ({ desktopExpanded: !state.desktopExpanded }));
+    }
+  };
+
+  private readonly revealOnHover = ({ pointerType, target }: PointerEvent<HTMLElement>) => {
+    window.clearTimeout(this.hoverTimer);
+    if (pointerType !== 'mouse' || !this.state.docked || this.state.dockExpansion ||
+      this.disclosure.current?.contains(target as Node)) return;
+    this.hoverTimer = window.setTimeout(() => {
+      const { docked, dockExpansion, isPhone, phoneExpanded, desktopExpanded } = this.state;
+      if (docked && !dockExpansion && !this.disclosure.current?.matches(':hover') &&
+        (isPhone ? phoneExpanded : desktopExpanded)) {
+        this.setState({ dockExpansion: 'hover' });
+      }
+    }, 150);
+  };
+
+  private readonly endHover = () => {
+    window.clearTimeout(this.hoverTimer);
+    // A picker lives outside the bar. Crossing the gap to it must not
+    // dismiss a draft, even when the pointer briefly passes over a chart.
+    if (this.state.dockExpansion === 'hover' && !this.openPicker()) {
+      this.setState({ dockExpansion: null });
+    }
+  };
+
+  private readonly dismissOnOutsideInteraction = (event: globalThis.PointerEvent | FocusEvent) => {
+    if (!this.state.dockExpansion) return;
+    const target = event.target as Node;
+    if (this.bar.current?.contains(target)) return;
+    const picker = this.openPicker();
+    if ((picker?.closest('.sfd-sheet-backdrop') ?? picker)?.contains(target)) return;
+    this.setState({ dockExpansion: null });
+  };
+
+  private readonly dismissOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
+      !this.state.dockExpansion || this.openPicker() || document.querySelector('dialog:modal')) return;
+    event.preventDefault();
+    this.setState({ dockExpansion: null });
+  };
+
+  private readonly handleEditorFocus = () => {
+    // Apply and Cancel return focus to the trigger. If the mouse was
+    // already outside the bar, removing the picker sends no further leave.
+    if (this.state.dockExpansion === 'hover' && !this.bar.current?.matches(':hover')) {
+      this.endHover();
     }
   };
 
@@ -157,10 +260,15 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     previousState: FilterBarLayoutState
   ): LayoutSnapshot {
     const active = document.activeElement;
-    const focused = this.bar.current?.contains(active) ? active : null;
-    const animate = previousState.isPhone && this.state.isPhone &&
+    const hidingPicker = !previousState.docked && this.state.docked && this.openPicker()?.contains(active);
+    const focused = this.bar.current?.contains(active) || hidingPicker ? active : null;
+    const animate = !previousState.docked && !this.state.docked &&
+      previousState.isPhone && this.state.isPhone &&
       !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    return { fields: animate ? this.fieldPositions() : new Map(), focused };
+    const returningMarker = previousState.docked && !this.state.docked && this.state.pinned && window.scrollY > 0
+      ? this.pinMarker.current?.getBoundingClientRect().bottom
+      : undefined;
+    return { fields: animate ? this.fieldPositions() : new Map(), focused, returningMarker };
   }
 
   componentDidUpdate(
@@ -168,15 +276,24 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     _state: FilterBarLayoutState,
     snapshot: LayoutSnapshot
   ) {
-    const { fields: before, focused } = snapshot;
-    if (focused && !focused.getClientRects().length) {
+    const { fields: before, focused, returningMarker } = snapshot;
+    // Only on the scroll back into the page. A changed row count can
+    // otherwise move the marker above the viewport and pin the bar again.
+    if (returningMarker !== undefined && this.pinMarker.current) {
+      const shift = this.pinMarker.current.getBoundingClientRect().bottom - returningMarker;
+      if (Math.abs(shift) >= 1) window.scrollBy({ top: shift, behavior: 'instant' });
+    }
+    const isHidden = (element: Element) =>
+      !!element.closest('[inert]') || !element.getClientRects().length ||
+      getComputedStyle(element).visibility === 'hidden';
+    if (focused && isHidden(focused)) {
       requestAnimationFrame(() => {
         const active = document.activeElement;
         // The browser may still report the hidden control until it dispatches
         // blur. Leave focus alone if the user chose another visible control.
         if (
           (active === document.body || active === focused) &&
-          !focused.getClientRects().length
+          isHidden(focused)
         ) {
           this.disclosure.current?.focus({ preventScroll: true });
         }
@@ -212,18 +329,31 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   render() {
     const { selections, counts, media, controlsId, onReset, children, extras } = this.props;
-    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked } = this.state;
+    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked, dockExpansion } = this.state;
     const expanded = isPhone ? phoneExpanded : desktopExpanded;
     const mode = expanded ? 'expanded' : isPhone ? 'compact' : 'collapsed';
-    const showGrid = expanded && !docked;
+    const showGrid = docked ? dockExpansion !== null : expanded;
+    const controlLocation = docked ? (dockExpansion ? 'docked' : 'hidden') : 'inline';
     const disclosureLabel = showGrid ? 'Hide filters' : 'Show filters';
     const canReset = selections.length > 0;
     const description = selections.map(selection => selection.label).join(' · ');
     return (
-      <search ref={this.bar} className="filter-bar" aria-label="Catalog filters">
+      <search
+        ref={this.bar}
+        className="filter-bar"
+        aria-label="Catalog filters"
+        onPointerLeave={this.endHover}
+        onKeyDownCapture={event => {
+          if (event.key === 'Tab' && dockExpansion === 'hover') this.setState({ dockExpansion: 'explicit' });
+        }}
+      >
         <div className="filter-summary-slot">
-          <span ref={this.pinMarker} className="filter-pin-marker" aria-hidden="true" />
-          <div className="filter-summary" data-docked={docked}>
+          <div
+            className="filter-summary"
+            data-docked={!!docked}
+            data-open={dockExpansion !== null}
+            onPointerOver={this.revealOnHover}
+          >
             <div className="filter-bar-heading">
               <span>Filters</span>
               {canReset && (
@@ -289,17 +419,30 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
             </div>
           </div>
         </div>
-        <div
-          ref={this.controls}
-          id={controlsId}
-          className="filter-controls"
-          data-mode={mode}
-        >
-          <FilterTriggerFallbackContext.Provider value={this.disclosure}>
-            {children}
-          </FilterTriggerFallbackContext.Provider>
+        <div className="filter-editor-slot" style={{ blockSize: docked?.inlineHeight }}>
+          <span ref={this.pinMarker} className="filter-pin-marker" aria-hidden="true" />
+          <div
+            ref={this.controls}
+            className="filter-editor"
+            data-location={controlLocation}
+            inert={controlLocation === 'hidden'}
+            onFocus={this.handleEditorFocus}
+            onPointerDown={event => {
+              if (event.pointerType !== 'mouse' && dockExpansion === 'hover') {
+                this.setState({ dockExpansion: 'explicit' });
+              }
+            }}
+          >
+            <div id={controlsId} className="filter-controls" data-mode={dockExpansion ? 'expanded' : mode}>
+              <FilterTriggerFallbackContext.Provider value={this.disclosure}>
+                <FilterControlLocationContext.Provider value={controlLocation}>
+                  {children}
+                </FilterControlLocationContext.Provider>
+              </FilterTriggerFallbackContext.Provider>
+            </div>
+            {extras}
+          </div>
         </div>
-        {extras}
       </search>
     );
   }

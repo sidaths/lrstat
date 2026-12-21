@@ -113,6 +113,8 @@ export const FilterTriggerFallbackContext = createContext<
   RefObject<HTMLButtonElement | null> | null
 >(null);
 
+export const FilterControlLocationContext = createContext<'inline' | 'docked' | 'hidden'>('inline');
+
 function CheckboxActions({ label, count, all, none, onChange }: {
   label: string;
   count?: number;
@@ -160,6 +162,8 @@ export function SearchableFilterDropdown({
   popoverWidth = 360,
 }: SearchableFilterDropdownProps) {
   const fallbackFocus = useContext(FilterTriggerFallbackContext);
+  const controlLocation = useContext(FilterControlLocationContext);
+  const isHidden = controlLocation === 'hidden';
   const reactId = useId();
   const popoverId = `sfd-popover-${id}-${reactId}`;
 
@@ -193,8 +197,11 @@ export function SearchableFilterDropdown({
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
       const trigger = triggerRef.current;
-      if (trigger?.getClientRects().length) trigger.focus();
-      else fallbackFocus?.current?.focus({ preventScroll: true });
+      if (trigger?.getClientRects().length && !trigger.closest('[inert]')) {
+        trigger.focus({ preventScroll: true });
+      } else {
+        fallbackFocus?.current?.focus({ preventScroll: true });
+      }
     });
   }, [fallbackFocus]);
 
@@ -287,12 +294,12 @@ export function SearchableFilterDropdown({
   }, [popoverWidth]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || controlLocation === 'hidden') return;
     updatePosition();
-  }, [open, updatePosition]);
+  }, [controlLocation, open, updatePosition]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isHidden) return;
     const onResizeOrScroll = () => updatePosition();
     window.addEventListener('resize', onResizeOrScroll);
     window.addEventListener('scroll', onResizeOrScroll, true);
@@ -300,9 +307,9 @@ export function SearchableFilterDropdown({
       window.removeEventListener('resize', onResizeOrScroll);
       window.removeEventListener('scroll', onResizeOrScroll, true);
     };
-  }, [open, updatePosition]);
+  }, [isHidden, open, updatePosition]);
 
-  const isSheet = open && coords?.placement === 'sheet';
+  const isSheet = open && !isHidden && coords?.placement === 'sheet';
   useDropdownSheet(isSheet);
 
   useLayoutEffect(() => {
@@ -317,24 +324,26 @@ export function SearchableFilterDropdown({
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
+      if (isHidden) return;
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
       if (isSheet && isCoarsePointer) {
-        popoverRef.current?.focus();
+        popoverRef.current?.focus({ preventScroll: true });
         return;
       }
       if (searchable && searchInputRef.current) {
-        searchInputRef.current.focus();
+        searchInputRef.current.focus({ preventScroll: true });
       } else {
         const firstFocusable = popoverRef.current?.querySelector<HTMLElement>(
           'input, select, button:not([disabled])'
         );
-        firstFocusable?.focus();
+        firstFocusable?.focus({ preventScroll: true });
       }
     });
 
     const onOutsidePress = (e: MouseEvent) => {
       if (isSheet) return;
       const target = e.target as Node;
+      if (isHidden && fallbackFocus?.current?.contains(target)) return;
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
@@ -384,7 +393,7 @@ export function SearchableFilterDropdown({
       document.removeEventListener('click', onOutsidePress, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [clearSearch, closeDiscard, isSheet, open, searchable]);
+  }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open, searchable]);
 
   useEffect(() => {
     if (!open || !getDraftCount || draftError) return;
@@ -634,6 +643,7 @@ export function SearchableFilterDropdown({
                 role="dialog"
                 aria-modal={coords.placement === 'sheet' ? true : undefined}
                 aria-label={`${label} filter`}
+                hidden={isHidden}
                 tabIndex={coords.placement === 'sheet' ? -1 : undefined}
                 className={`sfd-popover sfd-placement-${coords.placement}`}
                 style={popoverStyle}
@@ -1041,6 +1051,7 @@ export function SearchableFilterDropdown({
             return coords.placement === 'sheet' ? (
               <div
                 className="sfd-sheet-backdrop"
+                hidden={isHidden}
                 onPointerDown={(e) => {
                   backdropPointerDownRef.current = e.target === e.currentTarget;
                   if (e.target === e.currentTarget) e.stopPropagation();
