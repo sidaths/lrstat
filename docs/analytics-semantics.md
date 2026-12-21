@@ -631,8 +631,12 @@ for the same model. Never use the camera mount to pick a shared definition
 from competing matches. A display rename can retain the original identified
 lens. A snapshot assignment selects the model for its own scope first.
 An unidentified report such as “50mm” cannot receive a shared rating.
-Leave unknown projections and absent trait evidence out of the review
-requirements. They cannot establish what the lens lacks.
+Only record positive traits. A fisheye or panoramic design can be
+identified explicitly. A reference with no such tag does not establish
+a rectilinear design, so there is no separate projection dimension.
+An existing card or link can still name this retired axis. Ask for a
+replacement in Explorer before querying it. Substituting Lens Trait
+would change which entries count and could count the same entry twice.
 
 **Class** assigns a lens to one band using the geometric mean of its
 focal endpoints. **Covers** includes every band touched by its range.

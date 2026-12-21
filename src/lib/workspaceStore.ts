@@ -5,7 +5,7 @@ import type {
 } from '../types/photo';
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
-import { CHART_TYPES, DIMENSIONS, SORT_ORDERS } from './explorerOptions';
+import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { normalizeExplorerLimits } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
@@ -69,9 +69,9 @@ export function createDefaultWorkspace(): WorkspaceConfig {
 function readableChart(chart: SavedChart): boolean {
   const config = chart?.config;
   return typeof chart?.id === 'string' && !!chart.id.trim() && typeof chart.title === 'string'
-    && !!config && CHART_TYPES.includes(config.chartType) && DIMENSIONS.includes(config.xDim)
-    && DIMENSIONS.includes(config.yDim)
-    && (config.breakdownDim === 'none' || DIMENSIONS.includes(config.breakdownDim))
+    && !!config && CHART_TYPES.includes(config.chartType) && READABLE_DIMENSIONS.includes(config.xDim)
+    && READABLE_DIMENSIONS.includes(config.yDim)
+    && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
     && (config.median === undefined || isMedianChoice(config, config.median))
     && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)

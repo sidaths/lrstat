@@ -888,7 +888,7 @@ describe('sqlQueryBuilder', () => {
     ).toBeNull();
   });
 
-  it('projects lens optical specs, filters them (IN / list_contains / MatchNone), and queries all 7 dimensions', () => {
+  it('projects lens optical specs, filters them (IN / list_contains / MatchNone), and queries all six dimensions', () => {
     const viewSql = buildCleanupViewSql(createDefaultCleanupRules());
     for (const col of [
       "COALESCE(lm.lens_type, 'Unknown') AS lens_type",
@@ -900,7 +900,6 @@ describe('sqlQueryBuilder', () => {
       'lm.lens_max_aperture_tele',
       "COALESCE(lm.lens_speed_class, 'Unknown') AS lens_speed_class",
       "COALESCE(lm.lens_aperture_type, 'Unknown') AS lens_aperture_type",
-      "COALESCE(lm.lens_projection, 'Unknown') AS lens_projection",
       "COALESCE(lm.lens_traits, []::VARCHAR[]) AS lens_traits",
       "COALESCE(lm.lens_spec_source, 'unmatched') AS lens_spec_source",
     ]) {
@@ -969,10 +968,6 @@ describe('sqlQueryBuilder', () => {
     expect(focalClassSql).toContain('lens_focal_class AS x_val');
     expect(focalClassSql).toContain("WHEN 'Ultra-Wide (<24mm)' THEN 0");
     expect(focalClassSql).toContain("lens_focal_class != 'Unknown'");
-
-    const projSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_projection' }, createDefaultFilters());
-    expect(projSql).toContain('lens_projection AS x_val');
-    expect(projSql).toContain("lens_projection != 'Unknown'");
 
     const covSql = buildExplorerQuery({ ...baseCfg, xDim: 'lens_focal_coverage' }, createDefaultFilters());
     expect(covSql).toContain('UNNEST(lens_focal_classes) AS lcov_unnest');

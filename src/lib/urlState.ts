@@ -4,7 +4,7 @@ import {
   EDIT_FEATURE_DEFS,
 } from './sqlQueryBuilder';
 import {
-  CHART_TYPES, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, METRICS, SORT_ORDERS,
+  CHART_TYPES, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import { canLimitExplorerCategories, configureExplorer, explorerLimitTarget, supportsBreakdown } from './explorerRules';
 import {
@@ -357,10 +357,10 @@ function readFilters(q: Reader): GlobalFilters {
 function readExplorer(q: Reader) {
   const c = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice('e.type', CHART_TYPES, c.chartType);
-  c.xDim = q.choice('e.x', DIMENSIONS, c.xDim);
-  if (c.chartType === 'heatmap') c.yDim = q.choice('e.y', DIMENSIONS, c.yDim);
+  c.xDim = q.choice('e.x', READABLE_DIMENSIONS, c.xDim);
+  if (c.chartType === 'heatmap') c.yDim = q.choice('e.y', READABLE_DIMENSIONS, c.yDim);
   else if (supportsBreakdown(c.chartType)) {
-    c.breakdownDim = q.choice('e.by', [...DIMENSIONS, 'none'] as const, c.breakdownDim);
+    c.breakdownDim = q.choice('e.by', [...READABLE_DIMENSIONS, 'none'] as const, c.breakdownDim);
     if (q.flag('e.bunk')) c.showUnknownBreakdown = true;
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.

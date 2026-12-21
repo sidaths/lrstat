@@ -1,4 +1,5 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey } from '../types/photo';
+import { RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
@@ -44,6 +45,10 @@ export function metricIssue(
 /** Validate persisted configurations as well as choices in the editor. */
 export function chartIssue(config: ExplorerChartConfig): string | null {
   const { chartType, breakdownDim, xDim } = config;
+  const second = chartType === 'heatmap' ? config.yDim : breakdownDim;
+  if (xDim === RETIRED_PROJECTION || second === RETIRED_PROJECTION) {
+    return 'Lens Projection is no longer available. Choose a replacement dimension in Explorer.';
+  }
   const problem = metricIssue(config, config.metric);
   if (problem) return problem;
   if (chartType === 'world_map' && xDim !== 'country') return 'World maps require Country as the dimension.';
@@ -70,7 +75,6 @@ const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'lens_speed_class',
   'lens_aperture_type',
   'lens_focal_class',
-  'lens_projection',
 ]);
 
 /** Whether the primary (X) dimension supports Top N / Percentile limiting. */

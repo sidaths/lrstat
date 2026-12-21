@@ -146,7 +146,7 @@ describe('resolveLensSpecs with overrides', () => {
     const [specs] = resolveLensSpecs([row], [reference], { overrides: [override] }).values();
     expect(specs).toMatchObject({
       specSource: 'user', lensType: 'Zoom', focalMin: 18, focalMax: 120, focalClass: 'Standard (35–<70mm)',
-      maxApWide: 2.8, maxApTele: 2.8, apertureType: 'Constant', projection: 'Rectilinear', traits: ['Macro'],
+      maxApWide: 2.8, maxApTele: 2.8, apertureType: 'Constant', traits: ['Macro'],
     });
   });
 

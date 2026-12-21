@@ -512,7 +512,6 @@ SELECT
   lm.lens_max_aperture_tele,
   COALESCE(lm.lens_speed_class, 'Unknown') AS lens_speed_class,
   COALESCE(lm.lens_aperture_type, 'Unknown') AS lens_aperture_type,
-  COALESCE(lm.lens_projection, 'Unknown') AS lens_projection,
   COALESCE(lm.lens_traits, []::VARCHAR[]) AS lens_traits,
   COALESCE(lm.lens_spec_source, 'unmatched') AS lens_spec_source,
   cm_db.crop_factor AS sensor_crop_factor,
@@ -931,12 +930,6 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         unnestAlias: 'lcov_unnest',
         unnestColumn: 'lens_focal_classes',
         unknownFilterExpr: "lcov_unnest IS NOT NULL AND lcov_unnest != ''",
-      };
-    case 'lens_projection':
-      return {
-        selectExpr: 'lens_projection',
-        orderExpr: `${alias}`,
-        unknownFilterExpr: "lens_projection != 'Unknown'",
       };
     case 'lens_trait':
       return {

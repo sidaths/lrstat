@@ -537,6 +537,7 @@ export function ExplorerView({
               ariaLabel={config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
               groups={DIMENSION_GROUPS}
               value={config.xDim}
+              placeholder="Choose a dimension"
               searchPlaceholder="Search dimensions..."
               popoverWidth={340}
               onChange={(xDim) => patch({ xDim })}
@@ -552,6 +553,7 @@ export function ExplorerView({
               ariaLabel="Y Axis Dimension"
               groups={DIMENSION_GROUPS}
               value={config.yDim}
+              placeholder="Choose a dimension"
               searchPlaceholder="Search dimensions..."
               popoverWidth={340}
               onChange={(yDim) => patch({ yDim })}
@@ -565,6 +567,7 @@ export function ExplorerView({
               ariaLabel="Breakdown / Color By"
               groups={BREAKDOWN_GROUPS}
               value={config.breakdownDim}
+              placeholder="Choose a dimension"
               searchPlaceholder="Search breakdown dimensions..."
               popoverWidth={340}
               onChange={(breakdownDim) => patch({ breakdownDim })}

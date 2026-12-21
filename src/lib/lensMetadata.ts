@@ -8,11 +8,10 @@ import {
   classifyLensSpeed,
   classifyLensType,
   classifyPrimaryFocalClass,
-  classifyProjection,
+  specialLensTrait,
   parseLensSpecsFromName,
   type LensApertureTypeLabel,
   type LensFocalClassLabel,
-  type LensProjectionLabel,
   type LensSpeedLabel,
   type LensTraitKey,
   type LensTypeLabel,
@@ -34,7 +33,6 @@ export interface ResolvedLensSpecs {
   maxApTele: number | null;
   speedClass: LensSpeedLabel;
   apertureType: LensApertureTypeLabel;
-  projection: LensProjectionLabel;
   traits: string[];
   specSource: LensSpecSource;
   /** Endpoints seen in photos, which may only cover part of the rated zoom range. */
@@ -210,15 +208,14 @@ function sharedIdentity(row: LensSpecIdentityInput, index: LensReferenceIndex) {
 
 function buildTraits(
   traitKeys: Iterable<LensTraitKey>,
-  projection: LensProjectionLabel,
+  special: ReturnType<typeof specialLensTrait>,
 ): string[] {
   const out = new Set<string>();
   for (const key of traitKeys) {
     const label = LENS_TRAIT_LABELS[key];
     if (label) out.add(label);
   }
-  if (projection === 'Fisheye') out.add('Fisheye');
-  if (projection === 'Panoramic') out.add('Panoramic');
+  if (special) out.add(special);
   return [...out].sort((a, b) => a.localeCompare(b));
 }
 
@@ -233,7 +230,6 @@ function unknownLensSpecs(): ResolvedLensSpecs {
     maxApTele: null,
     speedClass: 'Unknown',
     apertureType: 'Unknown',
-    projection: 'Unknown',
     traits: [],
     specSource: 'unmatched',
   };
@@ -330,8 +326,7 @@ export function resolveLensSpecs(
     const inconsistentAperture = override && lensType === 'Prime' && inferredAperture
       && inferredAperture[0] !== inferredAperture[1];
     const maxAp = typedAperture ?? (inconsistentAperture ? undefined : inferredAperture);
-    const projection = classifyProjection(match?.type, !match?.type && parsed.fisheye,
-      Boolean(match && (!adapted || match.focal)));
+    const special = specialLensTrait(match?.type, !match?.type && parsed.fisheye);
     const maxApWide = maxAp?.[0] ?? null;
     const maxApTele = maxAp?.[1] ?? null;
 
@@ -347,8 +342,7 @@ export function resolveLensSpecs(
       speedClass: classifyLensSpeed(maxApWide),
       apertureType: typedAperture ? (variableAperture ? 'Variable' : 'Constant')
         : classifyApertureType(maxApWide, maxApTele, lensType),
-      projection,
-      traits: buildTraits(traits, projection),
+      traits: buildTraits(traits, special),
       specSource: override ? 'user' : match ? 'lensfun' : hasParsed ? 'parsed' : useObserved ? 'observed' : 'unmatched',
       ...(useObserved && focal === inferredFocal ? { observedFocal: true } : {}),
     });

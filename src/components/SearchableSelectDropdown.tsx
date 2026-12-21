@@ -25,6 +25,7 @@ export interface SearchableSelectDropdownProps<T extends string = string> {
   ariaLabelledBy?: string;
   groups: SelectOptionGroup<T>[];
   value: T;
+  placeholder?: string;
   onChange: (next: T) => void;
   searchable?: boolean;
   searchPlaceholder?: string;
@@ -47,6 +48,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   ariaLabelledBy,
   groups,
   value,
+  placeholder,
   onChange,
   searchable = true,
   searchPlaceholder = 'Filter options...',
@@ -75,8 +77,8 @@ export function SearchableSelectDropdown<T extends string = string>({
       const found = group.options.find((opt) => opt.value === value);
       if (found) return found.label;
     }
-    return value;
-  }, [groups, value]);
+    return placeholder ?? value;
+  }, [groups, value, placeholder]);
 
   const { groups: visibleGroups, flatOptions } = useMemo(
     () => filterSelectGroups(groups, searchQuery),

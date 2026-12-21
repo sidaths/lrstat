@@ -173,7 +173,6 @@ describe('resolveLensSpecs — Tier 1 (Lensfun)', () => {
       maxApWide: 2.8,
       maxApTele: 2.8,
       apertureType: 'Constant',
-      projection: 'Rectilinear',
     });
     expect(specs?.focalClasses.length).toBeGreaterThan(0);
     expect(specs?.traits).toEqual([]);
@@ -256,12 +255,10 @@ describe('resolveLensSpecs — Tier 1 (Lensfun)', () => {
 
     expect(map.get(lensMetadataKey(fishRow.cameraRaw, fishRow.lensRaw, null))).toMatchObject({
       specSource: 'lensfun',
-      projection: 'Fisheye',
       traits: ['Fisheye'],
     });
     expect(map.get(lensMetadataKey(panoRow.cameraRaw, panoRow.lensRaw, null))).toMatchObject({
       specSource: 'lensfun',
-      projection: 'Panoramic',
       traits: ['Panoramic'],
     });
   });
@@ -329,7 +326,6 @@ describe('resolveLensSpecs — Tier 1 (Lensfun)', () => {
       focalMax: 50,
       maxApWide: null,
       maxApTele: null,
-      projection: 'Unknown',
     });
   });
 
@@ -399,7 +395,6 @@ describe('resolveLensSpecs — Tier 2 (Name parse)', () => {
       maxApWide: 1.8,
       maxApTele: 2.8,
       apertureType: 'Variable',
-      projection: 'Unknown',
     });
     expect(map.get(lensMetadataKey(thirdParty.cameraRaw, thirdParty.lensRaw, null))).toMatchObject(
       {
@@ -552,7 +547,6 @@ describe('resolveLensSpecs — Unknown & missing lenses', () => {
         maxApTele: null,
         speedClass: 'Unknown',
         apertureType: 'Unknown',
-        projection: 'Unknown',
         traits: [],
         specSource: 'unmatched',
       });

@@ -1,4 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { chartIssue, editExplorer } from '../explorerRules';
+import { DIMENSIONS } from '../explorerOptions';
+import { formatHash, parseUrlState } from '../urlState';
 import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport } from '../workspaceStore';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -58,6 +61,29 @@ it('keeps retired metric names available to the editor for an explicit replaceme
   const retired = { ...chart, config: { ...chart.config, metric: 'keeper_rate' } };
   const imported = parseWorkspaceImport(JSON.stringify({ savedCharts: [retired] }), current);
   expect(imported.savedCharts[0].config.metric).toBe('keeper_rate');
+});
+
+it.each([
+  ['e.x=lens_projection', 'xDim'],
+  ['e.by=lens_projection', 'breakdownDim'],
+  ['e.type=heatmap&e.y=lens_projection', 'yDim'],
+] as const)('keeps retired projection cards editable without plotting a replacement for %s', (query, field) => {
+  const old = createDefaultWorkspace();
+  const [chart] = old.savedCharts;
+  chart.config = { ...chart.config, chartType: field === 'yDim' ? 'heatmap' : 'stacked_bar_100',
+    [field]: 'lens_projection' };
+  const json = JSON.stringify(old);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  for (const source of [loadWorkspace(), parseWorkspaceImport(json, createDefaultWorkspace())]) {
+    expect(source.savedCharts).toHaveLength(2);
+    expect(chartIssue(source.savedCharts[0].config)).toMatch(/Lens Projection/);
+  }
+  const url = '#/explorer?' + query;
+  const { state } = parseUrlState(url);
+  expect(formatHash(state)).toBe(url);
+  expect(chartIssue(state.explorer)).toMatch(/Lens Projection/);
+  expect(chartIssue(editExplorer(state.explorer, { [field]: 'lens' }))).toBeNull();
+  expect(DIMENSIONS).not.toContain('lens_projection');
 });
 
 it('restores and imports saved charts with separate primary category limits', () => {

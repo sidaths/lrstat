@@ -27,7 +27,7 @@ function fixture(entries: readonly (readonly [string, string, string, number])[]
 function readOptics(engine: DuckDbEngine) {
   return engine['runRows'](`
     SELECT lens, lens_type, lens_focal_min, lens_focal_max, lens_max_aperture_wide,
-      lens_projection, lens_traits::VARCHAR AS traits, lens_spec_source
+      lens_traits::VARCHAR AS traits, lens_spec_source
     FROM photos_clean ORDER BY id
   `);
 }

@@ -931,7 +931,7 @@ export class DuckDbEngine {
         lens_focal_class VARCHAR, lens_focal_classes VARCHAR[],
         lens_max_aperture_wide DOUBLE, lens_max_aperture_tele DOUBLE,
         lens_speed_class VARCHAR, lens_aperture_type VARCHAR,
-        lens_projection VARCHAR, lens_traits VARCHAR[], lens_spec_source VARCHAR
+        lens_traits VARCHAR[], lens_spec_source VARCHAR
       )`);
       if (identities.length) {
         const values = identities.map((row, index) => {
@@ -950,7 +950,6 @@ export class DuckDbEngine {
             sqlNumber(specs?.maxApTele),
             sqlQuote(specs?.speedClass ?? 'Unknown'),
             sqlQuote(specs?.apertureType ?? 'Unknown'),
-            sqlQuote(specs?.projection ?? 'Unknown'),
             sqlStringList(specs?.traits),
             sqlQuote(specs?.specSource ?? 'unmatched'),
           ];

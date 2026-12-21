@@ -99,8 +99,7 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'lens_aperture_type', label: 'Aperture Type', keywords: ['constant', 'variable', 'zoom'] },
       { value: 'lens_focal_class', label: 'Primary Focal Class', keywords: ['wide', 'standard', 'portrait', 'telephoto'] },
       { value: 'lens_focal_coverage', label: 'Focal Coverage (Overlap)', keywords: ['zoom', 'range', 'overlap', 'wide', 'telephoto'] },
-      { value: 'lens_projection', label: 'Lens Projection', keywords: ['rectilinear', 'fisheye', 'panoramic'] },
-      { value: 'lens_trait', label: 'Lens Trait', keywords: ['macro', 'stabilized', 'is', 'vr', 'oss', 'tilt-shift', 'teleconverter', 'fisheye'] },
+      { value: 'lens_trait', label: 'Lens Trait', keywords: ['macro', 'stabilized', 'is', 'vr', 'oss', 'tilt-shift', 'teleconverter', 'fisheye', 'panoramic'] },
       { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
       { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
       { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },
@@ -243,5 +242,9 @@ function values<T extends string>(groups: SelectOptionGroup<T>[]): readonly T[] 
 
 export const CHART_TYPES = values(CHART_TYPE_GROUPS);
 export const DIMENSIONS = values(DIMENSION_GROUPS);
+// Keep a saved axis editable until the user chooses a new one. It must
+// never be offered by a picker or reach a query (see chartIssue).
+export const RETIRED_PROJECTION = 'lens_projection' as DimensionKey;
+export const READABLE_DIMENSIONS = [...DIMENSIONS, RETIRED_PROJECTION];
 export const METRICS = values(METRIC_GROUPS);
 export const SORT_ORDERS = values(SORT_ORDER_GROUPS);

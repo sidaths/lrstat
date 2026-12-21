@@ -418,6 +418,7 @@ describe('bundled sample snapshot', () => {
 
   it('materializes lens optical specs in photos_clean, populates filter options, and supports filtering & Explorer dimensions', async () => {
     const cleanCols = columns('photos_clean');
+    expect(cleanCols).not.toContain('lens_projection');
     for (const col of [
       'lens_type',
       'lens_focal_min',
@@ -428,7 +429,6 @@ describe('bundled sample snapshot', () => {
       'lens_max_aperture_tele',
       'lens_speed_class',
       'lens_aperture_type',
-      'lens_projection',
       'lens_traits',
       'lens_spec_source',
     ]) {

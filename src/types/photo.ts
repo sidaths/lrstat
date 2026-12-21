@@ -171,7 +171,6 @@ export type DimensionKey =
   | 'lens_aperture_type'
   | 'lens_focal_class'
   | 'lens_focal_coverage'
-  | 'lens_projection'
   | 'lens_trait'
   | 'focal_length_bucket'
   | 'focal_length_35mm_bucket'

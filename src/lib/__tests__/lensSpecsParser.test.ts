@@ -11,7 +11,7 @@ import {
   classifyLensSpeed,
   classifyLensType,
   classifyPrimaryFocalClass,
-  classifyProjection,
+  specialLensTrait,
   formatLensSpecSummary,
   parseLensSpecsFromName,
 } from '../lensSpecsParser';
@@ -271,15 +271,14 @@ describe('classifiers', () => {
     expect(classifyFocalCoverages(null)).toEqual([]);
   });
 
-  it('classifies projection', () => {
+  it('keeps only positively identified fisheye and panoramic traits', () => {
     for (const type of ['fisheye', 'fisheye_thoby', 'equisolid', 'orthographic', 'stereographic'] as const) {
-      expect(classifyProjection(type, false, true)).toBe('Fisheye');
+      expect(specialLensTrait(type)).toBe('Fisheye');
     }
-    expect(classifyProjection(undefined, true, true)).toBe('Fisheye');
-    expect(classifyProjection('panoramic', false, true)).toBe('Panoramic');
-    expect(classifyProjection('equirectangular', false, true)).toBe('Panoramic');
-    expect(classifyProjection(undefined, false, true)).toBe('Rectilinear');
-    expect(classifyProjection(undefined, false, false)).toBe('Unknown');
+    expect(specialLensTrait(undefined, true)).toBe('Fisheye');
+    expect(specialLensTrait('panoramic')).toBe('Panoramic');
+    expect(specialLensTrait('equirectangular')).toBe('Panoramic');
+    expect(specialLensTrait(undefined)).toBeUndefined();
   });
 });
 

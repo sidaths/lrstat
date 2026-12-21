@@ -31,8 +31,6 @@ export type LensFocalClassLabel =
   | 'Super-Telephoto (300mm+)'
   | 'Unknown';
 
-export type LensProjectionLabel = 'Rectilinear' | 'Fisheye' | 'Panoramic' | 'Unknown';
-
 export const LENS_TYPE_ORDER: readonly LensTypeLabel[] = ['Prime', 'Zoom', 'Unknown'];
 
 export const LENS_SPEED_ORDER: readonly LensSpeedLabel[] = [
@@ -329,15 +327,14 @@ export function classifyFocalCoverages(
   return bands;
 }
 
-export function classifyProjection(
+// Only record positive traits. A reference match alone says nothing
+// about how a lens projects the image.
+export function specialLensTrait(
   type?: LensProjectionType,
   fisheyeHint?: boolean,
-  matchedLensfun?: boolean,
-): LensProjectionLabel {
+): 'Fisheye' | 'Panoramic' | undefined {
   if ((type && FISHEYE_PROJECTIONS.has(type)) || fisheyeHint) return 'Fisheye';
   if (type && PANORAMIC_PROJECTIONS.has(type)) return 'Panoramic';
-  if (matchedLensfun) return 'Rectilinear';
-  return 'Unknown';
 }
 
 export function formatLensSpecSummary(ref: {
@@ -366,10 +363,8 @@ export function formatLensSpecSummary(ref: {
     parts.push(wide === tele ? `f/${wide}` : `f/${wide}–${tele}`);
   }
 
-  const projection = classifyProjection(ref.type, parsed?.fisheye, false);
-  if (projection === 'Fisheye' || projection === 'Panoramic') {
-    parts.push(projection);
-  }
+  const special = specialLensTrait(ref.type, parsed?.fisheye);
+  if (special) parts.push(special);
 
   const seen = new Set<LensTraitKey>();
   for (const trait of traits) {

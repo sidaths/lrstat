@@ -817,7 +817,6 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   lens_aperture_type: ['aperture type', 'aperture types'],
   lens_focal_class: ['focal class', 'focal classes'],
   lens_focal_coverage: ['focal band', 'focal bands'],
-  lens_projection: ['projection', 'projections'],
   lens_trait: ['trait', 'traits'],
   focal_length_35mm_bucket: ['focal length (35mm) bucket', 'focal length (35mm) buckets'],
   focal_length_bucket: ['focal length bucket', 'focal length buckets'],
