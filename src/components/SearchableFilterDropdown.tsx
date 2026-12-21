@@ -19,6 +19,9 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
+  checkboxValue,
+  gearSelection,
+  setGearInclusions,
   createDefaultDropdownValue,
   filterDatePresets,
   getDateDraftError,
@@ -109,6 +112,37 @@ export function ResetArrowIcon({
 export const FilterTriggerFallbackContext = createContext<
   RefObject<HTMLButtonElement | null> | null
 >(null);
+
+function CheckboxActions({ label, count, all, none, onChange }: {
+  label: string;
+  count?: number;
+  all: boolean;
+  none: boolean;
+  onChange: (matchNone: boolean) => void;
+}) {
+  return (
+    <div className="sfd-checkbox-actions">
+      <button
+        type="button"
+        className="sfd-option sfd-unrestricted"
+        aria-pressed={all}
+        onClick={() => onChange(false)}
+      >
+        <Check aria-hidden="true" size={14} />
+        <span className="sfd-option-label">{label}</span>
+        {count !== undefined && <span className="sfd-count">{count.toLocaleString()}</span>}
+      </button>
+      <button
+        type="button"
+        className="sfd-link-btn"
+        aria-pressed={none}
+        onClick={() => onChange(true)}
+      >
+        Select none
+      </button>
+    </div>
+  );
+}
 
 export function SearchableFilterDropdown({
   id,
@@ -404,6 +438,9 @@ export function SearchableFilterDropdown({
     }
   };
 
+  const gear = sections.some(sec => sec.kind === 'checkbox' && sec.gear)
+    ? gearSelection(draft) : null;
+
   const renderCheckboxSection = (
     sec: CheckboxSectionConfig,
     filteredOptions: CheckboxSectionConfig['options']
@@ -423,7 +460,7 @@ export function SearchableFilterDropdown({
       <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
         <div className="sfd-section-header">
           <span className="sfd-section-title">{sec.label}</span>
-          {sec.showBulkActions !== false && shownEnabledValues.length > 0 && (
+          {queryActive && shownEnabledValues.length > 0 && (
             <div className="sfd-bulk-actions">
               <button
                 type="button"
@@ -456,18 +493,14 @@ export function SearchableFilterDropdown({
 
         <div className="sfd-option-list">
           {sec.unrestricted && !queryActive && (
-            <div className="sfd-option-row">
-              <button
-                type="button"
-                className="sfd-option sfd-unrestricted"
-                aria-pressed={state?.kind === 'checkbox' && state.mode === 'all'}
-                onClick={() => setDraft(prev => ({ ...prev, ...createDefaultDropdownValue([sec]) }))}
-              >
-                <Check aria-hidden="true" size={14} />
-                <span className="sfd-option-label">{sec.unrestricted.label}</span>
-                <span className="sfd-count">{sec.unrestricted.count.toLocaleString()}</span>
-              </button>
-            </div>
+            <CheckboxActions
+              {...sec.unrestricted}
+              all={state?.kind === 'checkbox' && state.mode === 'all'}
+              none={state?.kind === 'checkbox' && state.mode === 'custom' && selected.size === 0}
+              onChange={matchNone => setDraft(prev => ({
+                ...prev, [sec.id]: checkboxValue([], matchNone),
+              }))}
+            />
           )}
           {filteredOptions.map((opt) => {
             const isExcluded = excluded.has(opt.value);
@@ -626,6 +659,14 @@ export function SearchableFilterDropdown({
             )}
 
             <div ref={bodyRef} className="sfd-body">
+              {gear && !queryActive && (
+                <CheckboxActions
+                  label={gear.excluded.length ? 'All except excluded' : defaultSummary}
+                  all={!gear.matchNone && !gear.brands.length && !gear.models.length}
+                  none={gear.matchNone}
+                  onChange={matchNone => setDraft(prev => setGearInclusions(prev, matchNone))}
+                />
+              )}
               {!hasAnyVisibleContent ? (
                 <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
               ) : (

@@ -28,9 +28,8 @@ export interface CheckboxSectionConfig {
   clearsRadioSectionIds?: string[];
   gear?: 'brand' | 'model';
   modelBrands?: ModelBrands;
-  showBulkActions?: boolean;
   /** Removing this restriction can also include entries with no recorded value. */
-  unrestricted?: { label: string; count: number };
+  unrestricted?: { label: string; count?: number };
 }
 
 export interface RangeSectionConfig {
@@ -156,6 +155,17 @@ export function gearSelection(value: FilterDropdownValue) {
   const matchNone = brands.length === 0 && models.length === 0 &&
     (b?.mode === 'custom' || m?.mode === 'custom');
   return { brands, models, matchNone, excluded: m?.excluded ?? [] };
+}
+
+// Brands and models share one inclusion rule. A bulk action on that
+// rule preserves explicit exclusions, which have their own undo buttons.
+export function setGearInclusions(value: FilterDropdownValue, matchNone: boolean): FilterDropdownValue {
+  const { excluded } = gearSelection(value);
+  return {
+    ...value,
+    brands: checkboxValue([], false),
+    models: { ...checkboxValue([], matchNone), excluded },
+  };
 }
 
 export function toggleModelExclusion(value: FilterDropdownValue, model: string): FilterDropdownValue {

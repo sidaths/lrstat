@@ -1707,7 +1707,7 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
 });
 
 const exposureGroup = (picker, name) => picker.getByRole('group', { name, exact: true });
-const exposureBucket = (group, value) => group.getByRole('checkbox', {
+const countedCheckbox = (group, value) => group.getByRole('checkbox', {
   name: new RegExp('^' + RegExp.escape(value) + ' [\\d,]+$'),
 });
 
@@ -1754,7 +1754,7 @@ test('Exposure edits a chart selection using the existing link and focal-length 
     name: / [1-9][\d,]*$/, checked: false,
   }).first();
   await trigger.click();
-  const chartBucket = exposureBucket(iso, label);
+  const chartBucket = countedCheckbox(iso, label);
   assert.equal(await chartBucket.isChecked(), true);
   const allApertures = aperture.getByRole('button', { name: /^All shot apertures / });
   const allShutters = shutter.getByRole('button', { name: /^All shutter speeds / });
@@ -1793,10 +1793,10 @@ test('Exposure edits a chart selection using the existing link and focal-length 
   assert.equal(hash(page), appliedHash);
   await page.reload();
   await trigger.click();
-  assert.equal(await exposureBucket(iso, label).isChecked(), true);
-  assert.equal(await exposureBucket(iso, isoValue).isChecked(), true);
-  assert.equal(await exposureBucket(aperture, apertureValue).isChecked(), true);
-  assert.equal(await exposureBucket(shutter, shutterValue).isChecked(), true);
+  assert.equal(await countedCheckbox(iso, label).isChecked(), true);
+  assert.equal(await countedCheckbox(iso, isoValue).isChecked(), true);
+  assert.equal(await countedCheckbox(aperture, apertureValue).isChecked(), true);
+  assert.equal(await countedCheckbox(shutter, shutterValue).isChecked(), true);
   await allApertures.click();
   assert.equal(await allApertures.getAttribute('aria-pressed'), 'true');
   await apply.click();
@@ -1824,7 +1824,7 @@ test('Exposure distinguishes an unavailable linked range, no ranges, and all ran
   await trigger.press('Enter');
   assert.equal(await unavailable.isChecked(), true);
   await picker.getByText('0 matching', { exact: true }).waitFor();
-  await button(iso, 'Deselect shown').click();
+  await button(iso, 'Select none').click();
   assert.equal(await unavailable.isChecked(), false);
   assert.equal(await all.getAttribute('aria-pressed'), 'false');
   await picker.getByText('0 matching', { exact: true }).waitFor();
@@ -1844,6 +1844,77 @@ test('Exposure distinguishes an unavailable linked range, no ranges, and all ran
   await apply.click();
   await total(page, '3,415');
   assert.equal(params().has('none'), false);
+});
+
+test('checkbox search applies bulk actions only to the shown ranges or formats', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await total(page, '3,415');
+  const cases = [
+    {
+      trigger: 'Exposure: All exposures', pickerName: 'Exposure filter', groupName: 'ISO',
+      allName: /^All ISO values(?: |$)/, kept: '500–800', shown: '250–400',
+    },
+    {
+      trigger: 'Media: Photos only', pickerName: 'Media filter', groupName: 'File Formats',
+      allName: /^All file formats(?: |$)/, kept: 'RAF', shown: 'DNG',
+    },
+  ];
+  for (const { trigger, pickerName, groupName, allName, kept, shown } of cases) {
+    const picker = page.getByRole('dialog', { name: pickerName });
+    const group = picker.getByRole('group', { name: groupName, exact: true });
+    const search = picker.getByRole('textbox', { name: /^Search / });
+    const all = group.getByRole('button', { name: allName });
+    const keptOption = countedCheckbox(group, kept);
+    const shownOption = countedCheckbox(group, shown);
+    await button(page, trigger).press('Enter');
+    await all.waitFor();
+    assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    await keptOption.check();
+    await search.fill(shown);
+    await all.waitFor({ state: 'hidden' });
+    await keptOption.waitFor({ state: 'hidden' });
+    await button(group, 'Select shown').click();
+    assert.equal(await shownOption.isChecked(), true);
+
+    await button(picker, 'Clear search').click();
+    await all.waitFor();
+    assert.equal(await all.getAttribute('aria-pressed'), 'false');
+    assert.equal(await keptOption.isChecked(), true);
+    assert.equal(await shownOption.isChecked(), true);
+
+    await search.fill(shown);
+    await button(group, 'Deselect shown').click();
+    assert.equal(await shownOption.isChecked(), false);
+    await button(picker, 'Clear search').click();
+    await all.waitFor();
+    await button(group, 'Select none').waitFor();
+    assert.equal(await keptOption.isChecked(), true);
+    assert.equal(await shownOption.isChecked(), false);
+    await button(picker, 'Cancel').click();
+    await picker.waitFor({ state: 'hidden' });
+    assert.equal(hash(page), '#/overview?sample=1');
+  }
+});
+
+test('camera bulk actions share one row and retain explicit model exclusions', async t => {
+  const page = await start(t, '#/overview?sample=1&cbrand=Canon&cam.exclude=Canon+EOS+5D+Mark+IV');
+  const buttonForCamera = page.getByRole('button', { name: /^Camera Models: Canon/ });
+  await buttonForCamera.click();
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const all = button(picker, 'All except excluded');
+  await all.waitFor();
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await button(picker, 'Select none').click();
+  await picker.getByText('0 matching', { exact: true }).waitFor();
+  await all.click();
+  await picker.getByText('2,732 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  await total(page, '2,732');
+  await button(page, 'Camera Models: All cameras · 1 excluded').waitFor();
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.has('cbrand'), false);
+  assert.equal(params.get('cam.exclude'), 'Canon EOS 5D Mark IV');
 });
 
 test('desktop filters summarize the applied selection against the eligible media and reset together', async t => {
@@ -2000,7 +2071,7 @@ test('phone filters count multiple ranges across Exposure as one group', async t
   await button(bar, 'Exposure: All exposures').tap();
   for (const { name, ranges } of facets) {
     const group = exposureGroup(picker, name);
-    for (const [range] of ranges) await exposureBucket(group, range).check();
+    for (const [range] of ranges) await countedCheckbox(group, range).check();
   }
   for (const { name, ranges } of facets) {
     const group = exposureGroup(picker, name);

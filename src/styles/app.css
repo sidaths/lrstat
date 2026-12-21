@@ -1207,15 +1207,38 @@ a.header-menu-item:is(:hover, :focus-visible) {
   cursor: pointer;
 }
 
-/* Line up unrestricted counts with rows that reserve space for (only). */
-.sfd-option-list:has(.sfd-unrestricted) {
-  --only-width: 44px;
+/* Reserve the same column for Select none and the per-option (only) action. */
+.sfd-option-list:has(.sfd-checkbox-actions) {
+  --only-width: 72px;
+}
+
+.sfd-checkbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+}
+
+.sfd-body > .sfd-checkbox-actions {
+  margin: 8px 12px 0;
+}
+
+.sfd-checkbox-actions .sfd-link-btn {
+  min-inline-size: var(--only-width, auto);
+  min-block-size: 26px;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.sfd-checkbox-actions .sfd-link-btn[aria-pressed="true"] {
+  font-weight: 700;
+  text-decoration: underline;
 }
 
 .sfd-unrestricted {
   border: none;
   background: transparent;
-  padding-inline: 0 calc(var(--only-width) + 4px);
+  padding-inline: 0;
   text-align: start;
   color: var(--accent);
 }
@@ -1240,6 +1263,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 .sfd-only-btn {
   inline-size: var(--only-width, auto);
+  text-align: end;
   border: none;
   background: transparent;
   padding: 2px 5px;

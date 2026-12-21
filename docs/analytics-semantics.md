@@ -101,11 +101,18 @@ aperture in Lens Specs. A Gear chart click narrows its field to one range.
 The original single-range links still work. Multiple selections use the
 standard comma-separated lists in `iso`, `ap` and `shutter`.
 
-**All** removes a field's restriction while keeping the other two. This
-also admits rows with no reading. **Select shown** selects the listed
-ranges only. Deselecting every range deliberately matches nothing, like
-other checkbox filters. The link records this with `none`. The explicit
-empty field still offers alternatives even when the other counts are zero.
+Checkbox groups offer **All** and **Select none** before a search. All
+removes one field's restriction, including rows with no recorded value.
+Select none deliberately matches nothing. The link records this with
+`none`. The empty field still offers alternatives even when other counts
+are zero. Brands and models share the same inclusion rule, so they also
+share one pair of actions. Both preserve explicit model exclusions.
+
+During search, **Select shown** and **Deselect shown** add or remove
+only the visible options in a list. They preserve explicit choices outside
+the search. Selecting every visible option can still omit rows with no
+reading and values added in a future catalog. Never derive the unrestricted
+count by summing overlapping options such as lens traits or edit types.
 
 While editing Exposure, each range count reflects the other two draft choices.
 Cache counts of observed combinations under the other catalog filters, then

@@ -224,6 +224,7 @@ export function GlobalFilterBar({
         id: 'sensorFormats',
         kind: 'checkbox',
         label: 'Sensor Format',
+        unrestricted: { label: 'All sensor formats' },
         options: options.sensorFormats.map((s) => ({
           value: s.value,
           label: s.value,
@@ -234,6 +235,7 @@ export function GlobalFilterBar({
         id: 'cameraTypes',
         kind: 'checkbox',
         label: 'Camera Type',
+        unrestricted: { label: 'All camera types' },
         options: options.cameraTypes.map((t) => ({
           value: t.value,
           label: t.value,
@@ -244,6 +246,7 @@ export function GlobalFilterBar({
         id: 'cameraMounts',
         kind: 'checkbox',
         label: 'Lens Mount',
+        unrestricted: { label: 'All lens mounts' },
         options: options.cameraMounts.map((m) => ({
           value: m.value,
           label: m.value,
@@ -316,6 +319,7 @@ export function GlobalFilterBar({
         id: 'lensTypes',
         kind: 'checkbox',
         label: 'Lens Type',
+        unrestricted: { label: 'All lens types' },
         options: options.lensTypes.map((o) => ({
           value: o.value,
           label: o.value,
@@ -326,6 +330,7 @@ export function GlobalFilterBar({
         id: 'lensSpeedClasses',
         kind: 'checkbox',
         label: 'Max Aperture',
+        unrestricted: { label: 'All maximum apertures' },
         options: options.lensSpeedClasses.map((o) => ({
           value: o.value,
           label: o.value,
@@ -336,6 +341,7 @@ export function GlobalFilterBar({
         id: 'lensApertureTypes',
         kind: 'checkbox',
         label: 'Aperture Type',
+        unrestricted: { label: 'All aperture types' },
         options: options.lensApertureTypes.map((o) => ({
           value: o.value,
           label: o.value,
@@ -346,6 +352,7 @@ export function GlobalFilterBar({
         id: 'lensFocalClasses',
         kind: 'checkbox',
         label: 'Primary Focal Class',
+        unrestricted: { label: 'All focal classes' },
         options: options.lensFocalClasses.map((o) => ({
           value: o.value,
           label: o.value,
@@ -356,6 +363,7 @@ export function GlobalFilterBar({
         id: 'lensFocalCoverages',
         kind: 'checkbox',
         label: 'Focal Coverage (Overlap)',
+        unrestricted: { label: 'All focal coverages' },
         options: options.lensFocalCoverages.map((o) => ({
           value: o.value,
           label: o.value,
@@ -366,6 +374,7 @@ export function GlobalFilterBar({
         id: 'lensTraits',
         kind: 'checkbox',
         label: 'Special Traits',
+        unrestricted: { label: 'All traits' },
         options: options.lensTraits.map((o) => ({
           value: o.value,
           label: o.value,
@@ -539,6 +548,7 @@ export function GlobalFilterBar({
         id: 'countries',
         kind: 'checkbox',
         label: 'Countries',
+        unrestricted: { label: 'All countries' },
         options: options.countries.map((c) => ({
           value: c.value,
           label: c.value,
@@ -629,6 +639,7 @@ export function GlobalFilterBar({
         id: 'stars',
         kind: 'checkbox',
         label: 'Star Rating',
+        unrestricted: { label: 'All ratings' },
         options: STAR_VALUES.map((r) => ({
           value: String(r),
           label: r === 0 ? 'Unrated' : `${r} ★`,
@@ -640,6 +651,7 @@ export function GlobalFilterBar({
         id: 'flags',
         kind: 'checkbox',
         label: 'Pick Flag',
+        unrestricted: { label: 'All flags' },
         options: PICK_OPTIONS.map((p) => ({
           value: p.value,
           label: p.label,
@@ -653,6 +665,7 @@ export function GlobalFilterBar({
         id: 'colorLabels',
         kind: 'checkbox',
         label: 'Color Labels',
+        unrestricted: { label: 'All color labels' },
         options: options.colorLabels.map((cl) => ({
           value: cl.value,
           label: cl.value,
@@ -819,6 +832,7 @@ export function GlobalFilterBar({
         id: 'features',
         kind: 'checkbox',
         label: 'Edit Types',
+        unrestricted: { label: 'All edit types' },
         clearsRadioSectionIds: ['status'],
         options: EDIT_FEATURE_DEFS.map((d) => ({
           value: d.key,
@@ -896,6 +910,7 @@ export function GlobalFilterBar({
         id: 'formats',
         kind: 'checkbox',
         label: 'File Formats',
+        unrestricted: { label: 'All file formats' },
         options: options.fileFormats.map((f) => ({
           value: f.value,
           label: f.value,
