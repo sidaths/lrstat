@@ -398,10 +398,11 @@ export interface DevelopTimelineRow {
 
 export interface CropByLensRow {
   lens: string;
-  total_photos: number;
-  cropped_photos: number;
+  total_entries: number;
+  cropped_entries: number;
+  measured_crops: number;
   crop_rate_pct: number;
-  avg_retained_pct: number;
+  avg_retained_pct: number | null;
 }
 
 export interface GpsPointRow {
@@ -2020,25 +2021,27 @@ export class DuckDbEngine {
     const rows = await this.runRows<CropByLensRow>(`
       SELECT
         lens,
-        CAST(COUNT(*) AS INTEGER) AS total_photos,
-        CAST(SUM(CASE WHEN is_cropped THEN 1 ELSE 0 END) AS INTEGER) AS cropped_photos,
-        ROUND(100.0 * AVG(CASE WHEN is_cropped THEN 1.0 ELSE 0.0 END), 1) AS crop_rate_pct,
-        ROUND(100.0 * COALESCE(AVG(CASE WHEN is_cropped AND crop_ratio IS NOT NULL THEN crop_ratio END), 1.0), 1) AS avg_retained_pct
+        COUNT(*) AS total_entries,
+        COUNT(*) FILTER (WHERE is_cropped) AS cropped_entries,
+        COUNT(crop_ratio) FILTER (WHERE is_cropped) AS measured_crops,
+        ROUND(100.0 * cropped_entries / total_entries, 1) AS crop_rate_pct,
+        ROUND(100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped), 1) AS avg_retained_pct
       FROM photos_clean
       ${cond}
       GROUP BY lens
       HAVING COUNT(*) >= 10
-      ORDER BY cropped_photos DESC, crop_rate_pct DESC
+      ORDER BY cropped_entries DESC, crop_rate_pct DESC
       LIMIT ${Math.max(5, Math.min(50, limit))}
     `,
       'cropByLens'
     );
     return rows.map((r) => ({
       lens: String(r.lens),
-      total_photos: Number(r.total_photos ?? 0),
-      cropped_photos: Number(r.cropped_photos ?? 0),
-      crop_rate_pct: Number(r.crop_rate_pct ?? 0),
-      avg_retained_pct: Number(r.avg_retained_pct ?? 100),
+      total_entries: Number(r.total_entries),
+      cropped_entries: Number(r.cropped_entries),
+      measured_crops: Number(r.measured_crops),
+      crop_rate_pct: Number(r.crop_rate_pct),
+      avg_retained_pct: r.avg_retained_pct === null ? null : Number(r.avg_retained_pct),
     }));
   }
 }

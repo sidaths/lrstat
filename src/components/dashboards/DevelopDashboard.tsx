@@ -443,7 +443,7 @@ export function DevelopDashboard({
         <PanelCard
           className="col-12"
           title="Crop Aggressiveness by Lens"
-          subtitle={`Top 15 lenses with at least 10 ${mediaPlural}. Click a lens to filter.`}
+          subtitle={`Top 15 lenses with at least 10 ${mediaPlural}. Frame retention uses measured crops. Click a lens to filter.`}
         >
 
           {cropLensRows.length === 0 && !loading ? (
@@ -459,6 +459,7 @@ export function DevelopDashboard({
                     <th className="num">Total {mediaLabel}</th>
                     <th className="num">Cropped {mediaLabel}</th>
                     <th className="num">Crop Rate (%)</th>
+                    <th className="num">Measured Crops</th>
                     <th className="num">Avg Frame Retained (%)</th>
                   </tr>
                 </thead>
@@ -490,10 +491,13 @@ export function DevelopDashboard({
                             {row.lens}
                           </button>
                         </td>
-                        <td className="num">{row.total_photos.toLocaleString()}</td>
-                        <td className="num">{row.cropped_photos.toLocaleString()}</td>
+                        <td className="num">{row.total_entries.toLocaleString()}</td>
+                        <td className="num">{row.cropped_entries.toLocaleString()}</td>
                         <td className="num">{row.crop_rate_pct.toFixed(1)}%</td>
-                        <td className="num">{row.avg_retained_pct.toFixed(1)}%</td>
+                        <td className="num">{row.measured_crops.toLocaleString()}</td>
+                        <td className="num">
+                          {row.avg_retained_pct === null ? 'Unavailable' : `${row.avg_retained_pct.toFixed(1)}%`}
+                        </td>
                       </tr>
                     );
                   })}

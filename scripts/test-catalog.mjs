@@ -179,6 +179,44 @@ test('dashboard counts follow the media filter after reload', async t => {
   }
 });
 
+test('Develop reports crop rate and measured frame retention by lens', async t => {
+  const page = await openApp(t);
+  const groups = [
+    { lens: 'Acme Measured Lens', count: 10, crops: [0.5, 0.75] },
+    { lens: 'Acme Mixed Lens', count: 10, crops: [0.5, null, 0.75, null] },
+    { lens: 'Acme Missing Lens', count: 10, crops: [null, null, null] },
+    { lens: 'Acme Uncropped Lens', count: 10, crops: [] },
+    { lens: 'Acme Small Group', count: 9, crops: [0.5, 0.75] },
+  ];
+  const rows = groups.flatMap(({ lens, count, crops }) => Array.from({ length: count }, (_, i) => ({
+    lens,
+    cropped: i < crops.length,
+    ratio: i < crops.length ? crops[i] : 1,
+  })));
+  const file = snapshot('Crop coverage.lrstat', rows.length, {
+    camera_raw: rows.map(() => 'Canon EOS R5'),
+    lens_raw: rows.map(row => row.lens),
+    capture_time: rows.map(() => '2024-07-04T11:00:00'),
+    is_virtual_copy: rows.map(() => false),
+    is_video: rows.map(() => false),
+    is_cropped: rows.map(row => row.cropped),
+    crop_ratio: rows.map(row => row.ratio),
+  });
+  await selectFile(page, file);
+  await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+  await page.goto(origin + '/#/develop');
+  const table = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Measured Crops' }) });
+  await table.getByRole('cell', { name: '62.5%', exact: true }).first().waitFor();
+  assert.deepEqual(await table.locator('tbody tr').evaluateAll(trs => trs.map(tr =>
+    [...tr.cells].map(td => td.innerText)
+  )), [
+    ['Acme Mixed Lens', '10', '4', '40.0%', '2', '62.5%'],
+    ['Acme Missing Lens', '10', '3', '30.0%', '0', 'Unavailable'],
+    ['Acme Measured Lens', '10', '2', '20.0%', '2', '62.5%'],
+    ['Acme Uncropped Lens', '10', '0', '0.0%', '0', 'Unavailable'],
+  ]);
+});
+
 test('Develop describes related Explorer analyses for a photo with overlapping flags', async t => {
   const page = await openApp(t, '', { viewport: { width: 390, height: 844 } });
   await selectFile(page, snapshot('Develop flags.lrstat', 1, {
