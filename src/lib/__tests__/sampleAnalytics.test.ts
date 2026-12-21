@@ -53,8 +53,9 @@ describe('bundled sample snapshot', () => {
   it('reproduces the default Overview', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
       totalShots: 3415, pickedCount: 817, rated3PlusCount: 1129,
-      camerasCount: 7, lensesCount: 19, countriesCount: 22, shootingDays: 1913,
-      medianIso: 400, editedPct: 56.7, minYear: 2019, maxYear: 2026,
+      camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 8,
+      countriesCount: 22, citiesCount: 26, shootingDays: 1913, datedCount: 3415,
+      medianIso: 400, isoCount: 3415, editedCount: 1938, editedPct: 56.7, minYear: 2019, maxYear: 2026,
     });
   });
 
@@ -317,9 +318,18 @@ describe('bundled sample snapshot', () => {
   });
 
   it('reports all matching copies without changing the default Develop total', async () => {
-    expect(await engine.queryDevelopStats(defaults)).toMatchObject({
-      total: 3415, virtualCopies: 53, totalIncludingVirtualCopies: 3468,
+    expect((await engine.queryDevelopStats(defaults)).total).toBe(3415);
+    expect(await engine.queryCullingKpis(defaults)).toMatchObject({
+      totalShots: 3415, virtualCopies: 53, totalIncludingVirtualCopies: 3468,
     });
+  });
+
+  it('keeps Lens Blur available as an edit filter for Develop', async () => {
+    const blurred = countMatching(defaults, 'has_lens_blur');
+    expect(blurred).toBeGreaterThan(0);
+    expect((await engine.queryFilterOptions(defaults)).editCounts.features.lens_blur).toBe(blurred);
+    const stats = await engine.queryDevelopStats({ ...defaults, editFeatures: ['lens_blur'] });
+    expect(stats.total).toBe(blurred);
   });
 
   it.each([

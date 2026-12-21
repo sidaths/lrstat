@@ -66,8 +66,9 @@ describe('analytics on a small catalog', () => {
   it('counts picks and star ratings separately and ignores absent ISO values in medians', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
       totalShots: 11, pickedCount: 4, rated3PlusCount: 5,
-      camerasCount: 2, lensesCount: 2, countriesCount: 0, shootingDays: 11,
-      medianIso: 350, editedPct: 0, minYear: 2022, maxYear: 2024,
+      camerasCount: 2, lensesCount: 2, cameraBrandsCount: 2, lensBrandsCount: 2,
+      countriesCount: 0, citiesCount: 0, shootingDays: 11, datedCount: 11,
+      medianIso: 350, isoCount: 10, editedCount: 0, editedPct: 0, minYear: 2022, maxYear: 2024,
     });
     const rows = await engine.queryExplorer(annual, defaults);
     expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
@@ -230,28 +231,40 @@ describe('analytics on a small catalog', () => {
     expect(options.colorLabels).toEqual([{ value: 'Red', count: 0 }]);
   });
 
-  it.each<[Partial<GlobalFilters>, number, number, number, number]>([
-    // Filters, ordinary total, copies, entries including copies, items with faces.
-    // Originals 1 and 6 and copy 12 have detected faces. Each counts once.
-    [{}, 11, 2, 13, 2],
-    [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4, 1],
-    [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4, 1],
-    [{ colorLabels: ['Red'] }, 0, 1, 1, 0],
-    [{ keyword: 'Travel' }, 4, 0, 4, 2],
-    [{ media: 'videos' }, 1, 1, 2, 0],
-    [{ excludeInvalidDates: false }, 12, 3, 15, 2],
-    [{ excludeVirtualCopies: false }, 13, 2, 13, 3],
-    [{ media: 'all', excludeVirtualCopies: false, excludeInvalidDates: false }, 17, 4, 17, 3],
-    [{ camerasMatchNone: true }, 0, 0, 0, 0],
-  ])('keeps the same copy denominator in Culling and Develop for %j',
-    async (changes, total, virtualCopies, totalIncludingVirtualCopies, withFaces) => {
+  it.each<[
+    changes: Partial<GlobalFilters>,
+    total: number,
+    virtualCopies: number,
+    totalIncludingVirtualCopies: number,
+    withFaces: number,
+    rejectedCount: number,
+    withKeywords: number,
+    inCollections: number,
+  ]>([
+    // Original 1 has two keywords and two detected faces. It counts once in each KPI.
+    [{}, 11, 2, 13, 2, 2, 4, 4],
+    [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4, 1, 0, 1, 2],
+    [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4, 1, 0, 2, 1],
+    [{ colorLabels: ['Red'] }, 0, 1, 1, 0, 0, 0, 0],
+    [{ keyword: 'Travel' }, 4, 0, 4, 2, 0, 4, 2],
+    [{ collection: 'Portfolio' }, 4, 0, 4, 2, 0, 2, 4],
+    [{ picks: ['rejected'] }, 2, 1, 3, 0, 2, 0, 0],
+    [{ media: 'videos' }, 1, 1, 2, 0, 0, 0, 0],
+    [{ excludeInvalidDates: false }, 12, 3, 15, 2, 2, 4, 4],
+    [{ excludeVirtualCopies: false }, 13, 2, 13, 3, 3, 4, 4],
+    [{ media: 'all', excludeVirtualCopies: false, excludeInvalidDates: false }, 17, 4, 17, 3, 3, 4, 4],
+    [{ camerasMatchNone: true }, 0, 0, 0, 0, 0, 0, 0],
+  ])('counts copies separately in Culling while Develop follows the selection for %j',
+    async (changes, total, virtualCopies, totalIncludingVirtualCopies,
+      withFaces, rejectedCount, withKeywords, inCollections) => {
       const filters = { ...defaults, ...changes };
       const stats = await engine.queryDevelopStats(filters);
-      expect(stats).toMatchObject({ total, virtualCopies, totalIncludingVirtualCopies });
+      expect(stats.total).toBe(total);
       expect(stats.adjusted + stats.reset + stats.untouched).toBe(total);
       const { pickedCount, rated3PlusCount } = await engine.querySummaryKpis(filters);
       expect(await engine.queryCullingKpis(filters)).toEqual({
-        totalShots: total, pickedCount, rated3PlusCount, withFaces,
+        totalShots: total, pickedCount, rated3PlusCount, rejectedCount,
+        withFaces, withKeywords, inCollections,
         virtualCopies, totalIncludingVirtualCopies,
       });
     }

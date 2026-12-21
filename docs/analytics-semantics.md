@@ -28,7 +28,9 @@ clear which entries it describes.
   The percentage answers “what fraction of these matching entries are copies?”
   A copy can match even if its original does not. Include each matching original
   and copy once in the denominator, even when copies are already visible.
-  Other Develop statistics and face counts keep the ordinary filtered total.
+  Only the Virtual Copies card in Culling needs this extra count. Develop
+  and the face count keep the ordinary filtered total. Lens Blur remains
+  available in the edit filters and narrows Develop like any other filter.
 - **Pick Rate** counts entries flagged Picked. **Rated 3★ or Higher**
   counts entries with three, four or five stars. Each rate divides its own
   count by all matching entries in the group, including unflagged, rejected
@@ -41,6 +43,11 @@ clear which entries it describes.
   least three stars. The welcome lens ranking uses pick flags alone. Saved
   charts using the old combined `keeper_rate` ask for a new metric because
   either interpretation would change the meaning of the saved chart.
+- Culling counts rejected flags independently of stars. **With Keywords**
+  and **In Collections** count entries with at least one recorded membership.
+  A photo with two keywords and three collections adds one to each card.
+  Compare these with the matching entry count. Summing the bars in either
+  ranking would count an entry once for every group it belongs to.
 - Keep results tied to their chart configuration and filters. Switching
   from pick rate to star rating changes the label immediately. Keep the
   previous values out of the table and CSV until the new query succeeds.
@@ -48,9 +55,35 @@ clear which entries it describes.
 - Count distinct cleaned camera models, lenses and countries, excluding
   `Unknown`. Two cameras with different serial numbers but the same model
   count once and belong to the same group in charts and filters.
-  Shooting days use distinct valid capture dates. The ISO median uses the
-  recorded values, skipping missing ISO. An empty selection has zero entries
-  and no ISO median.
+  Overview counts distinct known camera and lens brands on the same filtered
+  rows. The menus omit their own filters to offer alternatives, so counting
+  menu options would overstate the brands in a selection. Overview and Travel
+  count distinct known city names. Two places sharing a name count once.
+  Ignore blank names and case variants of `Unknown` in city and country
+  rankings. Keep the raw spelling for exports and country cleanup rules.
+- Travel's **Top Country** shows the name and count from the first row of Top
+  Countries, breaking ties alphabetically. **With City Tag** counts entries
+  with a named city, even without GPS. **Days with GPS** counts distinct
+  valid local capture dates with at least one geotagged entry, divided by
+  all matching capture dates. A day with a mix of tagged and untagged shots
+  counts once on both sides. Panning the map changes none of these until a
+  location filter is applied.
+- Divide dated entries by distinct valid capture dates for the shooting-day
+  average. An undated entry contributes to neither side even when visible.
+  The ISO median and its reading count both skip missing ISO. The edited
+  percentage uses the displayed edited count and all matching entries.
+  An empty selection has no percentage, daily average or ISO median.
+- Develop's **AI Denoise** caption shows Super Resolution (SR) and Raw Details
+  counts. **HDR Edit Mode** shows B&W and Point Color counts. Each count
+  covers all matching entries with that feature. A panorama merged from HDR
+  exposures contributes once to the **HDR Merge / Panos** total. The caption
+  counts those HDR panoramas. They also contribute to the HDR Merge and
+  Panorama bars in the Photo Merge & AI Enhance chart.
+- **External / PS Edits** divides flagged entries by all matching entries,
+  including those without Develop adjustments. During Lightroom import a
+  PSD file or an `Edit` marker in the filename sets `is_external_edit`.
+  The snapshot retains that flag and the file format. Neither identifies
+  the editing application, so the percentage cannot measure Photoshop use.
 
 ## Filter options
 
@@ -255,7 +288,7 @@ file decoding, browser rendering and storage, and have no CI timing threshold.
 Filter options times a full refresh. Before each timed request, the harness
 changes the virtual copy exclusion so all ten queries must run again.
 Filter options (hit) immediately repeats the same selection. The two Culling
-measurements cover the five cards and the two list charts separately.
+measurements cover the eight cards and the two list charts separately.
 See the [performance notes](performance.md) for the browser checks, memory
 trade-offs and rules for invalidating cached results.
 

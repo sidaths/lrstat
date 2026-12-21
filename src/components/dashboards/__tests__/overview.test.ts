@@ -28,9 +28,10 @@ describe('Overview population labels', () => {
 
   it.each<[MediaFilter, string]>([
     ['photos', 'Total Shots'], ['videos', 'Total Videos'], ['all', 'Total Items'],
-  ])('labels the headline count for %s and describes the ISO median as filtered', (media, label) => {
+  ])('labels the headline count for %s and shows the ISO sample size', (media, label) => {
     const html = renderOverview(media);
     expect(html).toContain(label);
-    expect(html).toMatch(/Median ISO[^]*?matching filters/);
+    expect(html).toMatch(/Median ISO[^]*?0 readings/);
+    expect(html).toMatch(/Edited %[^]*?—[^]*?0 edited/);
   });
 });

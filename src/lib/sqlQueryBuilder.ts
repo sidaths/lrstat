@@ -406,7 +406,7 @@ export function buildCleanupViewSql(
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   // As in canRenameCountry, never alias a missing spelling or a pattern
   // result stripped to Unknown. A deliberate replacement label survives.
-  const missingCountry = '[\\s\\p{Z}]*(unknown)?[\\s\\p{Z}]*';
+  const missingPlace = '[\\s\\p{Z}]*(unknown)?[\\s\\p{Z}]*';
   const computedFocal35Expr =
     'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.focal_length * cm_db.crop_factor, 1) ELSE NULL END';
   const nativeFocal35 = options?.hasNativeFocal35
@@ -427,13 +427,14 @@ WITH
   ctry_map AS (
     SELECT
       c.country_raw,
-      COALESCE(a.to_val, NULLIF(TRIM(c.rx_val), ''), 'Unknown') AS country
+      CASE WHEN regexp_full_match(COALESCE(a.to_val, c.rx_val), '${missingPlace}', 'i')
+        THEN 'Unknown' ELSE COALESCE(a.to_val, c.rx_val) END AS country
     FROM ctry_rx c
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
-      AND NOT regexp_full_match(c.country_raw, '${missingCountry}', 'i')
-      AND NOT regexp_full_match(c.rx_val, '${missingCountry}', 'i')
+      AND NOT regexp_full_match(c.country_raw, '${missingPlace}', 'i')
+      AND NOT regexp_full_match(c.rx_val, '${missingPlace}', 'i')
   ),
   ${validatedCaptureSql()},
   enriched AS (
@@ -443,7 +444,9 @@ SELECT
   p.id, p.camera_raw, p.camera_sn, p.lens_raw,
   p.focal_length, p.focal_length_bucket, p.aperture, p.aperture_bucket,
   p.shutter_seconds, p.iso, p.iso_bucket,
-  p.lat, p.lon, p.country_raw, p.state, p.city, p.location_source,
+  p.lat, p.lon, p.country_raw, p.state, p.location_source,
+  -- A placeholder city should count as missing in cards, charts and GPS cells.
+  CASE WHEN regexp_full_match(p.city, '${missingPlace}', 'i') THEN '' ELSE COALESCE(TRIM(p.city), '') END AS city,
   p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,
   p.megapixels, p.orientation, p.crop_ratio,
   p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,

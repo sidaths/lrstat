@@ -77,6 +77,11 @@ it('isolates one brand per selection even for identical model labels in differen
     expect(await engine.queryFilterCount({ ...defaults, lenses: [a.value] })).toBe(4);
     expect(await engine.queryFilterCount({ ...defaults, lenses: [b.value] })).toBe(1);
     const mixed = { ...defaults, lenses: [a.value], lensBrands: ['Brand B'] };
+    expect(await engine.querySummaryKpis(mixed)).toMatchObject({
+      camerasCount: 2, cameraBrandsCount: 1, lensesCount: 2, lensBrandsCount: 2,
+    });
+    expect(await engine.querySummaryKpis({ ...mixed, excludedLenses: [a.value] }))
+      .toMatchObject({ lensBrandsCount: 1 });
     expect(await engine.queryFilterCount(mixed)).toBe(5);
     expect(await engine.queryFilterCount({ ...mixed, excludedLenses: [b.value] })).toBe(4);
     expect(await engine.queryFilterCount({ ...mixed, excludedLenses: [a.value] })).toBe(1);

@@ -67,6 +67,42 @@ it('preserves location evidence while filtering all GPS-inferred countries toget
   }
 });
 
+it('counts tagged entries and capture days independently of country and GPS coverage', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  for (const entry of [
+    { ...photo(1, 1, 1), country_raw: 'unknown', city: ' Harbour ' },
+    { ...photo(2, 1, 1), country_raw: 'unknown', city: '\tUNKNOWN\t' },
+    { ...photo(3, null, null), country_raw: 'Canada', city: 'Harbour', capture_time: '2024-06-16T12:00:00' },
+    { ...photo(4, null, null), country_raw: 'Austria', city: '\n', capture_time: '2024-06-16T12:30:00' },
+    { ...photo(5, 1, 1), city: 'Port', capture_time: '2024-02-30T10:00:00' },
+  ]) encoder.append(entry);
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const filters = createDefaultFilters();
+    expect(await engine.queryLocationStats(filters)).toMatchObject({
+      total: 4, withCity: 2, citiesCount: 1, countriesCount: 2, shootingDays: 2, gpsDays: 1,
+    });
+    expect(await engine.querySummaryKpis(filters)).toMatchObject({ citiesCount: 1 });
+    const rank = (xDim: 'city' | 'country') => engine.queryExplorer({
+      chartType: 'hbar', xDim, yDim: 'month', breakdownDim: 'none',
+      metric: 'count', topN: 10, sortOrder: 'metric_desc', hideUnknown: true,
+    }, filters);
+    expect((await rank('city')).map(r => [r.x_val, r.row_count])).toEqual([['Harbour', 2]]);
+    expect((await rank('country')).map(r => r.x_val)).toEqual(['Austria', 'Canada']);
+    expect(await engine.queryLocationStats({ ...filters, excludeInvalidDates: false })).toMatchObject({
+      total: 5, withCity: 3, citiesCount: 2, shootingDays: 2, gpsDays: 1,
+    });
+    expect(await engine.queryLocationStats({ ...filters, gps: 'without_gps' })).toMatchObject({
+      total: 2, withCity: 1, shootingDays: 1, gpsDays: 0,
+    });
+    expect(await engine.queryLocationStats({ ...filters, countries: ['Fiji'] })).toMatchObject({
+      total: 0, withCity: 0, citiesCount: 0, shootingDays: 0, gpsDays: 0,
+    });
+  } finally {
+    close();
+  }
+});
+
 it('labels GPS cells only from locations shared by the whole group', async () => {
   const encoder = createPhotoArrowAccumulator();
   let id = 0;
@@ -143,7 +179,9 @@ describe('GPS analytics across the antimeridian', () => {
       .toEqual([-180, -170, 170, 178, 180]);
     expect(await engine.queryFilterCount(filters)).toBe(5);
     expect((await engine.querySummaryKpis(filters)).totalShots).toBe(5);
-    expect(await engine.queryLocationStats(filters)).toMatchObject({ total: 5, withGps: 5, withoutGps: 0 });
+    expect(await engine.queryLocationStats(filters)).toMatchObject({
+      total: 5, withGps: 5, withoutGps: 0, gpsDays: 1, shootingDays: 1,
+    });
     expect((await engine.queryGpsPoints(filters)).totalPhotosInView).toBe(5);
     expect((await engine.queryGpsPoints(filters, {
       bounds: { ...wrapped, minLon: -178, maxLon: -160 },

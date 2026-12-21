@@ -545,13 +545,116 @@ test('a bad parameter does not lose a valid filter and missing values can be edi
   assert.match(hash(page), /cbrand=Unavailable/);
 });
 
-test('Culling updates its five cards with one summary query per filter change', async t => {
+async function checkKpiGrid(page) {
+  const cards = page.locator('.kpi-card');
+  assert.equal(await cards.count(), 8);
+  for (const [width, columns] of [[380, 1], [381, 2], [721, 4], [1480, 8]]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await cards.evaluateAll(items =>
+      new Set(items.map(item => item.getBoundingClientRect().left)).size), columns);
+    assert.deepEqual(await cards.locator('.kpi-sub').evaluateAll(items => items.filter(item => {
+      const text = document.createRange();
+      text.selectNodeContents(item);
+      const lines = new Set([...text.getClientRects()].map(rect => rect.top));
+      return lines.size > 1 || item.scrollWidth > item.clientWidth;
+    }).map(item => item.textContent)), [], 'wrapped or clipped at ' + width);
+  }
+}
+
+test('Overview captions reflect the selected brands and fit each grid layout', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const captions = page.locator('.kpi-sub');
+  assert.deepEqual(await captions.allTextContents(), [
+    '2019–2026', '23.9% pick rate', '7 brands', '8 brands',
+    '26 city names', '1.8 shots/day', '3,415 readings', '1,938 edited',
+  ]);
+  await checkKpiGrid(page);
+  await page.goto(origin + '/#/overview?sample=1&cbrand=Canon');
+  await total(page, '683');
+  assert.deepEqual((await captions.allTextContents()).slice(2, 4), ['1 brand', '2 brands']);
+  await page.goto(origin + '/#/overview?sample=1&lbrand=Sigma');
+  await total(page, '172');
+  assert.deepEqual((await captions.allTextContents()).slice(2, 4), ['2 brands', '1 brand']);
+});
+
+test('Develop shows supporting counts in plain KPI captions', async t => {
+  const page = await start(t, '#/develop?sample=1');
+  const cards = page.locator('.kpi-card');
+  const card = name => cards.filter({ has: page.getByText(name, { exact: true }) });
+  const merges = card('HDR Merge / Panos');
+  await merges.getByText('9 HDR panos', { exact: true }).waitFor();
+  await checkKpiGrid(page);
+  assert.equal(await cards.locator('details, summary').count(), 0);
+  assert.equal(await card('Adjusted').locator('.kpi-sub').innerText(), '1,477 untouched');
+  assert.equal(await merges.locator('.kpi-value').innerText(), '282');
+  assert.equal(await merges.locator('.kpi-sub').innerText(), '9 HDR panos');
+  assert.equal(await card('Masks').locator('.kpi-sub').innerText(), '435 with AI');
+  assert.equal(await card('AI Denoise').locator('.kpi-sub:visible').innerText(), '0 SR · 0 Raw Details');
+  assert.equal(await card('HDR Edit Mode').locator('.kpi-sub:visible').innerText(), '187 B&W · 331 Point Color');
+  const external = card('External / PS Edits');
+  const share = external.locator('.kpi-sub');
+  assert.equal(await external.locator('.kpi-value').innerText(), '97');
+  assert.equal(await share.innerText(), '2.84% of 3,415');
+  assert.match(await share.getAttribute('title'), /PSD.*Edit marker.*editing app is unknown/);
+  await page.goto(origin + '/#/develop?sample=1&cbrand=Canon');
+  await external.getByText('1.90% of 683', { exact: true }).waitFor();
+  assert.equal(await external.locator('.kpi-value').innerText(), '13');
+  await page.goto(origin + '/#/develop?sample=1&country=Unavailable');
+  await external.getByText('No matches', { exact: true }).waitFor();
+});
+
+test('GPS captions distinguish applying the filter from clearing it', async t => {
+  const page = await start(t, '#/travel?sample=1');
+  const gps = page.getByRole('button', { name: /^With GPS / });
+  const values = page.locator('.kpi-value');
+  const captions = page.locator('.kpi-sub');
+  await gps.getByText('88.1% · Filter').waitFor();
+  await checkKpiGrid(page);
+  assert.deepEqual(await values.allTextContents(), [
+    '3,008', '407', '2,509', '499', '22', '496', '3,008', '1,793',
+  ]);
+  assert.deepEqual((await captions.allTextContents()).slice(4), [
+    '26 city names', 'United Kingdom', '88.1% of 3,415', '93.7% of 1,913',
+  ]);
+  const topCountry = page.locator('.kpi-card').filter({ hasText: 'Top Country' });
+  assert.equal(await topCountry.locator('details, summary').count(), 0);
+  await gps.click();
+  await gps.getByText('100.0% · Clear').waitFor();
+  assert.equal(await captions.last().innerText(), '100% of 1,793');
+  await gps.click();
+  await gps.getByText('88.1% · Filter').waitFor();
+  const missing = page.getByRole('button', { name: /^Without GPS / });
+  await missing.click();
+  await missing.getByText('100.0% · Clear').waitFor();
+  assert.deepEqual((await values.allTextContents()).slice(4), ['0', '—', '0', '0']);
+  assert.equal(await captions.nth(5).innerText(), 'No known country');
+  await page.goto(origin + '/#/travel?sample=1&country=Unavailable');
+  await captions.last().filter({ hasText: 'No matches' }).waitFor();
+  assert.deepEqual((await captions.allTextContents()).slice(5), ['No matches', 'No matches', 'No matches']);
+});
+
+test('Culling updates its eight cards with one summary query per filter change', async t => {
   const page = await start(t, '?perf=1#/culling?sample=1');
   const values = page.locator('.kpi-value');
   const copyShare = page.locator('.kpi-card').filter({ hasText: 'Virtual Copies' }).locator('.kpi-sub');
+  const faces = page.locator('.kpi-card').filter({ hasText: 'Photos with Faces' }).locator('.kpi-sub');
   await total(page, '3,415');
-  assert.deepEqual(await values.allTextContents(), ['3,415', '817', '1,129', '53', '484']);
-  assert.equal(await copyShare.innerText(), '1.5% of 3,468 matching entries');
+  await checkKpiGrid(page);
+  assert.deepEqual(await values.allTextContents(), [
+    '3,415', '817', '193', '1,129', '53', '2,205', '597', '484',
+  ]);
+  assert.equal(await faces.innerText(), 'Detected in 14.2%');
+  assert.equal(await faces.getAttribute('title'), '14.2% of 3,415');
+  await page.setViewportSize({ width: 721, height: 850 });
+  for (const text of [page.getByText('Photos with Faces', { exact: true }), faces]) {
+    assert.equal(await text.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    }), 1);
+  }
+  assert.equal(await copyShare.innerText(), '1.5% of 3,468');
 
   // Measure the update alone, independent of Strict Mode's initial effect replay.
   await page.evaluate(() => {
@@ -559,11 +662,22 @@ test('Culling updates its five cards with one summary query per filter change', 
     location.hash = '#/culling?sample=1&vc=1';
   });
   await total(page, '3,468');
-  assert.deepEqual(await values.allTextContents(), ['3,468', '830', '1,152', '53', '491']);
-  assert.equal(await copyShare.innerText(), '1.5% of 3,468 matching entries');
+  assert.deepEqual(await values.allTextContents(), [
+    '3,468', '830', '196', '1,152', '53', '2,247', '608', '491',
+  ]);
+  assert.equal(await faces.getAttribute('title'), '14.2% of 3,468');
+  assert.equal(await copyShare.innerText(), '1.5% of 3,468');
   const queries = await page.evaluate(() => window.__lrstatPerf.getReport().queries.map(q => q.name));
   assert.deepEqual(queries.filter(name => ['summaryKpis', 'developStats', 'cullingKpis'].includes(name)),
     ['cullingKpis']);
+
+  await page.goto(origin + '/#/culling?sample=1&media=videos');
+  await total(page, '132');
+  assert.deepEqual(await values.allTextContents(), [
+    '132', '29', '12', '38', '0', '77', '18', '17',
+  ]);
+  const videos = page.locator('.kpi-card').filter({ hasText: 'Videos with Faces' });
+  assert.equal(await videos.locator('.kpi-sub').innerText(), 'Detected in 12.9%');
 });
 
 test('one Explorer gesture adds one entry and Back restores the original Culling measure', async t => {
