@@ -39,6 +39,7 @@ const CHANGED_CATALOG = 'This history entry used a different catalog. Its filter
 export function useNavigationState(source: { readonly gearBrands: GearBrands }) {
   const [{ state: initial, warning }] = useState(() => parseUrlState(location.hash));
   const [state, setState] = useState(initial);
+  const [lensReport, setLensReport] = useState<string>();
   const [notice, setNotice] = useState(warning ? INVALID_LINK : '');
   const current = useRef(initial);
   const catalog = useRef('');
@@ -60,14 +61,16 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
 
   // Keep writes outside React updaters. Updates in one event see the last
   // committed action, even when the corresponding render is still pending.
-  const navigate = useCallback((change: Patch) => {
+  const navigate = useCallback((change: Patch, report?: string) => {
     const prev = current.current;
     const next = compact({ ...prev, ...(typeof change === 'function' ? change(prev) : change) });
     const url = href(next);
-    if (url === location.href) return;
-    history.pushState({ lrstat: catalog.current }, '', url);
+    if (url === location.href && report === history.state?.lensReport) return;
+    // The selected report belongs to this history entry, outside shared links.
+    history.pushState({ lrstat: catalog.current, lensReport: report }, '', url);
     current.current = next;
     setState(next);
+    setLensReport(report);
     setNotice('');
   }, [compact]);
 
@@ -80,11 +83,16 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const next = action === 'replace' || action === 'clear'
       ? createNavigation()
       : compact({ ...current.current, sample: action === 'sample' });
+    const savedReport = (action === 'restore' || action === 'sample') && id &&
+      history.state?.lrstat === id && next.tab === 'cleanup' && next.cleanup === 'lens'
+      ? history.state.lensReport : undefined;
+    const report = typeof savedReport === 'string' ? savedReport : undefined;
     if (action === 'replace' || action === 'clear') setNotice('');
     catalog.current = id;
-    history.replaceState({ lrstat: id }, '', href(next));
+    history.replaceState({ lrstat: id, lensReport: report }, '', href(next));
     current.current = next;
     setState(next);
+    setLensReport(report);
   }, [compact]);
 
   useEffect(() => {
@@ -98,6 +106,9 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       // A traversal can emit both events. Two different catalogs can have
       // identical fragments, so check the entry even when the hash is equal.
       const stale = catalog.current && history.state?.lrstat && history.state.lrstat !== catalog.current;
+      const report = catalog.current && history.state?.lrstat === catalog.current
+        ? history.state?.lensReport : undefined;
+      setLensReport(typeof report === 'string' ? report : undefined);
       if (location.hash === formatHash(current.current)) {
         if (event.type === 'popstate') setNotice(stale ? CHANGED_CATALOG : '');
         return;
@@ -115,7 +126,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       setState(next);
       const canonical = href(next);
       if (location.href !== canonical || !history.state?.lrstat) {
-        history.replaceState({ lrstat: catalog.current }, '', canonical);
+        history.replaceState({ lrstat: catalog.current, lensReport: stale ? undefined : report }, '', canonical);
       }
     }
     window.addEventListener('popstate', readLocation);
@@ -127,7 +138,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   }, [compact]);
 
   return {
-    state, navigate, bindCatalog, refreshGear, notice, dismissNotice: () => setNotice(''),
+    state, navigate, bindCatalog, refreshGear, lensReport, notice, dismissNotice: () => setNotice(''),
     tabHref: (tab: ActiveTab) => href({ ...state, tab }),
   };
 }

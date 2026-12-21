@@ -25,6 +25,142 @@ export function registerLensTests({
     return { page, panel };
   }
 
+  test('Gear opens exact lens reports across camera filters and restores the review queue', async t => {
+    const page = await openApp(t);
+    const label = 'Canon EF Studio 7';
+    const other = 'Canon EF Studio 70';
+    const file = snapshot('Gear lens reports.lrstat', 3, {
+      camera_raw: ['Canon EOS R5', 'Canon EOS R6', 'Canon EOS R5'],
+      camera_sn: ['A', 'B', 'A'],
+      lens_raw: [label, label, other],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    const cleanup = page.getByRole('link', { name: 'Cleanup Rules', exact: true });
+    await cleanup.click();
+    const panel = await openLenses(page);
+    const row = panel.getByRole('row').filter({ hasText: other });
+    await button(row, 'Skip for now').click();
+    const filter = panel.getByLabel('Filter lenses');
+    const search = panel.getByLabel('Search lenses', { exact: true });
+    await filter.selectOption('skipped');
+    await search.fill('Studio 70');
+    const source = button(row, /^Why this name/);
+    await source.click();
+    await button(page.getByRole('group', { name: 'Rule category' }), 'Camera Models').click();
+    await openLenses(page);
+    assert.equal(await search.inputValue(), 'Studio 70');
+    assert.equal(await source.getAttribute('aria-expanded'), 'true');
+
+    await page.goto(new URL('#/gear?cam=Canon+EOS+R5&v.lens=pct', page.url()).href);
+    const gearUrl = page.url();
+    const picker = button(page, 'Review lens reports');
+    const openReport = async () => {
+      await picker.click();
+      await page.getByRole('option', { name: label, exact: true }).click();
+    };
+    await openReport();
+    const back = button(panel, 'Back to Gear');
+    await back.waitFor();
+    assert.ok(await back.evaluate(el => el === document.activeElement));
+    assert.doesNotMatch(decodeURIComponent(page.url()), /Studio/);
+    await panel.getByRole('status').filter({ hasText: /^2 groups · 2 items$/ }).waitFor();
+    const cameras = await panel.locator('tbody tr td:first-child small').allTextContents();
+    assert.deepEqual(cameras.map(text => text.split(' · ')[0]).sort(), ['Canon EOS R5', 'Canon EOS R6']);
+    assert.equal(await row.count(), 0);
+    const specs = panel.getByRole('form', { name: 'Lens specifications' });
+    await button(panel, /^Specifications for .*Studio 7 · Canon EOS R5$/).click();
+    await specs.getByText(/2 items on 2 camera models/).waitFor();
+    await button(specs, 'Cancel').click();
+
+    await button(panel, /^Needs review \(2\)$/).click();
+    assert.equal(await button(panel, /^Restore skipped/).count(), 0);
+    const current = panel.getByRole('row').filter({ hasText: 'Canon EOS R5' });
+    await button(current, /^Skip for now$/).click();
+    await button(panel, /^Restore skipped \(1\)$/).click();
+    await panel.getByRole('status').filter({ hasText: /^2 groups · 2 items$/ }).waitFor();
+    await button(panel, /^All groups \(2\)$/).click();
+
+    await page.goBack();
+    await picker.waitFor();
+    assert.equal(page.url(), gearUrl);
+    await page.goForward();
+    await back.waitFor();
+    await back.click();
+    await picker.waitFor();
+    assert.equal(page.url(), gearUrl);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openReport();
+    const banner = panel.locator('.lens-handoff');
+    assert.ok(await banner.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await button(panel, 'Resume lens review').click();
+    await panel.getByRole('button', { name: 'Needs review (3)', pressed: true }).waitFor();
+    assert.equal(await filter.inputValue(), 'skipped');
+    assert.equal(await search.inputValue(), 'Studio 70');
+    assert.equal(await source.getAttribute('aria-expanded'), 'true');
+    assert.equal(await back.count(), 0);
+
+    const replacement = snapshot('Replacement lens reports.lrstat', 1, {
+      camera_raw: ['Canon EOS R5'], camera_sn: ['A'], lens_raw: [other],
+    });
+    await selectFile(page, replacement);
+    await page.locator('.brand-title').filter({ hasText: replacement.name }).waitFor();
+    await cleanup.click();
+    await openLenses(page);
+    await button(row, 'Skip for now').waitFor();
+    assert.equal(await filter.inputValue(), 'any');
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await source.getAttribute('aria-expanded'), 'false');
+    assert.equal(await back.count(), 0);
+    // Traverse Cleanup > Cameras, the replacement's Overview, then the
+    // old Gear handoff. Its history entry cannot restore the old report.
+    await page.evaluate(() => history.go(-3));
+    await page.getByText(/This history entry used a different catalog/).waitFor();
+    await button(row, 'Skip for now').waitFor();
+    assert.equal(await back.count(), 0);
+  });
+
+  test('Gear report history survives reload and shows groups after rename', async t => {
+    const page = await openApp(t);
+    const label = 'Canon EF Studio 7';
+    const renamed = 'Canon EF Workshop 7';
+    const file = snapshot('Gear rename.lrstat', 3, {
+      camera_raw: ['Canon EOS R5', 'Canon EOS R6', 'Canon EOS R5'],
+      camera_sn: ['A', 'B', 'A'],
+      lens_raw: [label, label, 'Canon EF Studio 70'],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: 'Gear & Optics', exact: true }).click();
+    const picker = button(page, /^Review lens reports$/);
+    await picker.click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+    const panel = page.getByRole('region', { name: /^Lenses$/ });
+    const reportCount = panel.getByRole('status').filter({ hasText: /^2 groups · 2 items$/ });
+    await reportCount.waitFor();
+
+    await page.reload();
+    await button(panel, /^Back to Gear$/).waitFor();
+    await reportCount.waitFor();
+    assert.doesNotMatch(decodeURIComponent(page.url()), /Studio/);
+    await button(panel, /^Rename Canon EF Studio 7 · Canon EOS R5$/).click();
+    await panel.getByLabel(/^Display name$/).fill(renamed);
+    await panel.getByText(/2 items would change/).waitFor();
+    await button(panel, /^Save global rename$/).click();
+    await button(panel, /^View 2 changed lens groups$/).click();
+    await reportCount.waitFor();
+    const changed = panel.getByRole('row').filter({ hasText: renamed });
+    assert.equal(await changed.count(), 2);
+    for (const row of await changed.all()) assert.match(await row.innerText(), /Last edit/);
+
+    await button(panel, /^Show lens reports$/).click();
+    await panel.getByText('No reports currently use this chart label.').waitFor();
+    await button(panel, /^Back to Gear$/).click();
+    await picker.click();
+    await page.getByRole('option', { name: renamed, exact: true }).waitFor();
+  });
+
   test('lens specifications apply across cameras and survive a failed save, history and reload', async t => {
     const page = await openApp(t);
     const file = snapshot('Shared optics.lrstat', 3, {

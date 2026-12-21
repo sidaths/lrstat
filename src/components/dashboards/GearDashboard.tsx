@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { EChartCard } from '../EChart';
+import { SearchableSelectDropdown } from '../SearchableSelectDropdown';
 import { countLabel } from './kpiText';
 import {
   duckdbEngine,
@@ -132,11 +133,13 @@ const EMPTY_DATA: GearData = {
 interface GearDashboardProps extends DashboardProps {
   gear: GearState;
   onGearChange: (patch: Partial<GearState>) => void;
+  onReviewLens?: (label: string) => void;
 }
 
 export function GearDashboard({
   gear: { cameraMode, lensMode },
   onGearChange,
+  onReviewLens,
   filters,
   theme,
   onCrossFilter,
@@ -307,6 +310,7 @@ export function GearDashboard({
   const { kpis } = data;
   const { topCamera, topLens } = kpis;
   const shareTitle = `Share of ${countLabel(kpis.totalShots, 'matching entry', 'matching entries')}`;
+  const reportLabels = [...new Set(data.lenses.map(row => row.x_val))];
   const { total, unknown, inferred } = data.lensCoverage;
   return (
     <>
@@ -422,7 +426,16 @@ export function GearDashboard({
           emptyMessage={
             !loading && data.lenses.length === 0 ? 'No matching lens data' : undefined
           }
-          headerRight={
+          headerRight={<>
+            {onReviewLens && !loading && reportLabels.length > 0 &&
+              <div>
+                <SearchableSelectDropdown id="gear-lens-report" value="" placeholder="Review lens reports"
+                  ariaLabel="Review lens reports" searchPlaceholder="Find a chart label…"
+                  groups={[{ id: 'reports', label: 'Lenses in this chart',
+                    options: reportLabels.map((label, index) => ({ value: String(index), label })),
+                  }]}
+                  onChange={index => onReviewLens(reportLabels[Number(index)])} />
+              </div>}
             <div className="segmented" role="group" aria-label="Top lenses scale">
               <button
                 type="button"
@@ -439,7 +452,7 @@ export function GearDashboard({
                 100%
               </button>
             </div>
-          }
+          </>}
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeLensesConfig)}
         />

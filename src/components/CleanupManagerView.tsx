@@ -176,7 +176,7 @@ function CleanupFieldEditor({
       </section>
 
       {field === 'lens'
-        ? <LensReview key={lensReview.snapshotId} {...lensReview} review={review} />
+        ? <LensReview key={lensReview.handoff?.label} {...lensReview} review={review} />
         : <CleanupReview field={field} pending={needs[field]} {...review} />}
     </div>
   );

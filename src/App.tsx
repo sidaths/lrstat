@@ -14,6 +14,7 @@ import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './li
 import { useCatalogSession } from './lib/useCatalogSession';
 import type { CatalogFile } from './lib/catalogSources';
 import { useNavigationState } from './lib/useNavigationState';
+import { useLensReviewState } from './lib/lensReviewState';
 import { configureExplorer } from './lib/explorerRules';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
 import { downloadBytesAsFile } from './lib/snapshotStore';
@@ -52,12 +53,13 @@ const EMPTY_OPTIONS = createEmptyFilterOptions();
 export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const routing = useNavigationState(duckdbEngine);
-  const { state: navigation, navigate, notice, dismissNotice, tabHref } = routing;
+  const { state: navigation, navigate, notice, dismissNotice, tabHref, lensReport } = routing;
   const { tab: activeTab, filters } = navigation;
   const session = useCatalogSession(routing);
   const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
   const metadata = catalog?.metadata ?? null;
   const snapshotId = catalog?.id ?? '';
+  const lensReviewState = useLensReviewState(snapshotId);
   const isSampleCatalog = catalog?.sample ?? false;
   const [facets, setFacets] = useState<{ revision: number; options: FilterOptions }>();
   const filterOptions = facets?.revision === revision ? facets.options : EMPTY_OPTIONS;
@@ -380,6 +382,7 @@ export function App() {
                   <GearDashboard
                     gear={navigation.gear}
                     onGearChange={patch => navigate(s => ({ gear: { ...s.gear, ...patch } }))}
+                    onReviewLens={label => navigate({ tab: 'cleanup', cleanup: 'lens' }, label)}
                     filters={filters}
                     theme={resolvedTheme}
                     onCrossFilter={handleCrossFilter}
@@ -450,6 +453,12 @@ export function App() {
                       snapshotId, profiles: workspace.lensProfiles ?? [], lensReceipt: session.lensReceipt,
                       specifications: workspace.lensSpecs ?? [], onChangeSpecs: session.changeLensSpecs,
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
+                      ...lensReviewState,
+                      handoff: lensReport ? {
+                        label: lensReport,
+                        back: () => navigate({ tab: 'gear' }),
+                        resume: () => navigate({ tab: 'cleanup', cleanup: 'lens' }),
+                      } : undefined,
                     }}
                     onChangeRules={session.changeRules}
                     cleanupReceipt={session.cleanupReceipt}
