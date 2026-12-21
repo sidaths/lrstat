@@ -832,6 +832,7 @@ test('global reset requires confirmation and only a confirmed reset retires came
   const warning = await dialog.innerText();
   assert.match(warning, /all catalogs/i);
   assert.match(warning, /lens decisions/i);
+  assert.match(warning, /lens specifications/i);
   assert.match(warning, /Camera Models/);
   assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).evaluate(b => document.activeElement === b), true);
   await page.keyboard.press('Escape');

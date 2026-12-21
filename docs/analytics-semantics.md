@@ -654,11 +654,14 @@ application retries the reference request.
 ### Photographer review
 
 **Cleanup Rules → Lenses** ranks groups by item count across the snapshot,
-including items outside dashboard filters. **Needs review** omits missing
-descriptions, saved decisions and a single consistent report from a fixed
-lens camera. A missing brand alone on that camera is insufficient evidence
-to ask the photographer for an identification. **All groups** remains
-available for inspecting or correcting it.
+including items outside dashboard filters. **Needs review** combines
+identification questions and incomplete ratings. Count each affected
+group once, even if both the focal range and maximum aperture are missing.
+A known model can still need specifications after a snapshot decision.
+A single consistent report from a fixed lens camera can lack a rating
+even though a missing brand alone would not prompt for identification.
+Omit missing descriptions and respect deliberate unresolved decisions.
+**All groups** remains available for inspecting or correcting them.
 
 **Same body** requires a named, confirmed lens on the same recorded
 camera and nonempty body serial, with matching focal and maximum aperture

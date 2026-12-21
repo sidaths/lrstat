@@ -155,17 +155,29 @@ importing a workspace or resetting rules clears this history.
 
 **Reset all cleanup rules** lists the categories it would restore to their
 defaults across every catalog in this workspace. The reset keeps snapshot
-lens decisions and cannot be undone. See [cleanup safety](docs/cleanup-safety.md).
+lens decisions and custom lens specifications. It cannot be undone.
+See [cleanup safety](docs/cleanup-safety.md).
 
 ### Review ambiguous lenses
 
 Open **Cleanup Rules → Lenses**. **Needs review** starts with the largest
-unresolved groups. If there are none, the panel opens **All groups**.
+groups needing identification or specifications. If there are none, the
+panel opens **All groups**.
 
 - Choose **Review** to identify a lens in this snapshot. Compare evidence
   from the same body, inspect possible matches or search **All lenses**.
   Other mounts stay available for adapted lenses. Type your own model or
   assign just a brand if the reference is incomplete.
+- Filter by **Missing specifications** to find incomplete ratings. Identify
+  the maker and model first if the report only gives a description like
+  “50mm”. Then choose **Specs**. Enter the type, focal length or zoom range
+  in mm, and the widest aperture available at each end of the lens. Leave
+  anything you don't know on **Automatic**. Remaining gaps stay pending.
+- Specifications apply to this model on every camera in every catalog in
+  this workspace. Check the current snapshot's affected count before saving.
+  **All groups → Custom specifications** finds your edits. Use **Clear
+  overrides** to restore automatic values. These changes leave your
+  recorded focal lengths and apertures intact.
 - **Edit scope** limits the decision by body and inclusive dates. Check
   the item count before saving. **Already correct** keeps the reported
   model immediately. **Decide now** accepts a unique same-body model.

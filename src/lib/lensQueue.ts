@@ -1,4 +1,5 @@
 import type { LensDecision } from '../types/photo';
+import { lensSpecKey } from './lensSpecOverrides';
 import { isMissingLens } from './lensEvidence';
 import type { LensReviewRow } from './lensReview';
 
@@ -11,9 +12,22 @@ export function canReview(row: Report) {
   return !!row.cameraRaw.trim() && row.cameraRaw !== 'Unknown' && !isMissingLens(row.lensRaw);
 }
 
+type SpecRow = Pick<LensReviewRow, 'model' | 'maker' | 'modelSource' | 'specs'> & { brand?: string };
+
+// A report can be identified but still lack its rated specifications.
+// Don't ask users to confirm the absence of traits or infer a projection.
+export function missingLensSpecs(row: SpecRow): string[] {
+  const { specs } = row;
+  if (!specs || isMissingLens(row.model)) return [];
+  const missing = [];
+  if (specs.focalMin === null || specs.focalMax === null || specs.observedFocal) missing.push('focal length');
+  if (specs.maxApWide === null || specs.maxApTele === null) missing.push('maximum aperture');
+  return missing;
+}
+
 // Coverage and identification are separate questions. A consistent fixed
 // lens report can be useful even when we cannot establish a manufacturer.
-export function pendingLenses<T extends Group & Pick<LensReviewRow, 'mount' | 'modelSource' | 'brandSource'>>(
+export function pendingLenses<T extends Group & SpecRow & Pick<LensReviewRow, 'mount' | 'modelSource' | 'brandSource'>>(
   rows: readonly T[],
 ) {
   const fixed = new Map<string, Set<string>>();
@@ -24,6 +38,10 @@ export function pendingLenses<T extends Group & Pick<LensReviewRow, 'mount' | 'm
     fixed.set(row.cameraRaw, reports);
   }
   return rows.filter(row => {
+    // A fixed camera can report a consistent name but omit the rating.
+    // Prompt for that gap when the user can edit or identify the model.
+    // Respect an explicit decision to leave an ambiguous report alone.
+    if (missingLensSpecs(row).length && (lensSpecKey(row) || (!row.decisionId && canReview(row)))) return true;
     if (row.decisionId || !canReview(row)) return false;
     const reports = fixed.get(row.cameraRaw);
     if (reports?.size === 1) return false;

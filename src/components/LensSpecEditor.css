@@ -1,0 +1,95 @@
+.lens-spec-editor {
+  container: lens-spec-editor / inline-size;
+}
+
+.lens-spec-editor .camera-editor-body {
+  gap: 11px;
+}
+
+.lens-spec-heading {
+  overflow-wrap: anywhere;
+}
+
+.lens-spec-scope {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: var(--radius-sm);
+}
+
+.lens-spec-type,
+.lens-spec-field {
+  display: grid;
+  min-inline-size: 0;
+  gap: 4px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.lens-spec-type > label,
+.lens-spec-field > legend {
+  font-weight: 600;
+}
+
+.lens-spec-field > legend {
+  padding: 0;
+  margin-block-end: 3px;
+}
+
+.lens-spec-editor .select {
+  inline-size: 100%;
+  min-block-size: 36px;
+  margin-block-start: 2px;
+  font-size: 13px;
+}
+
+.lens-spec-numbers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-block-start: 4px;
+}
+
+.lens-spec-numbers.is-range {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+
+.lens-spec-numbers label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.lens-spec-editor .camera-save {
+  justify-content: end;
+  padding: 9px 12px;
+}
+
+.lens-spec-footer .btn-danger-ghost {
+  margin-inline-end: auto;
+}
+
+.lens-spec-footer .error-banner {
+  margin: 0;
+  font-size: 13px;
+}
+
+@container lens-spec-editor (width < 360px) {
+  .lens-spec-editor .select {
+    font-size: 16px;
+  }
+
+  .lens-spec-footer .btn-danger-ghost {
+    inline-size: 100%;
+  }
+}
+
+@container lens-spec-editor (width < 315px) {
+  .lens-spec-numbers.is-range {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 const reported = 'Sigma 85mm F1.4 DG HSM Art';
 const camera = 'ILCE-7RM3';
@@ -23,6 +24,161 @@ export function registerLensTests({
     await button(panel, review).waitFor();
     return { page, panel };
   }
+
+  test('lens specifications apply across cameras and survive a failed save, history and reload', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Shared optics.lrstat', 3, {
+      camera_raw: ['Canon EOS R5', 'Canon EOS R6', 'Canon EOS R6'],
+      camera_sn: ['A', 'B', 'B'],
+      lens_raw: ['Canon EF Studio 7', 'Canon EF Studio 7', 'Canon EF Studio 8'],
+      focal_length: [28, 30, 35],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    const panel = await openLenses(page);
+    const before = await readWorkspace(page);
+    const pending = n => button(panel, 'Needs review (' + n + ')').waitFor();
+    await pending(3);
+    await panel.getByLabel('Filter lenses').selectOption('specs');
+    const edit = button(panel, /^Specifications for .*Studio 7 · Canon EOS R5$/);
+    const form = panel.getByRole('form', { name: 'Lens specifications' });
+    await edit.click();
+    await form.getByText(/2 items on 2 camera models/).waitFor();
+    await button(form, /^Cancel$/).click();
+    assert.ok(await edit.evaluate(el => el === document.activeElement));
+    await edit.click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const save = button(form, /^Save specifications$/);
+    await form.getByLabel('Focal length mode').selectOption('range');
+    await form.getByLabel('Wide focal length (mm)').fill('70');
+    await form.getByLabel('Telephoto focal length (mm)').fill('35');
+    await save.click();
+    await form.getByRole('alert').filter({ hasText: /wide to telephoto/ }).waitFor();
+    await form.getByLabel('Wide focal length (mm)').fill('20');
+    await form.getByLabel('Rated maximum aperture mode').selectOption('range');
+    await form.getByLabel('Wide maximum aperture (f-number)').fill('3.2');
+    const tele = form.getByLabel('Telephoto maximum aperture (f-number)');
+    await tele.fill('4.5');
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await failNextWorkspaceWrite(page);
+    await save.click();
+    await form.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
+    assert.equal(await tele.inputValue(), '4.5');
+    assert.deepEqual(await readWorkspace(page), before);
+    await save.click();
+    await pending(1);
+    await button(panel, /^Specifications for .*Studio 8/).waitFor();
+    const saved = await readWorkspace(page);
+    assert.deepEqual(saved.lensProfiles, before.lensProfiles);
+    assert.deepEqual(saved.lensSpecs, [
+      { maker: 'Canon', model: 'Canon EF Studio 7', focal: [20, 35], maxAp: [3.2, 4.5] },
+    ]);
+    await button(panel, /^Undo$/).click();
+    await pending(3);
+    assert.deepEqual(await readWorkspace(page), before);
+    await button(panel, /^Redo$/).click();
+    await pending(1);
+    assert.deepEqual(await readWorkspace(page), saved);
+    await page.reload();
+    await pending(1);
+    await page.setViewportSize({ width: 1320, height: 900 });
+    await button(page, /^More actions$/).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Export Workspace' }).click();
+    const buffer = await readFile(await (await download).path());
+    assert.deepEqual(JSON.parse(buffer).lensSpecs, saved.lensSpecs);
+    await button(panel, /^All groups \(3\)$/).click();
+    await panel.getByLabel('Filter lenses').selectOption('custom');
+    await panel.getByText(/^2 groups · 2 items$/).waitFor();
+    await button(panel, /^Specifications for .*Studio 7 · Canon EOS R6$/).click();
+    assert.equal(await tele.inputValue(), '4.5');
+    await button(form, /^Clear overrides$/).click();
+    await pending(3);
+    assert.deepEqual((await readWorkspace(page)).lensSpecs, []);
+    await page.locator('input[accept*=".json"]').setInputFiles({
+      name: 'settings.lrstat-workspace', mimeType: 'application/json', buffer,
+    });
+    await pending(1);
+    await page.getByRole('link', { name: /^Gear & Optics$/ }).click();
+    await button(page, /^Open Prime vs\. Zoom in Chart Explorer$/).click();
+    const csvDownload = page.waitForEvent('download');
+    await button(page, /^Download underlying data as CSV$/).click();
+    const csv = await readFile(await (await csvDownload).path(), 'utf8');
+    const [header, ...lines] = csv.trim().split(/\r?\n/);
+    const count = header.split(',').indexOf('row_count');
+    const zoom = lines.filter(line => line.includes('"Zoom"'));
+    assert.equal(zoom.length, 1);
+    assert.equal(Number(zoom[0].split(',')[count]), 2);
+    const snapshotDownload = page.waitForEvent('download');
+    await button(page, /^Download \.lrstat snapshot$/).click();
+    assert.deepEqual(await readFile(await (await snapshotDownload).path()), file.buffer);
+
+    // A different snapshot and body can vary the capitalization. The saved
+    // definition still belongs to this model, independent of the first file.
+    const another = snapshot('Other catalog.lrstat', 1, {
+      camera_raw: ['Canon EOS R3'], camera_sn: ['C'], lens_raw: ['Canon EF STUDIO 7'],
+    });
+    await selectFile(page, another);
+    await page.locator('.brand-title').filter({ hasText: another.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    await openLenses(page);
+    await pending(0);
+    await button(panel, /^Specifications for .*STUDIO 7 · Canon EOS R3$/).click();
+    assert.equal(await tele.inputValue(), '4.5');
+    await form.getByText(/1 item on 1 camera model/).waitFor();
+  });
+
+  test('lens specifications disclose automatic values that would conflict with a prime', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Automatic optics.lrstat', 1, {
+      camera_raw: ['Canon EOS R5'], lens_raw: ['Canon EF Studio 20-35mm f/3.2-4.5'],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    const panel = await openLenses(page);
+    await button(panel, /^Specifications for .*Studio/).click();
+    const form = panel.getByRole('form', { name: 'Lens specifications' });
+    await form.getByText(/20–35 mm · Inferred/).waitFor();
+    await form.getByLabel('Lens type').selectOption('Prime');
+    await form.getByText(/Incompatible focal length will be cleared/).waitFor();
+    await form.getByText(/Variable maximum aperture will be cleared/).waitFor();
+    await button(form, /^Save specifications$/).click();
+    await button(panel, /^Needs review \(1\)$/).waitFor();
+    await panel.getByText(/^Missing focal length and maximum aperture$/).waitFor();
+  });
+
+  test('lens specifications require an identity and partial edits keep remaining gaps pending', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Unresolved optics.lrstat', 1, { camera_raw: ['Canon EOS R5'], lens_raw: ['50mm'] });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    const panel = await openLenses(page);
+    await panel.getByText(/Identify the model and maker first/).waitFor();
+    assert.equal(await button(panel, /^Specifications for /).count(), 0);
+    await button(panel, /^Review 50mm · Canon EOS R5$/).click();
+    await panel.getByLabel(/^Lens model$/).fill('Studio Series 7');
+    await panel.getByLabel(/^Lens brand$/).fill('Acme');
+    await button(panel, /^Save decision$/).click();
+    const edit = button(panel, /^Specifications for Studio Series 7/);
+    const form = panel.getByRole('form', { name: 'Lens specifications' });
+    await panel.getByText(/^Missing focal length and maximum aperture$/).waitFor();
+    await edit.click();
+    await form.getByLabel('Focal length mode').selectOption('single');
+    await form.getByLabel('Focal length (mm)').fill('50');
+    await button(form, /^Save specifications$/).click();
+    await panel.getByText(/^Missing maximum aperture$/).waitFor();
+    await edit.click();
+    await form.getByLabel('Rated maximum aperture mode').selectOption('single');
+    await form.getByLabel('Rated maximum aperture (f-number)').fill('1.8');
+    await button(form, /^Save specifications$/).click();
+    await button(panel, /^Needs review \(0\)$/).waitFor();
+    assert.deepEqual((await readWorkspace(page)).lensSpecs, [
+      { maker: 'Acme', model: 'Studio Series 7', focal: [50, 50], maxAp: [1.8, 1.8] },
+    ]);
+  });
 
   test('a failed lens decision keeps the draft and Undo and Redo restore the exact snapshot profile', async t => {
     const { page, panel } = await openSampleLenses(t);

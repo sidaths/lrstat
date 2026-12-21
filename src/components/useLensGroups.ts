@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { queryReviewValues } from '../lib/cleanupReview';
 import { duckdbEngine } from '../lib/duckdbEngine';
-import { lensGroupId, pendingLenses } from '../lib/lensQueue';
+import { lensSpecKey } from '../lib/lensSpecOverrides';
+import { lensGroupId, missingLensSpecs, pendingLenses } from '../lib/lensQueue';
 import type { LensReviewRow } from '../lib/lensReview';
 import type { LensProfile } from '../types/photo';
 import { lensShortcut, useLensChoices } from './LensChoices';
@@ -50,7 +51,15 @@ export function useLensGroups({ revision, rules, decisions }: ReviewConfig, prof
   const pending = useMemo(() => new Set(pendingLenses(rows)), [rows]);
   const groups = useMemo(() => current?.data?.inputs.map(group => {
     const needsReview = pending.has(group.row);
-    return { ...group, pending: needsReview, shortcut: needsReview ? lensShortcut(group.row, choices) : undefined };
+    const specKey = lensSpecKey(group.row);
+    const missing = missingLensSpecs(group.row);
+    // A model with incomplete optics needs specifications, not another
+    // identity shortcut. Keep suggestions for unresolved reports.
+    const identify = needsReview && !specKey;
+    return {
+      ...group, pending: needsReview, specKey, missing, identify,
+      shortcut: identify ? lensShortcut(group.row, choices) : undefined,
+    };
   }) ?? [], [current, choices, pending]);
   const assigned = useMemo(() => new Map(rows.flatMap(row =>
     row.decisionId ? [[row.decisionId, row] as const] : [])), [rows]);

@@ -39,7 +39,8 @@ export function identification(row: LensReviewRow, decision?: LensDecision) {
 }
 
 export function LensRow({ row, value, rules, shortcut, before, changed, selected, disabled, edit, rename,
-  open, toggle, inspect, quick, skip, personal }: Actions & {
+  open, toggle, inspect, quick, skip, personal, missing, editSpecs }: Actions & {
+  missing: string[]; editSpecs?: () => void;
   row: LensReviewRow; value: ReviewRow; rules: FieldCleanupRules;
   shortcut?: ReturnType<typeof lensShortcut>; before?: ReviewRow; personal: boolean;
   rename: () => void; open: boolean; toggle: () => void; inspect: (step: ReviewStep) => void;
@@ -67,6 +68,10 @@ export function LensRow({ row, value, rules, shortcut, before, changed, selected
         {identification(row, decision)}
         {(name !== row.model || before && before.name !== before.lens!.model) &&
           <small>Chart label · {before && before.name !== name && <>{before.name} → </>}{name}</small>}
+        {missing.length > 0 && <small>
+          Missing {missing.join(' and ')}{!editSpecs && ' · Identify the model and maker first'}
+        </small>}
+        {row.specs?.specSource === 'user' && <small>Custom specifications</small>}
         <LensSource row={value} rules={rules} open={open} toggle={toggle} disabled={disabled} />
         {shortcut && <small className="camera-origin">
           <button type="button" disabled={disabled || !personal} onClick={edit}>{shortcut.label}</button>
@@ -79,6 +84,10 @@ export function LensRow({ row, value, rules, shortcut, before, changed, selected
             title={shortcut.model + ' · ' + scope} disabled={disabled}
             onClick={() => quick(shortcut.model!, shortcut.brand)}>Decide now</button>}
           <div className="lens-common-actions">
+            {editSpecs && <button type="button" className={'btn btn-sm' + (missing.length ? ' btn-primary' : '')}
+              disabled={disabled} onClick={editSpecs} data-lens-specs={value.id}
+              aria-label={'Specifications for ' + row.model + ' · ' + lensScope(value)}
+              title="Edit specifications for this model across all cameras">Specs</button>}
             {canReview(row) && <button type="button" className="btn btn-sm" data-lens-row={value.id}
               aria-label={action + ' ' + identity} disabled={disabled || !personal} onClick={edit}
               title="Decide for this snapshot">{action}</button>}

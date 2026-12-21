@@ -44,7 +44,7 @@ it('opens the requested Cleanup field without editing any rules', () => {
   const html = renderToStaticMarkup(createElement(CleanupManagerView, {
     rules: createDefaultCleanupRules(),
     needs: buildCleanupNeeds([], [], [{ raw: 'Atlantis', name: 'Atlantis' }]),
-    lensReview: { snapshotId: '', defaultName: '', profiles: [], onChange: async () => {} },
+    lensReview: { snapshotId: '', defaultName: '', profiles: [], specifications: [], onChange: async () => {}, onChangeSpecs: async () => {} },
     cleanupReceipt: undefined, reverseCleanupEdit: async () => {},
     field: 'country', onChangeField: () => {}, onChangeRules: async () => {},
   }));

@@ -3,6 +3,8 @@ import { Globe2, SlidersHorizontal } from 'lucide-react';
 import type { ReviewRow } from '../lib/cleanupReview';
 import { bodyOptions, canDecideNow, lensGroupId, sameReport } from '../lib/lensQueue';
 import type { LensReviewRow } from '../lib/lensReview';
+import { lensSpecKey, type LensSpecOverride } from '../lib/lensSpecOverrides';
+import { LensSpecEditor } from './LensSpecEditor';
 import type { LensReceipt } from '../lib/useCatalogSession';
 import type { LensDecision, LensProfile } from '../types/photo';
 import type { ReviewStep } from './CleanupSteps';
@@ -23,18 +25,22 @@ export interface LensReviewProps {
   defaultName: string;
   profiles: LensProfile[];
   lensReceipt?: LensReceipt;
+  specifications: readonly LensSpecOverride[];
+  onChangeSpecs: (model: string, maker: string, value: LensSpecOverride | null) => Promise<void>;
   onChange: (profile: LensProfile, label?: string) => Promise<void>;
 }
 
-type Selection = { target: DecisionTarget } | { rename: ReviewRow } | 'reuse';
+type Selection = { specs: LensReviewRow } | { target: DecisionTarget } | { rename: ReviewRow } | 'reuse';
 type View = 'review' | 'all' | 'decisions' | 'rules';
 const filters = {
-  review: { any: 'All pending', strong: 'Same body', possible: 'Possible matches', skipped: 'Skipped for now' },
-  all: { any: 'All groups', named: 'Renamed', assigned: 'Has a decision', missing: 'Unknown brand' },
+  review: { any: 'All pending', specs: 'Missing specifications', strong: 'Same body', possible: 'Possible matches', skipped: 'Skipped for now' },
+  all: { any: 'All groups', specs: 'Missing specifications', custom: 'Custom specifications', named: 'Renamed', assigned: 'Has a decision', missing: 'Unknown brand' },
   decisions: { any: 'All decisions', active: 'Enabled', inactive: 'Disabled', unresolved: 'Left unresolved' },
 };
 
-export function LensReview({ snapshotId, defaultName, profiles, onChange, lensReceipt, review }:
+export function LensReview({
+  snapshotId, defaultName, profiles, onChange, lensReceipt, review, specifications, onChangeSpecs,
+}:
   LensReviewProps & { review: ReviewConfig }) {
   const { receipt, revision, rules, applying } = review;
   const profile = profiles.find(p => p.snapshotId === snapshotId) ?? { name: defaultName, snapshotId, decisions: [] };
@@ -51,6 +57,9 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
   const selection = editor?.revision === revision ? editor.selection : undefined;
   const target = selection && selection !== 'reuse' && 'target' in selection ? selection.target : undefined;
   const rename = selection && selection !== 'reuse' && 'rename' in selection ? selection.rename : undefined;
+  const specRow = selection && selection !== 'reuse' && 'specs' in selection ? selection.specs : undefined;
+  const editingKey = specRow && lensSpecKey(specRow);
+  const affected = editingKey ? rows.filter(row => lensSpecKey(row) === editingKey) : [];
   const [saving, setSaving] = useState(false);
   const busy = applying || saving;
   const [error, setError] = useState('');
@@ -72,12 +81,13 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
     (filter === 'any' || (filter === 'active' && d.enabled) || (filter === 'inactive' && !d.enabled) ||
       (filter === 'unresolved' && d.unresolved)) &&
     matches(d.cameraRaw, d.lensRaw, decisionScope(d), outcome(d)));
-  const matching = groups.filter(({ id, value, row, pending, shortcut }) => {
+  const matching = groups.filter(({ id, value, row, pending, shortcut, missing }) => {
     if (changesOnly) return previous.has(id);
     if (view === 'review') {
       if (!pending || skipped.has(id) !== (filter === 'skipped')) return false;
       if (filter === 'strong' && !shortcut?.strongCount || filter === 'possible' && !shortcut?.possibleCount) return false;
     }
+    if (filter === 'specs' && !missing.length || filter === 'custom' && row.specs?.specSource !== 'user') return false;
     if (filter === 'assigned' && !row.decisionId || filter === 'named' && value.name === value.raw ||
       filter === 'missing' && row.brand !== 'Unknown') return false;
     return matches(value.raw, value.key, value.name, row.brand, row.mount, lensScope(value), shortcut?.label,
@@ -113,10 +123,10 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
   const table = useRef<HTMLDivElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
-  const restore = useRef<{ id: string; index: number; top: number } | 'history' | null>(null);
-  function remember(index: number) {
+  const restore = useRef<{ id: string; index: number; top: number; specs: boolean } | 'history' | null>(null);
+  function remember(index: number, specs = false) {
     const id = inDecisions ? visibleDecisions[index].id : visible[index].id;
-    restore.current = { id, index, top: table.current?.scrollTop ?? 0 };
+    restore.current = { id, index, top: table.current?.scrollTop ?? 0, specs };
   }
   useLayoutEffect(() => {
     if (!restore.current || selection || busy || loading || failure || error) return;
@@ -128,9 +138,11 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
       const list = table.current.querySelectorAll<HTMLTableRowElement>('tbody tr[aria-current]');
       // Sorting can move an edited row. If it left the queue, continue
       // at its former position instead.
-      const retained = Array.from(table.current.querySelectorAll<HTMLButtonElement>('[data-lens-row]'))
-        .find(button => button.dataset.lensRow === saved.id);
-      const next = retained ?? list[Math.min(saved.index, list.length - 1)]?.querySelector<HTMLButtonElement>('[data-lens-row]');
+      const selector = saved.specs ? '[data-lens-specs]' : '[data-lens-row]';
+      const retained = Array.from(table.current.querySelectorAll<HTMLButtonElement>(selector))
+        .find(button => (button.dataset.lensSpecs ?? button.dataset.lensRow) === saved.id);
+      const next = retained ?? list[Math.min(saved.index, list.length - 1)]
+        ?.querySelector<HTMLButtonElement>('[data-lens-specs], [data-lens-row]');
       table.current.scrollTop = saved.top;
       (next ?? searchBox.current)?.focus({ preventScroll: true });
       next?.scrollIntoView({ block: 'nearest' });
@@ -142,7 +154,7 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
     if (table.current) table.current.scrollTop = 0;
   }
   function open(selection: Selection, index?: number) {
-    if (index !== undefined) remember(index);
+    if (index !== undefined) remember(index, selection !== 'reuse' && 'specs' in selection);
     else if (!editor) restore.current = 'history';
     if (view === 'rules') changeView('decisions');
     else setTab(view);
@@ -197,16 +209,17 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
     rules: { label: 'Lens rules' },
   };
   const summary = inRules ? 'Use the pencil to edit a rule. Toggles and deletions take effect immediately.'
+    : specRow ? 'Specifications follow this lens model across camera bodies.'
     : rename ? 'Preview the effects of a global rename before saving.'
     : selection === 'reuse' ? 'Choose which decisions to copy into this snapshot.'
     : target ? 'Choose an identification and check which items it covers.'
     : inDecisions ? 'Decisions for this snapshot · ' + profile.name
     : !pending && values ? 'No lenses need review · Select a source to see each step'
-    : inReview ? 'Check unresolved lenses across the whole snapshot.'
+    : inReview ? 'Check lens identities and missing specifications across the whole snapshot.'
     : 'Review for this snapshot or rename across all catalogs.';
   return <PanelCard className="camera-review lens-review" title="Lenses" ariaLabel="Lenses"
     subtitle={summary} onEscape={selection && !busy ? close : undefined}
-    headerRight={rename || inRules ? <span className="camera-scope"><Globe2 size={14} /> Applies to all catalogs</span>
+    headerRight={rename || inRules || specRow ? <span className="camera-scope"><Globe2 size={14} /> Applies to all catalogs</span>
       : selection ? <span className="camera-scope">This snapshot only</span>
       : <ReviewSearch label={inDecisions ? 'Search decisions' : 'Search lenses'} value={search}
           input={searchBox} filtered={changesOnly} change={text => { setSearch(text); setChangedRevision(undefined); }} />}>
@@ -233,7 +246,7 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
           {changesOnly ? 'Show all' : 'View ' + previous.size + ' changed lens ' + (previous.size === 1 ? 'group' : 'groups')}
         </button>}
       </div>}
-      <ReviewHistory history={historyRef} label="Lens" action={history?.action} personal={!!lensReceipt}
+      <ReviewHistory history={historyRef} label="Lens" action={history?.action} personal={!!lensReceipt && !lensReceipt.specKey}
         disabled={busy} reverse={reverse} />
     </div>}
     {!personal && <p role="status">This browser cannot identify the snapshot. Lens decisions are unavailable.</p>}
@@ -270,17 +283,19 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
                 <DecisionRow key={d.id} decision={d} count={assigned.get(d.id)?.count ?? 0}
                   disabled={busy || !!selection} changed={recent.includes(d)}
                   selected={target?.decision === d} edit={() => edit(d, index)} />)
-              : visible.map(({ id, row, value, shortcut, pending }, index) => {
+              : visible.map(({ id, row, value, shortcut, specKey, missing, identify }, index) => {
                 const choice = value.lens!.choice;
                 const before = applied ? previous.get(id) : undefined;
                 return <LensRow key={id} row={row} value={value} rules={rules.lens} shortcut={shortcut} personal={personal}
-                  before={before} changed={!!before || !!choice && recent.includes(choice)}
-                  selected={target?.row === row || rename === value} disabled={busy || !!selection}
+                  missing={missing} editSpecs={specKey ? () => open({ specs: row }, index) : undefined}
+                  before={before} changed={!!before || !!choice && recent.includes(choice) ||
+                    !!specKey && applied && lensReceipt?.specKey === specKey}
+                  selected={target?.row === row || rename === value || specRow === row} disabled={busy || !!selection}
                   open={expanded === id && !selection} toggle={() => setExpanded(expanded === id ? undefined : id)}
                   inspect={s => { setStep(s); setTab('rules'); }}
                   edit={() => open({ target: { row, decision: choice } }, index)}
                   rename={() => open({ rename: value }, index)}
-                  quick={personal && pending && canDecideNow(row, decisions)
+                  quick={personal && identify && canDecideNow(row, decisions)
                     ? (model, brand) => decide(row, index, model, brand) : undefined}
                   skip={inReview && filter !== 'skipped' ? () => {
                     remember(index); setSkipped(new Set(skipped).add(id));
@@ -295,6 +310,20 @@ export function LensReview({ snapshotId, defaultName, profiles, onChange, lensRe
             </tbody>
           </table>
         </div>
+        {specRow && editingKey && <LensSpecEditor key={editingKey} row={specRow}
+          current={specifications.find(spec => lensSpecKey(spec) === editingKey)}
+          affectedCount={affected.reduce((n, row) => n + row.count, 0)}
+          cameraCount={new Set(affected.map(row => row.cameraRaw)).size}
+          busy={busy} onCancel={close} onSave={async value => {
+            setSaving(true);
+            try {
+              const { model, maker = specRow.brand } = specRow.specs?.identity ?? specRow;
+              await onChangeSpecs(model, maker, value);
+              close();
+            } finally {
+              setSaving(false);
+            }
+          }} />}
         {target && <LensDecisionEditor key={target.decision?.id ?? lensGroupId(target.row!)}
           target={target} rows={rows} profile={profile} choices={choices}
           busy={busy} error={error} clearError={() => setError('')} cancel={close} save={saveProfile} edit={edit} />}

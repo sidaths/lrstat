@@ -46,7 +46,7 @@ function ResetCleanupRules({ fields, disabled, reset }: {
           This restores the default rules for all catalogs in this workspace.
           You will lose your changes to <strong>{fields.map(f => categoryTitles[f]).join(', ')}</strong>.
         </p>
-        <p>Snapshot lens decisions stay in place. You cannot undo this reset.</p>
+        <p>Snapshot lens decisions and custom lens specifications stay in place. You cannot undo this reset.</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={() => dialog.current?.close()}>Cancel</button>
           <button type="button" className="btn btn-danger-ghost" disabled={disabled}

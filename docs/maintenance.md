@@ -10,10 +10,10 @@ choice of when to publish a change in the session.
 | Request | What must succeed first | Effect on navigation |
 | --- | --- | --- |
 | Open a Lightroom file or snapshot | Prepare a separate worker and save its snapshot | Preserve a bookmark on first import. Reset filters on replacement. |
-| Restore the cache | Open the selected generation and apply its lens profile | Restore the requested view and check the local history fingerprint. |
+| Restore the cache | Open the selected generation and apply its lens profile and the workspace's lens specifications | Restore the requested view and check the local history fingerprint. |
 | Open the sample | Load the bundled bytes without writing the cache | Bind the sample view. Exiting reloads the ordinary boot path. |
 | Clear a real catalog | Remove the active cache entry | Release the worker and clear the view. |
-| Edit cleanup, change a lens assignment or import a workspace | Validate the settings and complete the [cleanup transaction](cleanup-safety.md) | Re-evaluate gear membership using the committed rules. |
+| Edit cleanup, change a lens assignment or specification, or import a workspace | Validate the settings and complete the [cleanup transaction](cleanup-safety.md) | Re-evaluate gear membership using the committed rules. |
 
 [Source readers](../src/lib/catalogSources.ts) populate a candidate. An
 existing snapshot has a fingerprint before loading. A Lightroom import
