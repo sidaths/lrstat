@@ -47,6 +47,14 @@ storage. If the browser blocks local storage, you can connect for the
 current tab. When the token expires or Drive rejects it, **Reconnect**
 asks Google for a new token and passes your remembered email.
 
+Google sets the [user access token lifetime](https://docs.cloud.google.com/docs/authentication/token-types#user-access-tokens).
+LRStat uses the full `expires_in` returned at sign-in, subject to earlier
+revocation. Reloading or opening a second tab keeps the original deadline.
+The browser-only [token model](https://developers.google.com/identity/oauth2/web/guides/use-token-model#token_expiration)
+requires a user action to request another token. LRStat does not keep a
+refresh token. A server exchanging authorization codes and storing refresh
+tokens would be a separate design and would change the privacy model.
+
 - **Sign out** clears the saved Drive connection and remembered account
   from this browser. It leaves the Google authorization in place.
 - **Disconnect Google Drive** asks Google to revoke LRStat's access and
