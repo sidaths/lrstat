@@ -1220,7 +1220,9 @@ export class DuckDbEngine {
       // The selector can derive all three counts without a fresh query
       // while only exposure selections change.
       const exposureCond = buildFacetCondition(filters, {
-        isoBucket: null, apertureBucket: null, shutterBucket: null,
+        isoBuckets: [], isoBucketsMatchNone: false,
+        apertureBuckets: [], apertureBucketsMatchNone: false,
+        shutterBuckets: [], shutterBucketsMatchNone: false,
       });
       const countryCond = buildFacetCondition(filters, {
         countries: [],

@@ -574,7 +574,7 @@ export function GearDashboard({
             ? 'No matching aperture data'
             : undefined
         }
-        onPointClick={(p) => onCrossFilter({ apertureBucket: p.name })}
+        onPointClick={(p) => onCrossFilter({ apertureBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(APERTURE_CONFIG)}
       />
 
@@ -590,7 +590,7 @@ export function GearDashboard({
             ? 'No matching shutter speed data'
             : undefined
         }
-        onPointClick={(p) => onCrossFilter({ shutterBucket: p.name })}
+        onPointClick={(p) => onCrossFilter({ shutterBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(SHUTTER_CONFIG)}
       />
 
@@ -604,7 +604,7 @@ export function GearDashboard({
         emptyMessage={
           !loading && data.isos.length === 0 ? 'No matching ISO data' : undefined
         }
-        onPointClick={(p) => onCrossFilter({ isoBucket: p.name })}
+        onPointClick={(p) => onCrossFilter({ isoBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(ISO_CONFIG)}
       />
 
@@ -625,7 +625,7 @@ export function GearDashboard({
             const fl = heatmap.focalLengths[Number(p.value[0])];
             const ap = heatmap.apertures[Number(p.value[1])];
             if (fl && ap) {
-              onCrossFilter({ focalLength35mmBucket: fl, apertureBucket: ap });
+              onCrossFilter({ focalLength35mmBucket: fl, apertureBuckets: [ap] });
             }
           }
         }}

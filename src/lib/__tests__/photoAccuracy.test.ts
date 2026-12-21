@@ -34,8 +34,39 @@ it('groups stored APEX durations at nominal boundaries without rounding the medi
     expect(result.map(row => [row.x_val, row.row_count])).toEqual([
       ['<=1/2000s', 1], ['>1/2000–1/500s', 1], ['>1/500–1/125s', 1], ['>1/125–1/30s', 1],
     ]);
-    expect(await engine.queryFilterCount({ ...defaults, shutterBucket: '>1/500–1/125s' })).toBe(1);
+    expect(await engine.queryFilterCount({ ...defaults, shutterBuckets: ['>1/500–1/125s'] })).toBe(1);
     expect(result[0].x_median).toBe((seconds[1] + seconds[2]) / 2);
+  } finally {
+    close();
+  }
+});
+
+it('combines exposure ranges within fields and intersects fields with focal length', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  for (const row of createAnalyticsCatalog()) encoder.append(row);
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const selected = {
+      ...defaults,
+      apertureBuckets: ['f/1.8–2.0', 'f/3.2–4.0'],
+      isoBuckets: ['<=100', '250–400'],
+      shutterBuckets: ['>1/2000–1/500s', '>1/500–1/125s'],
+    };
+    expect(await engine.queryFilterCount(selected)).toBe(5);
+    expect(await engine.queryFilterCount({
+      ...selected, apertureBuckets: ['f/1.8–2.0', 'Unknown'],
+    })).toBe(3);
+    expect(await engine.queryFilterCount({
+      ...selected, shutterBuckets: ['>1/500–1/125s', 'Unknown'],
+    })).toBe(3);
+    expect(await engine.queryFilterCount({
+      ...selected, focalLength35mmBucket: '50–69 mm',
+    })).toBe(4);
+
+    for (const key of ['apertureBucketsMatchNone', 'isoBucketsMatchNone', 'shutterBucketsMatchNone'] as const) {
+      expect(await engine.queryFilterCount({ ...selected, [key]: true })).toBe(0);
+    }
+    expect(await engine.queryFilterCount({ ...defaults, isoBuckets: ['Unknown'] })).toBe(1);
   } finally {
     close();
   }
@@ -123,7 +154,7 @@ describe('photographic metadata in stored catalog rows', () => {
     expect(rows.map(row => [row.x_val, row.row_count])).toEqual([
       ['<=1/2000s', 1], ['>1/2000–1/500s', 1], ['>1/500–1/125s', 1], ['>1–10s', 1], ['>10s', 1],
     ]);
-    expect(await engine.queryFilterCount({ ...defaults, shutterBucket: '>1/500–1/125s' })).toBe(1);
+    expect(await engine.queryFilterCount({ ...defaults, shutterBuckets: ['>1/500–1/125s'] })).toBe(1);
   });
 });
 

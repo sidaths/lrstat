@@ -29,6 +29,8 @@ export interface CheckboxSectionConfig {
   gear?: 'brand' | 'model';
   modelBrands?: ModelBrands;
   showBulkActions?: boolean;
+  /** Removing this restriction can also include entries with no recorded value. */
+  unrestricted?: { label: string; count: number };
 }
 
 export interface RangeSectionConfig {
@@ -128,6 +130,22 @@ export function withMissingSelections(
     const extra = Array.from(missing, value => ({ value, label: `${value} (unavailable)`, count: 0 }));
     return { ...sec, options: [...extra, ...sec.options] };
   });
+}
+
+// The absence of a restriction includes every row. Explicitly deselecting
+// all the checkboxes must instead preserve an empty result, including in links.
+export function checkboxValue(selected: readonly string[], matchNone: boolean): CheckboxSectionValue {
+  return {
+    kind: 'checkbox',
+    mode: matchNone || selected.length ? 'custom' : 'all',
+    selected: matchNone ? [] : [...selected],
+  };
+}
+
+export function resolveCheckbox(section: FilterDropdownValue[string]) {
+  const custom = section?.kind === 'checkbox' && section.mode === 'custom';
+  const selected = custom ? section.selected : [];
+  return { selected, matchNone: custom && selected.length === 0 };
 }
 
 export function gearSelection(value: FilterDropdownValue) {

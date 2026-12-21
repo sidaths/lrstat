@@ -7,7 +7,9 @@ import {
 import type { ModelBrands } from '../lib/gearBrands';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import {
+  checkboxValue,
   gearSelection,
+  resolveCheckbox,
   isDropdownValueActive,
   type CheckboxSectionValue,
   type FilterDropdownValue,
@@ -253,19 +255,10 @@ export function GlobalFilterBar({
   );
 
   const cameraSpecsValue = useMemo<FilterDropdownValue>(() => {
-    const toSectionState = (
-      selected: readonly string[],
-      matchNone: boolean
-    ): CheckboxSectionValue =>
-      matchNone
-        ? { kind: 'checkbox', mode: 'custom', selected: [] }
-        : selected.length > 0
-          ? { kind: 'checkbox', mode: 'custom', selected: [...selected] }
-          : { kind: 'checkbox', mode: 'all', selected: [] };
     return {
-      sensorFormats: toSectionState(filters.sensorFormats, filters.sensorFormatsMatchNone),
-      cameraTypes: toSectionState(filters.cameraTypes, filters.cameraTypesMatchNone),
-      cameraMounts: toSectionState(filters.cameraMounts, filters.cameraMountsMatchNone),
+      sensorFormats: checkboxValue(filters.sensorFormats, filters.sensorFormatsMatchNone),
+      cameraTypes: checkboxValue(filters.cameraTypes, filters.cameraTypesMatchNone),
+      cameraMounts: checkboxValue(filters.cameraMounts, filters.cameraMountsMatchNone),
     };
   }, [
     filters.cameraMounts,
@@ -277,15 +270,6 @@ export function GlobalFilterBar({
   ]);
 
   const applyCameraSpecsDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const resolveCheckbox = (sec: FilterDropdownValue[string]) => {
-      if (sec?.kind !== 'checkbox' || sec.mode === 'all') {
-        return { selected: [] as string[], matchNone: false };
-      }
-      if (sec.selected.length === 0) {
-        return { selected: [] as string[], matchNone: true };
-      }
-      return { selected: sec.selected, matchNone: false };
-    };
     const sf = resolveCheckbox(draft.sensorFormats);
     const ct = resolveCheckbox(draft.cameraTypes);
     const cm = resolveCheckbox(draft.cameraMounts);
@@ -400,22 +384,13 @@ export function GlobalFilterBar({
   );
 
   const lensSpecsValue = useMemo<FilterDropdownValue>(() => {
-    const toSectionState = (
-      selected: readonly string[],
-      matchNone: boolean
-    ): CheckboxSectionValue =>
-      matchNone
-        ? { kind: 'checkbox', mode: 'custom', selected: [] }
-        : selected.length > 0
-          ? { kind: 'checkbox', mode: 'custom', selected: [...selected] }
-          : { kind: 'checkbox', mode: 'all', selected: [] };
     return {
-      lensTypes: toSectionState(filters.lensTypes, filters.lensTypesMatchNone),
-      lensSpeedClasses: toSectionState(filters.lensSpeedClasses, filters.lensSpeedClassesMatchNone),
-      lensApertureTypes: toSectionState(filters.lensApertureTypes, filters.lensApertureTypesMatchNone),
-      lensFocalClasses: toSectionState(filters.lensFocalClasses, filters.lensFocalClassesMatchNone),
-      lensFocalCoverages: toSectionState(filters.lensFocalCoverages, filters.lensFocalCoveragesMatchNone),
-      lensTraits: toSectionState(filters.lensTraits, filters.lensTraitsMatchNone),
+      lensTypes: checkboxValue(filters.lensTypes, filters.lensTypesMatchNone),
+      lensSpeedClasses: checkboxValue(filters.lensSpeedClasses, filters.lensSpeedClassesMatchNone),
+      lensApertureTypes: checkboxValue(filters.lensApertureTypes, filters.lensApertureTypesMatchNone),
+      lensFocalClasses: checkboxValue(filters.lensFocalClasses, filters.lensFocalClassesMatchNone),
+      lensFocalCoverages: checkboxValue(filters.lensFocalCoverages, filters.lensFocalCoveragesMatchNone),
+      lensTraits: checkboxValue(filters.lensTraits, filters.lensTraitsMatchNone),
     };
   }, [
     filters.lensApertureTypes,
@@ -433,15 +408,6 @@ export function GlobalFilterBar({
   ]);
 
   const applyLensSpecsDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const resolveCheckbox = (sec: FilterDropdownValue[string]) => {
-      if (sec?.kind !== 'checkbox' || sec.mode === 'all') {
-        return { selected: [] as string[], matchNone: false };
-      }
-      if (sec.selected.length === 0) {
-        return { selected: [] as string[], matchNone: true };
-      }
-      return { selected: sec.selected, matchNone: false };
-    };
     const lt = resolveCheckbox(draft.lensTypes);
     const ls = resolveCheckbox(draft.lensSpeedClasses);
     const la = resolveCheckbox(draft.lensApertureTypes);

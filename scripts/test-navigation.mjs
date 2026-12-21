@@ -1706,6 +1706,11 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   await specs.waitFor();
 });
 
+const exposureGroup = (picker, name) => picker.getByRole('group', { name, exact: true });
+const exposureBucket = (group, value) => group.getByRole('checkbox', {
+  name: new RegExp('^' + RegExp.escape(value) + ' [\\d,]+$'),
+});
+
 test('Exposure edits a chart selection using the existing link and focal-length filter', async t => {
   const page = await start(t, '#/gear?sample=1&fl35=50%E2%80%9369+mm');
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1739,46 +1744,64 @@ test('Exposure edits a chart selection using the existing link and focal-length 
   await page.getByRole('button', { name: /^Remove Focal \(35mm\):/ }).waitFor();
 
   const picker = page.getByRole('dialog', { name: 'Exposure filter' });
-  const iso = picker.getByRole('radiogroup', { name: 'ISO', exact: true });
-  const aperture = picker.getByRole('radiogroup', { name: 'Shot Aperture' });
-  const shutter = picker.getByRole('radiogroup', { name: 'Shutter Speed' });
+  const iso = exposureGroup(picker, 'ISO');
+  const aperture = exposureGroup(picker, 'Shot Aperture');
+  const shutter = exposureGroup(picker, 'Shutter Speed');
   const apply = button(picker, 'Apply');
-  const firstBucket = group => group.locator('.sfd-option-row:not(.is-zero) input[value]:not([value=""])').first();
+  const count = async option => Number((await option.locator('.sfd-count').textContent()).replaceAll(',', ''));
+  const labelFor = bucket => bucket.locator('..').locator('.sfd-option-label').textContent();
+  const firstAvailable = group => group.getByRole('checkbox', {
+    name: / [1-9][\d,]*$/, checked: false,
+  }).first();
   await trigger.click();
-  assert.equal(await iso.locator('input:checked').inputValue(), label);
-  const allApertures = aperture.locator('.sfd-option-row').first().locator('.sfd-count');
-  const allShutters = shutter.locator('.sfd-option-row').first().locator('.sfd-count');
-  const count = async locator => Number((await locator.textContent()).replaceAll(',', ''));
-  const available = await count(allApertures);
-  assert.equal(await count(allShutters), available);
-  const nextAperture = firstBucket(aperture);
-  const apertureValue = await nextAperture.inputValue();
-  const apertureCount = await count(nextAperture.locator('..').locator('.sfd-count'));
-  assert.ok(apertureCount > 0 && apertureCount < available);
+  const chartBucket = exposureBucket(iso, label);
+  assert.equal(await chartBucket.isChecked(), true);
+  const allApertures = aperture.getByRole('button', { name: /^All shot apertures / });
+  const allShutters = shutter.getByRole('button', { name: /^All shutter speeds / });
+  const initialCount = await count(chartBucket.locator('..'));
+  assert.equal(await count(allApertures), initialCount);
+  assert.equal(await count(allShutters), initialCount);
+  const nextIso = firstAvailable(iso);
+  const isoValue = await labelFor(nextIso);
+  const combinedCount = initialCount + await count(nextIso.locator('..'));
+  await nextIso.check();
+  assert.equal(await count(allApertures), combinedCount);
+  assert.equal(await count(allShutters), combinedCount);
+  await picker.getByText(combinedCount.toLocaleString() + ' matching', { exact: true }).waitFor();
+
+  const nextAperture = firstAvailable(aperture);
+  const apertureValue = await labelFor(nextAperture);
+  const apertureCount = await count(nextAperture.locator('..'));
   await nextAperture.check();
   assert.equal(await count(allShutters), apertureCount);
-  const nextShutter = firstBucket(shutter);
-  const shutterValue = await nextShutter.inputValue();
+  const nextShutter = firstAvailable(shutter);
+  const shutterValue = await labelFor(nextShutter);
+  const shutterCount = await count(nextShutter.locator('..'));
   await nextShutter.check();
-  await picker.getByText(/^\d[\d,]* matching$/).waitFor();
+  await picker.getByText(shutterCount.toLocaleString() + ' matching', { exact: true }).waitFor();
   assert.equal(hash(page), chartHash);
   await apply.click();
   const appliedHash = hash(page);
-  assert.equal(params().get('iso'), label);
+  const isoList = [label, isoValue].sort().join(',');
+  assert.equal(params().get('iso'), isoList);
   assert.equal(params().get('ap'), apertureValue);
   assert.equal(params().get('shutter'), shutterValue);
+  assert.equal(params().get('fl35'), '50–69 mm');
   await page.goBack();
   assert.equal(hash(page), chartHash);
   await page.goForward();
   assert.equal(hash(page), appliedHash);
   await page.reload();
   await trigger.click();
-  assert.equal(await iso.locator('input:checked').inputValue(), label);
-  assert.equal(await aperture.locator('input:checked').inputValue(), apertureValue);
-  assert.equal(await shutter.locator('input:checked').inputValue(), shutterValue);
-  await aperture.getByRole('radio', { name: /^All shot apertures/ }).check();
+  assert.equal(await exposureBucket(iso, label).isChecked(), true);
+  assert.equal(await exposureBucket(iso, isoValue).isChecked(), true);
+  assert.equal(await exposureBucket(aperture, apertureValue).isChecked(), true);
+  assert.equal(await exposureBucket(shutter, shutterValue).isChecked(), true);
+  await allApertures.click();
+  assert.equal(await allApertures.getAttribute('aria-pressed'), 'true');
   await apply.click();
   assert.equal(params().has('ap'), false);
+  assert.equal(params().get('iso'), isoList);
   assert.equal(params().get('shutter'), shutterValue);
   await button(page, 'Reset exposure filter').click();
   await button(page, 'Exposure: All exposures').waitFor();
@@ -1787,22 +1810,40 @@ test('Exposure edits a chart selection using the existing link and focal-length 
   assert.equal(params().get('fl35'), '50–69 mm');
 });
 
-test('Exposure preserves an unavailable linked value as a zero-match selection', async t => {
-  const page = await start(t, '#/overview?sample=1&iso=Unavailable');
+test('Exposure distinguishes an unavailable linked range, no ranges, and all ranges', async t => {
+  const page = await start(t, '#/overview?sample=1&iso=Unavailable%2C+range');
   await page.setViewportSize({ width: 1320, height: 850 });
   await page.getByText('No matching items', { exact: true }).waitFor();
-  const trigger = button(page, 'Exposure: ISO Unavailable');
+  const trigger = button(page, 'Exposure: ISO Unavailable, range');
   const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  const iso = exposureGroup(picker, 'ISO');
+  const unavailable = iso.getByRole('checkbox', { name: 'Unavailable, range (unavailable) 0', exact: true });
+  const all = iso.getByRole('button', { name: /^All ISO values / });
+  const apply = button(picker, 'Apply');
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
   await trigger.press('Enter');
-  const unavailable = picker.getByRole('radio', { name: /Unavailable \(unavailable\) 0/, checked: true });
-  await unavailable.waitFor();
+  assert.equal(await unavailable.isChecked(), true);
   await picker.getByText('0 matching', { exact: true }).waitFor();
-  await button(picker, 'Clear filter').click();
+  await button(iso, 'Deselect shown').click();
+  assert.equal(await unavailable.isChecked(), false);
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await picker.getByText('0 matching', { exact: true }).waitFor();
+  assert.equal(params().get('iso'), 'Unavailable, range');
+  await apply.click();
+  assert.equal(params().has('iso'), false);
+  assert.equal(params().get('none'), 'iso');
+
+  await page.reload();
+  await page.getByText('No matching items', { exact: true }).waitFor();
+  await button(page, 'Exposure: No ISO values (0)').press('Enter');
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await all.click();
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
   await picker.getByText('3,415 matching', { exact: true }).waitFor();
-  assert.match(hash(page), /iso=Unavailable/);
-  await button(picker, 'Apply').click();
+  assert.equal(params().get('none'), 'iso');
+  await apply.click();
   await total(page, '3,415');
-  assert.doesNotMatch(hash(page), /iso=/);
+  assert.equal(params().has('none'), false);
 });
 
 test('desktop filters summarize the applied selection against the eligible media and reset together', async t => {
@@ -1943,28 +1984,50 @@ test('phone filters preserve the draft, active order, focus and history', async 
   assert.deepEqual(await visibleGroups(), ['years', 'camera']);
 });
 
-test('phone filters count three exposure ranges as one group and restore focus on clear', async t => {
+test('phone filters count multiple ranges across Exposure as one group', async t => {
   const page = await start(t, '#/overview?sample=1', { hasTouch: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await total(page, '3,415');
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const disclosure = bar.locator('.filter-disclosure');
   const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  const facets = [
+    { name: 'ISO', param: 'iso', ranges: [['250–400', 101], ['500–800', 45]] },
+    { name: 'Shot Aperture', param: 'ap', ranges: [['f/4.5–5.6', 74], ['f/6.3–8.0', 72]] },
+    { name: 'Shutter Speed', param: 'shutter', ranges: [['>1/500–1/125s', 88], ['>1/125–1/30s', 58]] },
+  ];
   await disclosure.tap();
   await button(bar, 'Exposure: All exposures').tap();
-  for (const range of ['250–400', 'f/4.5–5.6', '>1/500–1/125s']) {
-    await picker.locator('input[value="' + range + '"]').check();
+  for (const { name, ranges } of facets) {
+    const group = exposureGroup(picker, name);
+    for (const [range] of ranges) await exposureBucket(group, range).check();
   }
-  await picker.getByText('36 matching', { exact: true }).waitFor();
+  for (const { name, ranges } of facets) {
+    const group = exposureGroup(picker, name);
+    for (const [range, count] of ranges) {
+      await group.getByRole('checkbox', {
+        name: range + ' ' + count, exact: true, checked: true,
+      }).waitFor();
+    }
+  }
+  await picker.getByText('146 matching', { exact: true }).waitFor();
+  assert.equal(hash(page), '#/overview?sample=1');
   await button(picker, 'Apply').tap();
-  await total(page, '36');
+  await total(page, '146');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  for (const { param, ranges } of facets) {
+    assert.equal(params.get(param), ranges.map(([range]) => range).sort().join(','));
+  }
   assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
   await disclosure.tap();
   assert.equal(await bar.locator('.filter-bar-count').textContent(), '1 active');
   assert.equal(await bar.locator('.sfd-box:visible').getAttribute('data-filter-id'), 'exposure');
   assert.equal(await bar.locator('.chip').count(), 0);
-  await bar.getByRole('button', { name: /^Exposure: ISO 250/ }).tap();
+  await button(bar,
+    'Exposure: ISO 250–400, 500–800 · f/4.5–5.6, f/6.3–8.0 · >1/500–1/125s, >1/125–1/30s'
+  ).tap();
   await button(picker, 'Clear filter').tap();
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
   await button(picker, 'Apply').tap();
   await total(page, '3,415');
   await disclosure.and(page.locator(':focus')).waitFor();

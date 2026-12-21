@@ -16,7 +16,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
   createDefaultDropdownValue,
@@ -455,6 +455,20 @@ export function SearchableFilterDropdown({
         </div>
 
         <div className="sfd-option-list">
+          {sec.unrestricted && !queryActive && (
+            <div className="sfd-option-row">
+              <button
+                type="button"
+                className="sfd-option sfd-unrestricted"
+                aria-pressed={state?.kind === 'checkbox' && state.mode === 'all'}
+                onClick={() => setDraft(prev => ({ ...prev, ...createDefaultDropdownValue([sec]) }))}
+              >
+                <Check aria-hidden="true" size={14} />
+                <span className="sfd-option-label">{sec.unrestricted.label}</span>
+                <span className="sfd-count">{sec.unrestricted.count.toLocaleString()}</span>
+              </button>
+            </div>
+          )}
           {filteredOptions.map((opt) => {
             const isExcluded = excluded.has(opt.value);
             const covered = sec.modelBrands && coveredByBrand(opt.value, brands, sec.modelBrands);

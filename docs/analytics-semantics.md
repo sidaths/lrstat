@@ -94,10 +94,18 @@ facet such as Media can therefore show more items in total than the selected
 view. Year choices span the available years independently of the selected
 range.
 
-Exposure combines one ISO range, one shot aperture range and one shutter speed
-range. A photo must match all selected ranges. Shot aperture is the setting
-used for the photo, distinct from the maximum aperture in Lens Specs. The
-picker and chart clicks use the same buckets and URL parameters.
+Exposure supports any number of ISO, shot aperture and shutter speed ranges.
+A photo must match at least one selected range in each restricted field.
+Shot aperture is the setting used for the photo, distinct from the maximum
+aperture in Lens Specs. A Gear chart click narrows its field to one range.
+The original single-range links still work. Multiple selections use the
+standard comma-separated lists in `iso`, `ap` and `shutter`.
+
+**All** removes a field's restriction while keeping the other two. This
+also admits rows with no reading. **Select shown** selects the listed
+ranges only. Deselecting every range deliberately matches nothing, like
+other checkbox filters. The link records this with `none`. The explicit
+empty field still offers alternatives even when the other counts are zero.
 
 While editing Exposure, each range count reflects the other two draft choices.
 Cache counts of observed combinations under the other catalog filters, then

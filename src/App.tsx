@@ -217,6 +217,15 @@ export function App() {
       if ('lensTraits' in patch) {
         next.lensTraitsMatchNone = false;
       }
+      if ('apertureBuckets' in patch) {
+        next.apertureBucketsMatchNone = false;
+      }
+      if ('isoBuckets' in patch) {
+        next.isoBucketsMatchNone = false;
+      }
+      if ('shutterBuckets' in patch) {
+        next.shutterBucketsMatchNone = false;
+      }
       if ('countries' in patch) {
         next.countriesMatchNone = false;
       }

@@ -1207,6 +1207,23 @@ a.header-menu-item:is(:hover, :focus-visible) {
   cursor: pointer;
 }
 
+/* Line up unrestricted counts with rows that reserve space for (only). */
+.sfd-option-list:has(.sfd-unrestricted) {
+  --only-width: 44px;
+}
+
+.sfd-unrestricted {
+  border: none;
+  background: transparent;
+  padding-inline: 0 calc(var(--only-width) + 4px);
+  text-align: start;
+  color: var(--accent);
+}
+
+.sfd-unrestricted[aria-pressed='false'] svg {
+  visibility: hidden;
+}
+
 .sfd-option input[type='checkbox'],
 .sfd-option input[type='radio'] {
   flex-shrink: 0;
@@ -1222,6 +1239,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .sfd-only-btn {
+  inline-size: var(--only-width, auto);
   border: none;
   background: transparent;
   padding: 2px 5px;

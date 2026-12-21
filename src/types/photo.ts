@@ -129,9 +129,12 @@ export interface GlobalFilters {
   locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
   focalLength35mmBucket: string | null;
-  apertureBucket: string | null;
-  isoBucket: string | null;
-  shutterBucket: string | null;
+  apertureBuckets: string[];
+  apertureBucketsMatchNone: boolean;
+  isoBuckets: string[];
+  isoBucketsMatchNone: boolean;
+  shutterBuckets: string[];
+  shutterBucketsMatchNone: boolean;
   keyword: string | null;
   collection: string | null;
   shootName: string | null;

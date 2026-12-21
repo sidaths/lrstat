@@ -1,46 +1,50 @@
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
-import { deriveExposureFacets, type ExposureFilterKey, type ExposureSelection } from '../lib/exposureFacets';
-import type { FilterDropdownValue, RadioSectionConfig } from '../lib/filterDropdownState';
+import { deriveExposureFacets, exposureOrder, type ExposureSelection } from '../lib/exposureFacets';
+import {
+  checkboxValue, resolveCheckbox, type CheckboxSectionConfig, type FilterDropdownValue,
+} from '../lib/filterDropdownState';
 import type { GlobalFilters } from '../types/photo';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
 const FIELDS = [
-  { key: 'isoBucket', label: 'ISO', all: 'All ISO values', keywords: ['ISO', 'sensitivity'] },
+  { key: 'isoBuckets', label: 'ISO', noun: 'ISO values', keywords: ['ISO', 'sensitivity'] },
   {
-    key: 'apertureBucket', label: 'Shot Aperture', all: 'All shot apertures',
+    key: 'apertureBuckets', label: 'Shot Aperture', noun: 'shot apertures',
     keywords: ['aperture', 'f-stop'],
   },
   {
-    key: 'shutterBucket', label: 'Shutter Speed', all: 'All shutter speeds',
+    key: 'shutterBuckets', label: 'Shutter Speed', noun: 'shutter speeds',
     keywords: ['shutter speed', 'exposure time'],
   },
 ] as const;
 
-const allValue = '';
 const defaultSummary = 'All exposures';
 
 export function exposureSummary(filters: GlobalFilters) {
   const parts = [];
-  for (const { key, label } of FIELDS) {
+  for (const { key, label, noun } of FIELDS) {
     const selected = filters[key];
-    if (selected) {
-      const prefix = key === 'isoBucket' || selected === 'Unknown' ? label + ' ' : '';
-      parts.push(prefix + selected);
+    if (filters[`${key}MatchNone`]) {
+      parts.push(`No ${noun} (0)`);
+    } else if (selected.length > 0) {
+      const prefix = key === 'isoBuckets' || selected.includes('Unknown') ? label + ' ' : '';
+      parts.push(prefix + [...selected].sort(exposureOrder[key]).join(', '));
     }
   }
   return parts.join(' · ');
 }
 
-function selectedBucket(draft: FilterDropdownValue, key: ExposureFilterKey): string | null {
-  const field = draft[key];
-  return field?.kind === 'radio' ? field.value || null : null;
-}
-
 function exposureSelection(draft: FilterDropdownValue): ExposureSelection {
+  const iso = resolveCheckbox(draft.isoBuckets);
+  const aperture = resolveCheckbox(draft.apertureBuckets);
+  const shutter = resolveCheckbox(draft.shutterBuckets);
   return {
-    isoBucket: selectedBucket(draft, 'isoBucket'),
-    apertureBucket: selectedBucket(draft, 'apertureBucket'),
-    shutterBucket: selectedBucket(draft, 'shutterBucket'),
+    isoBuckets: iso.selected,
+    isoBucketsMatchNone: iso.matchNone,
+    apertureBuckets: aperture.selected,
+    apertureBucketsMatchNone: aperture.matchNone,
+    shutterBuckets: shutter.selected,
+    shutterBucketsMatchNone: shutter.matchNone,
   };
 }
 
@@ -51,29 +55,20 @@ export function ExposureFilter({ filters, options, onChange }: {
 }) {
   const value: FilterDropdownValue = {};
   for (const { key } of FIELDS) {
-    value[key] = { kind: 'radio', value: filters[key] ?? allValue };
+    value[key] = checkboxValue(filters[key], filters[`${key}MatchNone`]);
   }
 
-  const draftSections = (draft: FilterDropdownValue): RadioSectionConfig[] => {
-    const selection = exposureSelection(draft);
-    const facets = deriveExposureFacets(options, selection);
-    return FIELDS.map(({ key, label, all, keywords }) => {
-      const selected = selection[key];
-      const { all: matchAll, buckets } = facets[key];
-      const choices = buckets.map(bucket => ({ ...bucket, label: bucket.value, keywords: [...keywords] }));
-      if (selected && !buckets.some(bucket => bucket.value === selected)) {
-        // Preserve a selection restored from a link even if this catalog lacks it.
-        choices.unshift({ value: selected, label: selected + ' (unavailable)', count: 0, keywords: [...keywords] });
-      }
-
-      return {
-        id: key,
-        kind: 'radio',
-        label,
-        defaultValue: allValue,
-        options: [{ value: allValue, label: all, count: matchAll }, ...choices],
-      };
-    });
+  const draftSections = (draft: FilterDropdownValue): CheckboxSectionConfig[] => {
+    const facets = deriveExposureFacets(options, exposureSelection(draft));
+    return FIELDS.map(({ key, label, noun, keywords }) => ({
+      id: key,
+      kind: 'checkbox',
+      label,
+      unrestricted: { label: `All ${noun}`, count: facets[key].all },
+      options: facets[key].buckets.map(bucket => ({
+        ...bucket, label: bucket.value, keywords: [...keywords],
+      })),
+    }));
   };
 
   const applyDraft = (draft: FilterDropdownValue): GlobalFilters => ({

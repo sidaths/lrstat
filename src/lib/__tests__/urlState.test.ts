@@ -44,8 +44,8 @@ it('retains population switches, mixed gear, chips, selections and explicit none
     ratings: [3, 5], picks: ['picked', 'rejected'], gps: 'with_gps', colorLabels: ['Red'],
     editStatus: 'edited', editFeatures: ['bw', 'masks'], onlyHdr: true, onlyBw: true,
     includeOfflineGps: false, includeSuspectedClockResets: true, excludeVirtualCopies: false,
-    focalLengthBucket: '50 mm', focalLength35mmBucket: '75 mm', apertureBucket: 'f/4',
-    isoBucket: '100', shutterBucket: '1/250',
+    focalLengthBucket: '50 mm', focalLength35mmBucket: '75 mm', apertureBuckets: ['f/4'],
+    isoBuckets: ['100'], shutterBuckets: ['1/250'],
   });
   expect(roundTrip(formatHash(state)).filters).toEqual(state.filters);
   for (const key of Object.keys(createDefaultFilters()).filter(k => k.endsWith('MatchNone'))) {
@@ -69,6 +69,42 @@ it('retains population switches, mixed gear, chips, selections and explicit none
   expect(roundTrip('#/gear?r=4-').filters.minRating).toBe(4);
   expect(roundTrip('#/gear?r=4').filters.ratings).toEqual([4]);
   expect(roundTrip('#/gear?pick=picked').filters.pick).toBe('picked');
+});
+
+it('restores legacy single-bucket links and round trips multiple exposure ranges', () => {
+  const single = roundTrip('#/gear?ap=f%2F4&iso=100&shutter=1%2F250');
+  expect(single.filters).toMatchObject({
+    apertureBuckets: ['f/4'], isoBuckets: ['100'], shutterBuckets: ['1/250'],
+  });
+
+  const multiple = parseUrlState(
+    '#/gear?iso=250%E2%80%93400,%3C%3D100&iso=%3C%3D100&ap=f%2F4,Unknown&shutter=1%2F250,Unknown'
+  );
+  expect(multiple.warning).toBe(false);
+  expect(multiple.state.filters).toMatchObject({
+    apertureBuckets: ['Unknown', 'f/4'],
+    isoBuckets: ['250–400', '<=100'],
+    shutterBuckets: ['1/250', 'Unknown'],
+  });
+  expect(roundTrip(formatHash(multiple.state))).toEqual(multiple.state);
+});
+
+it('keeps explicit empty exposure lists even when a link includes conflicting ranges', () => {
+  const hash = '#/gear?none=ap,iso,shutter';
+  const result = parseUrlState(hash + '&ap=f%2F4&iso=100&shutter=1%2F250');
+  expect(result.warning).toBe(true);
+  expect(formatHash(result.state)).toBe(hash);
+  expect(result.state.filters).toMatchObject({
+    apertureBuckets: [], apertureBucketsMatchNone: true,
+    isoBuckets: [], isoBucketsMatchNone: true,
+    shutterBuckets: [], shutterBucketsMatchNone: true,
+  });
+  expect(roundTrip(hash)).toEqual(result.state);
+  const conflicting = {
+    ...result.state,
+    filters: { ...result.state.filters, isoBuckets: ['100'] },
+  };
+  expect(formatHash(conflicting)).toBe(hash);
 });
 
 it.each(['1948', '1948-', '-2024', '1948-2024'])('restores year range %s', year => {

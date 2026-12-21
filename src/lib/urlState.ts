@@ -70,10 +70,11 @@ const lists = {
   ltype: 'lensTypes', lspeed: 'lensSpeedClasses', laptype: 'lensApertureTypes',
   lfocal: 'lensFocalClasses', lcov: 'lensFocalCoverages', ltrait: 'lensTraits',
   country: 'countries', color: 'colorLabels', file: 'fileFormats',
+  ap: 'apertureBuckets', iso: 'isoBuckets', shutter: 'shutterBuckets',
 } as const;
 const chips = {
-  fl35: 'focalLength35mmBucket', fl: 'focalLengthBucket', ap: 'apertureBucket',
-  iso: 'isoBucket', shutter: 'shutterBucket', kw: 'keyword', col: 'collection', shoot: 'shootName',
+  fl35: 'focalLength35mmBucket', fl: 'focalLengthBucket',
+  kw: 'keyword', col: 'collection', shoot: 'shootName',
 } as const;
 const matchNone = {
   cam: 'camerasMatchNone', lens: 'lensesMatchNone', sensor: 'sensorFormatsMatchNone',
@@ -83,6 +84,7 @@ const matchNone = {
   lcov: 'lensFocalCoveragesMatchNone', ltrait: 'lensTraitsMatchNone',
   country: 'countriesMatchNone', file: 'fileFormatsMatchNone', r: 'ratingsMatchNone',
   pick: 'picksMatchNone', color: 'colorLabelsMatchNone', feat: 'editFeaturesMatchNone',
+  ap: 'apertureBucketsMatchNone', iso: 'isoBucketsMatchNone', shutter: 'shutterBucketsMatchNone',
 } as const;
 const cleanupKeys = {
   camera: 'cam', cameraBrand: 'cbrand', lens: 'lens', lensBrand: 'lbrand',
@@ -121,7 +123,10 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   } else if (f.yearFrom !== null || f.yearTo !== null) {
     q.set('y', f.yearFrom === f.yearTo ? String(f.yearFrom) : (f.yearFrom ?? '') + '-' + (f.yearTo ?? ''));
   }
-  for (const [key, field] of Object.entries(lists)) q.list(key, f[field]);
+  for (const [key, field] of Object.entries(lists)) {
+    if ((key === 'ap' || key === 'iso' || key === 'shutter') && f[matchNone[key]]) continue;
+    q.list(key, f[field]);
+  }
   if (f.gps !== 'all') q.set('gps', f.gps === 'with_gps' ? 'yes' : 'no');
   if (!f.includeOfflineGps) q.set('offgps', '0');
   q.bounds('bbox', f.locationBounds);

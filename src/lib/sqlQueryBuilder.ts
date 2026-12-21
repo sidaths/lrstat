@@ -145,9 +145,12 @@ export function createDefaultFilters(): GlobalFilters {
     locationBounds: null,
     focalLengthBucket: null,
     focalLength35mmBucket: null,
-    apertureBucket: null,
-    isoBucket: null,
-    shutterBucket: null,
+    apertureBuckets: [],
+    apertureBucketsMatchNone: false,
+    isoBuckets: [],
+    isoBucketsMatchNone: false,
+    shutterBuckets: [],
+    shutterBucketsMatchNone: false,
     keyword: null,
     collection: null,
     shootName: null,
@@ -663,7 +666,10 @@ export function buildWhereClause(filters: GlobalFilters): string {
     filters.ratingsMatchNone ||
     filters.picksMatchNone ||
     filters.colorLabelsMatchNone ||
-    filters.editFeaturesMatchNone
+    filters.editFeaturesMatchNone ||
+    filters.apertureBucketsMatchNone ||
+    filters.isoBucketsMatchNone ||
+    filters.shutterBucketsMatchNone
   ) {
     clauses.push('1 = 0');
   }
@@ -737,14 +743,14 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.focalLength35mmBucket) {
     clauses.push(`focal_length_35mm_bucket = ${sqlQuote(filters.focalLength35mmBucket)}`);
   }
-  if (filters.apertureBucket) {
-    clauses.push(`aperture_bucket = ${sqlQuote(filters.apertureBucket)}`);
+  if (filters.apertureBuckets.length > 0) {
+    clauses.push(`aperture_bucket IN (${filters.apertureBuckets.map(sqlQuote).join(', ')})`);
   }
-  if (filters.isoBucket) {
-    clauses.push(`iso_bucket = ${sqlQuote(filters.isoBucket)}`);
+  if (filters.isoBuckets.length > 0) {
+    clauses.push(`iso_bucket IN (${filters.isoBuckets.map(sqlQuote).join(', ')})`);
   }
-  if (filters.shutterBucket) {
-    clauses.push(`shutter_bucket = ${sqlQuote(filters.shutterBucket)}`);
+  if (filters.shutterBuckets.length > 0) {
+    clauses.push(`shutter_bucket IN (${filters.shutterBuckets.map(sqlQuote).join(', ')})`);
   }
   if (filters.keyword) {
     clauses.push(`list_contains(keywords, ${sqlQuote(filters.keyword)})`);
