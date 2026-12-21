@@ -14,8 +14,7 @@ const require = createRequire(import.meta.url);
 // a thin async adapter, but SQL, result conversion and cleanup all run as shipped.
 export async function openAnalyticsCatalog(
   ipc: Uint8Array,
-  getLensDb: typeof loadLensDb = async () =>
-    readLensReferenceDb(JSON.parse(readFileSync('public/lensfun.json', 'utf8'))),
+  getLensDb?: typeof loadLensDb,
 ) {
   const db = await createDuckDB({
     mvp: { mainModule: require.resolve('@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm'), mainWorker: '' },
@@ -26,6 +25,10 @@ export async function openAnalyticsCatalog(
   try {
     conn.query('SET autoinstall_known_extensions = false; SET autoload_known_extensions = false');
     const sensors: CameraSensorDb = JSON.parse(readFileSync('public/camera-sensors.json', 'utf8'));
+    // Match the browser loader's stable reference for a successful load.
+    let references: ReturnType<typeof readLensReferenceDb> | undefined;
+    const loadReferences = async () =>
+      references ??= readLensReferenceDb(JSON.parse(readFileSync('public/lensfun.json', 'utf8')));
     const engine = new DuckDbEngine({
       db: {
         registerFileBuffer: async (name, bytes) => db.registerFileBuffer(name, bytes),
@@ -36,7 +39,7 @@ export async function openAnalyticsCatalog(
         query: async (sql) => conn.query(sql),
         insertArrowFromIPCStream: async (bytes, options) => conn.insertArrowFromIPCStream(bytes, options),
       },
-    }, async () => sensors, getLensDb);
+    }, async () => sensors, getLensDb ?? loadReferences);
     await engine.loadFromArrowIPC(ipc, createDefaultCleanupRules());
     const columns = (table: 'photos_raw' | 'photos_clean') =>
       conn.query(`SELECT * FROM ${table} LIMIT 0`).schema.fields.map(field => field.name);

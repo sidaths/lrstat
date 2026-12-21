@@ -331,6 +331,15 @@ Editors use `runRows` even when calling the same camera and lens helpers.
 This makes previews, filters and charts wait for commit or rollback,
 so a failed save cannot expose temporary names or counts.
 
+The engine retains one committed lens lookup alongside DuckDB's `lens_map`.
+A country edit or a camera rename with the same resolved mount can reuse
+it. Ordered lens and maker rules, scoped decisions, model specifications,
+the raw-camera to mount mapping and the loaded reference revision must all
+match. A successful retry after a failed reference load is a new revision.
+Replacing the raw table discards the lookup. Publish its replacement only
+after commit, so rollback restores the matching SQL and in-memory results.
+Even on a hit, validate rules and rebuild the cleaned rows and review counts.
+
 ## Checks
 
 Run `npm test -- reviewTable cleanupNeeds cleanupReview cleanupRuleDraft cameraPreview cameraAttributes countryPreview lensBrandPreview lensBrandFormatting lensIdentity lensQueue lensSuggestions lensReuse cleanupChanges`

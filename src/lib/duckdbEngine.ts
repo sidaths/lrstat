@@ -51,7 +51,7 @@ import { SENSOR_FORMAT_ORDER } from './exifFormat';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
 import type { LensBrandInput } from './lensBrandPreview';
-import { lensMetadataKey, resolveLensSpecs, type ResolvedLensSpecs } from './lensMetadata';
+import { lensMetadataKey, resolveLensSpecs } from './lensMetadata';
 import type { LensSpecOverride } from './lensSpecOverrides';
 import { loadLensDb } from './lensReferenceDb';
 import type { LensReference } from './lensSuggestions';
@@ -495,10 +495,9 @@ export class DuckDbEngine {
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
   private needs = buildCleanupNeeds();
-  private lensSpecs = new Map<string, ResolvedLensSpecs>();
+  private lensLookup?: Awaited<ReturnType<DuckDbEngine['buildLensLookup']>>;
   get cleanupNeeds() { return this.needs; }
-  private lensDb: readonly LensReference[] | null = null;
-  get lensReference() { return this.lensDb; }
+  get lensReference() { return this.lensLookup?.lensDb ?? null; }
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
@@ -634,8 +633,7 @@ export class DuckDbEngine {
       this.hasData = candidate.hasData;
       this.brandIndex = candidate.brandIndex;
       this.needs = candidate.needs;
-      this.lensSpecs = candidate.lensSpecs;
-      this.lensDb = candidate.lensDb;
+      this.lensLookup = candidate.lensLookup;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
       return result;
     } catch (error) {
@@ -652,6 +650,7 @@ export class DuckDbEngine {
     overrides?: readonly LensSpecOverride[]
   ): Promise<void> {
     const { conn } = await this.ensureConn();
+    this.lensLookup = undefined;
     await conn.query('DROP TABLE IF EXISTS photos_raw');
     await conn.insertArrowFromIPCStream(ipcBytes, {
       name: 'photos_raw',
@@ -695,6 +694,7 @@ export class DuckDbEngine {
             `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
           )
         );
+        this.lensLookup = undefined;
         try {
           const kvRows = await perfMonitor.measureAsync('duckdb', 'parquet:kvMetadata', () =>
             this.runRows<{ key: unknown; value: unknown }>(
@@ -777,8 +777,7 @@ export class DuckDbEngine {
     this.hasData = false;
     this.brandIndex = indexGearBrands([]);
     this.needs = buildCleanupNeeds();
-    this.lensSpecs = new Map();
-    this.lensDb = null;
+    this.lensLookup = undefined;
     this.lastEmbeddedMetadata = null;
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
@@ -817,8 +816,8 @@ export class DuckDbEngine {
   ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
-      const { cameras, identities, lensDb, lensSpecsByKey } =
-        await this.materializeCleanup(rules, decisions, overrides);
+      const { cameras, lenses } = await this.materializeCleanup(rules, decisions, overrides);
+      const { identities, lensSpecsByKey } = lenses;
       // Both lookups already cover the full snapshot, including undated
       // items and copies excluded from facets. Reuse them instead of two
       // full scans for brands. Only country labels need a distinct read.
@@ -837,8 +836,7 @@ export class DuckDbEngine {
       await conn.query('COMMIT');
       this.brandIndex = brands;
       this.needs = needs;
-      this.lensDb = lensDb;
-      this.lensSpecs = lensSpecsByKey;
+      this.lensLookup = lenses;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
@@ -906,60 +904,78 @@ export class DuckDbEngine {
         await conn.query(`INSERT INTO camera_metadata VALUES ${metaRows}`);
       }
 
-      const contexts = await this.executeRows<LensContext & { min_f: number | null; max_f: number | null }>(
-        buildLensContextSql(rules, decisions), 'lens:contexts',
-      );
-      const identities = await this.resolveLensLabels(
-        resolveLenses(contexts, rules, decisions), rules, this.executeRows.bind(this),
-      );
+      // A rename can supply a missing mount, so compare resolved mounts.
+      // Take a value snapshot of ordered rules and scopes, even if edited in place.
       const cameraMountsByRaw = new Map(cameras.map(c => [c.raw, c.mount]));
-      const observedFocalsByKey = new Map(contexts.flatMap(r => r.min_f !== null && r.max_f !== null ? [
-        [lensMetadataKey(r.cameraRaw, r.lensRaw, r.decisionId), { min: r.min_f, max: r.max_f }] as const,
-      ] : []));
-      const lensSpecsByKey = resolveLensSpecs(identities, lensDb ?? [], {
-        cameraMountsByRaw,
-        observedFocalsByKey, overrides,
-      });
-      const sqlNumber = (n: number | null | undefined) =>
-        n !== null && n !== undefined && Number.isFinite(n) ? String(n) : 'NULL';
-      const sqlStringList = (list: readonly string[] | undefined) =>
-        list && list.length > 0 ? `[${list.map(sqlQuote).join(', ')}]` : '[]::VARCHAR[]';
-      await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
-        lens_map_id INTEGER, camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
-        model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR,
-        lens_type VARCHAR, lens_focal_min DOUBLE, lens_focal_max DOUBLE,
-        lens_focal_class VARCHAR, lens_focal_classes VARCHAR[],
-        lens_max_aperture_wide DOUBLE, lens_max_aperture_tele DOUBLE,
-        lens_speed_class VARCHAR, lens_aperture_type VARCHAR,
-        lens_traits VARCHAR[], lens_spec_source VARCHAR
-      )`);
-      if (identities.length) {
-        const values = identities.map((row, index) => {
-          const specs = lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId));
-          const baseValues = [
-            row.cameraRaw, row.lensRaw, row.decisionId, row.chartName, row.model,
-            row.brand, row.beforeFormatting, row.modelSource, row.brandSource, row.reason,
-          ].map(s => s === null ? 'NULL' : sqlQuote(s));
-          const specValues = [
-            sqlQuote(specs?.lensType ?? 'Unknown'),
-            sqlNumber(specs?.focalMin),
-            sqlNumber(specs?.focalMax),
-            sqlQuote(specs?.focalClass ?? 'Unknown'),
-            sqlStringList(specs?.focalClasses),
-            sqlNumber(specs?.maxApWide),
-            sqlNumber(specs?.maxApTele),
-            sqlQuote(specs?.speedClass ?? 'Unknown'),
-            sqlQuote(specs?.apertureType ?? 'Unknown'),
-            sqlStringList(specs?.traits),
-            sqlQuote(specs?.specSource ?? 'unmatched'),
-          ];
-          return [index, ...baseValues, ...specValues].join(', ');
-        });
-        await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
-      }
+      const signature = JSON.stringify([
+        rules.lens, rules.lensBrand, decisions, overrides,
+        [...cameraMountsByRaw].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+      ]);
+      const lenses = this.lensLookup?.signature === signature && this.lensLookup.lensDb === lensDb
+        ? this.lensLookup
+        : await this.buildLensLookup(conn, rules, decisions, overrides, cameraMountsByRaw, lensDb, signature);
+
       await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
-      return { cameras, identities, lensDb, lensSpecsByKey };
+      return { cameras, lenses };
     });
+  }
+
+  private async buildLensLookup(
+    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[],
+    overrides: readonly LensSpecOverride[], cameraMountsByRaw: ReadonlyMap<string, string>,
+    lensDb: readonly LensReference[] | null, signature: string,
+  ) {
+    const contexts = await this.executeRows<LensContext & { min_f: number | null; max_f: number | null }>(
+      buildLensContextSql(rules, decisions), 'lens:contexts',
+    );
+    const identities = await this.resolveLensLabels(
+      resolveLenses(contexts, rules, decisions), rules, this.executeRows.bind(this),
+    );
+    const observedFocalsByKey = new Map(contexts.flatMap(r => r.min_f !== null && r.max_f !== null ? [
+      [lensMetadataKey(r.cameraRaw, r.lensRaw, r.decisionId), { min: r.min_f, max: r.max_f }] as const,
+    ] : []));
+    const lensSpecsByKey = resolveLensSpecs(identities, lensDb ?? [], {
+      cameraMountsByRaw,
+      observedFocalsByKey, overrides,
+    });
+    const sqlNumber = (n: number | null | undefined) =>
+      n !== null && n !== undefined && Number.isFinite(n) ? String(n) : 'NULL';
+    const sqlStringList = (list: readonly string[] | undefined) =>
+      list && list.length > 0 ? `[${list.map(sqlQuote).join(', ')}]` : '[]::VARCHAR[]';
+    await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
+      lens_map_id INTEGER, camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
+      model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR,
+      lens_type VARCHAR, lens_focal_min DOUBLE, lens_focal_max DOUBLE,
+      lens_focal_class VARCHAR, lens_focal_classes VARCHAR[],
+      lens_max_aperture_wide DOUBLE, lens_max_aperture_tele DOUBLE,
+      lens_speed_class VARCHAR, lens_aperture_type VARCHAR,
+      lens_traits VARCHAR[], lens_spec_source VARCHAR
+    )`);
+    if (identities.length) {
+      const values = identities.map((row, index) => {
+        const specs = lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId));
+        const baseValues = [
+          row.cameraRaw, row.lensRaw, row.decisionId, row.chartName, row.model,
+          row.brand, row.beforeFormatting, row.modelSource, row.brandSource, row.reason,
+        ].map(s => s === null ? 'NULL' : sqlQuote(s));
+        const specValues = [
+          sqlQuote(specs?.lensType ?? 'Unknown'),
+          sqlNumber(specs?.focalMin),
+          sqlNumber(specs?.focalMax),
+          sqlQuote(specs?.focalClass ?? 'Unknown'),
+          sqlStringList(specs?.focalClasses),
+          sqlNumber(specs?.maxApWide),
+          sqlNumber(specs?.maxApTele),
+          sqlQuote(specs?.speedClass ?? 'Unknown'),
+          sqlQuote(specs?.apertureType ?? 'Unknown'),
+          sqlStringList(specs?.traits),
+          sqlQuote(specs?.specSource ?? 'unmatched'),
+        ];
+        return [index, ...baseValues, ...specValues].join(', ');
+      });
+      await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
+    }
+    return { signature, lensDb, identities, lensSpecsByKey };
   }
 
   async exportCurrentParquet(embeddedMeta?: EmbeddedSnapshotMetadata | null): Promise<Uint8Array> {
@@ -1738,7 +1754,7 @@ export class DuckDbEngine {
       ORDER BY u.body`, 'lens:review');
     // The badge, editor and charts all use the same committed resolution.
     return groupLensReview(rows).map(row => ({
-      ...row, specs: this.lensSpecs.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId)),
+      ...row, specs: this.lensLookup?.lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId)),
     }));
   }
 

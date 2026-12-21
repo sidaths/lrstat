@@ -15,11 +15,11 @@ const rawZoom = 'Canon EF 100-400mm f/4.5-5.6L IS II USM';
 const manual = 'Manual lens';
 const adapter = 'Canon EF 70-200mm f/2.8L IS II USM + EF 2x extender III';
 
-function fixture(entries: readonly (readonly [string, string, string, number])[]) {
+function fixture(entries: readonly (readonly [string, string, string, number])[], camera = cameraRaw) {
   const encoder = createPhotoArrowAccumulator();
   const photo = createAnalyticsCatalog()[0];
   entries.forEach(([lens_raw, camera_sn, capture_time, focal_length], i) => encoder.append({
-    ...photo, id: i + 1, camera_raw: cameraRaw, lens_raw, camera_sn, capture_time, focal_length,
+    ...photo, id: i + 1, camera_raw: camera, lens_raw, camera_sn, capture_time, focal_length,
   }));
   return encoder.finish();
 }
@@ -31,6 +31,50 @@ function readOptics(engine: DuckDbEngine) {
     FROM photos_clean ORDER BY id
   `);
 }
+
+it('reuses only committed lens evidence for the current snapshot and mount', async () => {
+  const body = 'Custom camera';
+  const catalog = await openAnalyticsCatalog(fixture([[manual, 'A', '2022-01-01', 40]], body));
+  const { engine } = catalog;
+  const query = vi.spyOn(engine['session']!.conn, 'query');
+  const builds = () => query.mock.calls.filter(([sql]) => sql.includes('CREATE OR REPLACE TEMP TABLE lens_map')).length;
+  const rules = createDefaultCleanupRules();
+  try {
+    rules.country.aliases.unshift({ id: 'place', from: 'GB', to: 'UK', enabled: true });
+    rules.camera.aliases.unshift({ id: 'body', from: body, to: 'Studio camera', enabled: true });
+    await engine.applyCleanupRules(rules);
+    expect(builds()).toBe(0);
+    expect(await engine.queryLensReview()).toMatchObject([{ mount: 'Unknown' }]);
+
+    rules.camera.aliases[0].to = 'Canon EOS R5';
+    await engine.applyCleanupRules(rules);
+    expect(builds()).toBe(1);
+    expect(await engine.queryLensReview()).toMatchObject([{ mount: 'Canon RF' }]);
+    const committed = await readOptics(engine);
+    const draft = structuredClone(rules);
+    draft.lens.aliases.unshift({ id: 'glass', from: manual, to: 'New lens', enabled: true });
+    await expect(engine.applyCleanupRules(draft, [], () => { throw new Error('storage full'); }))
+      .rejects.toThrow('storage full');
+    await engine.applyCleanupRules(structuredClone(rules));
+    expect(builds()).toBe(2);
+    expect(await readOptics(engine)).toEqual(committed);
+
+    await engine.applyCleanupRules(draft);
+    expect(await readOptics(engine)).toMatchObject([{ lens: 'New lens' }]);
+    draft.lens.aliases[0].to = 'Corrected lens';
+    await engine.applyCleanupRules(draft);
+    expect(await readOptics(engine)).toMatchObject([{ lens: 'Corrected lens' }]);
+    draft.lensBrand.aliases.unshift({ id: 'brand', from: 'Corrected lens', to: 'Acme', enabled: true });
+    await engine.applyCleanupRules(draft);
+    expect(builds()).toBe(5);
+
+    await engine.loadFromArrowIPC(fixture([[rawZoom, 'A', '2022-01-01', 300]], body), draft);
+    expect(builds()).toBe(6);
+    expect(await readOptics(engine)).toMatchObject([{ lens_type: 'Zoom', lens_focal_max: 400 }]);
+  } finally {
+    catalog.close();
+  }
+});
 
 it('materializes decisions and observations independently on each body and date scope', async () => {
   const ipc = fixture([
