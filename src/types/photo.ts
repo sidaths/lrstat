@@ -226,7 +226,7 @@ export type TopSeriesMode = 'count' | 'percentile';
 
 export type ColorScaleMode = 'adaptive' | 'linear';
 
-export interface ExplorerChartConfig {
+export interface ExplorerViewConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
   yDim: DimensionKey; // used when chartType === 'heatmap'
@@ -243,6 +243,17 @@ export interface ExplorerChartConfig {
   showUnknownBreakdown?: boolean;
   colorScale?: ColorScaleMode;
   median?: 'off' | 'x' | 'y';
+}
+
+// The selected view is the chart config queried and displayed. Labels
+// are in tab order. Alternates follow the same order, skipping active.
+// The default, unnamed single view needs no additional workspace state.
+export interface ExplorerChartConfig extends ExplorerViewConfig {
+  viewSwitch?: {
+    active: number;
+    labels: string[];
+    alternates: ExplorerViewConfig[];
+  };
 }
 
 export type SavedChartWidth = 'third' | 'half' | 'two_thirds' | 'full';

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Copy, X } from 'lucide-react';
-import { createDefaultFilters } from '../lib/sqlQueryBuilder';
-import { formatHash, type NavigationState } from '../lib/urlState';
+import { DEFAULT_VIEW_LABELS } from '../lib/chartViews';
+import { formatViewLinkHash, type NavigationState } from '../lib/urlState';
 
 interface ViewLinkDialogProps {
   state: NavigationState;
@@ -18,15 +18,15 @@ export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pressedOutside = useRef(false);
-  const [includeFilters, setIncludeFilters] = useState(false);
+  const [includePrivateDetails, setIncludePrivateDetails] = useState(false);
   const [status, setStatus] = useState('');
   // Never forward the page's query string or any unrecognized fragment keys.
   const base = new URL(import.meta.env.BASE_URL, location.href).href;
-  const full = base + formatHash(state);
-  const view = base + formatHash({
-    ...state, filters: createDefaultFilters(), travel: { ...state.travel, bounds: null },
-  });
-  const link = includeFilters ? full : view;
+  const full = base + formatViewLinkHash(state, true);
+  const view = base + formatViewLinkHash(state);
+  const link = includePrivateDetails ? full : view;
+  const viewSwitch = state.tab === 'explorer' ? state.explorer.viewSwitch : undefined;
+  const hasCustomViewNames = viewSwitch?.labels.some((label, i) => label !== DEFAULT_VIEW_LABELS[i]);
 
   useEffect(() => {
     const el = dialog.current!;
@@ -72,11 +72,11 @@ export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
         {full !== view && (
           <div className="form-group">
             <label className="filter-toggle">
-              <input type="checkbox" checked={includeFilters} onChange={event => {
-                setIncludeFilters(event.target.checked);
+              <input type="checkbox" checked={includePrivateDetails} onChange={event => {
+                setIncludePrivateDetails(event.target.checked);
                 setStatus('');
               }} />
-              Include filters and map area
+              {hasCustomViewNames ? 'Include filters, map area and custom view names' : 'Include filters and map area'}
             </label>
             <small>Anyone with the link can read any labels and coordinates you include.</small>
           </div>

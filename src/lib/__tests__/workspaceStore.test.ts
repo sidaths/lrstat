@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import type { ExplorerChartConfig, SavedChart } from '../../types/photo';
 import { chartIssue, editExplorer } from '../explorerRules';
 import { DIMENSIONS } from '../explorerOptions';
 import { formatHash, parseUrlState } from '../urlState';
@@ -41,6 +42,88 @@ it('restores and imports each saved chart with its own reference line setting', 
   vi.stubGlobal('localStorage', { getItem: () => json });
   expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
+});
+
+it('restores and imports four saved views in order with their own limits and active selection', () => {
+  const current = createDefaultWorkspace();
+  const [chart, legacy] = current.savedCharts;
+  const viewSwitch: NonNullable<ExplorerChartConfig['viewSwitch']> = {
+    active: 2,
+    labels: ['By Lens', 'By Camera', 'Annual ISO', 'Focal Length'],
+    alternates: [
+      { ...legacy.config, chartType: 'stacked_hbar', xDim: 'camera', breakdownDim: 'lens',
+        topMode: 'percentile', topPercentile: 22, xTopN: 80 },
+      { ...legacy.config, xDim: 'camera', topN: 80 },
+      legacy.config,
+    ],
+  };
+  const switched: SavedChart = { ...chart, row: 2, config: {
+    ...chart.config, chartType: 'area', metric: 'avg_iso', median: 'y', topN: 1, viewSwitch,
+  } };
+  const json = JSON.stringify({ ...current, savedCharts: [switched, legacy] });
+  const expected = [{ ...switched, config: {
+    ...switched.config,
+    topN: 2,
+    viewSwitch: { ...viewSwitch, alternates: [
+      { ...viewSwitch.alternates[0], topPercentile: 50, xTopN: 50 },
+      { ...viewSwitch.alternates[1], topN: 50 },
+      viewSwitch.alternates[2],
+    ] },
+  } }, legacy];
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(expected);
+  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(expected);
+});
+
+it('retains the name of a saved view with no alternatives', () => {
+  const current = createDefaultWorkspace();
+  const [chart] = current.savedCharts;
+  chart.config.viewSwitch = { active: 0, labels: ['Annual Mix'], alternates: [] };
+  const json = JSON.stringify(current);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
+  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(current.savedCharts);
+});
+
+it('migrates the earlier two-view format with the same labels and selection', () => {
+  const current = createDefaultWorkspace();
+  const [chart, legacy] = current.savedCharts;
+  const viewSwitch = { active: 1, labels: ['Focal Length', 'Shots by Year'] };
+  const stored = { ...chart, config: { ...chart.config, viewSwitch: { ...viewSwitch, alternate: legacy.config } } };
+  const json = JSON.stringify({ ...current, savedCharts: [stored] });
+  const expected = [{ ...chart, config: { ...chart.config, viewSwitch: { ...viewSwitch, alternates: [legacy.config] } } }];
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(expected);
+  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(expected);
+});
+
+it('rejects malformed view switches on import and recovers other cards on restore', () => {
+  const current = createDefaultWorkspace();
+  const [chart, legacy] = current.savedCharts;
+  const viewSwitch = { active: 0, labels: ['Shots', 'Focal Length'], alternates: [legacy.config] };
+  for (const swap of [
+    null,
+    { ...viewSwitch, active: -1 },
+    { ...viewSwitch, active: 0.5 },
+    { ...viewSwitch, active: 2 },
+    { active: 0, labels: [], alternates: [] },
+    { active: 0, labels: ['A', 'B', 'C', 'D', 'E'], alternates: Array(4).fill(legacy.config) },
+    { ...viewSwitch, labels: ['Shots'] },
+    { ...viewSwitch, labels: ['Shots', ' shots'] },
+    { ...viewSwitch, labels: ['Shots', 'shots'] },
+    { ...viewSwitch, labels: ['Shots', 'x'.repeat(25)] },
+    { ...viewSwitch, alternates: legacy.config },
+    { ...viewSwitch, alternates: [null] },
+    { ...viewSwitch, alternates: [{ ...legacy.config, median: 'y' }] },
+    { ...viewSwitch, alternates: [{ ...legacy.config, viewSwitch }] },
+    { ...viewSwitch, alternate: legacy.config },
+  ]) {
+    const invalid = { ...chart, config: { ...chart.config, viewSwitch: swap } };
+    const json = JSON.stringify({ ...current, savedCharts: [invalid, legacy] });
+    expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
+    vi.stubGlobal('localStorage', { getItem: () => json });
+    expect(loadWorkspace()).toEqual({ ...current, savedCharts: [legacy] });
+  }
 });
 
 it('isolates damaged stored cards without resetting other cards, rules or lens profiles', () => {

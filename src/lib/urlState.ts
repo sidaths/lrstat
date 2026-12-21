@@ -1,4 +1,7 @@
-import type { CleanupRules, ExplorerChartConfig, GlobalFilters, GpsViewportBounds, MetricKey } from '../types/photo';
+import type {
+  CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
+} from '../types/photo';
+import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, validViewLabels } from './chartViews';
 import {
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
@@ -152,29 +155,51 @@ export function filterKey(filters: GlobalFilters): string {
   return q.parts.join('&');
 }
 
-function writeExplorer(q: Writer, c: ExplorerChartConfig) {
+// Workspaces accept retired metric names for repair. Only emit names that
+// recipients can actually read, including in the inactive view.
+const linkMetrics = [...METRICS, 'keeper_rate' as MetricKey];
+const viewPositions = Array.from({ length: MAX_CHART_VIEWS }, (_, i) => String(i + 1));
+const alternateViewPrefixes = ['e.alt', 'e.alt2', 'e.alt3'] as const;
+type ExplorerViewPrefix = 'e' | (typeof alternateViewPrefixes)[number];
+
+function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix) {
   const d = DEFAULT_EXPLORER_CONFIG;
-  q.set('e.type', c.chartType, d.chartType);
-  q.set('e.x', c.xDim, d.xDim);
-  if (c.chartType === 'heatmap') q.set('e.y', c.yDim, d.yDim);
+  q.set(`${prefix}.type`, c.chartType, d.chartType);
+  q.set(`${prefix}.x`, c.xDim, d.xDim);
+  if (c.chartType === 'heatmap') q.set(`${prefix}.y`, c.yDim, d.yDim);
   else if (supportsBreakdown(c.chartType)) {
-    q.set('e.by', c.breakdownDim, d.breakdownDim);
-    if (explorerLimitTarget(c) === 'series' && c.showUnknownBreakdown) q.set('e.bunk', '1');
+    q.set(`${prefix}.by`, c.breakdownDim, d.breakdownDim);
+    if (explorerLimitTarget(c) === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
   }
-  q.set('e.m', c.metric, d.metric);
+  if (linkMetrics.includes(c.metric)) q.set(`${prefix}.m`, c.metric, d.metric);
   if (explorerLimitTarget(c)) {
-    if (c.topMode === 'percentile') q.set('e.top', (c.topPercentile ?? 90) + 'p');
-    else if (c.topMode === 'all') q.set('e.top', 'all');
-    else q.set('e.top', String(c.topN), String(d.topN));
+    if (c.topMode === 'percentile') q.set(`${prefix}.top`, (c.topPercentile ?? 90) + 'p');
+    else if (c.topMode === 'all') q.set(`${prefix}.top`, 'all');
+    else q.set(`${prefix}.top`, String(c.topN), String(d.topN));
   }
   if (explorerLimitTarget(c) === 'series' && canLimitExplorerCategories(c)) {
-    if (c.xTopMode === 'percentile') q.set('e.xtop', (c.xTopPercentile ?? 90) + 'p');
-    else if (c.xTopN !== undefined) q.set('e.xtop', String(c.xTopN));
+    if (c.xTopMode === 'percentile') q.set(`${prefix}.xtop`, (c.xTopPercentile ?? 90) + 'p');
+    else if (c.xTopN !== undefined) q.set(`${prefix}.xtop`, String(c.xTopN));
   }
-  q.set('e.sort', c.sortOrder, d.sortOrder);
-  if (!c.hideUnknown) q.set('e.unk', '1');
-  if (c.colorScale === 'linear') q.set('e.scale', 'linear');
-  if (isMedianChoice(c, c.median)) q.set('e.median', c.median);
+  q.set(`${prefix}.sort`, c.sortOrder, d.sortOrder);
+  if (!c.hideUnknown) q.set(`${prefix}.unk`, '1');
+  if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
+  if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
+}
+
+function writeExplorer(q: Writer, config: ExplorerChartConfig) {
+  writeExplorerView(q, config, 'e');
+  const views = config.viewSwitch;
+  if (!views) return;
+  const count = views.alternates.length + 1;
+  const slot = viewPositions[views.active];
+  const hasLabels = validViewLabels(views.labels) && views.labels.length === count;
+  if (!slot || views.active >= count || count > MAX_CHART_VIEWS) return;
+  if (count === 1 && (!hasLabels || views.labels[0] === DEFAULT_VIEW_LABELS[0])) return;
+  q.set('e.view', slot);
+  q.set('e.n', String(count), '2');
+  if (hasLabels) views.labels.forEach((label, i) => q.set(`e.label${i + 1}`, label, DEFAULT_VIEW_LABELS[i]));
+  views.alternates.forEach((view, i) => writeExplorerView(q, view, alternateViewPrefixes[i]));
 }
 
 export function formatHash(s: NavigationState): string {
@@ -205,6 +230,17 @@ export function formatHash(s: NavigationState): string {
   }
   if (s.tab === 'overview' && !q.parts.length) return '';
   return '#/' + s.tab + (q.parts.length ? '?' + q.parts.join('&') : '');
+}
+
+export function formatViewLinkHash(state: NavigationState, includePrivateDetails = false): string {
+  if (includePrivateDetails) return formatHash(state);
+  const { viewSwitch, ...view } = state.explorer;
+  const explorer = viewSwitch?.alternates.length
+    ? { ...view, viewSwitch: { ...viewSwitch, labels: DEFAULT_VIEW_LABELS.slice(0, viewSwitch.alternates.length + 1) } }
+    : view;
+  return formatHash({
+    ...state, explorer, filters: createDefaultFilters(), travel: { ...state.travel, bounds: null },
+  });
 }
 
 // Split raw list delimiters before decoding, so a literal comma, plus or
@@ -359,26 +395,26 @@ function readFilters(q: Reader): GlobalFilters {
   return f;
 }
 
-function readExplorer(q: Reader) {
-  const c = { ...DEFAULT_EXPLORER_CONFIG };
-  c.chartType = q.choice('e.type', CHART_TYPES, c.chartType);
-  c.xDim = q.choice('e.x', READABLE_DIMENSIONS, c.xDim);
-  if (c.chartType === 'heatmap') c.yDim = q.choice('e.y', READABLE_DIMENSIONS, c.yDim);
+function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewConfig {
+  const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
+  c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
+  c.xDim = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
+  if (c.chartType === 'heatmap') c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
   else if (supportsBreakdown(c.chartType)) {
-    c.breakdownDim = q.choice('e.by', [...READABLE_DIMENSIONS, 'none'] as const, c.breakdownDim);
-    if (q.flag('e.bunk')) c.showUnknownBreakdown = true;
+    c.breakdownDim = q.choice(`${prefix}.by`, [...READABLE_DIMENSIONS, 'none'] as const, c.breakdownDim);
+    if (q.flag(`${prefix}.bunk`)) c.showUnknownBreakdown = true;
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
-  c.metric = q.choice('e.m', [...METRICS, 'keeper_rate' as MetricKey], c.metric);
-  c.sortOrder = q.choice('e.sort', SORT_ORDERS, c.sortOrder);
-  c.hideUnknown = !q.flag('e.unk');
-  if (q.flag('e.scale', 'linear')) c.colorScale = 'linear';
+  c.metric = q.choice(`${prefix}.m`, linkMetrics, c.metric);
+  c.sortOrder = q.choice(`${prefix}.sort`, SORT_ORDERS, c.sortOrder);
+  c.hideUnknown = !q.flag(`${prefix}.unk`);
+  if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
   const config = configureExplorer(c);
-  const median = q.one('e.median');
+  const median = q.one(`${prefix}.median`);
   if (isMedianChoice(config, median)) config.median = median;
   else if (median) q.warning = true;
   const target = explorerLimitTarget(config);
-  const top = q.one('e.top');
+  const top = q.one(`${prefix}.top`);
   if (top && target) {
     if (top === 'all' && target === 'categories') {
       config.topMode = 'all';
@@ -389,7 +425,7 @@ function readExplorer(q: Reader) {
       config.topN = Number(top);
     } else q.warning = true;
   }
-  const xtop = q.one('e.xtop');
+  const xtop = q.one(`${prefix}.xtop`);
   if (xtop && target === 'series' && canLimitExplorerCategories(config)) {
     if (/^[5-9]\dp$/.test(xtop)) {
       config.xTopMode = 'percentile';
@@ -399,6 +435,34 @@ function readExplorer(q: Reader) {
     } else q.warning = true;
   }
   return config;
+}
+
+function readExplorer(q: Reader): ExplorerChartConfig {
+  const config = readExplorerView(q, 'e');
+  const selected = q.choice('e.view', viewPositions, '');
+  if (!selected) return config;
+  // Existing switch links have two views and omit e.n. A prefix with no
+  // settings represents a default view in that slot.
+  const count = q.pending.has('e.n') ? Number(q.choice('e.n', viewPositions, '')) : 2;
+  const active = Number(selected) - 1;
+  if (active >= count) {
+    q.warning = true;
+    return config;
+  }
+  const defaults = DEFAULT_VIEW_LABELS.slice(0, count);
+  const customLabels = defaults.map((label, i) => q.one(`e.label${i + 1}`) ?? label);
+  const labelsAreValid = validViewLabels(customLabels);
+  if (!labelsAreValid) q.warning = true;
+  const labels = labelsAreValid ? customLabels : defaults;
+  if (count === 1 && labels[0] === defaults[0]) return config;
+  return {
+    ...config,
+    viewSwitch: {
+      active,
+      labels,
+      alternates: alternateViewPrefixes.slice(0, count - 1).map(prefix => readExplorerView(q, prefix)),
+    },
+  };
 }
 
 export function parseUrlState(hash: string) {

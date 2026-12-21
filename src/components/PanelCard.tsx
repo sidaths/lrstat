@@ -30,15 +30,18 @@ export function usePanelFullscreen() {
     if (!isFullscreen || !panel) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const toggle = panel.querySelector<HTMLButtonElement>('[data-fullscreen-toggle]');
-    toggle?.focus();
+    const focusToggle = () => panelRef.current?.querySelector<HTMLButtonElement>('[data-fullscreen-toggle]')?.focus();
+    focusToggle();
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' && e.key !== 'Escape') return;
       // A dialog or portalled control owns its own keyboard interaction.
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog:modal')) return;
-      if (e.target !== document.body && !(e.target instanceof Node && panel.contains(e.target))) return;
-      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) wrapPanelTab(panel, e);
+      // A saved view can replace a chart with a table while fullscreen.
+      const current = panelRef.current;
+      if (!current) return;
+      if (e.target !== document.body && !(e.target instanceof Node && current.contains(e.target))) return;
+      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) wrapPanelTab(current, e);
       if (e.key === 'Escape') {
         setIsFullscreen(false);
       }
@@ -48,7 +51,7 @@ export function usePanelFullscreen() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
-      if (toggle?.isConnected) toggle.focus();
+      focusToggle();
     };
   }, [isFullscreen]);
 
@@ -113,6 +116,7 @@ export function PanelHeader({
 }
 
 interface PanelCardProps {
+  fullscreen?: ReturnType<typeof usePanelFullscreen>;
   title: string;
   subtitle?: ReactNode;
   className?: string;
@@ -127,6 +131,7 @@ interface PanelCardProps {
  * editors) providing a consistent header and top-right fullscreen button.
  */
 export function PanelCard({
+  fullscreen,
   title,
   subtitle,
   className = '',
@@ -135,7 +140,8 @@ export function PanelCard({
   onEscape,
   children,
 }: PanelCardProps) {
-  const { panelRef, isFullscreen, toggleFullscreen } = usePanelFullscreen();
+  const localFullscreen = usePanelFullscreen();
+  const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
 
   return (
     <section

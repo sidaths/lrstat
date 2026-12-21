@@ -64,7 +64,9 @@ it('restores the Explorer percentile for both its label and range input', () => 
     ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
     config: { ...DEFAULT_EXPLORER_CONFIG, topMode: 'percentile', topPercentile: 85 },
   }));
-  expect(html).toContain('Top Percentile (85%, max 50)');
+  expect(html).toContain('aria-label="Series coverage"');
+  expect(html).toContain('aria-valuetext="85% coverage"');
+  expect(html).toContain('up to 50 series');
   expect(html).toMatch(/id="exp-topn"[^>]*value="85"/);
 });
 
@@ -100,7 +102,9 @@ it('renders separate primary category and breakdown limit controls when applicab
       breakdownDim: 'lens', xTopMode: 'percentile', xTopPercentile: 80, topN: 25,
     },
   }));
-  expect(dualPct).toContain('Top Percentile categories (80%, max 50)');
+  expect(dualPct).toContain('aria-label="Category coverage"');
+  expect(dualPct).toContain('aria-valuetext="80% coverage"');
+  expect(dualPct).toContain('up to 50 categories');
   expect(dualPct).toMatch(/id="exp-x-topn"[^>]*value="80"/);
   expect(dualPct).toMatch(/id="exp-topn"[^>]*value="25"/);
 
@@ -111,7 +115,7 @@ it('renders separate primary category and breakdown limit controls when applicab
       breakdownDim: 'lens', topN: 10,
     },
   }));
-  expect(allCategories).toContain('Primary (X) categories (All)');
+  expect(allCategories).toMatch(/aria-label="Category limit mode"><button[^>]+aria-pressed="true">All<\/button>/);
   expect(allCategories).not.toContain('id="exp-x-topn"');
   expect(allCategories).toMatch(/id="exp-topn"[^>]*value="10"/);
 

@@ -365,7 +365,7 @@ test('Explorer clears search before closing and restores the selected highlight'
   await search.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await listbox.waitFor({ state: 'hidden' });
-  await button(page, 'Primary Dimension (X)').and(page.locator(':focus')).waitFor();
+  await button(page, 'Primary Dimension').and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
 
   await trigger.press('Enter');
@@ -412,7 +412,7 @@ test('tapping the mobile dropdown sheet backdrop does not click through to under
   await backdrop.waitFor({ state: 'hidden' });
   await trigger.and(page.locator(':focus')).waitFor();
   assert.equal(await backdrop.count(), 0);
-  assert.equal(await page.locator('[aria-expanded="true"]').count(), 0);
+  assert.equal(await page.locator('[aria-haspopup="listbox"][aria-expanded="true"]').count(), 0);
 });
 
 test('only the latest pending filter change refreshes the menus', async t => {
@@ -825,6 +825,10 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   await selected('Count');
   assert.equal(hash(page), original);
   await page.goForward();
+  assert.equal(hash(page), normalized);
+  // The diagnostics overlay obscures Save at phone widths. Reload the
+  // same chart without it once the query assertions are complete.
+  await page.evaluate(() => history.replaceState(history.state, '', location.pathname + location.hash));
   await page.reload();
   await selected('100%');
   await page.locator('#exp-save-title').fill('Lens shares');
@@ -2179,5 +2183,394 @@ test('a lens class and a covered band have different labels, totals and links', 
     await button(page, 'Reset lens specs filter').click();
     await total(page, '3,415');
     assert.doesNotMatch(hash(page), /lfocal=|lcov=/);
+  }
+});
+
+test('custom chart views keep independent edits, labels and the active view on a saved card', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2025-2026');
+  const group = (scope, name) => scope.getByRole('group', { name, exact: true });
+  const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
+  const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
+  const chartView = group(page, 'Chart view');
+  const scale = group(page, 'Stack scale');
+  const rate = group(page, 'Culling rate');
+  const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
+  const saveTitle = page.locator('#exp-save-title');
+  const saveWidth = button(page, 'Saved card width');
+  const saveHeight = button(page, 'Saved card height');
+  const first = 'Camera mix';
+  const second = 'Lens ratings';
+  const title = 'Camera and lens views';
+  const checkSaveSettings = async () => {
+    assert.equal(await saveTitle.inputValue(), title);
+    assert.equal(await saveWidth.innerText(), '2/3 Width');
+    assert.equal(await saveHeight.innerText(), 'Full Height');
+  };
+
+  await pressed(scale, '100%');
+  await tab('View 1', true).waitFor();
+  assert.equal(await viewName.inputValue(), 'View 1');
+  await button(page, 'Add view').press('Enter');
+  await viewName.and(page.locator(':focus')).waitFor();
+  await tab('View 2', true).waitFor();
+  await pressed(chartView, 'View 2');
+  await pressed(scale, '100%');
+
+  assert.equal(await viewName.inputValue(), 'View 2');
+  await viewName.fill(second);
+  await viewName.press('Enter');
+  await tab('View 1').click();
+  assert.equal(await viewName.inputValue(), 'View 1');
+  await viewName.fill(first);
+  await viewName.press('Tab');
+  await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
+  await pressed(chartView, first);
+  const presets = page.getByRole('region', { name: 'Quick Presets' });
+  const settings = page.getByRole('region', { name: 'Chart Settings' });
+  const save = page.getByRole('region', { name: 'Save to Custom Board' });
+  await presets.getByText(first, { exact: true }).waitFor();
+  await settings.getByRole('tabpanel', { name: first, exact: true }).waitFor();
+  await tab(second).click();
+  await pressed(chartView, second);
+  await presets.getByText(second, { exact: true }).waitFor();
+  await settings.getByRole('tabpanel', { name: second, exact: true }).waitFor();
+  await save.getByText('Both views share this title and size.').waitFor();
+  await selectPreset(page, 'Pick Rate by Lens');
+  await pressed(rate, 'Picks');
+  await button(rate, '3★+').click();
+  await pressed(rate, '3★+');
+
+  await saveTitle.fill(title);
+  const preview = page.locator('.explorer-preview .chart-host');
+  const height = await preview.evaluate(el => el.clientHeight);
+  await saveWidth.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await saveHeight.click();
+  await page.getByRole('option', { name: 'Full Height', exact: true }).click();
+  assert.equal(await preview.evaluate(el => el.clientHeight), height, 'the board size must not move Save');
+  await tab(first).click();
+  await pressed(chartView, first);
+  await pressed(scale, '100%');
+  await checkSaveSettings();
+  await button(chartView, second).click();
+  await tab(second, true).waitFor();
+  await pressed(rate, '3★+');
+  await checkSaveSettings();
+
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: title, exact: true }),
+  });
+  const savedViews = group(card, 'Chart view');
+  await pressed(savedViews, second);
+  await card.getByText('Rated 3★ or Higher (%) · 15 lenses · Top 15', { exact: true }).waitFor();
+  await button(savedViews, first).click();
+  await pressed(savedViews, first);
+  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+  await page.reload();
+  await pressed(savedViews, first);
+  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+
+  await button(card, `Open ${title} in Chart Explorer`).click();
+  await tab(first, true).waitFor();
+  await pressed(scale, '100%');
+  await button(chartView, second).click();
+  await pressed(rate, '3★+');
+  await page.reload();
+  await tab(second, true).waitFor();
+  await pressed(rate, '3★+');
+
+  await tab(first).click();
+  await button(page, 'Remove view').press('Enter');
+  await tab(second, true).waitFor();
+  assert.equal(await editor.getByRole('tab').count(), 1);
+  assert.equal(await viewName.inputValue(), second);
+  await chartView.waitFor({ state: 'hidden' });
+  await pressed(rate, '3★+');
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), '2025-2026');
+});
+
+test('custom chart views keep keyboard focus, history and two limits across a table switch', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3' +
+    '&e.view=1&e.label1=Kit&e.label2=Places&e.alt.type=table&e.alt.x=city&e.alt.by=none');
+  await page.setViewportSize({ width: 320, height: 740 });
+  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  const focus = name => button(views, name).and(page.locator(':focus')).waitFor();
+  const checkLimits = async () => {
+    assert.equal(await page.locator('#exp-x-topn').inputValue(), '3');
+    assert.equal(await page.locator('#exp-topn').inputValue(), '4');
+  };
+  await checkLimits();
+  await button(page, 'Show underlying data table').click();
+  await page.locator('.explorer-layout table tbody tr').first().waitFor();
+  assert.equal(await views.count(), 1);
+  await button(page, 'Hide underlying data table').click();
+  const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
+  await viewName.fill('places');
+  await viewName.press('Enter');
+  await page.getByText(/previous label was kept/).waitFor();
+  assert.equal(await viewName.inputValue(), 'Kit');
+  await button(views, 'Places').press('Enter');
+  await focus('Places');
+  await page.locator('.explorer-layout table tbody tr').first().waitFor();
+  await page.goBack();
+  await checkLimits();
+  await page.goForward();
+  await views.getByRole('button', { name: 'Places', pressed: true }).waitFor();
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const preview = page.getByRole('textbox', { name: /View link/ });
+  assert.doesNotMatch(await preview.inputValue(), /Kit|Places/);
+  assert.match(await preview.inputValue(), /e.alt.xtop=3/);
+  await page.getByRole('checkbox', { name: /custom view names/ }).check();
+  assert.match(await preview.inputValue(), /e.label1=Kit&e.label2=Places/);
+  await page.keyboard.press('Escape');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
+  await button(page, 'View Kit / Places full screen').click();
+  await button(views, 'Kit').press('Enter');
+  await focus('Kit');
+  await page.locator('.is-fullscreen .chart-host canvas').first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.is-fullscreen').waitFor({ state: 'hidden' });
+  await button(page, 'View Kit / Places full screen').and(page.locator(':focus')).waitFor();
+  assert.equal(await views.evaluate(el => {
+    const header = el.closest('.card-header');
+    return header.scrollWidth <= header.clientWidth && el.scrollWidth <= el.clientWidth;
+  }), true);
+  await button(views, 'Places').press('Enter');
+  await focus('Places');
+});
+
+test('a custom chart view with an invalid alternate cannot be saved until repaired or removed', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=heatmap&e.alt.x=hour&e.alt.y=hour');
+  await page.getByText(/Check View 2 before saving/).waitFor();
+  assert.equal(await button(page, 'Save').isDisabled(), true);
+  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  await button(views, 'View 2').click();
+  await page.getByText(/Choose different dimensions for the two heatmap axes/).waitFor();
+  await button(page, 'Remove view').click();
+  await page.getByRole('tab', { name: 'View 1', selected: true, exact: true }).waitFor();
+  assert.equal(await button(page, 'Save').isEnabled(), true);
+});
+
+test('switching custom chart views preserves cards added or deleted in another tab', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=line');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  await views.waitFor();
+  const other = await page.context().newPage();
+  await other.goto(origin + '/#/explorer?sample=1');
+  await other.locator('#exp-save-title').fill('Another card');
+  await button(other, 'Save').click();
+  await link(other, 'Custom Board').click();
+  await other.getByRole('heading', { name: 'Another card' }).waitFor();
+  await button(views, 'View 2').click();
+  await page.getByRole('heading', { name: 'Another card' }).waitFor();
+  const remove = button(other, 'Delete View 1 / View 2');
+  await remove.click();
+  await remove.waitFor({ state: 'hidden' });
+  await button(views, 'View 1').click();
+  await views.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.getByRole('heading', { name: 'Another card' }).waitFor();
+  assert.equal(await views.count(), 0);
+});
+
+test('Explorer sidebar groups category and series controls and fits at phone, tablet and desktop widths', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3');
+  const sidebar = page.getByRole('complementary', { name: 'Chart configuration' });
+  const region = name => sidebar.getByRole('region', { name, exact: true });
+  const presets = region('Quick Presets');
+  const settings = region('Chart Settings');
+  const save = page.getByRole('region', { name: 'Save to Custom Board' });
+  const primary = settings.locator('.explorer-primary');
+  const breakdown = settings.locator('.explorer-breakdown');
+  const metric = settings.locator('.explorer-metric');
+
+  const toggle = button(presets, 'Quick Presets');
+  const list = presets.locator('.preset-list');
+  await list.waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await toggle.press('Enter');
+  await list.waitFor({ state: 'hidden' });
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await toggle.press('Enter');
+  await list.waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+
+  await primary.locator('#exp-x-dim').waitFor();
+  await primary.locator('#exp-sort').waitFor();
+  await breakdown.locator('#exp-breakdown').waitFor();
+  await metric.locator('#exp-metric').waitFor();
+  await save.locator('#exp-save-title').waitFor();
+  assert.equal(await primary.locator('#exp-x-topn').inputValue(), '3');
+  assert.equal(await breakdown.locator('#exp-topn').inputValue(), '4');
+
+  const checkFit = async width => {
+    for (const panel of [sidebar, presets, settings, save]) {
+      assert.ok(await panel.evaluate(el => {
+        const { left, right } = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth + 1 && left >= 0 && right <= document.documentElement.clientWidth + 1;
+      }), `${panel} overflows at ${width}px`);
+    }
+  };
+  for (const width of [1440, 1021, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await checkFit(width);
+    const x = await primary.boundingBox();
+    const series = await breakdown.boundingBox();
+    if (width === 768) assert.ok(x.x + x.width < series.x, 'the tablet layout has two columns');
+    else assert.ok(x.y + x.height <= series.y, 'the primary controls precede the breakdown');
+  }
+
+  const choose = async (id, name) => {
+    await settings.locator('#' + id).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await choose('exp-breakdown', 'None (Single Series)');
+  assert.equal(await primary.locator('#exp-topn').inputValue(), '3');
+  assert.equal(await settings.locator('#exp-x-topn').count(), 0);
+  assert.equal(await breakdown.locator('#exp-topn').count(), 0);
+  await checkFit(320);
+
+  await choose('exp-chart-type', '2D Heatmap');
+  await settings.locator('#exp-y-dim').waitFor();
+  assert.equal(await settings.locator('#exp-breakdown, #exp-topn, #exp-x-topn').count(), 0);
+  await checkFit(320);
+
+  // A pointer user can go straight from typing a name to adding a tab.
+  const viewName = settings.getByRole('textbox', { name: 'View name' });
+  const names = ['Cameras', 'Lenses', 'ISO', 'By year'];
+  for (const [index, name] of names.entries()) {
+    if (index > 0) {
+      await button(settings, 'Add view').click();
+      await settings.getByRole('tab', { selected: true }).and(page.locator(':focus')).waitFor();
+    }
+    await viewName.fill(name);
+  }
+  await viewName.press('Enter');
+  const tabs = settings.getByRole('tab');
+  assert.deepEqual(await tabs.allTextContents(), names);
+  assert.ok(await tabs.evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth + 1)));
+  await checkFit(320);
+  await button(settings, 'Remove view').click();
+  await button(settings, 'Add view').waitFor();
+});
+
+test('Back discards a pending view name without losing Forward on blur', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const name = page.getByRole('textbox', { name: 'View name', exact: true });
+  await name.fill('My kit');
+  await name.press('Enter');
+  await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
+  const named = hash(page);
+  await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
+  const changed = hash(page);
+  assert.notEqual(changed, named);
+  await name.fill('Uncommitted');
+  await page.goBack();
+  await page.waitForFunction(() => document.getElementById('exp-view-name')?.value === 'My kit');
+  await name.press('Tab');
+  assert.equal(hash(page), named);
+  await page.goForward();
+  assert.equal(hash(page), changed);
+  await page.reload();
+  await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
+  assert.equal(await name.inputValue(), 'My kit');
+});
+
+test('four custom views keep their limits, fit a half-width card, and save after removing a middle view', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3');
+  await page.setViewportSize({ width: 1101, height: 900 });
+  const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
+  const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
+  const add = button(page, 'Add view');
+  const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
+  const primaryLimit = page.locator('#exp-x-topn');
+  const seriesLimit = page.locator('#exp-topn');
+  const names = ['Bodies by lens option', 'Lens use by camera', 'Camera and lens counts', 'Most used camera kits'];
+  const checkLimits = async index => {
+    assert.equal(await primaryLimit.inputValue(), String(3 + index));
+    assert.equal(await seriesLimit.inputValue(), String(4 + index));
+  };
+
+  for (const [index, name] of names.entries()) {
+    if (index > 0) {
+      await add.press('Enter');
+      await viewName.and(page.locator(':focus')).waitFor();
+      await primaryLimit.press('ArrowRight');
+      await seriesLimit.press('ArrowRight');
+    }
+    await checkLimits(index);
+    await viewName.fill(name);
+    await viewName.press('Enter');
+    await tab(name, true).waitFor();
+  }
+  assert.deepEqual(await editor.getByRole('tab').allTextContents(), names);
+  assert.equal(await add.isDisabled(), true);
+
+  await tab(names[3]).press('ArrowLeft');
+  await tab(names[2], true).and(page.locator(':focus')).waitFor();
+  await checkLimits(2);
+  await tab(names[2]).press('ArrowRight');
+  await tab(names[3], true).and(page.locator(':focus')).waitFor();
+  await checkLimits(3);
+
+  const saveAs = async title => {
+    await page.locator('#exp-save-title').fill(title);
+    await button(page, 'Save').click();
+    await link(page, 'Custom Board').click();
+    return page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    });
+  };
+  const title = 'Four kit views';
+  const card = await saveAs(title);
+  await card.getByText('W: ½', { exact: true }).waitFor();
+  const savedViews = scope => scope.getByRole('group', { name: 'Chart view', exact: true });
+  const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  const fourViews = savedViews(card);
+  await pressed(fourViews, names[3]);
+  assert.deepEqual(await fourViews.getByRole('button').allTextContents(), names);
+  for (const width of [1101, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await fourViews.evaluate(el => {
+      const header = el.closest('.card-header');
+      return el.scrollWidth <= el.clientWidth + 1 && header.scrollWidth <= header.clientWidth + 1;
+    }), `the four-view toolbar overflows at ${width}px`);
+  }
+  await button(fourViews, names[1]).click();
+  await pressed(fourViews, names[1]);
+  await page.reload();
+  await pressed(fourViews, names[1]);
+
+  await button(card, `Open ${title} in Chart Explorer`).click();
+  await tab(names[1], true).waitFor();
+  await checkLimits(1);
+  await button(page, 'Remove view').click();
+  await tab(names[0], true).waitFor();
+  await checkLimits(0);
+  const survivors = [0, 2, 3];
+  const remaining = survivors.map(index => names[index]);
+  assert.deepEqual(await editor.getByRole('tab').allTextContents(), remaining);
+  assert.equal(await add.isEnabled(), true);
+
+  const revised = 'Three kit views';
+  const revisedCard = await saveAs(revised);
+  const threeViews = savedViews(revisedCard);
+  await pressed(threeViews, names[0]);
+  await page.reload();
+  await pressed(threeViews, names[0]);
+  assert.deepEqual(await threeViews.getByRole('button').allTextContents(), remaining);
+  await button(revisedCard, `Open ${revised} in Chart Explorer`).click();
+  for (const index of survivors) {
+    await tab(names[index]).click();
+    await tab(names[index], true).waitFor();
+    await checkLimits(index);
   }
 });

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { createNavigation, formatHash, parseUrlState } from '../urlState';
+import { DEFAULT_VIEW_LABELS } from '../chartViews';
+import { createNavigation, formatHash, formatViewLinkHash, parseUrlState, type NavigationState } from '../urlState';
 import { configureExplorer } from '../explorerRules';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 
@@ -194,6 +195,152 @@ it('handles active chart settings and never includes inactive state in a link', 
   });
   expect(formatHash({ ...state, tab: 'cleanup' })).toBe('#/cleanup?v.field=lens');
   expect(roundTrip('#/cleanup?v.field=crop').cleanup).toBe('cropFactor');
+});
+
+it('excludes unrecognized metric names in either view from links', () => {
+  const state = roundTrip('#/explorer?e.view=2&e.alt.m=keeper_rate');
+  Object.assign(state.explorer, { metric: 'PRIVATE' });
+  expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2&e.alt.m=keeper_rate');
+  Object.assign(state.explorer.viewSwitch!.alternates[0], { metric: 'PRIVATE' });
+  expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2');
+});
+
+it.each([0, 1] as const)('round trips both chart views with view %i active', active => {
+  const views = [
+    roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.bunk=1&e.top=50&e.xtop=80p').explorer,
+    roundTrip('#/explorer?e.type=heatmap&e.x=hour&e.y=day_of_week&e.m=pick_rate&e.unk=1&e.scale=linear').explorer,
+  ] as const;
+  const state: NavigationState = {
+    ...createNavigation(),
+    tab: 'explorer',
+    explorer: {
+      ...views[active],
+      viewSwitch: {
+        active,
+        labels: ['夜, A+B & #1', 'Keepers ✅'],
+        alternates: [views[active === 0 ? 1 : 0]],
+      },
+    },
+  };
+  const hash = formatHash(state);
+  expect(hash).toContain(`e.view=${active + 1}&e.label1=`);
+  expect(hash).toContain('&e.alt.type=');
+  expect(roundTrip(hash)).toEqual(state);
+});
+
+it('shares both chart views while omitting custom names and filters by default', () => {
+  const chart = 'e.type=pie&e.x=country&e.top=all&e.view=2';
+  const alternate = 'e.alt.type=line&e.alt.m=avg_iso&e.alt.median=y';
+  const names = 'e.label1=Camera+gear&e.label2=My+hidden+places';
+  const full = `#/explorer?bbox=-10,20,170,-170&kw=Private+tag&${chart}&${names}&${alternate}`;
+  const state = roundTrip(full);
+  const shared = `#/explorer?${chart}&${alternate}`;
+
+  expect(formatViewLinkHash(state)).toBe(shared);
+  expect(roundTrip(shared).explorer).toEqual({
+    ...state.explorer,
+    viewSwitch: { ...state.explorer.viewSwitch, labels: DEFAULT_VIEW_LABELS.slice(0, 2) },
+  });
+  expect(formatViewLinkHash(state, true)).toBe(full);
+});
+
+it('retains a switch without publishing defaults, even when both views use defaults', () => {
+  const { explorer } = roundTrip('#/explorer?e.view=1');
+  expect(explorer.viewSwitch).toEqual({
+    active: 0,
+    labels: DEFAULT_VIEW_LABELS.slice(0, 2),
+    alternates: [createNavigation().explorer],
+  });
+});
+
+it('shares a named single view as an ordinary chart by default', () => {
+  const chart = '#/explorer?e.type=pie&e.x=country&e.top=all';
+  const named = `${chart}&e.view=1&e.n=1&e.label1=Keepers+%E2%9C%85`;
+  const state = roundTrip(named);
+  expect(state.explorer.viewSwitch).toEqual({ active: 0, labels: ['Keepers ✅'], alternates: [] });
+  expect(formatViewLinkHash(state)).toBe(chart);
+  expect(formatViewLinkHash(state, true)).toBe(named);
+  const unnamed = parseUrlState(`${chart}&e.view=1&e.n=1`);
+  expect(unnamed.warning).toBe(false);
+  expect(formatHash(unnamed.state)).toBe(chart);
+  expect(unnamed.state.explorer.viewSwitch).toBeUndefined();
+});
+
+it('keeps a default alternate in place when a later alternate has settings', () => {
+  const hash = '#/explorer?e.view=2&e.n=3&e.label3=Places&e.alt2.type=pie&e.alt2.x=country';
+  const { explorer } = roundTrip(hash);
+  expect(explorer.viewSwitch).toEqual({
+    active: 1,
+    labels: ['View 1', 'View 2', 'Places'],
+    alternates: [createNavigation().explorer, roundTrip('#/explorer?e.type=pie&e.x=country').explorer],
+  });
+});
+
+it.each([0, 1, 2, 3])('round trips four chart views with view %i active', active => {
+  const views = [
+    roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=30&e.xtop=3').explorer,
+    roundTrip('#/explorer?e.type=heatmap&e.x=hour&e.y=day_of_week&e.scale=linear').explorer,
+    roundTrip('#/explorer?e.type=line&e.m=avg_iso&e.median=y').explorer,
+    roundTrip('#/explorer?e.type=pie&e.x=country&e.top=all').explorer,
+  ];
+  const labels = ['Gear', 'Weekend', 'ISO', 'Trips'];
+  const state: NavigationState = {
+    ...createNavigation(),
+    tab: 'explorer',
+    explorer: { ...views[active], viewSwitch: { active, labels, alternates: views.filter((_, i) => i !== active) } },
+  };
+  const hash = formatHash(state);
+  expect(hash).toContain(`e.view=${active + 1}&e.n=4`);
+  expect(hash).toContain('&e.alt3.type=');
+  expect(roundTrip(hash)).toEqual(state);
+  const shared = formatViewLinkHash(state);
+  expect(shared).not.toContain('e.label');
+  expect(roundTrip(shared).explorer).toEqual({
+    ...state.explorer,
+    viewSwitch: { ...state.explorer.viewSwitch, labels: DEFAULT_VIEW_LABELS },
+  });
+});
+
+it.each(['e.label1=View+2', 'e.label2=+spaced', 'e.label1=%XX', `e.label2=${'a'.repeat(25)}`])(
+  'restores default names and warns when a chart view name is invalid (%s)', invalid => {
+    const hash = '#/explorer?e.view=1&e.alt.type=bar&e.alt.x=camera&e.alt.by=none';
+    const result = parseUrlState(`${hash}&${invalid}`);
+    expect(result.warning).toBe(true);
+    expect(formatHash(result.state)).toBe(hash);
+  },
+);
+
+it('ignores misplaced, malformed and nested switch parameters without losing valid chart settings', () => {
+  for (const prefix of ['', '&e.view=3', '&e.view=1&e.view=2', '&e.n=3']) {
+    const result = parseUrlState(`#/explorer?e.x=lens${prefix}&e.alt.type=bar`);
+    expect(result.warning).toBe(true);
+    expect(formatHash(result.state)).toBe('#/explorer?e.x=lens');
+  }
+
+  const hash = '#/explorer?e.x=lens&e.view=2&e.alt.type=pie&e.alt.x=city';
+  const result = parseUrlState(`${hash}&e.alt.m=unknown&e.alt.view=1&e.alt.alt.x=camera`);
+  expect(result.warning).toBe(true);
+  expect(formatHash(result.state)).toBe(hash);
+  expect(result.state.explorer.viewSwitch?.alternates[0]).not.toHaveProperty('viewSwitch');
+});
+
+it.each(['e.view=1&e.n=0', 'e.view=1&e.n=5', 'e.view=1&e.n=3.0', 'e.view=1&e.n=3&e.n=4',
+  'e.view=4&e.n=3', 'e.view=2&e.n=1', 'e.view=5&e.n=4'])(
+  'retains the active chart when a view count or selection is invalid (%s)', invalid => {
+    const hash = '#/explorer?e.x=lens';
+    const result = parseUrlState(`${hash}&${invalid}&e.alt.type=pie`);
+    expect(result.warning).toBe(true);
+    expect(result.state.explorer.viewSwitch).toBeUndefined();
+    expect(formatHash(result.state)).toBe(hash);
+  },
+);
+
+it('warns about duplicate names and fields beyond the declared view count', () => {
+  const hash = '#/explorer?e.view=3&e.n=3&e.alt2.type=pie&e.alt2.x=city';
+  const result = parseUrlState(`${hash}&e.label1=view+3&e.label4=Extra&e.alt3.type=line`);
+  expect(result.warning).toBe(true);
+  expect(result.state.explorer.viewSwitch?.labels).toEqual(DEFAULT_VIEW_LABELS.slice(0, 3));
+  expect(formatHash(result.state)).toBe(hash);
 });
 
 it('shares the chosen median axis and forgets inapplicable choices on a chart change', () => {

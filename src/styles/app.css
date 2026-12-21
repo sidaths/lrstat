@@ -1863,7 +1863,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 /* Keep the fill inside the same border as the raised selection. */
-.segmented button:enabled:not([aria-pressed='true']):is(:hover, :focus-visible) {
+.segmented button:enabled:not([aria-pressed='true'], [aria-selected='true']):is(:hover, :focus-visible) {
   background: var(--bg-surface) padding-box;
   color: var(--text-primary);
 }
@@ -1873,11 +1873,40 @@ a.header-menu-item:is(:hover, :focus-visible) {
   outline-offset: -2px;
 }
 
-.segmented button[aria-pressed='true'] {
+.segmented button:is([aria-pressed='true'], [aria-selected='true']) {
   background: var(--bg-surface);
   color: var(--text-primary);
   border-color: var(--border-subtle);
   box-shadow: var(--shadow-sm);
+}
+
+.chart-view-switch {
+  min-inline-size: 0;
+  flex-wrap: wrap;
+}
+
+.chart-view-switch button {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Long custom labels should wrap before the title turns into a column. */
+.card-header:has(.chart-view-switch) {
+  grid-template-columns: minmax(230px, 1fr) auto auto;
+}
+
+@container (max-width: 880px) {
+  .card-header:has(.chart-view-switch) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .card-header:has(.chart-view-switch) .card-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
+  }
 }
 
 .chart-host {
@@ -3091,24 +3120,267 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
-.explorer-sidebar {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: 16px;
+.explorer-sidebar,
+.explorer-preview {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  min-inline-size: 0;
+  gap: 16px;
 }
 
-.explorer-sidebar input[type='range']:is(:hover, :focus-visible) {
+/* Keep the chart visible while scrolling to its lower settings. */
+@media (min-width: 1021px) and (min-height: 720px) {
+  .explorer-preview:not(:has(.explorer-table, .is-fullscreen)) {
+    position: sticky;
+    inset-block-start: 16px;
+  }
+}
+
+.explorer-panel-header,
+.explorer-setting-row,
+.explorer-presets-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.explorer-panel-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.explorer-presets-toggle {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.explorer-presets-toggle:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+
+/* A blur can rename the tab as the user clicks a preset. Keep that
+   target still while the new name is being committed. */
+.explorer-scope {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.explorer-tab-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.explorer-tab-row .segmented {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.explorer-tab-row [role='tab'] {
+  flex: 1;
+  min-inline-size: 0;
+  padding-inline: 4px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.explorer-tab-row .add-view {
+  flex: none;
+  inline-size: 34px;
+  block-size: 34px;
+  padding: 0;
+}
+
+.explorer-field-group,
+.explorer-limit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.explorer-field-group + .explorer-field-group {
+  border-block-start: 1px solid var(--border-subtle);
+  margin-block-start: 12px;
+  padding-block-start: 12px;
+}
+
+.explorer-setting-row {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.explorer-setting-row > span {
+  font-weight: 600;
+}
+
+.explorer-setting-row > :is(.ssd-box, input) {
+  flex: 1 1 155px;
+  min-inline-size: 0;
+}
+
+.explorer-setting-row > label {
+  flex-basis: 82px;
+}
+
+.explorer-settings .sfd-trigger-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.explorer-settings .sfd-chevron {
+  flex-shrink: 0;
+}
+
+.explorer-limit-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.explorer-limit-slider input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.explorer-limit-slider input:is(:hover, :focus-visible) {
   accent-color: var(--accent-hover);
+}
+
+.explorer-limit-slider span {
+  min-inline-size: 3.5ch;
+  text-align: end;
+}
+
+.explorer-limit small,
+.explorer-sidebar [role='alert'] {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.explorer-shared {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.explorer-save-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.explorer-save-fields input[type='text'] {
+  min-inline-size: 0;
+  block-size: 34px;
+}
+
+.explorer-card-size {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@container (min-width: 540px) {
+  .explorer-save-fields {
+    grid-template-columns: minmax(0, 1fr) 254px auto;
+    align-items: end;
+  }
+
+  .explorer-save-fields .btn {
+    min-block-size: 33px;
+  }
+
+  .explorer-save-fields .ssd-trigger {
+    gap: 4px;
+  }
+}
+
+/* At tablet widths the editor spans the page above the preview. */
+@container (min-width: 580px) {
+  .explorer-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+
+  .explorer-field-group {
+    grid-column: 1 / -1;
+    align-content: start;
+  }
+
+  .explorer-fields:has(.explorer-y, .explorer-breakdown) .explorer-primary,
+  .explorer-field-group:is(.explorer-y, .explorer-breakdown) {
+    grid-column: auto;
+  }
+
+  .explorer-field-group:first-child:has(#exp-view-name),
+  .explorer-missing:has(label + label) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+
+.explorer-save-notice {
+  color: var(--success);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 300px) {
+  .explorer-panel-header h3 {
+    font-size: 14px;
+  }
+
+  .explorer-tab-row [role='tab'] {
+    padding-inline: 2px;
+  }
+
+  /* At four views a disabled add button would displace a short tab name. */
+  .explorer-tab-row .add-view:disabled {
+    display: none;
+  }
+
+  .explorer-panel-header .btn-sm,
+  .explorer-setting-row .segmented button {
+    padding-inline: 6px;
+  }
+
+  .explorer-setting-row > label {
+    flex-basis: 70px;
+  }
+
+  .explorer-card-size .ssd-trigger,
+  .explorer-setting-row .ssd-trigger {
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: 12px;
+  }
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.form-group.explorer-setting-row {
+  flex-direction: row;
 }
 
 .form-group label {
@@ -3135,13 +3407,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
   max-block-size: 9em;
   overflow-wrap: anywhere;
   resize: vertical;
-}
-
-.preset-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .preset-pager {

@@ -9,9 +9,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { buildExplorerCardOptions, EChartCard } from './EChart';
+import { ChartViewSwitch } from './ChartViewSwitch';
 import { ExplorerTable } from './ExplorerTable';
-import { PanelCard } from './PanelCard';
+import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { formatChartDataSummary } from '../lib/chartOptions';
+import { selectChartView } from '../lib/chartViews';
 import {
   canMoveChart,
   computeRowPlacements,
@@ -49,6 +51,7 @@ interface SavedChartCardProps {
   canMoveDown: boolean;
   onCycleWidth: () => void;
   onToggleHeight: () => void;
+  onChangeView: (active: number) => void;
   onMove: (dir: BoardMoveDirection) => void;
   onDelete: () => void;
   onEditInExplorer: (config: ExplorerChartConfig) => void;
@@ -64,11 +67,13 @@ function SavedChartCard({
   canMoveDown,
   onCycleWidth,
   onToggleHeight,
+  onChangeView,
   onMove,
   onDelete,
   onEditInExplorer,
 }: SavedChartCardProps) {
   const { config } = chart;
+  const fullscreen = usePanelFullscreen();
   const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(config, filters);
 
   const mLabel = metricLabel(config, filters.media, true);
@@ -96,6 +101,7 @@ function SavedChartCard({
 
   const headerButtons = (
     <>
+      <ChartViewSwitch config={config} onSelect={onChangeView} />
       <button
         type="button"
         className="btn btn-ghost btn-sm"
@@ -173,6 +179,7 @@ function SavedChartCard({
   if (config.chartType === 'table') {
     return (
       <PanelCard
+        fullscreen={fullscreen}
         className={gridClass}
         title={chart.title}
         subtitle={subtitle}
@@ -218,6 +225,7 @@ function SavedChartCard({
 
   return (
     <EChartCard
+      fullscreen={fullscreen}
       title={chart.title}
       subtitle={subtitle}
       {...chartOptions}
@@ -263,6 +271,15 @@ export function CustomDashboardView({
     ), chartId);
   };
 
+  const handleChangeView = (chartId: string, active: number) => {
+    onUpdateCharts(current => {
+      const chart = current.find(item => item.id === chartId);
+      if (!chart) return current;
+      const config = selectChartView(chart.config, active);
+      return config === chart.config ? current : current.map(item => item === chart ? { ...chart, config } : item);
+    }, chartId);
+  };
+
   const handleMove = (chartId: string, dir: BoardMoveDirection) => {
     onUpdateCharts(current => moveChartInBoard(current, chartId, dir), chartId);
   };
@@ -299,6 +316,7 @@ export function CustomDashboardView({
                   canMoveDown={canMoveChart(rows, rowIdx, colIdx, 'down')}
                   onCycleWidth={() => handleCycleWidth(chart.id)}
                   onToggleHeight={() => handleToggleHeight(chart.id)}
+                  onChangeView={active => handleChangeView(chart.id, active)}
                   onMove={(dir) => handleMove(chart.id, dir)}
                   onDelete={() => handleDelete(chart.id)}
                   onEditInExplorer={onEditInExplorer}

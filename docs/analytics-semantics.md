@@ -533,6 +533,37 @@ an explanation. Saving and exporting resume after a valid choice. An
 incompatible saved chart shows guidance and keeps its original settings
 until the user edits it.
 
+### Up to four views on one card
+
+**Chart Settings** always has an active tab. **+** copies its configuration
+to a new tab and selects it. A preset replaces just the selected chart.
+The Count / 100% and Picks / 3★+ controls also act on that tab. **Remove
+view** selects the previous neighbour, or the next one for the first tab.
+The last tab stays in place.
+
+For example, select Camera Model as the primary dimension and limit
+**Categories** to the top three. Choose Lens as the breakdown and set
+**Series** to the top four. Copy the tab and reverse the dimensions to
+rank lenses first. Explorer ranks categories before choosing series, so
+the two tabs can show different groups. Keeping limits beside their
+dimensions makes their scope clear even on a horizontal chart.
+
+The [view helpers](../src/lib/chartViews.ts) keep the active configuration
+at the top level. Only that configuration feeds queries, medians, tables
+and exports. Validate every tab before saving so a hidden invalid choice
+cannot get stranded on the board. The title, size and global filters are
+shared. Apply edits by card ID to the latest stored board to preserve
+changes saved in another browser tab.
+
+Explorer links store the selected chart in `e.*` and its one-based position
+in `e.view`. The remaining charts follow tab order in `e.alt.*`, `e.alt2.*`
+and `e.alt3.*`. A default single view needs no extra fields. When `e.view`
+is present, `e.n` gives the tab count and defaults to two for earlier links.
+The address bar and workspace keep custom names. Copy view link uses
+numbered names unless the user opts into sharing personal details.
+The [navigation tests](../scripts/test-navigation.mjs) cover editing,
+reload, sharing, tab removal and keyboard focus across chart types.
+
 ## Calendar dates and exposures
 
 Treat capture times as local camera readings. A timezone conversion would
