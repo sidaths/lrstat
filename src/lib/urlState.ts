@@ -1,7 +1,7 @@
 import type {
   CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
 } from '../types/photo';
-import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, validViewLabels } from './chartViews';
+import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import {
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
@@ -204,6 +204,14 @@ function writeExplorer(q: Writer, config: ExplorerChartConfig) {
   q.set('e.n', String(count), '2');
   if (hasLabels) views.labels.forEach((label, i) => q.set(`e.label${i + 1}`, label, DEFAULT_VIEW_LABELS[i]));
   views.alternates.forEach((view, i) => writeExplorerView(q, view, alternateViewPrefixes[i]));
+}
+
+// Use the same applicable fields and defaults as a bookmark. Looking at
+// another tab changes the URL, but does not edit the panel or its labels.
+export function explorerPanelKey(config: ExplorerChartConfig): string {
+  const q = new Writer();
+  writeExplorer(q, selectChartView(config, 0));
+  return q.parts.join('&');
 }
 
 export function formatHash(s: NavigationState): string {

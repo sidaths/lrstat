@@ -451,10 +451,14 @@ export function App() {
                     filters={filters}
                     theme={resolvedTheme}
                     config={navigation.explorer}
+                    edited={routing.explorerEdited}
+                    onLoadPreset={handleOpenInExplorer}
                     onChangeConfig={explorer => navigate({ explorer })}
-                    onSaveChart={(chart) =>
-                      updatePreferences({ savedCharts: charts => [...charts, chart] })
-                    }
+                    onSaveChart={async chart => {
+                      const saved = await updatePreferences({ savedCharts: charts => [...charts, chart] });
+                      if (saved) routing.markExplorerSaved(navigation.explorer);
+                      return saved;
+                    }}
                   />
                 )}
                 {activeTab === 'custom' && (

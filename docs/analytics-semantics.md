@@ -634,8 +634,20 @@ generated name. **Remove view** selects the previous neighbour, or the next
 one for the first tab. A lone tab keeps any existing name and disables
 renaming. A lone numbered tab uses the chart title when saved.
 
-A preset replaces just the selected chart. The underlined Count / 100%
-and Picks / 3★+ controls also act on that tab. Leave space for them on
+A Quick Preset starts a complete panel. Carrying over the old tabs could
+silently mix unrelated analyses on a saved card. A preset restores its own
+tabs and initial selection, resets the title and size controls, and leaves
+global filters in place. One three-view example leads each page.
+
+Compare the settings and names of **all** tabs in their original order
+when highlighting a preset and checking for unsaved changes. Browsing
+tabs alone needs no confirmation. Warn before dropping edits to any tab
+or the shared card title and size. A failed board save keeps the draft
+available for retry. Back can recover the chart settings from the URL.
+The draft title and size only live in the save form.
+
+The underlined Count / 100% and Picks / 3★+ controls act on the selected
+tab. Leave space for them on
 the left of the view selector so the buttons stay put across chart types.
 On narrow cards the views have their own row above the chart title.
 

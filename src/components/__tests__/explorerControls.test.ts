@@ -17,6 +17,7 @@ const shared = { filters: createDefaultFilters(), theme: 'light' as const };
 function render(changes: Partial<ExplorerChartConfig>) {
   return renderToStaticMarkup(createElement(ExplorerView, {
     ...shared, config: configureExplorer({ ...base, ...changes }),
+    edited: false, onLoadPreset: () => {},
     onChangeConfig: () => {}, onSaveChart: async () => true,
   }));
 }

@@ -89,9 +89,15 @@ Custom Board layouts and cleanup rules stay in the local workspace.
 In **Chart Explorer**, start with **View 1** under **Chart Settings**. Use
 **+** beside the tabs to copy the selected view, up to four views per card.
 With two or more tabs, use **View name** to replace a numbered placeholder.
-Adjust the selected chart or apply a **Quick Preset**. Each tab keeps its
-own settings. **Remove view** deletes the selected tab when there are at
-least two.
+Each tab keeps its own settings. **Remove view** deletes the selected tab
+when there are at least two.
+
+**Quick Presets** replaces the whole chart, including all its views.
+If you have unsaved edits, choose **Keep editing** and save the chart to
+Custom Board first, or choose **Load preset** to discard them. Your global
+filters stay in place. Each page includes a **3 views** example. Try
+**Focal Length and Picks** to compare how often you used each focal length
+with how often you flagged those photos as picks.
 
 Stacked bars with a count metric and a separate breakdown offer
 **Count / 100%** in the preview. For example, a bar for each year can

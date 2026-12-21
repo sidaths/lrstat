@@ -44,9 +44,13 @@ interface ExplorerViewProps {
   filters: GlobalFilters;
   theme: 'dark' | 'light';
   config: ExplorerChartConfig;
+  edited: boolean;
+  onLoadPreset: (config: ExplorerChartConfig) => void;
   onChangeConfig: (config: ExplorerChartConfig) => void;
   onSaveChart: (chart: SavedChart) => Promise<boolean>;
 }
+
+const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
 
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
@@ -86,15 +90,31 @@ export function ExplorerView({
   filters,
   theme,
   config,
+  edited,
+  onLoadPreset,
   onChangeConfig,
   onSaveChart,
 }: ExplorerViewProps) {
   const [showTable, setShowTable] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
-  const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
-  const [saveHeight, setSaveHeight] = useState<SavedChartHeight>('half');
+  const [saveWidth, setSaveWidth] = useState<SavedChartWidth>(DEFAULT_SIZE.width);
+  const [saveHeight, setSaveHeight] = useState<SavedChartHeight>(DEFAULT_SIZE.height);
+  const [baseSize, setBaseSize] = useState<Pick<SavedChart, 'width' | 'height'>>(DEFAULT_SIZE);
   const [saving, setSaving] = useState(false);
+  const presetGeneration = useRef(0);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const unsaved = edited || !!saveTitle.trim() || saveWidth !== baseSize.width || saveHeight !== baseSize.height;
+
+  function loadPreset(next: ExplorerChartConfig) {
+    presetGeneration.current++;
+    setShowTable(false);
+    setSaveTitle('');
+    setSaveWidth(DEFAULT_SIZE.width);
+    setSaveHeight(DEFAULT_SIZE.height);
+    setBaseSize(DEFAULT_SIZE);
+    setSaveNotice(null);
+    onLoadPreset(next);
+  }
 
   // A 100% stack rescales the same underlying counts for display. Keep
   // the original chart type in the URL, the chart and the saved card.
@@ -308,6 +328,7 @@ export function ExplorerView({
     ? views.labels.join(' / ') : autoTitle;
   const handleSave = async () => {
     const title = saveTitle.trim() || suggestedTitle;
+    const generation = presetGeneration.current;
     setSaving(true);
     const saved = await onSaveChart({
       id: `chart-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`,
@@ -318,11 +339,13 @@ export function ExplorerView({
       createdAt: new Date().toISOString(),
     });
     setSaving(false);
+    if (generation !== presetGeneration.current) return;
     if (!saved) {
       setSaveNotice(null);
       return;
     }
     setSaveTitle(current => current === saveTitle ? '' : current);
+    setBaseSize({ width: saveWidth, height: saveHeight });
     setSaveNotice(`Saved "${title}" to Custom Board`);
     setTimeout(() => setSaveNotice(null), 3000);
   };
@@ -333,7 +356,7 @@ export function ExplorerView({
   return (
     <div className="explorer-layout">
       <aside className="explorer-sidebar" aria-label="Chart configuration">
-        <ExplorerPresets config={config} onChange={onChangeConfig} />
+        <ExplorerPresets config={config} unsaved={unsaved} onLoad={loadPreset} />
 
         <section className="card explorer-settings" aria-label="Chart Settings">
           <ChartViewEditor config={config} onChange={onChangeConfig} />

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { compactGearFilters, type GearBrands } from './gearBrands';
 import {
-  createNavigation, filterKey, formatHash, parseUrlState, TAB_TITLES, type ActiveTab, type NavigationState,
+  createNavigation, explorerPanelKey, filterKey, formatHash, parseUrlState, TAB_TITLES,
+  type ActiveTab, type NavigationState,
 } from './urlState';
 
 function href(state: NavigationState) {
@@ -39,6 +40,9 @@ const CHANGED_CATALOG = 'This history entry used a different catalog. Its filter
 export function useNavigationState(source: { readonly gearBrands: GearBrands }) {
   const [{ state: initial, warning }] = useState(() => parseUrlState(location.hash));
   const [state, setState] = useState(initial);
+  // Explorer unmounts on a visit to another dashboard. Remember the
+  // original panel for the same lifetime as the editable configuration.
+  const [explorerBase, setExplorerBase] = useState(() => explorerPanelKey(initial.explorer));
   const [lensReport, setLensReport] = useState<string>();
   const [notice, setNotice] = useState(warning ? INVALID_LINK : '');
   const current = useRef(initial);
@@ -63,16 +67,34 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   // committed action, even when the corresponding render is still pending.
   const navigate = useCallback((change: Patch, report?: string) => {
     const prev = current.current;
-    const next = compact({ ...prev, ...(typeof change === 'function' ? change(prev) : change) });
+    const patch = typeof change === 'function' ? change(prev) : change;
+    const next = compact({ ...prev, ...patch });
+    // Opening a chart supplies both the destination and a complete panel.
+    // Edits supply just the new config and keep the original comparison.
+    const opening = patch.tab === 'explorer' && patch.explorer !== undefined;
+    const key = next.tab === 'explorer' ? explorerPanelKey(next.explorer) : explorerBase;
     const url = href(next);
-    if (url === location.href && report === history.state?.lensReport) return;
-    // The selected report belongs to this history entry, outside shared links.
-    history.pushState({ lrstat: catalog.current, lensReport: report }, '', url);
+    if (url === location.href && report === history.state?.lensReport) {
+      if (opening) markExplorerSaved();
+      return;
+    }
+    if (opening) setExplorerBase(key);
+    // Back can revisit an edited panel after a preset replaced it. Keep
+    // its comparison local to this entry, outside shared links.
+    const draftBase = !opening && key !== explorerBase ? explorerBase : undefined;
+    history.pushState({ lrstat: catalog.current, lensReport: report, draftBase }, '', url);
     current.current = next;
     setState(next);
     setLensReport(report);
     setNotice('');
-  }, [compact]);
+  }, [compact, explorerBase]);
+
+  function markExplorerSaved(saved = current.current.explorer) {
+    // A queued save can settle after a preset change or a history visit.
+    if (current.current.tab !== 'explorer' || current.current.explorer !== saved) return;
+    setExplorerBase(explorerPanelKey(current.current.explorer));
+    history.replaceState({ ...history.state, draftBase: undefined }, '', location.href);
+  }
 
   // Called only after the worker and cache have been published. The fingerprint
   // can identify a stale history entry locally but never belongs in a URL.
@@ -87,7 +109,10 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       history.state?.lrstat === id && next.tab === 'cleanup' && next.cleanup === 'lens'
       ? history.state.lensReport : undefined;
     const report = typeof savedReport === 'string' ? savedReport : undefined;
-    if (action === 'replace' || action === 'clear') setNotice('');
+    if (action === 'replace' || action === 'clear') {
+      setExplorerBase(explorerPanelKey(next.explorer));
+      setNotice('');
+    }
     catalog.current = id;
     history.replaceState({ lrstat: id, lensReport: report }, '', href(next));
     current.current = next;
@@ -122,6 +147,13 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       }
       setNotice(incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
       const next = restore(current.current, compact(incoming.state));
+      if (next.tab === 'explorer') {
+        const base = history.state?.draftBase;
+        const key = explorerPanelKey(next.explorer);
+        // A save covers every tab. Back to an earlier selection of the
+        // same panel must not bring back that entry's pre-save warning.
+        setExplorerBase(previous => previous !== key && !stale && typeof base === 'string' ? base : key);
+      }
       current.current = next;
       setState(next);
       const canonical = href(next);
@@ -139,6 +171,8 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
 
   return {
     state, navigate, bindCatalog, refreshGear, lensReport, notice, dismissNotice: () => setNotice(''),
+    explorerEdited: state.tab === 'explorer' && explorerPanelKey(state.explorer) !== explorerBase,
+    markExplorerSaved,
     tabHref: (tab: ActiveTab) => href({ ...state, tab }),
   };
 }

@@ -1652,12 +1652,14 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   const prev = button(page, 'Previous preset page');
   await pager.waitFor();
   for (let i = 0; i < 3 && await next.isEnabled(); i++) await next.click();
-  const late = await page.locator('.preset-chip:not(.is-active)').first().innerText();
+  const late = await page.locator('.preset-chip:not(.is-active)').first().locator('span').first().innerText();
   const latePage = await pager.innerText();
   for (let i = 0; i < 3 && await prev.isEnabled(); i++) await prev.click();
   assert.equal(await button(page, late).count(), 0);
   await selectPreset(page, late);
-  const selected = p => p.locator('.preset-chip[aria-pressed=true]').filter({ hasText: late }).waitFor();
+  const selected = p => p.locator('.preset-list').getByRole('button', {
+    name: late, pressed: true, exact: true,
+  }).waitFor();
   await selected(page);
   const route = hash(page);
   await prev.click();
@@ -1671,6 +1673,202 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   await selected(page);
   await selected(await start(t, route));
 });
+
+test('a Quick Preset replaces the whole chart only after confirmation', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2025-2026&e.view=1&e.label1=Camera+mix&e.label2=Lens+picks' +
+    '&e.alt.type=hbar&e.alt.x=lens&e.alt.by=none&e.alt.m=pick_rate&e.alt.sort=metric_desc&e.alt.top=15');
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const tabs = editor.getByRole('tab');
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true });
+  const viewName = page.getByRole('textbox', { name: 'View name' });
+  const title = page.getByRole('textbox', { name: 'Card title' });
+  const width = button(page, 'Saved card width');
+  const height = button(page, 'Saved card height');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const showTable = button(page, 'Show underlying data table');
+  const hideTable = button(page, 'Hide underlying data table');
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+
+  await editor.getByRole('tab', { name: 'Lens picks' }).click();
+  await button(rate, '3★+').click();
+  await viewName.fill('Lens ratings');
+  await viewName.press('Enter');
+  await title.fill('My camera and lens chart');
+  await width.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await height.click();
+  await page.getByRole('option', { name: 'Full Height', exact: true }).click();
+  await showTable.click();
+  const previous = hash(page);
+  const checkDraft = async () => {
+    assert.equal(hash(page), previous);
+    await selectedTab('Lens ratings').waitFor();
+    assert.deepEqual(await tabs.allTextContents(), ['Camera mix', 'Lens ratings']);
+    await rate.getByRole('button', { name: '3★+', pressed: true, exact: true }).waitFor();
+    assert.equal(await title.inputValue(), 'My camera and lens chart');
+    assert.equal(await width.innerText(), '2/3 Width');
+    assert.equal(await height.innerText(), 'Full Height');
+    await hideTable.waitFor();
+  };
+
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Keep editing').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await checkDraft();
+  await selectPreset(page, 'Photo Locations');
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await checkDraft();
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Load preset').click();
+
+  await selectedTab('World Map').waitFor();
+  assert.deepEqual(await tabs.allTextContents(), ['World Map', 'Country Table', 'City Treemap']);
+  assert.equal(await viewName.inputValue(), 'World Map');
+  assert.equal(await button(page, 'Chart Type').innerText(), 'World Map');
+  assert.equal(await title.inputValue(), '');
+  assert.equal(await width.innerText(), '1/2 Width');
+  assert.equal(await height.innerText(), '1/2 Height');
+  await showTable.waitFor();
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('y'), '2025-2026');
+  assert.equal(params.get('e.view'), '1');
+});
+
+test('a delayed Explorer save leaves a replacement preset and its new title alone', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const title = page.getByRole('textbox', { name: 'Card title' });
+  const width = button(page, 'Saved card width');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await title.fill('My comparison');
+  await width.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+
+  await page.evaluate(() => new Promise(ready => {
+    void navigator.locks.request('lrstat.workspace.v1', () => new Promise(release => {
+      window.releaseWorkspace = release;
+      ready();
+    }));
+  }));
+  try {
+    await button(page, 'Save').click();
+    await selectPreset(page, 'Pick Rate by Lens');
+    await button(dialog, 'Load preset').click();
+    await page.getByRole('group', { name: 'Culling rate' }).waitFor();
+    assert.equal(await title.inputValue(), '');
+    // The same text now belongs to a different draft.
+    await title.fill('My comparison');
+  } finally {
+    await page.evaluate(() => window.releaseWorkspace());
+  }
+  await page.getByRole('button', { name: 'Save', exact: true, disabled: false }).waitFor();
+  const card = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).savedCharts.at(-1));
+  assert.equal(card.title, 'My comparison');
+  assert.equal(card.width, 'two_thirds');
+  assert.equal(await title.inputValue(), 'My comparison');
+  assert.equal(await width.innerText(), '1/2 Width');
+
+  // Clearing the new title leaves the untouched preset at its default size.
+  await title.clear();
+  await selectPreset(page, 'Photo Locations');
+  await dialog.or(button(page, 'World Map')).waitFor();
+  assert.equal(await dialog.count(), 0);
+});
+
+test('switching a preset view and saving edits both allow loading a preset without a warning', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.type=stacked_hbar&e.x=lens&e.top=4');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
+  const preview = page.getByRole('group', { name: 'Chart view' });
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+  const selectedPreset = page.locator('.preset-list').getByRole('button', {
+    name: 'Photo Locations', pressed: true, exact: true,
+  });
+
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map');
+  await button(preview, 'Country Table').click();
+  await selectedTab('Country Table');
+  await page.getByRole('columnheader', { name: 'Country', exact: true }).waitFor();
+  await selectedPreset.waitFor();
+  await button(preview, 'City Treemap').click();
+  await selectedTab('City Treemap');
+  assert.equal(await button(page, 'Chart Type').innerText(), 'Treemap');
+  await selectPreset(page, 'Pick Rate by Lens');
+  await selectedTab('View 1');
+  await preview.waitFor({ state: 'hidden' });
+  assert.equal(await dialog.count(), 0);
+  await rate.getByRole('button', { name: 'Picks', pressed: true, exact: true }).waitFor();
+
+  await button(rate, '3★+').click();
+  await button(page, 'Add view').click();
+  await selectedTab('View 2');
+  await button(preview, 'View 1').click();
+  await selectedTab('View 1');
+  const title = 'Saved lens ratings';
+  await page.getByRole('textbox', { name: 'Card title' }).fill(title);
+  await button(page, 'Saved card width').click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+  await page.goBack();
+  await selectedTab('View 2');
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map');
+  assert.equal(await dialog.count(), 0);
+  await link(page, 'Custom Board').click();
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+});
+
+test('Back restores the preset warning only for entries with unsaved changes', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const draft = page.getByRole('group', { name: 'Stack scale' });
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(draft, 'Count').click();
+  const edited = hash(page);
+  await link(page, 'Overview').click();
+  await link(page, 'Chart Explorer').click();
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Load preset').click();
+  await button(page, 'World Map').waitFor();
+  await page.goBack();
+  await draft.waitFor();
+  assert.equal(hash(page), edited);
+  await selectPreset(page, 'Photo Locations');
+  await dialog.waitFor();
+  assert.equal(await button(dialog, 'Keep editing').and(page.locator(':focus')).count(), 1);
+  await page.goForward();
+  await dialog.waitFor({ state: 'hidden' });
+  await button(page, 'World Map').waitFor();
+  await selectPreset(page, 'Shooting Rhythm');
+  await button(page, 'Day × Hour').waitFor();
+  await page.goBack();
+  await button(page, 'World Map').waitFor();
+  await selectPreset(page, 'Pick Rate by Lens');
+  await page.getByRole('group', { name: 'Culling rate' }).waitFor();
+});
+
+for (const [description, edit] of [
+  ['a chart setting', page => button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click()],
+  ['a view name', page => page.getByRole('textbox', { name: 'View name' }).fill('Renamed view')],
+  ['the card title', page => page.getByRole('textbox', { name: 'Card title' }).fill('My draft')],
+  ['the saved card size', async page => {
+    await button(page, 'Saved card width').click();
+    await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  }],
+]) {
+  test(`a Quick Preset warns when only ${description} has changed`, async t => {
+    const page = await start(t, '#/explorer?sample=1&e.view=1');
+    await edit(page);
+    await selectPreset(page, 'Photo Locations');
+    const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+    await dialog.waitFor();
+    await button(dialog, 'Keep editing').click();
+    await dialog.waitFor({ state: 'hidden' });
+  });
+}
 
 test('focal coverage names the overlapping unit in the chart, table and CSV', async t => {
   const page = await start(t, '#/explorer?sample=1');
@@ -3099,17 +3297,23 @@ test('custom chart views keep independent edits, labels and the active view on a
   await viewName.press('Tab');
   await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
   await pressed(chartView, first);
-  const presets = page.getByRole('region', { name: 'Quick Presets' });
   const settings = page.getByRole('region', { name: 'Chart Settings' });
   const save = page.getByRole('region', { name: 'Save to Custom Board' });
-  await presets.getByText(first, { exact: true }).waitFor();
   await settings.getByRole('tabpanel', { name: first, exact: true }).waitFor();
   await tab(second).click();
   await pressed(chartView, second);
-  await presets.getByText(second, { exact: true }).waitFor();
   await settings.getByRole('tabpanel', { name: second, exact: true }).waitFor();
   await save.getByText('Both views share this title and size.').waitFor();
-  await selectPreset(page, 'Pick Rate by Lens');
+  const choose = async (control, option) => {
+    await button(settings, control).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await choose('Chart Type', 'Bar (Horizontal)');
+  await choose('Breakdown', 'None (Single Series)');
+  await choose('Primary Dimension', 'Lens');
+  await choose('Metric', 'Pick Rate (%)');
+  await choose('Sort Order', 'Metric Descending');
+  await button(settings.getByRole('group', { name: 'Category limit mode' }), 'Top N').click();
   await pressed(rate, 'Picks');
   await button(rate, '3★+').click();
   await pressed(rate, '3★+');
@@ -3138,7 +3342,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   });
   const savedViews = group(card, 'Chart view');
   await pressed(savedViews, second);
-  await card.getByText('Rated 3★ or Higher (%) · 15 lenses · Top 15', { exact: true }).waitFor();
+  await card.getByText('Rated 3★ or Higher (%) · 10 lenses · Top 10', { exact: true }).waitFor();
   await button(savedViews, first).click();
   await pressed(savedViews, first);
   await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();

@@ -3407,15 +3407,23 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--accent);
 }
 
-/* A blur can rename the tab as the user clicks a preset. Keep that
-   target still while the new name is being committed. */
-.explorer-scope {
-  margin: 0 0 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
+.preset-views {
+  border-inline-start: 1px solid var(--chip-border);
+  padding-inline-start: 6px;
+  font-weight: 500;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.preset-confirm {
+  inline-size: min(440px, 94vw);
+  text-align: start;
+}
+
+.preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .explorer-tab-row {

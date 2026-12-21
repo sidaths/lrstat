@@ -9,13 +9,14 @@ import {
   EXPLORER_PRESETS,
   findMatchingPresetIndex,
   getSessionExplorerPresets,
-  isPresetActive,
   paginatePresets,
   PRESETS_PER_PAGE,
   shufflePresets,
 } from '../explorerPresets';
 import { chartIssue, metricIssue } from '../explorerRules';
-import type { ChartKind, ExplorerChartConfig } from '../../types/photo';
+import { selectChartView } from '../chartViews';
+import { explorerPanelKey } from '../urlState';
+import type { ChartKind } from '../../types/photo';
 
 function seededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -25,21 +26,10 @@ function seededRng(seed: number): () => number {
   };
 }
 
-function semanticKey(config: ExplorerChartConfig): string {
-  return [
-    config.chartType,
-    config.xDim,
-    config.chartType === 'heatmap' ? config.yDim : '',
-    config.breakdownDim,
-    config.metric,
-    config.sortOrder,
-  ].join('|');
-}
-
 describe('explorerPresets', () => {
-  it('defines 44 unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(44);
-    expect(PRESETS_PER_PAGE).toBe(11);
+  it('defines 48 unique, valid presets spanning all required chart families', () => {
+    expect(EXPLORER_PRESETS).toHaveLength(48);
+    expect(PRESETS_PER_PAGE).toBe(12);
     expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(4);
 
     const labels = new Set<string>();
@@ -51,7 +41,7 @@ describe('explorerPresets', () => {
       expect(labels.has(preset.label)).toBe(false);
       labels.add(preset.label);
 
-      const key = semanticKey(config);
+      const key = explorerPanelKey(config);
       expect(keys.has(key)).toBe(false);
       keys.add(key);
 
@@ -107,6 +97,9 @@ describe('explorerPresets', () => {
 
     expect(first).toBe(second);
     expect(first).toHaveLength(EXPLORER_PRESETS.length);
+    for (let i = 0; i < first.length; i += PRESETS_PER_PAGE) {
+      expect(first.slice(i, i + PRESETS_PER_PAGE).filter(p => p.config.viewSwitch)).toHaveLength(1);
+    }
     expect(new Set(first.map((p) => p.label))).toEqual(
       new Set(EXPLORER_PRESETS.map((p) => p.label))
     );
@@ -137,38 +130,29 @@ describe('explorerPresets', () => {
     });
   });
 
-  it('matches active presets and distinguishes heatmaps by yDim', () => {
-    const barPreset = EXPLORER_PRESETS.find((p) => p.config.chartType === 'bar')!;
-    const heatmapPreset = EXPLORER_PRESETS.find((p) => p.config.chartType === 'heatmap')!;
+  it('compares the settings used by each chart, including limits, axes and missing values', () => {
+    const bar = EXPLORER_PRESETS[0];
+    const heatmap = EXPLORER_PRESETS.find(p => p.config.chartType === 'heatmap')!;
+    expect(findMatchingPresetIndex({ ...bar.config, yDim: 'root_folder' }, [bar])).toBe(0);
+    expect(findMatchingPresetIndex({ ...bar.config, xTopN: 5 }, [bar])).toBe(-1);
+    expect(findMatchingPresetIndex({ ...bar.config, topN: 42 }, [bar])).toBe(-1);
+    expect(findMatchingPresetIndex({ ...bar.config, hideUnknown: false }, [bar])).toBe(-1);
+    expect(findMatchingPresetIndex(heatmap.config, [heatmap])).toBe(0);
+    expect(findMatchingPresetIndex({ ...heatmap.config, yDim: 'month' }, [heatmap])).toBe(-1);
+  });
 
-    expect(
-      isPresetActive(
-        {
-          ...barPreset.config,
-          yDim: 'root_folder',
-          topN: 42,
-          hideUnknown: false,
-        },
-        barPreset
-      )
-    ).toBe(true);
-
-    expect(isPresetActive(heatmapPreset.config, heatmapPreset)).toBe(true);
-    expect(
-      isPresetActive(
-        { ...heatmapPreset.config, yDim: 'month' },
-        heatmapPreset
-      )
-    ).toBe(false);
-
-    expect(findMatchingPresetIndex(barPreset.config, EXPLORER_PRESETS)).toBe(
-      EXPLORER_PRESETS.indexOf(barPreset)
-    );
-    expect(
-      findMatchingPresetIndex(
-        { ...heatmapPreset.config, yDim: 'camera' },
-        EXPLORER_PRESETS
-      )
-    ).toBe(-1);
+  it('matches the whole preset across tab switches, including names and inactive views', () => {
+    const multi = EXPLORER_PRESETS.find(p => p.label === 'Photo Locations')!;
+    const map = EXPLORER_PRESETS.find(p => p.label === 'World Photo Map')!;
+    const presets = [map, multi];
+    const config = selectChartView(multi.config, 1);
+    const views = config.viewSwitch!;
+    expect(findMatchingPresetIndex(map.config, presets)).toBe(0);
+    expect(findMatchingPresetIndex(multi.config, presets)).toBe(1);
+    expect(findMatchingPresetIndex(config, presets)).toBe(1);
+    const labels = ['Edited', ...views.labels.slice(1)];
+    const alternates = views.alternates.map(view => ({ ...view, hideUnknown: false }));
+    expect(findMatchingPresetIndex({ ...config, viewSwitch: { ...views, labels } }, presets)).toBe(-1);
+    expect(findMatchingPresetIndex({ ...config, viewSwitch: { ...views, alternates } }, presets)).toBe(-1);
   });
 });
