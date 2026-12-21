@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Download, Table2 } from 'lucide-react';
 import { ExplorerLimit } from './ExplorerLimit';
 import { ExplorerPresets } from './ExplorerPresets';
 import { buildExplorerCardOptions, EChartCard } from './EChart';
 import { CullingRateSwitch } from './CullingRateSwitch';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
-import { selectChartView } from '../lib/chartViews';
+import { DEFAULT_VIEW_LABELS, selectChartView } from '../lib/chartViews';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
@@ -144,8 +144,23 @@ export function ExplorerView({
   const invalidIndex = views?.alternates.findIndex(view => chartIssue(view)) ?? -1;
   const invalidName = views && invalidIndex >= 0
     ? views.labels[invalidIndex < views.active ? invalidIndex : invalidIndex + 1] : null;
+  // On phones the editor sits above the preview. A change of chart can
+  // remove a whole group of fields. Keep the clicked switch under the
+  // pointer, without scrolling on edits in Chart Settings or history.
+  const preview = useRef<HTMLDivElement>(null);
+  const previousTop = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const before = previousTop.current;
+    previousTop.current = undefined;
+    if (before === undefined || !preview.current) return;
+    const shift = preview.current.getBoundingClientRect().top - before;
+    if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
+  }, [views?.active]);
   const viewSwitch = multiple && (
-    <ChartViewSwitch config={config} onSelect={index => onChangeConfig(selectChartView(config, index))} />
+    <ChartViewSwitch config={config} onSelect={index => {
+      if (!fullscreen.isFullscreen) previousTop.current = preview.current?.getBoundingClientRect().top;
+      onChangeConfig(selectChartView(config, index));
+    }} />
   );
 
   const metric = METRIC_DEFINITIONS[config.metric];
@@ -288,7 +303,9 @@ export function ExplorerView({
     );
   };
 
-  const suggestedTitle = views ? views.labels.join(' / ') : autoTitle;
+  // A generated name such as "View 2" can survive removal of the first tab.
+  const suggestedTitle = views && (multiple || !DEFAULT_VIEW_LABELS.includes(views.labels[0]))
+    ? views.labels.join(' / ') : autoTitle;
   const handleSave = async () => {
     const title = saveTitle.trim() || suggestedTitle;
     setSaving(true);
@@ -490,7 +507,7 @@ export function ExplorerView({
         </section>
       </aside>
 
-      <div className="explorer-preview">
+      <div className="explorer-preview" ref={preview}>
         {issue && (multiple || fullscreen.isFullscreen ? (
           <PanelCard title={autoTitle} fullscreen={fullscreen} headerRight={viewSwitch}>
             <div className="error-banner" role="status">{issue}</div>
@@ -509,18 +526,19 @@ export function ExplorerView({
             emptyMessage={tableRows.length === 0 && !loading ? 'No matching data' : undefined}
             headerRight={
               <>
-                {viewSwitch}
                 {scale && (
-                  <div className="segmented" role="group" aria-label="Stack scale">
+                  <div className="explorer-mode" role="group" aria-label="Stack scale">
                     <button type="button" aria-pressed={config.chartType === scale.count}
-                      onClick={() => patch({ chartType: scale.count })}>Count</button>
+                      title="Show counts in each bar" onClick={() => patch({ chartType: scale.count })}>Count</button>
                     <button type="button" aria-pressed={config.chartType === scale.share}
                       title="Share within each bar" onClick={() => patch({ chartType: scale.share })}>100%</button>
                   </div>
                 )}
                 {(config.metric === 'pick_rate' || config.metric === 'rated_3_plus_rate') && (
-                  <CullingRateSwitch label="Culling rate" metric={config.metric} onChange={metric => patch({ metric })} />
+                  <CullingRateSwitch className="explorer-mode" label="Culling rate" metric={config.metric}
+                    onChange={metric => patch({ metric })} />
                 )}
+                {viewSwitch}
                 <button
                   type="button"
                   className={`btn btn-ghost btn-sm${showTable ? ' is-active' : ''}`}

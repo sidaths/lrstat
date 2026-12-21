@@ -2969,6 +2969,46 @@ test('a lens class and a covered band have different labels, totals and links', 
   }
 });
 
+test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.xtop=3' +
+    '&e.view=1&e.n=4&e.label1=Cameras&e.label2=Picks&e.label3=ISO&e.label4=Years' +
+    '&e.alt.type=bar&e.alt.x=lens&e.alt.m=pick_rate&e.alt2.type=area&e.alt2.x=iso_bucket&e.alt2.by=none');
+  const preview = page.locator('.explorer-preview');
+  const group = name => preview.getByRole('group', { name, exact: true });
+  const views = group('Chart view');
+  const scale = group('Stack scale');
+  const rate = group('Culling rate');
+  await button(scale, '100%').click();
+  await page.evaluate(() => document.fonts.ready);
+
+  for (const width of [1440, 1200, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    // Wait for the navigation labels to finish resizing above the editor.
+    await page.locator('.main-nav').evaluate(async nav => {
+      await Promise.allSettled(nav.getAnimations({ subtree: true }).map(a => a.finished));
+    });
+    await preview.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 120));
+    const start = await views.boundingBox();
+    for (const [label, control] of [['Picks', rate], ['ISO', null], ['Cameras', scale]]) {
+      await button(views, label).click();
+      await views.getByRole('button', { name: label, pressed: true }).waitFor();
+      const box = await views.boundingBox();
+      assert.ok(Math.abs(box.x - start.x) <= 1 && Math.abs(box.y - start.y) <= 1 &&
+        Math.abs(box.width - start.width) <= 1,
+        `${label} at ${width}px moved the views from ${JSON.stringify(start)} to ${JSON.stringify(box)}`);
+      if (control) {
+        const mode = await control.boundingBox();
+        if (width >= 768) assert.ok(mode.x + mode.width <= box.x);
+        else assert.ok(mode.y >= box.y + box.height);
+        assert.ok(await control.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      } else {
+        assert.equal(await scale.count() + await rate.count(), 0);
+      }
+    }
+    await scale.getByRole('button', { name: '100%', pressed: true }).waitFor();
+  }
+});
+
 test('custom chart views keep independent edits, labels and the active view on a saved card', async t => {
   const page = await start(t, '#/explorer?sample=1&y=2025-2026');
   const group = (scope, name) => scope.getByRole('group', { name, exact: true });
@@ -2985,6 +3025,10 @@ test('custom chart views keep independent edits, labels and the active view on a
   const first = 'Camera mix';
   const second = 'Lens ratings';
   const title = 'Camera and lens views';
+  const checkDefaultName = async name => {
+    assert.equal(await viewName.getAttribute('placeholder'), name);
+    assert.equal(await viewName.inputValue(), '');
+  };
   const checkSaveSettings = async () => {
     assert.equal(await saveTitle.inputValue(), title);
     assert.equal(await saveWidth.innerText(), '2/3 Width');
@@ -2993,18 +3037,30 @@ test('custom chart views keep independent edits, labels and the active view on a
 
   await pressed(scale, '100%');
   await tab('View 1', true).waitFor();
-  assert.equal(await viewName.inputValue(), 'View 1');
+  await checkDefaultName('View 1');
+  assert.equal(await viewName.isDisabled(), true);
   await button(page, 'Add view').press('Enter');
   await viewName.and(page.locator(':focus')).waitFor();
   await tab('View 2', true).waitFor();
   await pressed(chartView, 'View 2');
   await pressed(scale, '100%');
 
-  assert.equal(await viewName.inputValue(), 'View 2');
+  await checkDefaultName('View 2');
+  assert.equal(await viewName.evaluate(el => getComputedStyle(el, '::placeholder').opacity), '0');
+  const defaultNameHash = hash(page);
+  await viewName.press('Enter');
+  assert.equal(hash(page), defaultNameHash);
+  assert.equal(await page.getByText(/previous label was kept/).count(), 0);
+  await viewName.fill('Discarded name');
+  await viewName.press('Escape');
+  await checkDefaultName('View 2');
+  assert.equal(hash(page), defaultNameHash);
   await viewName.fill(second);
+  assert.equal(await viewName.evaluate(el =>
+    getComputedStyle(el).color === getComputedStyle(el.closest('.card').querySelector('h3')).color), true);
   await viewName.press('Enter');
   await tab('View 1').click();
-  assert.equal(await viewName.inputValue(), 'View 1');
+  await checkDefaultName('View 1');
   await viewName.fill(first);
   await viewName.press('Tab');
   await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
@@ -3070,9 +3126,20 @@ test('custom chart views keep independent edits, labels and the active view on a
   await tab(second, true).waitFor();
   assert.equal(await editor.getByRole('tab').count(), 1);
   assert.equal(await viewName.inputValue(), second);
+  assert.equal(await viewName.isDisabled(), true);
   await chartView.waitFor({ state: 'hidden' });
   await pressed(rate, '3★+');
   assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), '2025-2026');
+
+  await page.reload();
+  await tab(second, true).waitFor();
+  assert.equal(await viewName.isDisabled(), true);
+  assert.equal(await viewName.inputValue(), second);
+  await button(page, 'Add view').press('Enter');
+  await viewName.and(page.locator(':focus')).waitFor();
+  await tab(second).click();
+  assert.equal(await viewName.isEnabled(), true);
+  assert.equal(await viewName.inputValue(), second);
 });
 
 test('custom chart views keep keyboard focus, history and two limits across a table switch', async t => {
@@ -3228,16 +3295,23 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
 
   // A pointer user can go straight from typing a name to adding a tab.
   const viewName = settings.getByRole('textbox', { name: 'View name' });
-  const names = ['Cameras', 'Lenses', 'ISO', 'By year'];
-  for (const [index, name] of names.entries()) {
-    if (index > 0) {
-      await button(settings, 'Add view').click();
-      await settings.getByRole('tab', { selected: true }).and(page.locator(':focus')).waitFor();
-    }
-    await viewName.fill(name);
-  }
-  await viewName.press('Enter');
+  const add = button(settings, 'Add view');
   const tabs = settings.getByRole('tab');
+  const tab = name => settings.getByRole('tab', { name, exact: true });
+  const focusedTab = settings.getByRole('tab', { selected: true }).and(page.locator(':focus'));
+  const names = ['Cameras', 'Lenses', 'ISO', 'By year'];
+  await add.click();
+  await focusedTab.waitFor();
+  await tab('View 1').click();
+  await viewName.fill(names[0]);
+  await tab('View 2').click();
+  for (const name of names.slice(1, -1)) {
+    await viewName.fill(name);
+    await add.click();
+    await focusedTab.waitFor();
+  }
+  await viewName.fill(names[3]);
+  await viewName.press('Enter');
   assert.deepEqual(await tabs.allTextContents(), names);
   assert.ok(await tabs.evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth + 1)));
   await checkFit(320);
@@ -3248,23 +3322,44 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
 test('Back discards a pending view name without losing Forward on blur', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const name = page.getByRole('textbox', { name: 'View name', exact: true });
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  const checkDraft = async (changeTo, expected) => {
+    const original = hash(page);
+    await button(scale, changeTo).click();
+    const changed = hash(page);
+    assert.notEqual(changed, original);
+    await name.fill('Uncommitted');
+    await page.goBack();
+    await page.waitForFunction(value => document.getElementById('exp-view-name')?.value === value, expected);
+    await name.press('Tab');
+    assert.equal(hash(page), original);
+    await page.goForward();
+    assert.equal(hash(page), changed);
+  };
+
+  await button(page, 'Add view').press('Enter');
+  await name.and(page.locator(':focus')).waitFor();
+  await checkDraft('Count', '');
+  assert.equal(await name.getAttribute('placeholder'), 'View 2');
   await name.fill('My kit');
   await name.press('Enter');
   await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
-  const named = hash(page);
-  await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
-  const changed = hash(page);
-  assert.notEqual(changed, named);
-  await name.fill('Uncommitted');
-  await page.goBack();
-  await page.waitForFunction(() => document.getElementById('exp-view-name')?.value === 'My kit');
-  await name.press('Tab');
-  assert.equal(hash(page), named);
-  await page.goForward();
-  assert.equal(hash(page), changed);
+  await checkDraft('100%', 'My kit');
   await page.reload();
   await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
   assert.equal(await name.inputValue(), 'My kit');
+});
+
+test('the final generated tab name stays a placeholder when saving a single chart', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1');
+  await button(page, 'Remove view').click();
+  await page.getByRole('tab', { name: 'View 2', selected: true }).waitFor();
+  assert.equal(await page.locator('#exp-view-name').isDisabled(), true);
+  const title = await page.locator('.explorer-preview .card-title').first().textContent();
+  assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), title);
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  await page.getByRole('heading', { name: title, exact: true }).first().waitFor();
 });
 
 test('four custom views keep their limits, fit a half-width card, and save after removing a middle view', async t => {
@@ -3282,10 +3377,16 @@ test('four custom views keep their limits, fit a half-width card, and save after
     assert.equal(await seriesLimit.inputValue(), String(4 + index));
   };
 
+  await add.press('Enter');
+  await viewName.and(page.locator(':focus')).waitFor();
+  await tab('View 1').click();
   for (const [index, name] of names.entries()) {
-    if (index > 0) {
+    if (index === 1) await tab('View 2').click();
+    else if (index > 1) {
       await add.press('Enter');
       await viewName.and(page.locator(':focus')).waitFor();
+    }
+    if (index > 0) {
       await primaryLimit.press('ArrowRight');
       await seriesLimit.press('ArrowRight');
     }

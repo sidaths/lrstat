@@ -88,9 +88,17 @@ Custom Board layouts and cleanup rules stay in the local workspace.
 
 In **Chart Explorer**, start with **View 1** under **Chart Settings**. Use
 **+** beside the tabs to copy the selected view, up to four views per card.
-Give each tab a name and adjust its chart or apply a **Quick Preset**.
-Each tab keeps its own settings. **Remove view** deletes the selected
-tab when there are at least two.
+With two or more tabs, use **View name** to replace a numbered placeholder.
+Adjust the selected chart or apply a **Quick Preset**. Each tab keeps its
+own settings. **Remove view** deletes the selected tab when there are at
+least two.
+
+Stacked bars with a count metric and a separate breakdown offer
+**Count / 100%** in the preview. For example, a bar for each year can
+show the number of photos from each camera or each camera's share of
+that year's photos. Changing the scale updates the selected tab and
+leaves the underlying counts intact. The underline shows the selected
+scale or culling rate. The raised buttons switch between named views.
 
 Under the preview, **Save to Custom Board** saves all the tabs together.
 They share the card title, size and global filters. Switch views directly

@@ -614,10 +614,16 @@ until the user edits it.
 ### Up to four views on one card
 
 **Chart Settings** always has an active tab. **+** copies its configuration
-to a new tab and selects it. A preset replaces just the selected chart.
-The Count / 100% and Picks / 3★+ controls also act on that tab. **Remove
-view** selects the previous neighbour, or the next one for the first tab.
-The last tab stays in place.
+to a new tab and selects it. With multiple tabs, the name field lets you
+replace the numbered placeholder. Leaving that field empty keeps the
+generated name. **Remove view** selects the previous neighbour, or the next
+one for the first tab. A lone tab keeps any existing name and disables
+renaming. A lone numbered tab uses the chart title when saved.
+
+A preset replaces just the selected chart. The underlined Count / 100%
+and Picks / 3★+ controls also act on that tab. Leave space for them on
+the left of the view selector so the buttons stay put across chart types.
+On narrow cards the views have their own row above the chart title.
 
 For example, select Camera Model as the primary dimension and limit
 **Categories** to the top three. Choose Lens as the breakdown and set
