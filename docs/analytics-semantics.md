@@ -302,6 +302,8 @@ could hide the ranges that account for most photos.
 
 Use the calendar or bucket order for dates, hours, EXIF ranges, lens
 speed and lens focal classes. Other breakdowns default to frequency.
+When a user chooses Ascending or Descending, use the same defined order
+as the primary axis for categories such as pick flags and lens types.
 Dimension ordering keeps Unknown after the named values in both
 directions. Frequency ordering includes Unknown at its observed volume.
 The generated remainder always comes last, even when a real series
@@ -355,6 +357,10 @@ the last series and total out of view, so show just the percentages.
 When legend entries are hidden, divide the sum of visible counts by the
 original total. Three equal groups display as 33.33% each, with a total
 of 100% or 66.67% if one is hidden.
+
+A 100% stack of total megapixels represents the share of measured MP.
+Show the original amount with its MP unit and the measurement coverage.
+Use the same rounding for each segment and the visible total.
 
 For shares and rates, round once in hundredths of a percent. Multiplying
 the numerator by 10,000 before division keeps exact halfway cases aligned

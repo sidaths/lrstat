@@ -2051,6 +2051,37 @@ describe('chartOptions theming', () => {
     expect(order('dim_desc')).toEqual([later, earlier]);
   });
 
+  it.each([
+    ['pick_label', ['Picked', 'Unflagged', 'Rejected']],
+    ['edit_state', ['Adjusted', 'Reset', 'Untouched']],
+    ['location_source', [
+      'Included in Lightroom', 'GPS polygon match', 'GPS coastal estimate', 'Filled by LRStat', 'No Location Name',
+    ]],
+    ['process_version', ['9', '15.10', '15.4']],
+  ] as const)('respects the primary dimension value order for a %s breakdown', (breakdownDim, labels) => {
+    const rows = labels.map((series_val, i) => ({ x_val: '2025', series_val, metric_val: i + 1, row_count: i + 1 }));
+    const config = { chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim } as const;
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_asc' }, rows, 'light'))).toEqual(labels);
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_desc' }, rows, 'light'))).toEqual([...labels].reverse());
+    expect(extractLegendNames(buildSeriesOption(config, rows, 'light'))).toEqual([...labels].reverse());
+  });
+
+  it.each(['UNKNOWN', 'Unknown'])('keeps file format %s after names and before the generated remainder', missing => {
+    const rows: ExplorerRow[] = [
+      { x_val: '2025', series_val: missing, metric_val: 10, row_count: 10 },
+      { x_val: '2025', series_val: 'Other', series_is_remainder: true, metric_val: 9, row_count: 9 },
+      { x_val: '2025', series_val: 'X3F', metric_val: 5, row_count: 5 },
+      { x_val: '2025', series_val: 'RAW', metric_val: 3, row_count: 3 },
+    ];
+    const config = { chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim: 'file_format' } as const;
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_asc' }, rows, 'light')))
+      .toEqual(['RAW', 'X3F', missing, 'Other']);
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_desc' }, rows, 'light')))
+      .toEqual(['X3F', 'RAW', missing, 'Other']);
+    expect(extractLegendNames(buildSeriesOption(config, rows, 'light')))
+      .toEqual([missing, 'X3F', 'RAW', 'Other']);
+  });
+
   it('hides overlapping count ticks only on horizontal value axes', () => {
     const rows: ExplorerRow[] = [
       { x_val: 'travel', series_val: '2025', metric_val: 300, row_count: 300 },
@@ -2063,6 +2094,12 @@ describe('chartOptions theming', () => {
     const vertical = buildSeriesOption({ ...base, chartType: 'stacked_bar' }, rows, 'light', 320);
     expect(vertical.yAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: false } });
     expect(vertical.xAxis).not.toHaveProperty('axisLabel.hideOverlap');
+  });
+
+  it.each(['count', 'pct'] as const)('hides overlapping percentage ticks on a horizontal %s stack', metric => {
+    const rows = [{ x_val: 'travel', series_val: '2025', metric_val: metric === 'count' ? 300 : 100, row_count: 300 }];
+    const option = buildSeriesOption({ chartType: 'stacked_hbar_100', metric }, rows, 'light', 320);
+    expect(option.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
   });
 
   it('highlights the active series row in multi-series axis tooltips across themes', () => {

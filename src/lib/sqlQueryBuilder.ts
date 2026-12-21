@@ -14,11 +14,10 @@ import type {
   ExplorerChartConfig,
   GlobalFilters,
   GpsViewportBounds,
-  LocationSource,
   MetricKey,
   RegexRule,
 } from '../types/photo';
-import { OFFLINE_GPS_SOURCES } from '../types/photo';
+import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { medianAxis } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
@@ -81,14 +80,6 @@ export function sqlQuote(value: string): string {
 }
 
 export const OFFLINE_GPS_SQL = `location_source IN (${OFFLINE_GPS_SOURCES.map(sqlQuote).join(', ')})`;
-
-const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
-  lightroom: 'Included in Lightroom',
-  gps_polygon: 'GPS polygon match',
-  gps_coastal: 'GPS coastal estimate',
-  offline_gps: 'Filled by LRStat',
-  none: 'No Location Name',
-};
 
 export function createDefaultFilters(): GlobalFilters {
   return {

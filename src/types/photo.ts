@@ -4,6 +4,14 @@ import type { LensSpecOverride } from '../lib/lensSpecOverrides';
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
 export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
 
+export const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
+  lightroom: 'Included in Lightroom',
+  gps_polygon: 'GPS polygon match',
+  gps_coastal: 'GPS coastal estimate',
+  offline_gps: 'Filled by LRStat',
+  none: 'No Location Name',
+};
+
 export type Orientation = 'Landscape' | 'Portrait' | 'Square' | 'Unknown';
 
 export interface RegexRule {
