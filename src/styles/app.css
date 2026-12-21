@@ -599,43 +599,20 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
-@media (max-width: 760px) {
-  .filter-controls {
-    --filter-cols: 3;
-  }
-}
-
-@container (max-width: 490px) {
-  .filter-controls {
-    --filter-cols: 2;
-    --filter-col-gap: 10px;
-    row-gap: 8px;
-  }
-}
-
-@container (max-width: 640px) {
-  .filter-bar .panel-corner-row {
-    grid-template-columns: minmax(0, 1fr) 25px;
-    gap: 8px;
-  }
-
-  .filter-bar .panel-corner-main {
-    grid-column: 1;
-  }
-
-  .filter-bar .panel-corner-actions {
-    grid-column: 2;
-  }
-}
-
-@container (max-width: 300px) {
-  .filter-controls {
-    --filter-cols: 1;
-  }
-}
-
 .filter-bar-actions {
   min-inline-size: 25px;
+}
+
+.filter-bar-heading,
+.filter-bar .filter-bar-phone-actions,
+.filter-reset-btn span {
+  display: none;
+}
+
+@media (width > 760px) {
+  .filter-reset-btn[aria-disabled='true'] {
+    visibility: hidden;
+  }
 }
 
 .filter-field {
@@ -861,6 +838,179 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
 .sfd-box.is-active .sfd-chevron {
   color: var(--accent);
+}
+
+@media (max-width: 760px) {
+  .filter-bar {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .filter-bar .panel-corner-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .filter-bar .panel-corner-main {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  .filter-bar .filter-bar-wide-actions {
+    display: none;
+  }
+
+  .filter-bar .filter-bar-phone-actions {
+    display: flex;
+    grid-area: 1 / 2;
+    gap: 6px;
+  }
+
+  .filter-bar-heading {
+    grid-area: 1 / 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
+    padding-inline-start: 2px;
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .filter-bar-count {
+    color: var(--accent);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .filter-disclosure,
+  .filter-reset-btn {
+    min-block-size: 44px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 650;
+  }
+
+  .filter-bar .filter-reset-btn {
+    padding-inline: 8px;
+    color: var(--accent);
+  }
+
+  .filter-reset-btn span {
+    display: inline;
+  }
+
+  .filter-reset-btn svg {
+    display: none;
+  }
+
+  .filter-bar .filter-reset-btn[aria-disabled='true'] {
+    background: transparent;
+    color: var(--text-muted);
+    cursor: default;
+  }
+
+  .filter-disclosure {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    inline-size: 108px;
+    padding-inline: 9px;
+    white-space: nowrap;
+    border: 1px solid var(--filter-bar-border);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+  }
+
+  .filter-disclosure:is(:hover, [aria-expanded='true']) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .filter-disclosure[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+
+  .filter-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .filter-controls .sfd-field {
+    position: relative;
+    inline-size: auto;
+  }
+
+  .filter-controls[data-expanded='false']:has(.is-active) > .sfd-field:not(:has(.is-active)),
+  .filter-controls[data-expanded='false']:not(:has(.is-active)) >
+    .sfd-field:not(:has([data-filter-id='years'], [data-filter-id='camera'])) {
+    display: none;
+  }
+
+  .filter-controls .sfd-field-label {
+    position: absolute;
+    inset: 8px 18px auto 9px;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 650;
+    text-align: start;
+    text-overflow: ellipsis;
+    text-transform: none;
+    letter-spacing: normal;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .filter-controls .sfd-box {
+    min-block-size: 54px;
+  }
+
+  .filter-controls .sfd-trigger {
+    align-self: stretch;
+    align-items: flex-end;
+    padding: 23px 26px 8px 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .filter-controls .sfd-chevron {
+    position: absolute;
+    inset-inline-end: 2px;
+    pointer-events: none;
+  }
+
+  .filter-controls .is-active .sfd-trigger {
+    padding-inline-end: 0;
+  }
+
+  .filter-controls .is-active .sfd-chevron {
+    display: none;
+  }
+
+  .filter-controls .sfd-reset-btn {
+    align-self: stretch;
+    justify-content: center;
+    inline-size: 28px;
+    margin-inline-end: 0;
+  }
+
+  .filter-bar .chip {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .filter-bar .chip button {
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 24px;
+    min-block-size: 24px;
+  }
 }
 
 .filter-icon-btn {
@@ -3566,10 +3716,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
 
   .carousel-slide-panel {
     padding: 14px 12px;
-  }
-
-  .filter-bar {
-    padding: 12px;
   }
 
   .card {

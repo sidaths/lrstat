@@ -3,7 +3,9 @@ import { isDateFilterYear, parseIsoDate } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
   Fragment,
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -11,6 +13,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Search, X } from 'lucide-react';
@@ -101,6 +104,11 @@ export function ResetArrowIcon({
   );
 }
 
+// A responsive parent can offer a focus target when the trigger is hidden.
+export const FilterTriggerFallbackContext = createContext<
+  RefObject<HTMLButtonElement | null> | null
+>(null);
+
 export function SearchableFilterDropdown({
   id,
   label,
@@ -116,6 +124,7 @@ export function SearchableFilterDropdown({
   searchPlaceholder = 'Search...',
   popoverWidth = 360,
 }: SearchableFilterDropdownProps) {
+  const fallbackFocus = useContext(FilterTriggerFallbackContext);
   const reactId = useId();
   const popoverId = `sfd-popover-${id}-${reactId}`;
 
@@ -148,9 +157,11 @@ export function SearchableFilterDropdown({
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
-      triggerRef.current?.focus();
+      const trigger = triggerRef.current;
+      if (trigger?.getClientRects().length) trigger.focus();
+      else fallbackFocus?.current?.focus({ preventScroll: true });
     });
-  }, []);
+  }, [fallbackFocus]);
 
   const closeDiscard = useCallback(
     (refocusTrigger: boolean) => {

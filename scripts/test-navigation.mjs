@@ -1667,21 +1667,31 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   const cases = [
     [1920, [10]], [1536, [10]], [1440, [10]], [1320, [5, 5]], [1280, [5, 5]],
     [1024, [5, 5]], [768, [5, 5]], [761, [5, 5]],
-    [640, [3, 3, 3, 1]], [390, [2, 2, 2, 2, 2]], [320, Array(10).fill(1)],
+    [640, [2]], [390, [2]], [320, [2]],
   ];
   for (const [width, expected] of cases) {
     await page.setViewportSize({ width, height: 850 });
     const result = await controls.evaluate(el => {
       const rows = new Map();
       for (const field of el.querySelectorAll('.sfd-field')) {
+        if (!field.getClientRects().length) continue;
         const bottom = Math.round(field.getBoundingClientRect().bottom);
         rows.set(bottom, (rows.get(bottom) ?? 0) + 1);
       }
-      const clipped = [...el.querySelectorAll('.sfd-trigger-label')]
-        .filter(label => label.scrollWidth > label.clientWidth + 1).map(label => label.textContent);
+      const clipped = [...el.querySelectorAll('.sfd-trigger-label, .sfd-field-label')]
+        .filter(label => label.getClientRects().length && label.scrollWidth > label.clientWidth + 1)
+        .map(label => label.textContent);
       return { rows: [...rows.values()], clipped, overflow: el.scrollWidth > el.clientWidth + 1 };
     });
     assert.deepEqual(result, { rows: expected, clipped: [], overflow: false }, String(width));
+  }
+  await button(page, 'All filters').tap();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    const clipped = await controls.locator('.sfd-field-label').evaluateAll(
+      labels => labels.filter(label => label.scrollWidth > label.clientWidth + 1).map(label => label.textContent)
+    );
+    assert.deepEqual(clipped, [], String(width));
   }
   const specs = controls.getByRole('button', { name: 'Lens Specs: All specs' });
   await specs.tap();
@@ -1787,6 +1797,158 @@ test('Exposure preserves an unavailable linked value as a zero-match selection',
   await button(picker, 'Apply').click();
   await total(page, '3,415');
   assert.doesNotMatch(hash(page), /iso=/);
+});
+
+test('phone filters preserve the draft, active order, focus and history', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const disclosure = bar.locator('.filter-disclosure');
+  const focus = page.locator(':focus');
+  const reset = button(bar, 'Reset all filters');
+  const visibleGroups = () => bar.locator('.sfd-box:visible').evaluateAll(
+    boxes => boxes.map(box => box.dataset.filterId)
+  );
+  await disclosure.waitFor();
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  assert.equal(await reset.getAttribute('aria-disabled'), 'true');
+  const initialResetBox = await reset.boundingBox();
+
+  await disclosure.press('Enter');
+  const allGroups = await visibleGroups();
+  assert.deepEqual(allGroups, [
+    'years', 'camera-specs', 'camera', 'lens-specs', 'lens',
+    'exposure', 'location', 'rating', 'edits', 'media',
+  ]);
+  assert.equal(await disclosure.textContent(), 'Show less');
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await bar.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  const ratings = page.getByRole('dialog', { name: 'Ratings filter' });
+  const rating = summary => button(bar, 'Ratings: ' + summary);
+  await rating('All ratings').tap();
+  await ratings.getByRole('checkbox', { name: /^Picked/ }).check();
+  assert.equal(await bar.locator('.filter-bar-count').count(), 0);
+  assert.doesNotMatch(hash(page), /pick=/);
+  await button(ratings, 'Apply').tap();
+  await rating('Picked').and(focus).waitFor();
+  assert.match(hash(page), /pick=picked/);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await visibleGroups(), allGroups);
+  assert.equal(await bar.locator('.filter-bar-count').textContent(), '1 active');
+
+  await disclosure.press('Enter');
+  assert.deepEqual(await visibleGroups(), ['rating']);
+  assert.deepEqual(await reset.boundingBox(), initialResetBox);
+  await rating('Picked').press('Enter');
+  await button(ratings, 'Clear filter').click();
+  await button(ratings, 'Apply').press('Enter');
+  await disclosure.and(focus).waitFor();
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+
+  await page.goBack();
+  await rating('Picked').focus();
+  assert.deepEqual(await visibleGroups(), ['rating']);
+  await page.goForward();
+  await button(bar, 'Dates: All dates').waitFor();
+  await disclosure.and(focus).waitFor();
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+  await page.goBack();
+  await rating('Picked').waitFor();
+
+  await disclosure.tap();
+  await reset.press('Enter');
+  await reset.and(focus).waitFor();
+  assert.equal(await reset.getAttribute('aria-disabled'), 'true');
+  assert.deepEqual(await reset.boundingBox(), initialResetBox);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await visibleGroups(), allGroups);
+  await disclosure.press('Enter');
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+});
+
+test('phone filters count three exposure ranges as one group and restore focus on clear', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const disclosure = bar.locator('.filter-disclosure');
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  await disclosure.tap();
+  await button(bar, 'Exposure: All exposures').tap();
+  for (const range of ['250–400', 'f/4.5–5.6', '>1/500–1/125s']) {
+    await picker.locator('input[value="' + range + '"]').check();
+  }
+  await picker.getByText('36 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').tap();
+  await total(page, '36');
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await disclosure.tap();
+  assert.equal(await bar.locator('.filter-bar-count').textContent(), '1 active');
+  assert.equal(await bar.locator('.sfd-box:visible').getAttribute('data-filter-id'), 'exposure');
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await bar.getByRole('button', { name: /^Exposure: ISO 250/ }).tap();
+  await button(picker, 'Clear filter').tap();
+  await button(picker, 'Apply').tap();
+  await total(page, '3,415');
+  await disclosure.and(page.locator(':focus')).waitFor();
+  await button(bar, 'Camera Models: All cameras').waitFor();
+});
+
+test('phone filters keep exclusions, empty matches and chart selections visible', async t => {
+  const keyword = 'LongKeyword'.repeat(15);
+  const camera = 'LongCameraModel'.repeat(10);
+  const query = new URLSearchParams({
+    sample: '1',
+    'cam.exclude': camera,
+    none: 'ltype',
+    pick: 'picked',
+    media: 'all',
+    resets: '1',
+    vc: '1',
+    kw: keyword,
+  });
+  const page = await start(t, '#/overview?' + query.toString());
+  await page.setViewportSize({ width: 320, height: 844 });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const labels = () => bar.locator('.sfd-box:visible').evaluateAll(boxes => boxes.map(box => box.dataset.filterId));
+  await bar.locator('.filter-bar-count').filter({ hasText: '4 active' }).waitFor();
+  assert.deepEqual(await labels(), ['camera', 'lens-specs', 'rating', 'media']);
+  await button(bar, 'Camera Models: All cameras · 1 excluded').waitFor();
+  await button(bar, 'Lens Specs: No specs (0)').waitFor();
+  await button(bar, 'Ratings: Picked').waitFor();
+  await button(bar, 'Media: Photos + Videos').waitFor();
+  await button(bar, 'Remove Exclude camera · ' + camera + ' filter').waitFor();
+  await button(bar, 'Remove Keyword: ' + keyword + ' filter').waitFor();
+  await button(bar, 'Remove Include virtual copies filter').waitFor();
+  await bar.getByRole('checkbox', { name: /Include videos with possible clock resets/, checked: true }).waitFor();
+  await bar.getByText(/These camera exclusions have no effect/).waitFor();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.equal(await bar.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  }
+
+  await page.evaluate(model => {
+    location.hash = '#/overview?' + new URLSearchParams({ sample: '1', cam: model });
+  }, camera);
+  const longTrigger = button(bar, 'Camera Models: ' + camera);
+  await longTrigger.waitFor();
+  assert.equal(await longTrigger.locator('.sfd-trigger-label').evaluate(
+    el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'
+  ), true);
+  await longTrigger.press('Enter');
+  await page.getByRole('dialog', { name: 'Camera Models filter' }).getByText(camera).waitFor();
+  await page.keyboard.press('Escape');
+  await longTrigger.and(page.locator(':focus')).waitFor();
+
+  await page.evaluate(() => { location.hash = '#/overview?sample=1&invdate=1&vc=1'; });
+  await button(bar, 'Remove Include invalid dates filter').waitFor();
+  await button(bar, 'Remove Include virtual copies filter').waitFor();
+  assert.deepEqual(await labels(), ['years', 'camera']);
+  assert.equal(await button(bar, 'Reset all filters').getAttribute('aria-disabled'), 'false');
+  await button(bar, 'Remove Include virtual copies filter').press('Enter');
+  await button(bar, 'All filters').and(page.locator(':focus')).waitFor();
 });
 
 test('a lens class and a covered band have different labels, totals and links', async t => {
