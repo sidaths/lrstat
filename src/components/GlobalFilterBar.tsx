@@ -82,28 +82,42 @@ function gearPicker(
   return { sections, value, summary, defaultSummary };
 }
 
-// Camera filters in links target display names. Never retarget a saved
-// filter after a rename or infer that a model vanished just because the
-// current date range contains no matching photos.
-function MissingCameraFilters({ filters, onChange }: Omit<GlobalFilterBarProps, 'options'>) {
-  const { cameras, cameraBrands, excludedCameras } = filters;
-  if (!cameras.length && !cameraBrands.length && !excludedCameras.length) return null;
-  const index = duckdbEngine.gearBrands.cameras;
-  const brands = new Set(cameraBrands.length ? [...index.values()].flat() : []);
-  const missing = [...cameraBrands.filter(b => !brands.has(b)), ...cameras.filter(c => !index.has(c))];
-  const excluded = excludedCameras.filter(c => !index.has(c));
-  if (!missing.length && !excluded.length) return null;
+const GEAR_FILTER_FIELDS = {
+  camera: { models: 'cameras', brands: 'cameraBrands', exclusions: 'excludedCameras' },
+  lens: { models: 'lenses', brands: 'lensBrands', exclusions: 'excludedLenses' },
+} as const;
+
+// Links target display names. Check the complete catalog so a selection
+// with zero matches in the current population can remain in the link.
+function MissingGearFilters({ gear, filters, onChange }: Pick<GlobalFilterBarProps, 'filters' | 'onChange'> & {
+  gear: keyof typeof GEAR_FILTER_FIELDS;
+}) {
+  const { models, brands, exclusions } = GEAR_FILTER_FIELDS[gear];
+  const selectedModels = filters[models];
+  const selectedBrands = filters[brands];
+  const excludedModels = filters[exclusions];
+  if (!selectedModels.length && !selectedBrands.length && !excludedModels.length) return null;
+
+  const index = duckdbEngine.gearBrands[models];
+  const availableBrands = new Set(selectedBrands.length ? [...index.values()].flat() : []);
+  const missing = [
+    ...selectedBrands.filter(brand => !availableBrands.has(brand)),
+    ...selectedModels.filter(model => !index.has(model)),
+  ];
+  const missingExclusions = excludedModels.filter(model => !index.has(model));
+  if (!missing.length && !missingExclusions.length) return null;
+
   return <div className="sample-banner" role="status">
     <span style={{ overflowWrap: 'anywhere' }}>
-      {!!missing.length && <>Selected cameras or brands missing from this catalog — {missing.join(', ')}. </>}
-      {!!excluded.length && <>These camera exclusions have no effect — {excluded.join(', ')}.</>}
+      {!!missing.length && <>Selected {models} or brands missing from this catalog — {missing.join(', ')}. </>}
+      {!!missingExclusions.length && <>These {gear} exclusions have no effect — {missingExclusions.join(', ')}.</>}
     </span>
     <button type="button" className="btn btn-sm" onClick={() => onChange({
       ...filters,
-      cameras: cameras.filter(c => index.has(c)),
-      cameraBrands: cameraBrands.filter(b => brands.has(b)),
-      excludedCameras: excludedCameras.filter(c => index.has(c)),
-    })}>Remove missing camera filters</button>
+      [models]: selectedModels.filter(model => index.has(model)),
+      [brands]: selectedBrands.filter(brand => availableBrands.has(brand)),
+      [exclusions]: excludedModels.filter(model => index.has(model)),
+    })}>Remove missing {gear} filters</button>
   </div>;
 }
 
@@ -1244,7 +1258,8 @@ export function GlobalFilterBar({
           ))}
         </div>
       )}
-      <MissingCameraFilters filters={filters} onChange={onChange} />
+      <MissingGearFilters gear="camera" filters={filters} onChange={onChange} />
+      <MissingGearFilters gear="lens" filters={filters} onChange={onChange} />
       <CleanupMergeFilterWarning
         cleanupMergeImpact={cleanupMergeImpact}
         onDismiss={onDismissCleanupMergeImpact}

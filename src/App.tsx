@@ -228,13 +228,6 @@ export function App() {
     navigate({ tab: 'explorer', explorer: configureExplorer(config) });
   };
 
-  // Do not silently broaden a selection when cleanup renames a filtered
-  // lens. Keep the selection visible and offer to clear just that facet.
-  const missingLensFilter = facets?.revision === revision && (
-    filters.lenses.some(value => !filterOptions.lenses.some(l => l.value === value)) ||
-    filters.lensBrands.some(value => !filterOptions.lensBrands.some(b => b.value === value))
-  );
-
   return (
     <div className="app-shell">
       <Header
@@ -361,14 +354,6 @@ export function App() {
                 }
                 onDismissCleanupMergeImpact={setDismissedMergeRevision}
               />
-            )}
-            {!inCleanup && missingLensFilter && (
-              <div className="sample-banner" role="status">
-                A selected lens or brand is no longer available in this population.
-                <button className="btn btn-sm" onClick={() => handleCrossFilter({ lenses: [], excludedLenses: [] })}>
-                  Clear lens filter
-                </button>
-              </div>
             )}
             {activeTab === 'overview' && (
               <OverviewDashboard

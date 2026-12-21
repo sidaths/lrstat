@@ -1241,6 +1241,58 @@ test('clearing missing camera selections retains valid models, exclusions and da
   assert.equal(await remove.count(), 0);
 });
 
+test('removing missing lens filters preserves valid gear, dates and browser history', async t => {
+  const base = '#/overview?sample=1&y=2023&cam=Nikon+Z+7&cam.exclude=Missing+Camera';
+  const clean = base + '&lens=EF+50mm+f%2F1.2L+USM&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA';
+  const stale = base + '&lens=EF+50mm+f%2F1.2L+USM,Missing+Lens&lbrand=Missing+Brand,Sony' +
+    '&lens.exclude=FE+35mm+F1.4+ZA,Missing+Exclusion';
+  const page = await start(t, stale);
+  const remove = button(page, 'Remove missing lens filters');
+  const cameraRemove = button(page, 'Remove missing camera filters');
+  const notice = page.getByRole('status').filter({ has: remove });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Selected lenses or brands missing from this catalog — Missing Brand, Missing Lens\./);
+  assert.match(await notice.innerText(), /These lens exclusions have no effect — Missing Exclusion\./);
+  assert.equal(hash(page), stale);
+
+  await remove.click();
+  assert.equal(hash(page), clean);
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(await cameraRemove.isVisible(), true);
+  await page.goBack();
+  await notice.waitFor();
+  assert.equal(hash(page), stale);
+  await page.goForward();
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(hash(page), clean);
+});
+
+test('renaming an excluded lens reveals the stale exclusion without changing the link', async t => {
+  const url = '#/overview?sample=1&lens.exclude=FE+35mm+F1.4+ZA';
+  const page = await start(t, url);
+  await total(page, '3,292');
+  const remove = button(page, 'Remove missing lens filters');
+  assert.equal(await remove.count(), 0);
+  await link(page, 'Cleanup Rules').click();
+  await button(page.getByRole('group', { name: 'Rule category' }), 'Lenses').click();
+  const lenses = page.getByRole('region', { name: 'Lenses', exact: true });
+  await lenses.getByRole('button', { name: /^All groups \(/ }).click();
+  await lenses.getByRole('button', { name: /^Rename FE 35mm F1\.4 ZA ·/ }).click();
+  await lenses.getByLabel('Display name', { exact: true }).fill('My 35 mm');
+  await button(lenses, 'Save global rename').click();
+  await button(lenses, 'Undo').waitFor();
+  await link(page, 'Overview').click();
+
+  await total(page, '3,415');
+  const notice = page.getByRole('status').filter({ has: remove });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /These lens exclusions have no effect — FE 35mm F1\.4 ZA\./);
+  assert.equal(hash(page), url);
+  await page.reload();
+  await remove.click();
+  assert.equal(hash(page), '#/overview?sample=1');
+});
+
 test('compact headers keep the menu, navigation and catalog actions reachable', async t => {
   const page = await start(t, '');
   await page.setViewportSize({ width: 320, height: 740 });
