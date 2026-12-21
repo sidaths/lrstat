@@ -427,7 +427,7 @@ export function OverviewDashboard({
                         {row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}
                       </td>
                       <td className="num">
-                        {row.avg_iso !== null ? Math.round(row.avg_iso).toLocaleString() : '—'}
+                        {row.avg_iso !== null ? row.avg_iso.toLocaleString() : '—'}
                       </td>
                       <td className="num">
                         {row.avg_focal_length_35mm !== null

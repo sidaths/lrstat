@@ -136,6 +136,7 @@ test('dashboard counts follow the media filter after reload', async t => {
     is_virtual_copy: rows.map(() => false),
     is_video: rows.map(i => i >= 20),
     pick: rows.map(i => i % 2),
+    aperture: rows.map(() => 1.746),
   });
   await selectFile(page, file);
   await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
@@ -172,6 +173,7 @@ test('dashboard counts follow the media filter after reload', async t => {
     const yearly = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Avg ISO' }) });
     await yearly.getByRole('columnheader', { name: noun, exact: true }).waitFor();
     await yearly.getByRole('cell', { name: String(count), exact: true }).waitFor();
+    await yearly.getByRole('cell', { name: 'f/1.7', exact: true }).waitFor();
     await page.getByRole('heading', { name: `${media === 'photos' ? 'Shots' : noun} per Year by Camera Model` }).waitFor();
 
     await page.goto(origin + '/#/develop' + query);

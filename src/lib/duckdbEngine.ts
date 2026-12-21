@@ -1516,7 +1516,7 @@ export class DuckDbEngine {
       SELECT
         year,
         COUNT(*) AS photos,
-        ${metricSql('avg_aperture')} AS avg_aperture,
+        ${metricSql('avg_aperture', 1)} AS avg_aperture,
         ${metricSql('avg_iso', 0)} AS avg_iso,
         ${metricSql('avg_focal_length')} AS avg_focal_length,
         ${metricSql('avg_focal_length_35mm')} AS avg_focal_length_35mm,
