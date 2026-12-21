@@ -142,6 +142,17 @@ describe('Explorer breakdown analytics', () => {
     expect(categories(rows)).toEqual(['2024', '2022', '2023']);
   });
 
+  it.each(['none', 'camera'] as const)('can select the busiest years independently of median ISO by %s', async breakdownDim => {
+    const chart = { ...monthly, xDim: 'year', metric: 'median_iso', breakdownDim, xTopN: 2 } as const;
+    const byVolume = await engine.queryExplorer({ ...chart, sortOrder: 'frequency_desc' }, filters);
+    const byValue = await engine.queryExplorer({ ...chart, sortOrder: 'metric_desc' }, filters);
+    const byFewest = await engine.queryExplorer({ ...chart, sortOrder: 'frequency_asc' }, filters);
+    expect(categories(byVolume)).toEqual(['2022', '2023']);
+    expect(categories(byValue)).toEqual(['2024', '2022']);
+    expect(categories(byFewest)).toEqual(['2024', '2023']);
+    expect(byVolume.filter(row => row.x_val === '2022')).toEqual(byValue.filter(row => row.x_val === '2022'));
+  });
+
   it('places unavailable metric values last and resolves ties by X and series', async () => {
     const rows = await engine.queryExplorer({ ...monthly, metric: 'avg_iso', sortOrder: 'metric_asc' }, filters);
     expect(categories(rows)).toEqual([
@@ -238,8 +249,12 @@ describe('Explorer sorting with multi-valued breakdowns', () => {
     };
     const counts = await engine.queryExplorer(config, filters);
     const shares = await engine.queryExplorer({ ...config, metric: 'pct' }, filters);
+    const ratesByVolume = await engine.queryExplorer({
+      ...config, metric: 'pick_rate', sortOrder: 'frequency_desc',
+    }, filters);
     expect(categories(counts)).toEqual(['2023', '2022']);
     expect(categories(shares)).toEqual(['2023', '2022']);
+    expect(categories(ratesByVolume)).toEqual(['2023', '2022']);
     expect(shares.filter(row => row.x_val === '2022').map(row => [row.metric_val, row.row_count])).toEqual([
       [40, 2], [40, 2], [20, 1],
     ]);

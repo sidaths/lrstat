@@ -119,8 +119,15 @@ export function metricSql(metric: MetricKey, precision = METRIC_DEFINITIONS[metr
 // A legacy workspace can still carry a retired metric. The editor must
 // stay usable while it asks the user to choose a replacement.
 export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder {
-  return METRIC_DEFINITIONS[metric]?.kind === 'running' && order.startsWith('metric_')
-    ? 'dim_asc' : order;
+  const kind = METRIC_DEFINITIONS[metric]?.kind;
+  if (kind === 'running' && !order.startsWith('dim_')) return 'dim_asc';
+  // Counts and shares already rank by volume. Use the existing link
+  // values for those charts so they have just one pair of frequency sorts.
+  if (kind === 'count' || kind === 'share') {
+    if (order === 'frequency_desc') return 'metric_desc';
+    if (order === 'frequency_asc') return 'metric_asc';
+  }
+  return order;
 }
 
 export function metricSuffix(metric: MetricKey): string {

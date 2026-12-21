@@ -220,7 +220,7 @@ export type MetricKey =
   | 'distinct_days'
   | 'total_megapixels';
 
-export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc';
+export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc' | 'frequency_desc' | 'frequency_asc';
 
 export type SeriesOrder = 'frequency' | 'dim_asc' | 'dim_desc';
 

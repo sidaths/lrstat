@@ -1333,10 +1333,11 @@ export function buildExplorerQuery(
   const eligibleCount = eligibleCountSql(config.metric);
   const isCumulative = kind === 'running';
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
-  const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
-  const sortDirection = sortOrder === 'metric_desc' || sortOrder === 'dim_desc' ? 'DESC' : 'ASC';
+  const sortByValue = !sortOrder.startsWith('dim_');
+  const byFrequency = sortOrder.startsWith('frequency_') || kind === 'count' || kind === 'share';
+  const sortDirection = sortOrder.endsWith('_desc') ? 'DESC' : 'ASC';
   const orderCategories = (metric: string, dimension: DimensionSpec, label = 'x_val') =>
-    `${sortByMetric ? metric : dimension.orderExpr} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
+    `${sortByValue ? metric : dimension.orderExpr} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
@@ -1351,7 +1352,8 @@ export function buildExplorerQuery(
       ? `LIMIT ${normalizeLimitCount(topN, 'categories')}`
       : pageLimit;
 
-    const orderBy = orderCategories('metric_val', xSpec);
+    // Rounded shares can be identical for different counts at a Top N cutoff.
+    const orderBy = orderCategories(byFrequency ? 'row_count' : 'metric_val', xSpec);
 
     // Both limits describe a subset of the same filtered population. The
     // percentile query has already removed categories by the final SELECT.
@@ -1435,14 +1437,14 @@ ORDER BY ${orderBy}
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
-  const aggregateSortMetric = sortByMetric && kind !== 'count' && kind !== 'share';
+  const aggregateSortMetric = sortByValue && !byFrequency;
   const xMetric = aggregateSortMetric ? 'x_metric' : 'x_total';
   const xOrderExpr = orderCategories(xMetric, bOrderSpec, 'b.x_val');
   const canRankX = !isCumulative && canLimitExplorerCategories(config);
   const useXPercentile = canRankX && config.xTopMode === 'percentile';
   const useXCount = canRankX && !useXPercentile && config.xTopN !== undefined;
   const rankXCategories = useXPercentile || useXCount;
-  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByMetric || rankXCategories);
+  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByValue || rankXCategories);
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
@@ -1548,7 +1550,7 @@ ${remainderLabelCtes(config.breakdownDim)}`;
     const xRankSource = rankUniqueEntries
       ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
       : 'base';
-    ranked = sortByMetric ? `
+    ranked = sortByValue ? `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
@@ -1557,7 +1559,7 @@ x_totals AS (
 )` : breakdownCtes;
   }
   const orderBy = `${xOrderExpr}, row_count DESC, ${seriesOrder('b')}`;
-  const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
+  const sortColumns = sortByValue ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
   const cells = `
 SELECT
@@ -1571,7 +1573,7 @@ SELECT
   } AS metric_val,
   CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
 FROM bucketed b
-${sortByMetric ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
+${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
   if (!measurement) return `${ranked}${cells}\nORDER BY ${orderBy}\n${pageLimit}`.trim();
 

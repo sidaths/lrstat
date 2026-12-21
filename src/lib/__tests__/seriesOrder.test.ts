@@ -1,12 +1,41 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { selectChartView } from '../chartViews';
-import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
+import { DEFAULT_EXPLORER_CONFIG, primaryOrderGroups, seriesOrderGroups } from '../explorerOptions';
 import { editExplorer } from '../explorerRules';
 import { buildExplorerQuery, createDefaultFilters } from '../sqlQueryBuilder';
 import { createNavigation, formatHash, formatViewLinkHash, parseUrlState } from '../urlState';
 import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport } from '../workspaceStore';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('describes the effective order of names, dates and ranges on both axes', () => {
+  const chart = { ...DEFAULT_EXPLORER_CONFIG, xDim: 'camera', breakdownDim: 'focal_length_35mm_bucket' } as const;
+  const orders = primaryOrderGroups(chart).flatMap(g => g.options.map(o => o.label));
+  expect(orders).toEqual(['Most frequent first', 'Least frequent first', 'Alphabetic A–Z', 'Alphabetic Z–A']);
+  expect(primaryOrderGroups({ ...chart, metric: 'pct' })).toEqual(primaryOrderGroups(chart));
+  expect(seriesOrderGroups('camera')[0].options.map(o => o.label)).toEqual([
+    'Alphabetic A–Z', 'Alphabetic Z–A', 'Most frequent first',
+  ]);
+  expect(seriesOrderGroups(chart.breakdownDim)[0].options[0].label).toBe('Ascending');
+  expect(primaryOrderGroups({ ...DEFAULT_EXPLORER_CONFIG, metric: 'cumulative' })
+    .flatMap(g => g.options.map(o => o.label))).toEqual(['Oldest first', 'Newest first']);
+});
+
+it('keeps primary frequency distinct from metric value and series order in links and cards', () => {
+  const hash = '#/explorer?e.type=bar&e.x=lens&e.m=pick_rate&e.sort=frequency_desc&e.series=dim_asc';
+  const { state, warning } = parseUrlState(hash);
+  expect(warning).toBe(false);
+  expect(formatHash(state)).toBe(hash);
+  const chart = state.explorer;
+  expect(primaryOrderGroups(chart).flatMap(g => g.options.map(o => o.value))).toEqual([
+    'metric_desc', 'metric_asc', 'frequency_desc', 'frequency_asc', 'dim_asc', 'dim_desc',
+  ]);
+  const workspace = createDefaultWorkspace();
+  workspace.savedCharts[0].config = chart;
+  expect(parseWorkspaceImport(JSON.stringify(workspace), workspace).savedCharts[0].config).toEqual(chart);
+  expect(editExplorer(chart, { metric: 'pct' }).sortOrder).toBe('metric_desc');
+  expect(editExplorer(chart, { xDim: 'year', metric: 'cumulative' }).sortOrder).toBe('dim_asc');
+});
 
 it('saves the series order of each view in chart links', () => {
   const { state, warning } = parseUrlState(

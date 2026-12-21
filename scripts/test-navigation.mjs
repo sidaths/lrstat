@@ -1870,6 +1870,45 @@ for (const [description, edit] of [
   });
 }
 
+test('Most frequent first ranks cameras by volume and leaves focal ranges in ascending order', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
+    '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=10&e.view=1&e.n=1&e.label1=Line');
+  const order = button(page, 'Sort Order');
+  const series = button(page, 'Series Order');
+  await order.waitFor();
+  assert.equal(await order.innerText(), 'Alphabetic A–Z');
+  await order.click();
+  await page.getByRole('option', { name: 'Most frequent first', exact: true }).click();
+  assert.match(hash(page), /e\.sort=metric_desc/);
+  // This sample has seven camera models. Select three to check which
+  // ones make the cutoff, even though every stack adds up to 100%.
+  const limit = page.getByRole('slider', { name: 'Top categories' });
+  await limit.press('Home');
+  await limit.press('ArrowRight');
+  await limit.press('ArrowRight');
+  await page.reload();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const result = await page.waitForFunction(({ echarts }) => {
+    const host = document.querySelector('.explorer-preview .chart-host');
+    const opt = host && echarts.getInstanceByDom(host)?.getOption();
+    if (opt?.yAxis?.[0]?.data?.length !== 3 || !opt.series?.length) return false;
+    // Horizontal bar labels run bottom to top in ECharts' option.
+    return { cameras: [...opt.yAxis[0].data].reverse(), bands: opt.series.map(s => s.name) };
+  }, core);
+  const { cameras, bands } = await result.jsonValue();
+  assert.deepEqual(cameras, ['Canon EOS 5D Mark IV', 'Sony α7R III', 'Fujifilm X100F']);
+  assert.equal(await order.innerText(), 'Most frequent first');
+  assert.equal(await series.innerText(), 'Ascending');
+  assert.deepEqual(bands, [...bands].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)));
+  await series.click();
+  await page.getByRole('option', { name: 'Descending', exact: true }).click();
+  assert.equal(await order.innerText(), 'Most frequent first');
+  await order.click();
+  await page.getByRole('option', { name: 'Alphabetic Z–A', exact: true }).click();
+  assert.equal(await series.innerText(), 'Descending');
+  await core.dispose();
+});
+
 test('Series Order rearranges focal ranges without changing cameras, percentages or queries', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
     '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=25&e.view=1&e.n=1&e.label1=Line');

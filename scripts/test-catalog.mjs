@@ -1324,7 +1324,7 @@ test('city tables page on screen and export the full selection from any page', a
 
   // A different result starts at the first page, even when page two still exists.
   await page.locator('#exp-sort').click();
-  await page.getByRole('option', { name: 'Dimension Descending' }).click();
+  await page.getByRole('option', { name: 'Alphabetic Z–A' }).click();
   await names.nth(1).filter({ hasText: 'City 200' }).waitFor();
   assert.deepEqual(await names.allTextContents(), cities.slice(1).reverse());
 

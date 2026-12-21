@@ -107,9 +107,14 @@ leaves the underlying counts intact. The underline shows the selected
 scale or culling rate. The raised buttons switch between named views.
 
 Open **Shots per Year by Camera Model** from Overview to compare the two
-limits. **Categories** starts at **All** years. Choose **Top N** and sort
-the dimension descending for the latest years. **Series** sets the number
+limits. **Categories** starts at **All** years. Choose **Top N** and
+**Newest first** for the latest years. **Series** sets the number
 of cameras to show separately within that selection.
+
+Under **Primary Dimension**, **Sort Order** determines which categories
+make the **Top N** cut. With Camera Model and **Top 10**, **Alphabetic A–Z**
+takes the first ten names. **Most frequent first** takes the ten cameras
+with the most matching photos, even when each bar adds up to 100%.
 
 Use **Series Order** under **Breakdown** to rearrange the chart and its
 legend. Dates and ranges start in ascending order. Names start with the

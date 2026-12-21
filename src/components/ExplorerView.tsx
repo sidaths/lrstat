@@ -16,7 +16,8 @@ import {
   DIMENSION_GROUPS,
   DIMENSION_LABELS,
   METRIC_GROUPS,
-  SORT_ORDER_GROUPS,
+  primaryOrderGroups,
+  seriesOrderGroups,
 } from '../lib/explorerOptions';
 import {
   canLimitExplorerCategories,
@@ -39,7 +40,6 @@ import type {
   SavedChart,
   SavedChartHeight,
   SavedChartWidth,
-  SeriesOrder,
 } from '../types/photo';
 
 interface ExplorerViewProps {
@@ -53,18 +53,6 @@ interface ExplorerViewProps {
 }
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
-
-const SERIES_ORDER_GROUPS: SelectOptionGroup<SeriesOrder>[] = [
-  {
-    id: 'series-order',
-    label: 'Series Order',
-    options: [
-      { value: 'dim_asc', label: 'Ascending' },
-      { value: 'dim_desc', label: 'Descending' },
-      { value: 'frequency', label: 'Most frequent first' },
-    ],
-  },
-];
 
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
@@ -422,7 +410,7 @@ export function ExplorerView({
                       <SearchableSelectDropdown
                         id="exp-sort"
                         ariaLabel="Sort Order"
-                        groups={metric?.kind === 'running' ? [SORT_ORDER_GROUPS[1]] : SORT_ORDER_GROUPS}
+                        groups={primaryOrderGroups(config)}
                         value={config.sortOrder}
                         searchPlaceholder="Search sort orders..."
                         popoverWidth={310}
@@ -472,7 +460,7 @@ export function ExplorerView({
                     <SearchableSelectDropdown
                       id="exp-series-order"
                       ariaLabel="Series Order"
-                      groups={SERIES_ORDER_GROUPS}
+                      groups={seriesOrderGroups(config.breakdownDim)}
                       value={config.seriesOrder ?? defaultOrder}
                       searchable={false}
                       popoverWidth={220}
