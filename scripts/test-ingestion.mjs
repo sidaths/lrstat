@@ -98,12 +98,26 @@ async function checkCatalog(page) {
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
   await selectPreset(page, 'Camera Models / Year (100%)');
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
-  const csv = await download(page, 'Download underlying data as CSV');
-  assert.deepEqual(csv.toString().trim().split(/\r?\n/), [
-    'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope',
+  const csvRows = async () => {
+    const csv = await download(page, 'Download underlying data as CSV');
+    return csv.toString().trim().split(/\r?\n/);
+  };
+  const header = 'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope';
+  // Each year contains one model. CSV follows the visible stack scale
+  // and retains the actual population even when both shares are 100%.
+  assert.deepEqual(await csvRows(), [
+    header,
+    '"1948","Unknown",100,1,photos,,1,within_year',
+    '"2024","Fixture Camera",100,2,photos,,2,within_year',
+  ]);
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  await scale.getByRole('button', { name: 'Count', exact: true }).click();
+  assert.deepEqual(await csvRows(), [
+    header,
     '"1948","Unknown",1,1,photos,,,',
     '"2024","Fixture Camera",2,2,photos,,,',
   ]);
+  await scale.getByRole('button', { name: '100%', exact: true }).click();
   return bytes;
 }
 

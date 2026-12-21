@@ -748,22 +748,24 @@ describe('chartOptions theming', () => {
       { chartType: 'stacked_bar_100', metric: 'count' },
       stacked100Rows,
       'dark'
-    ) as { tooltip: { formatter?: (params: unknown) => string } };
-
-    const pctAllHtml = stacked100Opt.tooltip.formatter!([
-      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'FE 35mm', marker: '', value: 20.9 },
-      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.1 },
+    ) as { tooltip: { formatter: (params: unknown) => string }; series: { data: number[] }[] };
+    expect(stacked100Opt.series.map(s => s.data[0])).toEqual([20.91, 0, 79.09]);
+    const pctAllHtml = stacked100Opt.tooltip.formatter([
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'FE 35mm', marker: '', value: 20.91 },
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.09 },
       { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Unused', marker: '', value: 0 },
     ]);
     expect(pctAllHtml).not.toContain('Unused');
-    expect(pctAllHtml).toContain('79.1% (87)');
-    expect(pctAllHtml).toContain('20.9% (23)');
-    expect(pctAllHtml).toContain('100% (110)');
+    expect(pctAllHtml).toContain('>79.09%<');
+    expect(pctAllHtml).toContain('>20.91%<');
+    expect(pctAllHtml).toContain('>100%<');
+    expect(pctAllHtml).not.toContain('% (');
 
-    const pctPartialHtml = stacked100Opt.tooltip.formatter!([
-      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.1 },
+    const pctPartialHtml = stacked100Opt.tooltip.formatter([
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.09 },
     ]);
-    expect(pctPartialHtml).toContain('79.1% (87)');
+    expect(pctPartialHtml.match(/>79\.09%</g)).toHaveLength(2);
+    expect(pctPartialHtml).not.toContain('100%');
 
     const barOpt = buildSeriesOption(
       { chartType: 'bar', metric: 'count' },

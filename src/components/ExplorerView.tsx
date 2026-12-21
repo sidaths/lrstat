@@ -26,10 +26,11 @@ import {
   editExplorer,
   explorerLimitTarget,
   metricIssue,
+  stackScales,
   supportsBreakdown,
 } from '../lib/explorerRules';
 import { medianAxis, medianOption } from '../lib/medianRules';
-import { countUnit, denominatorScope, metricLabel } from '../lib/metricPresentation';
+import { countUnit, denominatorScope, displayMetricConfig, metricLabel, stackShareRows } from '../lib/metricPresentation';
 import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { useExplorerData } from './useExplorerData';
@@ -78,16 +79,6 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
   },
 ];
 
-function countStack({ metric, chartType, xDim, breakdownDim }: ExplorerChartConfig) {
-  if (metric !== 'count' || breakdownDim === 'none' || breakdownDim === xDim) return;
-  if (chartType === 'stacked_bar' || chartType === 'stacked_bar_100') {
-    return { count: 'stacked_bar', share: 'stacked_bar_100' } as const;
-  }
-  if (chartType === 'stacked_hbar' || chartType === 'stacked_hbar_100') {
-    return { count: 'stacked_hbar', share: 'stacked_hbar_100' } as const;
-  }
-}
-
 export function ExplorerView({
   filters,
   theme,
@@ -120,7 +111,8 @@ export function ExplorerView({
 
   // A 100% stack rescales the same underlying counts for display. Keep
   // the original chart type in the URL, the chart and the saved card.
-  const scale = countStack(config);
+  const stack = stackScales(config);
+  const scale = config.metric === 'count' ? stack : undefined;
   const queryChartType = scale?.count ?? config.chartType;
   const queryConfig = useMemo<ExplorerChartConfig>(
     () => ({
@@ -159,7 +151,12 @@ export function ExplorerView({
     ]
   );
 
-  const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(queryConfig, filters);
+  const { rows: rawRows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(queryConfig, filters);
+  // The chart, table and CSV share one set of values. Changing the scale
+  // keeps the cached count query and the original population of each bar.
+  const displayConfig = useMemo(() => displayMetricConfig(config), [config]);
+  const showShares = config.metric === 'count' && displayConfig.metric === 'pct';
+  const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
   const fullscreen = usePanelFullscreen();
   const views = config.viewSwitch;
   const multiple = Boolean(views?.alternates.length);
@@ -193,7 +190,7 @@ export function ExplorerView({
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const metrics = METRIC_GROUPS.map(group => ({
     ...group,
-    options: group.options.map(option => {
+    options: group.options.filter(option => !stack || option.value !== 'pct').map(option => {
       const reason = metricIssue(config, option.value);
       const label = metricLabel({ ...config, metric: option.value }, filters.media);
       return reason ? { ...option, label, disabled: true, description: reason } : { ...option, label };
@@ -207,7 +204,7 @@ export function ExplorerView({
   }
   const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
   const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
-  const mLabel = metricLabel(config, filters.media);
+  const mLabel = metricLabel(displayConfig, filters.media);
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
   const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
     : config.xDim === 'year' || config.xDim === 'year_month' ? 'Median Capture Date'
@@ -221,13 +218,13 @@ export function ExplorerView({
   const autoTitle =
     config.chartType === 'heatmap'
       ? `${mLabel}: ${xLabel} × ${yLabel}`
-      : bLabel && metric?.kind === 'share'
+      : bLabel && displayConfig.metric === 'pct'
         ? `${bLabel} ${mLabel}`
         : bLabel ? `${mLabel} by ${xLabel} (${bLabel})` : `${mLabel} by ${xLabel}`;
 
   const chartOptions = useMemo(
-    () => issue ? { option: {} } : buildExplorerCardOptions({ ...config, media: filters.media }, rows, heatCells, theme),
-    [config, filters.media, heatCells, rows, theme, issue]
+    () => issue ? { option: {} } : buildExplorerCardOptions({ ...displayConfig, media: filters.media }, rows, heatCells, theme),
+    [displayConfig, filters.media, heatCells, rows, theme, issue]
   );
 
   const tableRows = useMemo(
@@ -251,8 +248,8 @@ export function ExplorerView({
       'x_value', 'series', 'metric_value', 'row_count', 'count_unit',
       'eligible_count', 'denominator_count', 'denominator_scope',
     ].join(',');
-    const unit = countUnit(config, filters.media);
-    const scope = denominatorScope(config);
+    const unit = countUnit(displayConfig, filters.media);
+    const scope = denominatorScope(displayConfig);
     const lines = data.map((r) =>
       [
         `"${r.x_val.replace(/"/g, '""')}"`,
@@ -269,7 +266,7 @@ export function ExplorerView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lrstat-${config.xDim}-${config.metric}.csv`;
+    a.download = `lrstat-${config.xDim}-${displayConfig.metric}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -295,7 +292,7 @@ export function ExplorerView({
     const table = !tableRows.length && !loading ? (
       <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No matching data</div>
     ) : (
-      <ExplorerTable config={config} rows={tableRows} media={filters.media}
+      <ExplorerTable config={displayConfig} rows={tableRows} media={filters.media}
         label="Underlying data" pagination={pagination} />
     );
     if (inline) return table;

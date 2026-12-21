@@ -4,6 +4,7 @@ import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboar
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { buildSeriesOption } from '../chartOptions';
+import { stackShareRows } from '../metricPresentation';
 import { perfMonitor } from '../perfMonitor';
 import { deriveExposureFacets } from '../exposureFacets';
 import type { DuckDbEngine } from '../duckdbEngine';
@@ -616,7 +617,7 @@ describe('analytics on a small catalog', () => {
         series: { name: string; data: number[] }[];
       };
       expect(option.series.map(({ name, data }) => [name, data[0]])).toEqual([
-        ['Unknown', 58.8], ['Lens X', 23.5], ['Lens Y', 11.8], ['Other', 5.9],
+        ['Unknown', 58.82], ['Lens X', 23.53], ['Lens Y', 11.76], ['Other', 5.88],
       ]);
 
       const percentile = await fixture.queryExplorer({
@@ -681,6 +682,26 @@ describe('analytics on a small catalog', () => {
         ['Camera A', 'Lens W', 1, 2, 50],
         ['Camera A', 'Lens X', 1, 2, 50],
       ]);
+    } finally {
+      close();
+    }
+  });
+
+  it('rounds a share halfway between two hundredths consistently on stacks and tables', async () => {
+    const [base] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    for (let id = 1; id <= 4000; id++) {
+      encoder.append({ ...base, id, camera_raw: id <= 23 ? 'Camera A' : 'Camera B' });
+    }
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const chart = { ...annual, chartType: 'stacked_bar', breakdownDim: 'camera' } as const;
+      const counts = await fixture.queryExplorer(chart, defaults);
+      const table = await fixture.queryExplorer({ ...chart, chartType: 'table', metric: 'pct' }, defaults);
+      expect(stackShareRows(counts)).toEqual(table);
+      expect(table.find(row => row.series_val === 'Camera A')).toMatchObject({
+        metric_val: 0.58, row_count: 23, denominator_count: 4000,
+      });
     } finally {
       close();
     }

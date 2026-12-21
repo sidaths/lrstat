@@ -123,9 +123,26 @@ export function normalizeLimitPercentile(value = 90): number {
   return Math.max(50, Math.min(99, Math.round(value)));
 }
 
-/** Normalize view options without changing the chart or its metric. */
+// A share within each category is the 100% scale of a count stack.
+// Without a breakdown, a share uses the entire selection instead.
+export function stackScales({ chartType, xDim, breakdownDim }: ExplorerChartConfig) {
+  if (breakdownDim === 'none' || breakdownDim === xDim) return;
+  if (chartType === 'stacked_bar' || chartType === 'stacked_bar_100') {
+    return { count: 'stacked_bar', share: 'stacked_bar_100' } as const;
+  }
+  if (chartType === 'stacked_hbar' || chartType === 'stacked_hbar_100') {
+    return { count: 'stacked_hbar', share: 'stacked_hbar_100' } as const;
+  }
+}
+
+/** Use the same representation for edits, incoming links and saved views. */
 export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChartConfig {
   const next = { ...config };
+  const scale = stackScales(next);
+  if (scale && next.metric === 'pct') {
+    next.chartType = scale.share;
+    next.metric = 'count';
+  }
   if (next.seriesOrder === undefined || !canOrderExplorerSeries(next)) delete next.seriesOrder;
   const target = explorerLimitTarget(next);
   if (target) next.topN = normalizeLimitCount(next.topN, target);
@@ -149,7 +166,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   return next;
 }
 
-/** Resolve dependent controls when editing. Never silently change a metric. */
+/** Resolve dependent controls when editing. Keep unsupported metrics visible for repair. */
 export function configureExplorer(config: ExplorerChartConfig): ExplorerChartConfig {
   const next = { ...config };
   if (next.chartType === 'world_map') next.xDim = 'country';

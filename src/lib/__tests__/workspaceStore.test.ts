@@ -7,6 +7,29 @@ import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport } from '../
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('opens earlier percentage stacks on the 100% scale in every view and link', () => {
+  const workspace = createDefaultWorkspace();
+  const [saved] = workspace.savedCharts;
+  const share = { ...saved.config, chartType: 'stacked_hbar', metric: 'pct', xTopN: 3 } as const;
+  saved.config = {
+    ...share, viewSwitch: {
+      active: 0, labels: ['Across', 'Up', 'Line'],
+      alternates: [{ ...share, chartType: 'stacked_bar_100' }, { ...share, chartType: 'line' }],
+    },
+  };
+  const [restored] = parseWorkspaceImport(JSON.stringify(workspace), createDefaultWorkspace()).savedCharts;
+  expect(restored.config).toMatchObject({ chartType: 'stacked_hbar_100', metric: 'count', xTopN: 3 });
+  expect(restored.config.viewSwitch?.alternates).toMatchObject([
+    { chartType: 'stacked_bar_100', metric: 'count' },
+    { chartType: 'line', metric: 'pct' },
+  ]);
+  const { state, warning } = parseUrlState('#/explorer?e.type=stacked_hbar&e.m=pct&e.xtop=3');
+  expect(warning).toBe(false);
+  expect(formatHash(state)).toBe('#/explorer?e.type=stacked_hbar_100&e.xtop=3');
+  const single = editExplorer(share, { breakdownDim: 'none' });
+  expect(single).toMatchObject({ chartType: 'stacked_hbar', metric: 'pct', breakdownDim: 'none' });
+});
+
 it('rejects malformed chart imports before they can replace a working board', () => {
   const current = createDefaultWorkspace();
   const [chart] = current.savedCharts;

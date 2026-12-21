@@ -808,22 +808,43 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
   await selected('Count');
   await button(page, 'Show underlying data table').click();
-  const rows = page.locator('.explorer-layout table tbody');
-  await rows.locator('tr').first().waitFor();
-  const counts = await rows.textContent();
+  const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
+  const rows = table.locator('tbody tr');
+  const readRows = () => rows.evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+  await rows.first().waitFor();
+  await table.getByRole('columnheader', { name: 'Item Count', exact: true }).waitFor();
+  const counts = await readRows();
+  const asNumber = value => Number(value.replaceAll(',', ''));
+  const totals = new Map();
+  for (const row of counts) {
+    assert.equal(row.length, 3);
+    const [lens, , count] = row;
+    assert.match(count, /^[\d,]+$/);
+    totals.set(lens, (totals.get(lens) ?? 0) + asNumber(count));
+  }
   const original = hash(page);
   await page.evaluate(() => window.__lrstatPerf.reset());
   await button(scale, '100%').click();
   await selected('100%');
   const normalized = hash(page);
   assert.equal(normalized, original.replace('stacked_hbar', 'stacked_hbar_100'));
-  assert.equal(await rows.textContent(), counts);
+  await table.getByRole('columnheader', { name: '% within lens', exact: true }).waitFor();
+  const shares = await readRows();
+  assert.equal(shares.length, counts.length);
+  for (const [index, [lens, camera, share, population]] of shares.entries()) {
+    const [countLens, countCamera, count] = counts[index];
+    assert.deepEqual([lens, camera], [countLens, countCamera]);
+    const total = totals.get(lens);
+    assert.equal(population, `${count} of ${total.toLocaleString('en-US')}`);
+    assert.ok(Math.abs(asNumber(share) - 100 * asNumber(count) / total) < 0.0051, share);
+  }
   assert.equal(await scale.evaluate(el => el.closest('.card-toolbar').scrollWidth <= el.closest('.card-toolbar').clientWidth), true);
   const queries = await page.evaluate(() => window.__lrstatPerf.getReport().queries);
   assert.equal(queries.filter(q => q.name.startsWith('explorer:')).length, 0);
   await page.goBack();
   await selected('Count');
   assert.equal(hash(page), original);
+  assert.deepEqual(await readRows(), counts);
   await page.goForward();
   assert.equal(hash(page), normalized);
   // The diagnostics overlay obscures Save at phone widths. Reload the
@@ -880,12 +901,68 @@ test('Explorer offers a vertical scale only for counts with a breakdown', async 
   assert.match(hash(page), /e.type=stacked_bar(?:&|$)/);
   await button(scale, '100%').click();
   assert.doesNotMatch(hash(page), /e.type=/); // Vertical 100% is the default.
-  for (const state of ['e.type=stacked_bar&e.by=none', 'e.m=pct', 'e.m=total_megapixels']) {
+  for (const state of [
+    'e.type=stacked_bar&e.by=none', 'e.type=stacked_bar&e.by=none&e.m=pct', 'e.m=total_megapixels',
+  ]) {
     await page.goto(origin + '/#/explorer?sample=1&' + state);
     await scale.waitFor({ state: 'hidden' });
     await page.locator('.explorer-layout .chart-host').waitFor();
     assert.equal(await page.locator('.explorer-layout .error-banner').count(), 0);
   }
+});
+
+test('Explorer opens legacy 100% stacks as counts and shows percentages alone in the tooltip', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.by=focal_length_35mm_bucket' +
+    '&e.m=pct&e.top=8&e.sort=metric_desc&e.view=1&e.n=1&e.label1=Line');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  await selected('100%');
+  const metric = button(page, 'Metric');
+  await metric.click();
+  const options = page.getByRole('listbox', { name: 'Metric', exact: true });
+  await options.getByRole('option', { name: 'Photo Count', selected: true, exact: true }).waitFor();
+  const withinYear = options.getByRole('option', { name: /^% within year\b/ });
+  assert.equal(await withinYear.count(), 0);
+  await page.keyboard.press('Escape');
+  await options.waitFor({ state: 'hidden' });
+
+  const plot = page.locator('.explorer-preview .chart-host');
+  await plot.scrollIntoViewIfNeeded();
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const hoveredBar = await page.waitForFunction(({ el, echarts }) => {
+    const chart = echarts.getInstanceByDom(el);
+    const option = chart?.getOption();
+    const series = option?.series;
+    const years = option?.yAxis?.[0]?.data;
+    if (!series?.length || !years?.length || !chart.getZr().animation.isFinished()) return false;
+    const dataIndex = years.findIndex((_, i) => series.filter(s => s.data[i] > 0).length > 1);
+    if (dataIndex < 0) return false;
+    const seriesIndex = series.findIndex(s => s.data[dataIndex] > 0);
+    chart.dispatchAction({ type: 'showTip', seriesIndex, dataIndex });
+    return series.filter(s => s.data[dataIndex] > 0).map(s => [s.name, s.data[dataIndex]]);
+  }, { el: await plot.elementHandle(), echarts });
+  const tooltip = plot.locator('.chart-axis-tooltip');
+  const footer = tooltip.getByText('Total', { exact: true }).locator('..');
+  await footer.waitFor();
+  assert.match(await footer.innerText(), /^Total\s+100%$/);
+  for (const [name, share] of await hoveredBar.jsonValue()) {
+    const row = tooltip.getByText(name, { exact: true }).locator('..');
+    const displayed = share.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
+    assert.equal((await row.innerText()).trim().split(/\s+/).at(-1), displayed);
+  }
+  assert.doesNotMatch(await tooltip.innerText(), /\bof [\d,]+ photos?\b/i);
+  await echarts.dispose();
+
+  await button(scale, 'Count').click();
+  await selected('Count');
+  assert.match(hash(page), /e\.type=stacked_hbar(?:&|$)/);
+  await button(page, 'Chart Type').click();
+  await page.getByRole('option', { name: 'Bar (Vertical)', exact: true }).click();
+  await scale.waitFor({ state: 'hidden' });
+  await metric.click();
+  await withinYear.click();
+  assert.match(hash(page), /e\.m=pct(?:&|$)/);
 });
 
 test('Explorer rate switches keep stars and flags separate on return to Culling', async t => {
@@ -3442,10 +3519,10 @@ test('custom chart views keep independent edits, labels and the active view on a
   await card.getByText('Rated 3★ or Higher (%) · 10 lenses · Top 10', { exact: true }).waitFor();
   await button(savedViews, first).click();
   await pressed(savedViews, first);
-  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+  await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
   await page.reload();
   await pressed(savedViews, first);
-  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+  await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
 
   await button(card, `Open ${title} in Chart Explorer`).click();
   await tab(first, true).waitFor();

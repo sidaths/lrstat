@@ -337,9 +337,29 @@ Top Percentile only choose which categories to display. For example, with
 counts 4, 3, 2 and 1, Top 3 by volume and 90% coverage both show 40%, 30%
 and 20%. The missing 10% belongs to the omitted category. A breakdown has
 a separate denominator within each X value, including the remainder. The
-metric names the scope, for example **% within year**. A 100% stacked chart
-keeps these percentages as returned. Normalizing a second time would
-change the rounding and show two different figures for one share.
+metric names the scope, for example **% within year**.
+
+On a stacked bar with a breakdown, **% within year** would duplicate
+**Photo Count** with the **100%** scale selected. Offer the count metric
+once and use the scale switch for this choice. A link or saved view
+that requests `pct` on a stack with a breakdown opens on the 100% scale
+in its original orientation. A single series can still show a share of
+the entire selection. Grouped bars, lines and tables retain explicit
+percentage metrics.
+
+Both scales use the same count query. For **100%**, divide each count by
+the sum in its bar and round to two decimal places. Keep that share, the
+count and the denominator together in the table and CSV. Plot a share
+only once. Repeating the denominator below every tooltip entry can push
+the last series and total out of view, so show just the percentages.
+When legend entries are hidden, divide the sum of visible counts by the
+original total. Three equal groups display as 33.33% each, with a total
+of 100% or 66.67% if one is hidden.
+
+For shares and rates, round once in hundredths of a percent. Multiplying
+the numerator by 10,000 before division keeps exact halfway cases aligned
+in DuckDB and the browser. For example, 23 of 4,000 gives 0.575% and
+displays as 0.58%.
 
 ### Reading the counts and CSV
 
@@ -637,7 +657,7 @@ be summed to recover a year's value.
 | Chart | Dimensions | Eligible metrics |
 | --- | --- | --- |
 | Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
-| Stacked bars | X and optional breakdown, required for 100% | Count, total megapixels, within-X shares |
+| Stacked bars | X and optional breakdown, required for 100% | Count or total megapixels. With a breakdown use the 100% scale for shares. Without one, % of total is available. |
 | Pie and treemap | One category | Count or total megapixels |
 | World map | Country, one value per country | All except cumulative |
 | Heatmap | Two different axes | All except cumulative |

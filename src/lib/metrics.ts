@@ -21,10 +21,15 @@ type MetricDefinition = {
   | { kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum'; inputs: readonly string[] }
 );
 
-// The query supplies the population. Shares of the whole selection, shares
-// within each X, and rates within a group have different denominators.
+// Round once in hundredths of a percent. Scaling after division can move
+// an exact tie such as 23 of 4,000 just below 0.575% in floating point.
 export function percentageSql(numerator: string, denominator: string): string {
-  return `ROUND(100.0 * ${numerator} / NULLIF(${denominator}, 0), 2)`;
+  return `ROUND(10000.0 * ${numerator} / NULLIF(${denominator}, 0)) / 100.0`;
+}
+
+// Count stacks can change scale without another trip to DuckDB.
+export function countPercentage(count: number, total: number): number {
+  return total ? Math.round(count * 10000 / total) / 100 : 0;
 }
 
 function rate(key: CullingRate): MetricDefinition {

@@ -25,8 +25,8 @@ import {
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
 import { LENS_FOCAL_CLASS_ORDER, LENS_SPEED_ORDER } from './lensSpecsParser';
-import { membershipUnit, populationDetail } from './metricPresentation';
-import { METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { membershipUnit, populationDetail, stackShareRows } from './metricPresentation';
+import { countPercentage, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
@@ -935,10 +935,11 @@ function seriesCellKey(category: string, seriesName: string): string {
 export interface StackedTooltipOptions {
   tc: ChartThemeColors;
   ySuffix?: string;
-  isStacked100?: boolean;
-  rawLookup?: Map<string, number>;
-  colSums?: Map<string, number>;
-  rawSuffix?: string;
+  percentStack?: {
+    values: ReadonlyMap<string, number>;
+    totals: ReadonlyMap<string, number>;
+    showAmounts: boolean;
+  };
   activeSeriesName?: string | null;
   seriesOrder?: ReadonlyMap<string, number>;
 }
@@ -1053,7 +1054,7 @@ function createAxisTooltipFormatter(
   count = false
 ): (params: unknown) => string {
   const ySuffix = opts.ySuffix ?? '';
-  const rawSuffix = opts.rawSuffix ?? '';
+  const { percentStack } = opts;
 
   return (params: unknown) => {
     const list = (Array.isArray(params) ? params : params ? [params] : []) as Array<{
@@ -1086,33 +1087,22 @@ function createAxisTooltipFormatter(
           ? Number((rawPVal as { value: unknown }).value)
           : rawPVal == null ? NaN : Number(rawPVal);
 
-      if (opts.isStacked100 && opts.rawLookup) {
-        const rawVal = opts.rawLookup.get(seriesCellKey(rawCategory, seriesName)) ?? 0;
-        if (!Number.isFinite(rawVal) || rawVal === 0) continue;
-        entries.push({
-          marker: typeof p.marker === 'string' ? p.marker : '',
-          seriesName,
-          val: Number.isFinite(numVal) ? numVal : 0,
-          rawVal,
-        });
-      } else {
-        if (stacked && (!Number.isFinite(numVal) || numVal === 0)) continue;
-        entries.push({
-          marker: typeof p.marker === 'string' ? p.marker : '',
-          seriesName,
-          val: numVal,
-          rawVal: numVal,
-        });
-      }
+      const rawVal = percentStack
+        ? percentStack.values.get(seriesCellKey(rawCategory, seriesName)) ?? 0 : numVal;
+      if (stacked && (!Number.isFinite(rawVal) || rawVal === 0)) continue;
+      entries.push({
+        marker: typeof p.marker === 'string' ? p.marker : '',
+        seriesName,
+        val: numVal,
+        rawVal,
+      });
     }
 
     const order = opts.seriesOrder;
     if (order) {
       entries.sort((a, b) => (order.get(a.seriesName) ?? order.size) - (order.get(b.seriesName) ?? order.size));
     } else if (stacked) {
-      entries.sort((a, b) =>
-        opts.isStacked100 && opts.rawLookup ? b.rawVal - a.rawVal : b.val - a.val
-      );
+      entries.sort((a, b) => b.rawVal - a.rawVal);
     }
 
     const active = opts.activeSeriesName && entries.length > 1
@@ -1123,21 +1113,18 @@ function createAxisTooltipFormatter(
     const longList = entries.length > TOOLTIP_VISIBLE_ROWS;
     if (longList && active > 0) entries.unshift(...entries.splice(active, 1));
 
-    let valSum = 0;
     let rawSum = 0;
     const rows = entries
       .map((entry) => {
-        valSum += entry.val;
         rawSum += entry.rawVal;
         const detail = details?.get(seriesCellKey(rawCategory, entry.seriesName)) ?? '';
         // A count note already contains the value and its unit, e.g.
         // "3 keyword assignments". Avoid repeating the number.
-        const suffix = opts.isStacked100 && opts.rawLookup ? rawSuffix : ySuffix;
         const value = count && detail ? escapeHtml(detail)
-          : Number.isFinite(entry.rawVal) ? formatTooltipNumber(entry.rawVal) + suffix : '—';
-        const formattedVal = opts.isStacked100 && opts.rawLookup
-          ? `${formatTooltipNumber(entry.val)}% (${value})`
-          : value;
+          : Number.isFinite(entry.val) ? formatTooltipNumber(entry.val) + ySuffix : '—';
+        let formattedVal = value;
+        if (percentStack?.showAmounts) formattedVal += ` (${formatTooltipNumber(entry.rawVal)})`;
+        else if (percentStack && entry.val === 0 && entry.rawVal > 0) formattedVal = '&lt;0.01%';
         const isActive = hasActive && entry.seriesName === opts.activeSeriesName;
         const baseRowStyle =
           'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
@@ -1166,17 +1153,15 @@ function createAxisTooltipFormatter(
     if (!stacked) return title + rowsHtml;
 
     let totalStr: string;
-    if (opts.isStacked100 && opts.rawLookup) {
-      const fullColSum = opts.colSums?.get(rawCategory) ?? 0;
-      if (rawSum === 0) {
-        totalStr = `0% (0${rawSuffix})`;
-      } else if (fullColSum > 0 && Math.abs(rawSum - fullColSum) < 1e-6) {
-        totalStr = `100% (${formatTooltipNumber(rawSum)}${rawSuffix})`;
-      } else {
-        totalStr = `${formatTooltipNumber(Math.round(valSum * 10) / 10)}% (${formatTooltipNumber(rawSum)}${rawSuffix})`;
-      }
+    if (percentStack) {
+      // Hidden legend entries still contribute to the denominator. Adding
+      // the rounded percentages can give 99.99% even with every entry visible.
+      const total = percentStack.totals.get(rawCategory) ?? 0;
+      const percent = countPercentage(rawSum, total);
+      totalStr = percent === 0 && rawSum > 0 ? '&lt;0.01%' : `${formatTooltipNumber(percent)}%`;
+      if (percentStack.showAmounts) totalStr += ` (${formatTooltipNumber(rawSum)})`;
     } else {
-      totalStr = `${formatTooltipNumber(Math.round(valSum * 100) / 100)}${ySuffix}`;
+      totalStr = `${formatTooltipNumber(Math.round(rawSum * 100) / 100)}${ySuffix}`;
     }
 
     return (
@@ -2127,34 +2112,42 @@ export function buildSeriesOption(
     return buildCountryMapOption(buildCountryMapData(config, rows, theme), theme);
   }
   const tc = getThemeColors(theme);
+  const isStacked100 =
+    config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
+  const metric = METRIC_DEFINITIONS[config.metric];
+  const { kind, unit } = metric;
+  const countShares = isStacked100 && (kind === 'count' || kind === 'share');
+  // Dashboards supply counts. Explorer may already have computed the
+  // shares for its table and export. Never normalize a percentage twice.
+  if (isStacked100 && kind === 'count') rows = stackShareRows(rows);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
   const remainderName = rows.find(r => r.series_is_remainder)?.series_val;
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
+  const colSums = new Map<string, number>();
   const details = new Map<string, string>();
   const axis = medianAxis(config);
   const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
     const key = seriesCellKey(r.x_val, r.series_val);
-    const detail = populationDetail(config, r, config.media);
+    const detail = countShares ? '' : populationDetail(config, r, config.media);
     if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
     rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
+    if (isStacked100) {
+      const amount = countShares ? r.row_count : r.metric_val ?? 0;
+      colSums.set(r.x_val, r.denominator_count ?? (colSums.get(r.x_val) ?? 0) + amount);
+    }
     const median = axis === 'y' ? r.y_median : r.x_median;
     if (median !== undefined && !exactMedianBySeries.has(r.series_val)) {
       exactMedianBySeries.set(r.series_val, Number.isFinite(median) ? median : null);
     }
   }
 
-  const isStacked100 =
-    config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
-  const metric = METRIC_DEFINITIONS[config.metric];
-  const { kind, unit } = metric;
   const memberships = kind === 'count' && membershipUnit(config);
-  const rawSuffix = metricSuffix(config.metric);
-  const ySuffix = isStacked100 ? '%' : rawSuffix;
+  const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
 
   if (config.chartType === 'pie' || config.chartType === 'treemap') {
     // These queries already group by the displayed dimension. Pie shares
@@ -2277,18 +2270,6 @@ export function buildSeriesOption(
     );
   }
 
-  // Within-X shares already have the correct denominator. Normalizing
-  // them twice loses precision and shows two percentages in the tooltip.
-  const normalizeStack = isStacked100 && kind !== 'share';
-  const colSums = new Map<string, number>();
-  if (normalizeStack) {
-    for (const cat of categories) {
-      let sum = 0;
-      for (const s of seriesNames) sum += lookup.get(seriesCellKey(cat, s)) ?? 0;
-      colSums.set(cat, sum);
-    }
-  }
-
   const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
 
   const series: SeriesOption[] = seriesNames.map((name) => ({
@@ -2307,7 +2288,7 @@ export function buildSeriesOption(
       if (raw === undefined) {
         return unit === 'entries' || unit === 'days' || kind === 'share' ? 0 : '-';
       }
-      if (normalizeStack) {
+      if (isStacked100 && !countShares) {
         const tot = colSums.get(cat) ?? 0;
         return tot > 0 ? Math.round((raw / tot) * 1000) / 10 : 0;
       }
@@ -2429,10 +2410,11 @@ export function buildSeriesOption(
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,
     ySuffix: memberships && !isStacked100 ? ` ${memberships}` : ySuffix,
-    isStacked100: normalizeStack,
-    rawLookup: normalizeStack ? lookup : undefined,
-    colSums: normalizeStack ? colSums : undefined,
-    rawSuffix: memberships ? ` ${memberships}` : rawSuffix,
+    percentStack: isStacked100 ? {
+      values: countShares ? rowCountLookup : lookup,
+      totals: colSums,
+      showAmounts: !countShares,
+    } : undefined,
     seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1;

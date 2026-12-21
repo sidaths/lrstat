@@ -551,7 +551,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       xDim: 'camera',
       yDim: 'month',
       breakdownDim: 'lens_focal_coverage',
-      metric: 'pct',
+      metric: 'count',
       topN: 8,
       sortOrder: 'metric_desc',
       hideUnknown: true,

@@ -99,12 +99,13 @@ filters stay in place. Each page includes a **3 views** example. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
 
-Stacked bars with a count metric and a separate breakdown offer
+For stacked bars with a breakdown, choose **Photo Count** and use
 **Count / 100%** in the preview. For example, a bar for each year can
 show the number of photos from each camera or each camera's share of
-that year's photos. Changing the scale updates the selected tab and
-leaves the underlying counts intact. The underline shows the selected
-scale or culling rate. The raised buttons switch between named views.
+that year's photos. In **100%** mode the tooltip shows percentages.
+Open the data table or download the CSV for the counts and totals behind
+them. The underline shows the selected scale or culling rate. The raised
+buttons switch between named views.
 
 Open **Shots per Year by Camera Model** from Overview to compare the two
 limits. **Categories** starts at **All** years. Choose **Top N** and

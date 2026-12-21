@@ -60,11 +60,46 @@ it.each(['stacked_bar_100', 'stacked_hbar_100'] as const)(
       axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val,
     })));
     expect(html).toContain('33.33%');
-    expect(html).toContain('1 of 3 photos');
+    expect(html).not.toContain('of 3 photos');
     expect(html).toContain('100%');
     expect(html).not.toContain('% (');
   }
 );
+
+it('adds exact counts before rounding the visible total on a 100% stack', () => {
+  const rows = ['A', 'B', 'C'].map(series_val => ({
+    x_val: '2024', series_val, metric_val: 1, row_count: 1,
+  }));
+  const option = buildSeriesOption({ chartType: 'stacked_hbar_100', metric: 'count' }, rows, 'light');
+  const entries = rows.map(({ series_val }) => ({ axisValue: '2024', seriesName: series_val, value: 33.33 }));
+  expect(tooltip(option, entries)).toContain('>100%<');
+  expect(tooltip(option, entries.slice(1))).toContain('>66.67%<');
+});
+
+it('distinguishes a very small share from an empty series', () => {
+  const rows = [
+    { x_val: '2024', series_val: 'A', metric_val: 1, row_count: 1 },
+    { x_val: '2024', series_val: 'B', metric_val: 29999, row_count: 29999 },
+  ];
+  const option = buildSeriesOption({ chartType: 'stacked_bar_100', metric: 'count' }, rows, 'light');
+  const html = tooltip(option, [
+    { axisValue: '2024', seriesName: 'A', value: 0 },
+    { axisValue: '2024', seriesName: 'Absent', value: 0 },
+  ]);
+  expect(html).not.toContain('Absent');
+  expect(html.match(/&lt;0\.01%/g)).toHaveLength(2);
+});
+
+it('keeps coverage for megapixel sums on a 100% stack', () => {
+  const rows = [
+    { ...reading, metric_val: 48 },
+    { ...reading, series_val: 'Other', metric_val: 16 },
+  ];
+  const option = buildSeriesOption({ chartType: 'stacked_bar_100', metric: 'total_megapixels' }, rows, 'dark');
+  const html = tooltip(option, [{ axisValue: '2022', seriesName: reading.series_val, value: 75 }]);
+  expect(html).toContain('75% (48)');
+  expect(html).toContain('2 of 3 photos measured');
+});
 
 it.each(['pie', 'treemap'] as const)('identifies assignments in %s categories and escapes names', chartType => {
   const config = { chartType, xDim: 'keyword', metric: 'count' } as const;

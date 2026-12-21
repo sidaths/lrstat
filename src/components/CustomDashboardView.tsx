@@ -25,7 +25,7 @@ import {
   packChartsIntoRows,
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
-import { metricLabel } from '../lib/metricPresentation';
+import { displayMetricConfig, metricLabel } from '../lib/metricPresentation';
 import { useExplorerData } from './useExplorerData';
 import type {
   ExplorerChartConfig,
@@ -76,7 +76,7 @@ function SavedChartCard({
   const fullscreen = usePanelFullscreen();
   const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(config, filters);
 
-  const mLabel = metricLabel(config, filters.media, true);
+  const mLabel = metricLabel(displayMetricConfig(config), filters.media, true);
 
   const summary = config.chartType === 'table'
     ? `${pagination.total.toLocaleString()} rows`
