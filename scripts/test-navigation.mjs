@@ -1664,10 +1664,16 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   await total(page, '3,415');
   await page.evaluate(() => document.fonts.ready);
   const controls = page.locator('.filter-controls');
+  const icons = controls.locator('.sfd-trigger .sfd-field-label > svg[aria-hidden="true"][focusable="false"]');
+  assert.equal(await icons.count(), 10);
+  await icons.first().click();
+  await page.getByRole('dialog', { name: 'Dates filter' }).waitFor();
+  await page.keyboard.press('Escape');
+  await button(controls, 'Dates: All dates').and(page.locator(':focus')).waitFor();
   const cases = [
     [1920, [10]], [1536, [10]], [1440, [10]], [1320, [5, 5]], [1280, [5, 5]],
     [1024, [5, 5]], [768, [5, 5]], [761, [5, 5]],
-    [640, [2]], [390, [2]], [320, [2]],
+    [760, [2]], [640, [2]], [390, [2]], [320, [2]],
   ];
   for (const [width, expected] of cases) {
     await page.setViewportSize({ width, height: 850 });
@@ -1688,13 +1694,13 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   await button(page, 'All filters').tap();
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 850 });
-    const clipped = await controls.locator('.sfd-field-label').evaluateAll(
+    const clipped = await controls.locator('.sfd-field-label, .sfd-trigger-label').evaluateAll(
       labels => labels.filter(label => label.scrollWidth > label.clientWidth + 1).map(label => label.textContent)
     );
     assert.deepEqual(clipped, [], String(width));
   }
   const specs = controls.getByRole('button', { name: 'Lens Specs: All specs' });
-  await specs.tap();
+  await specs.locator('.sfd-field-label').tap();
   await page.getByText('Primary Focal Class', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await specs.waitFor();
@@ -1918,15 +1924,19 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await button(bar, 'Camera Models: All cameras · 1 excluded').waitFor();
   await button(bar, 'Lens Specs: No specs (0)').waitFor();
   await button(bar, 'Ratings: Picked').waitFor();
-  await button(bar, 'Media: Photos + Videos').waitFor();
+  const media = button(bar, 'Media: Photos + Videos');
+  await media.waitFor();
   await button(bar, 'Remove Exclude camera · ' + camera + ' filter').waitFor();
   await button(bar, 'Remove Keyword: ' + keyword + ' filter').waitFor();
   await button(bar, 'Remove Include virtual copies filter').waitFor();
   await bar.getByRole('checkbox', { name: /Include videos with possible clock resets/, checked: true }).waitFor();
   await bar.getByText(/These camera exclusions have no effect/).waitFor();
-  for (const width of [320, 390]) {
+  for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     assert.equal(await bar.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.ok(await media.locator('.sfd-trigger-label').evaluate(
+      el => el.scrollWidth <= el.clientWidth + 1
+    ), 'Media selection clipped at ' + width);
   }
 
   await page.evaluate(model => {
@@ -1958,7 +1968,8 @@ test('a lens class and a covered band have different labels, totals and links', 
     await page.setViewportSize({ width: 390, height: 850 });
     await total(page, count);
     const trigger = button(page, 'Lens Specs: ' + prefix + ' ' + band);
-    assert.equal((await trigger.innerText()).trim(), prefix + ' ' + band);
+    assert.equal(await trigger.locator('.sfd-field-label').innerText(), 'Lens Specs');
+    assert.equal(await trigger.locator('.sfd-trigger-label').innerText(), prefix + ' ' + band);
     await trigger.press('Enter');
     await page.getByText('Primary Focal Class', { exact: true }).waitFor();
     await page.keyboard.press('Escape');

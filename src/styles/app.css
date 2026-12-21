@@ -563,25 +563,23 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .filter-controls {
   --filter-cols: 5;
   --filter-col-gap: 12px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: repeat(var(--filter-cols), minmax(0, 1fr));
   gap: 10px var(--filter-col-gap);
 }
 
 .filter-controls .sfd-field {
-  flex: 0 0 calc((100% - (var(--filter-cols) - 1) * var(--filter-col-gap) - 1px) / var(--filter-cols));
-  inline-size: calc((100% - (var(--filter-cols) - 1) * var(--filter-col-gap) - 1px) / var(--filter-cols));
-  max-inline-size: 100%;
-  min-inline-size: 0;
-  gap: 5px;
+  container-type: inline-size;
 }
 
 @container (min-width: 1340px) {
   .filter-controls {
     --filter-cols: 10;
-    --filter-col-gap: 9px;
+    --filter-col-gap: 7px;
+  }
+
+  .filter-bar .panel-corner-row {
+    column-gap: 6px;
   }
 }
 
@@ -692,51 +690,17 @@ a.header-menu-item:is(:hover, :focus-visible) {
   display: inline-flex;
 }
 
-/* Searchable Filter Dropdown */
-.sfd-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.filter-bar .chip {
   min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
-.sfd-field-label {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  line-height: 1.2;
+.filter-bar .chip button {
+  flex-shrink: 0;
 }
 
-.filter-controls .sfd-field-label {
-  text-align: center;
-}
-
-.filter-controls .sfd-box {
-  inline-size: 100%;
-  max-inline-size: none;
-  background: var(--bg-surface);
-  border-color: var(--filter-bar-border);
-}
-
-.filter-controls .sfd-box:is(:hover, .is-open) {
-  border-color: var(--accent);
-}
-
-.filter-controls .sfd-box.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-}
-
-.filter-controls .sfd-trigger {
-  padding: 6px 6px 6px 9px;
-}
-
-.filter-controls .sfd-chevron {
-  padding: 6px 7px 6px 2px;
-}
-
+/* Searchable Filter Dropdown */
 .filter-reset-btn {
   display: inline-flex;
   align-items: center;
@@ -840,6 +804,91 @@ a.header-menu-item:is(:hover, :focus-visible) {
   color: var(--accent);
 }
 
+/* Keep the heading, value and chevron inside one hit area. Only the
+   lower right corner belongs to Reset when a selection is active. */
+.filter-controls :where(.sfd-box) {
+  position: relative;
+  inline-size: 100%;
+  max-inline-size: none;
+  min-block-size: 54px;
+  background: var(--bg-surface);
+  border-color: var(--filter-bar-border);
+}
+
+.filter-controls .sfd-trigger {
+  align-self: stretch;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 9px;
+  color: var(--text-secondary);
+}
+
+.sfd-field-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.sfd-field-icon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.is-active .sfd-field-label,
+.is-active .sfd-field-icon {
+  color: inherit;
+}
+
+.filter-controls .sfd-trigger-label {
+  margin-inline-end: 18px;
+}
+
+.filter-controls .sfd-chevron {
+  position: absolute;
+  inset-inline-end: 8px;
+  inset-block-end: 9px;
+  pointer-events: none;
+  padding: 0;
+}
+
+.filter-controls .is-active .sfd-chevron {
+  display: none;
+}
+
+.filter-controls .sfd-reset-btn {
+  position: absolute;
+  inset-inline-end: 1px;
+  inset-block-end: 1px;
+  inline-size: 28px;
+  block-size: 28px;
+  margin: 0;
+}
+
+/* The ten-column desktop bar and the smallest phones have similar cells. */
+@container (max-width: 144px) {
+  .filter-controls .sfd-trigger {
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+
+  .sfd-field-label {
+    gap: 4px;
+    font-size: 11px;
+  }
+
+  .filter-controls .sfd-reset-btn {
+    inline-size: 24px;
+    inset-inline-end: 0;
+  }
+}
+
 @media (max-width: 760px) {
   .filter-bar {
     padding: 10px;
@@ -933,15 +982,8 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 
   .filter-controls {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: stretch;
+    --filter-cols: 2;
     gap: 8px;
-  }
-
-  .filter-controls .sfd-field {
-    position: relative;
-    inline-size: auto;
   }
 
   .filter-controls[data-expanded='false']:has(.is-active) > .sfd-field:not(:has(.is-active)),
@@ -950,62 +992,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
     display: none;
   }
 
-  .filter-controls .sfd-field-label {
-    position: absolute;
-    inset: 8px 18px auto 9px;
-    overflow: hidden;
-    color: var(--text-primary);
-    font-size: 12px;
-    font-weight: 650;
-    text-align: start;
-    text-overflow: ellipsis;
-    text-transform: none;
-    letter-spacing: normal;
-    white-space: nowrap;
-    pointer-events: none;
-  }
-
-  .filter-controls .sfd-box {
-    min-block-size: 54px;
-  }
-
-  .filter-controls .sfd-trigger {
-    align-self: stretch;
-    align-items: flex-end;
-    padding: 23px 26px 8px 8px;
-    font-size: 11px;
-    color: var(--text-secondary);
-  }
-
-  .filter-controls .sfd-chevron {
-    position: absolute;
-    inset-inline-end: 2px;
-    pointer-events: none;
-  }
-
-  .filter-controls .is-active .sfd-trigger {
-    padding-inline-end: 0;
-  }
-
-  .filter-controls .is-active .sfd-chevron {
-    display: none;
-  }
-
-  .filter-controls .sfd-reset-btn {
-    align-self: stretch;
-    justify-content: center;
-    inline-size: 28px;
-    margin-inline-end: 0;
-  }
-
-  .filter-bar .chip {
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    overflow-wrap: anywhere;
-  }
-
   .filter-bar .chip button {
-    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     min-inline-size: 24px;

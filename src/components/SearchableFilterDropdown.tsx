@@ -40,6 +40,7 @@ import {
   type FilterOptionItem,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
+import { GlobalFilterIcon } from './GlobalFilterIcon';
 
 export interface SearchableFilterDropdownProps {
   id: string;
@@ -540,6 +541,12 @@ export function SearchableFilterDropdown({
         title={isActive ? `${label}: ${summary} (default: ${defaultSummary})` : `${label}: ${summary}`}
         onClick={() => (open ? closeDiscard(false) : openPopover())}
       >
+        {headerLabel && (
+          <span className="sfd-field-label">
+            <GlobalFilterIcon id={id} />
+            {headerLabel}
+          </span>
+        )}
         <span className="sfd-trigger-label">{summary}</span>
       </button>
 
@@ -999,12 +1006,5 @@ export function SearchableFilterDropdown({
     </div>
   );
 
-  if (!headerLabel) return boxElement;
-
-  return (
-    <div className="sfd-field">
-      <span className="sfd-field-label">{headerLabel}</span>
-      {boxElement}
-    </div>
-  );
+  return headerLabel ? <div className="sfd-field">{boxElement}</div> : boxElement;
 }

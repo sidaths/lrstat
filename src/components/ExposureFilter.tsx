@@ -87,7 +87,7 @@ export function ExposureFilter({ filters, options, onChange }: {
       defaultSummary={defaultSummary}
       sections={draftSections}
       value={value}
-      searchPlaceholder="Search ISO, aperture, or shutter speed..."
+      searchPlaceholder="Search ISO, aperture or shutter…"
       onApply={draft => onChange(applyDraft(draft))}
       getDraftCount={draft => duckdbEngine.queryFilterCount(applyDraft(draft))}
     />
