@@ -61,8 +61,17 @@ export function App() {
   const snapshotId = catalog?.id ?? '';
   const lensReviewState = useLensReviewState(snapshotId);
   const isSampleCatalog = catalog?.sample ?? false;
-  const [facets, setFacets] = useState<{ revision: number; options: FilterOptions }>();
-  const filterOptions = facets?.revision === revision ? facets.options : EMPTY_OPTIONS;
+  const [facets, setFacets] = useState<{
+    revision: number;
+    filters: GlobalFilters;
+    options: FilterOptions;
+    failed?: boolean;
+  }>();
+  // Keep menus usable during refresh, but never pair new filters with an old total.
+  const currentFacets = facets?.revision === revision ? facets : null;
+  const filterOptions = currentFacets?.options ?? EMPTY_OPTIONS;
+  const countsStatus = currentFacets?.filters !== filters ? 'pending'
+    : currentFacets.failed ? 'failed' : 'ready';
   const [importOpen, setImportOpen] = useState(false);
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
@@ -94,9 +103,14 @@ export function App() {
         const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
           duckdbEngine.queryFilterOptions(filters)
         );
-        if (!cancelled) setFacets({ revision, options: opts });
+        if (!cancelled) setFacets({ revision, filters, options: opts });
       } catch (err) {
+        if (cancelled) return;
         console.warn('Failed to refresh faceted filter options:', err);
+        setFacets(previous => ({
+          revision, filters, failed: true,
+          options: previous?.revision === revision ? previous.options : EMPTY_OPTIONS,
+        }));
       }
     }
     // Wait for an in-flight batch on the same data. Superseded effects
@@ -347,6 +361,7 @@ export function App() {
               <GlobalFilterBar
                 filters={filters}
                 options={filterOptions}
+                countsStatus={countsStatus}
                 onChange={filters => navigate({ filters })}
                 cleanupMergeImpact={
                   session.cleanupMergeImpact &&

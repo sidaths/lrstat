@@ -128,6 +128,7 @@ it('renders separate primary category and breakdown limit controls when applicab
 
 it('renders the Lens Specs dropdown before Lenses and displays its selected summary', () => {
   const html = renderToStaticMarkup(createElement(GlobalFilterBar, {
+    countsStatus: 'ready',
     filters: { ...createDefaultFilters(), lensTypes: ['Prime'] },
     options: createEmptyFilterOptions(),
     onChange: () => {},
@@ -139,4 +140,18 @@ it('renders the Lens Specs dropdown before Lenses and displays its selected summ
   expect(lensSpecsIdx).toBeLessThan(lensesIdx);
   expect(html).toContain('aria-label="Lens Specs: Prime"');
   expect(html).toContain('>Prime<');
+});
+
+it('keeps both edit criteria and distinguishes pending counts from an empty catalog', () => {
+  const filters = { ...createDefaultFilters(), editStatus: 'unedited' as const, editFeatures: ['bw' as const], onlyBw: true };
+  const render = (countsStatus: 'pending' | 'failed' | 'ready') => renderToStaticMarkup(createElement(GlobalFilterBar, {
+    filters, countsStatus, options: createEmptyFilterOptions(), onChange: () => {},
+  }));
+  expect(render('pending')).toContain('Updating…');
+  expect(render('failed')).toContain('Count unavailable');
+  const empty = render('ready');
+  expect(empty).toContain('1 active filter');
+  expect(empty).toContain('Not edited · Black &amp; White');
+  expect(empty).toContain('>0</strong> of 0 photos');
+  expect(empty).not.toContain('NaN%');
 });

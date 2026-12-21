@@ -171,6 +171,8 @@ describe('analytics on a small catalog', () => {
     [{ media: 'videos' }, 1],
     [{ excludeVirtualCopies: false }, 13],
     [{ excludeInvalidDates: false }, 12],
+    [{ media: 'all', dateTo: '2022-01-31', isoBucket: '125–200' }, 1],
+    [{ media: 'videos', cameraBrands: ['Canon'], excludeVirtualCopies: false }, 2],
     [{ yearFrom: 2022, yearTo: 2023, cameras: ['Nikon Z 6'] }, 4],
     [{ ratings: [3, 4], picks: ['picked', 'unflagged'] }, 4],
     [{ keyword: 'Travel' }, 4],
@@ -180,6 +182,7 @@ describe('analytics on a small catalog', () => {
   ])('agrees across preview, Overview, Develop and Travel for %j', async (changes, total) => {
     const filters = { ...defaults, ...changes };
     expect(await engine.queryFilterCount(filters)).toBe(total);
+    expect((await engine.queryFilterOptions(filters)).mediaCounts[filters.media]).toBe(total);
     expect((await engine.querySummaryKpis(filters)).totalShots).toBe(total);
     expect((await engine.queryDevelopStats(filters)).total).toBe(total);
     expect((await engine.queryLocationStats(filters)).total).toBe(total);
@@ -267,6 +270,7 @@ describe('analytics on a small catalog', () => {
       const options = await engine.queryFilterOptions(filters);
       expect(options.totalCount).toBe(photos + videos);
       expect(options.mediaCounts).toEqual({ photos, videos, all: photos + videos });
+      expect(options.mediaTotals).toEqual({ photos, videos, all: photos + videos });
       expect(options.editCounts.all).toBe(photos);
       expect(options.cameras.reduce((sum, c) => sum + c.count, 0)).toBe(photos);
       expect(options.colorLabels).toEqual(excludeVirtualCopies ? [] : [{ value: 'Red', count: 1 }]);
@@ -282,7 +286,29 @@ describe('analytics on a small catalog', () => {
       ['Canon EOS R5', 4], ['Nikon Z 6', 2],
     ]);
     expect(options.mediaCounts).toEqual({ photos: 2, videos: 0, all: 2 });
+    expect(options.mediaTotals).toEqual({ photos: 13, videos: 2, all: 15 });
     expect(options.colorLabels).toEqual([{ value: 'Red', count: 0 }]);
+  });
+
+  it('updates eligible media totals when suspected clock resets are included', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const rows = createAnalyticsCatalog();
+    const [video] = rows.filter(row => row.is_video && !row.is_virtual_copy);
+    for (const row of rows) encoder.append(row);
+    encoder.append({ ...video, id: 18, capture_time: '1970-01-01T00:00:00' });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const db = catalog.engine;
+      for (const includeSuspectedClockResets of [false, true]) {
+        const filters = { ...defaults, media: 'videos' as const, includeSuspectedClockResets };
+        const options = await db.queryFilterOptions(filters);
+        const videos = includeSuspectedClockResets ? 2 : 1;
+        expect(options.mediaTotals).toEqual({ photos: 11, videos, all: 11 + videos });
+        expect(options.mediaCounts[filters.media]).toBe(await db.queryFilterCount(filters));
+      }
+    } finally {
+      catalog.close();
+    }
   });
 
   it.each<[

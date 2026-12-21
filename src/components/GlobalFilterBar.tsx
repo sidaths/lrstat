@@ -26,13 +26,14 @@ import type {
   MediaFilter,
   PickFilter,
 } from '../types/photo';
-import { ExposureFilter, hasExposureFilter } from './ExposureFilter';
-import { FilterBarLayout } from './FilterBarLayout';
+import { ExposureFilter, exposureSummary } from './ExposureFilter';
+import { FilterBarLayout, type FilterSelection } from './FilterBarLayout';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
 interface GlobalFilterBarProps {
   filters: GlobalFilters;
   options: FilterOptions;
+  countsStatus: 'pending' | 'failed' | 'ready';
   onChange: (next: GlobalFilters) => void;
   cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
   onDismissCleanupMergeImpact?: (revision: number) => void;
@@ -153,6 +154,7 @@ function CleanupMergeFilterWarning({
 export function GlobalFilterBar({
   filters,
   options,
+  countsStatus,
   onChange,
   cleanupMergeImpact,
   onDismissCleanupMergeImpact,
@@ -898,18 +900,16 @@ export function GlobalFilterBar({
 
   const editSummary = useMemo(() => {
     if (filters.editFeaturesMatchNone) return 'No edit types (0)';
+    const parts: string[] = [];
+    if (filters.onlyEdited || filters.editStatus === 'edited') parts.push('Edited only');
+    else if (filters.editStatus === 'unedited') parts.push('Not edited');
     if (filters.editFeatures.length === 1) {
-      return (
-        EDIT_FEATURE_DEFS.find((d) => d.key === filters.editFeatures[0])?.label ??
-        filters.editFeatures[0]
-      );
+      const key = filters.editFeatures[0];
+      parts.push(EDIT_FEATURE_DEFS.find(d => d.key === key)?.label ?? key);
+    } else if (filters.editFeatures.length > 1) {
+      parts.push(`${filters.editFeatures.length} edit types`);
     }
-    if (filters.editFeatures.length > 1) {
-      return `${filters.editFeatures.length} edit types`;
-    }
-    if (filters.onlyEdited || filters.editStatus === 'edited') return 'Edited only';
-    if (filters.editStatus === 'unedited') return 'Not edited';
-    return 'All edits';
+    return parts.join(' · ') || 'All edits';
   }, [filters.editFeatures, filters.editFeaturesMatchNone, filters.editStatus, filters.onlyEdited]);
 
   // 7. Media (Media radio + File formats checkboxes)
@@ -982,93 +982,110 @@ export function GlobalFilterBar({
     && (options.suspectedClockResetCount > 0 || filters.includeSuspectedClockResets);
 
   // Filters without a permanent picker and model exclusions.
-  const crossFilterChips: { label: string; clear: () => void }[] = [];
+  const crossFilterChips: (FilterSelection & { clear: () => void; inPicker?: boolean })[] = [];
   if (!filters.excludeInvalidDates) {
     crossFilterChips.push({
-      label: 'Include invalid dates',
+      icon: 'years', label: 'Include invalid dates',
       clear: () => patch({ excludeInvalidDates: true }),
     });
   }
   if (!filters.excludeVirtualCopies) {
     crossFilterChips.push({
-      label: 'Include virtual copies',
+      icon: 'copies', label: 'Include virtual copies',
       clear: () => patch({ excludeVirtualCopies: true }),
     });
   }
   for (const name of filters.excludedCameras) {
     crossFilterChips.push({
-      label: `Exclude camera · ${name}`,
+      icon: 'camera', label: `Exclude camera · ${name}`,
+      inPicker: true,
       clear: () => patch({ excludedCameras: filters.excludedCameras.filter(c => c !== name) }),
     });
   }
   for (const name of filters.excludedLenses) {
     crossFilterChips.push({
-      label: `Exclude lens · ${name}`,
+      icon: 'lens', label: `Exclude lens · ${name}`,
+      inPicker: true,
       clear: () => patch({ excludedLenses: filters.excludedLenses.filter(l => l !== name) }),
     });
   }
   if (filters.focalLength35mmBucket) {
     crossFilterChips.push({
-      label: `Focal (35mm): ${filters.focalLength35mmBucket}`,
+      icon: 'lens-specs', label: `Focal (35mm): ${filters.focalLength35mmBucket}`,
       clear: () => patch({ focalLength35mmBucket: null }),
     });
   }
   if (filters.focalLengthBucket) {
     crossFilterChips.push({
-      label: `Focal (Actual): ${filters.focalLengthBucket}`,
+      icon: 'lens-specs', label: `Focal (Actual): ${filters.focalLengthBucket}`,
       clear: () => patch({ focalLengthBucket: null }),
     });
   }
   if (filters.keyword) {
     crossFilterChips.push({
-      label: `Keyword: ${filters.keyword}`,
+      icon: 'keyword', label: `Keyword: ${filters.keyword}`,
       clear: () => patch({ keyword: null }),
     });
   }
   if (filters.collection) {
     crossFilterChips.push({
-      label: `Collection: ${filters.collection}`,
+      icon: 'collection', label: `Collection: ${filters.collection}`,
       clear: () => patch({ collection: null }),
     });
   }
   if (filters.shootName) {
     crossFilterChips.push({
-      label: `Shoot: ${filters.shootName}`,
+      icon: 'location', label: `Shoot: ${filters.shootName}`,
       clear: () => patch({ shootName: null }),
     });
   }
   if (filters.onlyHdr) {
     crossFilterChips.push({
-      label: 'HDR only',
+      icon: 'edits', label: 'HDR only',
+      inPicker: filters.editFeatures.length === 1 && filters.editFeatures[0] === 'hdr_edit',
       clear: () => patch({ onlyHdr: false }),
     });
   }
   if (filters.onlyBw) {
     crossFilterChips.push({
-      label: 'B&W only',
+      icon: 'edits', label: 'B&W only',
+      inPicker: filters.editFeatures.length === 1 && filters.editFeatures[0] === 'bw',
       clear: () => patch({ onlyBw: false }),
     });
   }
 
-  const activeGroupCount = [
-    isDropdownValueActive(dateSections, dateValue),
-    isDropdownValueActive(cameraSpecsSections, cameraSpecsValue),
-    isDropdownValueActive(camera.sections, camera.value),
-    isDropdownValueActive(lensSpecsSections, lensSpecsValue),
-    isDropdownValueActive(lens.sections, lens.value),
-    hasExposureFilter(filters),
-    isDropdownValueActive(locationSections, locationValue),
-    isDropdownValueActive(ratingSections, ratingValue),
-    isDropdownValueActive(editSections, editValue),
-    isDropdownValueActive(mediaSections, mediaValue),
-  ].filter(Boolean).length;
-  const canReset = activeGroupCount > 0 ||
-    filters.includeSuspectedClockResets || crossFilterChips.length > 0;
+  // Keep one icon and count per active picker. A label can itself contain
+  // several values, and some chips repeat an exclusion already in a picker.
+  const selections: FilterSelection[] = [];
+  const addPicker = (
+    icon: string, sections: FilterSectionConfig[], value: FilterDropdownValue, label: string
+  ) => {
+    if (isDropdownValueActive(sections, value)) selections.push({ icon, label });
+  };
+  addPicker('years', dateSections, dateValue, dateSummary);
+  addPicker('camera-specs', cameraSpecsSections, cameraSpecsValue, cameraSpecsSummary);
+  addPicker('camera', camera.sections, camera.value, camera.summary);
+  addPicker('lens-specs', lensSpecsSections, lensSpecsValue, lensSpecsSummary);
+  addPicker('lens', lens.sections, lens.value, lens.summary);
+  const exposure = exposureSummary(filters);
+  if (exposure) selections.push({ icon: 'exposure', label: exposure });
+  addPicker('location', locationSections, locationValue, locationSummary);
+  addPicker('rating', ratingSections, ratingValue, ratingSummary);
+  addPicker('edits', editSections, editValue, editSummary);
+  addPicker('media', mediaSections, mediaValue, mediaSummary);
+  if (showClockResets && filters.includeSuspectedClockResets) {
+    selections.push({ icon: 'clock', label: 'Include possible clock resets' });
+  }
+  selections.push(...crossFilterChips.filter(chip => !chip.inPicker));
 
   return (
     <FilterBarLayout
-      activeGroupCount={activeGroupCount}
-      canReset={canReset}
+      selections={selections}
+      media={filters.media}
+      counts={countsStatus === 'ready' ? {
+        matching: options.mediaCounts[filters.media],
+        eligible: options.mediaTotals[filters.media],
+      } : countsStatus}
       controlsId={controlsId}
       onReset={() => onChange(createDefaultFilters())}
       extras={

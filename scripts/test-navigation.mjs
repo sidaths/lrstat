@@ -200,13 +200,13 @@ test('a bookmark survives first import and reload, and sample links leave the ca
   await button(page, 'Reset all filters').click();
   assert.equal(hash(page), '#/gear');
   await page.goBack();
-  await button(page, 'Reset all filters').waitFor();
+  await page.getByRole('button', { name: 'Reset all filters', disabled: false }).waitFor();
   await page.goBack();
   await total(page, '532');
   await page.goForward();
   await active(page, 'Gear & Optics');
   await page.goForward();
-  await button(page, 'Reset all filters').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Reset all filters', disabled: true }).waitFor();
   assert.equal(hash(page), '#/gear');
 
   await page.goto(origin + '/#/overview?sample=1&vc=1');
@@ -547,7 +547,7 @@ test('a bad parameter does not lose a valid filter and missing values can be edi
   await page.locator('[data-filter-id="camera"] .sfd-trigger').click();
   await page.goBack();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await button(page, 'Reset all filters').waitFor();
+  await page.getByRole('button', { name: 'Reset all filters', disabled: false }).waitFor();
   assert.match(hash(page), /cbrand=Unavailable/);
 });
 
@@ -1805,6 +1805,75 @@ test('Exposure preserves an unavailable linked value as a zero-match selection',
   assert.doesNotMatch(hash(page), /iso=/);
 });
 
+test('desktop filters summarize the applied selection against the eligible media and reset together', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const summary = bar.locator('.filter-summary');
+  const result = summary.locator('.filter-summary-count');
+  const select = async filters => {
+    await page.evaluate(filters => {
+      location.hash = '#/overview?' + new URLSearchParams({ sample: '1', ...filters });
+    }, filters);
+  };
+  const expectResult = async (n, description, count) => {
+    const label = n ? n + ' active ' + (n === 1 ? 'filter' : 'filters') : 'No active filters';
+    await summary.getByText(label, { exact: true }).waitFor();
+    await result.filter({ hasText: count }).waitFor();
+    assert.equal(await result.textContent(), count);
+    const values = summary.locator('.filter-summary-values');
+    assert.equal(await values.textContent(), description);
+    assert.equal(await values.getAttribute('title'), description);
+    const artwork = icons => icons.map(icon => icon.innerHTML);
+    const icons = await values.locator('svg[aria-hidden="true"]').evaluateAll(artwork);
+    assert.equal(icons.length, n);
+    // Independent chart filters follow the active pickers in the summary.
+    const pickers = await bar.locator('.sfd-box.is-active .sfd-field-icon').evaluateAll(artwork);
+    assert.deepEqual(icons.slice(0, pickers.length), pickers);
+  };
+  const reset = button(summary, 'Reset all filters');
+  const full = () => expectResult(0, '', '3,415 of 3,415 photos (100%)');
+  await full();
+  assert.ok(await reset.isDisabled());
+  const initialHeight = (await bar.boundingBox()).height;
+  const resetPosition = await reset.boundingBox();
+  await select({ iso: '250–400', ap: 'f/4.5–5.6', shutter: '>1/500–1/125s' });
+  await expectResult(1, 'ISO 250–400 · f/4.5–5.6 · >1/500–1/125s', '36 of 3,415 photos (1.1%)');
+  await page.getByRole('button', { name: /^Exposure: ISO/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Exposure filter' });
+  await button(dialog, 'Clear filter').click();
+  await dialog.getByText('3,415 matching').waitFor();
+  assert.equal(await result.textContent(), '36 of 3,415 photos (1.1%)');
+  await page.keyboard.press('Escape');
+  await select({ pick: 'picked', media: 'all' });
+  await expectResult(2, 'Picked · Photos + Videos', '846 of 3,547 items (23.9%)');
+  await select({ media: 'videos' });
+  await expectResult(1, 'Videos only', '132 of 132 videos (100%)');
+  assert.equal((await bar.boundingBox()).height, initialHeight);
+  assert.deepEqual(await reset.boundingBox(), resetPosition);
+  await reset.click();
+  await full();
+  assert.equal((await bar.boundingBox()).height, initialHeight);
+  assert.deepEqual(await reset.boundingBox(), resetPosition);
+  await select({ vc: '1', media: 'all' });
+  await expectResult(2, 'Photos + Videos · Include virtual copies', '3,600 of 3,600 items (100%)');
+  await select({ kw: 'MissingKeyword' });
+  await expectResult(1, 'Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
+  await reset.press('Enter');
+  await total(page, '3,415');
+  await full();
+  await reset.and(page.locator(':focus')).waitFor();
+  assert.ok(await reset.isDisabled());
+  await reset.press('Enter');
+  assert.equal(hash(page), '#/overview?sample=1');
+  await page.goBack();
+  await expectResult(1, 'Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await summary.isVisible(), false);
+  await button(bar, 'Reset all filters').click();
+  await total(page, '3,415');
+});
+
 test('phone filters preserve the draft, active order, focus and history', async t => {
   const page = await start(t, '#/overview?sample=1', { hasTouch: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1919,7 +1988,7 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await page.setViewportSize({ width: 320, height: 844 });
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const labels = () => bar.locator('.sfd-box:visible').evaluateAll(boxes => boxes.map(box => box.dataset.filterId));
-  await bar.locator('.filter-bar-count').filter({ hasText: '4 active' }).waitFor();
+  await bar.locator('.filter-bar-count').filter({ hasText: '7 active' }).waitFor();
   assert.deepEqual(await labels(), ['camera', 'lens-specs', 'rating', 'media']);
   await button(bar, 'Camera Models: All cameras · 1 excluded').waitFor();
   await button(bar, 'Lens Specs: No specs (0)').waitFor();

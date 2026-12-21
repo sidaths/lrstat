@@ -8,6 +8,7 @@ import type {
   GlobalFilters,
   GpsViewportBounds,
   LensDecision,
+  MediaFilter,
   MetricKey,
 } from '../types/photo';
 import {
@@ -206,11 +207,9 @@ export interface FilterOptions {
     withoutGps: number;
     offlineGps: number;
   };
-  mediaCounts: {
-    photos: number;
-    videos: number;
-    all: number;
-  };
+  mediaCounts: Record<MediaFilter, number>;
+  /** Eligible items by media after catalogue-wide date, clock and copy exclusions. */
+  mediaTotals: Record<MediaFilter, number>;
   ratingCounts: Record<number, number>;
   pickCounts: {
     picked: number;
@@ -254,6 +253,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     colorLabels: [],
     gpsCounts: { all: 0, withGps: 0, withoutGps: 0, offlineGps: 0 },
     mediaCounts: { photos: 0, videos: 0, all: 0 },
+    mediaTotals: { photos: 0, videos: 0, all: 0 },
     ratingCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     pickCounts: { picked: 0, unflagged: 0, rejected: 0 },
     editCounts: { all: 0, edited: 0, unedited: 0, features },
@@ -1323,6 +1323,7 @@ export class DuckDbEngine {
           `
         SELECT
           COUNT(*) AS total_count,
+          COUNT(*) FILTER (WHERE is_video = TRUE) AS eligible_video_count,
           MIN(capture_date)::VARCHAR AS min_date,
           MAX(capture_date)::VARCHAR AS max_date,
           ${resetCountSql} AS suspected_clock_reset_count,
@@ -1360,6 +1361,8 @@ export class DuckDbEngine {
 
       const withGps = Number(s.with_gps ?? 0);
       const withoutGps = Number(s.without_gps ?? 0);
+      const totalCount = Number(s.total_count ?? 0);
+      const eligibleVideoCount = Number(s.eligible_video_count ?? 0);
       const photosCount = Number(s.photos_count ?? 0);
       const videosCount = Number(s.videos_count ?? 0);
       const editedCount = Number(s.edited_count ?? 0);
@@ -1384,7 +1387,7 @@ export class DuckDbEngine {
         .filter(row => row.facet === facet).map(({ value, count }) => ({ value, count }));
 
       return {
-        totalCount: Number(s.total_count ?? 0),
+        totalCount,
         suspectedClockResetCount: Number(s.suspected_clock_reset_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
         minDate: (s.min_date as unknown as string | null) ?? null,
@@ -1422,6 +1425,11 @@ export class DuckDbEngine {
           photos: photosCount,
           videos: videosCount,
           all: photosCount + videosCount,
+        },
+        mediaTotals: {
+          photos: totalCount - eligibleVideoCount,
+          videos: eligibleVideoCount,
+          all: totalCount,
         },
         ratingCounts: {
           0: Number(s.r0 ?? 0),

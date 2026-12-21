@@ -1,14 +1,45 @@
 import { Component, createRef, type ReactNode } from 'react';
+import { MEDIA_NOUNS } from '../lib/metricPresentation';
+import type { MediaFilter } from '../types/photo';
 import { ChevronDown } from 'lucide-react';
+import { GlobalFilterIcon } from './GlobalFilterIcon';
 import { FilterTriggerFallbackContext, ResetArrowIcon } from './SearchableFilterDropdown';
 
+export interface FilterSelection {
+  icon: string;
+  label: string;
+}
+
 interface FilterBarLayoutProps {
-  activeGroupCount: number;
-  canReset: boolean;
+  selections: FilterSelection[];
+  media: MediaFilter;
+  counts: { matching: number; eligible: number } | 'pending' | 'failed';
   controlsId: string;
   onReset: () => void;
   children: ReactNode;
   extras: ReactNode;
+}
+
+const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
+
+function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | 'media'>) {
+  if (counts === 'pending') return <>Updating…</>;
+  if (counts === 'failed') return <>Count unavailable</>;
+  const { matching, eligible } = counts;
+  const plural = MEDIA_NOUNS[media].toLowerCase();
+  const unit = eligible === 1 ? plural.slice(0, -1) : plural;
+  const share = eligible ? matching / eligible : null;
+  // Keep tiny selections distinct from zero and near-complete sets from all.
+  const percentage = share === null ? null
+    : share > 0 && share < 0.001 ? '<0.1%'
+    : share < 1 && share > 0.999 ? '>99.9%'
+    : percent.format(share);
+  return (
+    <>
+      <strong>{matching.toLocaleString()}</strong> of {eligible.toLocaleString()} {unit}
+      {percentage && <span> ({percentage})</span>}
+    </>
+  );
 }
 
 interface LayoutSnapshot {
@@ -101,32 +132,33 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, { expanded:
   }
 
   render() {
-    const { activeGroupCount, canReset, controlsId, onReset, children, extras } = this.props;
+    const { selections, counts, media, controlsId, onReset, children, extras } = this.props;
     const { expanded } = this.state;
-    const reset = (
+    const canReset = selections.length > 0;
+    const description = selections.map(selection => selection.label).join(' · ');
+    const reset = (phone: boolean) => (
       <button
         type="button"
         className="filter-reset-btn"
         aria-label="Reset all filters"
         aria-disabled={!canReset}
-        title="Reset all filters"
         onClick={() => { if (canReset) onReset(); }}
       >
-        <ResetArrowIcon size={17} strokeWidth={2.4} />
-        <span>Reset</span>
+        {!phone && <ResetArrowIcon size={14} strokeWidth={2.2} />}
+        <span>{phone ? 'Reset' : 'Reset all'}</span>
       </button>
     );
     return (
       <search ref={this.bar} className="filter-bar" aria-label="Catalog filters">
-        <div className="panel-corner-row">
+        <div className="filter-bar-content">
           <div className="filter-bar-heading">
             <span>Filters</span>
-            {activeGroupCount > 0 && (
-              <span className="filter-bar-count">{activeGroupCount} active</span>
+            {canReset && (
+              <span className="filter-bar-count">{selections.length} active</span>
             )}
           </div>
-          <div className="panel-corner-actions filter-bar-actions filter-bar-phone-actions">
-            {reset}
+          <div className="filter-bar-phone-actions">
+            {reset(true)}
             <button
               ref={this.disclosure}
               type="button"
@@ -142,16 +174,37 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, { expanded:
           <div
             ref={this.controls}
             id={controlsId}
-            className="panel-corner-main filter-controls"
+            className="filter-controls"
             data-expanded={expanded}
           >
             <FilterTriggerFallbackContext.Provider value={this.disclosure}>
               {children}
             </FilterTriggerFallbackContext.Provider>
           </div>
-          <div className="panel-corner-actions filter-bar-actions filter-bar-wide-actions">
-            {reset}
-          </div>
+        </div>
+        <div className="filter-summary">
+          <strong className={canReset ? 'is-active' : undefined}>
+            {canReset
+              ? `${selections.length} active ${selections.length === 1 ? 'filter' : 'filters'}`
+              : 'No active filters'}
+          </strong>
+          <span className="filter-summary-values" title={description}>
+            {selections.map(({ icon, label }, index) => (
+              <span key={`${icon}:${label}`}>
+                {index > 0 && ' · '}
+                <GlobalFilterIcon id={icon} />
+                {label}
+              </span>
+            ))}
+          </span>
+          <span
+            className="filter-summary-count"
+            role="status"
+            title="Share of eligible media under the current date, time and virtual copy settings"
+          >
+            <FilterResult counts={counts} media={media} />
+          </span>
+          {reset(false)}
         </div>
         {extras}
       </search>

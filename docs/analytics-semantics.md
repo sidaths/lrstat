@@ -109,6 +109,21 @@ alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
 
+The desktop filter summary shows one icon per applied filter, in picker
+order. Keep the icon with the whole label because a middle dot can also
+separate values within a picker. Multiple exposure ranges count once and
+share the Exposure icon. A chart-only criterion counts separately unless
+a picker already represents it, as with an excluded camera. Editing a draft
+does not change the summary.
+
+Compare matches with all eligible entries of the same media type, keeping
+the current invalid-date, suspected clock-reset and virtual-copy policies
+on both sides. A selection of videos alone can therefore show 132 of 132
+videos in the sample. A date range, file format or any other selection
+narrows the numerator only. Read both counts from the same batch of filter
+options. While it refreshes, avoid showing the previous selection's counts.
+Omit the percentage for an empty population.
+
 A camera or lens matches if its model **or** its brand is selected. An
 explicit model exclusion then removes that model from either group. With
 no positive selection, exclusions apply to all models. Camera and lens

@@ -19,8 +19,16 @@ const FIELDS = [
 const allValue = '';
 const defaultSummary = 'All exposures';
 
-export function hasExposureFilter(filters: GlobalFilters) {
-  return FIELDS.some(({ key }) => Boolean(filters[key]));
+export function exposureSummary(filters: GlobalFilters) {
+  const parts = [];
+  for (const { key, label } of FIELDS) {
+    const selected = filters[key];
+    if (selected) {
+      const prefix = key === 'isoBucket' || selected === 'Unknown' ? label + ' ' : '';
+      parts.push(prefix + selected);
+    }
+  }
+  return parts.join(' · ');
 }
 
 function selectedBucket(draft: FilterDropdownValue, key: ExposureFilterKey): string | null {
@@ -42,14 +50,8 @@ export function ExposureFilter({ filters, options, onChange }: {
   onChange: (next: GlobalFilters) => void;
 }) {
   const value: FilterDropdownValue = {};
-  const summaryParts: string[] = [];
-  for (const { key, label } of FIELDS) {
-    const selected = filters[key];
-    value[key] = { kind: 'radio', value: selected ?? allValue };
-    if (selected) {
-      const prefix = key === 'isoBucket' || selected === 'Unknown' ? label + ' ' : '';
-      summaryParts.push(prefix + selected);
-    }
+  for (const { key } of FIELDS) {
+    value[key] = { kind: 'radio', value: filters[key] ?? allValue };
   }
 
   const draftSections = (draft: FilterDropdownValue): RadioSectionConfig[] => {
@@ -83,7 +85,7 @@ export function ExposureFilter({ filters, options, onChange }: {
       id="exposure"
       label="Exposure"
       headerLabel="Exposure"
-      summary={summaryParts.join(' · ') || defaultSummary}
+      summary={exposureSummary(filters) || defaultSummary}
       defaultSummary={defaultSummary}
       sections={draftSections}
       value={value}
