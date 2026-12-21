@@ -155,6 +155,13 @@ values their own stack outside the budget for named series. A photo with
 a known camera and missing lens still counts towards the camera's total.
 Opening the chart in Explorer or saving it to a board preserves this rule.
 
+Culling ranks the top 18 keywords and collections by total membership.
+Each horizontal bar splits that total by capture year. The year stacks
+and legend run chronologically. Undated entries appear under Unknown
+when included. If more than 50 years contribute, the years outside the
+50 most frequent share an Other segment. Clicking a segment filters the
+keyword or collection across years. Explorer retains both limits.
+
 Explorer and Custom Board display 200 grouped rows per table page.
 Compute series, percentages and cumulative totals before paging, with
 stable secondary ordering for ties. Standalone tables request one page

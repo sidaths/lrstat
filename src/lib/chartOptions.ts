@@ -2187,7 +2187,10 @@ export function buildSeriesOption(
     config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
 
-  if (seriesNames.length > 1) {
+  if (seriesNames.length > 1 && config.breakdownDim === 'year') {
+    const yearOrder = (name: string) => name === 'Unknown' ? Number.MAX_SAFE_INTEGER : Number(name);
+    seriesNames.sort((a, b) => namedSeriesFirst(a, b) || yearOrder(a) - yearOrder(b));
+  } else if (seriesNames.length > 1) {
     const seriesRowTotals = new Map<string, number>();
     const seriesMetricTotals = new Map<string, number>();
     for (const r of rows) {
@@ -2343,7 +2346,7 @@ export function buildSeriesOption(
     axisLabel: {
       color: tc.text,
       formatter: ySuffix ? `{value}${ySuffix}` : undefined,
-      hideOverlap: isHorizontal && kind === 'rate',
+      hideOverlap: isHorizontal && (kind === 'count' || kind === 'rate'),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };

@@ -686,6 +686,85 @@ test('Culling updates its eight cards with one summary query per filter change',
   assert.equal(await videos.locator('.kpi-sub').innerText(), 'Detected in 12.9%');
 });
 
+for (const [dimension, title, filter] of [
+  ['keyword', 'Top Keywords', 'kw'], ['collection', 'Top Collections', 'col'],
+]) {
+  test(`Culling ${title} preserves ranked totals and filter clicks across capture years`, async t => {
+    const page = await start(t, '#/culling?sample=1');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await total(page, '3,415');
+    const card = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    });
+    const plot = card.locator('.chart-host');
+    let core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    t.after(() => core.dispose());
+    const readStack = async host => {
+      const stack = await page.waitForFunction(({ el, core: { echarts } }) => {
+        const option = echarts.getInstanceByDom(el)?.getOption();
+        if (!option?.series?.length || el.style.opacity !== '1') return false;
+        return {
+          labels: option.yAxis[0].data,
+          series: option.series.map(({ name, stack, data }) => ({ name, stack, data })),
+        };
+      }, { el: await host.elementHandle(), core });
+      return stack.jsonValue();
+    };
+
+    const expected = await page.evaluate(async xDim => {
+      const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+      const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+      const rows = await duckdbEngine.queryExplorer({
+        chartType: 'hbar', xDim, yDim: 'month', breakdownDim: 'none', metric: 'count',
+        topN: 18, sortOrder: 'metric_desc', hideUnknown: true,
+      }, createDefaultFilters());
+      return rows.map(row => [row.x_val, row.metric_val]);
+    }, dimension);
+    const source = await readStack(plot);
+    assert.deepEqual(source.series.map(series => series.name),
+      ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
+    assert.ok(source.series.every(series => series.stack === 'total'));
+    assert.deepEqual(source.labels.map((label, index) => [
+      label, source.series.reduce((sum, series) => sum + series.data[index], 0),
+    ]).reverse(), expected);
+
+    const category = expected[0][0];
+    for (const selected of [category, null]) {
+      await plot.scrollIntoViewIfNeeded();
+      const hit = await page.waitForFunction(({ el, core: { echarts }, category }) => {
+        const chart = echarts.getInstanceByDom(el);
+        const option = chart?.getOption();
+        const index = option?.yAxis?.[0]?.data?.indexOf(category) ?? -1;
+        if (index < 0 || el.style.opacity !== '1' || !chart.getZr().animation.isFinished()) return false;
+        const positive = option.series.map(series => series.data[index]).filter(value => value > 0);
+        const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [positive[0] + positive[1] / 2, index]);
+        const rect = el.getBoundingClientRect();
+        return { x: rect.left + x, y: rect.top + y };
+      }, { el: await plot.elementHandle(), core, category });
+      const { x, y } = await hit.jsonValue();
+      await page.mouse.click(x, y);
+      await page.waitForFunction(({ filter, selected }) =>
+        new URLSearchParams(location.hash.split('?')[1]).get(filter) === selected, { filter, selected });
+      assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), null);
+    }
+
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    const params = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(params.get('e.type'), 'stacked_hbar');
+    assert.equal(params.get('e.x'), dimension);
+    assert.equal(params.get('e.by'), 'year');
+    assert.equal(params.get('e.xtop'), '18');
+    assert.equal(params.get('e.top'), '50');
+    assert.equal(params.get('e.bunk'), '1');
+    const explorer = page.locator('.explorer-layout .chart-host');
+    assert.deepEqual(await readStack(explorer), source);
+    await core.dispose();
+    await page.reload();
+    core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    assert.deepEqual(await readStack(explorer), source);
+  });
+}
+
 test('one Explorer gesture adds one entry and Back restores the original Culling measure', async t => {
   const page = await start(t, '#/culling?sample=1');
   await page.getByRole('group', { name: 'Camera Model rate' }).getByText('3★+').click();
@@ -720,6 +799,76 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   assert.equal(hash(page), source);
   await page.reload();
   await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
+});
+
+test('Explorer stack scale shares count rows and keeps orientation, limits and history', async t => {
+  const page = await start(t, '?perf=1#/explorer?sample=1&e.type=stacked_hbar&e.x=lens&e.top=4&e.xtop=3&media=all');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  await selected('Count');
+  await button(page, 'Show underlying data table').click();
+  const rows = page.locator('.explorer-layout table tbody');
+  await rows.locator('tr').first().waitFor();
+  const counts = await rows.textContent();
+  const original = hash(page);
+  await page.evaluate(() => window.__lrstatPerf.reset());
+  await button(scale, '100%').click();
+  await selected('100%');
+  const normalized = hash(page);
+  assert.equal(normalized, original.replace('stacked_hbar', 'stacked_hbar_100'));
+  assert.equal(await rows.textContent(), counts);
+  assert.equal(await scale.evaluate(el => el.closest('.card-toolbar').scrollWidth <= el.closest('.card-toolbar').clientWidth), true);
+  const queries = await page.evaluate(() => window.__lrstatPerf.getReport().queries);
+  assert.equal(queries.filter(q => q.name.startsWith('explorer:')).length, 0);
+  await page.goBack();
+  await selected('Count');
+  assert.equal(hash(page), original);
+  await page.goForward();
+  await page.reload();
+  await selected('100%');
+  await page.locator('#exp-save-title').fill('Lens shares');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  await button(page, 'Open Lens shares in Chart Explorer').click();
+  await selected('100%');
+  assert.equal(hash(page), normalized);
+});
+
+test('Explorer offers a vertical scale only for counts with a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  await button(scale, 'Count').click();
+  assert.match(hash(page), /e.type=stacked_bar(?:&|$)/);
+  await button(scale, '100%').click();
+  assert.doesNotMatch(hash(page), /e.type=/); // Vertical 100% is the default.
+  for (const state of ['e.type=stacked_bar&e.by=none', 'e.m=pct', 'e.m=total_megapixels']) {
+    await page.goto(origin + '/#/explorer?sample=1&' + state);
+    await scale.waitFor({ state: 'hidden' });
+    await page.locator('.explorer-layout .chart-host').waitFor();
+    assert.equal(await page.locator('.explorer-layout .error-banner').count(), 0);
+  }
+});
+
+test('Explorer rate switches keep stars and flags separate on return to Culling', async t => {
+  const page = await start(t, '#/culling?sample=1');
+  await button(page, 'Open Pick Rate by Camera Model in Chart Explorer').click();
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+  const selected = name => rate.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  await selected('Picks');
+  const picks = hash(page);
+  await button(rate, '3★+').click();
+  await selected('3★+');
+  assert.equal(hash(page), picks.replace('pick_rate', 'rated_3_plus_rate'));
+  await page.getByRole('heading', { name: 'Rated 3★ or Higher (%) by Camera Model' }).waitFor();
+  await page.reload();
+  await selected('3★+');
+  await page.goBack();
+  await selected('Picks');
+  assert.equal(hash(page), picks);
+  await page.goBack();
+  await active(page, 'Culling & Tags');
+  await page.getByRole('group', { name: 'Camera Model rate' }).getByRole('button', { name: 'Picks', pressed: true }).waitFor();
 });
 
 test('Explorer preserves primary limits across controls and keyboard gestures', async t => {

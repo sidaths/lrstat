@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { buildExplorerCardOptions, EChartCard } from './EChart';
+import { CullingRateSwitch } from './CullingRateSwitch';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
@@ -240,6 +241,16 @@ function ExplorerLimit({
   );
 }
 
+function countStack({ metric, chartType, xDim, breakdownDim }: ExplorerChartConfig) {
+  if (metric !== 'count' || breakdownDim === 'none' || breakdownDim === xDim) return;
+  if (chartType === 'stacked_bar' || chartType === 'stacked_bar_100') {
+    return { count: 'stacked_bar', share: 'stacked_bar_100' } as const;
+  }
+  if (chartType === 'stacked_hbar' || chartType === 'stacked_hbar_100') {
+    return { count: 'stacked_hbar', share: 'stacked_hbar_100' } as const;
+  }
+}
+
 export function ExplorerView({
   filters,
   theme,
@@ -263,9 +274,13 @@ export function ExplorerView({
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
+  // A 100% stack rescales the same underlying counts for display. Keep
+  // the original chart type in the URL, the chart and the saved card.
+  const scale = countStack(config);
+  const queryChartType = scale?.count ?? config.chartType;
   const queryConfig = useMemo<ExplorerChartConfig>(
     () => ({
-      chartType: config.chartType,
+      chartType: queryChartType,
       xDim: config.xDim,
       yDim: config.yDim,
       breakdownDim: config.breakdownDim,
@@ -282,7 +297,7 @@ export function ExplorerView({
       showUnknownBreakdown: config.showUnknownBreakdown,
     }),
     [
-      config.chartType,
+      queryChartType,
       config.xDim,
       config.yDim,
       config.breakdownDim,
@@ -790,7 +805,18 @@ export function ExplorerView({
             loading={loading}
             emptyMessage={tableRows.length === 0 && !loading ? 'No matching data' : undefined}
             headerRight={
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <>
+                {scale && (
+                  <div className="segmented" role="group" aria-label="Stack scale">
+                    <button type="button" aria-pressed={config.chartType === scale.count}
+                      onClick={() => patch({ chartType: scale.count })}>Count</button>
+                    <button type="button" aria-pressed={config.chartType === scale.share}
+                      title="Share within each bar" onClick={() => patch({ chartType: scale.share })}>100%</button>
+                  </div>
+                )}
+                {(config.metric === 'pick_rate' || config.metric === 'rated_3_plus_rate') && (
+                  <CullingRateSwitch label="Culling rate" metric={config.metric} onChange={metric => patch({ metric })} />
+                )}
                 <button
                   type="button"
                   className={`btn btn-ghost btn-sm${showTable ? ' is-active' : ''}`}
@@ -811,7 +837,7 @@ export function ExplorerView({
                 >
                   <Download size={14} aria-hidden="true" />
                 </button>
-              </div>
+              </>
             }
           />
         )}
