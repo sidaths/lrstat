@@ -182,6 +182,65 @@ describe('Explorer breakdown analytics', () => {
   });
 });
 
+describe('Explorer percentile coverage', () => {
+  let engine: DuckDbEngine;
+  const filters = createDefaultFilters();
+  const annual = { ...monthly, xDim: 'year', metric: 'pct' } as const;
+  const through2023 = { ...filters, yearTo: 2023 };
+
+  beforeAll(async () => {
+    const [photo] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    const groups = [
+      [2022, 'Camera A', 10], [2022, 'Camera B', 14], [2022, 'Camera C', 4],
+      [2023, 'Camera A', 18], [2023, 'Camera B', 4],
+      [2024, 'Unknown', 3],
+    ] as const;
+    let id = 1;
+    for (const [year, camera_raw, count] of groups) {
+      for (let i = 0; i < count; i++) {
+        encoder.append({ ...photo, id: id++, camera_raw, capture_time: `${year}-01-01T12:00:00` });
+      }
+    }
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it('stops at the exact Year coverage threshold and preserves the selection denominator', async () => {
+    const rows = await engine.queryExplorer({
+      ...annual, breakdownDim: 'none', xTopMode: 'percentile', xTopPercentile: 56,
+    }, through2023);
+    expect(rows).toEqual([
+      { x_val: '2022', series_val: 'Total', metric_val: 56, row_count: 28, denominator_count: 50 },
+    ]);
+  });
+
+  it('applies exact category coverage before selecting series by count or coverage', async () => {
+    const limited = { ...annual, xTopMode: 'percentile', xTopPercentile: 56 } as const;
+    const coverage = await engine.queryExplorer({
+      ...limited, topMode: 'percentile', topPercentile: 50,
+    }, through2023);
+    const count = await engine.queryExplorer(limited, through2023);
+    expect(coverage.map(row => [row.x_val, row.series_val, row.row_count, row.denominator_count])).toEqual([
+      ['2022', 'Camera B', 14, 28], ['2022', 'Other', 14, 28],
+    ]);
+    expect(count.map(row => [row.x_val, row.series_val, row.row_count, row.denominator_count])).toEqual([
+      ['2022', 'Camera B', 14, 28], ['2022', 'Camera A', 10, 28], ['2022', 'Other', 4, 28],
+    ]);
+  });
+
+  it('reserves Unknown outside the series coverage budget but includes it in shares', async () => {
+    const rows = await engine.queryExplorer({
+      ...annual, xDim: 'month', showUnknownBreakdown: true, hideUnknown: true,
+      topMode: 'percentile', topPercentile: 56,
+    }, filters);
+    expect(rows.map(row => [row.series_val, row.row_count, row.denominator_count, row.metric_val])).toEqual([
+      ['Camera A', 28, 53, 52.83], ['Other', 22, 53, 41.51], ['Unknown', 3, 53, 5.66],
+    ]);
+  });
+});
+
 describe('Explorer sorting with multi-valued breakdowns', () => {
   let engine: DuckDbEngine;
   const filters = { ...createDefaultFilters(), minRating: 3 };

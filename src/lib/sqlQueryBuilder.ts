@@ -1376,12 +1376,13 @@ export function buildExplorerQuery(
   ${fromSql}
 ),
 ` : '';
+    // Keep counts integral so the percentile cutoff uses exact decimal arithmetic.
     const groups = `
 WITH ${readings}agg AS (
   SELECT
     ${measurement ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${metricExpr} AS metric_val,
-    CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}
+    COUNT(*) AS row_count${eligibleCount}
   ${measurement ? 'FROM readings' : fromSql}
   GROUP BY 1
 )`;
