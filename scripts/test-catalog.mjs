@@ -127,6 +127,58 @@ test('a direct sample link starts one catalog read, even during Strict Mode repl
   assert.equal(reads, 1);
 });
 
+test('dashboard counts follow the media filter after reload', async t => {
+  const page = await openApp(t);
+  const rows = Array.from({ length: 23 }, (_, i) => i);
+  const file = snapshot('Mixed media.lrstat', rows.length, {
+    camera_raw: rows.map(() => 'Canon EOS R5'),
+    capture_time: rows.map(() => '2024-07-04T11:00:00'),
+    is_virtual_copy: rows.map(() => false),
+    is_video: rows.map(i => i >= 20),
+    pick: rows.map(i => i % 2),
+  });
+  await selectFile(page, file);
+  await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+
+  for (const [media, noun, count, percent] of [
+    ['photos', 'Photos', 20, '50%'],
+    ['videos', 'Videos', 3, '33.33%'],
+    ['all', 'Items', 23, '47.83%'],
+  ]) {
+    const query = media === 'photos' ? '' : `?media=${media}`;
+    await page.goto(origin + '/#/culling' + query);
+    await page.reload();
+    await page.locator('.kpi-card').filter({ hasText: `Total ${noun}` })
+      .locator('.kpi-value').filter({ hasText: new RegExp(`^${count}$`) }).waitFor();
+    const plot = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: 'Pick Rate by Camera Model', exact: true }),
+    }).locator('.chart-host');
+    await plot.scrollIntoViewIfNeeded();
+    const host = await plot.elementHandle();
+    const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+    const point = await page.waitForFunction(({ host, echarts }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const bar = chart?.getModel()?.getSeriesByIndex(0)?.getData().getItemLayout(0);
+      if (!bar?.width || !chart.getZr().animation.isFinished()) return false;
+      const { left, top } = host.getBoundingClientRect();
+      return [left + bar.x + bar.width / 2, top + bar.y + bar.height / 2];
+    }, { host, echarts });
+    await page.mouse.move(...await point.jsonValue());
+    const tooltip = plot.locator('.chart-axis-tooltip');
+    await tooltip.getByText(percent, { exact: true }).waitFor();
+    await tooltip.getByText(`${count} ${noun.toLowerCase()}`, { exact: true }).waitFor();
+
+    await page.goto(origin + '/#/overview' + query);
+    const yearly = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Avg ISO' }) });
+    await yearly.getByRole('columnheader', { name: noun, exact: true }).waitFor();
+    await yearly.getByRole('cell', { name: String(count), exact: true }).waitFor();
+    await page.getByRole('heading', { name: `${media === 'photos' ? 'Shots' : noun} per Year by Camera Model` }).waitFor();
+
+    await page.goto(origin + '/#/develop' + query);
+    await page.getByText(`Annual count of ${noun.toLowerCase()} using each develop or AI feature`, { exact: false }).waitFor();
+  }
+});
+
 test('Develop describes related Explorer analyses for a photo with overlapping flags', async t => {
   const page = await openApp(t, '', { viewport: { width: 390, height: 844 } });
   await selectFile(page, snapshot('Develop flags.lrstat', 1, {

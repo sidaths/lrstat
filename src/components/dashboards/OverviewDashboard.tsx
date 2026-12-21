@@ -8,7 +8,8 @@ import {
   type ParameterAverageRow,
   EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
-import { buildHeatmapEChartOption, buildSeriesOption, heatmapAxisLabels } from '../../lib/chartOptions';
+import { buildSeriesOption } from '../../lib/chartOptions';
+import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { OVERVIEW_YEAR_CAMERA } from '../../lib/explorerOptions';
 import {
   formatBytes,
@@ -17,7 +18,7 @@ import {
   formatPercentSigFigs,
   formatProcessedTimestamp,
 } from '../../lib/snapshotMeta';
-import { EChartCard } from '../EChart';
+import { buildExplorerCardOptions, EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
@@ -106,6 +107,8 @@ export function OverviewDashboard({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const bootMarkedRef = useRef(false);
+  const mediaLabel = MEDIA_NOUNS[filters.media];
+  const shotsLabel = filters.media === 'photos' ? 'Shots' : mediaLabel;
 
   useEffect(() => {
     let cancelled = false;
@@ -172,36 +175,33 @@ export function OverviewDashboard({
   );
 
   const yearCameraOption = useMemo(
-    () => buildSeriesOption(yearCameraConfig, yearCameraRows, theme),
-    [yearCameraConfig, yearCameraRows, theme]
+    () => buildSeriesOption({ ...yearCameraConfig, media: filters.media }, yearCameraRows, theme),
+    [yearCameraConfig, yearCameraRows, theme, filters.media]
   );
 
   const heatmapOption = useMemo(
-    () => buildHeatmapEChartOption(
-      heatmapCells, theme, undefined,
-      heatmapAxisLabels(HEATMAP_EXPLORER_CONFIG.yDim, heatmapCells.map(cell => cell.y_val))
-    ),
-    [heatmapCells, theme]
+    () => buildExplorerCardOptions({ ...HEATMAP_EXPLORER_CONFIG, media: filters.media }, [], heatmapCells, theme).option,
+    [heatmapCells, theme, filters.media]
   );
 
   const hourOption = useMemo(
-    () => buildSeriesOption(HOUR_CONFIG, hourRows, theme),
-    [hourRows, theme]
+    () => buildSeriesOption({ ...HOUR_CONFIG, media: filters.media }, hourRows, theme),
+    [hourRows, theme, filters.media]
   );
 
   const ratingOption = useMemo(
-    () => buildSeriesOption(RATING_CONFIG, ratingRows, theme),
-    [ratingRows, theme]
+    () => buildSeriesOption({ ...RATING_CONFIG, media: filters.media }, ratingRows, theme),
+    [ratingRows, theme, filters.media]
   );
 
   const pickOption = useMemo(
-    () => buildSeriesOption(PICK_CONFIG, pickRows, theme),
-    [pickRows, theme]
+    () => buildSeriesOption({ ...PICK_CONFIG, media: filters.media }, pickRows, theme),
+    [pickRows, theme, filters.media]
   );
 
   const colorOption = useMemo(
-    () => buildSeriesOption(COLOR_LABEL_CONFIG, colorRows, theme),
-    [colorRows, theme]
+    () => buildSeriesOption({ ...COLOR_LABEL_CONFIG, media: filters.media }, colorRows, theme),
+    [colorRows, theme, filters.media]
   );
 
   const yearSpanLabel =
@@ -259,7 +259,7 @@ export function OverviewDashboard({
       <section className="kpi-grid" aria-label="Catalog Summary KPIs">
         <article className="kpi-card">
           <span className="kpi-label">
-            {filters.media === 'photos' ? 'Total Shots' : filters.media === 'videos' ? 'Total Videos' : 'Total Items'}
+            Total {shotsLabel}
           </span>
           <span className="kpi-value">{kpis.totalShots.toLocaleString()}</span>
           <span className="kpi-sub">{yearSpanLabel}</span>
@@ -308,12 +308,12 @@ export function OverviewDashboard({
       <div className="dashboard-grid">
         <EChartCard
           className="col-12"
-          title="Shots per Year by Camera Model"
+          title={`${shotsLabel} per Year by Camera Model`}
           subtitle="Top 10 camera models by volume · click a bar to filter by year"
           option={yearCameraOption}
           height={350}
           loading={loading}
-          emptyMessage={!loading && yearCameraRows.length === 0 ? 'No matching shots' : undefined}
+          emptyMessage={!loading && yearCameraRows.length === 0 ? `No matching ${mediaLabel.toLowerCase()}` : undefined}
           headerRight={
             <div className="segmented" role="group" aria-label="Chart scale">
               <button
@@ -343,7 +343,7 @@ export function OverviewDashboard({
           option={heatmapOption}
           height={340}
           loading={loading}
-          emptyMessage={!loading && heatmapCells.length === 0 ? 'No dated shots' : undefined}
+          emptyMessage={!loading && heatmapCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined}
           onPointClick={handleHeatmapClick}
           onOpenInExplorer={() => onOpenInExplorer(HEATMAP_EXPLORER_CONFIG)}
         />
@@ -411,7 +411,7 @@ export function OverviewDashboard({
                 <thead>
                   <tr>
                     <th>Year</th>
-                    <th className="num">Photos</th>
+                    <th className="num">{mediaLabel}</th>
                     <th className="num">Avg Aperture</th>
                     <th className="num">Avg ISO</th>
                     <th className="num">Avg Focal Length (35mm)</th>

@@ -4,6 +4,7 @@ import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import { countLabel, filteredShare } from './kpiText';
 import { buildSeriesOption } from '../../lib/chartOptions';
+import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
 import {
   duckdbEngine,
@@ -118,6 +119,10 @@ export function DevelopDashboard({
 }: DevelopDashboardProps) {
   const retouchDescriptionId = useId();
   const mergeDescriptionId = useId();
+  const mediaLabel = MEDIA_NOUNS[filters.media];
+  const mediaPlural = mediaLabel.toLowerCase();
+  const mediaSingular = mediaPlural.slice(0, -1);
+  const oneItem = `${filters.media === 'all' ? 'An' : 'A'} ${mediaSingular}`;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<DevelopStats>(EMPTY_STATS);
@@ -176,8 +181,8 @@ export function DevelopDashboard({
   );
 
   const retouchOption = useMemo(
-    () => buildSeriesOption({ chartType: 'hbar', metric: 'count' }, retouchRows, theme),
-    [retouchRows, theme]
+    () => buildSeriesOption({ chartType: 'hbar', metric: 'count', media: filters.media }, retouchRows, theme),
+    [retouchRows, theme, filters.media]
   );
 
   const mergeRows = useMemo(
@@ -201,18 +206,18 @@ export function DevelopDashboard({
   );
 
   const mergeOption = useMemo(
-    () => buildSeriesOption({ chartType: 'hbar', metric: 'count' }, mergeRows, theme),
-    [mergeRows, theme]
+    () => buildSeriesOption({ chartType: 'hbar', metric: 'count', media: filters.media }, mergeRows, theme),
+    [mergeRows, theme, filters.media]
   );
 
   const processOption = useMemo(
-    () => buildSeriesOption(PROCESS_VERSION_CONFIG, processRows, theme),
-    [processRows, theme]
+    () => buildSeriesOption({ ...PROCESS_VERSION_CONFIG, media: filters.media }, processRows, theme),
+    [processRows, theme, filters.media]
   );
 
   const wbOption = useMemo(
-    () => buildSeriesOption(WHITE_BALANCE_CONFIG, wbRows, theme),
-    [wbRows, theme]
+    () => buildSeriesOption({ ...WHITE_BALANCE_CONFIG, media: filters.media }, wbRows, theme),
+    [wbRows, theme, filters.media]
   );
 
   const handleYearClick = ({ name }: { name: string }) => {
@@ -329,7 +334,7 @@ export function DevelopDashboard({
         <EChartCard
           className="col-12"
           title="Develop & AI Feature Adoption by Year"
-          subtitle="Annual count of photos using each develop or AI feature; click a year to filter"
+          subtitle={`Annual count of ${mediaPlural} using each develop or AI feature. Click a year to filter.`}
           option={timelineOption}
           height={340}
           loading={loading}
@@ -362,7 +367,7 @@ export function DevelopDashboard({
           title="Retouching & Removal Tools"
           subtitle={
             <span id={retouchDescriptionId}>
-              A photo counts under every tool used. Chart Explorer assigns one retouch category per photo.
+              {oneItem} counts under every tool used. Chart Explorer assigns one retouch category per {mediaSingular}.
             </span>
           }
           option={retouchOption}
@@ -387,7 +392,7 @@ export function DevelopDashboard({
           title="Photo Merge & AI Enhance"
           subtitle={
             <span id={mergeDescriptionId}>
-              A photo can count in several bars. Chart Explorer covers merges only.
+              {oneItem} can count in several bars. Chart Explorer covers merges only.
               AI Denoise, Super Resolution and Raw Details are counted here.
             </span>
           }
@@ -438,7 +443,7 @@ export function DevelopDashboard({
         <PanelCard
           className="col-12"
           title="Crop Aggressiveness by Lens"
-          subtitle="Top 15 lenses with at least 10 photos; click a lens to filter"
+          subtitle={`Top 15 lenses with at least 10 ${mediaPlural}. Click a lens to filter.`}
         >
 
           {cropLensRows.length === 0 && !loading ? (
@@ -451,8 +456,8 @@ export function DevelopDashboard({
                 <thead>
                   <tr>
                     <th>Lens</th>
-                    <th className="num">Total Photos</th>
-                    <th className="num">Cropped Photos</th>
+                    <th className="num">Total {mediaLabel}</th>
+                    <th className="num">Cropped {mediaLabel}</th>
                     <th className="num">Crop Rate (%)</th>
                     <th className="num">Avg Frame Retained (%)</th>
                   </tr>

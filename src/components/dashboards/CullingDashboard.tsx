@@ -4,6 +4,7 @@ import { filteredShare } from './kpiText';
 import { EChartCard } from '../EChart';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
+import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { CULLING_RATES, type CullingRate } from '../../lib/metrics';
 import {
   duckdbEngine,
@@ -91,7 +92,10 @@ function CullingRateChart({
     metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
   }), [dimension, metric]);
   const { rows, issue, loading } = useExplorerData(config, filters);
-  const option = useMemo(() => buildSeriesOption(config, rows, theme), [config, rows, theme]);
+  const option = useMemo(
+    () => buildSeriesOption({ ...config, media: filters.media }, rows, theme),
+    [config, rows, theme, filters.media]
+  );
   const label = dimension === 'camera' ? 'Camera Model' : 'Lens';
   const picks = metric === 'pick_rate';
   return (
@@ -177,34 +181,33 @@ export function CullingDashboard({
   }, [filters]);
 
   const fileFormatOption = useMemo(
-    () => buildSeriesOption(FILE_FORMAT_CONFIG, fileFormatRows, theme),
-    [fileFormatRows, theme]
+    () => buildSeriesOption({ ...FILE_FORMAT_CONFIG, media: filters.media }, fileFormatRows, theme),
+    [fileFormatRows, theme, filters.media]
   );
   const orientationOption = useMemo(
-    () => buildSeriesOption(ORIENTATION_CONFIG, orientationRows, theme),
-    [orientationRows, theme]
+    () => buildSeriesOption({ ...ORIENTATION_CONFIG, media: filters.media }, orientationRows, theme),
+    [orientationRows, theme, filters.media]
   );
   const colorLabelOption = useMemo(
-    () => buildSeriesOption(COLOR_LABEL_CONFIG, colorLabelRows, theme),
-    [colorLabelRows, theme]
+    () => buildSeriesOption({ ...COLOR_LABEL_CONFIG, media: filters.media }, colorLabelRows, theme),
+    [colorLabelRows, theme, filters.media]
   );
   const keywordOption = useMemo(
-    () => buildSeriesOption(TOP_KEYWORDS_CONFIG, keywordRows, theme),
-    [keywordRows, theme]
+    () => buildSeriesOption({ ...TOP_KEYWORDS_CONFIG, media: filters.media }, keywordRows, theme),
+    [keywordRows, theme, filters.media]
   );
   const collectionOption = useMemo(
-    () => buildSeriesOption(TOP_COLLECTIONS_CONFIG, collectionRows, theme),
-    [collectionRows, theme]
+    () => buildSeriesOption({ ...TOP_COLLECTIONS_CONFIG, media: filters.media }, collectionRows, theme),
+    [collectionRows, theme, filters.media]
   );
 
   const { virtualCopies, totalIncludingVirtualCopies: entries, withFaces } = kpis;
   const copyShare = formatPercentSigFigs(virtualCopies, entries);
   const faceShare = formatPercentSigFigs(withFaces, kpis.totalShots, 3);
-  const media = filters.media === 'photos' ? 'Photos' : filters.media === 'videos' ? 'Videos' : 'Items';
 
   const kpiItems = [
     {
-      label: 'Total Items',
+      label: `Total ${MEDIA_NOUNS[filters.media]}`,
       value: kpis.totalShots.toLocaleString(),
       sub: filters.excludeVirtualCopies ? 'Originals only' : 'Including copies',
     },
@@ -240,7 +243,7 @@ export function CullingDashboard({
       sub: filteredShare(kpis.inCollections, kpis.totalShots),
     },
     {
-      label: `${media} with Faces`,
+      label: `${MEDIA_NOUNS[filters.media]} with Faces`,
       value: withFaces.toLocaleString(),
       sub: faceShare ? `Detected in ${faceShare}` : 'No matches',
       detail: faceShare ? `${faceShare} of ${kpis.totalShots.toLocaleString()}` : undefined,

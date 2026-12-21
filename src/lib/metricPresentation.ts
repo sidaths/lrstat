@@ -22,8 +22,14 @@ export function membershipUnit(config: Omit<Context, 'metric'>) {
   return two ? `${one[1]}–${two[1]} pairs` : one?.[2];
 }
 
+export const MEDIA_NOUNS: Record<MediaFilter, string> = {
+  photos: 'Photos',
+  videos: 'Videos',
+  all: 'Items',
+};
+
 export function countUnit(config: Context, media: MediaFilter) {
-  return membershipUnit(config) ?? (media === 'all' ? 'items' : media);
+  return membershipUnit(config) ?? MEDIA_NOUNS[media].toLowerCase();
 }
 
 function withinX(config: Context) {
