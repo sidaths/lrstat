@@ -3,6 +3,7 @@ import {
   explorerLimitTarget,
   normalizeLimitCount,
   normalizeLimitPercentile,
+  usesSeparateExplorerCategoryLimit,
 } from './explorerRules';
 import type {
   CleanupRules,
@@ -1340,17 +1341,21 @@ export function buildExplorerQuery(
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
+    const separate = usesSeparateExplorerCategoryLimit(config);
+    const topMode = separate ? config.xTopMode : config.topMode;
+    const topN = separate ? config.xTopN : config.topN;
+    const topPercentile = separate ? config.xTopPercentile : config.topPercentile;
     const rankCategories =
-      !isCumulative && explorerLimitTarget(config) === 'categories' && config.topMode !== 'all';
-    const limitSql = rankCategories
-      ? `LIMIT ${normalizeLimitCount(config.topN, 'categories')}`
+      !isCumulative && explorerLimitTarget(config) === 'categories' && topMode !== 'all';
+    const limitSql = rankCategories && topN !== undefined
+      ? `LIMIT ${normalizeLimitCount(topN, 'categories')}`
       : pageLimit;
 
     const orderBy = orderCategories('metric_val', xSpec);
 
     // Both limits describe a subset of the same filtered population. The
     // percentile query has already removed categories by the final SELECT.
-    const usePercentile = config.topMode === 'percentile' && rankCategories;
+    const usePercentile = topMode === 'percentile' && rankCategories;
     const totalCount = usePercentile ? 'total_cnt' : 'SUM(row_count) OVER ()';
     const metricSelectExpr =
       kind === 'share'
@@ -1394,7 +1399,7 @@ ranked AS (
 ),
 filtered AS (
   SELECT * FROM ranked
-  WHERE prev_cum < total_cnt * ${topFractionSql(config.topPercentile)}
+  WHERE prev_cum < total_cnt * ${topFractionSql(topPercentile)}
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
 )` : '';

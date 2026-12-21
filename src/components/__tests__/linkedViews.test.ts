@@ -122,12 +122,22 @@ it('renders separate primary category and breakdown limit controls when applicab
   const fixedX = renderToStaticMarkup(createElement(ExplorerView, {
     ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
     config: {
-      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', xDim: 'year',
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', xDim: 'year_month',
       breakdownDim: 'camera', topN: 10,
     },
   }));
   expect(fixedX).not.toContain('aria-label="Category limit mode"');
   expect(fixedX).not.toContain('id="exp-x-topn"');
+
+  const singleYear = renderToStaticMarkup(createElement(ExplorerView, {
+    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'year', breakdownDim: 'none', topN: 2,
+    },
+  }));
+  expect(singleYear).toMatch(/aria-label="Category limit mode"><button[^>]+aria-pressed="true">All<\/button>/);
+  expect(singleYear).not.toContain('aria-label="Series limit mode"');
+  expect(singleYear).not.toContain('type="range"');
 });
 
 it('renders the Lens Specs dropdown before Lenses and displays its selected summary', () => {

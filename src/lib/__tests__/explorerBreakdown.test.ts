@@ -27,6 +27,46 @@ describe('Explorer breakdown analytics', () => {
     return catalog.close;
   });
 
+  it('keeps all years in older single-axis bars and honors explicit category limits', async () => {
+    const annual = {
+      ...monthly, xDim: 'year', breakdownDim: 'none', topMode: 'percentile', topPercentile: 50,
+    } as const;
+    const all = await engine.queryExplorer(annual, filters);
+    expect(categories(all)).toEqual(['2022', '2023', '2024']);
+
+    const count = await engine.queryExplorer({ ...annual, metric: 'pct', xTopN: 1 }, filters);
+    expect(count).toMatchObject([{ x_val: '2022', row_count: 5, denominator_count: 11 }]);
+
+    const coverage = await engine.queryExplorer({
+      ...annual, xTopMode: 'percentile', xTopPercentile: 50, sortOrder: 'dim_desc',
+    }, filters);
+    expect(categories(coverage)).toEqual(['2023', '2022']);
+  });
+
+  it('applies the Year category limit before ranking the camera breakdown', async () => {
+    const annual = { ...monthly, chartType: 'stacked_bar_100', xDim: 'year', metric: 'pct' } as const;
+    const all = await engine.queryExplorer(annual, filters);
+    expect(categories(all)).toEqual(['2022', '2023', '2024']);
+    const count = await engine.queryExplorer({ ...annual, xTopN: 1 }, filters);
+    expect(count).toEqual(await engine.queryExplorer(annual, { ...filters, years: [2022] }));
+    const coverage = await engine.queryExplorer({ ...annual, xTopMode: 'percentile', xTopPercentile: 50 }, filters);
+    expect(coverage).toEqual(await engine.queryExplorer(annual, { ...filters, years: [2022, 2023] }));
+  });
+
+  it('keeps every Year for running counts and reference lines even with a category limit', async () => {
+    const running = { ...monthly, xDim: 'year', metric: 'cumulative', breakdownDim: 'none' } as const;
+    const counts = await engine.queryExplorer({ ...running, xTopN: 1 }, filters);
+    expect(counts.map(row => [row.x_val, row.metric_val])).toEqual([
+      ['2022', 5], ['2023', 9], ['2024', 11],
+    ]);
+
+    const trend = { ...monthly, xDim: 'year', chartType: 'line' } as const;
+    const line = await engine.queryExplorer({ ...trend, xTopMode: 'percentile', xTopPercentile: 50 }, filters);
+    expect(categories(line)).toEqual(['2022', '2023', '2024']);
+    expect(line.some(row => row.x_median !== undefined)).toBe(true);
+    expect(line).toEqual(await engine.queryExplorer(trend, filters));
+  });
+
   it('offers each metric once and computes it for the same camera and year', async () => {
     // Three of five 2022 photos are Canon. IDs 1, 3 and 5 have ISO 100,
     // 400 and 200. Each is 24 MP at 50 mm and f/2 on a full-frame body.

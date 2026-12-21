@@ -100,6 +100,11 @@ that year's photos. Changing the scale updates the selected tab and
 leaves the underlying counts intact. The underline shows the selected
 scale or culling rate. The raised buttons switch between named views.
 
+Open **Shots per Year by Camera Model** from Overview to compare the two
+limits. **Categories** starts at **All** years. Choose **Top N** and sort
+the dimension descending for the latest years. **Series** sets the number
+of cameras to show separately within that selection.
+
 Under the preview, **Save to Custom Board** saves all the tabs together.
 They share the card title, size and global filters. Switch views directly
 on the saved card or open it in Explorer to edit the settings.

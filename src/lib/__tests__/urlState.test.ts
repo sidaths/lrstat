@@ -422,13 +422,25 @@ it('round trips separate primary category limits and omits them when inactive', 
   expect(pct.explorer).toMatchObject({ xTopMode: 'percentile', xTopPercentile: 80, topN: 25 });
   expect(pct.explorer.xTopN).toBeUndefined();
 
-  const fixedX = parseUrlState('#/explorer?e.type=stacked_bar&e.x=year&e.by=camera&e.xtop=5').state;
+  const fixedX = parseUrlState('#/explorer?e.type=stacked_bar&e.x=year_month&e.by=camera&e.xtop=5').state;
   expect(fixedX.explorer.xTopN).toBeUndefined();
   expect(formatHash(fixedX)).not.toContain('e.xtop');
 
   const singleDim = parseUrlState('#/explorer?e.type=hbar&e.x=camera&e.by=none&e.xtop=5').state;
   expect(singleDim.explorer.xTopN).toBeUndefined();
   expect(formatHash(singleDim)).not.toContain('e.xtop');
+});
+
+it('round trips a Year limit independently of the breakdown and its series limit', () => {
+  const grouped = roundTrip('#/explorer?e.type=stacked_bar&e.top=5&e.xtop=2');
+  expect(grouped.explorer).toMatchObject({ xDim: 'year', topN: 5, xTopN: 2 });
+
+  const single = roundTrip('#/explorer?e.type=bar&e.by=none&e.xtop=75p');
+  expect(single.explorer).toMatchObject({ xDim: 'year', xTopMode: 'percentile', xTopPercentile: 75 });
+
+  const legacy = parseUrlState('#/explorer?e.type=bar&e.by=none&e.top=2').state;
+  expect(legacy.explorer.xTopN).toBeUndefined();
+  expect(formatHash(legacy)).toBe('#/explorer?e.type=bar&e.by=none');
 });
 
 it('round trips a visible Unknown breakdown with hidden Unknown categories', () => {

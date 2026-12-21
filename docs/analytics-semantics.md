@@ -238,10 +238,24 @@ to both camera and lens pickers, pasted bookmarks and browser history.
 
 ## Timelines and rankings
 
-Year and Year-Month return every observed period. A timeline with 96 populated
-months should still have 96 months when the user changes Top N. Empty calendar
-months are not synthesized. With a breakdown, rank series by volume across
-the filtered data and group the rest into a separate remainder. It is labelled
+Year and Year-Month start with every observed period. On annual bar charts
+**Categories** defaults to **All**, including when opening Overview's camera
+chart. **Top N** takes years in the selected sort order. Choose dimension
+descending for recent years or metric descending for the highest values.
+**Percentile** chooses years by frequency. Apply this limit before ranking
+the series, so each camera competes across the displayed years.
+
+Store explicit Year limits in `xTopN` or `xTopMode` and `xTopPercentile`
+(`e.xtop` in links) even when there is no breakdown. Older single-axis
+Year charts can have a dormant `topN`. Reading it as a year limit would
+silently truncate the history. This also keeps the camera budget independent
+when removing or restoring a breakdown.
+
+Yearly lines and areas, running counts and Year-Month retain the full
+sequence. A timeline with 96 populated months should still have 96 months
+when the user changes the series limit. Empty months are not synthesized.
+With a breakdown, rank series by volume across the filtered data and
+group the rest into a separate remainder. It is labelled
 `Other` when that name is unused in the filtered population. If a real value is
 called `Other`, the remainder uses a label such as `Remaining keywords`, with
 a number appended if needed. The legend, table and CSV use the same unique

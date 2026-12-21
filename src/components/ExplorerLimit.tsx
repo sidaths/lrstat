@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { explorerLimitTarget } from '../lib/explorerRules';
+import { usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import type { ExplorerChartConfig } from '../types/photo';
 
 const RANGE_KEYS = [
@@ -13,10 +13,9 @@ interface ExplorerLimitProps {
 }
 
 export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) {
-  // With a breakdown, topN ranks series and xTopN ranks categories.
-  // Without one, topN is the sole category limit.
+  // Year retains its own optional limit even if the breakdown is removed.
   const categories = target === 'categories';
-  const separate = categories && explorerLimitTarget(config) === 'series';
+  const separate = categories && usesSeparateExplorerCategoryLimit(config);
   const id = separate ? 'exp-x-topn' : 'exp-topn';
   const count = separate ? config.xTopN : config.topN;
   const coverage = (separate ? config.xTopPercentile : config.topPercentile) ?? 90;

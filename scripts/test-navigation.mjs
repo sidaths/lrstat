@@ -839,6 +839,40 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   assert.equal(hash(page), normalized);
 });
 
+test('Overview opens with all years and an independent camera limit in Explorer', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await button(page, 'Open Shots per Year by Camera Model in Chart Explorer').click();
+  const categories = page.getByRole('group', { name: 'Category limit mode' });
+  const all = categories.getByRole('button', { name: 'All', pressed: true });
+  const series = page.getByRole('slider', { name: 'Top series' });
+  const years = page.getByRole('slider', { name: 'Top categories' });
+  await all.waitFor();
+  assert.equal(await series.inputValue(), '10');
+  assert.equal(await years.count(), 0);
+  await button(page, 'Show underlying data table').click();
+  const rows = page.locator('.explorer-preview tbody tr td:first-child');
+  const displayed = async () => {
+    await rows.first().waitFor();
+    return [...new Set(await rows.allTextContents())];
+  };
+  const original = await displayed();
+  assert.ok(original.length > 1);
+  await button(categories, 'Top N').click();
+  await years.press('Home');
+  assert.deepEqual(await displayed(), original.slice(0, 1));
+  assert.equal(await series.inputValue(), '10');
+  assert.match(hash(page), /e\.xtop=1(?:&|$)/);
+  await button(categories, 'Percentile').click();
+  await page.getByRole('slider', { name: 'Category coverage' }).press('Home');
+  await page.reload();
+  assert.equal(await page.getByRole('slider', { name: 'Category coverage' }).inputValue(), '50');
+  await button(categories, 'All').click();
+  await all.waitFor();
+  await button(page, 'Show underlying data table').click();
+  assert.deepEqual(await displayed(), original);
+  assert.doesNotMatch(hash(page), /e\.xtop=/);
+});
+
 test('Explorer offers a vertical scale only for counts with a breakdown', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const scale = page.getByRole('group', { name: 'Stack scale' });

@@ -9,7 +9,9 @@ import {
 import {
   CHART_TYPES, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
-import { canLimitExplorerCategories, configureExplorer, explorerLimitTarget, supportsBreakdown } from './explorerRules';
+import {
+  configureExplorer, explorerLimitTarget, supportsBreakdown, usesSeparateExplorerCategoryLimit,
+} from './explorerRules';
 import {
   compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
 } from './dateFilters';
@@ -164,20 +166,22 @@ type ExplorerViewPrefix = 'e' | (typeof alternateViewPrefixes)[number];
 
 function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix) {
   const d = DEFAULT_EXPLORER_CONFIG;
+  const target = explorerLimitTarget(c);
+  const separate = usesSeparateExplorerCategoryLimit(c);
   q.set(`${prefix}.type`, c.chartType, d.chartType);
   q.set(`${prefix}.x`, c.xDim, d.xDim);
   if (c.chartType === 'heatmap') q.set(`${prefix}.y`, c.yDim, d.yDim);
   else if (supportsBreakdown(c.chartType)) {
     q.set(`${prefix}.by`, c.breakdownDim, d.breakdownDim);
-    if (explorerLimitTarget(c) === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
+    if (target === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
   }
   if (linkMetrics.includes(c.metric)) q.set(`${prefix}.m`, c.metric, d.metric);
-  if (explorerLimitTarget(c)) {
+  if (target === 'series' || (target === 'categories' && !separate)) {
     if (c.topMode === 'percentile') q.set(`${prefix}.top`, (c.topPercentile ?? 90) + 'p');
     else if (c.topMode === 'all') q.set(`${prefix}.top`, 'all');
     else q.set(`${prefix}.top`, String(c.topN), String(d.topN));
   }
-  if (explorerLimitTarget(c) === 'series' && canLimitExplorerCategories(c)) {
+  if (separate) {
     if (c.xTopMode === 'percentile') q.set(`${prefix}.xtop`, (c.xTopPercentile ?? 90) + 'p');
     else if (c.xTopN !== undefined) q.set(`${prefix}.xtop`, String(c.xTopN));
   }
@@ -414,8 +418,9 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   if (isMedianChoice(config, median)) config.median = median;
   else if (median) q.warning = true;
   const target = explorerLimitTarget(config);
+  const separate = usesSeparateExplorerCategoryLimit(config);
   const top = q.one(`${prefix}.top`);
-  if (top && target) {
+  if (top && (target === 'series' || (target === 'categories' && !separate))) {
     if (top === 'all' && target === 'categories') {
       config.topMode = 'all';
     } else if (/^[5-9]\dp$/.test(top)) {
@@ -426,7 +431,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     } else q.warning = true;
   }
   const xtop = q.one(`${prefix}.xtop`);
-  if (xtop && target === 'series' && canLimitExplorerCategories(config)) {
+  if (xtop && separate) {
     if (/^[5-9]\dp$/.test(xtop)) {
       config.xTopMode = 'percentile';
       config.xTopPercentile = Number(xtop.slice(0, -1));

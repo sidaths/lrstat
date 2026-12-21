@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
-import { canLimitExplorerCategories, chartIssue, explorerLimitTarget } from '../lib/explorerRules';
+import { chartIssue, explorerLimitTarget, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 
 interface Result {
@@ -57,9 +57,8 @@ export function useExplorerData(config: ExplorerChartConfig, filters: GlobalFilt
   // label with the last result, even if the replacement query fails.
   const current = result?.config === config && result.filters === filters ? result : null;
   const rows = current?.rows ?? noRows;
-  const limitTarget = explorerLimitTarget(config);
-  const rankedCategories = rows.length > 0 && config.metric !== 'cumulative' && limitTarget === 'categories';
-  const rankedPrimary = rows.length > 0 && limitTarget === 'series' && canLimitExplorerCategories(config);
+  const rankedPrimary = rows.length > 0 && usesSeparateExplorerCategoryLimit(config);
+  const rankedCategories = rows.length > 0 && !rankedPrimary && explorerLimitTarget(config) === 'categories';
   let limitNote = '';
   if (rankedCategories && config.topMode !== 'all') {
     limitNote = config.topMode === 'percentile'

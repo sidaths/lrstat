@@ -44,6 +44,37 @@ it('restores and imports each saved chart with its own reference line setting', 
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
 });
 
+it('keeps explicit Year limits in saved charts as the breakdown changes', () => {
+  const current = createDefaultWorkspace();
+  const [saved] = current.savedCharts;
+  const yearly = { ...saved.config, xTopN: 3 };
+  const single = editExplorer(yearly, { chartType: 'bar', breakdownDim: 'none' });
+  expect(single).toMatchObject({ xTopN: 3, topN: saved.config.topN });
+  const json = JSON.stringify({ ...current, savedCharts: [{ ...saved, config: single }] });
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  const [restored] = loadWorkspace().savedCharts;
+  expect(restored.config).toEqual(single);
+  expect(editExplorer(restored.config, { chartType: 'stacked_bar', breakdownDim: 'camera' })).toEqual(yearly);
+});
+
+it('starts Year and Camera Model independently when changing the primary dimension', () => {
+  const [saved] = createDefaultWorkspace().savedCharts;
+  const camera = {
+    ...saved.config, xDim: 'camera', breakdownDim: 'lens', xTopMode: 'percentile', xTopPercentile: 65,
+  } as const;
+  const annual = editExplorer(camera, { xDim: 'year' });
+  expect(annual.xTopMode).toBeUndefined();
+  expect(annual.xTopN).toBeUndefined();
+  expect(annual.topN).toBe(camera.topN);
+
+  const limited = editExplorer(camera, { xDim: 'year', xTopN: 2 });
+  expect(limited.xTopN).toBe(2);
+  expect(editExplorer(limited, { xDim: 'camera' }).xTopN).toBeUndefined();
+  const regrouped = editExplorer(limited, { xDim: 'lens' });
+  expect(regrouped).toMatchObject({ breakdownDim: 'none', topMode: 'all' });
+  expect(regrouped.xTopN).toBeUndefined();
+});
+
 it('restores and imports four saved views in order with their own limits and active selection', () => {
   const current = createDefaultWorkspace();
   const [chart, legacy] = current.savedCharts;

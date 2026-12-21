@@ -63,7 +63,6 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
 }
 
 const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
-  'year',
   'year_month',
   'month',
   'day_of_week',
@@ -88,6 +87,7 @@ export function canLimitExplorerCategories(
   if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
     return false;
   }
+  if (xDim === 'year') return chartType === 'bar' || chartType === 'hbar' || chartType.startsWith('stacked_');
   if (FIXED_CATEGORY_DIMS.has(xDim) || xDim.endsWith('_bucket')) {
     return false;
   }
@@ -100,6 +100,12 @@ export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'ca
   if (chartType === 'heatmap') return null;
   if (supportsBreakdown(chartType) && breakdownDim !== 'none' && breakdownDim !== xDim) return 'series';
   return canLimitExplorerCategories(config) ? 'categories' : null;
+}
+
+// Older single-axis Year charts can carry an inactive topN. Use xTop for
+// explicit Year limits so those charts still include every year.
+export function usesSeparateExplorerCategoryLimit(config: ExplorerChartConfig): boolean {
+  return canLimitExplorerCategories(config) && (config.xDim === 'year' || explorerLimitTarget(config) === 'series');
 }
 
 export function normalizeLimitCount(value: number, target: 'series' | 'categories'): number {
@@ -120,7 +126,7 @@ export function normalizeExplorerLimits(config: ExplorerChartConfig): ExplorerCh
   }
   if (next.topMode === 'all' && target === 'series') delete next.topMode;
 
-  if (target !== 'series' || !canLimitExplorerCategories(next)) {
+  if (!usesSeparateExplorerCategoryLimit(next)) {
     delete next.xTopN;
     delete next.xTopMode;
     delete next.xTopPercentile;
@@ -150,8 +156,24 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
 export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
+  const updated = { ...config, ...patch };
+  if ((config.xDim === 'year') !== (updated.xDim === 'year')) {
+    updated.xTopN = patch.xTopN;
+    updated.xTopMode = patch.xTopMode;
+    updated.xTopPercentile = patch.xTopPercentile;
+  }
+  const next = configureExplorer(updated);
+  // Year keeps its limit in xTop even if the breakdown is removed. If
+  // Camera Model replaces Year and its matching breakdown disappears,
+  // the series budget must not become a limit on the new primary axis.
+  if (next.xDim === 'year') return next;
+  if (config.xDim === 'year') {
+    if (explorerLimitTarget(next) === 'categories' && patch.topMode === undefined && patch.topN === undefined) {
+      next.topMode = 'all';
+    }
+    return next;
+  }
   const from = explorerLimitTarget(config);
-  const next = configureExplorer({ ...config, ...patch });
   const to = explorerLimitTarget(next);
   if (from === 'series' && to === 'categories') {
     if (config.xTopMode === 'percentile') {
