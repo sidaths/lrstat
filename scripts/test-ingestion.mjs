@@ -158,6 +158,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     await page.goto(origin);
     if (recover) {
       await page.locator('.welcome-actions').waitFor();
+      await page.waitForFunction(() => !!localStorage.getItem('lrstat.workspace.v1'));
       await page.evaluate(() => {
         const saved = JSON.parse(localStorage.getItem('lrstat.workspace.v1'));
         saved.cleanupRules.camera.regexes.push({
@@ -180,7 +181,10 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     }
     await dialog.locator('input[type=file]').setInputFiles(path);
     if (path === catalog && !recover) {
-      await dialog.getByRole('heading', { name: 'Importing Lightroom Catalog' }).waitFor();
+      await Promise.all([
+        dialog.getByRole('heading', { name: 'Importing Lightroom Catalog' }).waitFor(),
+        page.waitForFunction(() => typeof window.resumeScan === 'function'),
+      ]);
       assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Opening Lightroom catalog');
       await page.evaluate(() => window.resumeScan());
     }

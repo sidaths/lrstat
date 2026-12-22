@@ -409,18 +409,25 @@ async function autoplayPage(t) {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   }
   async function advanceTo(id) {
-    // Seek close to the end of the native animation. Leave the hand-off,
-    // fast scroll and settling to the browser.
-    await page.waitForFunction(() => !document.querySelector('.carousel-track').style.scrollSnapType);
-    const jump = await track.evaluate(async el => {
-      const slide = el.querySelector('[data-active=true]');
+    // Seek and subscribe in one frame. Leave the hand-off, fast scroll
+    // and settling to Chrome, with a deadline even if finish never fires.
+    const handoff = await page.waitForFunction(() => {
+      const el = document.querySelector('.carousel-track');
       const [drift] = el.getAnimations();
-      if (drift.playState !== 'running') throw new Error('Autoplay should be running');
+      if (el.style.scrollSnapType || drift?.playState !== 'running' || drift.pending) return false;
+      const slide = el.querySelector('[data-active=true]');
       drift.currentTime = drift.effect.getTiming().duration - 100;
       const left = slide.getBoundingClientRect().left;
-      await new Promise(resolve => drift.addEventListener('finish', resolve, { once: true }));
-      return slide.getBoundingClientRect().left - left;
-    });
+      const result = {};
+      drift.addEventListener('finish', () => {
+        result.jump = slide.getBoundingClientRect().left - left;
+      }, { once: true });
+      drift.addEventListener('cancel', () => { result.cancelled = true; }, { once: true });
+      return result;
+    }, undefined, { timeout: 2500 });
+    await page.waitForFunction(result => result.cancelled || 'jump' in result, handoff, { timeout: 2500 });
+    const { jump } = await handoff.jsonValue();
+    assert.notEqual(jump, undefined, 'Autoplay cancelled before hand-off');
     assert.ok(Math.abs(jump) < 3, `Drift jumped ${jump}px on hand-off to scrolling`);
     await page.waitForFunction(expected => {
       const track = document.querySelector('.carousel-track');
@@ -434,21 +441,37 @@ async function autoplayPage(t) {
 test('welcome autoplay freezes the drift on the live chart and resumes from that position', async t => {
   const { page, active, track, pointAt, advanceTo } = await autoplayPage(t);
   const label = active.getByText('Paused', { exact: true });
-  const position = async () => (await active.boundingBox()).x;
-  const start = await position();
-  await page.waitForTimeout(650);
-  const moving = await position();
-  assert.ok(start - moving > 1 && start - moving < 15, 'the active slide should drift slowly left');
+  const drift = await page.waitForFunction(() => {
+    const [animation] = document.querySelector('.carousel-track').getAnimations();
+    return animation?.playState === 'running' && !animation.pending && animation;
+  });
+  const sample = () => active.evaluate((slide, animation) => ({
+    left: slide.getBoundingClientRect().left, time: animation.currentTime, frame: document.timeline.currentTime,
+  }), drift);
+  const waitForMovement = time => page.waitForFunction(({ drift, time }) => {
+    if (drift.playState === 'idle') throw new Error('Drift was cancelled');
+    return drift.currentTime >= time + 250;
+  }, { drift, time }, { timeout: 2500 });
+  const start = await sample();
+  await waitForMovement(start.time);
+  const moving = await sample();
+  // Keep the same speed bounds even when Chrome skips a few frames.
+  const distance = (start.left - moving.left) * 650 / (moving.frame - start.frame);
+  assert.ok(distance > 1 && distance < 15, 'the active slide should drift slowly left');
   await pointAt(active.locator('.carousel-chart-wrap'));
   await label.waitFor({ timeout: 1500 });
-  const stopped = await position();
-  await page.waitForTimeout(400);
-  assert.ok(Math.abs(await position() - stopped) < 1);
-  assert.equal(await track.evaluate(el => el.getAnimations()[0].playState), 'paused');
+  await page.waitForFunction(drift => drift.playState === 'paused' && !drift.pending, drift);
+  const stopped = await sample();
+  // The page timeline advances while this animation stays frozen.
+  await page.waitForFunction(frame => document.timeline.currentTime >= frame + 400, stopped.frame);
+  const paused = await sample();
+  assert.equal(paused.time, stopped.time);
+  assert.ok(Math.abs(paused.left - stopped.left) < 1);
+  assert.equal(await track.evaluate((el, animation) => el.getAnimations()[0] === animation, drift), true);
   await pointAt(active.locator('h4'));
   await label.waitFor({ state: 'hidden' });
-  await page.waitForTimeout(400);
-  assert.ok(await position() < stopped - 1, 'leaving the chart must continue the same drift');
+  await waitForMovement(stopped.time);
+  assert.ok((await sample()).left < stopped.left - 1, 'leaving the chart must continue the same drift');
   await advanceTo('isoByHour');
 
   const chart = await active.locator('.carousel-chart-wrap').boundingBox();

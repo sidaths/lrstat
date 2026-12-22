@@ -46,11 +46,12 @@ async function mapPage(t, canvas, { pageOptions, routeExternal = route => route.
 
 async function openMap(t, canvas, query = '', options = {}) {
   const { page, errors } = await mapPage(t, canvas, options);
+  if (options.clock) await page.clock.install();
   await page.goto(origin + (query.startsWith('/#/') ? query : '/scripts/map-viewport.html' + query));
   const stage = page.locator('.gps-map-stage');
   const button = name => page.getByRole('button', { name, exact: true });
   const subtitle = page.locator('.world-map-card .card-subtitle');
-  const waitForItems = n => subtitle.filter({ hasText: `${n} item${n === 1 ? '' : 's'} in view` }).waitFor();
+  const waitForItems = n => subtitle.filter({ hasText: `· ${n} item${n === 1 ? '' : 's'} in view` }).waitFor();
   await stage.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').waitFor();
 
   if (canvas) {
@@ -147,7 +148,9 @@ for (const hasTouch of [false, true]) {
     await page.setViewportSize(hasTouch ? { width: 844, height: 390 } : { width: 600, height: 900 });
     await page.waitForFunction(() => {
       const map = document.querySelector('.gps-map-stage .world-map-canvas');
-      return map?.querySelector('canvas')?.clientWidth === map?.clientWidth;
+      const image = map?.querySelector('canvas');
+      return !!image && map.clientWidth > 0 && map.clientHeight > 0 &&
+        image.clientWidth === map.clientWidth && image.clientHeight === map.clientHeight;
     });
     await button('Exit full screen for World Photo Coverage').click();
     await credit.waitFor();
@@ -264,7 +267,7 @@ for (const renderer of ['MapLibre', 'ECharts']) {
 
   test(`${renderer} restores Travel history without recording layout changes`, async t => {
     const canvas = renderer === 'ECharts';
-    const { page, errors, stage, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark');
+    const { page, errors, stage, button, waitForItems } = await openMap(t, canvas, '?dateline#bookmark', { clock: canvas });
     const changes = () => page.evaluate(() => window.travelChanges);
     const pressed = name => button(name).getAttribute('aria-pressed');
     assert.equal(await pressed('Clusters'), 'true');
@@ -318,19 +321,21 @@ for (const renderer of ['MapLibre', 'ECharts']) {
 
     if (canvas) {
       // Traverse before the wheel debounce can commit. A stale timer
-      // would overwrite the new camera and remove Forward.
+      // would overwrite the new camera and remove Forward. Freeze time
+      // across Back so a slow history traversal cannot lose that race.
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 5000)));
       await page.evaluate(() => {
         window.getChart().dispatchAction({
           type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: 30, dy: 0,
         });
-        history.back();
       });
-      await page.waitForFunction(() => history.state.bounds === null);
-      // The count query settles after the wheel timer would have run.
-      await page.waitForFunction(() =>
-        window.getChart().getOption().geo[0].zoom < 1.2 &&
-        document.querySelector('.world-map-card .card-subtitle').textContent.includes(' in view')
-      );
+      await page.goBack();
+      assert.equal(await page.evaluate(() => history.state.bounds), null);
+      // Cross the 200 ms wheel debounce even if a cached count is ready.
+      await page.clock.runFor(300);
+      await page.clock.resume();
+      await page.waitForFunction(() => window.getChart().getOption().geo[0].zoom < 1.2);
+      await waitForItems(3);
       await page.goForward();
       assert.deepEqual(await page.evaluate(() => history.state.bounds), zoomed);
     }
@@ -574,7 +579,7 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     const mapMode = (scope, mode) => button(scope.getByRole('group', { name: 'Chart view' }), mode);
     const zoom = scope => scope.locator('.gps-map-stage').getAttribute('data-zoom');
     const readyCountries = scope => scope.locator('.card-subtitle').filter({ hasText: /1 country · click again/ }).waitFor();
-    const readyClusters = scope => scope.locator('.card-subtitle').filter({ hasText: /items? in view/ }).waitFor();
+    const readyClusters = scope => scope.locator('.card-subtitle').filter({ hasText: /\d items? in view/ }).waitFor();
     const checkHeader = async scope => {
       const header = scope.locator('.card-header');
       assert.ok(await header.evaluate(el => {
@@ -695,7 +700,7 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     const { page, errors } = await mapPage(t, canvas);
     const button = name => page.getByRole('button', { name, exact: true });
     await page.goto(origin + '/#/travel?sample=1&v.map=gps&v.view=49,56,-5,2');
-    const ready = () => page.locator('.world-map-card .card-subtitle').filter({ hasText: /items? in view/ }).waitFor();
+    const ready = () => page.locator('.world-map-card .card-subtitle').filter({ hasText: /\d items? in view/ }).waitFor();
     await ready();
     await button('Open World Photo Coverage in Chart Explorer').click();
     const preview = page.locator('.explorer-preview .world-map-card');

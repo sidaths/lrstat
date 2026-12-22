@@ -68,6 +68,7 @@ export function registerMappingTests({ test, openSampleCameras, readWorkspace, f
     const input = panel.getByLabel('Crop factor', { exact: true });
     const save = button(panel, 'Save global override');
     await input.fill('0');
+    await panel.getByRole('alert').filter({ hasText: /enter a crop factor/i }).waitFor();
     assert.ok(await save.isDisabled());
     assert.deepEqual(await readWorkspace(page), before);
     await input.fill('1.2');
@@ -95,6 +96,7 @@ export function registerMappingTests({ test, openSampleCameras, readWorkspace, f
     const sample = await openSampleCameras(t);
     const panel = await openMergedPair(sample, 'Crop Factors');
     const sony = button(panel, 'Set crop factor ILCE-7RM3');
+    const editor = panel.getByRole('form', { name: 'Set crop factor', exact: true });
     const match = panel.getByLabel('Match camera');
     const input = panel.getByLabel('Crop factor', { exact: true });
     const save = button(panel, 'Save global override');
@@ -105,6 +107,7 @@ export function registerMappingTests({ test, openSampleCameras, readWorkspace, f
       await match.selectOption(key);
       await input.fill(value);
       await save.click();
+      await editor.waitFor({ state: 'hidden' });
       await panel.getByRole('button', { name: 'Undo', disabled: false }).waitFor();
     }
     await sony.click();

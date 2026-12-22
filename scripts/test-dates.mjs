@@ -74,10 +74,13 @@ test('a partial date stops counts and keyboard Apply until explicitly cleared', 
     const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
     const query = duckdbEngine.queryFilterCount.bind(duckdbEngine);
     window.previewCalls = [];
-    duckdbEngine.queryFilterCount = async filters => {
+    duckdbEngine.queryFilterCount = filters => {
       window.previewCalls.push([filters.dateFrom, filters.dateTo, filters.yearFrom, filters.yearTo]);
       if (filters.dateFrom === '2023-02-01') {
-        await new Promise(resolve => { window.releaseDatePreview = resolve; });
+        const held = Promise.withResolvers();
+        window.releaseDatePreview = held.resolve;
+        window.datePreviewResult = held.promise.then(() => query(filters));
+        return window.datePreviewResult;
       }
       return query(filters);
     };
@@ -96,8 +99,13 @@ test('a partial date stops counts and keyboard Apply until explicitly cleared', 
   assert.equal(hash(page), '#/overview?sample=1&y=2023');
   await total(page, '532');
 
-  await page.evaluate(() => window.releaseDatePreview());
+  await page.evaluate(async () => {
+    window.releaseDatePreview();
+    await window.datePreviewResult;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   await picker.status('Complete or clear the date');
+  assert.equal(await picker.apply.isDisabled(), true);
   assert.deepEqual(await page.evaluate(() => window.previewCalls), [['2023-02-01', '2023-12-31', null, null]]);
 
   // Explicitly empty the Start date to keep only the end bound.

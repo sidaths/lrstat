@@ -167,20 +167,29 @@ for (const touch of [false, true]) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     if (touch) await page.setViewportSize({ width: 320, height: 900 });
     await page.getByRole('button', { name: /Go to slide .*Where do my photos cluster/ }).click();
-    const plot = page.locator('[data-slide="clusters"] .chart-host');
-    await plot.locator('canvas').first().waitFor();
+    const selector = '[data-slide="clusters"][data-active="true"] .chart-host';
+    const plot = page.locator(selector);
     await plot.scrollIntoViewIfNeeded();
-    const point = await plot.evaluate(async el => {
-      const { echarts } = await import('/src/lib/echartsCore.ts');
-      const chart = echarts.getInstanceByDom(el);
-      const { series, geo } = chart.getOption();
-      // This isolated point is near the right edge, even on a phone.
-      const sydney = series[0].data.find(d => d.city === 'Sydney');
-      const [x, y] = chart.convertToPixel({ geoIndex: 0 }, sydney.value);
-      const rect = el.getBoundingClientRect();
-      window.clusterView = () => chart.getOption().geo[0];
-      return { x: rect.x + x, y: rect.y + y, zoom: geo[0].zoom, labels: series[0].label?.show };
-    });
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    let point;
+    try {
+      const hit = await page.waitForFunction(({ core: { echarts }, selector }) => {
+        const el = document.querySelector(selector);
+        const chart = el && echarts.getInstanceByDom(el);
+        const series = chart?.getOption()?.series?.[0];
+        // This isolated point is near the right edge, even on a phone.
+        const sydney = series?.data?.find(d => d.city === 'Sydney');
+        if (!sydney || !chart.getZr().animation.isFinished()) return false;
+        const [x, y] = chart.convertToPixel({ geoIndex: 0 }, sydney.value);
+        const rect = el.getBoundingClientRect();
+        window.clusterView = () => chart.getOption().geo[0];
+        return { x: rect.x + x, y: rect.y + y, zoom: window.clusterView().zoom, labels: series.label?.show };
+      }, { core, selector });
+      point = await hit.jsonValue();
+      await hit.dispose();
+    } finally {
+      await core.dispose();
+    }
     assert.ok(!point.labels);
     if (touch) await page.touchscreen.tap(point.x, point.y);
     else await page.mouse.move(point.x, point.y);
@@ -525,7 +534,7 @@ test('the Dates picker never publishes an inverted range and supports exact cale
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
   await startDate.fill('2025-01-01');
   await endDate.fill('2023-12-31');
-  assert.equal(await button(page, 'Apply').isDisabled(), true);
+  await dialog.getByRole('button', { name: 'Apply', exact: true, disabled: true }).waitFor();
   await startDate.fill('2022-01-01');
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&y=2022-2023');
@@ -869,7 +878,7 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   await page.reload();
   await selected('100%');
   await page.locator('#exp-save-title').fill('Lens shares');
-  await button(page, 'Save').click();
+  await saveToBoard(page, 'Lens shares');
   await link(page, 'Custom Board').click();
   await button(page, 'Open Lens shares in Chart Explorer').click();
   await selected('100%');
@@ -1113,8 +1122,7 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   await page.reload();
   assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
   await page.locator('#exp-save-title').fill('Camera usage test');
-  await button(page, 'Save').click();
-  await page.getByText('Saved "Camera usage test" to Custom Board', { exact: true }).waitFor();
+  await saveToBoard(page, 'Camera usage test');
   await link(page, 'Custom Board').click();
   await page.reload();
   await button(page, 'Open Camera usage test in Chart Explorer').click();
@@ -1187,7 +1195,7 @@ for (const [tab, title, fixedX, fixedY] of [
       source.cells.map(([x, y, count]) => `"${x}","${y}",${count},${count}`));
 
     await page.locator('#exp-save-title').fill('Saved heatmap');
-    await button(page, 'Save').click();
+    await saveToBoard(page, 'Saved heatmap');
     await link(page, 'Custom Board').click();
     const card = page.locator('section.card').filter({
       has: page.getByRole('heading', { name: 'Saved heatmap', exact: true }),
@@ -1259,7 +1267,7 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   await page.reload();
   assert.equal(await iso.isChecked(), true);
   await page.locator('#exp-save-title').fill('Monthly exposure');
-  await button(page, 'Save').click();
+  await saveToBoard(page, 'Monthly exposure');
   await chooseMetric('pick_rate');
   assert.equal(await page.locator('#exp-median').count(), 0);
   assert.doesNotMatch(hash(page), /e\.median/);
@@ -1372,16 +1380,19 @@ test('a map link preserves the applied date-line rectangle independently of the 
   const area = 'bbox=-15.1234567890123,30,170,-170';
   const startHash = '#/travel?sample=1&' + area + '&v.view=-25,40,165,-165';
   const page = await start(t, startHash);
-  await page.locator('.gps-map-stage canvas').first().waitFor();
+  const map = page.locator('.gps-map-stage canvas').first();
+  const locationNames = pressed => page.getByRole('button', { name: 'Location Names', exact: true, pressed });
+  await map.waitFor();
   await button(page, 'Location Names').click();
+  await locationNames(true).waitFor();
   assert.equal(hash(page), startHash + '&v.by=source');
   await link(page, 'Gear & Optics').click();
   assert.equal(hash(page), '#/gear?sample=1&' + area);
   await page.goBack();
-  await page.locator('.gps-map-stage canvas').first().waitFor();
-  assert.equal(await button(page, 'Location Names').getAttribute('aria-pressed'), 'true');
+  await locationNames(true).waitFor();
+  await map.waitFor();
   await page.goBack();
-  await page.waitForFunction(() => location.hash.endsWith('165,-165'));
+  await locationNames(false).waitFor();
   assert.equal(hash(page), startHash);
   await page.goForward();
   await page.goForward();
@@ -1450,7 +1461,7 @@ test('an explicit camera brand absorbs covered bodies in the picker and on histo
   const canon = picker.getByRole('checkbox', { name: /^Canon \d/ });
   const body = picker.getByRole('checkbox', { name: /^Canon EOS 5D/ });
   await canon.check();
-  assert.equal(await body.isDisabled(), true);
+  await picker.getByRole('checkbox', { name: /^Canon EOS 5D/, disabled: true }).waitFor();
   assert.equal(await body.isChecked(), true);
   await button(page, 'Apply').click();
   assert.equal(hash(page), compact);
@@ -1730,12 +1741,15 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   assert.equal(value('count_unit'), 'keyword assignments');
   assert.equal(value('denominator_scope'), 'within_year');
   assert.equal(values.at(-1), value('row_count') + ' of ' + value('denominator_count'));
-  await page.locator('#exp-save-title').fill('Tag shares');
-  await button(page, 'Save').click();
+  const title = 'Tag shares';
+  await page.locator('#exp-save-title').fill(title);
+  await saveToBoard(page, title);
   await link(page, 'Custom Board').click();
-  await row.waitFor();
-  assert.deepEqual(await headers(), expected);
-  assert.deepEqual(await row.locator('td').allTextContents(), values);
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const savedRow = card.locator('tbody tr').first();
+  await savedRow.waitFor();
+  assert.deepEqual(await card.locator('thead th').allTextContents(), expected);
+  assert.deepEqual(await savedRow.locator('td').allTextContents(), values);
 });
 
 test('a late-page preset follows its link across tabs, return visits and reshuffles', async t => {
@@ -1744,10 +1758,18 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   const next = button(page, 'Next preset page');
   const prev = button(page, 'Previous preset page');
   await pager.waitFor();
-  for (let i = 0; i < 3 && await next.isEnabled(); i++) await next.click();
+  const [initialPage, pageCount] = (await pager.locator('.chart-legend-pager-label').innerText()).split('/').map(Number);
+  const latePage = Math.min(initialPage + 3, pageCount);
+  const waitForPage = number => pager.getByText(`${number} / ${pageCount}`, { exact: true }).waitFor();
+  for (let i = initialPage + 1; i <= latePage; i++) {
+    await next.click();
+    await waitForPage(i);
+  }
   const late = await page.locator('.preset-chip:not(.is-active)').first().locator('span').first().innerText();
-  const latePage = await pager.innerText();
-  for (let i = 0; i < 3 && await prev.isEnabled(); i++) await prev.click();
+  for (let i = latePage - 1; i >= Math.max(1, latePage - 3); i--) {
+    await prev.click();
+    await waitForPage(i);
+  }
   assert.equal(await button(page, late).count(), 0);
   await selectPreset(page, late);
   const selected = p => p.locator('.preset-list').getByRole('button', {
@@ -1756,12 +1778,13 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   await selected(page);
   const route = hash(page);
   await prev.click();
+  await waitForPage(latePage - 1);
   assert.equal(await button(page, late).count(), 0, 'manual paging stays possible');
   await link(page, 'Overview').click();
   await active(page, 'Overview');
   await link(page, 'Chart Explorer').click();
   await selected(page);
-  assert.equal(await pager.innerText(), latePage);
+  assert.equal((await pager.innerText()).trim(), `${latePage} / ${pageCount}`);
   await page.reload();
   await selected(page);
   await selected(await start(t, route));
@@ -1834,12 +1857,14 @@ test('a delayed Explorer save leaves a replacement preset and its new title alon
   const title = page.getByRole('textbox', { name: 'Card title' });
   const width = button(page, 'Saved card width');
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const save = button(page, 'Save');
   await title.fill('My comparison');
   await width.click();
   await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
 
   await holdWorkspaceLock(page, async () => {
-    await button(page, 'Save').click();
+    await save.click();
+    await save.and(page.locator(':disabled')).waitFor();
     await selectPreset(page, 'Pick Rate by Lens');
     await button(dialog, 'Load preset').click();
     await page.getByRole('group', { name: 'Culling rate' }).waitFor();
@@ -1847,7 +1872,7 @@ test('a delayed Explorer save leaves a replacement preset and its new title alon
     // The same text now belongs to a different draft.
     await title.fill('My comparison');
   });
-  await page.getByRole('button', { name: 'Save', exact: true, disabled: false }).waitFor();
+  await save.and(page.locator(':enabled')).waitFor();
   const card = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).savedCharts.at(-1));
   assert.equal(card.title, 'My comparison');
   assert.equal(card.width, 'two_thirds');
@@ -1896,8 +1921,7 @@ test('switching a preset view and saving edits both allow loading a preset witho
   await page.getByRole('textbox', { name: 'Card title' }).fill(title);
   await button(page, 'Saved card width').click();
   await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
-  await button(page, 'Save').click();
-  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+  await saveToBoard(page, title);
   await page.goBack();
   await selectedTab('View 2');
   await selectPreset(page, 'Photo Locations');
@@ -1967,8 +1991,8 @@ test('Forward to a saved panel stays clean after visiting an earlier draft', asy
   assert.equal(hash(page), savedPanel);
 
   await selectPreset(page, 'Photo Locations');
-  assert.equal(await page.getByRole('dialog', { name: 'Replace unsaved chart?' }).count(), 0);
   await selected('World Map');
+  assert.equal(await dialog.count(), 0);
 });
 
 for (const [description, edit] of [
@@ -2096,7 +2120,7 @@ test('Series Order rearranges focal ranges without changing cameras, percentages
   await page.reload();
   assert.deepEqual(await stack(plot, '151–200 mm'), reversed);
   await page.locator('#exp-save-title').fill('Focal ranges');
-  await button(page, 'Save').click();
+  await saveToBoard(page, 'Focal ranges');
   await link(page, 'Custom Board').click();
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
   assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
@@ -3482,8 +3506,7 @@ test('Custom Board reuses counts across scales and series order until a query li
     '&e.alt.series=dim_desc&e.alt2.xtop=1');
   const title = 'Counts by camera';
   await page.locator('#exp-save-title').fill(title);
-  await button(page, 'Save').click();
-  await page.getByText(`Saved "${title}" to Custom Board`).waitFor();
+  await saveToBoard(page, title);
   await link(page, 'Custom Board').click();
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const views = card.getByRole('group', { name: 'Chart view' });
@@ -3529,7 +3552,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   await pressed(scale, '100%');
   await tab('View 1', true).waitFor();
   await checkDefaultName('View 1');
-  assert.equal(await viewName.isDisabled(), true);
+  await viewName.and(page.locator(':disabled')).waitFor();
   await button(page, 'Add view').press('Enter');
   await viewName.and(page.locator(':focus')).waitFor();
   await tab('View 2', true).waitFor();
@@ -3594,7 +3617,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   await pressed(rate, '3★+');
   await checkSaveSettings();
 
-  await button(page, 'Save').click();
+  await saveToBoard(page, title);
   await link(page, 'Custom Board').click();
   const card = page.locator('section.card').filter({
     has: page.getByRole('heading', { name: title, exact: true }),
@@ -3623,19 +3646,20 @@ test('custom chart views keep independent edits, labels and the active view on a
   await tab(second, true).waitFor();
   assert.equal(await editor.getByRole('tab').count(), 1);
   assert.equal(await viewName.inputValue(), second);
-  assert.equal(await viewName.isDisabled(), true);
+  await viewName.and(page.locator(':disabled')).waitFor();
   await chartView.waitFor({ state: 'hidden' });
   await pressed(rate, '3★+');
   assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), '2025-2026');
 
   await page.reload();
   await tab(second, true).waitFor();
-  assert.equal(await viewName.isDisabled(), true);
+  await viewName.and(page.locator(':disabled')).waitFor();
   assert.equal(await viewName.inputValue(), second);
   await button(page, 'Add view').press('Enter');
   await viewName.and(page.locator(':focus')).waitFor();
   await tab(second).click();
-  assert.equal(await viewName.isEnabled(), true);
+  await tab(second, true).waitFor();
+  await viewName.and(page.locator(':enabled')).waitFor();
   assert.equal(await viewName.inputValue(), second);
 });
 
@@ -3676,7 +3700,7 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   await page.getByRole('checkbox', { name: /custom view names/ }).check();
   assert.match(await preview.inputValue(), /e.label1=Kit&e.label2=Places/);
   await page.keyboard.press('Escape');
-  await button(page, 'Save').click();
+  await saveToBoard(page, 'Kit / Places');
   await link(page, 'Custom Board').click();
   await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
   await button(page, 'View Kit / Places full screen').click();
@@ -3768,26 +3792,27 @@ test('a completed keyboard switch does not refocus another view on Back', async 
 
 test('a custom chart view with an invalid alternate cannot be saved until repaired or removed', async t => {
   const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=heatmap&e.alt.x=hour&e.alt.y=hour');
+  const save = button(page, 'Save');
   await page.getByText(/Check View 2 before saving/).waitFor();
-  assert.equal(await button(page, 'Save').isDisabled(), true);
+  await save.and(page.locator(':disabled')).waitFor();
   const views = page.getByRole('group', { name: 'Chart view', exact: true });
   await button(views, 'View 2').click();
   await page.getByText(/Choose different dimensions for the two heatmap axes/).waitFor();
   await button(page, 'Remove view').click();
   await page.getByRole('tab', { name: 'View 1', selected: true, exact: true }).waitFor();
-  assert.equal(await button(page, 'Save').isEnabled(), true);
+  await save.and(page.locator(':enabled')).waitFor();
 });
 
 test('switching custom chart views preserves cards added or deleted in another tab', async t => {
   const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=line');
-  await button(page, 'Save').click();
+  await saveToBoard(page, 'View 1 / View 2');
   await link(page, 'Custom Board').click();
   const views = page.getByRole('group', { name: 'Chart view', exact: true });
   await views.waitFor();
   const other = await page.context().newPage();
   await other.goto(origin + '/#/explorer?sample=1');
   await other.locator('#exp-save-title').fill('Another card');
-  await button(other, 'Save').click();
+  await saveToBoard(other, 'Another card');
   await link(other, 'Custom Board').click();
   await other.getByRole('heading', { name: 'Another card' }).waitFor();
   await button(views, 'View 2').click();
@@ -3925,10 +3950,10 @@ test('the final generated tab name stays a placeholder when saving a single char
   const page = await start(t, '#/explorer?sample=1&e.view=1');
   await button(page, 'Remove view').click();
   await page.getByRole('tab', { name: 'View 2', selected: true }).waitFor();
-  assert.equal(await page.locator('#exp-view-name').isDisabled(), true);
+  await page.locator('#exp-view-name:disabled').waitFor();
   const title = await page.locator('.explorer-preview .card-title').first().textContent();
   assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), title);
-  await button(page, 'Save').click();
+  await saveToBoard(page, title);
   await link(page, 'Custom Board').click();
   await page.getByRole('heading', { name: title, exact: true }).first().waitFor();
 });
@@ -3967,7 +3992,7 @@ test('four custom views keep their limits, fit a half-width card, and save after
     await tab(name, true).waitFor();
   }
   assert.deepEqual(await editor.getByRole('tab').allTextContents(), names);
-  assert.equal(await add.isDisabled(), true);
+  await add.and(page.locator(':disabled')).waitFor();
 
   await tab(names[3]).press('ArrowLeft');
   await tab(names[2], true).and(page.locator(':focus')).waitFor();
@@ -3978,7 +4003,7 @@ test('four custom views keep their limits, fit a half-width card, and save after
 
   const saveAs = async title => {
     await page.locator('#exp-save-title').fill(title);
-    await button(page, 'Save').click();
+    await saveToBoard(page, title);
     await link(page, 'Custom Board').click();
     return page.locator('section.card').filter({
       has: page.getByRole('heading', { name: title, exact: true }),
@@ -4013,7 +4038,7 @@ test('four custom views keep their limits, fit a half-width card, and save after
   const survivors = [0, 2, 3];
   const remaining = survivors.map(index => names[index]);
   assert.deepEqual(await editor.getByRole('tab').allTextContents(), remaining);
-  assert.equal(await add.isEnabled(), true);
+  await add.and(page.locator(':enabled')).waitFor();
 
   const revised = 'Three kit views';
   const revisedCard = await saveAs(revised);
@@ -4076,7 +4101,7 @@ test('Develop crop Table and Plot share rows and the selected view survives navi
   await page.setViewportSize({ width: 320, height: 750 });
   assert.ok(await card.locator('.card-header').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await button(card, `View ${title} full screen`).click();
-  await card.locator('.chart-host canvas').first().waitFor();
+  await card.and(page.locator('.is-fullscreen')).locator('.chart-host canvas').first().waitFor();
   await page.keyboard.press('Escape');
   await button(card, `View ${title} full screen`).waitFor();
 });
@@ -4103,10 +4128,10 @@ test('Develop opens the selected crop scatter with both views and saves it to Cu
   await tab('Table').click();
   await preview.locator('tbody tr').nth(14).waitFor();
   await tab('Plot').click();
+  await tab('Plot', true).waitFor();
   const title = 'Lens crop comparison';
   await page.locator('#exp-save-title').fill(title);
-  await button(page, 'Save').click();
-  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+  await saveToBoard(page, title);
   await link(page, 'Custom Board').click();
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const selected = name => card.getByRole('button', { name, exact: true, pressed: true });

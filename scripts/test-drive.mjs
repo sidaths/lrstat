@@ -413,6 +413,7 @@ test('a stale workspace response from another tab cannot replace persisted setti
   const other = await tab('/mock-session');
   await seed(other, 'A');
   const page = await tab();
+  await page.waitForFunction(key => !!localStorage.getItem(key), workspaceKey);
   const storage = () => page.evaluate(key => localStorage.getItem(key), workspaceKey);
   const before = await storage();
   assert.ok(JSON.parse(before).savedCharts.length);
@@ -500,13 +501,32 @@ test('pagination follows an empty page and a newer refresh wins over an older li
   const other = await tab('/mock-session');
   await seed(other, 'A');
   const page = await tab();
+  await page.evaluate(async () => {
+    const { GoogleDriveProvider } = await import('/src/lib/cloudStorage/googleDriveProvider.ts');
+    const listWorkspaces = GoogleDriveProvider.prototype.listWorkspaces;
+    GoogleDriveProvider.prototype.listWorkspaces = function (connection, signal) {
+      GoogleDriveProvider.prototype.listWorkspaces = listWorkspaces;
+      // Deliver the first list to the hook despite refresh cancellation.
+      // Keep the provider's account and deadline checks in place.
+      const result = listWorkspaces.call(this, connection);
+      window.staleWorkspaceList = { result, signal };
+      return result;
+    };
+  });
   await openDrive(page);
   await showWorkspaces(page);
   await delayed.started.promise;
   await page.getByRole('button', { name: 'Save workspace', exact: true }).click();
   await page.getByText('Older workspace', { exact: true }).waitFor();
   delayed.release.resolve();
-  await page.waitForLoadState('networkidle');
+  const staleList = await page.evaluate(async () => {
+    const { result, signal } = window.staleWorkspaceList;
+    const items = await result;
+    // Allow the hook's continuation and any resulting render before checking the list.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { aborted: signal.aborted, names: items.map(item => item.workspaceName) };
+  });
+  assert.deepEqual(staleList, { aborted: true, names: ['Stale list workspace'] });
   assert.equal(await page.getByText('Stale list workspace', { exact: true }).count(), 0);
   assert.equal(await page.getByText('Saved workspace', { exact: true }).count(), 1);
   const tokens = requests.filter(r => r.url.searchParams.has('pageToken'))

@@ -132,8 +132,7 @@ export function registerWorkspaceRecoveryTests({
     await form.getByLabel('Pattern', { exact: true }).fill('^Single model$');
     await form.getByLabel('Replacement', { exact: true }).fill('Recovered camera');
     await button(form, 'Save edit').click();
-    const toggle = page.getByRole('checkbox', { name: 'Toggle regex ^Single model$' });
-    assert.equal(await toggle.isChecked(), false);
+    const toggle = page.getByRole('checkbox', { name: 'Toggle regex ^Single model$', checked: false });
     await toggle.click();
     await button(page, 'Camera list').click();
     await page.getByText('Recovered camera', { exact: true }).first().waitFor();
@@ -161,13 +160,13 @@ export function registerWorkspaceRecoveryTests({
     assert.equal(await stored(page), raw);
     // Exit Sample reloads the app. Cancel it and verify the unsaved edit
     // remains available before choosing to reload the page explicitly.
-    const warnings = [];
-    page.once('dialog', async dialog => {
-      warnings.push(dialog.message());
+    const confirmation = page.waitForEvent('dialog').then(async dialog => {
+      const warning = dialog.message();
       await dialog.dismiss();
+      return warning;
     });
-    await button(page, 'Exit Sample').click();
-    assert.match(warnings[0] ?? '', /temporary|unsaved|discard/i);
+    const [warning] = await Promise.all([confirmation, button(page, 'Exit Sample').click()]);
+    assert.match(warning, /temporary|unsaved|discard/i);
     assert.equal(await button(page, 'Save recovered workspace').isVisible(), true);
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     assert.equal(await stored(page), raw);

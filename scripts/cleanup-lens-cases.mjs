@@ -15,6 +15,7 @@ async function openLenses(page) {
 
 export function registerLensTests({
   test, openSampleCameras, readWorkspace, failNextWorkspaceWrite, openApp, selectFile, snapshot,
+  waitForEnabled,
 }) {
   async function openSampleLenses(t) {
     const { page } = await openSampleCameras(t);
@@ -317,7 +318,7 @@ export function registerLensTests({
     await panel.getByLabel(/^Lens brand$/).fill('Unknown');
     assert.ok(await save.isDisabled());
     await button(panel, /^Leave unresolved$/).click();
-    assert.ok(await save.isEnabled());
+    await waitForEnabled(save);
     await button(panel, /^Cancel$/).click();
     await undo.click();
     await redo.waitFor();
@@ -467,7 +468,7 @@ export function registerLensTests({
     assert.equal(choice.brand, undefined);
     assert.equal(choice.body, 'A');
     assert.equal(await row.count(), 0);
-    assert.ok(await button(panel, /^Review 50mm/).evaluate(el => el === document.activeElement));
+    await button(panel, /^Review 50mm/).and(page.locator(':focus')).waitFor();
     await button(panel, /^Undo$/).click();
     await row.waitFor();
     assert.deepEqual(await readWorkspace(page), before);
