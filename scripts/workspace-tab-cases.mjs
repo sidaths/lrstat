@@ -66,6 +66,64 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
     });
   }
 
+  test('workspace tabs serialize simultaneous board saves without dropping a card', async t => {
+    const fragment = '#/explorer?sample=1';
+    const first = await openApp(t, fragment);
+    const second = await secondTab(t, first, fragment);
+    const tabs = [first, second];
+    const titles = ['First card', 'Second card'];
+    await Promise.all(tabs.map((page, index) => page.locator('#exp-save-title').fill(titles[index])));
+    const before = await readWorkspace(first);
+    // Queue both saves behind a real lock. They must reread in order on release.
+    await first.evaluate(() => new Promise(ready => {
+      void navigator.locks.request('lrstat.workspace.v1', () => new Promise(release => {
+        window.releaseWorkspace = release;
+        ready();
+      }));
+    }));
+    try {
+      await Promise.all(tabs.map(page => button(page, 'Save').click()));
+      await first.waitForFunction(async () => (await navigator.locks.query()).pending
+        .filter(lock => lock.name === 'lrstat.workspace.v1').length === 2);
+      assert.deepEqual(await readWorkspace(first), before);
+    } finally {
+      await first.evaluate(() => window.releaseWorkspace());
+    }
+    await Promise.all(tabs.map((page, index) =>
+      page.getByText('Saved "' + titles[index] + '" to Custom Board').waitFor()));
+    await first.waitForFunction(count =>
+      JSON.parse(localStorage.getItem('lrstat.workspace.v1')).savedCharts.length === count, before.savedCharts.length + 2);
+    const saved = await readWorkspace(first);
+    assert.deepEqual(saved.savedCharts.slice(before.savedCharts.length).map(card => card.title).sort(), titles);
+    assert.equal(new Set(saved.savedCharts.map(card => card.id)).size, saved.savedCharts.length);
+  });
+
+  test('workspace tabs keep consecutive edits to the same local card while queued', async t => {
+    const page = await openApp(t, '#/custom?sample=1');
+    const title = 'Shots per Year by Camera Model';
+    const height = button(page, 'Switch ' + title + ' to full height');
+    await height.waitFor();
+    const errors = [];
+    page.on('dialog', async dialog => { errors.push(dialog.message()); await dialog.dismiss(); });
+    await page.evaluate(() => new Promise(ready => {
+      void navigator.locks.request('lrstat.workspace.v1', () => new Promise(release => {
+        window.releaseWorkspace = release;
+        ready();
+      }));
+    }));
+    try {
+      await height.click();
+      await page.getByRole('button', { name: new RegExp('^Switch ' + title + ' width') }).click();
+    } finally {
+      await page.evaluate(() => window.releaseWorkspace());
+    }
+    await page.evaluate(() => navigator.locks.request('lrstat.workspace.v1', () => {}));
+    const [card] = (await readWorkspace(page)).savedCharts;
+    assert.deepEqual(errors, []);
+    assert.equal(card.height, 'full');
+    assert.notEqual(card.width, 'full');
+  });
+
   test('workspace tabs reject conflicting country edits and preserve the draft', async t => {
     const page = await openApp(t, countries);
     const stale = await renameDraft(page, 'My draft');

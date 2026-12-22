@@ -62,6 +62,9 @@ for (const path of ['privacy.html', 'terms.html']) {
     for (const theme of ['dark', 'light', 'system']) {
       await toggle.click();
       await check(theme);
+      // The icon reacts immediately, but a workspace write waits for other tabs.
+      await page.waitForFunction(expected =>
+        JSON.parse(localStorage.getItem('lrstat.workspace.v1'))?.theme === expected, theme);
       await page.reload();
       await check(theme);
       assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1'))),

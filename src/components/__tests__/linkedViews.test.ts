@@ -54,7 +54,7 @@ it('opens the requested Cleanup field without editing any rules', () => {
 
 it('restores the Explorer percentile for both its label and range input', () => {
   const html = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, onChangeConfig: () => {}, onSaveChart: () => {},
+    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
     config: { ...DEFAULT_EXPLORER_CONFIG, topMode: 'percentile', topPercentile: 85 },
   }));
   expect(html).toContain('Top Percentile (85%, max 50)');
@@ -65,7 +65,7 @@ it.each([['none', 1], ['camera', 2], ['camera', 10]] as const)(
   'shows %s breakdown and restored limit %i with its actual slider range',
   (breakdownDim, topN) => {
     const html = renderToStaticMarkup(createElement(ExplorerView, {
-      ...shared, onChangeConfig: () => {}, onSaveChart: () => {},
+      ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
       config: {
         ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'lens', breakdownDim, topN,
       },

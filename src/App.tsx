@@ -412,7 +412,7 @@ export function App() {
                     config={navigation.explorer}
                     onChangeConfig={explorer => navigate({ explorer })}
                     onSaveChart={(chart) =>
-                      updatePreferences({ savedCharts: [...workspace.savedCharts, chart] })
+                      updatePreferences({ savedCharts: charts => [...charts, chart] })
                     }
                   />
                 )}
@@ -421,7 +421,7 @@ export function App() {
                     charts={workspace.savedCharts}
                     filters={filters}
                     theme={resolvedTheme}
-                    onUpdateCharts={savedCharts => updatePreferences({ savedCharts })}
+                    onUpdateCharts={(savedCharts, targetId) => updatePreferences({ savedCharts, targetId })}
                     onEditInExplorer={handleOpenInExplorer}
                   />
                 )}

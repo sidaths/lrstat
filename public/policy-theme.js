@@ -42,15 +42,18 @@
     }
 
     syncButton();
-    toggle.addEventListener('click', () => {
+    toggle.addEventListener('click', async () => {
       apply(next());
       syncButton();
       // Read again to retain edits made in another tab. Never create a
       // partial workspace here or overwrite one that failed to parse.
-      const workspace = readWorkspace();
-      if (!workspace) return;
+      const preference = theme;
+      const save = () => {
+        const workspace = readWorkspace();
+        if (workspace) localStorage.setItem(key, JSON.stringify({ ...workspace, theme: preference }));
+      };
       try {
-        localStorage.setItem(key, JSON.stringify({ ...workspace, theme }));
+        await window.withWorkspaceLock(save);
       } catch {
         // Keep the selected theme for this visit if storage is full.
       }

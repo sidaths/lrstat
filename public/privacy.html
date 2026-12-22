@@ -15,6 +15,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
+    <script defer src="./workspace-lock.js"></script>
     <title>Privacy Policy — LRStat</title>
     <script src="./policy-theme.js"></script>
     <style>
@@ -449,7 +450,9 @@
               support, LRStat stores your active <code>.lrstat</code> snapshot in your browser's
               local storage (Origin Private File System and IndexedDB) and saves your preferences
               (theme, cleanup rules, lens decisions, and custom dashboard charts) in
-              <code>localStorage</code>. Section 5 explains how to remove this data.
+              <code>localStorage</code>. To coordinate saves across tabs, a random marker for the
+              latest write is stored in localStorage and in IndexedDB with the time of the write.
+              Section 5 explains how to remove this data.
             </li>
           </ul>
 

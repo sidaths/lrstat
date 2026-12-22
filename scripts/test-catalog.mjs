@@ -249,6 +249,31 @@ async function importWorkspace(page, rules, theme) {
   });
 }
 
+test('a failed Custom Board save keeps the Explorer draft available for retry', async t => {
+  const page = await openApp(t, '#/explorer?sample=1');
+  const title = page.locator('#exp-save-title');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await title.fill('Camera history');
+  const previous = await readWorkspace(page);
+  await failNextWorkspaceWrite(page);
+  const error = page.waitForEvent('dialog').then(async dialog => {
+    await dialog.accept();
+    return dialog.message();
+  });
+  await save.click();
+  assert.match(await error, /Could not save the workspace/);
+  assert.equal(await title.inputValue(), 'Camera history');
+  assert.equal(await page.getByText('Saved "Camera history" to Custom Board').count(), 0);
+  assert.deepEqual(await readWorkspace(page), previous);
+
+  await save.click();
+  await page.getByText('Saved "Camera history" to Custom Board').waitFor();
+  assert.equal(await title.inputValue(), '');
+  const charts = (await readWorkspace(page)).savedCharts;
+  assert.equal(charts.length, previous.savedCharts.length + 1);
+  assert.equal(charts.at(-1).title, 'Camera history');
+});
+
 test('a workspace imported on the welcome screen must pass DuckDB validation', async t => {
   const page = await openApp(t);
   const previous = await readWorkspace(page);
