@@ -534,9 +534,11 @@ test('Travel explains empty charts and restores PNG export when filters are clea
   await waitForCharts();
 
   await page.locator('[data-filter-id="media"] .sfd-trigger').click();
-  const filter = page.getByRole('dialog');
-  await filter.getByText('Videos only', { exact: true }).click();
-  await filter.getByText('DNG', { exact: true }).click();
+  const filter = page.getByRole('dialog', { name: 'Media filter' });
+  await filter.getByRole('radio', { name: /^Videos only/ }).check();
+  const formats = filter.getByRole('group', { name: 'File Formats' });
+  await formats.getByRole('button', { name: 'Show 6 with 0 matches', exact: true }).click();
+  await formats.getByRole('checkbox', { name: 'DNG 0', exact: true }).check();
   await button('Apply').click();
 
   for (const [title, empty] of titles) {

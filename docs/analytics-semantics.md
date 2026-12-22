@@ -28,8 +28,8 @@ clear which entries it describes.
   The percentage answers “what fraction of these matching entries are copies?”
   A copy can match even if its original does not. Include each matching original
   and copy once in the denominator, even when copies are already visible.
-  Only the Virtual Copies card in Culling needs this extra count. Develop
-  and the face count keep the ordinary filtered total. Lens Blur remains
+  The Media checkbox and Culling's Virtual Copies card show this count.
+  Develop and the face count keep the ordinary filtered total. Lens Blur remains
   available in the edit filters and narrows Develop like any other filter.
 - **Pick Rate** counts entries flagged Picked. **Rated 3★ or Higher**
   counts entries with three, four or five stars. Each rate divides its own
@@ -147,6 +147,29 @@ The option list and its `totalCount` start with the date and copy exclusions
 alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
+
+Catalog Info counts every imported entry. A 100% filter summary means
+every eligible entry of the selected media type matches. The two totals
+can differ even with **Photos + Videos** selected.
+
+Media starts with original photos. Enable **Include virtual copies** to
+count each copy as a separate entry alongside its selected media type.
+This keeps multiple edits of one capture from inflating the default shot
+count. A video can also have a virtual copy. Links and saved selections
+use the same shorthand.
+
+| Media | Originals | Originals and virtual copies |
+| --- | --- | --- |
+| Photos only | Omit `media` | `media=p,vc` |
+| Videos only | `media=v` | `media=v,vc` |
+| Photos + Videos | `media=p,v` | `media=all` |
+
+The timestamp rules apply separately. **Media** shows the number each
+checkbox would add or remove given the other draft choices. Group file
+formats by media type, copy status and clock-reset status once, then
+recompute the draft in memory. A flagged copy qualifies only when both
+boxes are checked and contributes once. Apply commits all Media choices
+together as one filter.
 
 The filter summary shows one icon per applied filter, in picker order.
 Use ` / ` between filters in both the row and its tooltip. A middle dot
@@ -510,8 +533,8 @@ Each operation runs once to warm up, then five times to report a median and
 range. These are observations for local comparisons. They exclude initial
 file decoding, browser rendering and storage, and have no CI timing threshold.
 
-Filter options times a full refresh. Before each timed request, the harness
-changes the virtual copy exclusion so all ten queries must run again.
+Before each timed filter refresh, the harness changes the virtual copy
+exclusion. Ten queries run again and Media reuses its grouped counts.
 Filter options (hit) immediately repeats the same selection. The two Culling
 measurements cover the eight cards and the two list charts separately.
 See the [performance notes](performance.md) for the browser checks, memory
@@ -700,7 +723,7 @@ one or more Lightroom face records. No Faces Recorded includes entries
 that Lightroom never analyzed. Null snapshot values use Unknown.
 
 **Copy Status** uses the regular Explorer filters. Enable **Include
-virtual copies** to compare the copy and original groups. **Edited Rate**
+virtual copies** in **Media** to compare the copy and original groups. **Edited Rate**
 divides the count of entries marked edited by all matching entries in
 each group, including reset and untouched entries. It uses the same
 edited flag as Overview. In a breakdown by a multi-valued dimension,
@@ -817,33 +840,36 @@ reload, sharing, tab removal and keyboard focus across chart types.
 Treat capture times as local camera readings. A timezone conversion would
 change the hour and sometimes the shooting day. Require a real Gregorian
 date and a valid clock if supplied. Retain historical scans before 1980.
-Reject the known 1904-01-01 clock reset at explicit midnight, year zero
-and years beyond next year. A date alone has no hour. A clock reading
+Reject year zero and years beyond next year. For still photos, treat
+1904-01-01 at explicit midnight as an invalid timestamp. Videos use the
+reset filter below. A date alone has no hour. A clock reading
 of midnight contributes zero seconds. The worker and DuckDB cleanup use
 the same format pattern. Cleanup derives dimensions again from the stored
 capture string so stale day and hour fields cannot disagree with medians.
 
 ### Possible video clock resets
 
-One catalog contained 404 of 1,793 dated original videos at exactly
-midnight on 1 January 1970, the Unix epoch. That concentration can distort
-timelines and hour charts. A timestamp alone cannot prove a clock reset,
-so keep the raw value and make the exclusion reversible.
+Video timestamps can cluster at midnight on 1 January 1904 or 1 January
+1970. These spikes can distort timelines and hour charts. Treating one
+date as invalid prevented the Media checkbox from restoring all affected
+videos. Preserve both dates because a timestamp alone cannot prove a reset.
 
-During cleanup, flag a video only when its local date is 1970-01-01 and
-its explicit clock reads zero. Lightroom can store midnight as `T00:00`.
-Zero fractional seconds also count. Keep photos, date-only videos and
-every other clock reading, including `00:00:00.001`. A timezone suffix
-does not shift the clock. Use the same rule after Arrow import and
-snapshot reload, even if stored date fields are missing.
+During cleanup, flag a video only on those dates when its explicit local
+clock reads zero. Lightroom can store midnight as `T00:00`. Zero fractional
+seconds also count. Leave date-only videos and every other clock reading,
+including `00:00:00.001`, unflagged. A timezone suffix does not shift the
+clock. Rebuild the date and hour from the capture string on snapshot reload
+so older snapshots with empty calendar fields work without a fresh import.
 
-Dated views omit flagged videos by default. In **Videos only** or
-**Photos + Videos**, the checkbox below the filters reports how many
-entries it changes with the other filters applied. Including them restores
-the recorded date and hour, leaving invalid dates and the 1904 rule alone.
-Show the control even if the exclusion leaves no results. Returning to
-**Photos only** or resetting the filters clears the choice. Whole-catalog
-counts and snapshot exports always retain these rows.
+Dated views omit flagged videos by default. In **Media**, choosing
+**Videos only** or **Photos + Videos** reveals an unchecked option to
+include them (`resets=1`). Keep it available even with zero matches.
+Applying **Photos only** clears this choice. Reset clears both Media
+checkboxes. Included videos contribute to their recorded years, days,
+midnight hour and medians. Unrelated invalid dates stay excluded.
+A link including invalid dates (`invdate=1`) already includes flagged
+videos, so the checkbox is hidden.
+Whole-catalog counts and snapshot exports always retain these rows.
 
 ### Shutter speeds
 

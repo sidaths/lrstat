@@ -154,6 +154,12 @@ export function createDefaultFilters(): GlobalFilters {
   };
 }
 
+export function canFilterClockResets(
+  filters: Pick<GlobalFilters, 'media' | 'excludeInvalidDates'>
+): boolean {
+  return filters.media !== 'photos' && filters.excludeInvalidDates;
+}
+
 function buildRegexListSql(
   colExpr: string,
   regexes?: readonly RegexRule[],
@@ -274,7 +280,10 @@ function validatedCaptureSql() {
   validated_capture AS (
     SELECT * EXCLUDE (parsed_date),
       CASE WHEN YEAR(parsed_date) BETWEEN 1 AND ${CAPTURE_MAX_YEAR}
-        AND NOT (parsed_date = DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)} AND clock_seconds IS NOT DISTINCT FROM 0)
+        -- Keep video resets dated even when an older snapshot discarded
+        -- their calendar fields. Photos retain the 1904 sentinel rule.
+        AND (is_video OR parsed_date <> DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)}
+          OR clock_seconds IS DISTINCT FROM 0)
         THEN parsed_date
       END AS capture_date
     FROM parsed_capture
@@ -490,7 +499,8 @@ SELECT
   DAYOFWEEK(p.capture_date)::INTEGER AS day_of_week,
   CASE WHEN p.capture_date IS NOT NULL THEN FLOOR(p.clock_seconds / 3600)::INTEGER END AS hour,
   CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
-  COALESCE(p.is_video AND p.capture_date = DATE '1970-01-01' AND p.clock_seconds = 0, FALSE)
+  COALESCE(p.is_video AND p.clock_seconds = 0 AND
+    p.capture_date IN (DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)}, DATE '1970-01-01'), FALSE)
     AS suspected_clock_reset,
   cm_db.camera,
   lm.lens,

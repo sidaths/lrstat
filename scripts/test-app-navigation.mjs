@@ -234,7 +234,7 @@ test('a bookmark survives first import and reload, and sample links leave the ca
   await page.getByRole('button', { name: 'Reset all filters', disabled: true }).waitFor();
   assert.equal(hash(page), '#/gear');
 
-  await page.goto(origin + '/#/overview?sample=1&vc=1');
+  await page.goto(origin + '/#/overview?sample=1&media=p,vc');
   await total(page, '3,468');
   await button(page, 'Exit Sample').click();
   await total(page, '3,415');
@@ -690,7 +690,7 @@ test('Culling updates its eight cards with one summary query per filter change',
   // Measure the update alone, independent of Strict Mode's initial effect replay.
   await page.evaluate(() => {
     window.__lrstatPerf.reset();
-    location.hash = '#/culling?sample=1&vc=1';
+    location.hash = '#/culling?sample=1&media=p,vc';
   });
   await total(page, '3,468');
   assert.deepEqual(await values.allTextContents(), [
@@ -702,7 +702,7 @@ test('Culling updates its eight cards with one summary query per filter change',
   assert.deepEqual(queries.filter(name => ['summaryKpis', 'developStats', 'cullingKpis'].includes(name)),
     ['cullingKpis']);
 
-  await page.goto(origin + '/#/culling?sample=1&media=videos');
+  await page.goto(origin + '/#/culling?sample=1&media=v');
   await total(page, '132');
   assert.deepEqual(await values.allTextContents(), [
     '132', '29', '12', '38', '0', '77', '18', '17',
@@ -827,7 +827,7 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
 });
 
 test('Explorer stack scale shares count rows and keeps orientation, limits and history', async t => {
-  const page = await start(t, '?perf=1#/explorer?sample=1&e.type=stacked_hbar&e.x=lens&e.top=4&e.xtop=3&media=all');
+  const page = await start(t, '?perf=1#/explorer?sample=1&e.type=stacked_hbar&e.x=lens&e.top=4&e.xtop=3&media=p,v');
   await page.setViewportSize({ width: 390, height: 844 });
   const scale = page.getByRole('group', { name: 'Stack scale' });
   const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
@@ -1044,7 +1044,7 @@ test('Explorer preserves primary limits across controls and keyboard gestures', 
 });
 
 test('Gear primary clicks, 100% links and saved charts keep the same selection', async t => {
-  const page = await start(t, '#/gear?sample=1&media=all');
+  const page = await start(t, '#/gear?sample=1&media=p,v');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('heading', { name: 'Items by Camera Brand', exact: true }).waitFor();
   const card = page.locator('section.card').filter({
@@ -1104,7 +1104,7 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   assert.equal(params.get('e.xtop'), '15');
   assert.equal(params.get('e.top'), '50');
   assert.equal(params.get('cam'), target.label);
-  assert.equal(params.get('media'), 'all');
+  assert.equal(params.get('media'), 'p,v');
 
   await page.goBack();
   await expectModes('100%', '100%');
@@ -1753,7 +1753,7 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
 });
 
 test('Explorer metadata survives a share link, CSV export and a saved Board card', async t => {
-  const page = await start(t, '#/explorer?sample=1&vc=1&e.type=table&e.by=none');
+  const page = await start(t, '#/explorer?sample=1&media=p,vc&e.type=table&e.by=none');
   const preview = page.locator('.explorer-preview');
   const choose = async (control, search, text, option) => {
     await button(page, control).click();
@@ -1782,7 +1782,7 @@ test('Explorer metadata survives a share link, CSV export and a saved Board card
   const params = new URLSearchParams(new URL(shared).hash.split('?')[1]);
   assert.equal(params.get('e.x'), 'is_virtual_copy');
   assert.equal(params.get('e.m'), 'edited_rate');
-  assert.equal(params.get('vc'), '1');
+  assert.equal(params.get('media'), 'p,vc');
   await page.goto(shared);
   await copyRow.waitFor();
   assert.deepEqual(await copyRow.getByRole('cell').allTextContents(), values);
@@ -2647,19 +2647,24 @@ test('checkbox search applies bulk actions only to the shown ranges or formats',
 });
 
 test('a Media draft exposes formats that the applied video counts would hide', async t => {
-  const url = '#/overview?sample=1&media=videos';
+  const url = '#/overview?sample=1&media=v';
   const page = await start(t, url);
   await total(page, '132');
   await button(page, 'Media: Videos only').click();
   const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const clock = picker.getByRole('checkbox', { name: /^Include videos with possible clock resets/ });
   const formats = picker.getByRole('group', { name: 'File Formats' });
   const show = button(formats, 'Show 6 with 0 matches');
   await show.waitFor();
   assert.equal(await formats.getByRole('checkbox').count(), 1);
   await picker.getByRole('radio', { name: /^Photos only/ }).check();
+  await clock.waitFor({ state: 'hidden' });
+  await formats.getByRole('checkbox', { name: 'MP4 0', exact: true }).waitFor();
   assert.equal(await show.count(), 0);
   assert.equal(await formats.getByRole('checkbox').count(), 7);
   await picker.getByRole('radio', { name: /^Videos only/ }).check();
+  await clock.waitFor();
+  assert.equal(await clock.isChecked(), false);
   await show.waitFor();
   assert.equal(hash(page), url);
 });
@@ -2839,18 +2844,59 @@ test('desktop filters summarize the applied selection against the eligible media
   await dialog.getByText('3,415 matching').waitFor();
   assert.equal(await result.textContent(), '36 of 3,415 photos (1.1%)');
   await page.keyboard.press('Escape');
-  await select({ pick: 'picked', media: 'all' });
+  await select({ pick: 'picked', media: 'p,v' });
   await expectResult(2, 'Picked / Photos + Videos', '846 of 3,547 items (23.9%)');
-  await select({ media: 'videos' });
-  await expectResult(1, 'Videos only', '132 of 132 videos (100%)');
+  await select({ media: 'p,v' });
+  const allMedia = () => expectResult(1, 'Photos + Videos', '3,547 of 3,547 items (100%)');
+  await allMedia();
+  const media = page.getByRole('dialog', { name: 'Media filter' });
+  const copies = media.getByRole('checkbox', { name: /^Include virtual copies/ });
+  const clock = media.getByRole('checkbox', { name: /^Include videos with possible clock resets/ });
+  const allMediaTrigger = button(bar, 'Media: Photos + Videos');
+  await allMediaTrigger.click();
+  await copies.waitFor();
+  await clock.waitFor();
+  assert.equal(await copies.isChecked(), false);
+  assert.equal(await clock.isChecked(), false);
+  await copies.check();
+  await clock.check();
+  await button(media, 'Cancel').click();
+  assert.equal(hash(page), '#/overview?sample=1&media=p,v');
+  await allMediaTrigger.press('Enter');
+  await copies.waitFor();
+  await clock.waitFor();
+  assert.equal(await copies.isChecked(), false);
+  assert.equal(await clock.isChecked(), false);
+  await copies.check();
+  await clock.check();
+  await button(media, 'Apply').click();
+  const included = 'Photos + Videos · Virtual copies · Clock resets';
+  const includedTrigger = button(bar, 'Media: ' + included);
+  await includedTrigger.and(page.locator(':focus')).waitFor();
+  const allIncluded = () => expectResult(1, included, '3,600 of 3,600 items (100%)');
+  await allIncluded();
+  assert.equal(hash(page), '#/overview?sample=1&media=all&resets=1');
+  assert.equal(await bar.locator('.chip').count(), 0);
   assert.equal((await bar.boundingBox()).height, initialHeight);
   assert.deepEqual(await reset.boundingBox(), resetPosition);
+  await page.goBack();
+  await allMedia();
+  await page.goForward();
+  await allIncluded();
+  await page.reload();
+  await allIncluded();
   await reset.click();
   await full();
+  assert.equal(hash(page), '#/overview?sample=1');
   assert.equal((await bar.boundingBox()).height, initialHeight);
   assert.deepEqual(await reset.boundingBox(), resetPosition);
-  await select({ vc: '1', media: 'all' });
-  await expectResult(2, 'Photos + Videos / Include virtual copies', '3,600 of 3,600 items (100%)');
+  await button(bar, 'Media: Photos only').click();
+  await copies.waitFor();
+  assert.equal(await copies.isChecked(), false);
+  await media.getByRole('radio', { name: /^Photos \+ Videos/ }).check();
+  await clock.waitFor();
+  assert.equal(await clock.isChecked(), false);
+  await button(media, 'Cancel').click();
   await select({ ...exposure, kw: 'MissingKeyword' });
   await expectResult(2, exposureDescription + ' / Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
   await select({ kw: 'MissingKeyword' });
@@ -2874,7 +2920,7 @@ test('desktop filters summarize the applied selection against the eligible media
 
 test('desktop filters collapse to the applied summary and keep their own disclosure state', async t => {
   const page = await start(t,
-    '#/overview?sample=1&media=all&resets=1&kw=MissingKeyword&cam.exclude=MissingCamera');
+    '#/overview?sample=1&media=p,v&resets=1&kw=MissingKeyword&cam.exclude=MissingCamera');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const summary = bar.locator('.filter-summary');
@@ -2884,16 +2930,15 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   const disclosure = bar.locator('.filter-disclosure');
   const reset = button(bar, 'Reset all filters');
   const keyword = button(bar, 'Remove Keyword: MissingKeyword filter');
-  const clock = bar.getByRole('checkbox', { name: /Include videos with possible clock resets/ });
   const warning = bar.getByText(/These camera exclusions have no effect/);
-  const media = button(controls, 'Media: Photos + Videos');
+  const media = button(controls, 'Media: Photos + Videos · Clock resets');
   const focus = page.locator(':focus');
   await result.filter({ hasText: /^0 of [\d,]+ items \(0%\)$/ }).waitFor();
   await media.waitFor();
   await keyword.waitFor();
-  await clock.waitFor();
   await warning.waitFor();
   const applied = hash(page);
+  assert.equal(new URLSearchParams(applied.split('?')[1]).get('resets'), '1');
   const description = await values.innerText();
   const count = await result.innerText();
   assert.match(description, /Keyword: MissingKeyword/);
@@ -2905,7 +2950,6 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   await show.and(focus).waitFor();
   await controls.waitFor({ state: 'hidden' });
   await keyword.waitFor({ state: 'hidden' });
-  await clock.waitFor({ state: 'hidden' });
   await warning.waitFor();
   assert.equal(await values.innerText(), description);
   assert.equal(await values.getAttribute('title'), description);
@@ -2916,7 +2960,6 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   await show.and(focus).waitFor();
   await media.waitFor();
   await keyword.waitFor();
-  await clock.waitFor();
   await show.press('Enter');
   await hide.and(focus).waitFor();
   await media.focus();
@@ -2934,7 +2977,13 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   await button(controls, 'Dates: All dates').and(focus).waitFor();
   await media.waitFor();
   await keyword.waitFor();
-  await clock.waitFor();
+  await media.press('Enter');
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  await picker.getByRole('checkbox', {
+    name: /^Include videos with possible clock resets/, checked: true,
+  }).waitFor();
+  await page.keyboard.press('Escape');
+  await media.and(focus).waitFor();
   assert.equal(hash(page), applied);
 
   await button(bar, 'Hide filters').press('Enter');
@@ -3314,7 +3363,7 @@ test('pinning preserves an open draft on scroll and supports reset with the grid
 });
 
 test('pinned filters keep a Media draft through a short phone viewport', async t => {
-  const page = await start(t, '#/overview?sample=1&pick=picked&media=all', { hasTouch: true });
+  const page = await start(t, '#/overview?sample=1&pick=picked&media=p,v', { hasTouch: true });
   const desktop = { width: 1280, height: 840 };
   const phone = { width: 390, height: 360 };
   await page.setViewportSize(desktop);
@@ -3325,6 +3374,8 @@ test('pinned filters keep a Media draft through a short phone viewport', async t
   const media = button(editor, 'Media: Photos + Videos');
   const picker = page.getByRole('dialog', { name: 'Media filter' });
   const sheet = picker.and(page.locator('[aria-modal="true"]'));
+  const copies = picker.getByRole('checkbox', { name: /^Include virtual copies/ });
+  const clock = picker.getByRole('checkbox', { name: /^Include videos with possible clock resets/ });
   const dng = picker.getByRole('checkbox', { name: /^DNG / });
   const app = page.locator('#root');
   await button(bar, 'Media: Photos + Videos').waitFor();
@@ -3332,6 +3383,8 @@ test('pinned filters keep a Media draft through a short phone viewport', async t
   await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }));
   await button(row, 'Show filters').press('Enter');
   await media.press('Enter');
+  await copies.check();
+  await clock.check();
   await dng.check();
   const applied = hash(page);
   const historyLength = await page.evaluate(() => history.length);
@@ -3340,12 +3393,16 @@ test('pinned filters keep a Media draft through a short phone viewport', async t
   // On a touch screen the sheet itself takes focus to keep the keyboard closed.
   await sheet.and(page.locator(':focus')).waitFor();
   assert.ok(await app.evaluate(el => el.inert));
+  assert.ok(await copies.isChecked());
+  assert.ok(await clock.isChecked());
   assert.ok(await dng.isChecked());
 
   await page.setViewportSize(desktop);
   await picker.and(page.locator('.sfd-placement-bottom')).waitFor();
   await picker.locator(':focus').waitFor();
   assert.equal(await app.evaluate(el => el.inert), false);
+  assert.ok(await copies.isChecked());
+  assert.ok(await clock.isChecked());
   assert.ok(await dng.isChecked());
   const trigger = await media.boundingBox();
   const dialog = await picker.boundingBox();
@@ -3373,7 +3430,7 @@ test('pinned filters keep a Media draft through a short phone viewport', async t
 });
 
 test('phone filters keep a draft anchored when resizing to a collapsed desktop', async t => {
-  const page = await start(t, '#/overview?sample=1&pick=picked&media=all');
+  const page = await start(t, '#/overview?sample=1&pick=picked&media=p,v');
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const media = button(bar, 'Media: Photos + Videos');
   const picker = page.getByRole('dialog', { name: 'Media filter' });
@@ -3538,32 +3595,38 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
     pick: 'picked',
     media: 'all',
     resets: '1',
-    vc: '1',
     kw: keyword,
   });
   const page = await start(t, '#/overview?' + query.toString());
   await page.setViewportSize({ width: 320, height: 844 });
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const labels = () => bar.locator('.sfd-box:visible').evaluateAll(boxes => boxes.map(box => box.dataset.filterId));
-  await bar.locator('.filter-bar-count').filter({ hasText: '7 active' }).waitFor();
+  await bar.getByText('5 active', { exact: true }).waitFor();
   assert.deepEqual(await labels(), ['camera', 'lens-specs', 'rating', 'media']);
   await button(bar, 'Camera Models: All cameras · 1 excluded').waitFor();
   await button(bar, 'Lens Specs: No specs (0)').waitFor();
   await button(bar, 'Ratings: Picked').waitFor();
-  const media = button(bar, 'Media: Photos + Videos');
+  const media = button(bar, 'Media: Photos + Videos · Virtual copies · Clock resets');
   await media.waitFor();
+  assert.match(await media.getAttribute('title'), /Photos \+ Videos · Virtual copies · Clock resets/);
   await button(bar, 'Remove Exclude camera · ' + camera + ' filter').waitFor();
   await button(bar, 'Remove Keyword: ' + keyword + ' filter').waitFor();
-  await button(bar, 'Remove Include virtual copies filter').waitFor();
-  await bar.getByRole('checkbox', { name: /Include videos with possible clock resets/, checked: true }).waitFor();
+  assert.equal(await bar.locator('.chip').count(), 2);
   await bar.getByText(/These camera exclusions have no effect/).waitFor();
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth), `Filter bar overflows at ${width}px`);
     assert.ok(await media.locator('.sfd-trigger-label').evaluate(
-      el => el.scrollWidth <= el.clientWidth + 1
-    ), 'Media selection clipped at ' + width);
+      el => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis'
+    ), 'Overflowing Media selection has no ellipsis at ' + width);
   }
+
+  await page.evaluate(() => { location.hash = '#/overview?sample=1&media=p,v'; });
+  const originals = button(bar, 'Media: Photos + Videos');
+  await originals.waitFor();
+  assert.ok(await originals.locator('.sfd-trigger-label').evaluate(
+    el => el.scrollWidth <= el.clientWidth + 1
+  ), 'The default Photos + Videos label should fit at 320px');
 
   await page.evaluate(model => {
     location.hash = '#/overview?' + new URLSearchParams({ sample: '1', cam: model });
@@ -3578,13 +3641,19 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await page.keyboard.press('Escape');
   await longTrigger.and(page.locator(':focus')).waitFor();
 
-  await page.evaluate(() => { location.hash = '#/overview?sample=1&invdate=1&vc=1'; });
+  await page.evaluate(() => { location.hash = '#/overview?sample=1&media=p,vc&invdate=1'; });
   await button(bar, 'Remove Include invalid dates filter').waitFor();
-  await button(bar, 'Remove Include virtual copies filter').waitFor();
-  assert.deepEqual(await labels(), ['years', 'camera']);
+  const photosWithCopies = button(bar, 'Media: Photos only · Virtual copies');
+  await photosWithCopies.waitFor();
+  assert.deepEqual(await labels(), ['media']);
   assert.equal(await button(bar, 'Reset all filters').getAttribute('aria-disabled'), 'false');
-  await button(bar, 'Remove Include virtual copies filter').press('Enter');
+  await photosWithCopies.press('Enter');
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  await picker.getByRole('checkbox', { name: /^Include virtual copies/, checked: true }).uncheck();
+  await button(picker, 'Apply').press('Enter');
   await button(bar, 'Show filters').and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await labels(), ['years', 'camera']);
+  assert.equal(hash(page), '#/overview?sample=1&invdate=1');
 });
 
 test('a lens class and a covered band have different labels, totals and links', async t => {

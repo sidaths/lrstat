@@ -45,9 +45,9 @@ import {
 } from '../lib/filterDropdownState';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
 
-type DraftRanges = (draft: FilterDropdownValue) => {
-  sections: CheckboxSectionConfig[];
-  matching: number;
+type DraftOptions = (draft: FilterDropdownValue) => {
+  sections: FilterSectionConfig[];
+  matching?: number;
 };
 
 export interface SearchableFilterDropdownProps {
@@ -57,7 +57,8 @@ export interface SearchableFilterDropdownProps {
   defaultSummary: string;
   summary: string;
   sections: FilterSectionConfig[];
-  loadDraftRanges?: () => Promise<DraftRanges>;
+  loadDraftRanges?: () => Promise<DraftOptions>;
+  deriveDraft?: DraftOptions;
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
   onReset?: () => void;
@@ -147,6 +148,7 @@ export function SearchableFilterDropdown({
   summary,
   sections: suppliedSections,
   loadDraftRanges,
+  deriveDraft,
   value,
   onApply,
   onReset,
@@ -163,8 +165,8 @@ export function SearchableFilterDropdown({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<FilterDropdownValue>(value);
   const [ranges, setRanges] = useState<{
-    load: () => Promise<DraftRanges>;
-    derive: DraftRanges | null;
+    load: () => Promise<DraftOptions>;
+    derive: DraftOptions | null;
   } | null>(null);
 
   // A picker can close or change scope before the database answers. Keep
@@ -179,14 +181,14 @@ export function SearchableFilterDropdown({
     return () => { current = false; };
   }, [open, loadDraftRanges]);
 
-  const derive = open && ranges && ranges.load === loadDraftRanges ? ranges.derive : undefined;
-  const draftRanges = useMemo(() => derive?.(draft), [derive, draft]);
-  const rangesUnavailable = Boolean(loadDraftRanges && !draftRanges);
+  const derive = deriveDraft ?? (ranges?.load === loadDraftRanges ? ranges?.derive : undefined);
+  const draftOptions = useMemo(() => open ? derive?.(draft) : undefined, [derive, draft, open]);
+  const rangesUnavailable = Boolean(loadDraftRanges && !draftOptions);
   const sections = useMemo(
     () => open && !rangesUnavailable
-      ? withMissingSelections(draftRanges?.sections ?? suppliedSections, value)
+      ? withMissingSelections(draftOptions?.sections ?? suppliedSections, value)
       : suppliedSections,
-    [open, rangesUnavailable, draftRanges, suppliedSections, value]
+    [open, rangesUnavailable, draftOptions, suppliedSections, value]
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
@@ -205,7 +207,7 @@ export function SearchableFilterDropdown({
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
   const draftError = getDraftError(draft);
-  const matching = draftRanges?.matching ?? (liveCount?.draft === draft ? liveCount.count : undefined);
+  const matching = draftOptions?.matching ?? (liveCount?.draft === draft ? liveCount.count : undefined);
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
@@ -439,7 +441,7 @@ export function SearchableFilterDropdown({
       }
       if (sec.kind === 'toggle' && queryActive) {
         const matched = matchesSearch(
-          { value: sec.id, label: `${sec.label} ${sec.optionLabel}` },
+          { value: sec.id, label: `${sec.label ?? ''} ${sec.optionLabel}` },
           searchQuery
         );
         return { sec, filteredOptions: matched ? [{ value: sec.id, label: sec.optionLabel }] : [] };
@@ -481,7 +483,7 @@ export function SearchableFilterDropdown({
     const expanded = expandedZeros[sec.id] ?? false;
     const { rows, zeroCount } = checkboxRows(sec, filteredOptions, draft, {
       canCollapse: !queryActive && (
-        !!draftRanges || (countsReady && checkboxCountsCurrent(sec, draft, value))
+        draftOptions?.matching !== undefined || (countsReady && checkboxCountsCurrent(sec, draft, value))
       ),
       expanded,
     });
@@ -798,23 +800,25 @@ export function SearchableFilterDropdown({
                     const cur = draft[sec.id];
                     const checked = cur?.kind === 'toggle' ? cur.checked : sec.defaultChecked;
                     return (
-                      <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
-                        <div className="sfd-section-header">
-                          <span className="sfd-section-title">{sec.label}</span>
-                        </div>
+                      <div key={sec.id} className={sec.label ? 'sfd-section' : 'sfd-section sfd-toggle'}
+                        role={sec.label ? 'group' : undefined} aria-label={sec.label}>
+                        {sec.label && (
+                          <div className="sfd-section-header">
+                            <span className="sfd-section-title">{sec.label}</span>
+                          </div>
+                        )}
                         <div className="sfd-option-list">
                           <div className="sfd-option-row">
                             <label className="sfd-option">
                               <input
                                 type="checkbox"
                                 checked={checked}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setToggleValue(prev, sec.id, e.target.checked)
-                                  )
-                                }
+                                onChange={(e) => {
+                                  const checked = e.currentTarget.checked;
+                                  setDraft(prev => setToggleValue(prev, sec.id, checked));
+                                }}
                               />
-                              <span className="sfd-option-label">{sec.optionLabel}</span>
+                              <span className="sfd-option-label sfd-toggle-label">{sec.optionLabel}</span>
                               {sec.count !== undefined && (
                                 <span className="sfd-count">{sec.count.toLocaleString()}</span>
                               )}

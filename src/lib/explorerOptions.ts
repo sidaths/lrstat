@@ -151,7 +151,7 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       {
         value: 'is_virtual_copy', label: 'Copy Status',
         keywords: ['original', 'virtual copy', 'duplicate'],
-        description: 'Enable Include virtual copies in Filters to compare both groups',
+        description: 'Select “Include virtual copies” in Media to compare both groups',
       },
       { value: 'rating', label: 'Star Rating', keywords: ['stars', 'favorite'] },
       { value: 'pick_label', label: 'Pick Flag', keywords: ['picked', 'rejected', 'flag'] },

@@ -142,11 +142,11 @@ test('dashboard counts follow the media filter after reload', async t => {
   await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
 
   for (const [media, noun, count, percent] of [
-    ['photos', 'Photos', 20, '50%'],
-    ['videos', 'Videos', 3, '33.33%'],
-    ['all', 'Items', 23, '47.83%'],
+    ['', 'Photos', 20, '50%'],
+    ['v', 'Videos', 3, '33.33%'],
+    ['p,v', 'Items', 23, '47.83%'],
   ]) {
-    const query = media === 'photos' ? '' : `?media=${media}`;
+    const query = media ? `?media=${media}` : '';
     await page.goto(origin + '/#/culling' + query);
     await page.reload();
     await page.locator('.kpi-card').filter({ hasText: `Total ${noun}` })
@@ -174,7 +174,7 @@ test('dashboard counts follow the media filter after reload', async t => {
     await yearly.getByRole('columnheader', { name: noun, exact: true }).waitFor();
     await yearly.getByRole('cell', { name: String(count), exact: true }).waitFor();
     await yearly.getByRole('cell', { name: 'f/1.7', exact: true }).waitFor();
-    await page.getByRole('heading', { name: `${media === 'photos' ? 'Shots' : noun} per Year by Camera Model` }).waitFor();
+    await page.getByRole('heading', { name: `${media ? noun : 'Shots'} per Year by Camera Model` }).waitFor();
 
     await page.goto(origin + '/#/develop' + query);
     await page.getByText(`Annual count of ${noun.toLowerCase()} using each develop or AI feature`, { exact: false }).waitFor();

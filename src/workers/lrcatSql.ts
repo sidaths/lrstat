@@ -73,8 +73,9 @@ export function normalizeCatalogRow(
   enableOfflineGps: boolean
 ): NormalizedPhotoRow {
   const id = Number(row[col.id_local]);
-  const parsedTime = parseCaptureTime(row[col.captureTime] as string | null);
   const fileFormat = asStr(row[col.fileFormat]) || 'UNKNOWN';
+  const isVideo = fileFormat.toUpperCase() === 'VIDEO';
+  const parsedTime = parseCaptureTime(row[col.captureTime] as string | null, isVideo);
   const ratingRaw = asNum(row[col.rating]);
   const rating = ratingRaw !== null ? Math.max(0, Math.min(5, Math.round(ratingRaw))) : 0;
   const pickRaw = asNum(row[col.pick]);
@@ -200,7 +201,6 @@ export function normalizeCatalogRow(
   const aspectRatio = width && height ? Math.round((width / height) * 1000) / 1000 : null;
   const orientation = classifyOrientation(width, height);
 
-  const isVideo = fileFormat.toUpperCase() === 'VIDEO';
   const videoDuration = lookups.videoDurationsByImage.get(id) ?? null;
   const faceCount = lookups.faceCountsByImage.get(id) ?? 0;
 

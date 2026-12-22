@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest';
 import { DEFAULT_VIEW_LABELS } from '../chartViews';
-import { createNavigation, explorerPanelKey, formatHash, formatViewLinkHash, parseUrlState, type NavigationState } from '../urlState';
+import {
+  createNavigation, explorerPanelKey, filterKey, formatHash, formatViewLinkHash,
+  parseUrlState, readSelectionFilters, type NavigationState,
+} from '../urlState';
 import { chartIssue, configureExplorer } from '../explorerRules';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 
@@ -70,6 +73,39 @@ it('retains population switches, mixed gear, chips, selections and explicit none
   expect(roundTrip('#/gear?r=4-').filters.minRating).toBe(4);
   expect(roundTrip('#/gear?r=4').filters.ratings).toEqual([4]);
   expect(roundTrip('#/gear?pick=picked').filters.pick).toBe('picked');
+});
+
+it.each([
+  ['', 'photos', false],
+  ['p,vc', 'photos', true],
+  ['v', 'videos', false],
+  ['v,vc', 'videos', true],
+  ['p,v', 'all', false],
+  ['all', 'all', true],
+] as const)('round-trips media "%s" in links and saved filters', (code, media, copies) => {
+  for (const resets of media === 'photos' ? [false] : [false, true]) {
+    const key = (code ? 'media=' + code : '') + (resets ? '&resets=1' : '');
+    const { filters } = roundTrip(key ? '#/overview?' + key : '');
+    expect(filters).toMatchObject({
+      media, excludeVirtualCopies: !copies, includeSuspectedClockResets: resets,
+    });
+    expect(filterKey(filters)).toBe(key);
+    expect(readSelectionFilters(key)).toEqual(filters);
+  }
+});
+
+it('normalizes equivalent media lists and rejects a copy flag without a media type', () => {
+  for (const [input, expected] of [
+    ['p', ''], ['v%2Cp', '#/overview?media=p,v'], ['vc,v,p', '#/overview?media=all'],
+  ]) {
+    const { state, warning } = parseUrlState('#/overview?media=' + input);
+    expect(warning).toBe(false);
+    expect(formatHash(state)).toBe(expected);
+  }
+  for (const key of ['media=vc', 'media=all,vc', 'media=v,unknown', 'media=p,vc&resets=1']) {
+    expect(parseUrlState('#/overview?' + key).warning).toBe(true);
+    expect(readSelectionFilters(key)).toBeNull();
+  }
 });
 
 it('restores legacy single-bucket links and round trips multiple exposure ranges', () => {

@@ -164,7 +164,9 @@ describe('analytics on a small catalog', () => {
       expect(originals.queries).toEqual(['filterOpts:exposure']);
       const withCopies = { ...canon, excludeVirtualCopies: false };
       const copies = await read(withCopies);
-      expect(copies.queries).toHaveLength(11);
+      expect(copies.queries).toHaveLength(10);
+      expect(copies.queries).not.toContain('filterOpts:fileFormats');
+      expect(copies.options.mediaFacetRows).toBe(chosen.options.mediaFacetRows);
       expect(copies.options.cameras).not.toEqual(initial.options.cameras);
       const expanded = await openExposure(withCopies);
       expect(expanded.queries).toEqual(['filterOpts:exposure']);

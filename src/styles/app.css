@@ -1456,8 +1456,9 @@ html:has(.filter-pin[aria-pressed='true']) {
   margin: 8px 12px 0;
 }
 
-/* Align the Exposure total with counts in rows that have an (only) action. */
-.sfd-unrestricted .sfd-count {
+/* Align totals and Media checkboxes with rows that have an (only) action. */
+.sfd-unrestricted .sfd-count,
+.sfd-toggle .sfd-count {
   margin-inline-end: calc(var(--only-width) + 4px);
 }
 
@@ -1485,6 +1486,19 @@ html:has(.filter-pin[aria-pressed='true']) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sfd-toggle + .sfd-toggle {
+  margin-block-start: 0;
+  border-block-start: none;
+  padding-block-start: 0;
+}
+
+.sfd-toggle-label {
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .sfd-only-btn {

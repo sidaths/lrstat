@@ -35,6 +35,7 @@ import {
 import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
+import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
 import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
 import type { ReviewField } from './cleanupReview';
 import { buildCleanupNeeds } from './cleanupNeeds';
@@ -181,6 +182,7 @@ function gearOptions(rows: { value: string; brand: string; count: number }[]) {
 export interface FilterOptions {
   totalCount: number;
   suspectedClockResetCount: number;
+  virtualCopyCount: number;
   years: number[];
   minDate: string | null;
   maxDate: string | null;
@@ -206,6 +208,7 @@ export interface FilterOptions {
     withoutGps: number;
     offlineGps: number;
   };
+  mediaFacetRows: readonly MediaFacetRow[];
   mediaCounts: Record<MediaFilter, number>;
   /** Eligible items by media after catalogue-wide date, clock and copy exclusions. */
   mediaTotals: Record<MediaFilter, number>;
@@ -230,6 +233,7 @@ export function createEmptyFilterOptions(): FilterOptions {
   return {
     totalCount: 0,
     suspectedClockResetCount: 0,
+    virtualCopyCount: 0,
     years: [],
     minDate: null,
     maxDate: null,
@@ -250,6 +254,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     fileFormats: [],
     colorLabels: [],
     gpsCounts: { all: 0, withGps: 0, withoutGps: 0, offlineGps: 0 },
+    mediaFacetRows: [],
     mediaCounts: { photos: 0, videos: 0, all: 0 },
     mediaTotals: { photos: 0, videos: 0, all: 0 },
     ratingCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
@@ -1206,13 +1211,6 @@ export class DuckDbEngine {
 
     return perfMonitor.measureAsync('query', 'queryFilterOptions:total', async () => {
       const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
-      // The normal facet scope can already exclude every suspect video.
-      // Count what the switch affects with all other selections still applied.
-      const resetCountSql = filters.media === 'photos' || !filters.excludeInvalidDates
-        ? '0'
-        : `(SELECT COUNT(*) FROM photos_clean WHERE suspected_clock_reset AND ${buildFacetCondition(filters, {
-            includeSuspectedClockResets: true,
-          })})`;
       const cameraCond = buildFacetCondition(filters, {
         cameras: [],
         excludedCameras: [],
@@ -1263,8 +1261,13 @@ export class DuckDbEngine {
         editFeatures: [],
         editFeaturesMatchNone: false,
       });
-      const mediaCond = buildFacetCondition(filters, { media: 'all' });
-      const formatCond = buildFacetCondition(filters, {
+      // Keep rows that the Media draft can bring back. The date validity
+      // policy still applies to the whole distribution.
+      const mediaScope = filters.excludeInvalidDates ? 'date_valid = TRUE' : 'TRUE';
+      const mediaCond = buildFacetCondition(filters, {
+        media: 'all',
+        excludeInvalidDates: false,
+        excludeVirtualCopies: false,
         fileFormats: [],
         fileFormatsMatchNone: false,
       });
@@ -1282,7 +1285,7 @@ export class DuckDbEngine {
         lensRows,
         lensSpecRows,
         countryRows,
-        formatRows,
+        mediaFacetRows,
         labelRows,
         summaryRows,
       ] = await Promise.all([
@@ -1318,8 +1321,12 @@ export class DuckDbEngine {
           `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:countries'
         ),
-        this.facetRows<{ value: string; count: number }>(
-          `SELECT file_format AS value, SUM(CASE WHEN ${formatCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
+        this.facetRows<MediaFacetRow>(
+          `SELECT file_format AS format, is_video AS isVideo,
+                  is_virtual_copy AS isVirtualCopy, suspected_clock_reset AS clockReset,
+                  COUNT(*) FILTER (WHERE ${mediaCond}) AS count
+           FROM photos_clean WHERE ${mediaScope}
+           GROUP BY file_format, is_video, is_virtual_copy, suspected_clock_reset`,
           'filterOpts:fileFormats'
         ),
         this.facetRows<{ value: string; count: number }>(
@@ -1333,12 +1340,9 @@ export class DuckDbEngine {
           COUNT(*) FILTER (WHERE is_video = TRUE) AS eligible_video_count,
           MIN(capture_date)::VARCHAR AS min_date,
           MAX(capture_date)::VARCHAR AS max_date,
-          ${resetCountSql} AS suspected_clock_reset_count,
           SUM(CASE WHEN (${gpsCond}) AND has_gps THEN 1 ELSE 0 END) AS with_gps,
           SUM(CASE WHEN (${gpsCond}) AND NOT has_gps THEN 1 ELSE 0 END) AS without_gps,
           COUNT(*) FILTER (WHERE (${offlineCond}) AND ${OFFLINE_GPS_SQL}) AS offline_gps,
-          SUM(CASE WHEN (${mediaCond}) AND is_video = FALSE THEN 1 ELSE 0 END) AS photos_count,
-          SUM(CASE WHEN (${mediaCond}) AND is_video = TRUE THEN 1 ELSE 0 END) AS videos_count,
           SUM(CASE WHEN (${ratingCond}) AND rating = 0 THEN 1 ELSE 0 END) AS r0,
           SUM(CASE WHEN (${ratingCond}) AND rating = 1 THEN 1 ELSE 0 END) AS r1,
           SUM(CASE WHEN (${ratingCond}) AND rating = 2 THEN 1 ELSE 0 END) AS r2,
@@ -1360,6 +1364,7 @@ export class DuckDbEngine {
 
       const { models: cameras, brands: cameraBrands } = gearOptions(cameraRows);
       const { models: lenses, brands: lensBrands } = gearOptions(lensRows);
+      const media = deriveMediaCounts(mediaFacetRows, filters);
 
       const s = summaryRows[0] ?? {};
       const features = Object.fromEntries(
@@ -1370,8 +1375,6 @@ export class DuckDbEngine {
       const withoutGps = Number(s.without_gps ?? 0);
       const totalCount = Number(s.total_count ?? 0);
       const eligibleVideoCount = Number(s.eligible_video_count ?? 0);
-      const photosCount = Number(s.photos_count ?? 0);
-      const videosCount = Number(s.videos_count ?? 0);
       const editedCount = Number(s.edited_count ?? 0);
       const uneditedCount = Number(s.unedited_count ?? 0);
 
@@ -1395,7 +1398,6 @@ export class DuckDbEngine {
 
       return {
         totalCount,
-        suspectedClockResetCount: Number(s.suspected_clock_reset_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
         minDate: (s.min_date as unknown as string | null) ?? null,
         maxDate: (s.max_date as unknown as string | null) ?? null,
@@ -1419,7 +1421,6 @@ export class DuckDbEngine {
         lensFocalCoverages: sortByCanonicalOrder(lensOptions('lensFocalCoverages'), LENS_FOCAL_CLASS_ORDER),
         lensTraits: lensOptions('lensTraits'),
         countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
-        fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         gpsCounts: {
           all: withGps + withoutGps,
@@ -1427,11 +1428,8 @@ export class DuckDbEngine {
           withoutGps,
           offlineGps: Number(s.offline_gps ?? 0),
         },
-        mediaCounts: {
-          photos: photosCount,
-          videos: videosCount,
-          all: photosCount + videosCount,
-        },
+        mediaFacetRows,
+        ...media,
         mediaTotals: {
           photos: totalCount - eligibleVideoCount,
           videos: eligibleVideoCount,
