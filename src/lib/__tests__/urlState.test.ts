@@ -64,6 +64,8 @@ it.each([
   ['2023-03-01..', '2023-03-01', null],
   ['..2023-06-30', null, '2023-06-30'],
   ['2023-03-01..2023-06-30', '2023-03-01', '2023-06-30'],
+  ['0099-12-31', '0099-12-31', '0099-12-31'],
+  ['0004-02-29..', '0004-02-29', null],
 ])('restores date range %s', (param, dateFrom, dateTo) => {
   const state = roundTrip('#/gear?d=' + param);
   expect(state.filters.dateFrom).toBe(dateFrom);
@@ -228,7 +230,7 @@ it('round trips disjoint year selections and rejects invalid lists', () => {
   expect(duplicate.state.filters.years).toEqual([]);
   expect(formatHash(duplicate.state)).toBe('#/overview?y=2020');
 
-  for (const invalid of ['2020,abc', '2024-2020,2000', '2000-,2020', '1-2024,2025']) {
+  for (const invalid of ['2020,abc', '2024-2020,2000', '2000-,2020', '0-2024,2025', '1-2024,10000']) {
     const bad = parseUrlState(`#/overview?y=${invalid}`);
     expect(bad.warning).toBe(true);
     expect(bad.state.filters.years).toEqual([]);
@@ -239,4 +241,18 @@ it('round trips disjoint year selections and rejects invalid lists', () => {
   expect(override.state.filters.years).toEqual([]);
   expect(override.state.filters.dateFrom).toBe('2023-03-01');
   expect(override.state.filters.dateTo).toBe('2023-06-30');
+});
+
+it.each([
+  ['1000-1500,1501-1502,2024', '1000-1502,2024', 504],
+  ['1-9998,2-9997,9999', '1-9999', 0],
+  ['9999,1-9997,1-9997', '1-9997,9999', 9998],
+  ['0099,0001,2024,0099', '1,99,2024', 3],
+])('preserves the population of a canonical year link %s', (input, canonical, size) => {
+  const prefix = '#/overview?y=';
+  const first = parseUrlState(prefix + input);
+  expect(first.warning).toBe(false);
+  expect(first.state.filters.years).toHaveLength(size);
+  expect(formatHash(first.state)).toBe(prefix + canonical);
+  expect(roundTrip(prefix + canonical)).toEqual(first.state);
 });

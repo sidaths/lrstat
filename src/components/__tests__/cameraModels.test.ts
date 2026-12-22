@@ -32,7 +32,7 @@ it('names the same model dimension in the saved preset and Explorer', () => {
   const preset = createDefaultSavedCharts().find(chart => chart.config.breakdownDim === 'camera')!;
   expect(preset.title).toContain('by Camera Model');
   const html = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, config: preset.config, onChangeConfig: () => {}, onSaveChart: () => {},
+    ...shared, config: preset.config, onChangeConfig: () => {}, onSaveChart: async () => true,
   }));
   expect(html).toContain('>Camera Model<');
 });

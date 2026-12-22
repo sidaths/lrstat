@@ -31,8 +31,37 @@ first also left a gap if the workspace write failed.
 DuckDB and localStorage cannot share a durable transaction. After a tab
 closes, the next load rebuilds from the saved workspace and raw snapshot.
 Only the theme is synchronized live across tabs. Receiving a theme change
-must never save a stale copy of another tab's rules. Simultaneous explicit
-edits in different tabs still need coordination by the user.
+must never save a stale copy of another tab's rules.
+
+## Editing from more than one tab
+
+The app and policy pages use a Web Lock named after the workspace storage
+key. Hold it from the read through the database commit or rollback. A tab
+can otherwise delete a newly saved chart simply by renaming a country or
+undoing an earlier rename. Before applying an edit, read the current saved
+workspace and check the section being edited against the tab's starting
+value. Carry other changes into the rebuilt tables and the saved JSON.
+
+Chrome can grant the next tab the lock before the previous change reaches
+its copy of localStorage. After writing the workspace, [record a random
+marker](../public/workspace-lock.js) in that same storage area and in
+IndexedDB. Wait for the latest marker before reading the workspace. If
+it has not arrived after 1.5 seconds, ask the user to retry. Ignore markers
+older than ten seconds so a cleared storage area cannot block future edits.
+Only the latest marker and write time are kept in the coordination database.
+
+A rule edit owns its field. A reset owns all rules, a lens edit owns the
+personal lens decisions, and an explicit import can replace every section.
+Board actions operate on the latest list. Resizing or moving a card can
+coexist with another layout change. Replacing its analysis needs review.
+When the same section changed, keep the other save and report the conflict.
+Reload to review it after copying any draft you want to keep.
+
+A failed database commit can restore the exact previous JSON only while
+the pending write still owns the stored value. Without Web Locks or
+IndexedDB, compare again immediately before saving. That check catches stale
+edits but cannot serialize simultaneous writes. Use one tab for edits on
+those browsers.
 
 ## Recovering an enabled rule already in browser storage
 

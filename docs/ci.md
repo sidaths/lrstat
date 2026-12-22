@@ -28,8 +28,9 @@ npm run test:browser
   welcome data, CI tooling and application tests. The build runs the type
   checker and Vite. If a welcome query changed intentionally, review the
   result of `npm run generate:sample -- --showcase-only` and its captions.
-- **Chrome** runs two files at a time across navigation, maps, offline
-  operation, ingestion, storage and catalog recovery. Use the [individual
+- **Chrome** runs two files at a time across navigation, date selection,
+  maps, offline operation, ingestion, storage and catalog recovery. Drive
+  tests simulate identity and file requests locally. Use the [individual
   commands](../README.md#development-scripts) to isolate failures.
   The offline suite builds its own preview. No private catalog is needed.
 - **Privacy** works without installing dependencies. Run

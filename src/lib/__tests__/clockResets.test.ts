@@ -96,10 +96,12 @@ it('reports only the videos the switch can change, even for an empty result', as
 });
 
 it('keeps the copy denominator and the 1904 exclusion separate from the opt-in', async () => {
-  expect(await engine.queryDevelopStats(videos)).toMatchObject({
-    total: 4, virtualCopies: 0, totalIncludingVirtualCopies: 4,
+  expect((await engine.queryDevelopStats(videos)).total).toBe(4);
+  expect((await engine.queryDevelopStats(included)).total).toBe(7);
+  expect(await engine.queryCullingKpis(videos)).toMatchObject({
+    totalShots: 4, virtualCopies: 0, totalIncludingVirtualCopies: 4,
   });
-  expect(await engine.queryDevelopStats(included)).toMatchObject({
-    total: 7, virtualCopies: 1, totalIncludingVirtualCopies: 8,
+  expect(await engine.queryCullingKpis(included)).toMatchObject({
+    totalShots: 7, virtualCopies: 1, totalIncludingVirtualCopies: 8,
   });
 });

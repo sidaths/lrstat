@@ -12,6 +12,7 @@ import type {
   RegexRule,
 } from '../types/photo';
 import { OFFLINE_GPS_SOURCES } from '../types/photo';
+import { createDateFilters, parseIsoDate } from './dateFilters';
 import { medianAxis } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
 import {
@@ -76,25 +77,9 @@ const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
   none: 'No Location Name',
 };
 
-export function isValidIsoDate(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  if (y < 1) return false;
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCFullYear(y);
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-}
-
 export function createDefaultFilters(): GlobalFilters {
   return {
-    yearFrom: null,
-    yearTo: null,
-    dateFrom: null,
-    dateTo: null,
-    years: [],
+    ...createDateFilters(),
     cameras: [],
     excludedCameras: [],
     camerasMatchNone: false,
@@ -421,7 +406,7 @@ export function buildCleanupViewSql(
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   // As in canRenameCountry, never alias a missing spelling or a pattern
   // result stripped to Unknown. A deliberate replacement label survives.
-  const missingCountry = '[\\s\\p{Z}]*(unknown)?[\\s\\p{Z}]*';
+  const missingPlace = '[\\s\\p{Z}]*(unknown)?[\\s\\p{Z}]*';
   const computedFocal35Expr =
     'CASE WHEN p.focal_length IS NOT NULL AND p.focal_length > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.focal_length * cm_db.crop_factor, 1) ELSE NULL END';
   const nativeFocal35 = options?.hasNativeFocal35
@@ -442,13 +427,14 @@ WITH
   ctry_map AS (
     SELECT
       c.country_raw,
-      COALESCE(a.to_val, NULLIF(TRIM(c.rx_val), ''), 'Unknown') AS country
+      CASE WHEN regexp_full_match(COALESCE(a.to_val, c.rx_val), '${missingPlace}', 'i')
+        THEN 'Unknown' ELSE COALESCE(a.to_val, c.rx_val) END AS country
     FROM ctry_rx c
     LEFT JOIN (
       SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
     ) a ON a.from_val = c.rx_val
-      AND NOT regexp_full_match(c.country_raw, '${missingCountry}', 'i')
-      AND NOT regexp_full_match(c.rx_val, '${missingCountry}', 'i')
+      AND NOT regexp_full_match(c.country_raw, '${missingPlace}', 'i')
+      AND NOT regexp_full_match(c.rx_val, '${missingPlace}', 'i')
   ),
   ${validatedCaptureSql()},
   enriched AS (
@@ -458,7 +444,9 @@ SELECT
   p.id, p.camera_raw, p.camera_sn, p.lens_raw,
   p.focal_length, p.focal_length_bucket, p.aperture, p.aperture_bucket,
   p.shutter_seconds, p.iso, p.iso_bucket,
-  p.lat, p.lon, p.country_raw, p.state, p.city, p.location_source,
+  p.lat, p.lon, p.country_raw, p.state, p.location_source,
+  -- A placeholder city should count as missing in cards, charts and GPS cells.
+  CASE WHEN regexp_full_match(p.city, '${missingPlace}', 'i') THEN '' ELSE COALESCE(TRIM(p.city), '') END AS city,
   p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,
   p.megapixels, p.orientation, p.crop_ratio,
   p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,
@@ -588,12 +576,12 @@ export function buildWhereClause(filters: GlobalFilters): string {
       clauses.push(`year IN (${uniqueYears.join(', ')})`);
     }
   } else {
-    if (filters.dateFrom !== null && isValidIsoDate(filters.dateFrom)) {
+    if (filters.dateFrom !== null && parseIsoDate(filters.dateFrom)) {
       clauses.push(`capture_date >= DATE ${sqlQuote(filters.dateFrom)}`);
     } else if (filters.yearFrom !== null) {
       clauses.push(`year >= ${Math.trunc(filters.yearFrom)}`);
     }
-    if (filters.dateTo !== null && isValidIsoDate(filters.dateTo)) {
+    if (filters.dateTo !== null && parseIsoDate(filters.dateTo)) {
       clauses.push(`capture_date <= DATE ${sqlQuote(filters.dateTo)}`);
     } else if (filters.yearTo !== null) {
       clauses.push(`year <= ${Math.trunc(filters.yearTo)}`);
@@ -1041,12 +1029,13 @@ function topFractionSql(config: ExplorerChartConfig): string {
 
 function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
   const topN = Math.max(2, Math.min(50, config.topN));
-  return config.topMode === 'percentile'
-    ? `series_counts AS (
+  const counts = `series_counts AS (
   SELECT b_raw, COUNT(*) AS cnt
   FROM base
   GROUP BY b_raw
-),
+)`;
+  return config.topMode === 'percentile'
+    ? `${counts},
 series_ranked AS (
   SELECT
     b_raw,
@@ -1068,17 +1057,18 @@ top_series AS (
   ORDER BY cnt DESC, b_raw ASC
   LIMIT 50
 )`
-    : `top_series AS (
+    : `${counts},
+top_series AS (
   SELECT b_raw
-  FROM base
-  GROUP BY b_raw
-  ORDER BY COUNT(*) DESC, b_raw ASC
+  FROM series_counts
+  ORDER BY cnt DESC, b_raw ASC
   LIMIT ${topN}
 )`;
 }
 
 // The visible series and their exact medians must use identical filters,
-// ranking and Other membership. Only the projected values differ.
+// ranking and remainder membership. NULL identifies the remainder. A missing
+// raw breakdown value also falls into it, along with the non-retained names.
 function buildBreakdownCtes(
   config: ExplorerChartConfig,
   whereSql: string,
@@ -1101,8 +1091,29 @@ ${buildTopSeriesCtesSql(config)},
 bucketed AS (
   SELECT
     * EXCLUDE (b_raw),
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw ELSE 'Other' END AS series_val
+    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
   FROM base
+)`;
+}
+
+// Label the remainder after grouping. Pick the first available label across
+// the filtered population, so page boundaries and absent cells cannot rename it.
+function remainderLabelCtes(dim: ExplorerChartConfig['breakdownDim']): string {
+  const label = sqlQuote(dim === 'keyword' ? 'Remaining keywords'
+    : dim === 'collection' ? 'Remaining collections' : 'Remaining series');
+  return `label_conflicts AS (
+  SELECT b_raw FROM series_counts
+  WHERE b_raw IN ('Other', ${label}) OR starts_with(b_raw, ${label} || ' (')
+),
+remainder_label AS (
+  SELECT label FROM (
+    SELECT i, CASE i WHEN 0 THEN 'Other' WHEN 1 THEN ${label}
+      ELSE ${label} || ' (' || i || ')' END AS label
+    FROM range((SELECT COUNT(*) + 1 FROM label_conflicts)) AS candidates(i)
+  )
+  WHERE label NOT IN (SELECT b_raw FROM label_conflicts)
+  ORDER BY i
+  LIMIT 1
 )`;
 }
 
@@ -1125,7 +1136,7 @@ export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'ca
 }
 
 // A photo can contribute to several X categories or to several labels
-// grouped into Other. Count its reading once per displayed series, even
+// grouped into the remainder. Count its reading once per displayed series, even
 // when two photos have the same value. Ordinary dimensions need no IDs.
 function measurementMedianSql(
   input: string,
@@ -1269,7 +1280,7 @@ ORDER BY ${orderBy}
 `.trim();
   }
 
-  // Breakdown query: keep Top N (or percentile) series globally and collapse rest into 'Other'
+  // Keep Top N (or percentile) series globally and group the remainder.
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
@@ -1281,7 +1292,14 @@ ORDER BY ${orderBy}
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
   if (rankUniqueEntries || (measurement && repeatedReadings)) columns.push('id');
-  const breakdownCtes = buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', '));
+  const breakdownCtes = [
+    buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', ')),
+    remainderLabelCtes(config.breakdownDim),
+  ].join(',\n');
+  const fallbackLabel = '(SELECT label FROM remainder_label)';
+  const remainderLabel = (alias: string) =>
+    `CASE WHEN ${alias}.series_val IS NULL THEN ${fallbackLabel} END AS remainder_label`;
+  const seriesOrder = (alias: string) => `COALESCE(${alias}.series_val, ${fallbackLabel}) ASC`;
 
   if (isCumulative) {
     return `
@@ -1296,6 +1314,7 @@ series AS (SELECT DISTINCT series_val FROM period_counts)
 SELECT
   b.x_val,
   s.series_val,
+  ${remainderLabel('s')},
   SUM(COALESCE(c.row_count, 0)) OVER (
     PARTITION BY s.series_val
     ORDER BY ${bOrderSpec.orderExpr} ASC NULLS LAST, b.x_val ASC NULLS LAST
@@ -1304,8 +1323,9 @@ SELECT
   COALESCE(c.row_count, 0) AS row_count${pageCount}
 FROM periods b
 CROSS JOIN series s
-LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val AND c.series_val = s.series_val
-ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, s.series_val ASC
+LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val
+  AND c.series_val IS NOT DISTINCT FROM s.series_val
+ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('s')}
 ${pageLimit}
 `.trim();
   }
@@ -1323,13 +1343,14 @@ x_totals AS (
   FROM ${xRankSource}
   GROUP BY x_val
 )` : breakdownCtes;
-  const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, b.series_val ASC`;
+  const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('b')}`;
   const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
   const cells = `
 SELECT
   b.x_val,
   b.series_val${measurement ? sortColumns : ''},
+  ${remainderLabel('b')},
   ${
     kind === 'share'
       ? percentageSql('COUNT(*)', withinX)
@@ -1350,7 +1371,8 @@ displayed AS (${cells}
 medians AS (
   ${measurementMedianSql(measurement, 'bucketed', { bySeries: true, deduplicate: repeatedReadings })}
 )
-SELECT b.x_val, b.series_val, b.metric_val, b.row_count, b.eligible_count, m.y_median
+SELECT b.x_val, b.series_val, b.remainder_label, b.metric_val, b.row_count,
+  b.eligible_count, m.y_median
 FROM displayed b
 JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
 ORDER BY ${orderBy}
@@ -1435,7 +1457,7 @@ export function buildAreaExactMedianQuery(
   // series counts. MEDIAN skips NULL and returns NULL for an empty sample.
   const value = spec.filterExpr ? `CASE WHEN ${spec.filterExpr} THEN ${spec.expr} END` : spec.expr;
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
-  // Rank by memberships first. A photo with several labels in Other
+  // Rank by memberships first. A photo with several labels in the remainder
   // contributes just one reading to that series, as for a Y median.
   const columns = `${bSpec.unnestColumn ? 'id, ' : ''}${value} AS median_val`;
   const readings = bSpec.unnestColumn

@@ -35,6 +35,8 @@ export interface LensBodyGroup extends LensIdentity {
   mount: string;
   body: string;
   count: number;
+  /** Smallest valid f-number actually used, independent of the lens rating. */
+  widest?: number | null;
   firstDate: string | null;
   lastDate: string | null;
 }
@@ -208,11 +210,14 @@ export function groupLensReview(rows: LensBodyGroup[]): LensReviewRow[] {
     const group = groups.get(key);
     if (group) {
       group.bodies.set(body, (group.bodies.get(body) ?? 0) + item.count);
+      if (item.widest != null && (group.widest == null || item.widest < group.widest)) {
+        group.widest = item.widest;
+      }
       addUsage(group, item);
     } else {
       groups.set(key, { ...item, bodies: new Map([[body, item.count]]), suggestions: [] });
     }
-    if (body && body !== 'Unknown' && !item.decisionId
+    if (body.trim() && body !== 'Unknown' && !item.decisionId
         && item.modelSource === 'confirmed' && item.brandSource === 'confirmed') {
       const k = bodyKey(item.cameraRaw, body);
       const list = evidence.get(k) ?? [];

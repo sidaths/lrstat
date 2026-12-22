@@ -28,7 +28,9 @@ clear which entries it describes.
   The percentage answers “what fraction of these matching entries are copies?”
   A copy can match even if its original does not. Include each matching original
   and copy once in the denominator, even when copies are already visible.
-  Other Develop statistics and face counts keep the ordinary filtered total.
+  Only the Virtual Copies card in Culling needs this extra count. Develop
+  and the face count keep the ordinary filtered total. Lens Blur remains
+  available in the edit filters and narrows Develop like any other filter.
 - **Pick Rate** counts entries flagged Picked. **Rated 3★ or Higher**
   counts entries with three, four or five stars. Each rate divides its own
   count by all matching entries in the group, including unflagged, rejected
@@ -41,6 +43,11 @@ clear which entries it describes.
   least three stars. The welcome lens ranking uses pick flags alone. Saved
   charts using the old combined `keeper_rate` ask for a new metric because
   either interpretation would change the meaning of the saved chart.
+- Culling counts rejected flags independently of stars. **With Keywords**
+  and **In Collections** count entries with at least one recorded membership.
+  A photo with two keywords and three collections adds one to each card.
+  Compare these with the matching entry count. Summing the bars in either
+  ranking would count an entry once for every group it belongs to.
 - Keep results tied to their chart configuration and filters. Switching
   from pick rate to star rating changes the label immediately. Keep the
   previous values out of the table and CSV until the new query succeeds.
@@ -48,9 +55,35 @@ clear which entries it describes.
 - Count distinct cleaned camera models, lenses and countries, excluding
   `Unknown`. Two cameras with different serial numbers but the same model
   count once and belong to the same group in charts and filters.
-  Shooting days use distinct valid capture dates. The ISO median uses the
-  recorded values, skipping missing ISO. An empty selection has zero entries
-  and no ISO median.
+  Overview counts distinct known camera and lens brands on the same filtered
+  rows. The menus omit their own filters to offer alternatives, so counting
+  menu options would overstate the brands in a selection. Overview and Travel
+  count distinct known city names. Two places sharing a name count once.
+  Ignore blank names and case variants of `Unknown` in city and country
+  rankings. Keep the raw spelling for exports and country cleanup rules.
+- Travel's **Top Country** shows the name and count from the first row of Top
+  Countries, breaking ties alphabetically. **With City Tag** counts entries
+  with a named city, even without GPS. **Days with GPS** counts distinct
+  valid local capture dates with at least one geotagged entry, divided by
+  all matching capture dates. A day with a mix of tagged and untagged shots
+  counts once on both sides. Panning the map changes none of these until a
+  location filter is applied.
+- Divide dated entries by distinct valid capture dates for the shooting-day
+  average. An undated entry contributes to neither side even when visible.
+  The ISO median and its reading count both skip missing ISO. The edited
+  percentage uses the displayed edited count and all matching entries.
+  An empty selection has no percentage, daily average or ISO median.
+- Develop's **AI Denoise** caption shows Super Resolution (SR) and Raw Details
+  counts. **HDR Edit Mode** shows B&W and Point Color counts. Each count
+  covers all matching entries with that feature. A panorama merged from HDR
+  exposures contributes once to the **HDR Merge / Panos** total. The caption
+  counts those HDR panoramas. They also contribute to the HDR Merge and
+  Panorama bars in the Photo Merge & AI Enhance chart.
+- **External / PS Edits** divides flagged entries by all matching entries,
+  including those without Develop adjustments. During Lightroom import a
+  PSD file or an `Edit` marker in the filename sets `is_external_edit`.
+  The snapshot retains that flag and the file format. Neither identifies
+  the editing application, so the percentage cannot measure Photoshop use.
 
 ## Filter options
 
@@ -90,8 +123,12 @@ to both camera and lens pickers, pasted bookmarks and browser history.
 Year and Year-Month return every observed period. A timeline with 96 populated
 months should still have 96 months when the user changes Top N. Empty calendar
 months are not synthesized. With a breakdown, rank series by volume across
-the filtered data and group the rest into `Other`. A camera breakdown on the
-sample should still account for 3,415 shots when all cameras are included.
+the filtered data and group the rest into a separate remainder. It is labelled
+`Other` when that name is unused in the filtered population. If a real value is
+called `Other`, the remainder uses a label such as `Remaining keywords`, with
+a number appended if needed. The legend, table and CSV use the same unique
+label. A camera breakdown on the sample should still account for 3,415 shots
+when all cameras are included.
 
 For a single ranked dimension such as lens, Top N limits the result to N
 categories in the selected sort order. This lets dashboard cards, Explorer
@@ -117,8 +154,8 @@ and Hide Unknown. Keyword and collection axes count memberships. Top N and
 Top Percentile only choose which categories to display. For example, with
 counts 4, 3, 2 and 1, Top 3 by volume and 90% coverage both show 40%, 30%
 and 20%. The missing 10% belongs to the omitted category. A breakdown has
-a separate denominator within each X value, including `Other`. The metric
-names the scope, for example **% within year**. A 100% stacked chart
+a separate denominator within each X value, including the remainder. The
+metric names the scope, for example **% within year**. A 100% stacked chart
 keeps these percentages as returned. Normalizing a second time would
 change the rounding and show two different figures for one share.
 
@@ -144,6 +181,10 @@ Leave inapplicable fields empty. A running count accumulates previous
 periods while `row_count` describes only the current period.
 
 ## Heatmaps
+
+Month of Year, Focal Length (35mm) and Aperture Bucket retain their full
+axis order in dashboards, Explorer and saved cards. Empty buckets reserve
+space in the chart. Table and CSV rows describe cells with matching entries.
 
 Each cell has a metric and a separate row count. For two entries at ISO 100
 and 300, the table and CSV must show an average of 200 and a count of 2.
@@ -247,7 +288,7 @@ file decoding, browser rendering and storage, and have no CI timing threshold.
 Filter options times a full refresh. Before each timed request, the harness
 changes the virtual copy exclusion so all ten queries must run again.
 Filter options (hit) immediately repeats the same selection. The two Culling
-measurements cover the five cards and the two list charts separately.
+measurements cover the eight cards and the two list charts separately.
 See the [performance notes](performance.md) for the browser checks, memory
 trade-offs and rules for invalidating cached results.
 
@@ -267,9 +308,9 @@ between formats unreliable. The three counts sum to the denominator.
 
 ## Breakdowns and running totals
 
-Calculate each series in ascending dimension order, including `Other`, before
-applying display order. A period with entries in other series still has a
-running value for this series. Carry the preceding total forward or use zero
+Calculate each series in ascending dimension order, including the remainder,
+before applying display order. A period with entries in other series still
+has a running value for this series. Carry the preceding total forward or use zero
 if the series has yet to start. The row count for that period stays zero.
 For example, counts 2, 0, 3 produce totals 2, 2, 5. Reversing the axis shows
 5, 2, 2. Omitting periods before the running sum would undercount later totals.
@@ -287,7 +328,7 @@ Unknown. Otherwise adding a tag to a low-ISO photo can lower the year's
 average and reorder the years. Within a series, each membership still
 contributes. Divide within-X percentages by the total memberships so the
 shares sum to 100% before rounding. This also applies when several labels
-have been grouped into `Other`.
+have been grouped into the remainder.
 
 ### Median populations
 
@@ -304,9 +345,16 @@ Rank breakdown series by the same rules for the chart and its median
 query. Apply the global filters and Hide Unknown before ranking. With
 Unknown visible, an entry missing ISO still contributes to its camera's
 volume. Drop the missing measurement only when computing the median.
-Removing the entry earlier can move a different camera into `Other` and
+Removing the entry earlier can move a different camera into the remainder and
 give the median of an entirely different set of photos. This applies to
 dates, clocks and EXIF values under both Top N and Top Percentile.
+
+Keep legend order by frequency. Within a chart, a camera or other series
+that remains visible through a filter change keeps its palette slot and
+matching median colour. Reuse freed slots for new names. The palette has
+twelve colours, so larger breakdowns repeat colours. The synthetic remainder
+has its own identity even when its display label changes. Develop has a
+fixed set of seven features, so each has a permanent slot across charts.
 
 Use the underlying row counts for median positions on percentage and
 cumulative charts. A camera can account for 100% of one small bucket
@@ -367,7 +415,7 @@ Store this choice with the card and in `e.median` on shared links.
    as the displayed cells. Keep all readings until ranking is complete.
 2. Group breakdown labels into their displayed series. For either exact
    median, count each photo ID once per displayed series. A photo with
-   two keywords grouped into Other still adds two memberships to the
+   two keywords grouped into the remainder still adds two memberships to the
    plotted count and one reading to the median. Two photos with equal
    readings each contribute. Skip NULL and omit an empty reference.
 3. Compute the horizontal reference inside the existing chart query
@@ -475,7 +523,7 @@ across midnight, use that interval. For example, 23:50 and 00:10 give
 clock and the first afternoon clock. Subtract one day from the afternoon
 and evening observations before taking the median, then wrap it back
 onto the clock. Decide separately for each displayed series, including
-`Other`, after filtering. This describes a distribution of local times
+the remainder, after filtering. This describes a distribution of local times
 and makes no assumption that the photos belong to the same shoot.
 
 For wider distributions or an exact 12-hour tie, keep midnight-to-midnight
@@ -547,12 +595,23 @@ available for inspecting or correcting it.
 **Same body** requires a named, confirmed lens on the same recorded
 camera and nonempty body serial, with matching focal and maximum aperture
 ranges. Show the dates and counts of those other items so a photographer
-can judge the match. Only one distinct model and brand can qualify for
-**Decide now**. Competing identities still matter when reopening a decision.
+can judge the match. **Decide now** would cover the whole report. Offer
+it only when every item has a known body serial and each body supports the
+same model and brand. Leave partial evidence available in the scope editor.
+Competing identities still matter when reopening a decision.
 
 **Possible matches** uses [optical comparisons](../src/lib/lensSuggestions.ts)
 with other confirmed models and the bundled Lensfun reference. A matching
-mount improves rank. Other mounts remain possible with adapters. Where a
+mount improves rank. When a Lensfun identifier lacks readable optics, its
+English name can supply a review candidate. This never creates same-body
+evidence. Retain converter exclusions and reject invalid optical ranges
+even when a more readable name is available for manual selection.
+For a report with only a focal length, compare each candidate’s widest
+rated aperture with the group’s smallest positive recorded f-number.
+Flag and lower the rank of slower candidates, allowing about a sixth of
+a stop for rounded EXIF values. Keep them selectable. A shooting aperture
+does not establish the maximum aperture of a lens.
+Other mounts remain possible with adapters. Where a
 verified marketed month exists, show it for context. **All lenses** searches
 the full reference, including lenses an adapter may describe differently.
 Personal decisions provide completion text and **Used by you** results.

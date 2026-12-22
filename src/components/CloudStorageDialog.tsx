@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import {
   Download,
   RefreshCw,
@@ -9,6 +9,9 @@ import {
   X,
 } from 'lucide-react';
 import type { Catalog } from '../lib/catalogSources';
+import { useDriveFiles } from '../lib/cloudStorage/useDriveFiles';
+import { CloudMutationUnconfirmedError, type CloudSnapshotItem, type CloudWorkspaceItem } from '../lib/cloudStorage/types';
+import type { DriveConnection } from '../lib/cloudStorage/driveSession';
 import type { useCloudStorage } from '../lib/cloudStorage/useCloudStorage';
 import {
   buildLrstatDownloadFilename,
@@ -25,8 +28,8 @@ interface CloudStorageDialogProps {
   catalog: Catalog | null;
   workspace: WorkspaceConfig;
   busy: boolean;
-  onLoadSnapshotFile: (file: File) => Promise<void>;
-  onLoadWorkspaceFile: (file: File) => Promise<void>;
+  onLoadSnapshotFile: (file: File, connection: DriveConnection) => Promise<void>;
+  onLoadWorkspaceFile: (file: File, connection: DriveConnection) => Promise<void>;
 }
 
 type ActiveSection = 'snapshots' | 'workspaces';
@@ -66,11 +69,13 @@ export function CloudStorageDialog({
   const [workspaceName, setWorkspaceName] = useState('Default Workspace');
   const [actionBusy, setActionBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<Error | null>(null);
 
+  const { connection } = cloud;
+  const files = useDriveFiles(cloud.session, connection);
   const isBusy = busy || actionBusy || cloud.status === 'signing_in';
   const canSaveSnapshot = !!catalog && !catalog.sample;
-  const activeError = localError ?? cloud.error;
+  const activeError = localError?.message ?? (cloud.message?.kind === 'error' ? cloud.message.text : null);
 
   useEffect(() => {
     const el = dialogRef.current!;
@@ -85,154 +90,79 @@ export function CloudStorageDialog({
     }
   }, [catalog]);
 
-  async function handleSaveNewSnapshot(e: FormEvent) {
-    e.preventDefault();
-    if (!canSaveSnapshot || !catalog || isBusy) return;
-    const trimmed = snapshotName.trim() || buildLrstatDownloadFilename(catalog.metadata.sourceFileName);
+  async function run(action: () => Promise<string | void>, refresh = false) {
+    if (isBusy || cloud.status !== 'signed_in') return;
     setLocalError(null);
     setStatusMessage(null);
     setActionBusy(true);
     try {
-      const saved = await cloud.saveSnapshot({
-        name: trimmed,
-        bytes: catalog.bytes,
-        metadata: catalog.metadata,
-        snapshotId: catalog.id,
-      });
-      setStatusMessage(`Saved "${saved.name}" to ${cloud.providerLabel}.`);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
+      connection.check();
+      const message = await action();
+      connection.check();
+      if (message) setStatusMessage(message);
+      if (refresh) void files.refreshFiles();
+    } catch (error) {
+      if (!connection.signal.aborted) {
+        setLocalError(error instanceof Error ? error : new Error(String(error)));
+      }
     } finally {
-      setActionBusy(false);
+      if (!connection.signal.aborted) {
+        setActionBusy(false);
+        files.setTransfer(null);
+      }
     }
   }
 
-  async function handleOverwriteSnapshot(fileId: string, existingName: string) {
-    if (!canSaveSnapshot || !catalog || isBusy) return;
-    if (!window.confirm(`Replace "${existingName}" in ${cloud.providerLabel} with the open catalog?`)) {
-      return;
-    }
-    setLocalError(null);
-    setStatusMessage(null);
-    setActionBusy(true);
-    try {
-      const saved = await cloud.saveSnapshot({
-        name: existingName,
-        bytes: catalog.bytes,
-        metadata: catalog.metadata,
-        snapshotId: catalog.id,
-        overwriteId: fileId,
-      });
-      setStatusMessage(`Updated "${saved.name}" in ${cloud.providerLabel}.`);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionBusy(false);
-    }
+  function saveSnapshot(replace?: CloudSnapshotItem) {
+    if (!canSaveSnapshot || !catalog) return;
+    if (replace && !window.confirm(`Replace "${replace.name}" in Google Drive with the open catalog?`)) return;
+    void run(async () => {
+      const name = replace?.name ?? (snapshotName.trim() || buildLrstatDownloadFilename(catalog.metadata.sourceFileName));
+      const saved = await files.provider.saveSnapshot({
+        name, bytes: catalog.bytes, metadata: catalog.metadata, snapshotId: catalog.id,
+        replace, onProgress: files.onProgress,
+      }, connection);
+      return `${replace ? 'Updated' : 'Saved'} "${saved.name}" in Google Drive.`;
+    }, true);
   }
 
-  async function handleLoadSnapshot(fileId: string) {
-    if (isBusy) return;
-    setLocalError(null);
-    setStatusMessage(null);
-    setActionBusy(true);
-    try {
-      const { bytes, name } = await cloud.loadSnapshot(fileId);
-      const file = new File([bytes as unknown as BlobPart], name, {
-        type: 'application/octet-stream',
-      });
-      await onLoadSnapshotFile(file);
+  function loadSnapshot(fileId: string) {
+    void run(async () => {
+      const { bytes, name } = await files.provider.loadSnapshot(fileId, files.onProgress, connection);
+      connection.check();
+      const file = new File([bytes as unknown as BlobPart], name, { type: 'application/octet-stream' });
+      await onLoadSnapshotFile(file, connection);
+      connection.check();
       dialogRef.current?.close();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionBusy(false);
-    }
+    });
   }
 
-  async function handleSaveNewWorkspace(e: FormEvent) {
-    e.preventDefault();
-    if (isBusy) return;
-    const trimmed = workspaceName.trim() || 'Default Workspace';
-    setLocalError(null);
-    setStatusMessage(null);
-    setActionBusy(true);
-    try {
-      const saved = await cloud.saveWorkspace({
-        name: trimmed,
-        config: workspace,
-      });
-      setStatusMessage(`Saved workspace "${saved.workspaceName}" to ${cloud.providerLabel}.`);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionBusy(false);
-    }
+  function saveWorkspace(replace?: CloudWorkspaceItem) {
+    if (replace && !window.confirm(
+      `Replace workspace "${replace.workspaceName}" in Google Drive with your current settings, cleanup rules, and charts?`,
+    )) return;
+    void run(async () => {
+      const name = replace?.workspaceName ?? (workspaceName.trim() || 'Default Workspace');
+      const saved = await files.provider.saveWorkspace({ name, config: workspace, replace }, connection);
+      return `${replace ? 'Updated' : 'Saved'} workspace "${saved.workspaceName}" in Google Drive.`;
+    }, true);
   }
 
-  async function handleOverwriteWorkspace(fileId: string, displayName: string) {
-    if (isBusy) return;
-    if (
-      !window.confirm(
-        `Replace workspace "${displayName}" in ${cloud.providerLabel} with your current settings, cleanup rules, and charts?`,
-      )
-    ) {
-      return;
-    }
-    setLocalError(null);
-    setStatusMessage(null);
-    setActionBusy(true);
-    try {
-      const saved = await cloud.saveWorkspace({
-        name: displayName,
-        config: workspace,
-        overwriteId: fileId,
-      });
-      setStatusMessage(`Updated workspace "${saved.workspaceName}" in ${cloud.providerLabel}.`);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionBusy(false);
-    }
+  function loadWorkspace(item: CloudWorkspaceItem) {
+    void run(async () => {
+      const { json, name } = await files.provider.loadWorkspace(item.id, connection);
+      connection.check();
+      await onLoadWorkspaceFile(new File([json], name, { type: 'application/json' }), connection);
+      return `Loaded workspace "${item.workspaceName}" into this browser.`;
+    });
   }
 
-  async function handleLoadWorkspace(fileId: string, displayName: string) {
-    if (isBusy) return;
-    setLocalError(null);
-    setStatusMessage(null);
-    setActionBusy(true);
-    try {
-      const { json, name } = await cloud.loadWorkspace(fileId);
-      const file = new File([json], name, { type: 'application/json' });
-      await onLoadWorkspaceFile(file);
-      setStatusMessage(`Loaded workspace "${displayName}" into this browser.`);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionBusy(false);
-    }
-  }
-
-  async function handleDelete(fileId: string, displayName: string) {
-    if (isBusy) return;
-    if (
-      !window.confirm(
-        `Move "${displayName}" to your ${cloud.providerLabel} Trash?`,
-      )
-    ) {
-      return;
-    }
-    setLocalError(null);
-    setStatusMessage(null);
-    setActionBusy(true);
-    try {
-      await cloud.deleteFile(fileId);
-      setStatusMessage(`Moved "${displayName}" to ${cloud.providerLabel} Trash.`);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionBusy(false);
-    }
+  function trashFile(item: CloudSnapshotItem | CloudWorkspaceItem, displayName: string) {
+    if (!window.confirm(`Move "${displayName}" to your Google Drive Trash?`)) return;
+    void run(async () => {
+      await files.provider.deleteFile(item, connection);
+      return `Moved "${displayName}" to Google Drive Trash.`;
+    }, true);
   }
 
   return (
@@ -271,10 +201,10 @@ export function CloudStorageDialog({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                disabled={isBusy || cloud.loadingList}
+                disabled={isBusy || files.loadingList}
                 onClick={() => {
-                  setLocalError(null);
-                  void cloud.refreshFiles().catch(() => {});
+                  if (!(localError instanceof CloudMutationUnconfirmedError)) setLocalError(null);
+                  void files.refreshFiles();
                 }}
                 aria-label="Refresh files from Google Drive"
                 title="Refresh list"
@@ -294,6 +224,15 @@ export function CloudStorageDialog({
           </div>
         </div>
 
+        {cloud.status === 'signed_out' && (
+          <div className="cloud-banner cloud-banner-warn" role="status">
+            <span>Sign in to load or save files.</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => void cloud.signIn()}>
+              Sign in with Google
+            </button>
+          </div>
+        )}
+
         {cloud.status === 'expired' && (
           <div className="cloud-banner cloud-banner-warn" role="status">
             <span>Your Google Drive session expired. Reconnect to load or save files.</span>
@@ -301,7 +240,7 @@ export function CloudStorageDialog({
               type="button"
               className="btn btn-primary btn-sm"
               disabled={isBusy}
-              onClick={() => void cloud.signIn('')}
+              onClick={() => void cloud.signIn()}
             >
               Reconnect
             </button>
@@ -310,30 +249,53 @@ export function CloudStorageDialog({
 
         {activeError && (
           <div className="error-banner" role="alert">
-            {activeError}
+            <span>{activeError}</span>
+            {localError instanceof CloudMutationUnconfirmedError && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={isBusy || files.loadingList}
+                onClick={() => void files.refreshFiles()}
+              >
+                Check Drive file list
+              </button>
+            )}
           </div>
         )}
 
-        {statusMessage && !activeError && (
+        {statusMessage && (
           <div className="cloud-banner cloud-banner-ok" role="status">
             {statusMessage}
           </div>
         )}
 
-        {cloud.transfer && (
+        {cloud.tabOnly && (
+          <p className="cloud-hint">Google Drive is connected for this tab. Browser storage is unavailable.</p>
+        )}
+
+        {files.listError && (
+          <div className="cloud-banner cloud-banner-warn" role="status">
+            <span>Could not refresh the Drive file list. {files.listError}</span>
+            <button type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void files.refreshFiles()}>
+              Retry list
+            </button>
+          </div>
+        )}
+
+        {files.transfer && (
           <div className="cloud-transfer" aria-live="polite">
             <div className="cloud-transfer-row">
-              <span>{cloud.transfer.label}</span>
+              <span>{files.transfer.label}</span>
               <span className="tabular">
-                {cloud.transfer.bytesTotal
-                  ? `${formatBytes(cloud.transfer.bytesLoaded)} / ${formatBytes(cloud.transfer.bytesTotal)}`
-                  : formatBytes(cloud.transfer.bytesLoaded)}
+                {files.transfer.bytesTotal
+                  ? `${formatBytes(files.transfer.bytesLoaded)} / ${formatBytes(files.transfer.bytesTotal)}`
+                  : formatBytes(files.transfer.bytesLoaded)}
               </span>
             </div>
             <div className="progress-track">
               <div
                 className="progress-fill"
-                style={{ inlineSize: `${cloud.transfer.percent ?? 100}%` }}
+                style={{ inlineSize: `${files.transfer.percent ?? 100}%` }}
               />
             </div>
           </div>
@@ -349,7 +311,7 @@ export function CloudStorageDialog({
             onClick={() => setSection('snapshots')}
           >
             <Upload size={14} aria-hidden="true" />
-            <span>Snapshots ({cloud.snapshots.length})</span>
+            <span>Snapshots ({files.snapshots.length})</span>
           </button>
           <button
             id={workspaceTabId}
@@ -360,13 +322,13 @@ export function CloudStorageDialog({
             onClick={() => setSection('workspaces')}
           >
             <SlidersHorizontal size={14} aria-hidden="true" />
-            <span>Workspaces ({cloud.workspaces.length})</span>
+            <span>Workspaces ({files.workspaces.length})</span>
           </button>
         </div>
 
         {section === 'snapshots' ? (
           <div role="tabpanel" aria-labelledby={snapshotTabId} className="cloud-panel">
-            <form className="cloud-save-form" onSubmit={handleSaveNewSnapshot}>
+            <form className="cloud-save-form" onSubmit={(event) => { event.preventDefault(); saveSnapshot(); }}>
               <label htmlFor={snapshotInputId} className="visually-hidden">
                 Snapshot filename
               </label>
@@ -397,15 +359,15 @@ export function CloudStorageDialog({
               </p>
             )}
 
-            <div className="cloud-list" aria-busy={cloud.loadingList}>
-              {cloud.loadingList && cloud.snapshots.length === 0 ? (
+            <div className="cloud-list" aria-busy={files.loadingList}>
+              {files.loadingList && files.snapshots.length === 0 ? (
                 <p className="cloud-empty">Loading snapshots from Google Drive...</p>
-              ) : cloud.snapshots.length === 0 ? (
+              ) : files.snapshots.length === 0 ? (
                 <p className="cloud-empty">
-                  No <code>.lrstat</code> snapshots saved in Google Drive yet.
+                  {files.listError ? 'Snapshots unavailable.' : <>No <code>.lrstat</code> snapshots saved in Google Drive yet.</>}
                 </p>
               ) : (
-                cloud.snapshots.map((item) => (
+                files.snapshots.map((item) => (
                   <div key={item.id} className="cloud-item">
                     <div className="cloud-item-main">
                       <div className="cloud-item-name" title={item.name}>
@@ -424,7 +386,7 @@ export function CloudStorageDialog({
                         type="button"
                         className="btn btn-primary btn-sm"
                         disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => void handleLoadSnapshot(item.id)}
+                        onClick={() => loadSnapshot(item.id)}
                       >
                         <Download size={14} aria-hidden="true" />
                         <span>Load</span>
@@ -434,7 +396,7 @@ export function CloudStorageDialog({
                           type="button"
                           className="btn btn-sm"
                           disabled={isBusy || cloud.status !== 'signed_in'}
-                          onClick={() => void handleOverwriteSnapshot(item.id, item.name)}
+                          onClick={() => saveSnapshot(item)}
                           title="Overwrite this Drive file with the currently open catalog"
                         >
                           <Upload size={14} aria-hidden="true" />
@@ -445,7 +407,7 @@ export function CloudStorageDialog({
                         type="button"
                         className="btn btn-danger-ghost btn-sm cloud-item-delete"
                         disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => void handleDelete(item.id, item.name)}
+                        onClick={() => trashFile(item, item.name)}
                         aria-label={`Delete ${item.name}`}
                         title="Move to Google Drive Trash"
                       >
@@ -459,7 +421,7 @@ export function CloudStorageDialog({
           </div>
         ) : (
           <div role="tabpanel" aria-labelledby={workspaceTabId} className="cloud-panel">
-            <form className="cloud-save-form" onSubmit={handleSaveNewWorkspace}>
+            <form className="cloud-save-form" onSubmit={(event) => { event.preventDefault(); saveWorkspace(); }}>
               <label htmlFor={workspaceInputId} className="visually-hidden">
                 Workspace name
               </label>
@@ -482,16 +444,16 @@ export function CloudStorageDialog({
               </button>
             </form>
             <p className="cloud-hint">
-              Saves theme, custom dashboard charts, cleanup rules, and lens decisions.
+              Loading a workspace replaces this browser’s theme, saved charts, cleanup rules, and lens decisions.
             </p>
 
-            <div className="cloud-list" aria-busy={cloud.loadingList}>
-              {cloud.loadingList && cloud.workspaces.length === 0 ? (
+            <div className="cloud-list" aria-busy={files.loadingList}>
+              {files.loadingList && files.workspaces.length === 0 ? (
                 <p className="cloud-empty">Loading workspaces from Google Drive...</p>
-              ) : cloud.workspaces.length === 0 ? (
-                <p className="cloud-empty">No workspaces saved in Google Drive yet.</p>
+              ) : files.workspaces.length === 0 ? (
+                <p className="cloud-empty">{files.listError ? 'Workspaces unavailable.' : 'No workspaces saved in Google Drive yet.'}</p>
               ) : (
-                cloud.workspaces.map((item) => (
+                files.workspaces.map((item) => (
                   <div key={item.id} className="cloud-item">
                     <div className="cloud-item-main">
                       <div className="cloud-item-name" title={item.name}>
@@ -512,7 +474,7 @@ export function CloudStorageDialog({
                         type="button"
                         className="btn btn-primary btn-sm"
                         disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => void handleLoadWorkspace(item.id, item.workspaceName)}
+                        onClick={() => loadWorkspace(item)}
                       >
                         <Download size={14} aria-hidden="true" />
                         <span>Load</span>
@@ -521,7 +483,7 @@ export function CloudStorageDialog({
                         type="button"
                         className="btn btn-sm"
                         disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => void handleOverwriteWorkspace(item.id, item.workspaceName)}
+                        onClick={() => saveWorkspace(item)}
                         title="Overwrite this Drive workspace with your current local workspace"
                       >
                         <Upload size={14} aria-hidden="true" />
@@ -531,7 +493,7 @@ export function CloudStorageDialog({
                         type="button"
                         className="btn btn-danger-ghost btn-sm cloud-item-delete"
                         disabled={isBusy || cloud.status !== 'signed_in'}
-                        onClick={() => void handleDelete(item.id, item.workspaceName)}
+                        onClick={() => trashFile(item, item.workspaceName)}
                         aria-label={`Delete ${item.workspaceName}`}
                         title="Move to Google Drive Trash"
                       >
@@ -546,8 +508,7 @@ export function CloudStorageDialog({
         )}
 
         <p className="cloud-footer-note">
-          Files live in the <code>LRStat/</code> folder of your Google Drive. LRStat has no backend
-          and can only access files it creates.
+          LRStat saves files in the <code>LRStat/</code> folder of your Google Drive.
         </p>
       </div>
     </dialog>

@@ -104,7 +104,7 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
   return charts;
 }
 
-function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceConfig {
+export function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceConfig {
   const sourceVersion = parsed.version ?? 0;
   return {
     version: WORKSPACE_VERSION,

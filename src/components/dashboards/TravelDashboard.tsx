@@ -1,3 +1,5 @@
+import { toggleYearFilter } from '../../lib/dateFilters';
+import { countLabel, filteredShare } from './kpiText';
 import {
   Suspense,
   useEffect,
@@ -10,11 +12,11 @@ import type { ECharts, EChartsOption } from '../../lib/echartsCore';
 import { Camera, Compass, Minus, Plus } from 'lucide-react';
 import {
   duckdbEngine,
+  EMPTY_LOCATION_STATS,
   gridStepForZoom,
   type ExplorerRow,
   type GpsPointRow,
   type GpsViewportBounds,
-  type LocationStats,
 } from '../../lib/duckdbEngine';
 import {
   buildCountryMapData,
@@ -157,17 +159,6 @@ const LOCATION_SOURCE_CONFIG: ExplorerChartConfig = {
   hideUnknown: false,
 };
 
-const EMPTY_LOCATION_STATS: LocationStats = {
-  total: 0,
-  withGps: 0,
-  withoutGps: 0,
-  lightroomLocations: 0,
-  offlineGpsFilled: 0,
-  noLocationName: 0,
-  countriesCount: 0,
-  citiesCount: 0,
-};
-
 function visibleDateLine({ minLon, maxLon }: GpsViewportBounds) {
   if (maxLon === 180 && minLon > -180) return 180;
   if (minLon === -180 && maxLon < 180) return -180;
@@ -224,7 +215,7 @@ export function TravelDashboard({
   const [cityRows, setCityRows] = useState<ExplorerRow[]>([]);
   const [yearCountryRows, setYearCountryRows] = useState<ExplorerRow[]>([]);
   const [shootRows, setShootRows] = useState<ExplorerRow[]>([]);
-  const [locStats, setLocStats] = useState<LocationStats>(EMPTY_LOCATION_STATS);
+  const [locStats, setLocStats] = useState(EMPTY_LOCATION_STATS);
   const [gpsYearRows, setGpsYearRows] = useState<ExplorerRow[]>([]);
   const [gpsBreakdownRows, setGpsBreakdownRows] = useState<ExplorerRow[]>([]);
   const [locSourceRows, setLocSourceRows] = useState<ExplorerRow[]>([]);
@@ -633,7 +624,8 @@ export function TravelDashboard({
   );
 
   const pctOfTotal = (n: number) =>
-    locStats.total > 0 ? ((n / locStats.total) * 100).toFixed(1) : '0.0';
+    locStats.total > 0 ? `${((n / locStats.total) * 100).toFixed(1)}%` : '—';
+  const topCountry = countryRows[0];
 
   const countryMapLoading = mapLoading || worldQueryFilters !== filters;
   const mapPngDisabled = mapMode === 'choropleth'
@@ -735,7 +727,9 @@ export function TravelDashboard({
         >
           <span className="kpi-label">With GPS</span>
           <span className="kpi-value">{locStats.withGps.toLocaleString()}</span>
-          <span className="kpi-sub">{pctOfTotal(locStats.withGps)}% of items · click to filter</span>
+          <span className="kpi-sub">
+            {pctOfTotal(locStats.withGps)} · {filters.gps === 'with_gps' ? 'Clear' : 'Filter'}
+          </span>
         </button>
 
         <button
@@ -749,15 +743,15 @@ export function TravelDashboard({
           <span className="kpi-label">Without GPS</span>
           <span className="kpi-value">{locStats.withoutGps.toLocaleString()}</span>
           <span className="kpi-sub">
-            {pctOfTotal(locStats.withoutGps)}% of items · click to filter
+            {pctOfTotal(locStats.withoutGps)} · {filters.gps === 'without_gps' ? 'Clear' : 'Filter'}
           </span>
         </button>
 
         <article className="kpi-card">
-          <span className="kpi-label">Lightroom Locations</span>
+          <span className="kpi-label">Catalog Locations</span>
           <span className="kpi-value">{locStats.lightroomLocations.toLocaleString()}</span>
           <span className="kpi-sub">
-            {pctOfTotal(locStats.lightroomLocations)}% included in catalog
+            {locStats.total ? `${pctOfTotal(locStats.lightroomLocations)} in Lightroom` : 'No matches'}
           </span>
         </article>
 
@@ -765,14 +759,38 @@ export function TravelDashboard({
           <span className="kpi-label">LRStat Filled</span>
           <span className="kpi-value">{locStats.offlineGpsFilled.toLocaleString()}</span>
           <span className="kpi-sub">
-            {pctOfTotal(locStats.offlineGpsFilled)}% inferred from GPS
+            {locStats.total ? `${pctOfTotal(locStats.offlineGpsFilled)} from GPS` : 'No matches'}
           </span>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">Countries</span>
           <span className="kpi-value">{locStats.countriesCount.toLocaleString()}</span>
-          <span className="kpi-sub">{locStats.citiesCount.toLocaleString()} cities</span>
+          <span className="kpi-sub">{countLabel(locStats.citiesCount, 'city name')}</span>
+        </article>
+
+        <article className="kpi-card">
+          <span className="kpi-label">Top Country</span>
+          <span className="kpi-value">{topCountry?.row_count.toLocaleString() ?? '—'}</span>
+          <span className="kpi-sub">
+            {topCountry?.x_val ?? (locStats.total ? 'No known country' : 'No matches')}
+          </span>
+        </article>
+
+        <article className="kpi-card">
+          <span className="kpi-label">With City Tag</span>
+          <span className="kpi-value">{locStats.withCity.toLocaleString()}</span>
+          <span className="kpi-sub">{filteredShare(locStats.withCity, locStats.total)}</span>
+        </article>
+
+        <article className="kpi-card">
+          <span className="kpi-label">Days with GPS</span>
+          <span className="kpi-value">{locStats.gpsDays.toLocaleString()}</span>
+          <span className="kpi-sub" title="Capture days with at least one geotagged entry">
+            {locStats.total && !locStats.shootingDays
+              ? 'No dated entries'
+              : filteredShare(locStats.gpsDays, locStats.shootingDays)}
+          </span>
         </article>
       </section>
 
@@ -910,17 +928,7 @@ export function TravelDashboard({
         onPointClick={(p) => {
           const yr = Number(p.name);
           if (!Number.isFinite(yr) || yr <= 0) return;
-          const isSameYear =
-            !filters.dateFrom &&
-            !filters.dateTo &&
-            filters.years.length === 0 &&
-            filters.yearFrom === yr &&
-            filters.yearTo === yr;
-          onCrossFilter(
-            isSameYear
-              ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
-              : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
-          );
+          onCrossFilter(toggleYearFilter(filters, yr));
         }}
         onOpenInExplorer={() => onOpenInExplorer(gpsYearConfig)}
       />

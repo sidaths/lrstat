@@ -52,7 +52,7 @@ export function buildDevelopTimelineOption(
   const hasRotatedYears = years.length > 14;
 
   const option: EChartsOption = {
-    color: tc.palette,
+    color: orderedSeries.map(s => tc.palette[origIndex.get(s.name)!]),
     tooltip: {
       trigger: 'axis',
       axisPointer: {

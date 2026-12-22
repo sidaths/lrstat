@@ -54,7 +54,9 @@ it('uses the local calendar day for monthly labels, distinct days and exact medi
   try {
     const filters = { ...defaults, excludeInvalidDates: false };
     const monthly = { ...annual, xDim: 'year_month', chartType: 'line' } as const;
-    expect(await engine.querySummaryKpis(filters)).toMatchObject({ totalShots: 7, shootingDays: 3 });
+    expect(await engine.querySummaryKpis(filters)).toMatchObject({
+      totalShots: 7, shootingDays: 3, datedCount: 4,
+    });
     const days = await engine.queryExplorer({ ...monthly, metric: 'distinct_days' }, filters);
     expect(days.map(r => [r.x_val, r.row_count, r.metric_val])).toEqual([
       ['0001-07', 1, 1], ['1969-12', 1, 1], ['1970-01', 2, 1], ['Unknown', 3, 0],

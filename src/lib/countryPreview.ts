@@ -9,10 +9,11 @@ export interface CountryValue {
   count: number;
 }
 
+const missing = /^\s*(unknown)?\s*$/i;
+
 // Match the guard on the alias_country join. An explicit replacement may
 // label missing values, but they are never evidence for an exact rename.
 export function canRenameCountry({ raw, key }: Pick<CountryValue, 'raw' | 'key'>): boolean {
-  const missing = /^\s*(unknown)?\s*$/i;
   return !missing.test(raw) && !missing.test(key);
 }
 
@@ -22,6 +23,7 @@ export function projectCountryAliases(
 ): CountryValue[] {
   return values.map(row => {
     const alias = canRenameCountry(row) ? applyExactAlias(row.key, rules.country.aliases) : null;
-    return { ...row, name: alias ?? row.key };
+    const name = alias ?? row.key;
+    return { ...row, name: missing.test(name) ? 'Unknown' : name };
   });
 }

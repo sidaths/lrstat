@@ -3,14 +3,16 @@ import { X } from 'lucide-react';
 import type { ModelBrands } from '../lib/gearBrands';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import {
-  compressYearRuns,
   gearSelection,
   type CheckboxSectionValue,
   type FilterDropdownValue,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { createDefaultFilters, EDIT_FEATURE_DEFS } from '../lib/sqlQueryBuilder';
-import { formatBoundsShort, formatGpsDateRange } from '../lib/gpsMapUtils';
+import {
+  createDateFilters, formatDateFilter, formatIsoYear, hasDateFilter, yearSetFilter,
+} from '../lib/dateFilters';
+import { formatBoundsShort } from '../lib/gpsMapUtils';
 import type {
   EditFeatureKey,
   EditStatusFilter,
@@ -127,10 +129,10 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     }
     const from =
       filters.dateFrom ??
-      (filters.yearFrom !== null ? `${String(filters.yearFrom).padStart(4, '0')}-01-01` : null);
+      (filters.yearFrom !== null ? `${formatIsoYear(filters.yearFrom)}-01-01` : null);
     const to =
       filters.dateTo ??
-      (filters.yearTo !== null ? `${String(filters.yearTo).padStart(4, '0')}-12-31` : null);
+      (filters.yearTo !== null ? `${formatIsoYear(filters.yearTo)}-12-31` : null);
     return {
       dates: { kind: 'date-range', from, to },
     };
@@ -138,75 +140,22 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
   const applyDateDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const r = draft.dates;
-    if (r?.kind !== 'date-range') {
-      return { ...filters, yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] };
-    }
-    if (r.years && r.years.length > 0) {
-      const sorted = [...new Set(r.years)].sort((a, b) => a - b);
-      if (sorted[sorted.length - 1] - sorted[0] + 1 === sorted.length) {
-        return {
-          ...filters,
-          yearFrom: sorted[0],
-          yearTo: sorted[sorted.length - 1],
-          dateFrom: null,
-          dateTo: null,
-          years: [],
-        };
-      }
-      return { ...filters, yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: sorted };
-    }
+    if (r?.kind !== 'date-range') return { ...filters, ...createDateFilters() };
+    if (r.years?.length) return { ...filters, ...yearSetFilter(r.years) };
     const { from, to } = r;
     const isFullYearSpan =
       (!from || /^\d{4}-01-01$/.test(from)) &&
       (!to || /^\d{4}-12-31$/.test(to));
-    if (isFullYearSpan) {
-      return {
-        ...filters,
-        yearFrom: from ? Number(from.slice(0, 4)) : null,
-        yearTo: to ? Number(to.slice(0, 4)) : null,
-        dateFrom: null,
-        dateTo: null,
-        years: [],
-      };
-    }
-    return { ...filters, yearFrom: null, yearTo: null, dateFrom: from, dateTo: to, years: [] };
+    const fields = isFullYearSpan
+      ? {
+          yearFrom: from ? Number(from.slice(0, 4)) : null,
+          yearTo: to ? Number(to.slice(0, 4)) : null,
+        }
+      : { dateFrom: from, dateTo: to };
+    return { ...filters, ...createDateFilters(fields) };
   };
 
-  const dateSummary = useMemo(() => {
-    const isDecadeRun = (start: number, end: number) => start % 10 === 0 && end === start + 9;
-    if (filters.years.length > 0) {
-      const runs = compressYearRuns(filters.years);
-      const uniqueCount = runs.reduce((sum, [start, end]) => sum + (end - start + 1), 0);
-      const labels = runs.map(([start, end]) =>
-        isDecadeRun(start, end)
-          ? `${start}s`
-          : start === end
-            ? String(start)
-            : `${start}–${end}`
-      );
-      if (runs.length <= 2) return labels.join(', ');
-      if (runs.every(([start, end]) => isDecadeRun(start, end))) return `${runs.length} decades`;
-      if (runs.every(([start, end]) => start === end)) return `${uniqueCount} years`;
-      return `${runs.length} date ranges`;
-    }
-    if (filters.dateFrom || filters.dateTo) {
-      if (filters.dateFrom && filters.dateTo) {
-        return formatGpsDateRange(filters.dateFrom, filters.dateTo) ?? 'All dates';
-      }
-      if (filters.dateFrom) {
-        return `From ${formatGpsDateRange(filters.dateFrom, filters.dateFrom)}`;
-      }
-      return `Up to ${formatGpsDateRange(filters.dateTo, filters.dateTo)}`;
-    }
-    if (filters.yearFrom !== null && filters.yearTo !== null) {
-      if (filters.yearFrom === filters.yearTo) return String(filters.yearFrom);
-      if (isDecadeRun(filters.yearFrom, filters.yearTo)) return `${filters.yearFrom}s`;
-      return `${filters.yearFrom}–${filters.yearTo}`;
-    }
-    if (filters.yearFrom !== null) return `From ${filters.yearFrom}`;
-    if (filters.yearTo !== null) return `Up to ${filters.yearTo}`;
-    return 'All dates';
-  }, [filters.dateFrom, filters.dateTo, filters.yearFrom, filters.yearTo, filters.years]);
+  const dateSummary = formatDateFilter(filters);
 
   // 2. Camera Specs (Sensor Format + Camera Type + Lens Mount)
   const cameraSpecsSections = useMemo<FilterSectionConfig[]>(
@@ -885,7 +834,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
   const hasAnyActiveFilter =
     filters.includeSuspectedClockResets ||
-    dateSummary !== 'All dates' ||
+    hasDateFilter(filters) ||
     cameraSpecsSummary !== 'All specs' ||
     camera.summary !== camera.defaultSummary ||
     lens.summary !== lens.defaultSummary ||

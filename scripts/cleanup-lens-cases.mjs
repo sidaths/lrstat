@@ -172,6 +172,42 @@ export function registerLensTests({
     assert.deepEqual(await readWorkspace(page), saved);
   });
 
+  test('partial same-body evidence opens review but cannot assign the whole report', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Mixed bodies.lrstat', 4, {
+      camera_raw: Array(4).fill('ILCE-7'),
+      lens_raw: ['35mm F1.4', '35mm F1.4', '35mm F1.4', 'Sigma 35/1.4 EX HSM'],
+      camera_sn: ['S1', 'S2', '', 'S1'],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    const panel = await openLenses(page);
+    const row = panel.getByRole('row').filter({ hasText: '35mm F1.4' });
+    await button(row, /^1 same-body match$/).waitFor();
+    assert.equal(await button(row, /^Decide now$/).count(), 0);
+    await button(row, /^1 same-body match$/).click();
+    await button(panel, /Sigma 35\/1.4 EX HSM.*S1/).waitFor();
+    assert.deepEqual((await readWorkspace(page)).lensProfiles, []);
+  });
+
+  test('focal-only matches flag slower lenses using the widest valid shot across bodies', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Apertures.lrstat', 4, {
+      camera_raw: Array(4).fill('ILCE-7'), lens_raw: Array(4).fill('50mm'),
+      camera_sn: ['S1', 'S2', 'S2', 'S2'], aperture: [4, 1.4, 0, null],
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    const panel = await openLenses(page);
+    await button(panel, /^Review 50mm/).click();
+    await panel.getByLabel('Search possible matches').fill('FE 50mm');
+    const results = panel.getByRole('toolbar', { name: 'Lens results' });
+    await button(results, /FE 50mm f\/1\.8.*Check aperture.*f\/1\.4/).first().waitFor();
+    assert.doesNotMatch(await button(results, /FE 50mm f\/1\.2 GM/).first().innerText(), /Check aperture/);
+  });
+
   test('keeping a reported name can be reversed and skipping never writes a decision', async t => {
     const page = await openApp(t);
     const file = snapshot('Manual lens.lrstat', 3, {

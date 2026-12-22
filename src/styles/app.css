@@ -1335,35 +1335,9 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 @media (min-width: 1480px) {
-  .kpi-grid:has(> :nth-child(7)) {
+  .kpi-grid {
     grid-template-columns: repeat(8, minmax(0, 1fr));
     max-inline-size: none;
-  }
-}
-
-@media (min-width: 1020px) {
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    max-inline-size: 1180px;
-  }
-}
-
-@media (min-width: 521px) and (max-width: 1019px) {
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    max-inline-size: 720px;
-  }
-
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) > * {
-    grid-column: span 2;
-  }
-
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) > :nth-child(4) {
-    grid-column: 2 / span 2;
-  }
-
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) > :nth-child(5) {
-    grid-column: 4 / span 2;
   }
 }
 
@@ -1374,31 +1348,10 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
-@media (min-width: 381px) and (max-width: 520px) {
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    max-inline-size: 480px;
-  }
-
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) > :nth-child(5) {
-    grid-column: 1 / -1;
-    justify-self: center;
-    inline-size: 100%;
-    max-inline-size: 234px;
-  }
-}
-
 @media (max-width: 380px) {
-  .kpi-grid,
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) {
+  .kpi-grid {
     grid-template-columns: minmax(0, 1fr);
     max-inline-size: 320px;
-  }
-
-  .kpi-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) > * {
-    grid-column: auto;
-    inline-size: auto;
-    max-inline-size: none;
   }
 }
 
@@ -1406,7 +1359,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: 14px 16px;
+  padding: 14px 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1448,6 +1401,12 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .kpi-sub {
   font-size: 12px;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.kpi-sub-wide {
+  align-self: stretch;
+  margin-inline: -7px;
 }
 
 .dashboard-grid {

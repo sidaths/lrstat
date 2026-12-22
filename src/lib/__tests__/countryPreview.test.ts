@@ -66,3 +66,13 @@ it('excludes missing country spellings and empty replacement results from global
     expect(saved.find(row => row.raw_value === raw)?.cleaned_value).toEqual(expected);
   }
 });
+
+it('shows the same missing-country label in a draft and the saved rankings', async () => {
+  const rules = createDefaultCleanupRules();
+  rules.country.aliases.unshift({ id: 'hide', from: 'England', to: 'unknown', enabled: true });
+  const preview = await engine.queryCountryValues(rules);
+  expect(preview.find(row => row.raw === 'England')?.name).toBe('Unknown');
+  await engine.applyCleanupRules(rules);
+  const audit = await engine.queryRawValueAudit('country');
+  expect(audit.find(row => row.raw_value === 'England')?.cleaned_value).toBe('Unknown');
+});

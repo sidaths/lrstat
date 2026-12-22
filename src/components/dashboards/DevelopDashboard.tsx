@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { toggleYearFilter } from '../../lib/dateFilters';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
+import { countLabel, filteredShare } from './kpiText';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
 import {
@@ -28,7 +30,6 @@ const EMPTY_STATS: DevelopStats = {
   pano: 0,
   hdrPano: 0,
   pointColor: 0,
-  lensBlur: 0,
   retouchAny: 0,
   heal: 0,
   clone: 0,
@@ -38,8 +39,6 @@ const EMPTY_STATS: DevelopStats = {
   superRes: 0,
   rawDetails: 0,
   externalEdit: 0,
-  virtualCopies: 0,
-  totalIncludingVirtualCopies: 0,
   profileCorrections: 0,
   caRemoval: 0,
 };
@@ -89,7 +88,7 @@ const WHITE_BALANCE_CONFIG: ExplorerChartConfig = {
 };
 
 function formatPct(part: number, total: number): string {
-  if (total <= 0) return '0.0%';
+  if (total <= 0) return '—';
   return `${((part / total) * 100).toFixed(1)}%`;
 }
 
@@ -117,6 +116,8 @@ export function DevelopDashboard({
   onCrossFilter,
   onOpenInExplorer,
 }: DevelopDashboardProps) {
+  const retouchDescriptionId = useId();
+  const mergeDescriptionId = useId();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<DevelopStats>(EMPTY_STATS);
@@ -217,17 +218,7 @@ export function DevelopDashboard({
   const handleYearClick = ({ name }: { name: string }) => {
     const yr = Number(name);
     if (!Number.isFinite(yr) || yr <= 0) return;
-    const isSameYear =
-      !filters.dateFrom &&
-      !filters.dateTo &&
-      filters.years.length === 0 &&
-      filters.yearFrom === yr &&
-      filters.yearTo === yr;
-    onCrossFilter(
-      isSameYear
-        ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
-        : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
-    );
+    onCrossFilter(toggleYearFilter(filters, yr));
   };
 
   const handleLensClick = (lens: string) => {
@@ -261,9 +252,7 @@ export function DevelopDashboard({
               {formatPct(stats.adjusted, stats.total)}
             </span>
           </span>
-          <span className="kpi-sub">
-            {stats.reset.toLocaleString()} reset / {stats.untouched.toLocaleString()} untouched
-          </span>
+          <span className="kpi-sub">{stats.untouched.toLocaleString()} untouched</span>
         </article>
 
         <article className="kpi-card">
@@ -286,44 +275,40 @@ export function DevelopDashboard({
           <span className="kpi-sub">
             {stats.avgCropPct !== null
               ? `Avg ${stats.avgCropPct.toFixed(1)}% removed`
-              : 'No crop area data'}
+              : 'No area data'}
           </span>
         </article>
 
         <article className="kpi-card">
-          <span className="kpi-label">Masks / AI Masks</span>
+          <span className="kpi-label">Masks</span>
           <span className="kpi-value">{stats.masks.toLocaleString()}</span>
-          <span className="kpi-sub">{stats.aiMasks.toLocaleString()} AI masks</span>
+          <span className="kpi-sub">{stats.aiMasks.toLocaleString()} with AI</span>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">Generative Remove</span>
           <span className="kpi-value">{stats.generativeRemove.toLocaleString()}</span>
-          <span className="kpi-sub">{stats.retouchAny.toLocaleString()} total retouched</span>
+          <span className="kpi-sub">{stats.retouchAny.toLocaleString()} retouched</span>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">HDR Merge / Panos</span>
           <span className="kpi-value">{mergedImagesCount.toLocaleString()}</span>
-          <span className="kpi-sub">
-            {stats.hdrMerge.toLocaleString()} HDR · {stats.pano.toLocaleString()} Pano ·{' '}
-            {stats.hdrPano.toLocaleString()} both
-          </span>
+          <span className="kpi-sub">{countLabel(stats.hdrPano, 'HDR pano')}</span>
         </article>
 
         <article className="kpi-card">
-          <span className="kpi-label">AI Denoise / Enhance</span>
+          <span className="kpi-label">AI Denoise</span>
           <span className="kpi-value">{stats.aiDenoise.toLocaleString()}</span>
-          <span className="kpi-sub">
-            {stats.superRes.toLocaleString()} Super Res · {stats.rawDetails.toLocaleString()} Raw
-            Details
+          <span className="kpi-sub kpi-sub-wide">
+            {stats.superRes.toLocaleString()} SR · {stats.rawDetails.toLocaleString()} Raw Details
           </span>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">HDR Edit Mode</span>
           <span className="kpi-value">{stats.hdrEdit.toLocaleString()}</span>
-          <span className="kpi-sub">
+          <span className="kpi-sub kpi-sub-wide">
             {stats.bw.toLocaleString()} B&amp;W · {stats.pointColor.toLocaleString()} Point Color
           </span>
         </article>
@@ -331,9 +316,11 @@ export function DevelopDashboard({
         <article className="kpi-card">
           <span className="kpi-label">External / PS Edits</span>
           <span className="kpi-value">{stats.externalEdit.toLocaleString()}</span>
-          <span className="kpi-sub">
-            {stats.virtualCopies.toLocaleString()} virtual copies among{' '}
-            {stats.totalIncludingVirtualCopies.toLocaleString()} matching entries
+          <span
+            className="kpi-sub"
+            title="Inferred from PSD format or an Edit marker in the filename. The editing app is unknown."
+          >
+            {filteredShare(stats.externalEdit, stats.total)}
           </span>
         </article>
       </section>
@@ -373,25 +360,54 @@ export function DevelopDashboard({
         <EChartCard
           className="col-6"
           title="Retouching & Removal Tools"
-          subtitle="Photos using Heal, Clone, Content-Aware, or Generative Remove"
+          subtitle={
+            <span id={retouchDescriptionId}>
+              A photo counts under every tool used. Chart Explorer assigns one retouch category per photo.
+            </span>
+          }
           option={retouchOption}
           height={320}
           loading={loading}
           emptyMessage={!loading && !hasRetouchData ? 'No retouching tool usage' : undefined}
-          onOpenInExplorer={() => onOpenInExplorer(RETOUCH_EXPLORER_CONFIG)}
+          headerRight={
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Retouch categories in Chart Explorer"
+              aria-describedby={retouchDescriptionId}
+              onClick={() => onOpenInExplorer(RETOUCH_EXPLORER_CONFIG)}
+            >
+              Retouch categories
+            </button>
+          }
         />
 
         <EChartCard
           className="col-6"
           title="Photo Merge & AI Enhance"
-          subtitle="HDR Merge, Panorama, AI Denoise, Super Resolution, and Raw Details"
+          subtitle={
+            <span id={mergeDescriptionId}>
+              A photo can count in several bars. Chart Explorer covers merges only.
+              AI Denoise, Super Resolution and Raw Details are counted here.
+            </span>
+          }
           option={mergeOption}
           height={320}
           loading={loading}
           emptyMessage={
             !loading && !hasMergeData ? 'No photo merge or AI enhance usage' : undefined
           }
-          onOpenInExplorer={() => onOpenInExplorer(MERGE_EXPLORER_CONFIG)}
+          headerRight={
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Merge types only in Chart Explorer"
+              aria-describedby={mergeDescriptionId}
+              onClick={() => onOpenInExplorer(MERGE_EXPLORER_CONFIG)}
+            >
+              Merge types only
+            </button>
+          }
         />
 
         <EChartCard

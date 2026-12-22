@@ -1,271 +1,90 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { SnapshotMetadata, WorkspaceConfig } from '../../types/photo';
-import { getDefaultCloudProvider } from './registry';
-import {
-  CLOUD_ACCOUNT_STORAGE_KEY,
-  CLOUD_SESSION_STORAGE_KEY,
-  CloudAuthExpiredError,
-  type CloudAccount,
-  type CloudSnapshotItem,
-  type CloudTransferProgress,
-  type CloudWorkspaceItem,
-} from './types';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { DriveLocalClearError, DriveSession, GOOGLE_DRIVE_CLIENT_ID } from './driveSession';
+import { CLOUD_ACCOUNT_STORAGE_KEY, CLOUD_SESSION_STORAGE_KEY } from './types';
 
 export type CloudAuthStatus = 'signed_out' | 'signing_in' | 'signed_in' | 'expired';
 
 export function useCloudStorage() {
-  const provider = useMemo(() => getDefaultCloudProvider(), []);
-  const initialSession = useMemo(() => provider.restoreSession(), [provider]);
-  const initialAccount = useMemo(
-    () => initialSession?.account ?? provider.restoreRememberedAccount(),
-    [initialSession, provider],
-  );
+  const isConfigured = GOOGLE_DRIVE_CLIENT_ID.length > 0;
+  const session = useMemo(() => new DriveSession(isConfigured ? undefined : null), [isConfigured]);
+  const connection = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const [activity, setActivity] = useState<{ generation: number; action: 'connect' | 'disconnect' }>();
+  const [message, setMessage] = useState<{ generation: number; text: string; kind: 'error' | 'status' }>();
 
-  const [status, setStatus] = useState<CloudAuthStatus>(() =>
-    initialSession ? 'signed_in' : initialAccount ? 'expired' : 'signed_out',
-  );
-  const [account, setAccount] = useState<CloudAccount | null>(() => initialAccount);
-  const [snapshots, setSnapshots] = useState<CloudSnapshotItem[]>([]);
-  const [workspaces, setWorkspaces] = useState<CloudWorkspaceItem[]>([]);
-  const [loadingList, setLoadingList] = useState(false);
-  const [transfer, setTransfer] = useState<CloudTransferProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isConfigured) return;
+    const sync = (event: StorageEvent) => {
+      if (event.key === null || event.key === CLOUD_SESSION_STORAGE_KEY || event.key === CLOUD_ACCOUNT_STORAGE_KEY) {
+        session.sync();
+      }
+    };
+    window.addEventListener('storage', sync);
+    session.sync();
+    return () => window.removeEventListener('storage', sync);
+  }, [isConfigured, session]);
 
-  const handleFailure = useCallback((err: unknown): never => {
-    if (err instanceof CloudAuthExpiredError) {
-      setStatus('expired');
-      setError(err.message);
-      throw err;
-    }
-    const message = err instanceof Error ? err.message : String(err);
-    setError(message);
-    throw err;
-  }, []);
+  useEffect(() => {
+    if (!connection.session) return;
+    const delay = Math.max(0, connection.session.expiresAt - Date.now());
+    const timeout = window.setTimeout(session.sync, delay);
+    return () => window.clearTimeout(timeout);
+  }, [connection, session]);
 
-  const refreshFiles = useCallback(async () => {
-    setLoadingList(true);
-    setError(null);
+  const activeAction = activity?.generation === connection.generation ? activity.action : null;
+  const status: CloudAuthStatus = activeAction === 'connect' ? 'signing_in'
+    : connection.session ? 'signed_in'
+      : connection.account ? 'expired' : 'signed_out';
+
+  function show(text: string, kind: 'error' | 'status' = 'error') {
+    setMessage({ generation: session.getSnapshot().generation, text, kind });
+  }
+
+  async function authorize(action: 'connect' | 'disconnect') {
+    if (activeAction || !isConfigured) return;
+    const attempt = { generation: connection.generation, action };
+    setActivity(attempt);
+    setMessage(undefined);
     try {
-      const [nextSnapshots, nextWorkspaces] = await Promise.all([
-        provider.listSnapshots(),
-        provider.listWorkspaces(),
-      ]);
-      setSnapshots(nextSnapshots);
-      setWorkspaces(nextWorkspaces);
-    } catch (err) {
-      handleFailure(err);
+      const { GoogleDriveProvider } = await import('./googleDriveProvider');
+      connection.check();
+      const provider = new GoogleDriveProvider({ session });
+      if (action === 'connect') await provider.signIn(connection);
+      else {
+        await provider.disconnect(connection);
+        if (!session.sync().account) show('Google Drive disconnected. Google removed LRStat’s access.', 'status');
+      }
+    } catch (error) {
+      if (!connection.signal.aborted || error instanceof DriveLocalClearError) {
+        show(error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setLoadingList(false);
+      setActivity(current => current === attempt ? undefined : current);
     }
-  }, [handleFailure, provider]);
+  }
 
-  useEffect(() => {
-    if (!initialSession) return;
-    let cancelled = false;
-    setLoadingList(true);
-    Promise.all([provider.listSnapshots(), provider.listWorkspaces()])
-      .then(([nextSnapshots, nextWorkspaces]) => {
-        if (cancelled) return;
-        setSnapshots(nextSnapshots);
-        setWorkspaces(nextWorkspaces);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (err instanceof CloudAuthExpiredError) {
-          setStatus('expired');
-          setError(err.message);
-        } else {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingList(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [initialSession, provider]);
-
-  useEffect(() => {
-    const onStorage = (ev: StorageEvent) => {
-      if (
-        ev.key !== null &&
-        ev.key !== CLOUD_SESSION_STORAGE_KEY &&
-        ev.key !== CLOUD_ACCOUNT_STORAGE_KEY
-      ) {
-        return;
-      }
-      const nextSession = provider.restoreSession();
-      const nextAccount = nextSession?.account ?? provider.restoreRememberedAccount();
-      setAccount(nextAccount);
-      if (nextSession) {
-        setStatus('signed_in');
-        setError(null);
-        void refreshFiles().catch(() => {});
-      } else if (nextAccount) {
-        setTransfer(null);
-        setStatus('expired');
-      } else {
-        setTransfer(null);
-        setSnapshots([]);
-        setWorkspaces([]);
-        setError(null);
-        setStatus('signed_out');
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [provider, refreshFiles]);
-
-  const signIn = useCallback(
-    async (prompt?: '' | 'select_account' | 'consent'): Promise<boolean> => {
-      const hadAccount = account !== null;
-      setStatus('signing_in');
-      setError(null);
-      let signedIn = false;
-      try {
-        const session = await provider.signIn({
-          prompt,
-          hint: account?.email || undefined,
-        });
-        signedIn = true;
-        setAccount(session.account);
-        setStatus('signed_in');
-        await refreshFiles();
-        return true;
-      } catch (err) {
-        if (err instanceof CloudAuthExpiredError) {
-          setStatus('expired');
-        } else if (!signedIn) {
-          setStatus(hadAccount ? 'expired' : 'signed_out');
-        }
-        setError(err instanceof Error ? err.message : String(err));
-        return signedIn;
-      }
-    },
-    [account, provider, refreshFiles],
-  );
-
-  const signOut = useCallback(async () => {
-    setError(null);
-    setTransfer(null);
-    setSnapshots([]);
-    setWorkspaces([]);
-    setAccount(null);
-    setStatus('signed_out');
-    await provider.signOut();
-  }, [provider]);
-
-  const saveSnapshot = useCallback(
-    async (input: {
-      name: string;
-      bytes: Uint8Array;
-      metadata: SnapshotMetadata;
-      snapshotId: string;
-      overwriteId?: string;
-    }) => {
-      setError(null);
-      setTransfer({
-        phase: 'uploading',
-        label: `Uploading ${input.name}...`,
-        bytesLoaded: 0,
-        bytesTotal: input.bytes.byteLength,
-        percent: 0,
-      });
-      try {
-        const saved = await provider.saveSnapshot({
-          ...input,
-          onProgress: setTransfer,
-        });
-        await refreshFiles();
-        return saved;
-      } catch (err) {
-        return handleFailure(err);
-      } finally {
-        setTransfer(null);
-      }
-    },
-    [handleFailure, provider, refreshFiles],
-  );
-
-  const loadSnapshot = useCallback(
-    async (fileId: string) => {
-      setError(null);
-      setTransfer({
-        phase: 'downloading',
-        label: 'Downloading snapshot...',
-        bytesLoaded: 0,
-        bytesTotal: null,
-        percent: null,
-      });
-      try {
-        return await provider.loadSnapshot(fileId, setTransfer);
-      } catch (err) {
-        return handleFailure(err);
-      } finally {
-        setTransfer(null);
-      }
-    },
-    [handleFailure, provider],
-  );
-
-  const saveWorkspace = useCallback(
-    async (input: { name: string; config: WorkspaceConfig; overwriteId?: string }) => {
-      setError(null);
-      try {
-        const saved = await provider.saveWorkspace(input);
-        await refreshFiles();
-        return saved;
-      } catch (err) {
-        return handleFailure(err);
-      }
-    },
-    [handleFailure, provider, refreshFiles],
-  );
-
-  const loadWorkspace = useCallback(
-    async (fileId: string) => {
-      setError(null);
-      try {
-        return await provider.loadWorkspace(fileId);
-      } catch (err) {
-        return handleFailure(err);
-      }
-    },
-    [handleFailure, provider],
-  );
-
-  const deleteFile = useCallback(
-    async (fileId: string) => {
-      setError(null);
-      try {
-        await provider.deleteFile(fileId);
-        await refreshFiles();
-      } catch (err) {
-        handleFailure(err);
-      }
-    },
-    [handleFailure, provider, refreshFiles],
-  );
+  function signOut() {
+    setMessage(undefined);
+    try {
+      session.signOut(connection);
+    } catch (error) {
+      if ((error as Error)?.name !== 'AbortError') show(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   return {
-    providerLabel: provider.label,
-    isConfigured: provider.isConfigured(),
+    providerLabel: 'Google Drive',
+    isConfigured,
+    connection,
+    session,
     status,
-    account,
-    snapshots,
-    workspaces,
-    loadingList,
-    transfer,
-    error,
-    clearError: useCallback(() => setError(null), []),
-    signIn,
+    account: connection.account,
+    tabOnly: connection.tabOnly,
+    disconnecting: activeAction === 'disconnect',
+    message: message?.generation === connection.generation ? message : undefined,
+    reportError: (text: string) => show(text),
+    clearMessage: () => setMessage(undefined),
+    signIn: () => authorize('connect'),
     signOut,
-    refreshFiles,
-    saveSnapshot,
-    loadSnapshot,
-    saveWorkspace,
-    loadWorkspace,
-    deleteFile,
+    disconnect: () => authorize('disconnect'),
   };
 }

@@ -1,3 +1,4 @@
+import { toggleYearFilter } from '../../lib/dateFilters';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExplorerChartConfig } from '../../types/photo';
 import {
@@ -7,7 +8,7 @@ import {
   type ParameterAverageRow,
   EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
-import { buildHeatmapEChartOption, buildSeriesOption } from '../../lib/chartOptions';
+import { buildHeatmapEChartOption, buildSeriesOption, heatmapAxisLabels } from '../../lib/chartOptions';
 import { OVERVIEW_YEAR_CAMERA } from '../../lib/explorerOptions';
 import {
   formatBytes,
@@ -20,22 +21,8 @@ import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
+import { countLabel } from './kpiText';
 import type { DashboardProps } from './types';
-
-const MONTH_LABELS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
 
 const HEATMAP_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'heatmap',
@@ -190,7 +177,10 @@ export function OverviewDashboard({
   );
 
   const heatmapOption = useMemo(
-    () => buildHeatmapEChartOption(heatmapCells, theme, undefined, MONTH_LABELS),
+    () => buildHeatmapEChartOption(
+      heatmapCells, theme, undefined,
+      heatmapAxisLabels(HEATMAP_EXPLORER_CONFIG.yDim, heatmapCells.map(cell => cell.y_val))
+    ),
     [heatmapCells, theme]
   );
 
@@ -221,20 +211,13 @@ export function OverviewDashboard({
         : `${kpis.minYear}–${kpis.maxYear}`
       : '—';
 
+  const unit = filters.media === 'photos' ? 'shot' : filters.media === 'videos' ? 'video' : 'item';
+  const perDay = kpis.shootingDays ? Math.round(10 * kpis.datedCount / kpis.shootingDays) / 10 : null;
+
   const handleYearCameraClick = ({ name }: { name: string; seriesName?: string }) => {
     const yr = Number(name);
     if (!Number.isFinite(yr) || yr <= 0) return;
-    const isSameYear =
-      !filters.dateFrom &&
-      !filters.dateTo &&
-      filters.years.length === 0 &&
-      filters.yearFrom === yr &&
-      filters.yearTo === yr;
-    onCrossFilter(
-      isSameYear
-        ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
-        : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
-    );
+    onCrossFilter(toggleYearFilter(filters, yr));
   };
 
   const handleHeatmapClick = ({ value }: { name: string; value?: unknown }) => {
@@ -242,17 +225,7 @@ export function OverviewDashboard({
     const xs = Array.from(new Set(heatmapCells.map((c) => c.x_val)));
     const yr = Number(xs[Number(value[0])]);
     if (!Number.isFinite(yr) || yr <= 0) return;
-    const isSameYear =
-      !filters.dateFrom &&
-      !filters.dateTo &&
-      filters.years.length === 0 &&
-      filters.yearFrom === yr &&
-      filters.yearTo === yr;
-    onCrossFilter(
-      isSameYear
-        ? { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [] }
-        : { yearFrom: yr, yearTo: yr, dateFrom: null, dateTo: null, years: [] }
-    );
+    onCrossFilter(toggleYearFilter(filters, yr));
   };
 
   const handleRatingClick = ({ name }: { name: string }) => {
@@ -301,34 +274,34 @@ export function OverviewDashboard({
         <article className="kpi-card">
           <span className="kpi-label">Camera Models</span>
           <span className="kpi-value">{kpis.camerasCount.toLocaleString()}</span>
-          <span className="kpi-sub">excludes unknowns</span>
+          <span className="kpi-sub">{countLabel(kpis.cameraBrandsCount, 'brand')}</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Lenses</span>
           <span className="kpi-value">{kpis.lensesCount.toLocaleString()}</span>
-          <span className="kpi-sub">distinct lens descriptions</span>
+          <span className="kpi-sub">{countLabel(kpis.lensBrandsCount, 'brand')}</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Countries</span>
           <span className="kpi-value">{kpis.countriesCount.toLocaleString()}</span>
-          <span className="kpi-sub">locations visited</span>
+          <span className="kpi-sub">{countLabel(kpis.citiesCount, 'city name')}</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Shooting Days</span>
           <span className="kpi-value">{kpis.shootingDays.toLocaleString()}</span>
-          <span className="kpi-sub">active days</span>
+          <span className="kpi-sub">{perDay === null ? 'No dates' : `${countLabel(perDay, unit)}/day`}</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Median ISO</span>
           <span className="kpi-value">
             {kpis.medianIso !== null ? kpis.medianIso.toLocaleString() : '—'}
           </span>
-          <span className="kpi-sub">matching filters</span>
+          <span className="kpi-sub">{countLabel(kpis.isoCount, 'reading')}</span>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Edited %</span>
-          <span className="kpi-value">{kpis.editedPct.toFixed(1)}%</span>
-          <span className="kpi-sub">developed in LR</span>
+          <span className="kpi-value">{kpis.totalShots ? `${kpis.editedPct.toFixed(1)}%` : '—'}</span>
+          <span className="kpi-sub">{kpis.editedCount.toLocaleString()} edited</span>
         </article>
       </section>
 

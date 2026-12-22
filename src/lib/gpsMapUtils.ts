@@ -1,3 +1,4 @@
+import { CAPTURE_DAY_FORMAT, parseIsoDate } from './dateFilters';
 import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { GpsPointRow, GpsViewportBounds } from './duckdbEngine';
 import type { CountryFeature, WorldGeoJson } from './geoLookup';
@@ -536,13 +537,6 @@ export function formatBoundsShort(bounds: GpsViewportBounds): string {
   return `${formatLatEdge(bounds.minLat, decimals)}–${formatLatEdge(bounds.maxLat, decimals)}, ${formatLonEdge(bounds.minLon, decimals)}–${formatLonEdge(bounds.maxLon, decimals)}`;
 }
 
-const GPS_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const GPS_DATE_DAY_MONTH_YEAR_FMT = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
 const GPS_DATE_DAY_MONTH_FMT = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
   month: 'short',
@@ -554,27 +548,6 @@ const GPS_DATE_MONTH_YEAR_FMT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
 });
 
-function parseGpsDate(
-  value: string | null | undefined
-): { y: number; m: number; d: number; ms: number } | null {
-  if (!value) return null;
-  const match = GPS_DATE_RE.exec(value);
-  if (!match) return null;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  const ms = Date.UTC(y, m - 1, d);
-  const dt = new Date(ms);
-  if (
-    dt.getUTCFullYear() !== y ||
-    dt.getUTCMonth() !== m - 1 ||
-    dt.getUTCDate() !== d
-  ) {
-    return null;
-  }
-  return { y, m, d, ms };
-}
-
 /**
  * Formats a `YYYY-MM-DD` date span concisely for the Clusters map subtitle.
  */
@@ -582,24 +555,23 @@ export function formatGpsDateRange(
   minDate: string | null,
   maxDate: string | null
 ): string | null {
-  const a = parseGpsDate(minDate);
-  const b = parseGpsDate(maxDate);
-  if (!a && !b) return null;
+  const a = parseIsoDate(minDate);
+  const b = parseIsoDate(maxDate);
   if (!a || !b) {
-    const only = (a ?? b)!;
-    return GPS_DATE_DAY_MONTH_YEAR_FMT.format(only.ms);
+    const only = a ?? b;
+    return only ? CAPTURE_DAY_FORMAT.format(only) : null;
   }
-  const [from, to] = a.ms <= b.ms ? [a, b] : [b, a];
-  if (from.ms === to.ms) {
-    return GPS_DATE_DAY_MONTH_YEAR_FMT.format(from.ms);
+  const [from, to] = a <= b ? [a, b] : [b, a];
+  if (from.getTime() === to.getTime()) {
+    return CAPTURE_DAY_FORMAT.format(from);
   }
-  if (from.y === to.y && from.m === to.m) {
-    return `${from.d}–${GPS_DATE_DAY_MONTH_YEAR_FMT.format(to.ms)}`;
+  if (from.getUTCFullYear() === to.getUTCFullYear()) {
+    if (from.getUTCMonth() === to.getUTCMonth()) {
+      return `${from.getUTCDate()}–${CAPTURE_DAY_FORMAT.format(to)}`;
+    }
+    return `${GPS_DATE_DAY_MONTH_FMT.format(from)} – ${CAPTURE_DAY_FORMAT.format(to)}`;
   }
-  if (from.y === to.y) {
-    return `${GPS_DATE_DAY_MONTH_FMT.format(from.ms)} – ${GPS_DATE_DAY_MONTH_YEAR_FMT.format(to.ms)}`;
-  }
-  return `${GPS_DATE_MONTH_YEAR_FMT.format(from.ms)} – ${GPS_DATE_MONTH_YEAR_FMT.format(to.ms)}`;
+  return `${GPS_DATE_MONTH_YEAR_FMT.format(from)} – ${GPS_DATE_MONTH_YEAR_FMT.format(to)}`;
 }
 
 /**

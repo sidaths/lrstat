@@ -35,6 +35,7 @@ export interface PotentialLens extends LensReference {
   cameraMountOnly: boolean;
   basis: 'label' | 'optics' | 'focal';
   otherMount: boolean;
+  slower: boolean;
 }
 
 const keyFor = (brand: string, model: string) => {
@@ -51,7 +52,11 @@ function fits(mount: string, options: string[]) {
 function displayName(lens: LensReference) {
   // Use a more specific translation when the identifier is just optics.
   // Otherwise preserve model codes that the English name sometimes omits.
-  return lens.english && readLensOptics(lens.model, true) ? lens.english : lens.model;
+  // A maker-prefixed spelling is useful even for malformed optics that
+  // must stay out of the matching index.
+  const bare = /^\d[\d. -]*mm\s*f\/?[\d. -]+$/i.test(lens.model);
+  return lens.english && (readLensOptics(lens.model, true) ||
+    (bare && lens.english === lens.brand + ' ' + lens.model)) ? lens.english : lens.model;
 }
 
 function isInterchangeable(mount: string) {
@@ -60,7 +65,8 @@ function isInterchangeable(mount: string) {
 
 function rank(item: PotentialLens) {
   // Body mount is a clue. A photographer may have used an adapter.
-  return (item.otherMount ? 4 : 0) + (item.seen ? 0 : item.basis === 'label' ? 1 : 2);
+  return (item.otherMount ? 8 : 0) + (item.slower ? 4 : 0)
+    + (item.seen ? 0 : item.basis === 'label' ? 1 : 2);
 }
 
 // Build this index only for review. No candidates ever enter photos_clean.
@@ -98,8 +104,13 @@ export function lensOptions(
   type Entry = LensReference & { spec: ParsedLensOptics; seen?: LensReviewRow };
   const byFocal = new Map<string, Entry[]>();
   function index(lens: LensReference, seen?: LensReviewRow) {
-    if (CONVERTER_PATTERN.test(lens.english ?? '')) return;
-    const spec = readLensOptics(lens.model);
+    if (CONVERTER_PATTERN.test(lens.model) || CONVERTER_PATTERN.test(lens.english ?? '')) return;
+    // Lensfun identifiers such as "LUMIX S 50/F1.8" have readable English
+    // aliases. Never replace conflicting or invalid mm ranges, or turn a
+    // translation into evidence from the photographer's own catalog.
+    const primary = readLensOptics(lens.model);
+    const spec = primary ?? (!seen && lens.english && !/\d\s*mm/i.test(lens.model)
+      ? readLensOptics(lens.english) : null);
     if (!spec?.aperture) return;
     const list = byFocal.get(spec.focal) ?? [];
     list.push({ ...lens, spec, seen });
@@ -176,6 +187,9 @@ export function lensOptions(
         cameraMountOnly: !!seen && !byName.has(key),
         basis: raw === label ? 'label' : target.aperture ? 'optics' : 'focal',
         otherMount: isInterchangeable(row.mount) && !fits(row.mount, mounts),
+        // Allow about one sixth of a stop for nominal vs recorded apertures.
+        slower: !target.aperture && !!row.widest && spec.fastest !== null &&
+          spec.fastest > row.widest * 1.06,
       };
       const prior = matches.get(key);
       if (!prior || rank(match) < rank(prior)) matches.set(key, match);
@@ -203,12 +217,17 @@ export function lensShortcut(row: LensReviewRow, options: ReturnType<typeof lens
   const usedCount = options.used.get(row.lensRaw)?.length ?? 0;
   const counts = { strongCount, possibleCount, usedCount };
   const strong = row.suggestions[0];
-  if (strong && row.suggestions.every(s => s.model === strong.model && s.brand === strong.brand)) {
+  // A one-click decision applies to the entire report. Unsupported bodies
+  // and missing serials must still be reviewed, even with a unique match.
+  const supported = new Set(row.suggestions.map(s => s.body));
+  if (strong && row.bodies.size && [...row.bodies.keys()].every(body =>
+    body.trim() && body !== 'Unknown' && supported.has(body)) &&
+    row.suggestions.every(s => s.model === strong.model && s.brand === strong.brand)) {
     return { ...counts, label: 'Same body · ' + strong.model, model: strong.model, brand: strong.brand };
   }
   // A suggestion count is a route to inspect the alternatives. Only a
   // distinct same-body model is eligible for a one-click assignment.
-  const label = strongCount ? `${strongCount} same-body matches` :
+  const label = strongCount ? `${strongCount} same-body match${strongCount === 1 ? '' : 'es'}` :
     possibleCount ? `${possibleCount} possible match${possibleCount === 1 ? '' : 'es'}` :
     usedCount ? `Used by you (${usedCount})` : '';
   return label ? { ...counts, label } : undefined;

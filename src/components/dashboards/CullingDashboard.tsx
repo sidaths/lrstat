@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatPercentSigFigs } from '../../lib/snapshotMeta';
+import { filteredShare } from './kpiText';
 import { EChartCard } from '../EChart';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
@@ -16,7 +17,7 @@ import type { DashboardProps } from './types';
 const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
   chartType: 'pie',
   xDim: 'file_format',
-  yDim: 'file_format',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 10,
@@ -27,7 +28,7 @@ const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
 const ORIENTATION_CONFIG: ExplorerChartConfig = {
   chartType: 'pie',
   xDim: 'orientation',
-  yDim: 'orientation',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 10,
@@ -38,7 +39,7 @@ const ORIENTATION_CONFIG: ExplorerChartConfig = {
 const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
   xDim: 'color_label',
-  yDim: 'color_label',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 10,
@@ -49,7 +50,7 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
 const TOP_KEYWORDS_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
   xDim: 'keyword',
-  yDim: 'keyword',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 18,
@@ -60,18 +61,13 @@ const TOP_KEYWORDS_CONFIG: ExplorerChartConfig = {
 const TOP_COLLECTIONS_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
   xDim: 'collection',
-  yDim: 'collection',
+  yDim: 'month',
   breakdownDim: 'none',
   metric: 'count',
   topN: 18,
   sortOrder: 'metric_desc',
   hideUnknown: true,
 };
-
-function filteredShare(part: number, total: number): string {
-  const pct = formatPercentSigFigs(part, total, 3);
-  return pct ? `${pct} of filtered items` : 'No matching items';
-}
 
 interface CullingDashboardProps extends DashboardProps {
   cameraRate: CullingRate;
@@ -91,7 +87,7 @@ function CullingRateChart({
   dimension, metric, onChangeMetric, filters, theme, onOpenInExplorer, onSelect,
 }: RateChartProps) {
   const config = useMemo<ExplorerChartConfig>(() => ({
-    chartType: 'hbar', xDim: dimension, yDim: dimension, breakdownDim: 'none',
+    chartType: 'hbar', xDim: dimension, yDim: 'month', breakdownDim: 'none',
     metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
   }), [dimension, metric]);
   const { rows, issue, loading } = useExplorerData(config, filters);
@@ -203,17 +199,24 @@ export function CullingDashboard({
 
   const { virtualCopies, totalIncludingVirtualCopies: entries, withFaces } = kpis;
   const copyShare = formatPercentSigFigs(virtualCopies, entries);
+  const faceShare = formatPercentSigFigs(withFaces, kpis.totalShots, 3);
+  const media = filters.media === 'photos' ? 'Photos' : filters.media === 'videos' ? 'Videos' : 'Items';
 
   const kpiItems = [
     {
       label: 'Total Items',
       value: kpis.totalShots.toLocaleString(),
-      sub: 'matching filters',
+      sub: filters.excludeVirtualCopies ? 'Originals only' : 'Including copies',
     },
     {
       label: 'Picked',
       value: kpis.pickedCount.toLocaleString(),
       sub: filteredShare(kpis.pickedCount, kpis.totalShots),
+    },
+    {
+      label: 'Rejected',
+      value: kpis.rejectedCount.toLocaleString(),
+      sub: filteredShare(kpis.rejectedCount, kpis.totalShots),
     },
     {
       label: CULLING_RATES.rated_3_plus_rate.title,
@@ -223,14 +226,24 @@ export function CullingDashboard({
     {
       label: 'Virtual Copies',
       value: virtualCopies.toLocaleString(),
-      sub: copyShare
-        ? `${copyShare} of ${entries.toLocaleString()} matching entries`
-        : 'No matching entries',
+      sub: copyShare ? `${copyShare} of ${entries.toLocaleString()}` : 'No matches',
+      detail: 'Share of all matching entries including virtual copies',
     },
     {
-      label: 'Photos with Detected Faces',
+      label: 'With Keywords',
+      value: kpis.withKeywords.toLocaleString(),
+      sub: filteredShare(kpis.withKeywords, kpis.totalShots),
+    },
+    {
+      label: 'In Collections',
+      value: kpis.inCollections.toLocaleString(),
+      sub: filteredShare(kpis.inCollections, kpis.totalShots),
+    },
+    {
+      label: `${media} with Faces`,
       value: withFaces.toLocaleString(),
-      sub: filteredShare(withFaces, kpis.totalShots),
+      sub: faceShare ? `Detected in ${faceShare}` : 'No matches',
+      detail: faceShare ? `${faceShare} of ${kpis.totalShots.toLocaleString()}` : undefined,
     },
   ];
 
@@ -241,7 +254,7 @@ export function CullingDashboard({
           <article key={item.label} className="kpi-card">
             <span className="kpi-label">{item.label}</span>
             <span className="kpi-value">{item.value}</span>
-            <span className="kpi-sub">{item.sub}</span>
+            <span className="kpi-sub" title={item.detail}>{item.sub}</span>
           </article>
         ))}
       </section>

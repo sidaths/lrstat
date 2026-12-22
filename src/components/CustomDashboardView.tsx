@@ -35,7 +35,7 @@ export interface CustomDashboardViewProps {
   charts: SavedChart[];
   filters: GlobalFilters;
   theme: 'dark' | 'light';
-  onUpdateCharts: (next: SavedChart[]) => void;
+  onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string) => void;
   onEditInExplorer: (config: ExplorerChartConfig) => void;
 }
 
@@ -254,23 +254,21 @@ export function CustomDashboardView({
   }
 
   const handleCycleWidth = (chartId: string) => {
-    onUpdateCharts(cycleChartWidthInBoard(charts, chartId));
+    onUpdateCharts(current => cycleChartWidthInBoard(current, chartId), chartId);
   };
 
   const handleToggleHeight = (chartId: string) => {
-    onUpdateCharts(
-      charts.map((c) =>
-        c.id === chartId ? { ...c, height: c.height === 'full' ? 'half' : 'full' } : c
-      )
-    );
+    onUpdateCharts(current => current.map(c =>
+      c.id === chartId ? { ...c, height: c.height === 'full' ? 'half' : 'full' } : c
+    ), chartId);
   };
 
   const handleMove = (chartId: string, dir: BoardMoveDirection) => {
-    onUpdateCharts(moveChartInBoard(charts, chartId, dir));
+    onUpdateCharts(current => moveChartInBoard(current, chartId, dir), chartId);
   };
 
   const handleDelete = (chartId: string) => {
-    onUpdateCharts(flattenRows(packChartsIntoRows(charts.filter((c) => c.id !== chartId))));
+    onUpdateCharts(current => flattenRows(packChartsIntoRows(current.filter(c => c.id !== chartId))), chartId);
   };
 
   return (

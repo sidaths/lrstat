@@ -35,13 +35,12 @@ try {
   const catalog = await engine.queryFilterCount({
     ...filters, media: 'all', excludeInvalidDates: false, excludeVirtualCopies: false,
   });
-  const summary = await engine.querySummaryKpis(filters);
-  const develop = await engine.queryDevelopStats(filters);
+  const culling = await engine.queryCullingKpis(filters);
   const timeline = await engine.queryExplorer(monthly, filters);
   const months = new Set(timeline.map(row => row.x_val)).size;
   const represented = timeline.reduce((sum, row) => sum + row.row_count, 0);
-  console.log(`Node ${process.version} · ${catalog} entries · ${summary.totalShots} default photos`);
-  console.log(`${summary.pickedCount} picked · ${summary.rated3PlusCount} rated 3★ or higher · ${develop.virtualCopies} virtual copies`);
+  console.log(`Node ${process.version} · ${catalog} entries · ${culling.totalShots} default photos`);
+  console.log(`${culling.pickedCount} picked · ${culling.rated3PlusCount} rated 3★ or higher · ${culling.virtualCopies} virtual copies`);
   console.log(`Camera model timeline · ${months} months · ${represented} photos represented`);
   console.log('One warm-up and five timed runs per operation');
   await measure('Reapply cleanup', () => engine.applyCleanupRules(rules));

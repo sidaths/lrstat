@@ -14,6 +14,7 @@ import {
   computeAreaMedian,
   computeHeatmapLeftLayout,
   computeLegendLayout,
+  createSeriesColorResolver,
   createStackedTooltipFormatter,
   deriveSeriesMedianColor,
   deriveSeriesMedianLabelColor,
@@ -53,6 +54,24 @@ function contrastRatio(hexA: string, hexB: string): number {
 }
 
 describe('chartOptions theming', () => {
+  it('reserves surviving and remainder colours before assigning newcomers', () => {
+    const resolve = createSeriesColorResolver();
+    const series = (names: string[], breakdownDim: 'keyword' | 'collection' = 'keyword') =>
+      resolve(buildSeriesOption({ chartType: 'bar', metric: 'count', breakdownDim },
+        names.map((series_val, i): ExplorerRow => ({
+          series_val, series_is_remainder: i === names.length - 1 ? true : undefined,
+          x_val: '2023', metric_val: 10 - i, row_count: 10 - i,
+        })), 'light'));
+    const [first, second, rest] = CHART_PALETTE_LIGHT;
+    series(['A', 'B', 'Other']);
+    series([]);
+    const next = series(['Other', 'A', 'Remaining keywords']);
+    expect(next.color).toEqual([second, first, rest]);
+    expect(buildActiveTooltipPatch(next, 'A')).not.toBeNull();
+    expect(series(['Other', 'A', 'Remaining collections'], 'collection').color)
+      .toEqual(CHART_PALETTE_LIGHT);
+  });
+
   it('returns distinct theme color tokens for dark and light modes', () => {
     const dark = getThemeColors('dark');
     const light = getThemeColors('light');
@@ -722,7 +741,7 @@ describe('chartOptions theming', () => {
 
     const stacked100Rows: ExplorerRow[] = [
       { x_val: '2024', series_val: 'FE 35mm', metric_val: 23, row_count: 23 },
-      { x_val: '2024', series_val: 'Other', metric_val: 87, row_count: 87 },
+      { x_val: '2024', series_val: 'Other', series_is_remainder: true, metric_val: 87, row_count: 87 },
       { x_val: '2024', series_val: 'Unused', metric_val: 0, row_count: 0 },
     ];
     const stacked100Opt = buildSeriesOption(
@@ -1116,8 +1135,8 @@ describe('chartOptions theming', () => {
 
   it('preserves the Other median badge and skips a series with no measurements', () => {
     const option = buildSeriesOption({ chartType: 'line', metric: 'count', xDim: 'iso_bucket' }, [
-      { x_val: '250–400', series_val: 'Other', metric_val: 1, row_count: 1, x_median: 400 },
-      { x_val: 'Unknown', series_val: 'Other', metric_val: 9, row_count: 9, x_median: 400 },
+      { x_val: '250–400', series_val: 'Other', series_is_remainder: true, metric_val: 1, row_count: 1, x_median: 400 },
+      { x_val: 'Unknown', series_val: 'Other', series_is_remainder: true, metric_val: 9, row_count: 9, x_median: 400 },
       { x_val: 'Unknown', series_val: 'A', metric_val: 20, row_count: 20, x_median: null },
     ], 'dark') as {
       series: Array<{ name: string; data: number[]; markLine?: { data: unknown[] } }>;
@@ -1711,8 +1730,8 @@ describe('chartOptions theming', () => {
         row_count: weight,
       });
     }
-    manySeriesRows.push({ x_val: '2022', series_val: 'Other', metric_val: 500, row_count: 500 });
-    manySeriesRows.push({ x_val: '2023', series_val: 'Other', metric_val: 500, row_count: 500 });
+    manySeriesRows.push({ x_val: '2022', series_val: 'Other', series_is_remainder: true, metric_val: 500, row_count: 500 });
+    manySeriesRows.push({ x_val: '2023', series_val: 'Other', series_is_remainder: true, metric_val: 500, row_count: 500 });
 
     const cappedRaw = buildSeriesOption(
       { chartType: 'line', metric: 'count', xDim: 'year', sortOrder: 'dim_asc' },
@@ -1874,7 +1893,7 @@ describe('chartOptions theming', () => {
   it('sorts multi-series chart series and legends descending by frequency while keeping Other last', () => {
     const rows: ExplorerRow[] = [
       { x_val: '2022', series_val: 'Small Cam', metric_val: 10, row_count: 10 },
-      { x_val: '2022', series_val: 'Other', metric_val: 200, row_count: 200 },
+      { x_val: '2022', series_val: 'Other', series_is_remainder: true, metric_val: 200, row_count: 200 },
       { x_val: '2023', series_val: 'Tie A', metric_val: 25, row_count: 25 },
       { x_val: '2023', series_val: 'Tie B', metric_val: 25, row_count: 25 },
       { x_val: '2024', series_val: 'Main Cam', metric_val: 90, row_count: 90 },
@@ -1901,7 +1920,7 @@ describe('chartOptions theming', () => {
     const metricOnlyRows: ExplorerRow[] = [
       { x_val: '2023', series_val: 'Low', metric_val: 12, row_count: 0 },
       { x_val: '2024', series_val: 'High', metric_val: 80, row_count: 0 },
-      { x_val: '2024', series_val: 'Other', metric_val: 500, row_count: 0 },
+      { x_val: '2024', series_val: 'Other', series_is_remainder: true, metric_val: 500, row_count: 0 },
       { x_val: '2024', series_val: 'Mid', metric_val: 40, row_count: 0 },
     ];
     const metricOnlyOpt = buildSeriesOption(

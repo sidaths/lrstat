@@ -6,9 +6,12 @@ import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation'
 import { duckdbEngine, type ParquetLoadStage } from './duckdbEngine';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
-import { localSnapshotStore, type SnapshotLoadProgress } from './snapshotStore';
+import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } from './snapshotStore';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
+import {
+  mergeWorkspaceEdit, preferencePatch, withWorkspaceLock, workspaceWrite, type PreferenceUpdate,
+} from './workspacePublication';
 import { loadWorkspace, parseWorkspaceImport, recoverySource, saveWorkspace } from './workspaceStore';
 
 export interface BootLoadState {
@@ -70,6 +73,7 @@ export interface WorkspaceRecovery {
   invalid: InvalidCleanupRules;
   // Retain the input for retry only until the temporary catalog opens.
   source?: CatalogSource;
+  guard?: PublicationGuard;
   error?: string;
 }
 
@@ -115,7 +119,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     }
   }
 
-  async function open(source: CatalogSource, settings: WorkspaceConfig, signal?: AbortSignal) {
+  async function open(source: CatalogSource, settings: WorkspaceConfig, signal?: AbortSignal, guard?: PublicationGuard) {
     const importing = source.kind === 'snapshot' || source.kind === 'lightroom';
     const next = await duckdbEngine.replaceCatalog(async candidate => {
       // Avoid repeating a long Lightroom scan for an inherited invalid
@@ -126,7 +130,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       }
       const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
-      if (importing) await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata);
+      if (importing) await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
       return prepared;
     });
     setCatalog(next);
@@ -135,46 +139,62 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     bindCatalog(next.id, importing ? (catalog ? 'replace' : 'first') : source.kind);
   }
 
-  async function requestOpen(source: CatalogSource, signal?: AbortSignal) {
+  async function requestOpen(source: CatalogSource, signal?: AbortSignal, guard?: PublicationGuard) {
     try {
-      await open(source, workspace, signal);
+      await open(source, workspace, signal, guard);
     } catch (error) {
       if (signal?.aborted || !(error instanceof InvalidCleanupRules)) throw error;
+      guard?.check();
       const saved = recoverySource(workspace.cleanupRules);
       if (!saved) throw error;
       setWorkspace(saved.workspace);
-      setRecovery({ source, original: saved.original, invalid: error });
+      setRecovery({ source, original: saved.original, invalid: error, guard });
     }
   }
 
+  // A downloaded file awaiting confirmation still belongs to its connection.
+  // Drop the file on sign-out, but leave a completed local recovery alone.
+  const recoveryGuard = recovery?.guard;
+  useEffect(() => {
+    if (!recoveryGuard) return;
+    const { signal } = recoveryGuard;
+    const discard = () => setRecovery(current => current?.guard === recoveryGuard ? undefined : current);
+    if (signal.aborted) discard();
+    else signal.addEventListener('abort', discard, { once: true });
+    return () => signal.removeEventListener('abort', discard);
+  }, [recoveryGuard]);
+
   async function openTemporarily() {
     if (!recovery?.source) return;
-    const { source, original, invalid } = recovery;
+    const { source, original, invalid, guard } = recovery;
     await run('workspace', async () => {
       const temporary = { ...workspace, cleanupRules: invalid.disableInvalid(workspace.cleanupRules) };
       try {
-        await open(source, temporary);
+        guard?.check();
+        await open(source, temporary, guard?.signal, guard);
         setWorkspace(temporary);
         setRecovery({ original, invalid });
       } catch (error) {
+        if (guard?.signal.aborted) return;
         setRecovery({ ...recovery, error: error instanceof Error ? error.message : String(error) });
       }
     });
   }
 
-  function saveRecoveredWorkspace() {
+  async function saveRecoveredWorkspace() {
     if (!recovery || recovery.source || pending.current) return;
     // All temporary changes have already passed the standard validation
     // and transaction. Only the explicit save may replace the original.
     try {
-      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== recovery.original) {
-        setRecovery({ ...recovery, error: 'The saved workspace changed in another tab. Export your edits before reloading.' });
-        return;
-      }
-      if (saveWorkspace(workspace)) {
+      await run('workspace', () => withWorkspaceLock(() => {
+        if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== recovery.original) {
+          setRecovery({ ...recovery, error: 'The saved workspace changed in another tab. Export your edits before reloading.' });
+          return;
+        }
+        if (!saveWorkspace(workspace)) throw new Error();
         setRecovery(undefined);
-        return;
-      }
+      }));
+      return;
     } catch {
       // Access to browser storage may have changed since opening.
     }
@@ -232,8 +252,22 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     build: () => WorkspaceConfig | Promise<WorkspaceConfig>,
     edit?: CleanupEdit | LensEdit,
     action: HistoryStep['action'] = 'undo',
+    guard?: PublicationGuard,
+    replace = false,
   ) {
     return run('workspace', async () => {
+      const draft = await build();
+      const temporary = recovery && !recovery.source;
+      if (temporary) return commit(draft);
+      return withWorkspaceLock(() => {
+        guard?.check();
+        const write = workspaceWrite();
+        const target = edit ? ('snapshotId' in edit ? 'profiles' : edit.field) : replace ? 'import' : 'reset';
+        return commit(mergeWorkspaceEdit(workspace, draft, write.current, target), write);
+      });
+    });
+
+    async function commit(next: WorkspaceConfig, write?: ReturnType<typeof workspaceWrite>) {
       const catalogId = catalog?.id ?? '';
       if (edit && revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');
@@ -241,7 +275,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       if (edit && 'snapshotId' in edit && (!catalogId || edit.snapshotId !== catalogId)) {
         throw new Error('The active snapshot has changed.');
       }
-      const next = await build();
+      guard?.check();
       // Capture the whole field under the session guard using the current
       // rules and lens decisions. Failed reads and saves keep the prior action.
       const receipt = edit && ('snapshotId' in edit ? {
@@ -255,18 +289,16 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
         ),
       });
       const decisions = decisionsFor(catalogId, next.lensProfiles);
-      let saved = false;
       try {
         await duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
-          if (recovery && !recovery.source) return;
-          if (!saveWorkspace(next)) {
-            throw new Error('Could not save the workspace. Check available browser storage.');
-          }
-          saved = true;
+          guard?.check();
+          write?.save(next);
         });
       } catch (error) {
         // A database COMMIT can fail after the localStorage write succeeded.
-        if (saved && !saveWorkspace(workspace)) {
+        try {
+          write?.rollback();
+        } catch {
           throw new Error('Could not restore the previous workspace in browser storage. Export it before reloading.', { cause: error });
         }
         throw error;
@@ -277,7 +309,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       if (recovery?.source) setRecovery(undefined);
       advanceRevision(receipt);
       refreshGear();
-    });
+    }
   }
 
   function reverseCleanupEdit() {
@@ -304,11 +336,9 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
 
   useEffect(() => {
     // Never write a stale copy of this tab's rules on a theme notification.
-    try {
+    void withWorkspaceLock(() => {
       if (localStorage.getItem(WORKSPACE_STORAGE_KEY) === null) saveWorkspace(workspace);
-    } catch {
-      // Private browsing may deny access. Explicit saves report failures.
-    }
+    }).catch(() => { /* Explicit edits report storage denial. */ });
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== WORKSPACE_STORAGE_KEY || !ev.newValue) return;
       try {
@@ -322,21 +352,36 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  function updatePreferences(patch: Pick<WorkspaceConfig, 'theme'> | Pick<WorkspaceConfig, 'savedCharts'>) {
-    // Preserve any rules or lens decisions saved in another tab.
-    if (!recovery && !saveWorkspace({ ...loadWorkspace(), ...patch })) {
-      alert('Could not save the workspace. Check available browser storage.');
-      return;
+  async function updatePreferences(update: PreferenceUpdate): Promise<boolean> {
+    if (recovery) {
+      setWorkspace(prev => ({ ...prev, ...('theme' in update
+        ? update : { savedCharts: update.savedCharts(prev.savedCharts) }) }));
+      return true;
     }
-    setWorkspace(prev => ({ ...prev, ...patch }));
+    try {
+      await withWorkspaceLock(() => {
+        const write = workspaceWrite();
+        const patch = preferencePatch(update, workspace, write.current);
+        if (!('savedCharts' in patch) || patch.savedCharts !== write.current.savedCharts) {
+          write.save({ ...write.current, ...patch });
+        }
+        setWorkspace(prev => ({ ...prev, ...patch }));
+      });
+      return true;
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not save the workspace.');
+      return false;
+    }
   }
 
   return {
     workspace, catalog, revision, operation, bootState, sampleError, clear,
     recovery, openTemporarily, saveRecoveredWorkspace,
-    importFile: (source: FileSource) => run('import', () => requestOpen(source)),
+    importFile: (source: FileSource, guard?: PublicationGuard) =>
+      run('import', () => requestOpen(source, guard?.signal, guard)),
     loadSample: () => run('sample', () => openSample()),
-    importWorkspace: (file: File) => changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace)),
+    importWorkspace: (file: File, guard?: PublicationGuard) =>
+      changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace), undefined, 'undo', guard, true),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
       changeWorkspace(() => ({ ...workspace, cleanupRules }), edit),
     cleanupReceipt, lensReceipt, reverseCleanupEdit,

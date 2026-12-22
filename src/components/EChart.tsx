@@ -10,9 +10,11 @@ import {
   buildCountryMapOption,
   buildHeatmapEChartOption,
   buildSeriesOption,
+  createSeriesColorResolver,
   type CountryMapData,
   ensureWorldMapRegistered,
   extractLegendNames,
+  getRemainderSeriesName,
   hasInteractiveSeriesLegend,
   hasSeriesMedians,
   isWorldMapRegistered,
@@ -148,7 +150,7 @@ export function EChartCard({
   const mapViewChangeRef = useRef(onMapViewChange);
   mapViewChangeRef.current = onMapViewChange;
   const optionRef = useRef(option);
-  optionRef.current = option;
+  const [resolveColors] = useState(createSeriesColorResolver);
   const mergeOptionRef = useRef(mergeOption);
   mergeOptionRef.current = mergeOption;
   const titleRef = useRef(title);
@@ -161,6 +163,7 @@ export function EChartCard({
   const legendPageRef = useRef(0);
   const legendSelectedRef = useRef<Record<string, boolean>>({});
   const legendNamesKeyRef = useRef('');
+  const legendRemainderRef = useRef<string | undefined>(undefined);
   const activeMedianSeriesRef = useRef<string | null>(null);
   const lastMedianSeriesRef = useRef<string | null>(null);
   const clearMedianRafRef = useRef<number | null>(null);
@@ -176,18 +179,25 @@ export function EChartCard({
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);
-    const key = names.join('\0');
-    if (key !== legendNamesKeyRef.current) {
-      legendNamesKeyRef.current = key;
-      legendPageRef.current = 0;
-      setLegendPage(0);
-      const valid = new Set(names);
-      const nextSelected: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(legendSelectedRef.current)) {
-        if (valid.has(k)) nextSelected[k] = v;
-      }
-      legendSelectedRef.current = nextSelected;
-    }
+    // Explorer briefly clears its series while a replacement query runs.
+    if (loading && names.length === 0 && legendRemainderRef.current !== undefined) return;
+    const remainder = getRemainderSeriesName(opt);
+    const key = JSON.stringify([names, remainder]);
+    if (key === legendNamesKeyRef.current) return;
+    const previousRemainder = legendRemainderRef.current;
+    legendNamesKeyRef.current = key;
+    legendRemainderRef.current = remainder;
+    legendPageRef.current = 0;
+    setLegendPage(0);
+    // A new filter can rename the remainder when a literal series shares
+    // its previous label. Carry visibility forward by role in that case.
+    const selected = legendSelectedRef.current;
+    legendSelectedRef.current = Object.fromEntries(names.flatMap(name => {
+      const previousName = name === remainder ? previousRemainder
+        : name === previousRemainder ? undefined : name;
+      return previousName !== undefined && Object.hasOwn(selected, previousName)
+        ? [[name, selected[previousName]]] : [];
+    }));
   };
 
   useEffect(() => {
@@ -219,7 +229,11 @@ export function EChartCard({
       }
     };
 
-    const applyActiveMedianSeries = (nextSeries: string | null, selectionChanged = false) => {
+    const applyActiveMedianSeries = (
+      nextSeries: string | null,
+      selectionChanged = false,
+      pointer?: { offsetX: number; offsetY: number },
+    ) => {
       cancelPendingMedianClear();
       if (
         chart.isDisposed() ||
@@ -263,6 +277,14 @@ export function EChartCard({
       );
       internalHighlightRef.current = true;
       try {
+        // The axis tooltip is cached by category. Moving between two
+        // series at the same X does not invalidate its previous formatter.
+        // Refresh at the actual pointer, including line segments where
+        // ECharts supplies no data index.
+        if (tooltipPatch && pointer) {
+          chart.dispatchAction({ type: 'hideTip' });
+          chart.dispatchAction({ type: 'updateAxisPointer', x: pointer.offsetX, y: pointer.offsetY });
+        }
         if (prevSeries !== null) {
           chart.dispatchAction({ type: 'downplay', seriesName: prevSeries });
         }
@@ -308,7 +330,8 @@ export function EChartCard({
     // readable until the next tap, including taps on the empty plot.
     let touch = false;
     const pointerDown = (event: PointerEvent) => {
-      touch = event.pointerType === 'touch' && !!medianStatusRef.current;
+      touch = event.pointerType === 'touch' &&
+        (!!medianStatusRef.current || hasInteractiveSeriesLegend(optionRef.current));
       if (touch) applyActiveMedianSeries(null);
     };
     const pointerEnter = (event: PointerEvent) => {
@@ -349,6 +372,7 @@ export function EChartCard({
         componentType?: unknown;
         seriesName?: unknown;
         seriesId?: unknown;
+        event?: { offsetX: number; offsetY: number };
       };
       const seriesId = String(p?.seriesId ?? '');
       const isRealSeries =
@@ -358,7 +382,7 @@ export function EChartCard({
         typeof p.seriesName === 'string' &&
         p.seriesName.length > 0
       ) {
-        applyActiveMedianSeries(p.seriesName);
+        applyActiveMedianSeries(p.seriesName, false, p.event);
       }
     });
 
@@ -528,8 +552,9 @@ export function EChartCard({
     const w = hostRef.current?.clientWidth || hostWidthRef.current || 640;
     hostWidthRef.current = w;
     syncSelectionForOption(option);
+    optionRef.current = resolveColors(option);
     const resolved = resolveResponsiveLegend(
-      option,
+      optionRef.current,
       w,
       legendPageRef.current,
       legendSelectedRef.current

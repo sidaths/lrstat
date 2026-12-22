@@ -62,6 +62,12 @@ Open the local URL shown by Vite (default <http://localhost:5173/>), click **Imp
 - Your Lightroom Classic `.lrcat` catalog file, **or**
 - A previously exported `.lrstat` snapshot file.
 
+### Save to Google Drive
+
+Configured builds can save `.lrstat` snapshots and workspaces to your own
+Google Drive. See the [Drive guide](docs/cloud-storage.md) for setup,
+workspace import, and how Sign out and Disconnect work.
+
 ### Bookmark or share a view
 
 Bookmark the address bar to keep the current dashboard, filters and chart
@@ -195,7 +201,9 @@ performance report and enabling the repository rules after the first run.
 | `npm run preview` | Preview the production build locally |
 | `npm run test` | Run the unit tests and offline DuckDB-WASM integration tests |
 | `npm run test:ci` | Exercise the CI tools with fixtures and a simulated GitHub API |
-| `npm run test:browser` | Run all six browser suites in installed Google Chrome |
+| `npm run test:browser` | Run all browser suites in installed Google Chrome |
+| `node --test scripts/test-dates.mjs` | Check date drafts, saved links and touch selection |
+| `node --test scripts/test-drive.mjs` | Exercise Drive across tabs with simulated Google responses |
 | `npm run test:visual` | Run the [chart visual checks](docs/ci.md#chart-visual-checks) from the catalog suite in Chrome |
 | `npm run check:privacy` | Scan tracked paths and indexed text. Append `-- --staged` to check only staged changes. |
 | `npm run check:assets` | Verify the local Parquet modules and compare welcome charts with the sample without rewriting them |

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import type { LensReviewRow } from '../lensReview';
+import { groupLensReview, type LensBodyGroup, type LensReviewRow } from '../lensReview';
 import { lensOptions, lensShortcut, searchLenses, type LensReference } from '../lensSuggestions';
 
 const row = (changes: Partial<LensReviewRow> = {}): LensReviewRow => ({
@@ -52,6 +52,17 @@ it('keeps focal-only alternatives available but separate from full range matches
     { model: slower.model, basis: 'focal' }, { model: multi.model, basis: 'focal' },
   ]);
   expect(candidates(row(), [], [slower])).toEqual([]);
+});
+
+it('warns about slower focal-only candidates without suppressing them or treating a shot as a rating', () => {
+  const slower = { ...multi, model: 'Zeiss 35mm F2.8' };
+  const target = row({ lensRaw: '35mm', widest: 1.4 });
+  expect(candidates(target, [], [slower, multi])).toMatchObject([
+    { model: multi.model, slower: false }, { model: slower.model, slower: true },
+  ]);
+  // Encoded EXIF values can differ slightly from nominal f-numbers.
+  expect(candidates(row({ ...target, widest: 1.35 }), [], [multi])[0].slower).toBe(false);
+  expect(candidates(row({ ...target, widest: null }), [], [slower])[0].slower).toBe(false);
 });
 
 it('rejects mismatched ranges, inverted ranges, conflicting codes, converters and unsupported suffixes', () => {
@@ -209,6 +220,43 @@ it('only exposes an unambiguous same-body match as a decision shortcut', () => {
     .toMatchObject({ model: canon.model, brand: canon.brand, possibleCount: 1, strongCount: 1 });
   const competing = row({ suggestions: [evidence, { ...evidence, model: multi.model, brand: multi.brand }] });
   expect(lensShortcut(competing, lensOptions([competing], []))?.model).toBeUndefined();
+});
+
+it('requires matching evidence for every item covered by Decide now', () => {
+  const report: LensBodyGroup = { ...row(), body: 'S1', count: 1 };
+  const named: LensBodyGroup = { ...sigma, body: 'S1', cameraRaw: report.cameraRaw };
+  const check = (...items: LensBodyGroup[]) => {
+    const groups = groupLensReview([report, named, ...items]);
+    const target = groups.find(g => g.lensRaw === report.lensRaw)!;
+    return lensShortcut(target, lensOptions(groups, []));
+  };
+  const second = { ...report, body: 'S2', count: 100 };
+  const evidence = { ...named, body: 'S2' };
+  expect(check()?.model).toBe(sigma.model);
+  expect(check(second)?.model).toBeUndefined();
+  expect(check(second, evidence)?.model).toBe(sigma.model);
+  for (const body of ['Unknown', '', '  ']) {
+    const missing = { ...report, body, count: 50 };
+    expect(check(second, missing)).toMatchObject({ strongCount: 1 });
+    expect(check(second, missing)?.model).toBeUndefined();
+    expect(check(second, missing, evidence, { ...named, body })?.model).toBeUndefined();
+  }
+});
+
+it('uses English optics only for reference suggestions and respects exclusions in both labels', () => {
+  const target = row({ lensRaw: '50mm F1.8', mount: 'Leica L' });
+  const lens = { brand: 'Panasonic', model: 'LUMIX S 50/F1.8', english: 'Lumix S 50mm f/1.8', mounts: ['Leica L'] };
+  expect(candidates(target, [], [lens])).toMatchObject([{ model: lens.model, basis: 'optics' }]);
+  expect(lensShortcut(target, lensOptions([target], [lens]))?.model).toBeUndefined();
+  for (const model of ['50/F1.8 + 2x', '50mm F5.6-4', '40mm', '40mm F2']) {
+    expect(candidates(target, [], [{ ...lens, model }])).toEqual([]);
+  }
+  expect(candidates(target, [], [{ ...lens, model: '50mm F1.8', english: '50mm F1.8 + 2x' }])).toEqual([]);
+  const mamiya = { brand: 'Mamiya', model: '120mm f/32.0-4.0',
+    english: 'Mamiya 120mm f/32.0-4.0', mounts: ['Mamiya 645'] };
+  const { catalog, potential } = lensOptions([row({ lensRaw: '120mm' })], [mamiya]);
+  expect(catalog[0].model).toBe(mamiya.english);
+  expect(potential.size).toBe(0);
 });
 
 it('always finds the adapted Canon using the full catalog with optional filters', () => {

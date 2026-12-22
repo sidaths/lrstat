@@ -46,9 +46,9 @@ const WELCOME_FEATURES: WelcomeFeature[] = [
   {
     id: 'privacy',
     tone: 'emerald',
-    title: 'Private & 100% Offline',
+    title: 'Private by Default',
     description:
-      'Your catalog is read locally in read-only mode via browser workers — zero uploads, zero accounts, and zero telemetry.',
+      'Analyze your catalog locally without an account. Saving a snapshot or workspace to Google Drive is optional.',
     icon: <ShieldCheck size={18} aria-hidden="true" />,
   },
   {
@@ -62,9 +62,9 @@ const WELCOME_FEATURES: WelcomeFeature[] = [
   {
     id: 'travel',
     tone: 'cyan',
-    title: 'Travel & Offline GPS Maps',
+    title: 'Travel & GPS Maps',
     description:
-      'Explore interactive world maps and clustered pinpoints with built-in offline reverse geocoding when Lightroom fields are blank.',
+      'Country lookup works offline. GPS Clusters can request street tiles from OpenFreeMap for the area you view.',
     icon: <Globe size={18} aria-hidden="true" />,
   },
   {
@@ -133,13 +133,12 @@ export function WelcomeView({
     <div className="welcome-page">
       <section className="welcome-hero" aria-label="Welcome">
         <BrandLogo size={64} className="hero-logo" />
-        <p className="welcome-eyebrow">100% Offline Lightroom Classic Analytics</p>
+        <p className="welcome-eyebrow">Local Lightroom Classic Analytics</p>
         <h2>Explore Every Detail of Your Lightroom Library</h2>
         <p className="welcome-lead">
           LRStat scans your local <code>.lrcat</code> catalog read-only in the browser to turn
           EXIF, camera &amp; lens gear, GPS locations, culling flags, keywords, and Develop edits
-          into interactive dashboards. All with zero uploads and portable <code>.lrstat</code>{' '}
-          snapshots.
+          into interactive dashboards. Export a portable <code>.lrstat</code> snapshot to revisit your analysis.
         </p>
 
         <div className="welcome-actions">
@@ -169,7 +168,7 @@ export function WelcomeView({
         <ul className="welcome-trust-strip" aria-label="Key guarantees">
           <li>
             <ShieldCheck size={15} aria-hidden="true" />
-            <span>100% Offline &amp; Read-Only</span>
+            <span>Local &amp; Read-Only</span>
           </li>
           <li>
             <Cpu size={15} aria-hidden="true" />

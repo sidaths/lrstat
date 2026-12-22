@@ -48,7 +48,7 @@ interface ExplorerViewProps {
   theme: 'dark' | 'light';
   config: ExplorerChartConfig;
   onChangeConfig: (config: ExplorerChartConfig) => void;
-  onSaveChart: (chart: SavedChart) => void;
+  onSaveChart: (chart: SavedChart) => Promise<boolean>;
 }
 
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
@@ -352,6 +352,7 @@ export function ExplorerView({
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<SavedChartWidth>('half');
   const [saveHeight, setSaveHeight] = useState<SavedChartHeight>('half');
+  const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const queryConfig = useMemo<ExplorerChartConfig>(
@@ -519,17 +520,23 @@ export function ExplorerView({
     );
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const title = saveTitle.trim() || autoTitle;
-    onSaveChart({
-      id: `chart-${Date.now()}`,
+    setSaving(true);
+    const saved = await onSaveChart({
+      id: `chart-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`,
       title,
       width: saveWidth,
       height: saveHeight,
       config: { ...config },
       createdAt: new Date().toISOString(),
     });
-    setSaveTitle('');
+    setSaving(false);
+    if (!saved) {
+      setSaveNotice(null);
+      return;
+    }
+    setSaveTitle(current => current === saveTitle ? '' : current);
     setSaveNotice(`Saved "${title}" to Custom Board`);
     setTimeout(() => setSaveNotice(null), 3000);
   };
@@ -759,7 +766,7 @@ export function ExplorerView({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={Boolean(issue)}
+              disabled={saving || Boolean(issue)}
               onClick={handleSave}
               style={{ flex: '1 0 100%' }}
             >

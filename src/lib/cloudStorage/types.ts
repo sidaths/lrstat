@@ -1,5 +1,3 @@
-import type { SnapshotMetadata, WorkspaceConfig } from '../../types/photo';
-
 export type CloudProviderId = 'google-drive';
 
 export interface CloudAccount {
@@ -15,8 +13,12 @@ export interface CloudSession {
   account: CloudAccount;
 }
 
-export interface CloudSnapshotItem {
+export interface CloudFileVersion {
   id: string;
+  version?: string;
+}
+
+export interface CloudSnapshotItem extends CloudFileVersion {
   name: string;
   sizeBytes: number;
   modifiedTime: string;
@@ -28,8 +30,7 @@ export interface CloudSnapshotItem {
   snapshotId?: string;
 }
 
-export interface CloudWorkspaceItem {
-  id: string;
+export interface CloudWorkspaceItem extends CloudFileVersion {
   name: string;
   sizeBytes: number;
   modifiedTime: string;
@@ -57,33 +58,14 @@ export class CloudAuthExpiredError extends Error {
 export const CLOUD_SESSION_STORAGE_KEY = 'lrstat.cloud.session.v1';
 export const CLOUD_ACCOUNT_STORAGE_KEY = 'lrstat.cloud.account.v1';
 
-export interface CloudStorageProvider {
-  readonly id: CloudProviderId;
-  readonly label: string;
-  isConfigured(): boolean;
-  restoreSession(): CloudSession | null;
-  restoreRememberedAccount(): CloudAccount | null;
-  signIn(options?: { prompt?: '' | 'select_account' | 'consent'; hint?: string }): Promise<CloudSession>;
-  signOut(): Promise<void>;
-  listSnapshots(): Promise<CloudSnapshotItem[]>;
-  saveSnapshot(input: {
-    name: string;
-    bytes: Uint8Array;
-    metadata: SnapshotMetadata;
-    snapshotId: string;
-    overwriteId?: string;
-    onProgress?: (progress: CloudTransferProgress) => void;
-  }): Promise<CloudSnapshotItem>;
-  loadSnapshot(
-    fileId: string,
-    onProgress?: (progress: CloudTransferProgress) => void,
-  ): Promise<{ bytes: Uint8Array; name: string }>;
-  listWorkspaces(): Promise<CloudWorkspaceItem[]>;
-  saveWorkspace(input: {
-    name: string;
-    config: WorkspaceConfig;
-    overwriteId?: string;
-  }): Promise<CloudWorkspaceItem>;
-  loadWorkspace(fileId: string): Promise<{ json: string; name: string }>;
-  deleteFile(fileId: string): Promise<void>;
+export class CloudMutationUnconfirmedError extends Error {
+  constructor(readonly action: 'save' | 'trash', options?: ErrorOptions) {
+    super(
+      action === 'save'
+        ? 'Google Drive did not confirm the save. Check the Drive file list before retrying.'
+        : 'Google Drive did not confirm the move to Trash. Check the Drive list and Trash before retrying.',
+      options,
+    );
+    this.name = 'CloudMutationUnconfirmedError';
+  }
 }

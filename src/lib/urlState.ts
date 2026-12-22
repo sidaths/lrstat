@@ -3,13 +3,14 @@ import {
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
   explorerLimitTarget,
-  isValidIsoDate,
 } from './sqlQueryBuilder';
 import {
   CHART_TYPES, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import { configureExplorer, supportsBreakdown } from './explorerRules';
-import { compressYearRuns } from './filterDropdownState';
+import {
+  compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
+} from './dateFilters';
 import { isMedianChoice } from './medianRules';
 import type { CullingRate } from './metrics';
 
@@ -258,33 +259,26 @@ function readFilters(q: Reader): GlobalFilters {
   const year = q.one('y');
   if (year) {
     if (year.includes(',')) {
-      const tokens = year.split(',');
-      const expanded = new Set<number>();
-      let valid = true;
-      for (const token of tokens) {
+      const runs: Array<[number, number]> = [];
+      for (const token of year.split(',')) {
         const match = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(token);
-        if (!match) {
-          valid = false;
+        const from = Number(match?.[1]);
+        const to = Number(match?.[2] ?? match?.[1]);
+        if (!isDateFilterYear(from) || !isDateFilterYear(to) || from > to) {
+          runs.length = 0;
           break;
         }
-        const from = Number(match[1]);
-        const to = match[2] !== undefined ? Number(match[2]) : from;
-        if (from <= 0 || to <= 0 || from > to || to - from > 500) {
-          valid = false;
-          break;
-        }
-        for (let y = from; y <= to; y++) expanded.add(y);
+        runs.push([from, to]);
       }
-      if (!valid || expanded.size === 0) {
+      if (runs.length === 0) {
         q.warning = true;
       } else {
-        const sorted = [...expanded].sort((a, b) => a - b);
-        if (sorted[sorted.length - 1] - sorted[0] + 1 === sorted.length) {
-          f.yearFrom = sorted[0];
-          f.yearTo = sorted[sorted.length - 1];
-        } else {
-          f.years = sorted;
+        // The four-digit year domain bounds expansion even when runs overlap.
+        const years: number[] = [];
+        for (const [from, to] of runs.sort((a, b) => a[0] - b[0])) {
+          for (let y = Math.max(from, (years.at(-1) ?? 0) + 1); y <= to; y++) years.push(y);
         }
+        Object.assign(f, yearSetFilter(years));
       }
     } else {
       const match = /^(\d{1,4})?(?:-(\d{1,4})?)?$/.exec(year);
@@ -299,22 +293,11 @@ function readFilters(q: Reader): GlobalFilters {
     const match = /^(\d{4}-\d{2}-\d{2})?(?:\.\.(\d{4}-\d{2}-\d{2})?)?$/.exec(dateRange);
     const from = match?.[1] || null;
     const to = dateRange.includes('..') ? (match?.[2] || null) : from;
-    if (
-      (!from && !to) ||
-      (from && !isValidIsoDate(from)) ||
-      (to && !isValidIsoDate(to)) ||
-      (from && to && from > to)
-    ) {
+    if ((!from && !to) || dateBoundsError(from, to)) {
       q.warning = true;
     } else {
-      f.dateFrom = from;
-      f.dateTo = to;
-      if (f.yearFrom !== null || f.yearTo !== null || f.years.length > 0) {
-        f.yearFrom = null;
-        f.yearTo = null;
-        f.years = [];
-        q.warning = true;
-      }
+      if (hasDateFilter(f)) q.warning = true;
+      Object.assign(f, createDateFilters({ dateFrom: from, dateTo: to }));
     }
   }
   for (const [key, field] of Object.entries(lists)) f[field] = canonical(q.take(key, true));

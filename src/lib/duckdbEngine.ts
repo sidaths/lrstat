@@ -64,9 +64,15 @@ export interface SummaryKpis {
   rated3PlusCount: number;
   camerasCount: number;
   lensesCount: number;
+  cameraBrandsCount: number;
+  lensBrandsCount: number;
   countriesCount: number;
+  citiesCount: number;
   shootingDays: number;
+  datedCount: number;
   medianIso: number | null;
+  isoCount: number;
+  editedCount: number;
   editedPct: number;
   minYear: number | null;
   maxYear: number | null;
@@ -78,9 +84,15 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
   rated3PlusCount: 0,
   camerasCount: 0,
   lensesCount: 0,
+  cameraBrandsCount: 0,
+  lensBrandsCount: 0,
   countriesCount: 0,
+  citiesCount: 0,
   shootingDays: 0,
+  datedCount: 0,
   medianIso: null,
+  isoCount: 0,
+  editedCount: 0,
   editedPct: 0,
   minYear: null,
   maxYear: null,
@@ -200,15 +212,22 @@ function populationCounts(row: PopulationCounts): PopulationCounts {
 export interface ExplorerRow extends PopulationCounts {
   x_val: string;
   series_val: string;
+  series_is_remainder?: true;
   metric_val: number | null;
   x_median?: number | null;
   y_median?: number | null;
 }
 
-function explorerRow(row: ExplorerRow): ExplorerRow {
+interface ExplorerSqlRow extends Omit<ExplorerRow, 'series_val' | 'series_is_remainder'> {
+  series_val: string | null;
+  remainder_label?: string | null;
+}
+
+function explorerRow(row: ExplorerSqlRow): ExplorerRow {
   return {
     x_val: String(row.x_val ?? 'Unknown'),
-    series_val: String(row.series_val ?? 'Total'),
+    series_val: String(row.remainder_label ?? row.series_val ?? 'Total'),
+    ...(row.remainder_label == null ? {} : { series_is_remainder: true }),
     metric_val: row.metric_val === null ? null : Number(row.metric_val),
     ...populationCounts(row),
   };
@@ -245,43 +264,39 @@ export interface RawAuditRow {
   source?: 'override' | 'database' | 'unmatched';
 }
 
-interface CopyTotals {
-  virtualCopies: number;
-  totalIncludingVirtualCopies: number;
-}
-
-// A copy can match even when its original does not. Culling and Develop
-// both relax the exclusion for this count alone, keeping all other filters.
+// A copy can match even when its original does not. Only Culling's
+// Virtual Copies card relaxes this exclusion. Keep all other filters.
 function copyCountSql(filters: GlobalFilters): string {
   if (!filters.excludeVirtualCopies) return 'COUNT(*) FILTER (WHERE is_virtual_copy)';
   const matching = buildFacetCondition(filters, { excludeVirtualCopies: false });
   return `(SELECT COUNT(*) FROM photos_clean WHERE is_virtual_copy AND ${matching})`;
 }
 
-function copyTotals(filters: GlobalFilters, total: number, virtualCopies: number): CopyTotals {
-  return {
-    virtualCopies,
-    totalIncludingVirtualCopies: filters.excludeVirtualCopies ? total + virtualCopies : total,
-  };
-}
-
-interface CullingKpis extends CopyTotals {
+interface CullingKpis {
   totalShots: number;
   pickedCount: number;
+  rejectedCount: number;
   rated3PlusCount: number;
+  withKeywords: number;
+  inCollections: number;
   withFaces: number;
+  virtualCopies: number;
+  totalIncludingVirtualCopies: number;
 }
 
 export const EMPTY_CULLING_KPIS: CullingKpis = {
   totalShots: 0,
   pickedCount: 0,
+  rejectedCount: 0,
   rated3PlusCount: 0,
+  withKeywords: 0,
+  inCollections: 0,
   withFaces: 0,
   virtualCopies: 0,
   totalIncludingVirtualCopies: 0,
 };
 
-export interface DevelopStats extends CopyTotals {
+export interface DevelopStats {
   total: number;
   adjusted: number;
   reset: number;
@@ -296,7 +311,6 @@ export interface DevelopStats extends CopyTotals {
   pano: number;
   hdrPano: number;
   pointColor: number;
-  lensBlur: number;
   retouchAny: number;
   heal: number;
   clone: number;
@@ -351,7 +365,24 @@ export interface LocationStats {
   noLocationName: number;
   countriesCount: number;
   citiesCount: number;
+  withCity: number;
+  shootingDays: number;
+  gpsDays: number;
 }
+
+export const EMPTY_LOCATION_STATS: LocationStats = {
+  total: 0,
+  withGps: 0,
+  withoutGps: 0,
+  lightroomLocations: 0,
+  offlineGpsFilled: 0,
+  noLocationName: 0,
+  countriesCount: 0,
+  citiesCount: 0,
+  withCity: 0,
+  shootingDays: 0,
+  gpsDays: 0,
+};
 
 export type { GpsViewportBounds };
 
@@ -831,9 +862,15 @@ export class DuckDbEngine {
       rated_3_plus_count: number;
       cameras_count: number;
       lenses_count: number;
+      camera_brands_count: number;
+      lens_brands_count: number;
       countries_count: number;
+      cities_count: number;
       shooting_days: number;
+      dated_count: number;
       median_iso: number | null;
+      iso_count: number;
+      edited_count: number;
       edited_pct: number;
       min_year: number | null;
       max_year: number | null;
@@ -844,10 +881,16 @@ export class DuckDbEngine {
         ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
         COUNT(DISTINCT NULLIF(camera, 'Unknown')) AS cameras_count,
         COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
+        COUNT(DISTINCT NULLIF(camera_brand, 'Unknown')) AS camera_brands_count,
+        COUNT(DISTINCT NULLIF(lens_brand, 'Unknown')) AS lens_brands_count,
         COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
+        COUNT(DISTINCT NULLIF(city, '')) AS cities_count,
         ${metricSql('distinct_days')} AS shooting_days,
+        COUNT(capture_date) AS dated_count,
         ${METRIC_DEFINITIONS.median_iso.aggregateSql} AS median_iso,
-        ROUND(100.0 * COALESCE(AVG(CASE WHEN is_edited THEN 1.0 ELSE 0.0 END), 0), 1) AS edited_pct,
+        COUNT(iso) AS iso_count,
+        COUNT(*) FILTER (WHERE is_edited) AS edited_count,
+        ROUND(100.0 * edited_count / NULLIF(total_shots, 0), 1) AS edited_pct,
         MIN(CASE WHEN date_valid THEN year END) AS min_year,
         MAX(CASE WHEN date_valid THEN year END) AS max_year
       FROM photos_clean
@@ -863,9 +906,15 @@ export class DuckDbEngine {
       rated3PlusCount: Number(r?.rated_3_plus_count ?? 0),
       camerasCount: Number(r?.cameras_count ?? 0),
       lensesCount: Number(r?.lenses_count ?? 0),
+      cameraBrandsCount: Number(r?.camera_brands_count ?? 0),
+      lensBrandsCount: Number(r?.lens_brands_count ?? 0),
       countriesCount: Number(r?.countries_count ?? 0),
+      citiesCount: Number(r?.cities_count ?? 0),
       shootingDays: Number(r?.shooting_days ?? 0),
+      datedCount: Number(r?.dated_count ?? 0),
       medianIso: r?.median_iso !== null && r?.median_iso !== undefined ? Math.round(Number(r.median_iso)) : null,
+      isoCount: Number(r?.iso_count ?? 0),
+      editedCount: Number(r?.edited_count ?? 0),
       editedPct: Number(r?.edited_pct ?? 0),
       minYear: r?.min_year !== null && r?.min_year !== undefined ? Number(r.min_year) : null,
       maxYear: r?.max_year !== null && r?.max_year !== undefined ? Number(r.max_year) : null,
@@ -1134,7 +1183,7 @@ export class DuckDbEngine {
 
   async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number) {
     const rows = this.hasData
-      ? await this.runRows<ExplorerRow & { total_rows: number }>(
+      ? await this.runRows<ExplorerSqlRow & { total_rows: number }>(
           buildExplorerQuery(config, filters, pageIndex), 'explorer:tablePage'
         )
       : [];
@@ -1150,25 +1199,25 @@ export class DuckDbEngine {
     const label = `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
     const medianSql = buildAreaExactMedianQuery(config, filters);
 
-    let rows: ExplorerRow[];
+    let rows: ExplorerSqlRow[];
     let scalarMedian: number | undefined;
-    let medianBySeries: Map<string, number> | null = null;
+    let medianBySeries: Map<string | null, number> | null = null;
 
     if (medianSql) {
       const [explorerRows, medianRows] = await Promise.all([
-        this.runRows<ExplorerRow>(sql, label),
-        this.runRows<{ series_val?: unknown; x_median: number | null }>(
+        this.runRows<ExplorerSqlRow>(sql, label),
+        this.runRows<{ series_val?: string | null; x_median: number | null }>(
           medianSql,
           `explorer:median:${config.xDim}`
         ),
       ]);
       rows = explorerRows;
-      if (medianRows.some((mr) => 'series_val' in mr && mr.series_val !== undefined)) {
-        medianBySeries = new Map<string, number>();
+      if (medianRows[0]?.series_val !== undefined) {
+        medianBySeries = new Map();
         for (const mr of medianRows) {
           const raw = mr.x_median;
           if (raw !== null && raw !== undefined && Number.isFinite(Number(raw))) {
-            medianBySeries.set(String(mr.series_val ?? 'Total'), Number(raw));
+            medianBySeries.set(mr.series_val ?? null, Number(raw));
           }
         }
       } else {
@@ -1178,14 +1227,13 @@ export class DuckDbEngine {
         }
       }
     } else {
-      rows = await this.runRows<ExplorerRow>(sql, label);
+      rows = await this.runRows<ExplorerSqlRow>(sql, label);
     }
 
     return rows.map((r) => {
-      const row = explorerRow(r);
-      const rowMedian = medianBySeries ? medianBySeries.get(row.series_val) : scalarMedian;
+      const rowMedian = medianBySeries ? medianBySeries.get(r.series_val) : scalarMedian;
       return {
-        ...row,
+        ...explorerRow(r),
         // Null means the series has no measured values. Omission means the
         // query did not request an exact median.
         ...(medianSql ? { x_median: rowMedian ?? null } : {}),
@@ -1263,10 +1311,6 @@ export class DuckDbEngine {
     };
   }
 
-  async queryGpsPhotoCount(filters: GlobalFilters, bounds?: GpsViewportBounds): Promise<number> {
-    return (await this.queryGpsViewSummary(filters, bounds)).total;
-  }
-
   private buildGpsMapWhere(filters: GlobalFilters, bounds?: GpsViewportBounds): string {
     const where = buildWhereClause(filters);
     const gps = bounds ? buildGpsBoundsClause(bounds) : 'has_gps';
@@ -1290,7 +1334,7 @@ export class DuckDbEngine {
     const limit = Math.max(100, Math.min(8000, options?.limit ?? 3500));
 
     // A marker can filter by country only if every photo has that country.
-    // Group repeated place names before normalising and counting them. Carry
+    // Group repeated place names before counting them. Carry
     // coordinate sums so every photo still weighs equally in the centroid.
     type Cell = GpsPointRow & { countries: number; cities: number; missing_country: boolean };
     const [rows, summary] = await Promise.all([
@@ -1301,7 +1345,7 @@ export class DuckDbEngine {
             CAST(FLOOR(lon / ${gridStepDeg}) AS BIGINT) AS lon_cell,
             SUM(lat) AS lat_sum, SUM(lon) AS lon_sum, COUNT(*) AS photos,
             CASE WHEN LOWER(country) NOT IN ('', 'unknown') THEN country END AS known_country,
-            CASE WHEN LOWER(TRIM(city)) NOT IN ('', 'unknown') THEN TRIM(city) END AS known_city
+            NULLIF(city, '') AS known_city
           FROM photos_clean
           ${cond}
           GROUP BY lat_cell, lon_cell, country, city
@@ -1350,18 +1394,7 @@ export class DuckDbEngine {
   }
 
   async queryLocationStats(filters: GlobalFilters): Promise<LocationStats> {
-    if (!this.hasData) {
-      return {
-        total: 0,
-        withGps: 0,
-        withoutGps: 0,
-        lightroomLocations: 0,
-        offlineGpsFilled: 0,
-        noLocationName: 0,
-        countriesCount: 0,
-        citiesCount: 0,
-      };
-    }
+    if (!this.hasData) return { ...EMPTY_LOCATION_STATS };
     const whereSql = buildWhereClause(filters);
     const rows = await this.runRows<{
       total: number;
@@ -1372,6 +1405,9 @@ export class DuckDbEngine {
       no_location_name: number;
       countries_count: number;
       cities_count: number;
+      with_city: number;
+      shooting_days: number;
+      gps_days: number;
     }>(`
       SELECT
         COUNT(*) AS total,
@@ -1381,7 +1417,10 @@ export class DuckDbEngine {
         COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled,
         SUM(CASE WHEN location_source = 'none' THEN 1 ELSE 0 END) AS no_location_name,
         COUNT(DISTINCT NULLIF(country, 'Unknown')) AS countries_count,
-        COUNT(DISTINCT NULLIF(city, '')) AS cities_count
+        COUNT(DISTINCT NULLIF(city, '')) AS cities_count,
+        COUNT(*) FILTER (WHERE city != '') AS with_city,
+        COUNT(DISTINCT capture_date) AS shooting_days,
+        COUNT(DISTINCT capture_date) FILTER (WHERE has_gps) AS gps_days
       FROM photos_clean
       ${whereSql}
     `,
@@ -1397,6 +1436,9 @@ export class DuckDbEngine {
       noLocationName: Number(r?.no_location_name ?? 0),
       countriesCount: Number(r?.countries_count ?? 0),
       citiesCount: Number(r?.cities_count ?? 0),
+      withCity: Number(r?.with_city ?? 0),
+      shootingDays: Number(r?.shooting_days ?? 0),
+      gpsDays: Number(r?.gps_days ?? 0),
     };
   }
 
@@ -1452,11 +1494,12 @@ export class DuckDbEngine {
       WITH usage AS (
         SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
           lens_decision_id, camera_mount AS mount, COALESCE(camera_sn, '') AS body, COUNT(*) AS count,
+          MIN(aperture) FILTER (WHERE aperture > 0 AND isfinite(aperture)) AS widest,
           MIN(capture_date)::VARCHAR AS "firstDate", MAX(capture_date)::VARCHAR AS "lastDate"
         FROM photos_clean GROUP BY ALL
       )
       SELECT u.camera_raw AS "cameraRaw", u.lens_raw AS "lensRaw", u.mount, u.body,
-        u.count, u."firstDate", u."lastDate", lm.model, lm.lens_brand AS brand, lm.maker,
+        u.count, u.widest, u."firstDate", u."lastDate", lm.model, lm.lens_brand AS brand, lm.maker,
         lm.model_source AS "modelSource", lm.brand_source AS "brandSource",
         lm.reason, lm.decision_id AS "decisionId"
       FROM usage u JOIN lens_map lm ON lm.camera_raw = u.camera_raw AND lm.lens_raw = u.lens_raw
@@ -1567,19 +1610,27 @@ export class DuckDbEngine {
       SELECT
         COUNT(*) AS total,
         ${CULLING_RATES.pick_rate.countSql} AS picked_count,
+        COUNT(*) FILTER (WHERE pick = -1) AS rejected_count,
         ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
+        COUNT(*) FILTER (WHERE array_length(keywords) > 0) AS with_keywords,
+        COUNT(*) FILTER (WHERE array_length(collections) > 0) AS in_collections,
         COUNT(*) FILTER (WHERE face_count > 0) AS with_faces,
         ${copyCountSql(filters)} AS virtual_copies
       FROM photos_clean
       ${buildWhereClause(filters)}
     `, 'cullingKpis');
     const totalShots = Number(row.total);
+    const virtualCopies = Number(row.virtual_copies);
     return {
       totalShots,
       pickedCount: Number(row.picked_count),
+      rejectedCount: Number(row.rejected_count),
       rated3PlusCount: Number(row.rated_3_plus_count),
+      withKeywords: Number(row.with_keywords),
+      inCollections: Number(row.in_collections),
       withFaces: Number(row.with_faces),
-      ...copyTotals(filters, totalShots, Number(row.virtual_copies)),
+      virtualCopies,
+      totalIncludingVirtualCopies: filters.excludeVirtualCopies ? totalShots + virtualCopies : totalShots,
     };
   }
 
@@ -1600,7 +1651,6 @@ export class DuckDbEngine {
         pano: 0,
         hdrPano: 0,
         pointColor: 0,
-        lensBlur: 0,
         retouchAny: 0,
         heal: 0,
         clone: 0,
@@ -1610,8 +1660,6 @@ export class DuckDbEngine {
         superRes: 0,
         rawDetails: 0,
         externalEdit: 0,
-        virtualCopies: 0,
-        totalIncludingVirtualCopies: 0,
         profileCorrections: 0,
         caRemoval: 0,
       };
@@ -1633,7 +1681,6 @@ export class DuckDbEngine {
         SUM(CASE WHEN is_pano THEN 1 ELSE 0 END) AS pano,
         SUM(CASE WHEN is_hdr_merge AND is_pano THEN 1 ELSE 0 END) AS hdr_pano,
         SUM(CASE WHEN has_point_color THEN 1 ELSE 0 END) AS point_color,
-        SUM(CASE WHEN has_lens_blur THEN 1 ELSE 0 END) AS lens_blur,
         SUM(CASE WHEN has_retouch THEN 1 ELSE 0 END) AS retouch_any,
         SUM(CASE WHEN has_heal THEN 1 ELSE 0 END) AS heal,
         SUM(CASE WHEN has_clone THEN 1 ELSE 0 END) AS clone,
@@ -1643,7 +1690,6 @@ export class DuckDbEngine {
         SUM(CASE WHEN is_super_res THEN 1 ELSE 0 END) AS super_res,
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
         SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
-        ${copyCountSql(filters)} AS virtual_copies,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
         SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal
       FROM photos_clean
@@ -1653,9 +1699,8 @@ export class DuckDbEngine {
     );
     const r = rows[0] ?? {};
     const num = (k: string) => Number(r[k] ?? 0);
-    const total = num('total');
     return {
-      total,
+      total: num('total'),
       adjusted: num('adjusted'),
       reset: num('reset_cnt'),
       untouched: num('untouched'),
@@ -1669,7 +1714,6 @@ export class DuckDbEngine {
       pano: num('pano'),
       hdrPano: num('hdr_pano'),
       pointColor: num('point_color'),
-      lensBlur: num('lens_blur'),
       retouchAny: num('retouch_any'),
       heal: num('heal'),
       clone: num('clone'),
@@ -1679,7 +1723,6 @@ export class DuckDbEngine {
       superRes: num('super_res'),
       rawDetails: num('raw_details'),
       externalEdit: num('external_edit'),
-      ...copyTotals(filters, total, num('virtual_copies')),
       profileCorrections: num('profile_corrections'),
       caRemoval: num('ca_removal'),
     };

@@ -61,6 +61,7 @@ export const CONVERTER_PATTERN = /(?:\+|converter|extender|\b(?:TC|EC)-?\d)/i;
 export interface ParsedLensOptics {
   focal: string;
   aperture: string;
+  fastest: number | null;
   suffix: string;
   prefix?: 'E' | 'FE';
 }
@@ -94,6 +95,7 @@ export function parseLensOptics(
   return {
     focal: `${+short}/${+long}`,
     aperture: wide ? `${+wide}/${+narrow}` : '',
+    fastest: wide ? +wide : null,
     suffix,
     prefix,
   };

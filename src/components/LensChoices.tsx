@@ -144,6 +144,7 @@ function ReferenceResults({ matches, state }: { matches: Result[]; state: Props 
         {suggestion && <small>
           {basis[suggestion.basis]}{suggestion.cameraMountOnly && ' · Camera mount only'}
           {suggestion.otherMount && ' · Other mount, check adapter'}
+          {suggestion.slower && <small>Check aperture · This group includes shots at f/{state.row?.widest}.</small>}
         </small>}
       </ChoiceButton>;
     })}
