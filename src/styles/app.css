@@ -1157,8 +1157,17 @@ html:has(.filter-pin[aria-pressed='true']) {
     inline-size: max-content;
   }
 
-  /* Keep the heading and all five actions on one row in a narrow bar. */
+  /* Keep the heading and all five actions on one row, even with a classic scrollbar. */
   @container (max-width: 320px) {
+    .filter-summary,
+    .filter-bar-heading {
+      column-gap: 4px;
+    }
+
+    .filter-bar-actions {
+      gap: 0;
+    }
+
     .filter-disclosure {
       inline-size: var(--filter-action-size);
     }

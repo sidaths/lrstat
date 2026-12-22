@@ -350,6 +350,8 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
   assert.equal(await reset.innerText(), 'Reset all');
   assert.equal(await hide.innerText(), 'Hide filters');
 
+  // Match a 320 px window with a 15 px classic scrollbar on overlay-scrollbar hosts too.
+  await page.addStyleTag({ content: '@media (max-width: 320px) { body { max-inline-size: 305px; } }' });
   for (const width of [440, 320]) {
     await page.setViewportSize({ width, height: 700 });
     assert.equal(await reset.innerText(), '');
@@ -357,9 +359,11 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
     assert.equal(await hide.innerText(), width === 320 ? '' : 'Hide');
     assert.equal(await hide.getAttribute('title'), 'Hide filters');
     assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth));
-    assert.equal((await summary.boundingBox()).height, 32);
+    const row = await summary.boundingBox();
+    assert.equal(row.height, 32);
     const [label, count] = await Promise.all([headingLabel.boundingBox(), activeCount.boundingBox()]);
-    assert.ok(count.x >= label.x + label.width, 'the active count stays beside the heading');
+    assert.ok(count.x >= label.x + label.width,
+      `the active count stays beside the heading in a ${row.width}px summary at ${width}px viewport`);
   }
 
   for (const [label, button] of [['Saved filters', openSaved], ['Compare selections', compare]]) {
