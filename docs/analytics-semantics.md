@@ -110,6 +110,18 @@ The picker offers no action to deliberately empty the whole result.
 Brands and models share the same inclusion rule, so clearing the final
 inclusion across both restores All. Explicit model exclusions stay in effect.
 
+When a checkbox list has matches, collapse groups of two or more unchecked
+zero-count options behind one control in its heading. Reveal them in their
+original positions so numerical ranges keep their order. Keep checked values,
+models included by a brand, and exclusions visible so each can be undone.
+Search always uses the full list. Clearing search restores each group's
+expansion until the picker closes. This changes neither the query nor the URL.
+
+Show all choices when counts are pending, failed or all zero. A draft change
+in another field can also invalidate a zero until Apply. For example, changing
+Videos to Photos can bring back file formats. Gear counts already omit both
+brands and models, and edit types omit the alternative edit status.
+
 During search, **Select shown** and **Deselect shown** add or remove
 only the visible options in a list. They preserve explicit choices outside
 the search. Deselect shown restores All when it removes the last choice

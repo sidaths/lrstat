@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { compressYearRuns } from '../dateFilters';
 import {
   bulkUpdateShown,
+  checkboxCountsCurrent,
+  checkboxRows,
   checkboxValue,
   computeDateDecades,
   createDefaultDropdownValue,
@@ -19,6 +21,7 @@ import {
   setRangeBounds,
   toggleCheckboxOption,
   toggleDatePreset,
+  type CheckboxSectionConfig,
   type CheckboxSectionValue,
   type FilterSectionConfig,
 } from '../filterDropdownState';
@@ -100,6 +103,55 @@ const INDEPENDENT_SECTIONS: FilterSectionConfig[] = [
     ],
   },
 ];
+
+describe('checkbox rows with no matches', () => {
+  const countries: CheckboxSectionConfig = {
+    kind: 'checkbox', id: 'countries', label: 'Countries', options: [],
+  };
+  const list = (counts: (number | undefined)[], canCollapse = true, selected: string[] = []) => {
+    const options = counts.map((count, i) => ({ value: String(i), label: String(i), count }));
+    const draft = { countries: checkboxValue(selected, false) };
+    const { rows, zeroCount } = checkboxRows(countries, options, draft, {
+      canCollapse, expanded: false,
+    });
+    return { values: rows.map(row => row.option.value), zeroCount };
+  };
+
+  it('requires a positive count and at least two unchecked zeros', () => {
+    expect(list([0, 0, 0])).toEqual({ values: ['0', '1', '2'], zeroCount: 0 });
+    expect(list([0, 5, 0], true, ['2'])).toEqual({ values: ['0', '1', '2'], zeroCount: 0 });
+    expect(list([0, 5, 0, undefined])).toEqual({ values: ['1', '3'], zeroCount: 2 });
+    expect(list([0, 5, 0], false)).toEqual({ values: ['0', '1', '2'], zeroCount: 0 });
+  });
+
+  it('preserves unavailable selections and exclusions alongside matching rows', () => {
+    const draft = { models: { ...checkboxValue(['Lost'], false), excluded: ['Gone'] } };
+    const [section] = withMissingSelections([{
+      kind: 'checkbox', id: 'models', gear: 'model', label: 'Models',
+      options: ['A', 'B', 'C'].map(value => ({ value, label: value, count: value === 'B' ? 1 : 0 })),
+    }], draft);
+    if (section.kind !== 'checkbox') throw new Error('Expected model checkboxes');
+    const { rows, zeroCount } = checkboxRows(section, section.options, draft, {
+      canCollapse: true, expanded: false,
+    });
+    expect(zeroCount).toBe(2);
+    expect(rows.map(row => row.option.label)).toEqual(['Lost (unavailable)', 'Gone (unavailable)', 'B']);
+  });
+
+  it('trusts static counts only while the other restrictions still apply', () => {
+    const applied = { countries: checkboxValue([], false), offline: { kind: 'toggle' as const, checked: true } };
+    const draft = { ...applied, countries: checkboxValue(['Japan'], false) };
+    expect(checkboxCountsCurrent(countries, draft, applied)).toBe(true);
+    expect(checkboxCountsCurrent(countries, {
+      ...draft, offline: { kind: 'toggle', checked: false },
+    }, applied)).toBe(false);
+    const edits = createDefaultDropdownValue(ALTERNATIVE_SECTIONS);
+    const changed = selectRadioOption(ALTERNATIVE_SECTIONS, edits, 'status', 'unedited');
+    const features = ALTERNATIVE_SECTIONS[1];
+    if (features.kind !== 'checkbox') throw new Error('Expected edit type checkboxes');
+    expect(checkboxCountsCurrent(features, changed, edits)).toBe(true);
+  });
+});
 
 describe('filterDropdownState', () => {
   it('treats models and brands as one inclusion rule without dropping exclusions', () => {

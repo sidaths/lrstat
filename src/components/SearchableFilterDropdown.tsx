@@ -1,4 +1,3 @@
-import { coveredByBrand } from '../lib/gearBrands';
 import { isDateFilterYear, parseIsoDate } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
@@ -19,6 +18,8 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
+  checkboxCountsCurrent,
+  checkboxRows,
   checkboxValue,
   gearSelection,
   clearGearInclusions,
@@ -108,12 +109,11 @@ export function ResetArrowIcon({
   );
 }
 
-// A responsive parent can offer a focus target when the trigger is hidden.
-export const FilterTriggerFallbackContext = createContext<
-  RefObject<HTMLButtonElement | null> | null
->(null);
-
-export const FilterControlLocationContext = createContext<'inline' | 'docked' | 'hidden'>('inline');
+export const FilterControlsContext = createContext<{
+  fallbackFocus: RefObject<HTMLButtonElement | null> | null;
+  controlLocation: 'inline' | 'docked' | 'hidden';
+  countsReady: boolean;
+}>({ fallbackFocus: null, controlLocation: 'inline', countsReady: false });
 
 function AllOption({ label, count, active, onSelect }: {
   label: string;
@@ -152,8 +152,7 @@ export function SearchableFilterDropdown({
   searchPlaceholder = 'Search...',
   popoverWidth = 360,
 }: SearchableFilterDropdownProps) {
-  const fallbackFocus = useContext(FilterTriggerFallbackContext);
-  const controlLocation = useContext(FilterControlLocationContext);
+  const { fallbackFocus, controlLocation, countsReady } = useContext(FilterControlsContext);
   const isHidden = controlLocation === 'hidden';
   const reactId = useId();
   const popoverId = `sfd-popover-${id}-${reactId}`;
@@ -169,6 +168,7 @@ export function SearchableFilterDropdown({
     [suppliedSections, sectionValue, value]
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
   const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
   const [multipleYears, setMultipleYears] = useState(false);
   const [dateInputRevision, setDateInputRevision] = useState(0);
@@ -210,6 +210,7 @@ export function SearchableFilterDropdown({
   const openPopover = useCallback(() => {
     setDraft(value);
     setSearchQuery('');
+    setExpandedZeros({});
     setLiveCount(null);
     setMultipleYears(false);
     setOpen(true);
@@ -454,18 +455,44 @@ export function SearchableFilterDropdown({
     if (queryActive && filteredOptions.length === 0) return null;
 
     const state = draft[sec.id];
-    const selected = new Set(state?.kind === 'checkbox' ? state.selected : []);
-    const excluded = new Set(state?.kind === 'checkbox' ? state.excluded : []);
-    const brands = new Set(draft.brands?.kind === 'checkbox' ? draft.brands.selected : []);
+    const listId = `${popoverId}-options-${sec.id}`;
+    const expanded = expandedZeros[sec.id] ?? false;
+    const { rows, zeroCount } = checkboxRows(sec, filteredOptions, draft, {
+      canCollapse: !queryActive && countsReady && (
+        typeof suppliedSections === 'function' || checkboxCountsCurrent(sec, draft, value)
+      ),
+      expanded,
+    });
+    const shownEnabledValues = queryActive
+      ? filteredOptions.filter(o => !o.disabled).map(o => o.value) : [];
 
-    const shownEnabledValues = filteredOptions
-      .filter((o) => !o.disabled)
-      .map((o) => o.value);
+    // Undoing a zero-count selection or exclusion can remove the focused row.
+    const restoreListFocus = (control: HTMLElement) => {
+      if (expanded || queryActive || control !== document.activeElement) return;
+      requestAnimationFrame(() => {
+        if (!control.isConnected && document.activeElement === document.body) {
+          document.getElementById(`${listId}-toggle`)?.focus();
+        }
+      });
+    };
 
     return (
       <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
         <div className="sfd-section-header">
           <span className="sfd-section-title">{sec.label}</span>
+          {zeroCount > 0 && (
+            <button
+              type="button"
+              id={`${listId}-toggle`}
+              className="sfd-zero-toggle"
+              aria-controls={listId}
+              aria-expanded={expanded}
+              onClick={() => setExpandedZeros(prev => ({ ...prev, [sec.id]: !expanded }))}
+            >
+              {expanded ? 'Hide' : 'Show'} {zeroCount} with 0 matches
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+          )}
           {queryActive && shownEnabledValues.length > 0 && (
             <div className="sfd-bulk-actions">
               <button
@@ -497,7 +524,7 @@ export function SearchableFilterDropdown({
           )}
         </div>
 
-        <div className="sfd-option-list">
+        <div className="sfd-option-list" id={listId}>
           {sec.unrestricted && !queryActive && (
             <AllOption
               {...sec.unrestricted}
@@ -507,58 +534,56 @@ export function SearchableFilterDropdown({
               }))}
             />
           )}
-          {filteredOptions.map((opt) => {
-            const isExcluded = excluded.has(opt.value);
-            const covered = sec.modelBrands && coveredByBrand(opt.value, brands, sec.modelBrands);
-            const viaBrand = covered && !isExcluded;
-
-            return (
-              <div
-                key={opt.value}
-                className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
-              >
-                <label className="sfd-option">
-                  <input
-                    type="checkbox"
-                    disabled={opt.disabled || covered}
-                    checked={viaBrand || selected.has(opt.value)}
-                    onChange={() =>
-                      setDraft((prev) => toggleCheckboxOption(sections, prev, sec.id, opt.value))
-                    }
-                  />
-                  <span className="sfd-option-label" title={opt.label}>
-                    {opt.label}
-                  </span>
-                  {viaBrand && <span className="sfd-count">via brand</span>}
-                  {opt.count !== undefined && (
-                    <span className="sfd-count">{opt.count.toLocaleString()}</span>
-                  )}
-                </label>
-                {sec.gear === 'model' && !opt.disabled && (
-                  <button
-                    type="button"
-                    className="sfd-link-btn"
-                    aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
-                    onClick={() => setDraft(prev => toggleModelExclusion(prev, opt.value))}
-                  >
-                    {isExcluded ? 'Excluded ×' : 'Exclude'}
-                  </button>
+          {rows.map(({ option: opt, checked, covered, isExcluded }) => (
+            <div
+              key={opt.value}
+              className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
+            >
+              <label className="sfd-option">
+                <input
+                  type="checkbox"
+                  disabled={opt.disabled || covered}
+                  checked={checked}
+                  onChange={event => {
+                    if (opt.count === 0 && checked) restoreListFocus(event.currentTarget);
+                    setDraft(prev => toggleCheckboxOption(sections, prev, sec.id, opt.value));
+                  }}
+                />
+                <span className="sfd-option-label" title={opt.label}>
+                  {opt.label}
+                </span>
+                {covered && !isExcluded && <span className="sfd-count">via brand</span>}
+                {opt.count !== undefined && (
+                  <span className="sfd-count">{opt.count.toLocaleString()}</span>
                 )}
-                {!opt.disabled && (
-                  <button
-                    type="button"
-                    className="sfd-only-btn"
-                    aria-label={`Select only ${opt.label}`}
-                    onClick={() =>
-                      setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
-                    }
-                  >
-                    (only)
-                  </button>
-                )}
-              </div>
-            );
-          })}
+              </label>
+              {sec.gear === 'model' && !opt.disabled && (
+                <button
+                  type="button"
+                  className="sfd-link-btn"
+                  aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
+                  onClick={event => {
+                    if (opt.count === 0 && isExcluded) restoreListFocus(event.currentTarget);
+                    setDraft(prev => toggleModelExclusion(prev, opt.value));
+                  }}
+                >
+                  {isExcluded ? 'Excluded ×' : 'Exclude'}
+                </button>
+              )}
+              {!opt.disabled && (
+                <button
+                  type="button"
+                  className="sfd-only-btn"
+                  aria-label={`Select only ${opt.label}`}
+                  onClick={() =>
+                    setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
+                  }
+                >
+                  (only)
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       </div>
     );

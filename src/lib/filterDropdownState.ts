@@ -1,4 +1,4 @@
-import { uncoveredModels, type ModelBrands } from './gearBrands';
+import { coveredByBrand, uncoveredModels, type ModelBrands } from './gearBrands';
 import { dateBoundsError, formatIsoYear, isDateFilterYear, yearSetFilter } from './dateFilters';
 
 export interface FilterOptionItem {
@@ -112,6 +112,47 @@ export type SectionValue =
   | ToggleSectionValue;
 
 export type FilterDropdownValue = Record<string, SectionValue>;
+
+// Static counts omit the field itself, both halves of a gear picker and
+// alternative edit status. Other draft changes can make a zero match again.
+export function checkboxCountsCurrent(
+  section: CheckboxSectionConfig,
+  draft: FilterDropdownValue,
+  applied: FilterDropdownValue,
+) {
+  if (section.gear) return true;
+  return Object.keys(draft).every(id =>
+    id === section.id || section.clearsRadioSectionIds?.includes(id) ||
+    draft[id] === applied[id] || JSON.stringify(draft[id]) === JSON.stringify(applied[id])
+  );
+}
+
+// Keep the full option set for search and editing. Only the rendered list
+// can shrink, and a user must always be able to undo an existing choice.
+export function checkboxRows(
+  section: CheckboxSectionConfig,
+  options: readonly FilterOptionItem[],
+  draft: FilterDropdownValue,
+  { canCollapse, expanded }: { canCollapse: boolean; expanded: boolean },
+) {
+  const state = draft[section.id];
+  const selected = new Set(state?.kind === 'checkbox' ? state.selected : []);
+  const excluded = new Set(state?.kind === 'checkbox' ? state.excluded : []);
+  const brands = new Set(draft.brands?.kind === 'checkbox' ? draft.brands.selected : []);
+  const rows = options.map(option => {
+    const isExcluded = excluded.has(option.value);
+    const covered = !!section.modelBrands && coveredByBrand(option.value, brands, section.modelBrands);
+    const checked = selected.has(option.value) || (covered && !isExcluded);
+    const collapsible = option.count === 0 && !checked && !isExcluded;
+    return { option, isExcluded, covered, checked, collapsible };
+  });
+  if (canCollapse && options.some(option => (option.count ?? 0) > 0)) {
+    const visible = rows.filter(row => !row.collapsible);
+    const zeroCount = rows.length - visible.length;
+    if (zeroCount >= 2) return { rows: expanded ? rows : visible, zeroCount };
+  }
+  return { rows, zeroCount: 0 };
+}
 
 // Keep unavailable values in the editable list even if a cleanup rule,
 // population change or different catalog removes the last matching row.

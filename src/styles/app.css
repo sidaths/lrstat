@@ -1319,6 +1319,39 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-muted);
 }
 
+.sfd-zero-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  min-block-size: 30px;
+  padding: 5px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.sfd-zero-toggle:hover,
+.sfd-zero-toggle:focus-visible {
+  background: var(--bg-elevated);
+}
+
+.sfd-zero-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 360px) {
+  .sfd-zero-toggle {
+    font-size: 11px;
+    font-weight: 500;
+    padding-inline: 2px;
+    gap: 3px;
+  }
+}
+
 .sfd-link-btn {
   padding: 0;
   border: none;
@@ -1428,8 +1461,11 @@ html:has(.filter-pin[aria-pressed='true']) {
   background: var(--accent-soft);
 }
 
-.sfd-option-row.is-zero .sfd-option-label,
-.sfd-option-row.is-zero .sfd-count {
+.sfd-option-row.is-zero:has(input[type='checkbox']:checked) {
+  background: var(--accent-soft);
+}
+
+.sfd-option-row.is-zero:not(:has(input[type='checkbox']:checked)) :is(.sfd-option-label, .sfd-count) {
   opacity: 0.55;
 }
 

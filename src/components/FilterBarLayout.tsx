@@ -3,9 +3,7 @@ import { MEDIA_NOUNS } from '../lib/metricPresentation';
 import type { MediaFilter } from '../types/photo';
 import { ChevronDown, Pin } from 'lucide-react';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
-import {
-  FilterControlLocationContext, FilterTriggerFallbackContext, ResetArrowIcon,
-} from './SearchableFilterDropdown';
+import { FilterControlsContext, ResetArrowIcon } from './SearchableFilterDropdown';
 
 export interface FilterSelection {
   icon: string;
@@ -435,11 +433,11 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
             }}
           >
             <div id={controlsId} className="filter-controls" data-mode={dockExpansion ? 'expanded' : mode}>
-              <FilterTriggerFallbackContext.Provider value={this.disclosure}>
-                <FilterControlLocationContext.Provider value={controlLocation}>
-                  {children}
-                </FilterControlLocationContext.Provider>
-              </FilterTriggerFallbackContext.Provider>
+              <FilterControlsContext.Provider value={{
+                fallbackFocus: this.disclosure, controlLocation, countsReady: typeof counts === 'object',
+              }}>
+                {children}
+              </FilterControlsContext.Provider>
             </div>
             {extras}
           </div>

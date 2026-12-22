@@ -1943,6 +1943,136 @@ test('checkbox search applies bulk actions only to the shown ranges or formats',
   }
 });
 
+test('a Media draft exposes formats that the applied video counts would hide', async t => {
+  const url = '#/overview?sample=1&media=videos';
+  const page = await start(t, url);
+  await total(page, '132');
+  await button(page, 'Media: Videos only').click();
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const formats = picker.getByRole('group', { name: 'File Formats' });
+  const show = button(formats, 'Show 6 with 0 matches');
+  await show.waitFor();
+  assert.equal(await formats.getByRole('checkbox').count(), 1);
+  await picker.getByRole('radio', { name: /^Photos only/ }).check();
+  assert.equal(await show.count(), 0);
+  assert.equal(await formats.getByRole('checkbox').count(), 7);
+  await picker.getByRole('radio', { name: /^Videos only/ }).check();
+  await show.waitFor();
+  assert.equal(hash(page), url);
+});
+
+const canonSample = '#/overview?sample=1&cam=Canon+EOS+5D+Mark+IV';
+
+test('lens search includes zero counts and restores the preceding disclosure state', async t => {
+  const page = await start(t, canonSample);
+  await total(page, '683');
+  const trigger = button(page, 'Lenses: All lenses');
+  const picker = page.getByRole('dialog', { name: 'Lenses filter' });
+  const search = picker.getByRole('textbox', { name: 'Search lenses options' });
+  const brands = picker.getByRole('group', { name: 'Brands', exact: true });
+  const models = picker.getByRole('group', { name: 'Lens Models', exact: true });
+  const show = button(models, 'Show 14 with 0 matches');
+  const hide = button(models, 'Hide 14 with 0 matches');
+  const nikkor = models.getByRole('checkbox', { name: /^Nikkor .* 0$/ });
+  const searchForNikkor = async () => {
+    await search.fill('Nikkor');
+    await nikkor.first().waitFor();
+    assert.equal(await nikkor.count(), 3);
+    assert.equal(await models.getByRole('button', { name: /with 0 matches$/ }).count(), 0);
+    await button(models, 'Select shown').waitFor();
+    await button(picker, 'Clear search').click();
+  };
+
+  await trigger.click();
+  assert.equal(await show.getAttribute('aria-expanded'), 'false');
+  assert.equal(await models.getByRole('checkbox').count(), 5);
+  await searchForNikkor();
+  await show.waitFor();
+  assert.equal(await nikkor.count(), 0);
+  await show.press('Enter');
+  assert.equal(await hide.getAttribute('aria-expanded'), 'true');
+  assert.equal(await models.getByRole('checkbox').count(), 19);
+  assert.equal(await button(brands, 'Show 7 with 0 matches').getAttribute('aria-expanded'), 'false');
+  await searchForNikkor();
+  await hide.waitFor();
+  assert.equal(await nikkor.count(), 3);
+
+  await button(picker, 'Cancel').click();
+  await trigger.click();
+  await show.waitFor();
+  assert.equal(await nikkor.count(), 0);
+  assert.equal(hash(page), canonSample);
+});
+
+test('collapsing lenses keeps checked, excluded and brand-covered zero counts visible', async t => {
+  const page = await start(t, canonSample);
+  await total(page, '683');
+  const picker = page.getByRole('dialog', { name: 'Lenses filter' });
+  const brands = picker.getByRole('group', { name: 'Brands', exact: true });
+  const models = picker.getByRole('group', { name: 'Lens Models', exact: true });
+  const selected = countedCheckbox(models, 'Nikkor Z 14-30mm f/4 S');
+  const excluded = 'Nikkor Z 24-70mm f/4 S';
+  const covered = 'Nikkor Z 85mm f/1.8 S';
+  const undoExclusion = button(models, 'Undo exclusion of ' + excluded);
+
+  await button(page, 'Lenses: All lenses').click();
+  await button(models, 'Show 14 with 0 matches').click();
+  await selected.check();
+  await button(models, 'Exclude ' + excluded).click();
+  await button(models, 'Hide 12 with 0 matches').click();
+  assert.equal(await selected.isChecked(), true);
+  await undoExclusion.waitFor();
+  assert.equal(await countedCheckbox(models, covered).count(), 0);
+
+  await button(brands, 'Show 7 with 0 matches').click();
+  assert.equal(await brands.getByRole('checkbox').count(), 9);
+  const nikon = countedCheckbox(brands, 'Nikon');
+  await nikon.check();
+  await button(brands, 'Hide 6 with 0 matches').click();
+  assert.equal(await nikon.isChecked(), true);
+  await button(models, 'Show 11 with 0 matches').waitFor();
+  const viaBrand = models.getByRole('checkbox', { name: covered + ' via brand 0', exact: true });
+  assert.equal(await viaBrand.isChecked(), true);
+  assert.equal(await viaBrand.isDisabled(), true);
+  await undoExclusion.waitFor();
+});
+
+test('the phone Exposure sheet reveals ISO ranges in numerical order', async t => {
+  const page = await start(t, canonSample + '&country=Japan&y=2023&iso=1000%E2%80%931600,2000%E2%80%933200',
+    { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = button(page, 'Exposure: ISO 1000–1600, 2000–3200');
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  const iso = picker.getByRole('group', { name: 'ISO', exact: true });
+  const checkedZero = countedCheckbox(iso, '2000–3200');
+  const show = button(iso, 'Show 2 with 0 matches');
+  const hide = button(iso, 'Hide 2 with 0 matches');
+  await trigger.tap();
+  await show.waitFor();
+  assert.equal(await checkedZero.isChecked(), true);
+  assert.equal(await countedCheckbox(iso, '500–800').count(), 0);
+
+  await show.tap();
+  await hide.waitFor();
+  const ranges = ['<=100 1', '125–200 1', '250–400 1', '500–800 0',
+    '1000–1600 2', '2000–3200 0', '4000–6400 0', '8000+ 1'];
+  const checkboxes = iso.getByRole('checkbox');
+  assert.equal(await checkboxes.count(), ranges.length);
+  for (const [index, name] of ranges.entries()) {
+    const range = iso.getByRole('checkbox', { name, exact: true });
+    assert.equal(await range.and(checkboxes.nth(index)).count(), 1, name);
+  }
+
+  await hide.tap();
+  await show.waitFor();
+  assert.equal(await checkedZero.isChecked(), true);
+  assert.equal(await countedCheckbox(iso, '500–800').count(), 0);
+
+  await checkedZero.press('Space');
+  await button(iso, 'Show 3 with 0 matches').and(page.locator(':focus')).waitFor();
+  assert.equal(await checkedZero.count(), 0);
+});
+
 test('clearing camera inclusions preserves explicit model exclusions', async t => {
   const page = await start(t, '#/overview?sample=1&cbrand=Canon&cam.exclude=Canon+EOS+5D+Mark+IV');
   const buttonForCamera = page.getByRole('button', { name: /^Camera Models: Canon/ });
