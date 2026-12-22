@@ -1,4 +1,4 @@
-import { uncoveredModels, type ModelBrands } from './gearBrands';
+import { coveredByBrand, uncoveredModels, type ModelBrands } from './gearBrands';
 import { dateBoundsError, formatIsoYear, isDateFilterYear, yearSetFilter } from './dateFilters';
 
 export interface FilterOptionItem {
@@ -32,19 +32,6 @@ export interface CheckboxSectionConfig {
   unrestricted?: { label: string; count?: number };
 }
 
-export interface RangeSectionConfig {
-  id: string;
-  kind: 'range';
-  label: string;
-  fromLabel?: string;
-  toLabel?: string;
-  availableValues?: number[];
-  min?: number;
-  max?: number;
-  placeholderFrom?: string;
-  placeholderTo?: string;
-}
-
 export interface DateRangeSectionConfig {
   id: string;
   kind: 'date-range';
@@ -68,7 +55,6 @@ export interface ToggleSectionConfig {
 export type FilterSectionConfig =
   | RadioSectionConfig
   | CheckboxSectionConfig
-  | RangeSectionConfig
   | DateRangeSectionConfig
   | ToggleSectionConfig;
 
@@ -82,12 +68,6 @@ export interface CheckboxSectionValue {
   mode: 'all' | 'custom';
   selected: string[];
   excluded?: string[];
-}
-
-export interface RangeSectionValue {
-  kind: 'range';
-  from: number | null;
-  to: number | null;
 }
 
 export interface DateRangeSectionValue {
@@ -107,11 +87,51 @@ export interface ToggleSectionValue {
 export type SectionValue =
   | RadioSectionValue
   | CheckboxSectionValue
-  | RangeSectionValue
   | DateRangeSectionValue
   | ToggleSectionValue;
 
 export type FilterDropdownValue = Record<string, SectionValue>;
+
+// Static counts omit the field itself, both halves of a gear picker and
+// alternative edit status. Other draft changes can make a zero match again.
+export function checkboxCountsCurrent(
+  section: CheckboxSectionConfig,
+  draft: FilterDropdownValue,
+  applied: FilterDropdownValue,
+) {
+  if (section.gear) return true;
+  return Object.keys(draft).every(id =>
+    id === section.id || section.clearsRadioSectionIds?.includes(id) ||
+    draft[id] === applied[id] || JSON.stringify(draft[id]) === JSON.stringify(applied[id])
+  );
+}
+
+// Keep the full option set for search and editing. Only the rendered list
+// can shrink, and a user must always be able to undo an existing choice.
+export function checkboxRows(
+  section: CheckboxSectionConfig,
+  options: readonly FilterOptionItem[],
+  draft: FilterDropdownValue,
+  { canCollapse, expanded }: { canCollapse: boolean; expanded: boolean },
+) {
+  const state = draft[section.id];
+  const selected = new Set(state?.kind === 'checkbox' ? state.selected : []);
+  const excluded = new Set(state?.kind === 'checkbox' ? state.excluded : []);
+  const brands = new Set(draft.brands?.kind === 'checkbox' ? draft.brands.selected : []);
+  const rows = options.map(option => {
+    const isExcluded = excluded.has(option.value);
+    const covered = !!section.modelBrands && coveredByBrand(option.value, brands, section.modelBrands);
+    const checked = selected.has(option.value) || (covered && !isExcluded);
+    const collapsible = option.count === 0 && !checked && !isExcluded;
+    return { option, isExcluded, covered, checked, collapsible };
+  });
+  if (canCollapse && options.some(option => (option.count ?? 0) > 0)) {
+    const visible = rows.filter(row => !row.collapsible);
+    const zeroCount = rows.length - visible.length;
+    if (zeroCount >= 2) return { rows: expanded ? rows : visible, zeroCount };
+  }
+  return { rows, zeroCount: 0 };
+}
 
 // Keep unavailable values in the editable list even if a cleanup rule,
 // population change or different catalog removes the last matching row.
@@ -131,8 +151,8 @@ export function withMissingSelections(
   });
 }
 
-// The absence of a restriction includes every row. Explicitly deselecting
-// all the checkboxes must instead preserve an empty result, including in links.
+// A saved link can request an empty result. Unticking the last inclusion
+// in the picker always removes the restriction.
 export function checkboxValue(selected: readonly string[], matchNone: boolean): CheckboxSectionValue {
   return {
     kind: 'checkbox',
@@ -157,14 +177,13 @@ export function gearSelection(value: FilterDropdownValue) {
   return { brands, models, matchNone, excluded: m?.excluded ?? [] };
 }
 
-// Brands and models share one inclusion rule. A bulk action on that
-// rule preserves explicit exclusions, which have their own undo buttons.
-export function setGearInclusions(value: FilterDropdownValue, matchNone: boolean): FilterDropdownValue {
+// All clears brands and models together. Exclusions have their own undo buttons.
+export function clearGearInclusions(value: FilterDropdownValue): FilterDropdownValue {
   const { excluded } = gearSelection(value);
   return {
     ...value,
     brands: checkboxValue([], false),
-    models: { ...checkboxValue([], matchNone), excluded },
+    models: { ...checkboxValue([], false), excluded },
   };
 }
 
@@ -187,9 +206,6 @@ export function createDefaultDropdownValue(
         break;
       case 'checkbox':
         result[sec.id] = { kind: 'checkbox', mode: 'all', selected: [] };
-        break;
-      case 'range':
-        result[sec.id] = { kind: 'range', from: null, to: null };
         break;
       case 'date-range':
         result[sec.id] = { kind: 'date-range', from: null, to: null };
@@ -215,9 +231,6 @@ export function isDropdownValueActive(
         break;
       case 'checkbox':
         if (v.kind === 'checkbox' && (v.mode === 'custom' || v.excluded?.length)) return true;
-        break;
-      case 'range':
-        if (v.kind === 'range' && (v.from !== null || v.to !== null)) return true;
         break;
       case 'date-range':
         if (
@@ -356,12 +369,14 @@ export function bulkUpdateShown(
     for (const v of visibleValues) nextSet.add(v);
   } else {
     for (const v of visibleValues) nextSet.delete(v);
+    // Leave the draft alone if no checked choices match the search.
+    if (nextSet.size === existing.length) return value;
   }
 
   next[sec.id] = {
     ...(prev?.kind === 'checkbox' ? prev : {}),
     kind: 'checkbox',
-    mode: 'custom',
+    mode: nextSet.size ? 'custom' : 'all',
     selected: dedupeInOrder(nextSet, sec.options),
   };
   // Absorb models in the draft immediately so unticking a brand in
@@ -373,29 +388,12 @@ export function bulkUpdateShown(
     if (models?.kind === 'checkbox' && brands?.kind === 'checkbox' &&
         modelSection?.kind === 'checkbox' && modelSection.modelBrands) {
       const selected = uncoveredModels(models.selected, brands.selected, modelSection.modelBrands);
-      if (selected !== models.selected) next.models = { ...models, selected };
+      // Removing a brand later must not revive an empty filter from a link.
+      next.models = { ...models, mode: selected.length ? 'custom' : 'all', selected };
     }
   }
   clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
   return next;
-}
-
-export function setRangeBounds(
-  value: FilterDropdownValue,
-  sectionId: string,
-  patch: { from?: number | null; to?: number | null }
-): FilterDropdownValue {
-  const prev = value[sectionId];
-  const curFrom = prev?.kind === 'range' ? prev.from : null;
-  const curTo = prev?.kind === 'range' ? prev.to : null;
-  return {
-    ...value,
-    [sectionId]: {
-      kind: 'range',
-      from: patch.from !== undefined ? patch.from : curFrom,
-      to: patch.to !== undefined ? patch.to : curTo,
-    },
-  };
 }
 
 export function setDateRangeBounds(

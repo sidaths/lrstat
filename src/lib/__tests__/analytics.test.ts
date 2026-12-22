@@ -29,8 +29,12 @@ describe('analytics on a small catalog', () => {
   });
 
   it('uses chart buckets and counts exposure alternatives with sibling selections applied', async () => {
-    const options = await engine.queryFilterOptions(defaults);
-    const exposure = deriveExposureFacets(options.exposure, defaults);
+    const distribution = await engine.queryExposureDistribution(defaults);
+    const exposure = deriveExposureFacets(distribution, defaults);
+    expect(exposure.matching).toBe(await engine.queryFilterCount(defaults));
+    const unknown = { ...defaults, isoBuckets: ['Unknown'] };
+    expect(deriveExposureFacets(distribution, unknown).matching).toBe(1);
+    expect(await engine.queryFilterCount(unknown)).toBe(1);
     for (const [key, xDim] of [
       ['isoBuckets', 'iso_bucket'],
       ['apertureBuckets', 'aperture_bucket'],
@@ -47,14 +51,15 @@ describe('analytics on a small catalog', () => {
       ...defaults, yearFrom: 2022, yearTo: 2022, isoBuckets: ['250–400'],
       apertureBuckets: ['f/1.8–2.0'], shutterBuckets: ['>1/2000–1/500s'],
     };
-    const selected = deriveExposureFacets((await engine.queryFilterOptions(filters)).exposure, filters);
+    const selected = deriveExposureFacets(await engine.queryExposureDistribution(filters), filters);
     expect(selected.isoBuckets.all).toBe(0);
     expect(selected.isoBuckets.buckets.every(row => row.count === 0)).toBe(true);
     expect(selected.apertureBuckets.all).toBe(1);
     expect(selected.apertureBuckets.buckets.find(row => row.value === 'f/3.2–4.0')?.count).toBe(1);
     expect(selected.shutterBuckets.all).toBe(1);
     expect(selected.shutterBuckets.buckets.find(row => row.value === '>1/500–1/125s')?.count).toBe(1);
-    expect(await engine.queryFilterCount(filters)).toBe(0);
+    expect(selected.matching).toBe(0);
+    expect(selected.matching).toBe(await engine.queryFilterCount(filters));
     expect(await engine.queryFilterCount({
       ...filters, shutterBuckets: [], focalLength35mmBucket: '50–69 mm',
     })).toBe(1);
@@ -70,29 +75,30 @@ describe('analytics on a small catalog', () => {
       apertureBuckets: ['f/1.8–2.0', 'f/3.2–4.0'],
       shutterBuckets: ['>1/2000–1/500s', '>1/500–1/125s'],
     };
-    const options = await engine.queryFilterOptions(filters);
-    const exposure = deriveExposureFacets(options.exposure, filters);
+    const distribution = await engine.queryExposureDistribution(filters);
+    const exposure = deriveExposureFacets(distribution, filters);
     expect(exposure.isoBuckets.buckets.filter(row => row.count > 0)).toEqual([
       { value: '<=100', count: 1 }, { value: '125–200', count: 1 },
       { value: '250–400', count: 2 }, { value: '500–800', count: 1 },
     ]);
     expect(exposure.apertureBuckets.all).toBe(3);
     expect(exposure.shutterBuckets.all).toBe(3);
-    expect(await engine.queryFilterCount(filters)).toBe(3);
-    expect(options.mediaCounts.photos).toBe(3);
+    expect(exposure.matching).toBe(3);
+    expect(exposure.matching).toBe(await engine.queryFilterCount(filters));
+    expect((await engine.queryFilterOptions(filters)).mediaCounts.photos).toBe(3);
 
     const keys = ['isoBuckets', 'apertureBuckets', 'shutterBuckets'] as const;
     for (const key of keys) {
       const none = { ...filters, [key]: [], [`${key}MatchNone`]: true };
-      const noneOptions = await engine.queryFilterOptions(none);
-      const facets = deriveExposureFacets(noneOptions.exposure, none);
+      const facets = deriveExposureFacets(distribution, none);
+      expect(facets.matching).toBe(0);
+      expect(facets.matching).toBe(await engine.queryFilterCount(none));
       expect(facets[key]).toEqual(exposure[key]);
       for (const sibling of keys) {
         if (sibling === key) continue;
         expect(facets[sibling].all).toBe(0);
         expect(facets[sibling].buckets.every(row => row.count === 0)).toBe(true);
       }
-      expect(await engine.queryFilterCount(none)).toBe(0);
     }
   });
 
@@ -104,12 +110,14 @@ describe('analytics on a small catalog', () => {
     ];
     const filters = { ...defaults, apertureBuckets: ['f/1.8–2.0'] };
     const exposure = deriveExposureFacets(distribution, filters);
+    expect(exposure.matching).toBe(3);
     expect(exposure.isoBuckets).toEqual({ all: 3, buckets: [
       { value: '<=100', count: 0 }, { value: 'Unknown', count: 1 },
     ] });
     expect(exposure.shutterBuckets).toEqual({ all: 3, buckets: [{ value: '>10s', count: 0 }] });
     expect(exposure.apertureBuckets.all).toBe(4);
     const selected = deriveExposureFacets(distribution, { ...filters, isoBuckets: ['Unknown'] });
+    expect(selected.matching).toBe(1);
     expect(selected.shutterBuckets.all).toBe(1);
   });
 
@@ -125,16 +133,25 @@ describe('analytics on a small catalog', () => {
       const options = await db.queryFilterOptions(filters);
       const queries = perfMonitor.getReport().queries
         .filter(q => q.name.startsWith('filterOpts:')).map(q => q.name);
+      expect(queries).not.toContain('filterOpts:exposure');
       return { options, queries };
+    }
+    async function openExposure(filters: GlobalFilters) {
+      perfMonitor.reset();
+      // Reopening before the first request resolves shares the same query.
+      const [rows, concurrent] = await Promise.all([
+        db.queryExposureDistribution(filters), db.queryExposureDistribution({ ...filters }),
+      ]);
+      expect(concurrent).toBe(rows);
+      return { rows, queries: perfMonitor.getReport().queries.map(q => q.name) };
     }
     try {
       const initial = await read(defaults);
-      expect(initial.queries).toHaveLength(12);
+      expect(initial.queries).toHaveLength(11);
       expect(initial.queries.filter(name => name === 'filterOpts:lensSpecs')).toHaveLength(1);
-      expect(initial.queries.filter(name => name === 'filterOpts:exposure')).toHaveLength(1);
       const canon = { ...defaults, cameraBrands: ['Canon'] };
       const chosen = await read(canon);
-      expect(chosen.queries).toHaveLength(10);
+      expect(chosen.queries).toHaveLength(9);
       expect(chosen.queries).toContain('filterOpts:lensSpecs');
       expect(chosen.queries).not.toContain('filterOpts:years');
       expect(chosen.queries).not.toContain('filterOpts:cameras');
@@ -142,17 +159,28 @@ describe('analytics on a small catalog', () => {
       expect(chosen.options.lenses).not.toEqual(initial.options.lenses);
       expect(await read({ ...canon })).toEqual({ options: chosen.options, queries: [] });
 
-      const copies = await read({ ...canon, excludeVirtualCopies: false });
-      expect(copies.queries).toHaveLength(12);
+      const originals = await openExposure(canon);
+      expect(originals.queries).toEqual(['filterOpts:exposure']);
+      const withCopies = { ...canon, excludeVirtualCopies: false };
+      const copies = await read(withCopies);
+      expect(copies.queries).toHaveLength(11);
       expect(copies.options.cameras).not.toEqual(initial.options.cameras);
-      const exposure = await read({
-        ...canon, excludeVirtualCopies: false, isoBuckets: ['<=100', '125–200'],
+      const expanded = await openExposure(withCopies);
+      expect(expanded.queries).toEqual(['filterOpts:exposure']);
+      expect(expanded.rows).not.toEqual(originals.rows);
+
+      const edits = {
+        ...withCopies, isoBuckets: ['<=100', '125–200'],
         apertureBuckets: ['f/1.8–2.0'], shutterBucketsMatchNone: true,
-      });
-      expect(exposure.queries).not.toContain('filterOpts:exposure');
-      expect(exposure.options.exposure).toBe(copies.options.exposure);
+      };
+      await read(edits);
+      const reopened = await openExposure(edits);
+      expect(reopened.queries).toEqual([]);
+      expect(reopened.rows).toBe(expanded.rows);
+
       await db.applyCleanupRules(createDefaultCleanupRules());
-      expect((await read({ ...canon, excludeVirtualCopies: false })).queries).toHaveLength(12);
+      expect((await read(withCopies)).queries).toHaveLength(11);
+      expect((await openExposure(withCopies)).queries).toEqual(['filterOpts:exposure']);
     } finally {
       perfMonitor.reset();
       perfMonitor.setEnabled(wasEnabled);

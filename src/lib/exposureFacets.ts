@@ -54,15 +54,18 @@ export function deriveExposureFacets(
   const iso = new Map<string | null, number>();
   const aperture = new Map<string | null, number>();
   const shutter = new Map<string | null, number>();
+  let matching = 0;
   for (const row of distribution) {
     const matchesIso = matchesBucket(row.isoBucket, selectedIso, selection.isoBucketsMatchNone);
     const matchesAperture = matchesBucket(row.apertureBucket, selectedAperture, selection.apertureBucketsMatchNone);
     const matchesShutter = matchesBucket(row.shutterBucket, selectedShutter, selection.shutterBucketsMatchNone);
+    if (matchesIso && matchesAperture && matchesShutter) matching += row.count;
     addCount(iso, row.isoBucket, matchesAperture && matchesShutter ? row.count : 0);
     addCount(aperture, row.apertureBucket, matchesIso && matchesShutter ? row.count : 0);
     addCount(shutter, row.shutterBucket, matchesIso && matchesAperture ? row.count : 0);
   }
   return {
+    matching,
     isoBuckets: facet(iso, 'isoBuckets'),
     apertureBuckets: facet(aperture, 'apertureBuckets'),
     shutterBuckets: facet(shutter, 'shutterBuckets'),

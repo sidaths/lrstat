@@ -509,28 +509,10 @@ a.header-menu-item:is(:hover, :focus-visible) {
   padding: 7px 9px;
 }
 
-/* Shared top-right action layout for panels & filter bar */
-.panel-corner-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px 12px;
-}
-
-.panel-corner-main {
-  min-inline-size: 0;
-}
-
-.panel-corner-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  justify-self: end;
-}
-
 /* Global Filter Bar & Cleanup Category Panel */
 .filter-bar,
+.filter-summary[data-docked='true'],
+.filter-editor[data-location='docked'],
 .card.cleanup-categories {
   background: var(--bg-elevated);
   background: var(--filter-bar-bg);
@@ -539,13 +521,55 @@ a.header-menu-item:is(:hover, :focus-visible) {
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-surface) 60%, transparent), var(--shadow-sm);
 }
 
+html {
+  --filter-padding: 10px;
+  --filter-inset: calc(var(--filter-padding) + 1px);
+  --filter-action-size: 32px;
+  --filter-float-top: calc(12px + env(safe-area-inset-top));
+  --filter-float-overhang: 8px;
+  --filter-float-shadow:
+    0 0 0 1px rgb(38 25 15 / 5%),
+    0 1px 9px rgb(31 41 55 / 14%),
+    0 8px 22px -5px rgb(15 23 42 / 28%);
+  --filter-float-shadow-dark:
+    0 0 0 1px rgb(173 190 225 / 17%),
+    0 0 9px rgb(147 167 206 / 10%),
+    0 8px 22px -5px rgb(0 0 0 / 58%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --filter-float-shadow: var(--filter-float-shadow-dark);
+  }
+}
+
+:root[data-theme='dark'] {
+  --filter-float-shadow: var(--filter-float-shadow-dark);
+}
+
+html:has(.filter-pin[aria-pressed='true']) {
+  --pinned-filter-height: calc(var(--filter-action-size) + 2 * var(--filter-inset) + var(--filter-float-top));
+  scroll-padding-block-start: var(--pinned-filter-height);
+}
+
 .filter-bar {
-  padding: 14px 16px;
+  padding: var(--filter-padding);
   display: flex;
   flex-direction: column;
-  gap: 10px;
   container-type: inline-size;
   min-inline-size: 0;
+}
+
+/* Give each visible row its gap before the summary. When every row is
+   hidden, the collapsed panel needs no extra space above the summary. */
+.filter-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+}
+
+.filter-editor:not([data-location='docked']) > * {
+  margin-block-end: 8px;
 }
 
 .filter-controls {
@@ -567,9 +591,103 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
-.filter-bar-heading,
-.filter-bar-phone-actions {
+/* Collapsed desktop keeps the applied values in the summary. Catalog
+   warnings still need to be visible even when their pickers are hidden. */
+.filter-controls[data-mode='collapsed'],
+.filter-controls[data-mode='collapsed'] ~ .filter-chips,
+.filter-bar-heading {
   display: none;
+}
+
+/* Keep the disclosure first in tab order. Reserve the original row while
+   pinned so scrolling past it never moves the content underneath. */
+.filter-summary-slot {
+  order: 1;
+  min-block-size: var(--filter-action-size);
+}
+
+.filter-editor-slot {
+  position: relative;
+}
+
+/* End the marker at the handoff and span the whole inline grid. A jump
+   from a chart to the top of a tall grid can skip a one-pixel marker. */
+.filter-pin-marker {
+  position: absolute;
+  inset-block-end: calc(var(--filter-inset) + var(--filter-float-top));
+  inline-size: 1px;
+  block-size: max(1px, 100%);
+  pointer-events: none;
+}
+
+.filter-summary[data-docked='true'],
+.filter-editor[data-location='docked'] {
+  position: fixed;
+  z-index: 15;
+  --filter-float-inset: calc(var(--filter-inset) + var(--filter-float-overhang));
+  inline-size: calc(100cqi + 2 * var(--filter-float-inset));
+  margin-inline-start: calc(-1 * var(--filter-float-inset));
+  padding: var(--filter-padding) calc(var(--filter-padding) + var(--filter-float-overhang));
+  box-shadow: var(--filter-float-shadow);
+  pointer-events: auto;
+}
+
+.filter-summary[data-docked='true'] {
+  inset-block-start: var(--filter-float-top);
+}
+
+/* The open summary and editor meet at their border boxes. Clip each
+   shadow across that edge so it stays outside the joined surface. */
+.filter-summary[data-docked='true'][data-open='true'] {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  clip-path: inset(-32px -32px 0);
+}
+
+/* Keep the space in the page without leaving a second outline or a strip
+   of clickable pickers in the gap above the floating row. */
+.filter-bar:has(.filter-summary[data-docked='true']) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.filter-editor[data-location='hidden'] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.filter-editor[data-location='docked'] {
+  inset-block-start: var(--pinned-filter-height);
+  gap: 8px;
+  max-block-size: calc(100dvh - var(--pinned-filter-height) - max(12px, env(safe-area-inset-bottom)));
+  border-block-start: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  clip-path: inset(0 -32px -32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Only tint the surface. Labels and actions remain fully opaque. */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .filter-summary[data-docked='true'],
+  .filter-editor[data-location='docked'] {
+    background-color: color-mix(in srgb, var(--filter-bar-bg) 78%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(115%);
+    backdrop-filter: blur(14px) saturate(115%);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .filter-summary[data-docked='true'],
+  .filter-editor[data-location='docked'] {
+    background-color: var(--filter-bar-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 .filter-summary {
@@ -620,17 +738,95 @@ a.header-menu-item:is(:hover, :focus-visible) {
   color: var(--text-muted);
 }
 
-.filter-field {
+.filter-bar-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.filter-bar-actions button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 5px;
+  min-block-size: var(--filter-action-size);
+  padding-inline: 8px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .filter-bar:has(.filter-pin[aria-pressed='true']) {
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .filter-bar:has(.filter-pin[aria-pressed='true']) .filter-editor {
+    transition: opacity 140ms ease, visibility 140ms;
+  }
+
+  .filter-summary {
+    transition: box-shadow 140ms ease;
+  }
+
+  .filter-bar-actions button {
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .filter-bar-actions:has(.filter-pin[aria-pressed='true']) :is(.filter-disclosure, .filter-reset-btn) {
+    transition-property: background-color, border-color, color, inline-size;
+  }
+}
+
+.filter-disclosure {
+  inline-size: 112px;
+  border: 1px solid var(--filter-bar-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.filter-disclosure:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.filter-disclosure[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.filter-pin {
+  inline-size: var(--filter-action-size);
+  border: none;
+  background: transparent;
   color: var(--text-secondary);
 }
 
-.filter-field select,
-.filter-field input[type='number'],
-.filter-field input[type='text'],
+.filter-pin:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.filter-pin[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+
+.filter-reset-btn {
+  border: none;
+  background: transparent;
+  color: var(--danger);
+}
+
+.filter-reset-btn:is(:hover, :focus-visible) {
+  background: var(--danger-soft);
+}
+
+.filter-reset-btn[aria-disabled='true'] {
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
+}
+
 .input,
 .select {
   border: 1px solid var(--border-strong);
@@ -639,21 +835,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
   font-size: 12px;
   color: var(--text-primary);
   min-inline-size: 0;
-}
-
-.filter-field select,
-.filter-field input[type='number'],
-.filter-field input[type='text'] {
-  background: var(--bg-elevated);
-}
-
-.input,
-.select {
   background: var(--bg-surface);
-}
-
-.filter-field select {
-  max-inline-size: 180px;
 }
 
 .filter-toggle {
@@ -708,33 +890,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 /* Searchable Filter Dropdown */
-.filter-reset-btn {
-  display: inline-flex;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--danger);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.filter-reset-btn:hover,
-.filter-reset-btn:focus-visible {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.filter-bar .filter-reset-btn[aria-disabled='true'] {
-  background: transparent;
-  color: var(--text-muted);
-  cursor: default;
-}
-
 .sfd-box {
   display: inline-flex;
   align-items: center;
@@ -905,37 +1060,42 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
-@media (max-width: 760px) {
-  .filter-bar {
-    padding: 10px;
-    gap: 8px;
-  }
-
+@media (min-width: 761px) and (max-width: 850px) {
   .filter-summary {
-    display: none;
-  }
-
-  .filter-bar-content {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .filter-bar-phone-actions {
-    display: flex;
     gap: 6px;
   }
 
+  .filter-bar-actions {
+    gap: 2px;
+  }
+}
+
+@media (max-width: 760px) {
+  html {
+    --filter-float-overhang: 4px;
+  }
+
+  .filter-summary {
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .filter-summary > strong,
+  .filter-summary-values,
+  .filter-summary-count {
+    display: none;
+  }
+
   .filter-bar-heading {
-    grid-area: 1 / 1;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 7px;
-    padding-inline-start: 2px;
+    color: var(--text-primary);
     font-size: 13px;
     font-weight: 650;
+    /* Keep the heading and a wrapped active count within the action row. */
+    line-height: 1.2;
   }
 
   .filter-bar-count {
@@ -944,49 +1104,28 @@ a.header-menu-item:is(:hover, :focus-visible) {
     white-space: nowrap;
   }
 
-  .filter-disclosure,
-  .filter-reset-btn {
-    min-block-size: 44px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 650;
+  .filter-summary[data-docked='true'] .filter-summary-values:not(:empty) {
+    display: block;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
-  .filter-bar .filter-reset-btn {
-    padding-inline: 8px;
-    color: var(--accent);
+  .filter-summary[data-docked='true'] .filter-bar-heading:has(.filter-bar-count) {
+    display: none;
   }
 
-  .filter-disclosure {
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    inline-size: 108px;
-    padding-inline: 9px;
-    white-space: nowrap;
-    border: 1px solid var(--filter-bar-border);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-  }
-
-  .filter-disclosure:is(:hover, [aria-expanded='true']) {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .filter-disclosure[aria-expanded='true'] svg {
-    transform: rotate(180deg);
+  .filter-bar-actions {
+    gap: 2px;
   }
 
   .filter-controls {
     --filter-cols: 2;
-    grid-column: 1 / -1;
     gap: 8px;
   }
 
-  .filter-controls[data-expanded='false']:has(.is-active) > .sfd-field:not(:has(.is-active)),
-  .filter-controls[data-expanded='false']:not(:has(.is-active)) >
+  /* Restore the full grid before an open picker measures its desktop anchor. */
+  .filter-controls[data-mode='compact']:has(.is-active) > .sfd-field:not(:has(.is-active)),
+  .filter-controls[data-mode='compact']:not(:has(.is-active)) >
     .sfd-field:not(:has([data-filter-id='years'], [data-filter-id='camera'])) {
     display: none;
   }
@@ -999,27 +1138,41 @@ a.header-menu-item:is(:hover, :focus-visible) {
   }
 }
 
-.filter-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
+/* On narrow screens, reserve the pinned row for the applied labels.
+   The three buttons retain their names, order and shared action size. */
+@media (max-width: 520px) {
+  .filter-reset-btn {
+    inline-size: 86px;
+  }
+
+  .filter-bar-actions button span {
+    overflow: hidden;
+  }
+
+  .filter-bar-actions button svg {
+    flex-shrink: 0;
+  }
+
+  .filter-summary[data-docked='true'] :is(.filter-reset-btn, .filter-disclosure) {
+    inline-size: var(--filter-action-size);
+    justify-content: center;
+  }
+
+  .filter-summary[data-docked='true'] :is(.filter-reset-btn, .filter-disclosure) span {
+    display: none;
+  }
 }
 
-.filter-icon-btn:hover,
-.filter-icon-btn:focus-visible {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-}
+@media (max-width: 380px) {
+  .filter-reset-btn {
+    /* Cap the width immediately, even halfway through the pin transition. */
+    max-inline-size: var(--filter-action-size);
+  }
 
-.filter-icon-btn.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent);
+  .filter-reset-btn span,
+  .filter-summary-values .sfd-field-icon {
+    display: none;
+  }
 }
 
 .sfd-sheet-backdrop {
@@ -1057,6 +1210,11 @@ a.header-menu-item:is(:hover, :focus-visible) {
   inline-size: min(440px, 100%);
   max-block-size: min(86dvh, 460px);
   outline: none;
+}
+
+.sfd-popover[hidden],
+.sfd-sheet-backdrop[hidden] {
+  display: none;
 }
 
 .sfd-search-wrap {
@@ -1161,6 +1319,39 @@ a.header-menu-item:is(:hover, :focus-visible) {
   color: var(--text-muted);
 }
 
+.sfd-zero-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  min-block-size: 30px;
+  padding: 5px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.sfd-zero-toggle:hover,
+.sfd-zero-toggle:focus-visible {
+  background: var(--bg-elevated);
+}
+
+.sfd-zero-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 360px) {
+  .sfd-zero-toggle {
+    font-size: 11px;
+    font-weight: 500;
+    padding-inline: 2px;
+    gap: 3px;
+  }
+}
+
 .sfd-link-btn {
   padding: 0;
   border: none;
@@ -1176,6 +1367,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .sfd-option-list {
+  --only-width: 44px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1207,32 +1399,13 @@ a.header-menu-item:is(:hover, :focus-visible) {
   cursor: pointer;
 }
 
-/* Reserve the same column for Select none and the per-option (only) action. */
-.sfd-option-list:has(.sfd-checkbox-actions) {
-  --only-width: 72px;
-}
-
-.sfd-checkbox-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-inline: 6px;
-}
-
-.sfd-body > .sfd-checkbox-actions {
+.sfd-body > .sfd-option-row {
   margin: 8px 12px 0;
 }
 
-.sfd-checkbox-actions .sfd-link-btn {
-  min-inline-size: var(--only-width, auto);
-  min-block-size: 26px;
-  text-align: end;
-  white-space: nowrap;
-}
-
-.sfd-checkbox-actions .sfd-link-btn[aria-pressed="true"] {
-  font-weight: 700;
-  text-decoration: underline;
+/* Align the Exposure total with counts in rows that have an (only) action. */
+.sfd-unrestricted .sfd-count {
+  margin-inline-end: calc(var(--only-width) + 4px);
 }
 
 .sfd-unrestricted {
@@ -1262,7 +1435,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 }
 
 .sfd-only-btn {
-  inline-size: var(--only-width, auto);
+  inline-size: var(--only-width);
   text-align: end;
   border: none;
   background: transparent;
@@ -1288,8 +1461,11 @@ a.header-menu-item:is(:hover, :focus-visible) {
   background: var(--accent-soft);
 }
 
-.sfd-option-row.is-zero .sfd-option-label,
-.sfd-option-row.is-zero .sfd-count {
+.sfd-option-row.is-zero:has(input[type='checkbox']:checked) {
+  background: var(--accent-soft);
+}
+
+.sfd-option-row.is-zero:not(:has(input[type='checkbox']:checked)) :is(.sfd-option-label, .sfd-count) {
   opacity: 0.55;
 }
 
@@ -1315,8 +1491,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
   color: var(--text-secondary);
 }
 
-.sfd-range-field select,
-.sfd-range-field input[type='number'],
 .sfd-range-field input[type='date'] {
   inline-size: 100%;
   background: var(--bg-elevated);
@@ -1624,14 +1798,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
   gap: 16px;
 }
 
-.dashboard-grid-dense {
-  grid-auto-flow: dense;
-}
-
-.row-2 {
-  grid-row: span 2;
-}
-
 .col-12 {
   grid-column: span 12;
 }
@@ -1653,10 +1819,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
   .col-6,
   .col-4 {
     grid-column: span 12;
-  }
-
-  .row-2 {
-    grid-row: auto;
   }
 }
 
@@ -1917,11 +2079,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .chart-host:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-.card.row-2:not(.is-fullscreen) .chart-host,
-.card.row-2:not(.is-fullscreen) .table-wrap {
-  flex: 1 0 auto;
 }
 
 .card.is-fullscreen {
@@ -3132,7 +3289,7 @@ a.header-menu-item:is(:hover, :focus-visible) {
 @media (min-width: 1021px) and (min-height: 720px) {
   .explorer-preview:not(:has(.explorer-table, .is-fullscreen)) {
     position: sticky;
-    inset-block-start: 16px;
+    inset-block-start: calc(var(--pinned-filter-height, 0px) + 16px);
   }
 }
 
@@ -3600,10 +3757,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
   flex-direction: column;
   gap: 3px;
   min-inline-size: 0;
-}
-
-.catalog-info-item-wide {
-  grid-column: 1 / -1;
 }
 
 .catalog-info-label {

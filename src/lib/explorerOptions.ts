@@ -99,7 +99,11 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'lens_aperture_type', label: 'Aperture Type', keywords: ['constant', 'variable', 'zoom'] },
       { value: 'lens_focal_class', label: 'Primary Focal Class', keywords: ['wide', 'standard', 'portrait', 'telephoto'] },
       { value: 'lens_focal_coverage', label: 'Focal Coverage (Overlap)', keywords: ['zoom', 'range', 'overlap', 'wide', 'telephoto'] },
-      { value: 'lens_trait', label: 'Lens Trait', keywords: ['macro', 'stabilized', 'is', 'vr', 'oss', 'tilt-shift', 'teleconverter', 'fisheye', 'panoramic'] },
+      {
+        value: 'lens_trait', label: 'Lens Trait',
+        keywords: ['macro', 'stabilized', 'is', 'vr', 'oss', 'tilt-shift', 'teleconverter',
+          'fisheye', 'panoramic', 'variable aperture'],
+      },
       { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
       { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
       { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },

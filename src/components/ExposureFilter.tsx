@@ -1,4 +1,5 @@
-import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
+import { useCallback, useMemo } from 'react';
+import { duckdbEngine } from '../lib/duckdbEngine';
 import { deriveExposureFacets, exposureOrder, type ExposureSelection } from '../lib/exposureFacets';
 import {
   checkboxValue, resolveCheckbox, type CheckboxSectionConfig, type FilterDropdownValue,
@@ -19,6 +20,12 @@ const FIELDS = [
 ] as const;
 
 const defaultSummary = 'All exposures';
+
+// The trigger and Reset only need field identities, even for a shared link
+// that selects a range absent from this catalog.
+const baseSections: CheckboxSectionConfig[] = FIELDS.map(({ key, label }) => ({
+  id: key, kind: 'checkbox', label, options: [],
+}));
 
 export function exposureSummary(filters: GlobalFilters) {
   const parts = [];
@@ -48,28 +55,33 @@ function exposureSelection(draft: FilterDropdownValue): ExposureSelection {
   };
 }
 
-export function ExposureFilter({ filters, options, onChange }: {
+export function ExposureFilter({ filters, summary, onChange }: {
   filters: GlobalFilters;
-  options: FilterOptions['exposure'];
+  summary: string;
   onChange: (next: GlobalFilters) => void;
 }) {
-  const value: FilterDropdownValue = {};
-  for (const { key } of FIELDS) {
-    value[key] = checkboxValue(filters[key], filters[`${key}MatchNone`]);
-  }
+  const value = useMemo(() => {
+    const result: FilterDropdownValue = {};
+    for (const { key } of FIELDS) {
+      result[key] = checkboxValue(filters[key], filters[`${key}MatchNone`]);
+    }
+    return result;
+  }, [filters]);
 
-  const draftSections = (draft: FilterDropdownValue): CheckboxSectionConfig[] => {
-    const facets = deriveExposureFacets(options, exposureSelection(draft));
-    return FIELDS.map(({ key, label, noun, keywords }) => ({
-      id: key,
-      kind: 'checkbox',
-      label,
-      unrestricted: { label: `All ${noun}`, count: facets[key].all },
-      options: facets[key].buckets.map(bucket => ({
-        ...bucket, label: bucket.value, keywords: [...keywords],
-      })),
-    }));
-  };
+  const loadDraftRanges = useCallback(async () => {
+    const distribution = await duckdbEngine.queryExposureDistribution(filters);
+    return (draft: FilterDropdownValue) => {
+      const facets = deriveExposureFacets(distribution, exposureSelection(draft));
+      const sections: CheckboxSectionConfig[] = FIELDS.map(({ key, label, noun, keywords }) => ({
+        id: key, kind: 'checkbox', label,
+        unrestricted: { label: `All ${noun}`, count: facets[key].all },
+        options: facets[key].buckets.map(bucket => ({
+          ...bucket, label: bucket.value, keywords: [...keywords],
+        })),
+      }));
+      return { sections, matching: facets.matching };
+    };
+  }, [filters]);
 
   const applyDraft = (draft: FilterDropdownValue): GlobalFilters => ({
     ...filters, ...exposureSelection(draft),
@@ -80,13 +92,13 @@ export function ExposureFilter({ filters, options, onChange }: {
       id="exposure"
       label="Exposure"
       headerLabel="Exposure"
-      summary={exposureSummary(filters) || defaultSummary}
+      summary={summary || defaultSummary}
       defaultSummary={defaultSummary}
-      sections={draftSections}
+      sections={baseSections}
+      loadDraftRanges={loadDraftRanges}
       value={value}
       searchPlaceholder="Search ISO, aperture or shutter…"
       onApply={draft => onChange(applyDraft(draft))}
-      getDraftCount={draft => duckdbEngine.queryFilterCount(applyDraft(draft))}
     />
   );
 }

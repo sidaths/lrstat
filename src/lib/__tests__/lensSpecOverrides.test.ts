@@ -131,10 +131,11 @@ describe('resolveLensSpecs with overrides', () => {
       specSource: 'user', lensType: 'Zoom', focalMin: 24, focalMax: 70,
       focalClasses: ['Wide (24–<35mm)', 'Standard (35–<70mm)', 'Portrait (70–<135mm)'],
       maxApWide: 4.01, maxApTele: 4.03, apertureType: 'Variable', speedClass: 'Slow (>f/4)',
-      traits: ['Stabilized'],
+      traits: ['Stabilized', 'Variable aperture'],
     });
     expect(resolveLensSpecs([row], []).get(metadataKey(row))).toMatchObject({
       specSource: 'parsed', maxApWide: 2.8, maxApTele: 2.8, apertureType: 'Constant',
+      traits: ['Stabilized'],
     });
   });
 
@@ -157,6 +158,7 @@ describe('resolveLensSpecs with overrides', () => {
     const observedFocalsByKey = new Map([[key, { min: 24, max: 70 }]]);
     const automatic = resolveLensSpecs([row], [], { observedFocalsByKey }).get(key);
     expect(automatic).toMatchObject({ specSource: 'parsed', lensType: 'Zoom', observedFocal: true, focalMin: 24 });
+    expect(automatic?.traits).toContain('Variable aperture');
     const corrected = resolveLensSpecs([row], [], { observedFocalsByKey, overrides: [override] }).get(key);
     expect(corrected).toMatchObject({
       specSource: 'user', lensType: 'Prime', focalMin: null, focalMax: null,
@@ -164,6 +166,7 @@ describe('resolveLensSpecs with overrides', () => {
       speedClass: 'Unknown', apertureType: 'Unknown',
     });
     expect(corrected?.observedFocal).toBeUndefined();
+    expect(corrected?.traits).not.toContain('Variable aperture');
   });
 
   it('does not retain a fixed inferred focal length with an explicitly variable aperture', () => {

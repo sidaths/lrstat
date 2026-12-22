@@ -34,6 +34,7 @@ it('applies one model definition across reports and cameras without changing oth
   const { engine, countMatching, close } = await openCatalog();
   const rules = createDefaultCleanupRules();
   const filters = createDefaultFilters();
+  const variable = { ...filters, lensTraits: ['Variable aperture'] };
   const groups = async () => pendingLenses(await engine.queryLensReview());
   try {
     await engine.applyCleanupRules(rules, decisions);
@@ -47,6 +48,7 @@ it('applies one model definition across reports and cameras without changing oth
     expect((await groups()).find(g => g.decisionId === 'one')?.specs?.lensType).toBe('Zoom');
     expect(missingLensSpecs((await groups()).find(g => g.decisionId === 'one')!)).toEqual(['maximum aperture']);
     expect(await engine.queryFilterCount({ ...filters, lensTypes: ['Zoom'] })).toBe(2);
+    expect(await engine.queryFilterCount(variable)).toBe(0);
 
     await engine.applyCleanupRules(rules, decisions, undefined, [specs]);
     expect((await groups()).map(g => g.decisionId)).toEqual(['two']);
@@ -55,6 +57,12 @@ it('applies one model definition across reports and cameras without changing oth
     expect(countMatching(filters, 'focal_length = 28 AND aperture = 8')).toBe(4);
     const speed = classifyLensSpeed(3.2);
     expect(await engine.queryFilterCount({ ...filters, lensSpeedClasses: [speed], lensApertureTypes: ['Variable'] })).toBe(2);
+    expect(await engine.queryFilterCount(variable)).toBe(2);
+    const traits = await engine.queryExplorer({
+      chartType: 'bar', xDim: 'lens_trait', breakdownDim: 'none',
+      yDim: 'month', metric: 'count', sortOrder: 'dim_asc', topN: 10, hideUnknown: true,
+    }, filters);
+    expect(traits).toMatchObject([{ x_val: 'Variable aperture', row_count: 2 }]);
     const chart = await engine.queryExplorer({
       chartType: 'stacked_hbar', xDim: 'lens_type', breakdownDim: 'lens_speed_class',
       yDim: 'month', metric: 'count', sortOrder: 'metric_desc', topN: 10, hideUnknown: true,
@@ -66,7 +74,9 @@ it('applies one model definition across reports and cameras without changing oth
     expect((await groups()).map(g => g.decisionId)).toEqual(['two']);
     expect(engine.cleanupNeeds.lens.size).toBe(1);
     expect(await engine.queryFilterCount({ ...filters, lensSpeedClasses: [speed] })).toBe(2);
+    expect(await engine.queryFilterCount(variable)).toBe(2);
     await engine.applyCleanupRules(rules, decisions, undefined, []);
+    expect(await engine.queryFilterCount(variable)).toBe(0);
     expect(await groups()).toEqual(pending);
     expect(await engine.queryFilterCount({ ...filters, lensTypes: ['Zoom'] })).toBe(0);
   } finally { close(); }

@@ -101,35 +101,113 @@ aperture in Lens Specs. A Gear chart click narrows its field to one range.
 The original single-range links still work. Multiple selections use the
 standard comma-separated lists in `iso`, `ap` and `shutter`.
 
-Checkbox groups offer **All** and **Select none** before a search. All
-removes one field's restriction, including rows with no recorded value.
-Select none deliberately matches nothing. The link records this with
-`none`. The empty field still offers alternatives even when other counts
-are zero. Brands and models share the same inclusion rule, so they also
-share one pair of actions. Both preserve explicit model exclusions.
+Checkbox groups offer **All** before a search. It removes one field's
+restriction, including rows with no recorded value. Unticking the last
+choice also restores All for that field. For example, removing Japan from
+Locations leaves a separate GPS restriction in place. An existing link
+with `none` still matches zero until the user chooses All or a value.
+The picker offers no action to deliberately empty the whole result.
+Brands and models share the same inclusion rule, so clearing the final
+inclusion across both restores All. Explicit model exclusions stay in effect.
+
+When a checkbox list has matches, collapse groups of two or more unchecked
+zero-count options behind one control in its heading. Reveal them in their
+original positions so numerical ranges keep their order. Keep checked values,
+models included by a brand, and exclusions visible so each can be undone.
+Search always uses the full list. Clearing search restores each group's
+expansion until the picker closes. This changes neither the query nor the URL.
+
+Show all choices when counts are pending, failed or all zero. A draft change
+in another field can also invalidate a zero until Apply. For example, changing
+Videos to Photos can bring back file formats. Gear counts already omit both
+brands and models, and edit types omit the alternative edit status.
 
 During search, **Select shown** and **Deselect shown** add or remove
 only the visible options in a list. They preserve explicit choices outside
-the search. Selecting every visible option can still omit rows with no
-reading and values added in a future catalog. Never derive the unrestricted
-count by summing overlapping options such as lens traits or edit types.
+the search. Deselect shown restores All when it removes the last choice
+and does nothing if no shown choice was checked. Selecting every visible
+option can still omit rows with no reading and values added in a future
+catalog. Never derive the unrestricted count by summing overlapping
+options such as lens traits or edit types.
 
-While editing Exposure, each range count reflects the other two draft choices.
-Cache counts of observed combinations under the other catalog filters, then
-sum them for each draft. This keeps the counts current without rescanning the
-catalog on each tap. The preview still counts the full draft independently.
+Opening Exposure requests counts for observed ISO, shot aperture and shutter
+speed combinations under all other catalog filters. The trigger, reset action
+and summary work directly from the applied criteria, so changing filters
+with the picker closed needs no Exposure query. Reuse the distribution until
+the other criteria or catalog change, including when only ranges change.
+
+Each combination contributes to a field's alternatives if it matches the
+other two draft choices. It contributes to the preview total only if it
+matches all three. Count each combination once, including missing readings
+in unrestricted fields. This keeps both numbers current without a database
+query per tap. While loading, wait for the distribution before labeling a
+linked range unavailable. Reopening after an error retries the query.
 
 The option list and its `totalCount` start with the date and copy exclusions
 alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
 
-The desktop filter summary shows one icon per applied filter, in picker
-order. Keep the icon with the whole label because a middle dot can also
-separate values within a picker. Multiple exposure ranges count once and
-share the Exposure icon. A chart-only criterion counts separately unless
-a picker already represents it, as with an excluded camera. Editing a draft
-does not change the summary.
+The filter summary shows one icon per applied filter, in picker order.
+Use ` / ` between filters in both the row and its tooltip. A middle dot
+separates criteria within a picker, so `ISO 250–400 · f/4.5–5.6 / Picked`
+counts as two filters and shares one Exposure icon for ISO and aperture.
+A chart-only criterion counts separately unless a picker already represents
+it, as with an excluded camera. Editing a draft does not change the summary.
+
+Collapsing the desktop panel leaves the applied summary, counts and
+Reset all available. Hide the extra filter controls with the pickers, but
+keep catalog warnings visible so an ineffective exclusion is still clear.
+Phones keep the active groups handy, or Dates and Camera Models by default.
+The two layouts remember their expansion choices separately while mounted.
+When changing layouts mid-edit, expand the destination so the picker stays
+attached to its button and keeps the draft. These choices leave the filter
+link and browser history untouched.
+
+Keep the pickers above the summary at every width. Pin the summary by
+default so active filters stay visible while browsing charts. Unpinning
+lasts until the panel unmounts. On phones the pinned
+row shows the applied labels. Show filters opens the full grid directly
+below the floating row so the buttons stay under the pointer. Include
+the chips for filters applied from charts, since some have no picker.
+Reuse the same controls and reserve their space in the page to keep the
+current chart in place and preserve draft selections.
+
+When the inline grid is expanded, a brief mouse hover over the pinned
+summary also reveals the grid. Leave Show filters available for a direct
+click. A collapsed desktop or compact phone layout requires an explicit
+click, tap or keyboard action. Moving away closes a hover preview, except
+while a picker is open. The picker sits outside the bar, so keep the draft
+available as the pointer crosses the gap. On Apply or Cancel, close the
+preview if the pointer is already outside. A change made inside the bar
+leaves it open until the pointer moves away.
+
+Unpinning keeps the current chart in place. If keyboard activation moves
+the Pin button offscreen, move focus to the first visible content control.
+When a plot fills the viewport, focus its section without adding a tab stop.
+
+When using the keyboard, touch or Show filters, keep the grid open until
+the user chooses Hide filters, clicks or tabs outside, or presses Escape.
+Tabbing out uncovers the next chart control. If scrolling hides a focused
+picker, move focus to Show filters so Enter can resume the draft. Escape
+clears a picker search and closes the picker before it closes the panel.
+Returning to the top restores the inline layout unless a picker is still
+open and needs its button visible. Opening or closing the panel alone
+leaves filter links and history unchanged.
+
+Keep the action buttons 32 px tall at every width. On the smallest phones,
+let the active count wrap within that height so the compact panel leaves
+more of the chart visible.
+
+The floating summary sits 12 px below the top safe area. Use that same
+offset for the scroll marker and Explorer preview so the controls stay
+level as they float and the chart remains reachable. Extend the floating
+surface 8 px past each side of the chart cards, or 4 px on phones. Add
+that distance to the padding so the buttons and pickers stay aligned.
+The shadow distinguishes the panel from the cards scrolling behind it.
+Clip the shadow at the join so the row and editor read as one panel.
+Only the background is translucent. Keep a solid theme colour when blur
+is unavailable or the user requests reduced transparency.
 
 Compare matches with all eligible entries of the same media type, keeping
 the current invalid-date, suspected clock-reset and virtual-copy policies
@@ -709,6 +787,15 @@ for the same model. Never use the camera mount to pick a shared definition
 from competing matches. A display rename can retain the original identified
 lens. A snapshot assignment selects the model for its own scope first.
 An unidentified report such as “50mm” cannot receive a shared rating.
+
+The **Variable aperture** trait uses the final **Aperture Type** classification.
+It means the rated maximum aperture changes across the zoom range. For
+example, an f/3.5–5.6 zoom qualifies even if every photo was shot at f/8.
+Neither different shot apertures nor an observed zoom range establish this
+trait. A corrected rating updates both the type and the trait together.
+Use Aperture Type to compare Variable, Constant and Unknown. Use Lens Trait
+to count overlapping properties such as stabilization and variable aperture.
+
 Only record positive traits. A fisheye or panoramic design can be
 identified explicitly. A reference with no such tag does not establish
 a rectilinear design, so there is no separate projection dimension.

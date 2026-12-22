@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { compressYearRuns } from '../dateFilters';
 import {
   bulkUpdateShown,
+  checkboxCountsCurrent,
+  checkboxRows,
+  checkboxValue,
   computeDateDecades,
   createDefaultDropdownValue,
   filterDatePresets,
   withMissingSelections,
   gearSelection,
-  setGearInclusions,
+  clearGearInclusions,
   toggleModelExclusion,
   isDatePresetActive,
   isDropdownValueActive,
@@ -15,9 +18,9 @@ import {
   selectOnlyOption,
   selectRadioOption,
   setDateRangeBounds,
-  setRangeBounds,
   toggleCheckboxOption,
   toggleDatePreset,
+  type CheckboxSectionConfig,
   type CheckboxSectionValue,
   type FilterSectionConfig,
 } from '../filterDropdownState';
@@ -100,24 +103,69 @@ const INDEPENDENT_SECTIONS: FilterSectionConfig[] = [
   },
 ];
 
+describe('checkbox rows with no matches', () => {
+  const countries: CheckboxSectionConfig = {
+    kind: 'checkbox', id: 'countries', label: 'Countries', options: [],
+  };
+  const list = (counts: (number | undefined)[], canCollapse = true, selected: string[] = []) => {
+    const options = counts.map((count, i) => ({ value: String(i), label: String(i), count }));
+    const draft = { countries: checkboxValue(selected, false) };
+    const { rows, zeroCount } = checkboxRows(countries, options, draft, {
+      canCollapse, expanded: false,
+    });
+    return { values: rows.map(row => row.option.value), zeroCount };
+  };
+
+  it('requires a positive count and at least two unchecked zeros', () => {
+    expect(list([0, 0, 0])).toEqual({ values: ['0', '1', '2'], zeroCount: 0 });
+    expect(list([0, 5, 0], true, ['2'])).toEqual({ values: ['0', '1', '2'], zeroCount: 0 });
+    expect(list([0, 5, 0, undefined])).toEqual({ values: ['1', '3'], zeroCount: 2 });
+    expect(list([0, 5, 0], false)).toEqual({ values: ['0', '1', '2'], zeroCount: 0 });
+  });
+
+  it('preserves unavailable selections and exclusions alongside matching rows', () => {
+    const draft = { models: { ...checkboxValue(['Lost'], false), excluded: ['Gone'] } };
+    const [section] = withMissingSelections([{
+      kind: 'checkbox', id: 'models', gear: 'model', label: 'Models',
+      options: ['A', 'B', 'C'].map(value => ({ value, label: value, count: value === 'B' ? 1 : 0 })),
+    }], draft);
+    if (section.kind !== 'checkbox') throw new Error('Expected model checkboxes');
+    const { rows, zeroCount } = checkboxRows(section, section.options, draft, {
+      canCollapse: true, expanded: false,
+    });
+    expect(zeroCount).toBe(2);
+    expect(rows.map(row => row.option.label)).toEqual(['Lost (unavailable)', 'Gone (unavailable)', 'B']);
+  });
+
+  it('trusts static counts only while the other restrictions still apply', () => {
+    const applied = { countries: checkboxValue([], false), offline: { kind: 'toggle' as const, checked: true } };
+    const draft = { ...applied, countries: checkboxValue(['Japan'], false) };
+    expect(checkboxCountsCurrent(countries, draft, applied)).toBe(true);
+    expect(checkboxCountsCurrent(countries, {
+      ...draft, offline: { kind: 'toggle', checked: false },
+    }, applied)).toBe(false);
+    const edits = createDefaultDropdownValue(ALTERNATIVE_SECTIONS);
+    const changed = selectRadioOption(ALTERNATIVE_SECTIONS, edits, 'status', 'unedited');
+    const features = ALTERNATIVE_SECTIONS[1];
+    if (features.kind !== 'checkbox') throw new Error('Expected edit type checkboxes');
+    expect(checkboxCountsCurrent(features, changed, edits)).toBe(true);
+  });
+});
+
 describe('filterDropdownState', () => {
   it('treats models and brands as one inclusion rule without dropping exclusions', () => {
     const value = createDefaultDropdownValue(GEAR_SECTIONS);
     const byBrand = toggleCheckboxOption(GEAR_SECTIONS, value, 'brands', 'Sony');
     const byBoth = toggleCheckboxOption(GEAR_SECTIONS, byBrand, 'models', 'Canon R5');
     const excluded = toggleModelExclusion(byBoth, 'Sony A7 IV');
-    const none = setGearInclusions(excluded, true);
-    expect(gearSelection(none)).toEqual({
-      brands: [], models: [], excluded: ['Sony A7 IV'], matchNone: true,
-    });
-    const all = setGearInclusions(none, false);
+    const all = clearGearInclusions(excluded);
     expect(gearSelection(all)).toEqual({
       brands: [], models: [], excluded: ['Sony A7 IV'], matchNone: false,
     });
     expect(gearSelection(excluded)).toMatchObject({ brands: ['Sony'], models: ['Canon R5'] });
   });
 
-  it('keeps explicit brands distinct from all known models or an empty choice', () => {
+  it('returns to all gear only after the last brand and model are removed', () => {
     let val = createDefaultDropdownValue(GEAR_SECTIONS);
     expect(gearSelection(val)).toEqual({ brands: [], models: [], excluded: [], matchNone: false });
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
@@ -126,8 +174,9 @@ describe('filterDropdownState', () => {
       brands: ['Sony'], models: ['Canon R5'], excluded: [], matchNone: false,
     });
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Sony');
+    expect(gearSelection(val)).toMatchObject({ brands: [], models: ['Canon R5'], matchNone: false });
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'models', 'Canon R5');
-    expect(gearSelection(val).matchNone).toBe(true);
+    expect(isDropdownValueActive(GEAR_SECTIONS, val)).toBe(false);
     val = bulkUpdateShown(GEAR_SECTIONS, val, 'models', ['Sony A7 IV', 'Sony A7R V'], 'select');
     expect(gearSelection(val)).toMatchObject({
       brands: [], models: ['Sony A7 IV', 'Sony A7R V'], matchNone: false,
@@ -150,7 +199,17 @@ describe('filterDropdownState', () => {
     val = bulkUpdateShown(GEAR_SECTIONS, val, 'brands', ['Canon'], 'select');
     expect(gearSelection(val).models).toEqual([]);
     val = toggleCheckboxOption(GEAR_SECTIONS, val, 'brands', 'Canon');
-    expect(gearSelection(val).matchNone).toBe(true);
+    expect(gearSelection(val)).toEqual({
+      brands: [], models: [], matchNone: false, excluded: ['Sony A7R V'],
+    });
+  });
+
+  it('clears an empty selection from a link when the last brand is unticked', () => {
+    const none = { ...createDefaultDropdownValue(GEAR_SECTIONS), models: checkboxValue([], true) };
+    expect(gearSelection(none).matchNone).toBe(true);
+    const sony = toggleCheckboxOption(GEAR_SECTIONS, none, 'brands', 'Sony');
+    const all = toggleCheckboxOption(GEAR_SECTIONS, sony, 'brands', 'Sony');
+    expect(isDropdownValueActive(GEAR_SECTIONS, all)).toBe(false);
   });
 
   it('keeps stale and shared names until all their brands are covered', () => {
@@ -229,6 +288,19 @@ describe('filterDropdownState', () => {
     });
   });
 
+  it('restores all countries without changing GPS and preserves an empty link on a no-op', () => {
+    const all = selectRadioOption(INDEPENDENT_SECTIONS,
+      createDefaultDropdownValue(INDEPENDENT_SECTIONS), 'gps', 'with_gps');
+    const japan = toggleCheckboxOption(INDEPENDENT_SECTIONS, all, 'countries', 'Japan');
+    expect(toggleCheckboxOption(INDEPENDENT_SECTIONS, japan, 'countries', 'Japan')).toEqual(all);
+    const clearJapan = (draft: typeof all) =>
+      bulkUpdateShown(INDEPENDENT_SECTIONS, draft, 'countries', ['Japan'], 'deselect');
+    expect(clearJapan(japan)).toEqual(all);
+    expect(clearJapan(all)).toEqual(all);
+    const none = { ...all, countries: checkboxValue([], true) };
+    expect(clearJapan(none)).toEqual(none);
+  });
+
   it('preserves hidden selections during bulk select/deselect shown and narrows on (only)', () => {
     let val = createDefaultDropdownValue(INDEPENDENT_SECTIONS);
     // Select Italy first
@@ -289,17 +361,6 @@ describe('filterDropdownState', () => {
       'zzzz'
     );
     expect(zeroEnter.applied).toBe(false);
-  });
-
-  it('tracks optional inclusive range bounds as active', () => {
-    const sections: FilterSectionConfig[] = [
-      { id: 'years', kind: 'range', label: 'Years', availableValues: [2020, 2021, 2022] },
-    ];
-    let val = createDefaultDropdownValue(sections);
-    expect(isDropdownValueActive(sections, val)).toBe(false);
-    val = setRangeBounds(val, 'years', { from: 2021 });
-    expect(isDropdownValueActive(sections, val)).toBe(true);
-    expect(val.years).toEqual({ kind: 'range', from: 2021, to: null });
   });
 
   it('tracks optional inclusive date-range bounds as active', () => {

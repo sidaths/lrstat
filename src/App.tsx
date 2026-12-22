@@ -368,6 +368,7 @@ export function App() {
             )}
             {activeTab !== 'cleanup' && (
               <GlobalFilterBar
+                revision={revision}
                 filters={filters}
                 options={filterOptions}
                 countsStatus={countsStatus}

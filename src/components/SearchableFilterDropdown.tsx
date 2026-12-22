@@ -1,4 +1,3 @@
-import { coveredByBrand } from '../lib/gearBrands';
 import { isDateFilterYear, parseIsoDate } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
@@ -19,9 +18,11 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
+  checkboxCountsCurrent,
+  checkboxRows,
   checkboxValue,
   gearSelection,
-  setGearInclusions,
+  clearGearInclusions,
   createDefaultDropdownValue,
   filterDatePresets,
   getDateDraftError,
@@ -32,7 +33,6 @@ import {
   selectOnlyOption,
   selectRadioOption,
   setDateRangeBounds,
-  setRangeBounds,
   setToggleValue,
   toggleCheckboxOption,
   toggleDatePreset,
@@ -45,13 +45,19 @@ import {
 } from '../lib/filterDropdownState';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
 
+type DraftRanges = (draft: FilterDropdownValue) => {
+  sections: CheckboxSectionConfig[];
+  matching: number;
+};
+
 export interface SearchableFilterDropdownProps {
   id: string;
   label: string;
   headerLabel?: string;
   defaultSummary: string;
   summary: string;
-  sections: FilterSectionConfig[] | ((draft: FilterDropdownValue) => FilterSectionConfig[]);
+  sections: FilterSectionConfig[];
+  loadDraftRanges?: () => Promise<DraftRanges>;
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
   onReset?: () => void;
@@ -75,9 +81,6 @@ function getDraftError(draft: FilterDropdownValue): string | null {
     if (value.kind === 'date-range') {
       const error = getDateDraftError(value);
       if (error) return error;
-    }
-    if (value.kind === 'range' && value.from !== null && value.to !== null && value.from > value.to) {
-      return 'Start must come first';
     }
   }
   return null;
@@ -108,37 +111,29 @@ export function ResetArrowIcon({
   );
 }
 
-// A responsive parent can offer a focus target when the trigger is hidden.
-export const FilterTriggerFallbackContext = createContext<
-  RefObject<HTMLButtonElement | null> | null
->(null);
+export const FilterControlsContext = createContext<{
+  fallbackFocus: RefObject<HTMLButtonElement | null> | null;
+  controlLocation: 'inline' | 'docked' | 'hidden';
+  countsReady: boolean;
+}>({ fallbackFocus: null, controlLocation: 'inline', countsReady: false });
 
-function CheckboxActions({ label, count, all, none, onChange }: {
+function AllOption({ label, count, active, onSelect }: {
   label: string;
   count?: number;
-  all: boolean;
-  none: boolean;
-  onChange: (matchNone: boolean) => void;
+  active: boolean;
+  onSelect: () => void;
 }) {
   return (
-    <div className="sfd-checkbox-actions">
+    <div className="sfd-option-row">
       <button
         type="button"
         className="sfd-option sfd-unrestricted"
-        aria-pressed={all}
-        onClick={() => onChange(false)}
+        aria-pressed={active}
+        onClick={onSelect}
       >
         <Check aria-hidden="true" size={14} />
         <span className="sfd-option-label">{label}</span>
         {count !== undefined && <span className="sfd-count">{count.toLocaleString()}</span>}
-      </button>
-      <button
-        type="button"
-        className="sfd-link-btn"
-        aria-pressed={none}
-        onClick={() => onChange(true)}
-      >
-        Select none
       </button>
     </div>
   );
@@ -151,6 +146,7 @@ export function SearchableFilterDropdown({
   defaultSummary,
   summary,
   sections: suppliedSections,
+  loadDraftRanges,
   value,
   onApply,
   onReset,
@@ -159,21 +155,41 @@ export function SearchableFilterDropdown({
   searchPlaceholder = 'Search...',
   popoverWidth = 360,
 }: SearchableFilterDropdownProps) {
-  const fallbackFocus = useContext(FilterTriggerFallbackContext);
+  const { fallbackFocus, controlLocation, countsReady } = useContext(FilterControlsContext);
+  const isHidden = controlLocation === 'hidden';
   const reactId = useId();
   const popoverId = `sfd-popover-${id}-${reactId}`;
 
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<FilterDropdownValue>(value);
-  const sectionValue = open && typeof suppliedSections === 'function' ? draft : value;
+  const [ranges, setRanges] = useState<{
+    load: () => Promise<DraftRanges>;
+    derive: DraftRanges | null;
+  } | null>(null);
+
+  // A picker can close or change scope before the database answers. Keep
+  // the trigger usable, and never describe pending linked values as missing.
+  useEffect(() => {
+    if (!open || !loadDraftRanges) return;
+    let current = true;
+    loadDraftRanges().then(
+      derive => { if (current) setRanges({ load: loadDraftRanges, derive }); },
+      () => { if (current) setRanges({ load: loadDraftRanges, derive: null }); },
+    );
+    return () => { current = false; };
+  }, [open, loadDraftRanges]);
+
+  const derive = open && ranges && ranges.load === loadDraftRanges ? ranges.derive : undefined;
+  const draftRanges = useMemo(() => derive?.(draft), [derive, draft]);
+  const rangesUnavailable = Boolean(loadDraftRanges && !draftRanges);
   const sections = useMemo(
-    () => withMissingSelections(
-      typeof suppliedSections === 'function' ? suppliedSections(sectionValue) : suppliedSections,
-      value
-    ),
-    [suppliedSections, sectionValue, value]
+    () => open && !rangesUnavailable
+      ? withMissingSelections(draftRanges?.sections ?? suppliedSections, value)
+      : suppliedSections,
+    [open, rangesUnavailable, draftRanges, suppliedSections, value]
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
   const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
   const [multipleYears, setMultipleYears] = useState(false);
   const [dateInputRevision, setDateInputRevision] = useState(0);
@@ -189,12 +205,16 @@ export function SearchableFilterDropdown({
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
   const draftError = getDraftError(draft);
+  const matching = draftRanges?.matching ?? (liveCount?.draft === draft ? liveCount.count : undefined);
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
       const trigger = triggerRef.current;
-      if (trigger?.getClientRects().length) trigger.focus();
-      else fallbackFocus?.current?.focus({ preventScroll: true });
+      if (trigger?.getClientRects().length && !trigger.closest('[inert]')) {
+        trigger.focus({ preventScroll: true });
+      } else {
+        fallbackFocus?.current?.focus({ preventScroll: true });
+      }
     });
   }, [fallbackFocus]);
 
@@ -211,7 +231,9 @@ export function SearchableFilterDropdown({
 
   const openPopover = useCallback(() => {
     setDraft(value);
+    setRanges(null);
     setSearchQuery('');
+    setExpandedZeros({});
     setLiveCount(null);
     setMultipleYears(false);
     setOpen(true);
@@ -287,12 +309,12 @@ export function SearchableFilterDropdown({
   }, [popoverWidth]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || controlLocation === 'hidden') return;
     updatePosition();
-  }, [open, updatePosition]);
+  }, [controlLocation, open, updatePosition]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isHidden) return;
     const onResizeOrScroll = () => updatePosition();
     window.addEventListener('resize', onResizeOrScroll);
     window.addEventListener('scroll', onResizeOrScroll, true);
@@ -300,9 +322,9 @@ export function SearchableFilterDropdown({
       window.removeEventListener('resize', onResizeOrScroll);
       window.removeEventListener('scroll', onResizeOrScroll, true);
     };
-  }, [open, updatePosition]);
+  }, [isHidden, open, updatePosition]);
 
-  const isSheet = open && coords?.placement === 'sheet';
+  const isSheet = open && !isHidden && coords?.placement === 'sheet';
   useDropdownSheet(isSheet);
 
   useLayoutEffect(() => {
@@ -317,33 +339,37 @@ export function SearchableFilterDropdown({
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
+      if (isHidden) return;
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
       if (isSheet && isCoarsePointer) {
-        popoverRef.current?.focus();
+        popoverRef.current?.focus({ preventScroll: true });
         return;
       }
       if (searchable && searchInputRef.current) {
-        searchInputRef.current.focus();
+        searchInputRef.current.focus({ preventScroll: true });
       } else {
         const firstFocusable = popoverRef.current?.querySelector<HTMLElement>(
           'input, select, button:not([disabled])'
         );
-        firstFocusable?.focus();
+        firstFocusable?.focus({ preventScroll: true });
       }
     });
 
-    const onPointerDown = (e: PointerEvent) => {
+    const onOutsidePress = (e: MouseEvent) => {
       if (isSheet) return;
       const target = e.target as Node;
+      if (isHidden && fallbackFocus?.current?.contains(target)) return;
       if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
-      closeDiscard(isSheet);
+      closeDiscard(false);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (e.defaultPrevented || e.isComposing) return;
+        // A picker hidden behind the pinned summary must not intercept Escape.
+        if (!popoverRef.current?.getClientRects().length) return;
         e.preventDefault();
         if (e.repeat) return;
         if (searchInputRef.current?.value) clearSearch();
@@ -369,16 +395,20 @@ export function SearchableFilterDropdown({
     const onTraverse = () => closeDiscard(isSheet);
     window.addEventListener('popstate', onTraverse);
     window.addEventListener('hashchange', onTraverse);
-    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerdown', onOutsidePress);
+    // Keyboard activation of Hide filters has no pointerdown. Check the
+    // target before React can remove the pressed button from its picker.
+    document.addEventListener('click', onOutsidePress, true);
     document.addEventListener('keydown', onKeyDown);
     return () => {
       cancelAnimationFrame(focusTimer);
       window.removeEventListener('popstate', onTraverse);
       window.removeEventListener('hashchange', onTraverse);
-      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerdown', onOutsidePress);
+      document.removeEventListener('click', onOutsidePress, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [clearSearch, closeDiscard, isSheet, open, searchable]);
+  }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open, searchable]);
 
   useEffect(() => {
     if (!open || !getDraftCount || draftError) return;
@@ -422,7 +452,6 @@ export function SearchableFilterDropdown({
     if (!queryActive) return true;
     return visibleSections.some(
       ({ sec, filteredOptions }) =>
-        sec.kind === 'range' ||
         sec.kind === 'date-range' ||
         (filteredOptions !== null && filteredOptions.length > 0)
     );
@@ -431,7 +460,7 @@ export function SearchableFilterDropdown({
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
     e.preventDefault();
-    if (draftError) return;
+    if (draftError || rangesUnavailable) return;
     const res = resolveSearchEnter(sections, draft, searchQuery);
     if (res.applied) {
       commitAndClose(res.nextValue);
@@ -448,18 +477,44 @@ export function SearchableFilterDropdown({
     if (queryActive && filteredOptions.length === 0) return null;
 
     const state = draft[sec.id];
-    const selected = new Set(state?.kind === 'checkbox' ? state.selected : []);
-    const excluded = new Set(state?.kind === 'checkbox' ? state.excluded : []);
-    const brands = new Set(draft.brands?.kind === 'checkbox' ? draft.brands.selected : []);
+    const listId = `${popoverId}-options-${sec.id}`;
+    const expanded = expandedZeros[sec.id] ?? false;
+    const { rows, zeroCount } = checkboxRows(sec, filteredOptions, draft, {
+      canCollapse: !queryActive && (
+        !!draftRanges || (countsReady && checkboxCountsCurrent(sec, draft, value))
+      ),
+      expanded,
+    });
+    const shownEnabledValues = queryActive
+      ? filteredOptions.filter(o => !o.disabled).map(o => o.value) : [];
 
-    const shownEnabledValues = filteredOptions
-      .filter((o) => !o.disabled)
-      .map((o) => o.value);
+    // Undoing a zero-count selection or exclusion can remove the focused row.
+    const restoreListFocus = (control: HTMLElement) => {
+      if (expanded || queryActive || control !== document.activeElement) return;
+      requestAnimationFrame(() => {
+        if (!control.isConnected && document.activeElement === document.body) {
+          document.getElementById(`${listId}-toggle`)?.focus();
+        }
+      });
+    };
 
     return (
       <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
         <div className="sfd-section-header">
           <span className="sfd-section-title">{sec.label}</span>
+          {zeroCount > 0 && (
+            <button
+              type="button"
+              id={`${listId}-toggle`}
+              className="sfd-zero-toggle"
+              aria-controls={listId}
+              aria-expanded={expanded}
+              onClick={() => setExpandedZeros(prev => ({ ...prev, [sec.id]: !expanded }))}
+            >
+              {expanded ? 'Hide' : 'Show'} {zeroCount} with 0 matches
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+          )}
           {queryActive && shownEnabledValues.length > 0 && (
             <div className="sfd-bulk-actions">
               <button
@@ -491,69 +546,66 @@ export function SearchableFilterDropdown({
           )}
         </div>
 
-        <div className="sfd-option-list">
+        <div className="sfd-option-list" id={listId}>
           {sec.unrestricted && !queryActive && (
-            <CheckboxActions
+            <AllOption
               {...sec.unrestricted}
-              all={state?.kind === 'checkbox' && state.mode === 'all'}
-              none={state?.kind === 'checkbox' && state.mode === 'custom' && selected.size === 0}
-              onChange={matchNone => setDraft(prev => ({
-                ...prev, [sec.id]: checkboxValue([], matchNone),
+              active={state?.kind === 'checkbox' && state.mode === 'all'}
+              onSelect={() => setDraft(prev => ({
+                ...prev, [sec.id]: checkboxValue([], false),
               }))}
             />
           )}
-          {filteredOptions.map((opt) => {
-            const isExcluded = excluded.has(opt.value);
-            const covered = sec.modelBrands && coveredByBrand(opt.value, brands, sec.modelBrands);
-            const viaBrand = covered && !isExcluded;
-
-            return (
-              <div
-                key={opt.value}
-                className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
-              >
-                <label className="sfd-option">
-                  <input
-                    type="checkbox"
-                    disabled={opt.disabled || covered}
-                    checked={viaBrand || selected.has(opt.value)}
-                    onChange={() =>
-                      setDraft((prev) => toggleCheckboxOption(sections, prev, sec.id, opt.value))
-                    }
-                  />
-                  <span className="sfd-option-label" title={opt.label}>
-                    {opt.label}
-                  </span>
-                  {viaBrand && <span className="sfd-count">via brand</span>}
-                  {opt.count !== undefined && (
-                    <span className="sfd-count">{opt.count.toLocaleString()}</span>
-                  )}
-                </label>
-                {sec.gear === 'model' && !opt.disabled && (
-                  <button
-                    type="button"
-                    className="sfd-link-btn"
-                    aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
-                    onClick={() => setDraft(prev => toggleModelExclusion(prev, opt.value))}
-                  >
-                    {isExcluded ? 'Excluded ×' : 'Exclude'}
-                  </button>
+          {rows.map(({ option: opt, checked, covered, isExcluded }) => (
+            <div
+              key={opt.value}
+              className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
+            >
+              <label className="sfd-option">
+                <input
+                  type="checkbox"
+                  disabled={opt.disabled || covered}
+                  checked={checked}
+                  onChange={event => {
+                    if (opt.count === 0 && checked) restoreListFocus(event.currentTarget);
+                    setDraft(prev => toggleCheckboxOption(sections, prev, sec.id, opt.value));
+                  }}
+                />
+                <span className="sfd-option-label" title={opt.label}>
+                  {opt.label}
+                </span>
+                {covered && !isExcluded && <span className="sfd-count">via brand</span>}
+                {opt.count !== undefined && (
+                  <span className="sfd-count">{opt.count.toLocaleString()}</span>
                 )}
-                {!opt.disabled && (
-                  <button
-                    type="button"
-                    className="sfd-only-btn"
-                    aria-label={`Select only ${opt.label}`}
-                    onClick={() =>
-                      setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
-                    }
-                  >
-                    (only)
-                  </button>
-                )}
-              </div>
-            );
-          })}
+              </label>
+              {sec.gear === 'model' && !opt.disabled && (
+                <button
+                  type="button"
+                  className="sfd-link-btn"
+                  aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
+                  onClick={event => {
+                    if (opt.count === 0 && isExcluded) restoreListFocus(event.currentTarget);
+                    setDraft(prev => toggleModelExclusion(prev, opt.value));
+                  }}
+                >
+                  {isExcluded ? 'Excluded ×' : 'Exclude'}
+                </button>
+              )}
+              {!opt.disabled && (
+                <button
+                  type="button"
+                  className="sfd-only-btn"
+                  aria-label={`Select only ${opt.label}`}
+                  onClick={() =>
+                    setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
+                  }
+                >
+                  (only)
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       </div>
     );
@@ -628,6 +680,7 @@ export function SearchableFilterDropdown({
                 role="dialog"
                 aria-modal={coords.placement === 'sheet' ? true : undefined}
                 aria-label={`${label} filter`}
+                hidden={isHidden}
                 tabIndex={coords.placement === 'sheet' ? -1 : undefined}
                 className={`sfd-popover sfd-placement-${coords.placement}`}
                 style={popoverStyle}
@@ -660,14 +713,19 @@ export function SearchableFilterDropdown({
 
             <div ref={bodyRef} className="sfd-body">
               {gear && !queryActive && (
-                <CheckboxActions
+                <AllOption
                   label={gear.excluded.length ? 'All except excluded' : defaultSummary}
-                  all={!gear.matchNone && !gear.brands.length && !gear.models.length}
-                  none={gear.matchNone}
-                  onChange={matchNone => setDraft(prev => setGearInclusions(prev, matchNone))}
+                  active={!gear.matchNone && !gear.brands.length && !gear.models.length}
+                  onSelect={() => setDraft(clearGearInclusions)}
                 />
               )}
-              {!hasAnyVisibleContent ? (
+              {rangesUnavailable ? (
+                <div role="status" className="sfd-empty">
+                  {derive === null
+                    ? `Could not load ${label.toLowerCase()} ranges. Reopen the filter to try again.`
+                    : `Loading ${label.toLowerCase()} ranges…`}
+                </div>
+              ) : !hasAnyVisibleContent ? (
                 <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
               ) : (
                 visibleSections.map(({ sec, filteredOptions }) => {
@@ -762,97 +820,6 @@ export function SearchableFilterDropdown({
                               )}
                             </label>
                           </div>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  if (sec.kind === 'range') {
-                    const cur = draft[sec.id];
-                    const fromVal = cur?.kind === 'range' ? cur.from : null;
-                    const toVal = cur?.kind === 'range' ? cur.to : null;
-                    return (
-                      <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
-                        <div className="sfd-section-header">
-                          <span className="sfd-section-title">{sec.label}</span>
-                        </div>
-                        <div className="sfd-range">
-                          <label className="sfd-range-field">
-                            <span>{sec.fromLabel ?? 'From'}</span>
-                            {sec.availableValues ? (
-                              <select
-                                aria-label={`${sec.label} ${sec.fromLabel ?? 'From'}`}
-                                value={fromVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      from: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              >
-                                <option value="">{sec.placeholderFrom ?? 'Any'}</option>
-                                {sec.availableValues.map((v) => (
-                                  <option key={v} value={v}>
-                                    {v}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="number"
-                                min={sec.min}
-                                max={sec.max}
-                                placeholder={sec.placeholderFrom ?? 'Any'}
-                                value={fromVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      from: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              />
-                            )}
-                          </label>
-                          <label className="sfd-range-field">
-                            <span>{sec.toLabel ?? 'To'}</span>
-                            {sec.availableValues ? (
-                              <select
-                                aria-label={`${sec.label} ${sec.toLabel ?? 'To'}`}
-                                value={toVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      to: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              >
-                                <option value="">{sec.placeholderTo ?? 'Any'}</option>
-                                {sec.availableValues.map((v) => (
-                                  <option key={v} value={v}>
-                                    {v}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="number"
-                                min={sec.min}
-                                max={sec.max}
-                                placeholder={sec.placeholderTo ?? 'Any'}
-                                value={toVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      to: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              />
-                            )}
-                          </label>
                         </div>
                       </div>
                     );
@@ -997,7 +964,7 @@ export function SearchableFilterDropdown({
 
             <div className="sfd-footer">
               <span className="sfd-footer-meta" aria-live="polite">
-                {draftError ?? (liveCount?.draft === draft ? `${liveCount.count.toLocaleString()} matching` : '\u00A0')}
+                {draftError ?? (matching !== undefined ? `${matching.toLocaleString()} matching` : '\u00A0')}
               </span>
               <div className="sfd-footer-actions">
                 <button
@@ -1005,7 +972,7 @@ export function SearchableFilterDropdown({
                   className="btn btn-ghost btn-sm"
                   aria-label="Clear filter"
                   title="Clear filter"
-                  disabled={!isDraftActive && !draftError}
+                  disabled={rangesUnavailable || (!isDraftActive && !draftError)}
                   onClick={() => {
                     setDraft(createDefaultDropdownValue(sections));
                     setDateInputRevision((revision) => revision + 1);
@@ -1023,7 +990,7 @@ export function SearchableFilterDropdown({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={Boolean(draftError)}
+                  disabled={rangesUnavailable || Boolean(draftError)}
                   onClick={() => commitAndClose(draft)}
                 >
                   Apply
@@ -1035,6 +1002,7 @@ export function SearchableFilterDropdown({
             return coords.placement === 'sheet' ? (
               <div
                 className="sfd-sheet-backdrop"
+                hidden={isHidden}
                 onPointerDown={(e) => {
                   backdropPointerDownRef.current = e.target === e.currentTarget;
                   if (e.target === e.currentTarget) e.stopPropagation();

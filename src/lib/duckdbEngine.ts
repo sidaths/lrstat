@@ -197,7 +197,6 @@ export interface FilterOptions {
   lensFocalClasses: { value: string; count: number }[];
   lensFocalCoverages: { value: string; count: number }[];
   lensTraits: { value: string; count: number }[];
-  exposure: readonly ExposureDistributionRow[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
@@ -247,7 +246,6 @@ export function createEmptyFilterOptions(): FilterOptions {
     lensFocalClasses: [],
     lensFocalCoverages: [],
     lensTraits: [],
-    exposure: [],
     countries: [],
     fileFormats: [],
     colorLabels: [],
@@ -1177,6 +1175,25 @@ export class DuckDbEngine {
     return rows;
   }
 
+  // Only the open Exposure picker needs the joint distribution. Omit all
+  // three fields so editing or applying ranges can reuse the same rows.
+  async queryExposureDistribution(filters: GlobalFilters): Promise<readonly ExposureDistributionRow[]> {
+    if (!this.hasData) return [];
+    const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
+    const exposureCond = buildFacetCondition(filters, {
+      isoBuckets: [], isoBucketsMatchNone: false,
+      apertureBuckets: [], apertureBucketsMatchNone: false,
+      shutterBuckets: [], shutterBucketsMatchNone: false,
+    });
+    return this.facetRows<ExposureDistributionRow>(
+      `SELECT iso_bucket AS isoBucket, aperture_bucket AS apertureBucket,
+              shutter_bucket AS shutterBucket, COUNT(*) FILTER (WHERE ${exposureCond}) AS count
+       FROM photos_clean WHERE ${baseScope}
+       GROUP BY iso_bucket, aperture_bucket, shutter_bucket`,
+      'filterOpts:exposure'
+    );
+  }
+
   async queryFilterOptions(
     filters: GlobalFilters = createDefaultFilters()
   ): Promise<FilterOptions> {
@@ -1216,13 +1233,6 @@ export class DuckDbEngine {
         excludedLenses: [],
         lensBrands: [],
         lensesMatchNone: false,
-      });
-      // The selector can derive all three counts without a fresh query
-      // while only exposure selections change.
-      const exposureCond = buildFacetCondition(filters, {
-        isoBuckets: [], isoBucketsMatchNone: false,
-        apertureBuckets: [], apertureBucketsMatchNone: false,
-        shutterBuckets: [], shutterBucketsMatchNone: false,
       });
       const countryCond = buildFacetCondition(filters, {
         countries: [],
@@ -1268,7 +1278,6 @@ export class DuckDbEngine {
         cameraMountRows,
         lensRows,
         lensSpecRows,
-        exposureRows,
         countryRows,
         formatRows,
         labelRows,
@@ -1301,13 +1310,6 @@ export class DuckDbEngine {
         this.facetRows<{ facet: string; value: string; count: number }>(
           buildLensFacetOptionsSql(filters, baseScope),
           'filterOpts:lensSpecs'
-        ),
-        this.facetRows<ExposureDistributionRow>(
-          `SELECT iso_bucket AS isoBucket, aperture_bucket AS apertureBucket,
-                 shutter_bucket AS shutterBucket, COUNT(*) FILTER (WHERE ${exposureCond}) AS count
-           FROM photos_clean WHERE ${baseScope}
-           GROUP BY iso_bucket, aperture_bucket, shutter_bucket`,
-          'filterOpts:exposure'
         ),
         this.facetRows<{ value: string; count: number }>(
           `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
@@ -1413,7 +1415,6 @@ export class DuckDbEngine {
         lensFocalClasses: sortByCanonicalOrder(lensOptions('lensFocalClasses'), LENS_FOCAL_CLASS_ORDER),
         lensFocalCoverages: sortByCanonicalOrder(lensOptions('lensFocalCoverages'), LENS_FOCAL_CLASS_ORDER),
         lensTraits: lensOptions('lensTraits'),
-        exposure: exposureRows,
         countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),

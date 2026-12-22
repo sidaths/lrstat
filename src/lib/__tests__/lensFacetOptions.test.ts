@@ -58,7 +58,12 @@ it('counts each optical facet with its own selection removed and refreshes the s
     expect(before.lensFocalCoverages.map(row => row.value)).not.toContain(superTelephoto);
     expect(before.lensTraits.filter(option => option.count > 0)).toEqual([
       { value: 'Macro', count: 1 }, { value: 'Stabilized', count: 1 },
+      { value: 'Variable aperture', count: 1 },
     ]);
+    // A photo with both traits still counts once in a combined filter.
+    expect(await engine.queryFilterCount({
+      ...defaults, lensTraits: ['Macro', 'Variable aperture'],
+    })).toBe(2);
 
     for (const [filters, options] of [[combined, before], [coverageNone, none]] as const) {
       for (const facet of facets) {

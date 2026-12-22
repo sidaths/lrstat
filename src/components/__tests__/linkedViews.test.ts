@@ -132,6 +132,7 @@ it('renders separate primary category and breakdown limit controls when applicab
 
 it('renders the Lens Specs dropdown before Lenses and displays its selected summary', () => {
   const html = renderToStaticMarkup(createElement(GlobalFilterBar, {
+    revision: 1,
     countsStatus: 'ready',
     filters: { ...createDefaultFilters(), lensTypes: ['Prime'] },
     options: createEmptyFilterOptions(),
@@ -149,6 +150,7 @@ it('renders the Lens Specs dropdown before Lenses and displays its selected summ
 it('keeps both edit criteria and distinguishes pending counts from an empty catalog', () => {
   const filters = { ...createDefaultFilters(), editStatus: 'unedited' as const, editFeatures: ['bw' as const], onlyBw: true };
   const render = (countsStatus: 'pending' | 'failed' | 'ready') => renderToStaticMarkup(createElement(GlobalFilterBar, {
+    revision: 1,
     filters, countsStatus, options: createEmptyFilterOptions(), onChange: () => {},
   }));
   expect(render('pending')).toContain('Updating…');
