@@ -58,12 +58,16 @@ async function fromLightroom(
     withoutGpsCount: result.withoutGpsCount, lightroomLocationCount: result.lightroomLocationCount,
     offlineGpsFilled: result.offlineGpsFilled, catalogDbVersion: result.catalogDbVersion,
   };
-  await engine.loadFromArrowIPC(new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embedded);
+  await engine.loadFromArrowIPC(
+    new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embedded, workspace.lensSpecs
+  );
   // Lightroom imports only acquire a fingerprint once the snapshot exists.
   const bytes = await engine.exportCurrentParquet();
   const id = await snapshotFingerprint(bytes);
   const decisions = decisionsFor(id, workspace.lensProfiles);
-  if (decisions.length) await engine.applyCleanupRules(workspace.cleanupRules, decisions);
+  if (decisions.length) {
+    await engine.applyCleanupRules(workspace.cleanupRules, decisions, undefined, workspace.lensSpecs);
+  }
   const { totalRows, photoCount, videoCount } = result;
   const metadata = { ...embedded, totalRows, photoCount, videoCount, parquetBytes: bytes.byteLength };
   return { bytes, metadata, id, sample: false };
@@ -79,7 +83,7 @@ async function readSnapshot(source: Exclude<CatalogSource, { kind: 'lightroom' }
     if (!response.ok) throw new Error(`Could not load sample catalog (HTTP ${response.status})`);
     return { bytes: new Uint8Array(await response.arrayBuffer()), name: 'LRStat-Sample-Catalog.lrcat' };
   }
-  source.progress({ stage: 'building_parquet', percent: 45, message: `Loading ${source.file.name}...` });
+  source.progress({ stage: 'opening', percent: null, message: `Reading ${source.file.name}...` });
   return { bytes: new Uint8Array(await source.file.arrayBuffer()), name: source.file.name };
 }
 
@@ -91,8 +95,14 @@ export async function prepareCatalog(
   const { bytes, name } = await readSnapshot(source);
   const id = await snapshotFingerprint(bytes);
   const restore = source.kind === 'restore' ? source : undefined;
+  const onProgress: Parameters<DuckDbEngine['loadFromParquet']>[2] = source.kind === 'snapshot'
+    ? (_, percent, message) => {
+      // A manual import still has to publish the cache after the engine is ready.
+      if (percent < 100) source.progress({ stage: 'building_parquet', percent, message });
+    }
+    : restore?.progress;
   const { embeddedMetadata, ...counts } = await engine.loadFromParquet(
-    bytes, workspace.cleanupRules, restore?.progress, decisionsFor(id, workspace.lensProfiles)
+    bytes, workspace.cleanupRules, onProgress, decisionsFor(id, workspace.lensProfiles), workspace.lensSpecs
   );
   if (embeddedMetadata && embeddedMetadata.schemaVersion !== 2) {
     throw new Error('Unsupported snapshot version.');

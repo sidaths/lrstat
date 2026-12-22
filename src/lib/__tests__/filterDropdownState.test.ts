@@ -7,6 +7,7 @@ import {
   filterDatePresets,
   withMissingSelections,
   gearSelection,
+  setGearInclusions,
   toggleModelExclusion,
   isDatePresetActive,
   isDropdownValueActive,
@@ -100,6 +101,22 @@ const INDEPENDENT_SECTIONS: FilterSectionConfig[] = [
 ];
 
 describe('filterDropdownState', () => {
+  it('treats models and brands as one inclusion rule without dropping exclusions', () => {
+    const value = createDefaultDropdownValue(GEAR_SECTIONS);
+    const byBrand = toggleCheckboxOption(GEAR_SECTIONS, value, 'brands', 'Sony');
+    const byBoth = toggleCheckboxOption(GEAR_SECTIONS, byBrand, 'models', 'Canon R5');
+    const excluded = toggleModelExclusion(byBoth, 'Sony A7 IV');
+    const none = setGearInclusions(excluded, true);
+    expect(gearSelection(none)).toEqual({
+      brands: [], models: [], excluded: ['Sony A7 IV'], matchNone: true,
+    });
+    const all = setGearInclusions(none, false);
+    expect(gearSelection(all)).toEqual({
+      brands: [], models: [], excluded: ['Sony A7 IV'], matchNone: false,
+    });
+    expect(gearSelection(excluded)).toMatchObject({ brands: ['Sony'], models: ['Canon R5'] });
+  });
+
   it('keeps explicit brands distinct from all known models or an empty choice', () => {
     let val = createDefaultDropdownValue(GEAR_SECTIONS);
     expect(gearSelection(val)).toEqual({ brands: [], models: [], excluded: [], matchNone: false });

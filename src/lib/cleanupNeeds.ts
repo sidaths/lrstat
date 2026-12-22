@@ -8,7 +8,8 @@ import atlasCountryNames from './atlasCountryNames.json';
 // These are review row IDs, not photo counts. A lens can appear in two
 // categories and a single global mapping can resolve several rows.
 export type CleanupNeeds = Record<keyof CleanupRules, ReadonlySet<string>>;
-type Lens = Pick<LensReviewRow, 'cameraRaw' | 'lensRaw' | 'decisionId' | 'model' | 'modelSource' | 'brandSource'>;
+type Lens = Pick<LensReviewRow, 'cameraRaw' | 'lensRaw' | 'decisionId' | 'model' | 'modelSource'
+  | 'brandSource' | 'maker' | 'specs'>;
 
 // The renderer matches these exact labels. Keep the small list in sync
 // with buildWorldGeoJson via worldMapTiles.test without loading geometry

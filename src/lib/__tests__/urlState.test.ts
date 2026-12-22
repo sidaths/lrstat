@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { createNavigation, formatHash, parseUrlState } from '../urlState';
+import { DEFAULT_VIEW_LABELS } from '../chartViews';
+import { createNavigation, formatHash, formatViewLinkHash, parseUrlState, type NavigationState } from '../urlState';
 import { configureExplorer } from '../explorerRules';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 
@@ -37,22 +38,74 @@ it('retains population switches, mixed gear, chips, selections and explicit none
   Object.assign(state.filters, {
     yearFrom: 1948, yearTo: 2025, cameras: ['X'], cameraBrands: ['Y'],
     lenses: ['Z'], lensBrands: ['W'], cameraMounts: ['mount'], sensorFormats: ['M'],
-    cameraTypes: ['DSLR'], countries: ['Japan'], fileFormats: ['RAW'], media: 'videos',
+    cameraTypes: ['DSLR'], lensTypes: ['Prime'], lensSpeedClasses: ['Fast (≤ f/2)'],
+    lensApertureTypes: ['Constant'], lensFocalClasses: ['Standard'],
+    lensFocalCoverages: ['Wide'], lensTraits: ['Macro'],
+    countries: ['Japan'], fileFormats: ['RAW'], media: 'videos',
     ratings: [3, 5], picks: ['picked', 'rejected'], gps: 'with_gps', colorLabels: ['Red'],
     editStatus: 'edited', editFeatures: ['bw', 'masks'], onlyHdr: true, onlyBw: true,
     includeOfflineGps: false, includeSuspectedClockResets: true, excludeVirtualCopies: false,
-    focalLengthBucket: '50 mm', focalLength35mmBucket: '75 mm', apertureBucket: 'f/4',
-    isoBucket: '100', shutterBucket: '1/250',
+    focalLengthBucket: '50 mm', focalLength35mmBucket: '75 mm', apertureBuckets: ['f/4'],
+    isoBuckets: ['100'], shutterBuckets: ['1/250'],
   });
   expect(roundTrip(formatHash(state)).filters).toEqual(state.filters);
   for (const key of Object.keys(createDefaultFilters()).filter(k => k.endsWith('MatchNone'))) {
     const empty = { ...state, filters: { ...createDefaultFilters(), [key]: true } };
     expect(roundTrip(formatHash(empty))).toEqual(empty);
   }
+  const lensSpecNone = parseUrlState(
+    '#/gear?none=ltype,lspeed,laptype,lfocal,lcov,ltrait&ltype=Prime&lspeed=Fast&laptype=Constant&lfocal=Wide&lcov=Standard&ltrait=Macro'
+  );
+  expect(lensSpecNone.warning).toBe(true);
+  expect(formatHash(lensSpecNone.state)).toBe('#/gear?none=laptype,lcov,lfocal,lspeed,ltrait,ltype');
+  expect(lensSpecNone.state.filters).toMatchObject({
+    lensTypesMatchNone: true,
+    lensSpeedClassesMatchNone: true,
+    lensApertureTypesMatchNone: true,
+    lensFocalClassesMatchNone: true,
+    lensFocalCoveragesMatchNone: true,
+    lensTraitsMatchNone: true,
+  });
   expect(roundTrip('#/gear?invdate=1').filters.excludeInvalidDates).toBe(false);
   expect(roundTrip('#/gear?r=4-').filters.minRating).toBe(4);
   expect(roundTrip('#/gear?r=4').filters.ratings).toEqual([4]);
   expect(roundTrip('#/gear?pick=picked').filters.pick).toBe('picked');
+});
+
+it('restores legacy single-bucket links and round trips multiple exposure ranges', () => {
+  const single = roundTrip('#/gear?ap=f%2F4&iso=100&shutter=1%2F250');
+  expect(single.filters).toMatchObject({
+    apertureBuckets: ['f/4'], isoBuckets: ['100'], shutterBuckets: ['1/250'],
+  });
+
+  const multiple = parseUrlState(
+    '#/gear?iso=250%E2%80%93400,%3C%3D100&iso=%3C%3D100&ap=f%2F4,Unknown&shutter=1%2F250,Unknown'
+  );
+  expect(multiple.warning).toBe(false);
+  expect(multiple.state.filters).toMatchObject({
+    apertureBuckets: ['Unknown', 'f/4'],
+    isoBuckets: ['250–400', '<=100'],
+    shutterBuckets: ['1/250', 'Unknown'],
+  });
+  expect(roundTrip(formatHash(multiple.state))).toEqual(multiple.state);
+});
+
+it('keeps explicit empty exposure lists even when a link includes conflicting ranges', () => {
+  const hash = '#/gear?none=ap,iso,shutter';
+  const result = parseUrlState(hash + '&ap=f%2F4&iso=100&shutter=1%2F250');
+  expect(result.warning).toBe(true);
+  expect(formatHash(result.state)).toBe(hash);
+  expect(result.state.filters).toMatchObject({
+    apertureBuckets: [], apertureBucketsMatchNone: true,
+    isoBuckets: [], isoBucketsMatchNone: true,
+    shutterBuckets: [], shutterBucketsMatchNone: true,
+  });
+  expect(roundTrip(hash)).toEqual(result.state);
+  const conflicting = {
+    ...result.state,
+    filters: { ...result.state.filters, isoBuckets: ['100'] },
+  };
+  expect(formatHash(conflicting)).toBe(hash);
 });
 
 it.each(['1948', '1948-', '-2024', '1948-2024'])('restores year range %s', year => {
@@ -107,6 +160,8 @@ it.each([
   '#/gear?kw=%XX', '#/gear?media=bad', '#/gear?none=__proto__',
   '#/cleanup?v.field=constructor', '#/gear?unknown=1', '#/gear?cam=%00',
   '#/explorer?e.top=51', '#/explorer?e.top=1', '#/explorer?e.m=not_a_metric', '#/explorer?e.top=150p', '#/gear?y=0',
+  '#/explorer?e.x=camera&e.by=lens&e.xtop=0', '#/explorer?e.x=camera&e.by=lens&e.xtop=51',
+  '#/explorer?e.x=camera&e.by=lens&e.xtop=150p',
   '#/explorer?e.median=y', '#/explorer?e.type=line&e.median=y',
   '#/explorer?e.type=line&e.m=avg_iso&e.median=x', '#/explorer?e.type=area&e.median=bogus',
   '#/gear?d=2024-02-30', '#/gear?d=0000-01-01', '#/gear?d=2023-06-30..2023-03-01',
@@ -142,6 +197,152 @@ it('handles active chart settings and never includes inactive state in a link', 
   expect(roundTrip('#/cleanup?v.field=crop').cleanup).toBe('cropFactor');
 });
 
+it('excludes unrecognized metric names in either view from links', () => {
+  const state = roundTrip('#/explorer?e.view=2&e.alt.m=keeper_rate');
+  Object.assign(state.explorer, { metric: 'PRIVATE' });
+  expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2&e.alt.m=keeper_rate');
+  Object.assign(state.explorer.viewSwitch!.alternates[0], { metric: 'PRIVATE' });
+  expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2');
+});
+
+it.each([0, 1] as const)('round trips both chart views with view %i active', active => {
+  const views = [
+    roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.bunk=1&e.top=50&e.xtop=80p').explorer,
+    roundTrip('#/explorer?e.type=heatmap&e.x=hour&e.y=day_of_week&e.m=pick_rate&e.unk=1&e.scale=linear').explorer,
+  ] as const;
+  const state: NavigationState = {
+    ...createNavigation(),
+    tab: 'explorer',
+    explorer: {
+      ...views[active],
+      viewSwitch: {
+        active,
+        labels: ['夜, A+B & #1', 'Keepers ✅'],
+        alternates: [views[active === 0 ? 1 : 0]],
+      },
+    },
+  };
+  const hash = formatHash(state);
+  expect(hash).toContain(`e.view=${active + 1}&e.label1=`);
+  expect(hash).toContain('&e.alt.type=');
+  expect(roundTrip(hash)).toEqual(state);
+});
+
+it('shares both chart views while omitting custom names and filters by default', () => {
+  const chart = 'e.type=pie&e.x=country&e.top=all&e.view=2';
+  const alternate = 'e.alt.type=line&e.alt.m=avg_iso&e.alt.median=y';
+  const names = 'e.label1=Camera+gear&e.label2=My+hidden+places';
+  const full = `#/explorer?bbox=-10,20,170,-170&kw=Private+tag&${chart}&${names}&${alternate}`;
+  const state = roundTrip(full);
+  const shared = `#/explorer?${chart}&${alternate}`;
+
+  expect(formatViewLinkHash(state)).toBe(shared);
+  expect(roundTrip(shared).explorer).toEqual({
+    ...state.explorer,
+    viewSwitch: { ...state.explorer.viewSwitch, labels: DEFAULT_VIEW_LABELS.slice(0, 2) },
+  });
+  expect(formatViewLinkHash(state, true)).toBe(full);
+});
+
+it('retains a switch without publishing defaults, even when both views use defaults', () => {
+  const { explorer } = roundTrip('#/explorer?e.view=1');
+  expect(explorer.viewSwitch).toEqual({
+    active: 0,
+    labels: DEFAULT_VIEW_LABELS.slice(0, 2),
+    alternates: [createNavigation().explorer],
+  });
+});
+
+it('shares a named single view as an ordinary chart by default', () => {
+  const chart = '#/explorer?e.type=pie&e.x=country&e.top=all';
+  const named = `${chart}&e.view=1&e.n=1&e.label1=Keepers+%E2%9C%85`;
+  const state = roundTrip(named);
+  expect(state.explorer.viewSwitch).toEqual({ active: 0, labels: ['Keepers ✅'], alternates: [] });
+  expect(formatViewLinkHash(state)).toBe(chart);
+  expect(formatViewLinkHash(state, true)).toBe(named);
+  const unnamed = parseUrlState(`${chart}&e.view=1&e.n=1`);
+  expect(unnamed.warning).toBe(false);
+  expect(formatHash(unnamed.state)).toBe(chart);
+  expect(unnamed.state.explorer.viewSwitch).toBeUndefined();
+});
+
+it('keeps a default alternate in place when a later alternate has settings', () => {
+  const hash = '#/explorer?e.view=2&e.n=3&e.label3=Places&e.alt2.type=pie&e.alt2.x=country';
+  const { explorer } = roundTrip(hash);
+  expect(explorer.viewSwitch).toEqual({
+    active: 1,
+    labels: ['View 1', 'View 2', 'Places'],
+    alternates: [createNavigation().explorer, roundTrip('#/explorer?e.type=pie&e.x=country').explorer],
+  });
+});
+
+it.each([0, 1, 2, 3])('round trips four chart views with view %i active', active => {
+  const views = [
+    roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=30&e.xtop=3').explorer,
+    roundTrip('#/explorer?e.type=heatmap&e.x=hour&e.y=day_of_week&e.scale=linear').explorer,
+    roundTrip('#/explorer?e.type=line&e.m=avg_iso&e.median=y').explorer,
+    roundTrip('#/explorer?e.type=pie&e.x=country&e.top=all').explorer,
+  ];
+  const labels = ['Gear', 'Weekend', 'ISO', 'Trips'];
+  const state: NavigationState = {
+    ...createNavigation(),
+    tab: 'explorer',
+    explorer: { ...views[active], viewSwitch: { active, labels, alternates: views.filter((_, i) => i !== active) } },
+  };
+  const hash = formatHash(state);
+  expect(hash).toContain(`e.view=${active + 1}&e.n=4`);
+  expect(hash).toContain('&e.alt3.type=');
+  expect(roundTrip(hash)).toEqual(state);
+  const shared = formatViewLinkHash(state);
+  expect(shared).not.toContain('e.label');
+  expect(roundTrip(shared).explorer).toEqual({
+    ...state.explorer,
+    viewSwitch: { ...state.explorer.viewSwitch, labels: DEFAULT_VIEW_LABELS },
+  });
+});
+
+it.each(['e.label1=View+2', 'e.label2=+spaced', 'e.label1=%XX', `e.label2=${'a'.repeat(25)}`])(
+  'restores default names and warns when a chart view name is invalid (%s)', invalid => {
+    const hash = '#/explorer?e.view=1&e.alt.type=bar&e.alt.x=camera&e.alt.by=none';
+    const result = parseUrlState(`${hash}&${invalid}`);
+    expect(result.warning).toBe(true);
+    expect(formatHash(result.state)).toBe(hash);
+  },
+);
+
+it('ignores misplaced, malformed and nested switch parameters without losing valid chart settings', () => {
+  for (const prefix of ['', '&e.view=3', '&e.view=1&e.view=2', '&e.n=3']) {
+    const result = parseUrlState(`#/explorer?e.x=lens${prefix}&e.alt.type=bar`);
+    expect(result.warning).toBe(true);
+    expect(formatHash(result.state)).toBe('#/explorer?e.x=lens');
+  }
+
+  const hash = '#/explorer?e.x=lens&e.view=2&e.alt.type=pie&e.alt.x=city';
+  const result = parseUrlState(`${hash}&e.alt.m=unknown&e.alt.view=1&e.alt.alt.x=camera`);
+  expect(result.warning).toBe(true);
+  expect(formatHash(result.state)).toBe(hash);
+  expect(result.state.explorer.viewSwitch?.alternates[0]).not.toHaveProperty('viewSwitch');
+});
+
+it.each(['e.view=1&e.n=0', 'e.view=1&e.n=5', 'e.view=1&e.n=3.0', 'e.view=1&e.n=3&e.n=4',
+  'e.view=4&e.n=3', 'e.view=2&e.n=1', 'e.view=5&e.n=4'])(
+  'retains the active chart when a view count or selection is invalid (%s)', invalid => {
+    const hash = '#/explorer?e.x=lens';
+    const result = parseUrlState(`${hash}&${invalid}&e.alt.type=pie`);
+    expect(result.warning).toBe(true);
+    expect(result.state.explorer.viewSwitch).toBeUndefined();
+    expect(formatHash(result.state)).toBe(hash);
+  },
+);
+
+it('warns about duplicate names and fields beyond the declared view count', () => {
+  const hash = '#/explorer?e.view=3&e.n=3&e.alt2.type=pie&e.alt2.x=city';
+  const result = parseUrlState(`${hash}&e.label1=view+3&e.label4=Extra&e.alt3.type=line`);
+  expect(result.warning).toBe(true);
+  expect(result.state.explorer.viewSwitch?.labels).toEqual(DEFAULT_VIEW_LABELS.slice(0, 3));
+  expect(formatHash(result.state)).toBe(hash);
+});
+
 it('shares the chosen median axis and forgets inapplicable choices on a chart change', () => {
   const frequency = roundTrip('#/explorer?e.type=line&e.median=off').explorer;
   expect(frequency.median).toBe('off');
@@ -169,6 +370,14 @@ it('distinguishes dashboard measures from temporary UI controls', () => {
   }
 });
 
+it('round trips Gear camera and lens modes independently', () => {
+  const cameras = roundTrip('#/gear?v.cam=pct').gear;
+  expect(cameras).toEqual({ cameraMode: 'stacked_hbar_100', lensMode: 'stacked_hbar' });
+  const lenses = roundTrip('#/gear?v.lens=pct').gear;
+  expect(lenses).toEqual({ cameraMode: 'stacked_hbar', lensMode: 'stacked_hbar_100' });
+  expect(formatHash({ ...createNavigation(), tab: 'gear' })).toBe('#/gear');
+});
+
 it('keeps match-none visible instead of restoring contradictory inclusions', () => {
   const result = parseUrlState('#/gear?none=cam,r,pick&cam=A&cbrand=B&r=3-&pick=picked');
   expect(result.warning).toBe(true);
@@ -194,6 +403,39 @@ it('keeps category Top 1 and ignores inactive limits in map links', () => {
   roundTrip('#/explorer?e.type=hbar&e.x=lens&e.by=none&e.top=1');
   const map = parseUrlState('#/explorer?e.type=world_map&e.top=200').state;
   expect(formatHash(map)).toBe('#/explorer?e.type=world_map&e.x=country');
+});
+
+it('round trips an unlimited primary selection', () => {
+  const { explorer } = roundTrip('#/explorer?e.type=pie&e.x=camera&e.top=all');
+  expect(explorer.topMode).toBe('all');
+  const { warning, state } = parseUrlState('#/explorer?e.type=bar&e.x=camera&e.by=lens&e.top=all');
+  expect(warning).toBe(true);
+  expect(state.explorer.topMode).toBeUndefined();
+});
+
+it('round trips separate primary category limits and omits them when inactive', () => {
+  const count = roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=50&e.xtop=15');
+  expect(count.explorer).toMatchObject({ xTopN: 15, topN: 50 });
+  expect(count.explorer.xTopMode).toBeUndefined();
+
+  const pct = roundTrip('#/explorer?e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=25&e.xtop=80p');
+  expect(pct.explorer).toMatchObject({ xTopMode: 'percentile', xTopPercentile: 80, topN: 25 });
+  expect(pct.explorer.xTopN).toBeUndefined();
+
+  const fixedX = parseUrlState('#/explorer?e.type=stacked_bar&e.x=year&e.by=camera&e.xtop=5').state;
+  expect(fixedX.explorer.xTopN).toBeUndefined();
+  expect(formatHash(fixedX)).not.toContain('e.xtop');
+
+  const singleDim = parseUrlState('#/explorer?e.type=hbar&e.x=camera&e.by=none&e.xtop=5').state;
+  expect(singleDim.explorer.xTopN).toBeUndefined();
+  expect(formatHash(singleDim)).not.toContain('e.xtop');
+});
+
+it('round trips a visible Unknown breakdown with hidden Unknown categories', () => {
+  const state = roundTrip('#/explorer?e.type=stacked_hbar_100&e.x=camera&e.by=lens&e.bunk=1&e.top=50&e.xtop=15');
+  expect(state.explorer).toMatchObject({ showUnknownBreakdown: true, hideUnknown: true });
+  const single = parseUrlState('#/explorer?e.type=pie&e.bunk=1').state;
+  expect(single.explorer.showUnknownBreakdown).toBeUndefined();
 });
 
 it('round trips disjoint year selections and rejects invalid lists', () => {

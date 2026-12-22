@@ -43,12 +43,14 @@ it('uses actionable review IDs across the snapshot, independent of filters and r
     expect(needs.country).toEqual(new Set(['Türkiye', 'Vatican City']));
     const pending = pendingLenses(await engine.queryLensReview());
     expect(needs.lens).toEqual(new Set(pending.map(lensGroupId)));
-    expect(needs.lens.size).toBe(3);
-    expect(needs.lensBrand.size).toBe(2);
+    // The fixed camera's 23mm report lacks its rated aperture. It needs
+    // identification before that specification can be shared safely.
+    expect(needs.lens.size).toBe(4);
+    expect(needs.lensBrand.size).toBe(3);
     for (const field of ['lens', 'lensBrand'] as const) {
       const rows = await queryReviewValues(engine, field, rules, []);
       const marked = rows.filter(r => needs[field].has(r.id));
-      expect(marked.map(r => r.raw).sort()).toEqual(field === 'lens' ? [raw, raw, 'Nikon 35mm'] : [raw, raw]);
+      expect(marked.map(r => r.raw).sort()).toEqual(field === 'lens' ? ['23mm', raw, raw, 'Nikon 35mm'] : ['23mm', raw, raw]);
     }
 
     // The remaining body still needs review. The new personal decision
@@ -83,8 +85,8 @@ it('publishes new needs with the committed rules and discards failed and retired
     expect(next.cameraBrand.size).toBe(0);
     expect(next.cropFactor.size).toBe(0);
     expect(next.country.size).toBe(0);
-    expect(next.lens.size).toBe(2);
-    expect(next.lensBrand.size).toBe(1);
+    expect(next.lens.size).toBe(3);
+    expect(next.lensBrand.size).toBe(2);
     engine.clear();
     expect(engine.cleanupNeeds).toEqual(empty);
   } finally { close(); }

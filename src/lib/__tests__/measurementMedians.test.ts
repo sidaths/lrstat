@@ -86,6 +86,14 @@ it('ranks the breakdown series without dropping cities from the median', async (
   expect(new Set(rows.map(row => row.y_median))).toEqual(new Set([26])); // ISO 1 through 51
 });
 
+it('computes breakdown y_median over only the displayed xTopN categories', async () => {
+  const rows = await engine.queryExplorer({
+    ...config, xDim: 'city', breakdownDim: 'camera', xTopN: 5, sortOrder: 'metric_desc',
+  }, { ...filters, yearFrom: 2025, yearTo: 2025 });
+  expect(rows).toHaveLength(5);
+  expect(new Set(rows.map(row => row.y_median))).toEqual(new Set([49])); // ISO 47 through 51
+});
+
 it.each(['keyword', 'collection'] as const)('counts a photo once per displayed series across %s labels', async dim => {
   const rows = await engine.queryExplorer({ ...config, xDim: dim, topN: 10 }, filters);
   expect(new Set(rows.map(row => row.y_median))).toEqual(new Set([400]));

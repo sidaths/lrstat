@@ -51,7 +51,7 @@ older than ten seconds so a cleared storage area cannot block future edits.
 Only the latest marker and write time are kept in the coordination database.
 
 A rule edit owns its field. A reset owns all rules, a lens edit owns the
-personal lens decisions, and an explicit import can replace every section.
+personal decisions and shared ratings, and an import can replace every section.
 Board actions operate on the latest list. Resizing or moving a card can
 coexist with another layout change. Replacing its analysis needs review.
 When the same section changed, keep the other save and report the conflict.
@@ -151,8 +151,9 @@ The indicators suggest edits for inspection. They never modify metadata.
   flags a missing camera.
 - **Lenses** uses the same pending groups as the review queue, including
   groups skipped for now. **Lens Brands** flags those still missing a
-  maker. Keep decisions, placeholders and consistent fixed lenses out
-  of both lists, even when the maker cannot be established.
+  maker. A saved identification can still need a rating. A single fixed
+  lens report needs review for an incomplete rating, even if its name
+  is consistent. Omit placeholders and deliberate unresolved decisions.
 - **Countries** flags recorded names that can be renamed and whose final
   label has no matching region for shading. The small country index is
   checked against the tile names in `worldMapTiles.test.ts`. Refresh it
@@ -264,6 +265,22 @@ positive match count with no conflicting decision. The photographer must
 select what to copy. Generate fresh IDs and save the batch in one edit so
 Undo restores the destination and the source stays unchanged.
 
+## Sharing lens specifications
+
+An identification answers which lens was used on this camera in this
+snapshot. A [specification](analytics-semantics.md#optical-specifications)
+describes that model across the workspace. Store the latter separately
+in `lensSpecs` so changing bodies, splitting dates or opening another
+catalog does not duplicate or lose the definition.
+
+The editor counts all groups with the same resolved identity, including
+rows hidden by search and filters. Save only the supplied fields. Keep
+automatic readings and their provenance in the committed lookup, never
+in the workspace. A failed write leaves the draft, queue, previous
+history action and analytics intact. Importing a workspace with no
+`lensSpecs` keeps existing definitions. An explicit empty list clears
+them. A rule reset leaves them in place.
+
 ## Following a change and undoing it
 
 A global rule affects this workspace, including edits made in the sample.
@@ -314,6 +331,15 @@ Editors use `runRows` even when calling the same camera and lens helpers.
 This makes previews, filters and charts wait for commit or rollback,
 so a failed save cannot expose temporary names or counts.
 
+The engine retains one committed lens lookup alongside DuckDB's `lens_map`.
+A country edit or a camera rename with the same resolved mount can reuse
+it. Ordered lens and maker rules, scoped decisions, model specifications,
+the raw-camera to mount mapping and the loaded reference revision must all
+match. A successful retry after a failed reference load is a new revision.
+Replacing the raw table discards the lookup. Publish its replacement only
+after commit, so rollback restores the matching SQL and in-memory results.
+Even on a hit, validate rules and rebuild the cleaned rows and review counts.
+
 ## Checks
 
 Run `npm test -- reviewTable cleanupNeeds cleanupReview cleanupRuleDraft cameraPreview cameraAttributes countryPreview lensBrandPreview lensBrandFormatting lensIdentity lensQueue lensSuggestions lensReuse cleanupChanges`
@@ -328,6 +354,8 @@ Checks cover Overview, the filter menu and the Explorer CSV after combining
 three cameras, plus rule navigation, changed rows, Undo, Redo, switching
 crop keys, filtered edits and cancelling a conflicting match in fullscreen.
 The lens cases check a manual model, an adapted lens, body counts, overlap
-on a date boundary, failed storage, Undo and Redo. Run
+on a date boundary, failed storage, Undo and Redo. The specification tests
+also cover partial edits, conflicting ratings, workspace export and reload,
+Gear to Explorer CSV and an unchanged snapshot download. Run
 `npm run test:navigation` to check that history restores the right category
 without carrying a draft.

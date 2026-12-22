@@ -7,6 +7,8 @@ import { registerTravelCountryCases } from './travel-country-cases.mjs';
 let browser, server, origin;
 before(async () => {
   server = await createServer({
+    // Parallel browser suites must not replace one another's optimized modules.
+    cacheDir: 'node_modules/.vite-tests/map-viewport',
     server: { host: '127.0.0.1', port: 0, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
@@ -19,15 +21,16 @@ after(async () => {
   await server?.close();
 });
 
-async function openMap(t, canvas, query = '') {
+async function openMap(t, canvas, query = '', { pageOptions, routeExternal = route => route.abort() } = {}) {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 560 }, reducedMotion: 'reduce', serviceWorkers: 'block',
+    ...pageOptions,
   });
   t.after(() => page.close());
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+    new URL(route.request().url()).origin === origin ? route.continue() : routeExternal(route)
   );
   if (canvas) {
     await page.addInitScript(() => {
@@ -76,6 +79,87 @@ async function openMap(t, canvas, query = '') {
 }
 
 registerTravelCountryCases(openMap);
+
+async function openFreeMapFixture(route) {
+  const { origin: host, pathname } = new URL(route.request().url());
+  if (host !== 'https://tiles.openfreemap.org') return route.abort();
+  const headers = { 'access-control-allow-origin': '*' };
+  if (pathname.startsWith('/styles/')) {
+    return route.fulfill({ headers, json: {
+      version: 8,
+      sources: { streets: { type: 'vector', url: `${host}/test-tilejson` } },
+      layers: [{ id: 'streets', type: 'line', source: 'streets', 'source-layer': 'streets' }],
+    } });
+  }
+  if (pathname === '/test-tilejson') {
+    return route.fulfill({ headers, json: {
+      tilejson: '3.0.0',
+      tiles: [`${host}/test-tiles/{z}/{x}/{y}.pbf`],
+      vector_layers: [{ id: 'streets' }],
+      attribution: '<a href="https://openfreemap.org/">OpenFreeMap</a> | ' +
+        '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>',
+    } });
+  }
+  if (pathname.startsWith('/test-tiles/')) {
+    return route.fulfill({ headers, contentType: 'application/x-protobuf', body: Buffer.alloc(0) });
+  }
+  return route.abort();
+}
+
+for (const hasTouch of [false, true]) {
+  test(`GPS Clusters starts with collapsed OpenFreeMap attribution on ${hasTouch ? 'phone' : 'desktop'}`, async t => {
+    const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1440, height: 900 };
+    const { page, errors, stage, button } = await openMap(t, false, '', {
+      pageOptions: { hasTouch, viewport },
+      routeExternal: openFreeMapFixture,
+    });
+    const toggle = stage.getByLabel('Toggle attribution', { exact: true });
+    const attribution = stage.locator('details.maplibregl-ctrl-attrib');
+    const credit = attribution.locator('a[href="https://openfreemap.org/"]');
+    const osm = attribution.locator('a[href="https://www.openstreetmap.org/copyright"]');
+    const activate = () => hasTouch ? toggle.tap() : toggle.press('Enter');
+    const checkCollapsed = async () => {
+      await toggle.waitFor();
+      assert.equal(await attribution.evaluate(el => el.open), false);
+      assert.equal(await credit.isVisible(), false);
+      assert.equal(await osm.isVisible(), false);
+    };
+
+    await button('Clusters').click();
+    await credit.waitFor({ state: 'attached' });
+    await checkCollapsed();
+    await activate();
+    await credit.waitFor();
+    await osm.waitFor();
+    assert.equal(await attribution.evaluate(el => el.open), true);
+    if (!hasTouch) {
+      await page.keyboard.press('Tab');
+      assert.equal(await credit.evaluate(el => el === document.activeElement), true);
+    }
+
+    await button('View World Photo Coverage full screen').click();
+    await page.setViewportSize(hasTouch ? { width: 844, height: 390 } : { width: 600, height: 900 });
+    await page.waitForFunction(() => {
+      const map = document.querySelector('.gps-map-stage .world-map-canvas');
+      return map?.querySelector('canvas')?.clientWidth === map?.clientWidth;
+    });
+    await button('Exit full screen for World Photo Coverage').click();
+    await credit.waitFor();
+    assert.equal(await attribution.evaluate(el => el.open), true);
+    await activate();
+    await checkCollapsed();
+
+    await button('Countries').click();
+    await toggle.waitFor({ state: 'hidden' });
+    await button('Clusters').click();
+    await checkCollapsed();
+    await page.context().setOffline(true);
+    await toggle.waitFor({ state: 'hidden' });
+    await page.context().setOffline(false);
+    await checkCollapsed();
+    assert.deepEqual(errors, []);
+  });
+}
 
 for (const renderer of ['MapLibre', 'ECharts']) {
   test(`${renderer} zooms into a mixed GPS cluster without picking a country`, async t => {

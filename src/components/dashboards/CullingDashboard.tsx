@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { formatPercentSigFigs } from '../../lib/snapshotMeta';
 import { filteredShare } from './kpiText';
 import { EChartCard } from '../EChart';
+import { CullingRateSwitch } from '../CullingRateSwitch';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
+import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { CULLING_RATES, type CullingRate } from '../../lib/metrics';
 import {
   duckdbEngine,
@@ -48,25 +50,21 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
 };
 
 const TOP_KEYWORDS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
+  chartType: 'stacked_hbar',
   xDim: 'keyword',
   yDim: 'month',
-  breakdownDim: 'none',
+  breakdownDim: 'year',
   metric: 'count',
-  topN: 18,
+  xTopN: 18,
+  topN: 50,
   sortOrder: 'metric_desc',
   hideUnknown: true,
+  showUnknownBreakdown: true,
 };
 
 const TOP_COLLECTIONS_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
+  ...TOP_KEYWORDS_CONFIG,
   xDim: 'collection',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 18,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
 };
 
 interface CullingDashboardProps extends DashboardProps {
@@ -91,7 +89,10 @@ function CullingRateChart({
     metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
   }), [dimension, metric]);
   const { rows, issue, loading } = useExplorerData(config, filters);
-  const option = useMemo(() => buildSeriesOption(config, rows, theme), [config, rows, theme]);
+  const option = useMemo(
+    () => buildSeriesOption({ ...config, media: filters.media }, rows, theme),
+    [config, rows, theme, filters.media]
+  );
   const label = dimension === 'camera' ? 'Camera Model' : 'Lens';
   const picks = metric === 'pick_rate';
   return (
@@ -104,10 +105,7 @@ function CullingRateChart({
       emptyMessage={issue ?? (!loading && rows.length === 0 ? 'No matching data' : undefined)}
       option={option}
       headerRight={
-        <div className="segmented" role="group" aria-label={`${label} rate`}>
-          <button type="button" aria-pressed={picks} onClick={() => onChangeMetric('pick_rate')}>Picks</button>
-          <button type="button" aria-pressed={!picks} onClick={() => onChangeMetric('rated_3_plus_rate')}>3★+</button>
-        </div>
+        <CullingRateSwitch label={`${label} rate`} metric={metric} onChange={onChangeMetric} />
       }
       onPointClick={p => onSelect(p.name)}
       onOpenInExplorer={() => onOpenInExplorer(config)}
@@ -159,8 +157,8 @@ export function CullingDashboard({
           setFileFormatRows(fmtRows.slice(0, FILE_FORMAT_CONFIG.topN));
           setOrientationRows(orientRows.slice(0, ORIENTATION_CONFIG.topN));
           setColorLabelRows(colorRows.slice(0, COLOR_LABEL_CONFIG.topN));
-          setKeywordRows(kwRows.slice(0, TOP_KEYWORDS_CONFIG.topN));
-          setCollectionRows(colRows.slice(0, TOP_COLLECTIONS_CONFIG.topN));
+          setKeywordRows(kwRows);
+          setCollectionRows(colRows);
         }
       )
       .catch((err) => {
@@ -177,34 +175,33 @@ export function CullingDashboard({
   }, [filters]);
 
   const fileFormatOption = useMemo(
-    () => buildSeriesOption(FILE_FORMAT_CONFIG, fileFormatRows, theme),
-    [fileFormatRows, theme]
+    () => buildSeriesOption({ ...FILE_FORMAT_CONFIG, media: filters.media }, fileFormatRows, theme),
+    [fileFormatRows, theme, filters.media]
   );
   const orientationOption = useMemo(
-    () => buildSeriesOption(ORIENTATION_CONFIG, orientationRows, theme),
-    [orientationRows, theme]
+    () => buildSeriesOption({ ...ORIENTATION_CONFIG, media: filters.media }, orientationRows, theme),
+    [orientationRows, theme, filters.media]
   );
   const colorLabelOption = useMemo(
-    () => buildSeriesOption(COLOR_LABEL_CONFIG, colorLabelRows, theme),
-    [colorLabelRows, theme]
+    () => buildSeriesOption({ ...COLOR_LABEL_CONFIG, media: filters.media }, colorLabelRows, theme),
+    [colorLabelRows, theme, filters.media]
   );
   const keywordOption = useMemo(
-    () => buildSeriesOption(TOP_KEYWORDS_CONFIG, keywordRows, theme),
-    [keywordRows, theme]
+    () => buildSeriesOption({ ...TOP_KEYWORDS_CONFIG, media: filters.media }, keywordRows, theme),
+    [keywordRows, theme, filters.media]
   );
   const collectionOption = useMemo(
-    () => buildSeriesOption(TOP_COLLECTIONS_CONFIG, collectionRows, theme),
-    [collectionRows, theme]
+    () => buildSeriesOption({ ...TOP_COLLECTIONS_CONFIG, media: filters.media }, collectionRows, theme),
+    [collectionRows, theme, filters.media]
   );
 
   const { virtualCopies, totalIncludingVirtualCopies: entries, withFaces } = kpis;
   const copyShare = formatPercentSigFigs(virtualCopies, entries);
   const faceShare = formatPercentSigFigs(withFaces, kpis.totalShots, 3);
-  const media = filters.media === 'photos' ? 'Photos' : filters.media === 'videos' ? 'Videos' : 'Items';
 
   const kpiItems = [
     {
-      label: 'Total Items',
+      label: `Total ${MEDIA_NOUNS[filters.media]}`,
       value: kpis.totalShots.toLocaleString(),
       sub: filters.excludeVirtualCopies ? 'Originals only' : 'Including copies',
     },
@@ -240,7 +237,7 @@ export function CullingDashboard({
       sub: filteredShare(kpis.inCollections, kpis.totalShots),
     },
     {
-      label: `${media} with Faces`,
+      label: `${MEDIA_NOUNS[filters.media]} with Faces`,
       value: withFaces.toLocaleString(),
       sub: faceShare ? `Detected in ${faceShare}` : 'No matches',
       detail: faceShare ? `${faceShare} of ${kpis.totalShots.toLocaleString()}` : undefined,
@@ -322,7 +319,7 @@ export function CullingDashboard({
         <EChartCard
           className="col-6"
           title="Top Keywords"
-          subtitle="Top 18 keywords · click bar to filter"
+          subtitle="Top 18 keywords by capture year · click bar to filter"
           height={380}
           loading={loading}
           emptyMessage={!loading && keywordRows.length === 0 ? 'No keyword data' : undefined}
@@ -338,7 +335,7 @@ export function CullingDashboard({
         <EChartCard
           className="col-6"
           title="Top Collections"
-          subtitle="Top 18 collections · click bar to filter"
+          subtitle="Top 18 collections by capture year · click bar to filter"
           height={380}
           loading={loading}
           emptyMessage={!loading && collectionRows.length === 0 ? 'No collection data' : undefined}

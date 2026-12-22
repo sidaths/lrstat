@@ -86,3 +86,11 @@ it('preserves unknown fields and unreadable cards when editing an unrelated sect
   const later = workspaceWrite();
   expect(() => later.save({ ...later.current, savedCharts: [] })).toThrow(/unreadable cards/);
 });
+
+it('keeps newer lens specifications on rule edits and protects them from stale lens Undo', () => {
+  const base = createDefaultWorkspace();
+  const current = restoreWorkspace(base);
+  current.lensSpecs = [{ maker: 'Example', model: 'Example 50mm', type: 'Prime' }];
+  expect(mergeWorkspaceEdit(base, base, current, 'country').lensSpecs).toEqual(current.lensSpecs);
+  expect(() => mergeWorkspaceEdit(base, base, current, 'profiles')).toThrow(/another tab/);
+});

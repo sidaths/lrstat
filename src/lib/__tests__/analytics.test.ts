@@ -1,8 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboards/gearStats';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
+import { buildSeriesOption } from '../chartOptions';
 import { perfMonitor } from '../perfMonitor';
+import { deriveExposureFacets } from '../exposureFacets';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -25,6 +28,91 @@ describe('analytics on a small catalog', () => {
     return catalog.close;
   });
 
+  it('uses chart buckets and counts exposure alternatives with sibling selections applied', async () => {
+    const options = await engine.queryFilterOptions(defaults);
+    const exposure = deriveExposureFacets(options.exposure, defaults);
+    for (const [key, xDim] of [
+      ['isoBuckets', 'iso_bucket'],
+      ['apertureBuckets', 'aperture_bucket'],
+      ['shutterBuckets', 'shutter_bucket'],
+    ] as const) {
+      const chart = await engine.queryExplorer({ ...annual, xDim }, defaults);
+      expect(exposure[key].all).toBe(11);
+      expect(exposure[key].buckets).toEqual(chart.map(row => ({
+        value: row.x_val, count: row.row_count,
+      })));
+    }
+
+    const filters = {
+      ...defaults, yearFrom: 2022, yearTo: 2022, isoBuckets: ['250–400'],
+      apertureBuckets: ['f/1.8–2.0'], shutterBuckets: ['>1/2000–1/500s'],
+    };
+    const selected = deriveExposureFacets((await engine.queryFilterOptions(filters)).exposure, filters);
+    expect(selected.isoBuckets.all).toBe(0);
+    expect(selected.isoBuckets.buckets.every(row => row.count === 0)).toBe(true);
+    expect(selected.apertureBuckets.all).toBe(1);
+    expect(selected.apertureBuckets.buckets.find(row => row.value === 'f/3.2–4.0')?.count).toBe(1);
+    expect(selected.shutterBuckets.all).toBe(1);
+    expect(selected.shutterBuckets.buckets.find(row => row.value === '>1/500–1/125s')?.count).toBe(1);
+    expect(await engine.queryFilterCount(filters)).toBe(0);
+    expect(await engine.queryFilterCount({
+      ...filters, shutterBuckets: [], focalLength35mmBucket: '50–69 mm',
+    })).toBe(1);
+    expect(await engine.queryFilterCount({
+      ...filters, shutterBuckets: [], focalLength35mmBucket: '35–49 mm',
+    })).toBe(0);
+  });
+
+  it('takes the union within each exposure field and intersects the fields', async () => {
+    const filters = {
+      ...defaults, yearTo: 2022,
+      isoBuckets: ['<=100', '250–400'],
+      apertureBuckets: ['f/1.8–2.0', 'f/3.2–4.0'],
+      shutterBuckets: ['>1/2000–1/500s', '>1/500–1/125s'],
+    };
+    const options = await engine.queryFilterOptions(filters);
+    const exposure = deriveExposureFacets(options.exposure, filters);
+    expect(exposure.isoBuckets.buckets.filter(row => row.count > 0)).toEqual([
+      { value: '<=100', count: 1 }, { value: '125–200', count: 1 },
+      { value: '250–400', count: 2 }, { value: '500–800', count: 1 },
+    ]);
+    expect(exposure.apertureBuckets.all).toBe(3);
+    expect(exposure.shutterBuckets.all).toBe(3);
+    expect(await engine.queryFilterCount(filters)).toBe(3);
+    expect(options.mediaCounts.photos).toBe(3);
+
+    const keys = ['isoBuckets', 'apertureBuckets', 'shutterBuckets'] as const;
+    for (const key of keys) {
+      const none = { ...filters, [key]: [], [`${key}MatchNone`]: true };
+      const noneOptions = await engine.queryFilterOptions(none);
+      const facets = deriveExposureFacets(noneOptions.exposure, none);
+      expect(facets[key]).toEqual(exposure[key]);
+      for (const sibling of keys) {
+        if (sibling === key) continue;
+        expect(facets[sibling].all).toBe(0);
+        expect(facets[sibling].buckets.every(row => row.count === 0)).toBe(true);
+      }
+      expect(await engine.queryFilterCount(none)).toBe(0);
+    }
+  });
+
+  it('includes missing bucket data when clearing an exposure field', () => {
+    const distribution = [
+      { isoBucket: null, apertureBucket: 'f/1.8–2.0', shutterBucket: null, count: 2 },
+      { isoBucket: '<=100', apertureBucket: 'f/3.2–4.0', shutterBucket: '>10s', count: 1 },
+      { isoBucket: 'Unknown', apertureBucket: 'f/1.8–2.0', shutterBucket: null, count: 1 },
+    ];
+    const filters = { ...defaults, apertureBuckets: ['f/1.8–2.0'] };
+    const exposure = deriveExposureFacets(distribution, filters);
+    expect(exposure.isoBuckets).toEqual({ all: 3, buckets: [
+      { value: '<=100', count: 0 }, { value: 'Unknown', count: 1 },
+    ] });
+    expect(exposure.shutterBuckets).toEqual({ all: 3, buckets: [{ value: '>10s', count: 0 }] });
+    expect(exposure.apertureBuckets.all).toBe(4);
+    const selected = deriveExposureFacets(distribution, { ...filters, isoBuckets: ['Unknown'] });
+    expect(selected.shutterBuckets.all).toBe(1);
+  });
+
   it('only reruns option queries whose own population changed', async () => {
     const encoder = createPhotoArrowAccumulator();
     for (const photo of createAnalyticsCatalog()) encoder.append(photo);
@@ -41,10 +129,13 @@ describe('analytics on a small catalog', () => {
     }
     try {
       const initial = await read(defaults);
-      expect(initial.queries).toHaveLength(10);
+      expect(initial.queries).toHaveLength(12);
+      expect(initial.queries.filter(name => name === 'filterOpts:lensSpecs')).toHaveLength(1);
+      expect(initial.queries.filter(name => name === 'filterOpts:exposure')).toHaveLength(1);
       const canon = { ...defaults, cameraBrands: ['Canon'] };
       const chosen = await read(canon);
-      expect(chosen.queries).toHaveLength(8);
+      expect(chosen.queries).toHaveLength(10);
+      expect(chosen.queries).toContain('filterOpts:lensSpecs');
       expect(chosen.queries).not.toContain('filterOpts:years');
       expect(chosen.queries).not.toContain('filterOpts:cameras');
       expect(chosen.options.cameras).toEqual(initial.options.cameras);
@@ -52,10 +143,16 @@ describe('analytics on a small catalog', () => {
       expect(await read({ ...canon })).toEqual({ options: chosen.options, queries: [] });
 
       const copies = await read({ ...canon, excludeVirtualCopies: false });
-      expect(copies.queries).toHaveLength(10);
+      expect(copies.queries).toHaveLength(12);
       expect(copies.options.cameras).not.toEqual(initial.options.cameras);
+      const exposure = await read({
+        ...canon, excludeVirtualCopies: false, isoBuckets: ['<=100', '125–200'],
+        apertureBuckets: ['f/1.8–2.0'], shutterBucketsMatchNone: true,
+      });
+      expect(exposure.queries).not.toContain('filterOpts:exposure');
+      expect(exposure.options.exposure).toBe(copies.options.exposure);
       await db.applyCleanupRules(createDefaultCleanupRules());
-      expect((await read({ ...canon, excludeVirtualCopies: false })).queries).toHaveLength(10);
+      expect((await read({ ...canon, excludeVirtualCopies: false })).queries).toHaveLength(12);
     } finally {
       perfMonitor.reset();
       perfMonitor.setEnabled(wasEnabled);
@@ -117,6 +214,8 @@ describe('analytics on a small catalog', () => {
     [{ media: 'videos' }, 1],
     [{ excludeVirtualCopies: false }, 13],
     [{ excludeInvalidDates: false }, 12],
+    [{ media: 'all', dateTo: '2022-01-31', isoBuckets: ['125–200'] }, 1],
+    [{ media: 'videos', cameraBrands: ['Canon'], excludeVirtualCopies: false }, 2],
     [{ yearFrom: 2022, yearTo: 2023, cameras: ['Nikon Z 6'] }, 4],
     [{ ratings: [3, 4], picks: ['picked', 'unflagged'] }, 4],
     [{ keyword: 'Travel' }, 4],
@@ -126,6 +225,7 @@ describe('analytics on a small catalog', () => {
   ])('agrees across preview, Overview, Develop and Travel for %j', async (changes, total) => {
     const filters = { ...defaults, ...changes };
     expect(await engine.queryFilterCount(filters)).toBe(total);
+    expect((await engine.queryFilterOptions(filters)).mediaCounts[filters.media]).toBe(total);
     expect((await engine.querySummaryKpis(filters)).totalShots).toBe(total);
     expect((await engine.queryDevelopStats(filters)).total).toBe(total);
     expect((await engine.queryLocationStats(filters)).total).toBe(total);
@@ -213,6 +313,7 @@ describe('analytics on a small catalog', () => {
       const options = await engine.queryFilterOptions(filters);
       expect(options.totalCount).toBe(photos + videos);
       expect(options.mediaCounts).toEqual({ photos, videos, all: photos + videos });
+      expect(options.mediaTotals).toEqual({ photos, videos, all: photos + videos });
       expect(options.editCounts.all).toBe(photos);
       expect(options.cameras.reduce((sum, c) => sum + c.count, 0)).toBe(photos);
       expect(options.colorLabels).toEqual(excludeVirtualCopies ? [] : [{ value: 'Red', count: 1 }]);
@@ -228,7 +329,29 @@ describe('analytics on a small catalog', () => {
       ['Canon EOS R5', 4], ['Nikon Z 6', 2],
     ]);
     expect(options.mediaCounts).toEqual({ photos: 2, videos: 0, all: 2 });
+    expect(options.mediaTotals).toEqual({ photos: 13, videos: 2, all: 15 });
     expect(options.colorLabels).toEqual([{ value: 'Red', count: 0 }]);
+  });
+
+  it('updates eligible media totals when suspected clock resets are included', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const rows = createAnalyticsCatalog();
+    const [video] = rows.filter(row => row.is_video && !row.is_virtual_copy);
+    for (const row of rows) encoder.append(row);
+    encoder.append({ ...video, id: 18, capture_time: '1970-01-01T00:00:00' });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const db = catalog.engine;
+      for (const includeSuspectedClockResets of [false, true]) {
+        const filters = { ...defaults, media: 'videos' as const, includeSuspectedClockResets };
+        const options = await db.queryFilterOptions(filters);
+        const videos = includeSuspectedClockResets ? 2 : 1;
+        expect(options.mediaTotals).toEqual({ photos: 11, videos, all: 11 + videos });
+        expect(options.mediaCounts[filters.media]).toBe(await db.queryFilterCount(filters));
+      }
+    } finally {
+      catalog.close();
+    }
   });
 
   it.each<[
@@ -297,5 +420,197 @@ describe('analytics on a small catalog', () => {
     expect(all.reduce((sum, c) => sum + c.row_count, 0)).toBe(11);
     expect(all).toContainEqual({ x_val: '2023', y_val: 'Unknown', metric_val: 9.09, row_count: 1, denominator_count: 11 });
     expect(known).toContainEqual({ x_val: '2023', y_val: '<=100', metric_val: 10, row_count: 1, denominator_count: 10 });
+  });
+
+  it('computes gear KPI counts excluding Unknown and exact medians across filters', async () => {
+    const options = await engine.queryFilterOptions(defaults);
+    const expectedFormats = options.sensorFormats.filter(f => f.value !== 'Unknown' && f.count > 0).length;
+    const expectedMounts = options.cameraMounts.filter(m => m.value !== 'Unknown' && m.count > 0).length;
+
+    expect(await engine.queryGearKpis(defaults)).toEqual({
+      totalShots: 11,
+      topCamera: { name: 'Canon EOS R5', count: 6 },
+      topLens: { name: 'RF50mm F1.8 STM', count: 6 },
+      camerasCount: 2,
+      lensesCount: 2,
+      cameraBrandsCount: 2,
+      lensBrandsCount: 2,
+      sensorFormatsCount: expectedFormats,
+      cameraMountsCount: expectedMounts,
+      // 10 EXIF rows: [35,35,35,35,50,50,50,50,50,55] -> 50; aperture 5x f/2, 5x f/4 -> 3; ISO -> 350.
+      focalCount: 10, apertureCount: 10, isoCount: 10,
+      medianFocalLength35mm: 50,
+      medianAperture: 3,
+      medianIso: 350,
+    });
+
+    const nikonFilters: GlobalFilters = { ...defaults, cameraBrands: ['Nikon'] };
+    const nikonOptions = await engine.queryFilterOptions(nikonFilters);
+    expect(await engine.queryGearKpis(nikonFilters)).toEqual({
+      totalShots: 5,
+      topCamera: { name: 'Nikon Z 6', count: 5 },
+      topLens: { name: 'NIKKOR Z 35mm f/1.8 S', count: 5 },
+      camerasCount: 1,
+      lensesCount: 1,
+      cameraBrandsCount: 1,
+      lensBrandsCount: 1,
+      sensorFormatsCount: nikonOptions.sensorFormats.filter(f => f.value !== 'Unknown' && f.count > 0).length,
+      cameraMountsCount: nikonOptions.cameraMounts.filter(m => m.value !== 'Unknown' && m.count > 0).length,
+      // 5 Nikon rows: focal [35,35,35,35,55] -> 35; aperture all f/4 -> 4; ISO [100,300,600,800,800] -> 600.
+      focalCount: 5, apertureCount: 5, isoCount: 5,
+      medianFocalLength35mm: 35,
+      medianAperture: 4,
+      medianIso: 600,
+    });
+
+    expect(await engine.queryGearKpis({ ...defaults, camerasMatchNone: true })).toEqual({
+      totalShots: 0,
+      topCamera: null,
+      topLens: null,
+      camerasCount: 0,
+      lensesCount: 0,
+      cameraBrandsCount: 0,
+      lensBrandsCount: 0,
+      sensorFormatsCount: 0,
+      cameraMountsCount: 0,
+      focalCount: 0, apertureCount: 0, isoCount: 0,
+      medianFocalLength35mm: null,
+      medianAperture: null,
+      medianIso: null,
+    });
+
+    // Adding a photo with Unknown camera/lens/brand/format/mount raises totalShots only.
+    const encoder = createPhotoArrowAccumulator();
+    const base = createAnalyticsCatalog();
+    for (const row of base) encoder.append(row);
+    encoder.append({
+      ...base[0],
+      id: 99,
+      camera_raw: 'Unknown',
+      lens_raw: 'Unknown',
+      focal_length: null,
+      focal_length_35mm_raw: null,
+      aperture: null,
+      iso: null,
+    });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const kpis = await catalog.engine.queryGearKpis(defaults);
+      expect(kpis).toEqual({
+        totalShots: 12,
+        topCamera: { name: 'Canon EOS R5', count: 6 },
+        topLens: { name: 'RF50mm F1.8 STM', count: 6 },
+        camerasCount: 2,
+        lensesCount: 2,
+        cameraBrandsCount: 2,
+        lensBrandsCount: 2,
+        sensorFormatsCount: expectedFormats,
+        cameraMountsCount: expectedMounts,
+        focalCount: 10, apertureCount: 10, isoCount: 10,
+        medianFocalLength35mm: 50,
+        medianAperture: 3,
+        medianIso: 350,
+      });
+    } finally {
+      catalog.close();
+    }
+  });
+
+  it('ranks known Gear winners independently when camera or lens data is absent', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [base] = createAnalyticsCatalog();
+    const groups = [
+      { camera: 'Camera A', lens: 'Unknown', count: 10 },
+      { camera: 'Camera B', lens: 'Lens A', count: 2 },
+      { camera: 'Unknown', lens: 'Lens B', count: 9 },
+      { camera: 'Unknown', lens: 'Unknown', count: 3 },
+    ];
+    let id = 0;
+    for (const { camera, lens, count } of groups) {
+      for (let n = 0; n < count; n++) {
+        encoder.append({ ...base, id: ++id, camera_raw: camera, lens_raw: lens });
+      }
+    }
+    // Video enters the denominator only for the active media selection.
+    encoder.append({ ...base, id: ++id, camera_raw: 'Camera C', lens_raw: 'Unknown', is_video: true });
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const kpis = await fixture.queryGearKpis(defaults);
+      expect(kpis).toMatchObject({
+        totalShots: 24,
+        camerasCount: 2,
+        lensesCount: 2,
+        topCamera: { name: 'Camera A', count: 10 },
+        topLens: { name: 'Lens B', count: 9 },
+      });
+      const videos = { ...defaults, media: 'videos' } as const;
+      expect(await fixture.queryGearKpis(videos)).toMatchObject({
+        totalShots: 1, topCamera: { name: 'Camera C', count: 1 }, topLens: null,
+      });
+      expect((await fixture.queryGearKpis({ ...defaults, media: 'all' })).totalShots).toBe(25);
+    } finally {
+      close();
+    }
+  });
+
+  it('keeps missing Gear stacks outside both limits and agrees with primary clicks', async () => {
+    const [base] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    const groups = [
+      ['Camera A', 'Unknown', 10],
+      ['Camera A', 'Lens X', 4],
+      ['Camera A', 'Lens Y', 2],
+      ['Camera A', 'Lens Z', 1],
+      ['Camera B', 'Lens X', 2],
+      ['Unknown', 'Lens Z', 9],
+      ['Unknown', 'Unknown', 20],
+    ] as const;
+    let id = 0;
+    for (const [camera_raw, lens_raw, count] of groups) {
+      for (let n = 0; n < count; n++) encoder.append({ ...base, id: ++id, camera_raw, lens_raw });
+    }
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const cameraChart = { ...TOP_CAMERAS_CONFIG, xTopN: 1, topN: 2 };
+      const rows = await fixture.queryExplorer(cameraChart, defaults);
+      expect(rows.map(({ x_val, series_val, row_count }) => [x_val, series_val, row_count])).toEqual([
+        ['Camera A', 'Unknown', 10],
+        ['Camera A', 'Lens X', 4],
+        ['Camera A', 'Lens Y', 2],
+        ['Camera A', 'Other', 1],
+      ]);
+      expect(rows.at(-1)?.series_is_remainder).toBe(true);
+      expect(await fixture.queryFilterCount({ ...defaults, cameras: ['Camera A'] })).toBe(17);
+      expect(rows.reduce((sum, row) => sum + row.row_count, 0)).toBe(17);
+
+      const asShare = { ...cameraChart, chartType: 'stacked_hbar_100' } as const;
+      const option = buildSeriesOption(asShare, rows, 'light') as {
+        series: { name: string; data: number[] }[];
+      };
+      expect(option.series.map(({ name, data }) => [name, data[0]])).toEqual([
+        ['Unknown', 58.8], ['Lens X', 23.5], ['Lens Y', 11.8], ['Other', 5.9],
+      ]);
+
+      const percentile = await fixture.queryExplorer({
+        ...cameraChart, topMode: 'percentile', topPercentile: 50,
+      }, defaults);
+      expect(percentile.map(({ series_val, row_count }) => [series_val, row_count]))
+        .toEqual([['Unknown', 10], ['Lens X', 4], ['Other', 3]]);
+      const visibleBoth = await fixture.queryExplorer({ ...cameraChart, hideUnknown: false }, defaults);
+      expect([...new Set(visibleBoth.map(row => row.x_val))]).toEqual(['Unknown']);
+
+      const reverse = await fixture.queryExplorer({ ...TOP_LENSES_CONFIG, xTopN: 1 }, defaults);
+      expect(reverse.map(({ x_val, series_val, row_count }) => [x_val, series_val, row_count])).toEqual([
+        ['Lens Z', 'Unknown', 9], ['Lens Z', 'Camera A', 1],
+      ]);
+      expect(await fixture.queryFilterCount({ ...defaults, lenses: ['Lens Z'] })).toBe(10);
+      expect(await fixture.queryGearKpis(defaults)).toMatchObject({
+        totalShots: 48,
+        topCamera: { name: 'Camera A', count: 17 },
+        topLens: { name: 'Lens Z', count: 10 },
+      });
+    } finally {
+      close();
+    }
   });
 });

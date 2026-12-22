@@ -1,3 +1,5 @@
+import type { LensSpecOverride } from '../lib/lensSpecOverrides';
+
 // The sample and existing snapshots record inference without the method.
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
 export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
@@ -88,6 +90,18 @@ export interface GlobalFilters {
   excludedLenses: string[];
   lensesMatchNone: boolean;
   lensBrands: string[];
+  lensTypes: string[];
+  lensTypesMatchNone: boolean;
+  lensSpeedClasses: string[];
+  lensSpeedClassesMatchNone: boolean;
+  lensApertureTypes: string[];
+  lensApertureTypesMatchNone: boolean;
+  lensFocalClasses: string[];
+  lensFocalClassesMatchNone: boolean;
+  lensFocalCoverages: string[];
+  lensFocalCoveragesMatchNone: boolean;
+  lensTraits: string[];
+  lensTraitsMatchNone: boolean;
   countries: string[];
   countriesMatchNone: boolean;
   fileFormats: string[];
@@ -115,9 +129,12 @@ export interface GlobalFilters {
   locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
   focalLength35mmBucket: string | null;
-  apertureBucket: string | null;
-  isoBucket: string | null;
-  shutterBucket: string | null;
+  apertureBuckets: string[];
+  apertureBucketsMatchNone: boolean;
+  isoBuckets: string[];
+  isoBucketsMatchNone: boolean;
+  shutterBuckets: string[];
+  shutterBucketsMatchNone: boolean;
   keyword: string | null;
   collection: string | null;
   shootName: string | null;
@@ -152,6 +169,12 @@ export type DimensionKey =
   | 'crop_factor'
   | 'lens'
   | 'lens_brand'
+  | 'lens_type'
+  | 'lens_speed_class'
+  | 'lens_aperture_type'
+  | 'lens_focal_class'
+  | 'lens_focal_coverage'
+  | 'lens_trait'
   | 'focal_length_bucket'
   | 'focal_length_35mm_bucket'
   | 'aperture_bucket'
@@ -203,19 +226,34 @@ export type TopSeriesMode = 'count' | 'percentile';
 
 export type ColorScaleMode = 'adaptive' | 'linear';
 
-export interface ExplorerChartConfig {
+export interface ExplorerViewConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
   topN: number;
-  topMode?: TopSeriesMode;
+  topMode?: TopSeriesMode | 'all';
   topPercentile?: number;
+  xTopN?: number;
+  xTopMode?: TopSeriesMode;
+  xTopPercentile?: number;
   sortOrder: SortOrder;
   hideUnknown: boolean;
+  showUnknownBreakdown?: boolean;
   colorScale?: ColorScaleMode;
   median?: 'off' | 'x' | 'y';
+}
+
+// The selected view is the chart config queried and displayed. Labels
+// are in tab order. Alternates follow the same order, skipping active.
+// The default, unnamed single view needs no additional workspace state.
+export interface ExplorerChartConfig extends ExplorerViewConfig {
+  viewSwitch?: {
+    active: number;
+    labels: string[];
+    alternates: ExplorerViewConfig[];
+  };
 }
 
 export type SavedChartWidth = 'third' | 'half' | 'two_thirds' | 'full';
@@ -260,6 +298,8 @@ export interface WorkspaceConfig {
   theme: ThemePreference;
   cleanupRules: CleanupRules;
   lensProfiles?: LensProfile[];
+  // User-supplied optical data belongs to a model across catalogs and bodies.
+  lensSpecs?: LensSpecOverride[];
   savedCharts: SavedChart[];
 }
 
@@ -297,7 +337,7 @@ export interface SnapshotMetadata {
 
 export interface IngestProgress {
   stage: 'opening' | 'reading_lookups' | 'querying_photos' | 'normalizing' | 'building_parquet' | 'done';
-  percent: number;
+  percent: number | null;
   message: string;
   rowsProcessed?: number;
   totalRows?: number;

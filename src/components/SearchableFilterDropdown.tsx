@@ -3,7 +3,9 @@ import { isDateFilterYear, parseIsoDate } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
   Fragment,
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -11,11 +13,15 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
+  checkboxValue,
+  gearSelection,
+  setGearInclusions,
   createDefaultDropdownValue,
   filterDatePresets,
   getDateDraftError,
@@ -37,6 +43,7 @@ import {
   type FilterOptionItem,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
+import { GlobalFilterIcon } from './GlobalFilterIcon';
 
 export interface SearchableFilterDropdownProps {
   id: string;
@@ -44,7 +51,7 @@ export interface SearchableFilterDropdownProps {
   headerLabel?: string;
   defaultSummary: string;
   summary: string;
-  sections: FilterSectionConfig[];
+  sections: FilterSectionConfig[] | ((draft: FilterDropdownValue) => FilterSectionConfig[]);
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
   onReset?: () => void;
@@ -101,6 +108,42 @@ export function ResetArrowIcon({
   );
 }
 
+// A responsive parent can offer a focus target when the trigger is hidden.
+export const FilterTriggerFallbackContext = createContext<
+  RefObject<HTMLButtonElement | null> | null
+>(null);
+
+function CheckboxActions({ label, count, all, none, onChange }: {
+  label: string;
+  count?: number;
+  all: boolean;
+  none: boolean;
+  onChange: (matchNone: boolean) => void;
+}) {
+  return (
+    <div className="sfd-checkbox-actions">
+      <button
+        type="button"
+        className="sfd-option sfd-unrestricted"
+        aria-pressed={all}
+        onClick={() => onChange(false)}
+      >
+        <Check aria-hidden="true" size={14} />
+        <span className="sfd-option-label">{label}</span>
+        {count !== undefined && <span className="sfd-count">{count.toLocaleString()}</span>}
+      </button>
+      <button
+        type="button"
+        className="sfd-link-btn"
+        aria-pressed={none}
+        onClick={() => onChange(true)}
+      >
+        Select none
+      </button>
+    </div>
+  );
+}
+
 export function SearchableFilterDropdown({
   id,
   label,
@@ -116,15 +159,20 @@ export function SearchableFilterDropdown({
   searchPlaceholder = 'Search...',
   popoverWidth = 360,
 }: SearchableFilterDropdownProps) {
-  const sections = useMemo(
-    () => withMissingSelections(suppliedSections, value),
-    [suppliedSections, value]
-  );
+  const fallbackFocus = useContext(FilterTriggerFallbackContext);
   const reactId = useId();
   const popoverId = `sfd-popover-${id}-${reactId}`;
 
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<FilterDropdownValue>(value);
+  const sectionValue = open && typeof suppliedSections === 'function' ? draft : value;
+  const sections = useMemo(
+    () => withMissingSelections(
+      typeof suppliedSections === 'function' ? suppliedSections(sectionValue) : suppliedSections,
+      value
+    ),
+    [suppliedSections, sectionValue, value]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
   const [multipleYears, setMultipleYears] = useState(false);
@@ -144,9 +192,11 @@ export function SearchableFilterDropdown({
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
-      triggerRef.current?.focus();
+      const trigger = triggerRef.current;
+      if (trigger?.getClientRects().length) trigger.focus();
+      else fallbackFocus?.current?.focus({ preventScroll: true });
     });
-  }, []);
+  }, [fallbackFocus]);
 
   const closeDiscard = useCallback(
     (refocusTrigger: boolean) => {
@@ -388,6 +438,9 @@ export function SearchableFilterDropdown({
     }
   };
 
+  const gear = sections.some(sec => sec.kind === 'checkbox' && sec.gear)
+    ? gearSelection(draft) : null;
+
   const renderCheckboxSection = (
     sec: CheckboxSectionConfig,
     filteredOptions: CheckboxSectionConfig['options']
@@ -407,7 +460,7 @@ export function SearchableFilterDropdown({
       <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
         <div className="sfd-section-header">
           <span className="sfd-section-title">{sec.label}</span>
-          {sec.showBulkActions !== false && shownEnabledValues.length > 0 && (
+          {queryActive && shownEnabledValues.length > 0 && (
             <div className="sfd-bulk-actions">
               <button
                 type="button"
@@ -439,6 +492,16 @@ export function SearchableFilterDropdown({
         </div>
 
         <div className="sfd-option-list">
+          {sec.unrestricted && !queryActive && (
+            <CheckboxActions
+              {...sec.unrestricted}
+              all={state?.kind === 'checkbox' && state.mode === 'all'}
+              none={state?.kind === 'checkbox' && state.mode === 'custom' && selected.size === 0}
+              onChange={matchNone => setDraft(prev => ({
+                ...prev, [sec.id]: checkboxValue([], matchNone),
+              }))}
+            />
+          )}
           {filteredOptions.map((opt) => {
             const isExcluded = excluded.has(opt.value);
             const covered = sec.modelBrands && coveredByBrand(opt.value, brands, sec.modelBrands);
@@ -525,6 +588,12 @@ export function SearchableFilterDropdown({
         title={isActive ? `${label}: ${summary} (default: ${defaultSummary})` : `${label}: ${summary}`}
         onClick={() => (open ? closeDiscard(false) : openPopover())}
       >
+        {headerLabel && (
+          <span className="sfd-field-label">
+            <GlobalFilterIcon id={id} />
+            {headerLabel}
+          </span>
+        )}
         <span className="sfd-trigger-label">{summary}</span>
       </button>
 
@@ -590,6 +659,14 @@ export function SearchableFilterDropdown({
             )}
 
             <div ref={bodyRef} className="sfd-body">
+              {gear && !queryActive && (
+                <CheckboxActions
+                  label={gear.excluded.length ? 'All except excluded' : defaultSummary}
+                  all={!gear.matchNone && !gear.brands.length && !gear.models.length}
+                  none={gear.matchNone}
+                  onChange={matchNone => setDraft(prev => setGearInclusions(prev, matchNone))}
+                />
+              )}
               {!hasAnyVisibleContent ? (
                 <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
               ) : (
@@ -984,12 +1061,5 @@ export function SearchableFilterDropdown({
     </div>
   );
 
-  if (!headerLabel) return boxElement;
-
-  return (
-    <div className="sfd-field">
-      <span className="sfd-field-label">{headerLabel}</span>
-      {boxElement}
-    </div>
-  );
+  return headerLabel ? <div className="sfd-field">{boxElement}</div> : boxElement;
 }

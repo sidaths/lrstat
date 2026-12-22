@@ -23,6 +23,7 @@ import {
   Sun,
   Tags,
   Trash2,
+  Unplug,
   Upload,
   Wand2,
   Wrench,
@@ -76,7 +77,9 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
 ];
 
 function enabledMenuItems(menu: HTMLDivElement | null) {
-  return Array.from(menu?.querySelectorAll<HTMLElement>('button[role]:not(:disabled), a[role]') ?? []);
+  return Array.from(menu?.querySelectorAll<HTMLElement>(
+    'button[role="menuitem"]:enabled, button[role="menuitemradio"]:enabled, a[role="menuitem"]',
+  ) ?? []);
 }
 
 function GoogleMarkIcon() {
@@ -172,9 +175,9 @@ export function Header({
     }
 
     const arrow = key === 'ArrowDown' || key === 'ArrowUp';
-    if (!arrow && (!menuOpen || (key !== 'Home' && key !== 'End'))) return;
-    event.preventDefault();
     if (!menuOpen) {
+      if (!arrow) return;
+      event.preventDefault();
       focusLastOnOpen.current = key === 'ArrowUp';
       setMenuOpen(true);
       return;
@@ -182,6 +185,18 @@ export function Header({
 
     const items = enabledMenuItems(menuRef.current);
     const current = items.indexOf(document.activeElement as HTMLElement);
+    if (!arrow && key !== 'Home' && key !== 'End') {
+      if (!/^\p{L}$/u.test(key) || event.altKey || event.ctrlKey || event.metaKey) return;
+      const next = [...items.slice(current + 1), ...items.slice(0, current + 1)].find(
+        item => item.textContent?.trim().toLocaleLowerCase().startsWith(key.toLocaleLowerCase()),
+      );
+      if (next) {
+        event.preventDefault();
+        next.focus();
+      }
+      return;
+    }
+    event.preventDefault();
     if (key === 'Home' || (key === 'ArrowDown' && current < 0)) {
       items[0]?.focus();
     } else if (key === 'End' || (key === 'ArrowUp' && current < 0)) {
@@ -328,99 +343,231 @@ export function Header({
 
           {menuOpen && (
             <div ref={menuRef} className="header-menu" role="menu" aria-label="Catalog and workspace actions">
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="header-menu-item"
-                disabled={!metadata}
-                onClick={() => {
-                  closeMenu();
-                  onOpenCatalogInfo();
-                }}
-              >
-                <Info size={15} aria-hidden="true" />
-                <span>Catalog Info</span>
-              </button>
+              {metadata && (
+                <>
+                  <div role="group" aria-label="Current catalog">
+                    <div className="header-menu-label">Current catalog</div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item"
+                      onClick={() => {
+                        closeMenu();
+                        onOpenCatalogInfo();
+                      }}
+                    >
+                      <Info size={15} aria-hidden="true" />
+                      <span>Catalog Info</span>
+                    </button>
 
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="header-menu-item"
-                disabled={!metadata}
-                onClick={() => {
-                  closeMenu();
-                  onCopyViewLink();
-                }}
-              >
-                <Link2 size={15} aria-hidden="true" />
-                <span>Copy view link</span>
-              </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item"
+                      onClick={() => {
+                        closeMenu();
+                        onCopyViewLink();
+                      }}
+                    >
+                      <Link2 size={15} aria-hidden="true" />
+                      <span>Copy view link</span>
+                    </button>
 
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="header-menu-item"
-                disabled={!metadata}
-                onClick={() => {
-                  closeMenu();
-                  onDownloadParquet();
-                }}
-              >
-                <Download size={15} aria-hidden="true" />
-                <span>
-                  Download <code>.lrstat</code>
-                  {metadata?.parquetBytes
-                    ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
-                    : ''}
-                </span>
-              </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item header-menu-item-danger"
+                      onClick={() => {
+                        closeMenu();
+                        onClearSnapshot();
+                      }}
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                      <span>{isSampleCatalog ? 'Exit Sample Catalog' : 'Clear Cached Catalog'}</span>
+                    </button>
+                  </div>
+                  <div className="header-menu-divider" role="separator" />
+                </>
+              )}
 
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="header-menu-item header-menu-item-danger"
-                disabled={!metadata}
-                onClick={() => {
-                  closeMenu();
-                  onClearSnapshot();
-                }}
-              >
-                <Trash2 size={15} aria-hidden="true" />
-                <span>{isSampleCatalog ? 'Exit Sample Catalog' : 'Clear Cached Catalog'}</span>
-              </button>
+              <div role="group" aria-label="On this device">
+                <div className="header-menu-label">On this device</div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="header-menu-item"
+                  onClick={() => {
+                    closeMenu();
+                    onOpenImport();
+                  }}
+                >
+                  <FolderUp size={15} aria-hidden="true" />
+                  <span>Import catalog or snapshot…</span>
+                </button>
 
-              <div className="header-menu-divider" role="separator" />
+                {metadata && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="header-menu-item"
+                    onClick={() => {
+                      closeMenu();
+                      onDownloadParquet();
+                    }}
+                  >
+                    <Download size={15} aria-hidden="true" />
+                    <span>
+                      Download <code>.lrstat</code>
+                      {metadata?.parquetBytes
+                        ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
+                        : ''}
+                    </span>
+                  </button>
+                )}
 
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="header-menu-item"
-                onClick={() => {
-                  closeMenu();
-                  onExportWorkspace();
-                }}
-              >
-                <SlidersHorizontal size={15} aria-hidden="true" />
-                <span>Export Workspace</span>
-              </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="header-menu-item"
+                  onClick={() => {
+                    workspaceInputRef.current?.click();
+                  }}
+                >
+                  <Upload size={15} aria-hidden="true" />
+                  <span>Load Workspace</span>
+                </button>
 
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="header-menu-item"
-                onClick={() => {
-                  workspaceInputRef.current?.click();
-                }}
-              >
-                <Upload size={15} aria-hidden="true" />
-                <span>Load Workspace</span>
-              </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="header-menu-item"
+                  onClick={() => {
+                    closeMenu();
+                    onExportWorkspace();
+                  }}
+                >
+                  <SlidersHorizontal size={15} aria-hidden="true" />
+                  <span>Export Workspace</span>
+                </button>
+              </div>
+
+              {cloudConfigured && <div className="header-menu-divider" role="separator" />}
+              {cloudConfigured && (
+                <div role="group" aria-label={cloudProviderLabel}>
+                  <div className="header-menu-label">{cloudProviderLabel}</div>
+
+                  {!cloudAccount ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item"
+                      disabled={cloudStatus === 'signing_in' || cloudDisconnecting}
+                      onClick={() => {
+                        closeMenu();
+                        onCloudSignIn();
+                      }}
+                    >
+                      <GoogleMarkIcon />
+                      <span>{cloudStatus === 'signing_in' ? 'Signing in…' : 'Sign in with Google'}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <div className="header-menu-account">
+                        <CloudAvatar account={cloudAccount} size="sm" expired={cloudStatus === 'expired'} />
+                        <div className="header-menu-account-text">
+                          <div className="header-menu-account-name" title={cloudAccount.email || cloudAccount.displayName}>
+                            {cloudAccount.email || cloudAccount.displayName}
+                          </div>
+                          {cloudStatus === 'expired' && <div className="header-menu-account-sub">Session expired</div>}
+                        </div>
+                      </div>
+
+                      {cloudStatus === 'expired' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          tabIndex={-1}
+                          className="header-menu-item"
+                          onClick={() => {
+                            closeMenu();
+                            onCloudSignIn();
+                          }}
+                        >
+                          <RefreshCw size={15} aria-hidden="true" />
+                          <span>Reconnect {cloudProviderLabel}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        className="header-menu-item"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenCloudDialog('load');
+                        }}
+                      >
+                        <CloudDownload size={15} aria-hidden="true" />
+                        <span>Load from {cloudProviderLabel}…</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        className="header-menu-item"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenCloudDialog('save');
+                        }}
+                      >
+                        <CloudUpload size={15} aria-hidden="true" />
+                        <span>Save to {cloudProviderLabel}…</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        className="header-menu-item"
+                        disabled={cloudDisconnecting}
+                        onClick={() => {
+                          closeMenu();
+                          onCloudSignOut();
+                        }}
+                      >
+                        <LogOut size={15} aria-hidden="true" />
+                        <span>Sign out</span>
+                      </button>
+                      {cloudStatus === 'signed_in' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          tabIndex={-1}
+                          className="header-menu-item header-menu-item-danger"
+                          disabled={cloudDisconnecting}
+                          onClick={() => {
+                            closeMenu();
+                            onCloudDisconnect();
+                          }}
+                        >
+                          <Unplug size={15} aria-hidden="true" />
+                          <span>{cloudDisconnecting ? 'Disconnecting…' : 'Disconnect Google Drive'}</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="header-menu-divider" role="separator" />
 
@@ -497,118 +644,6 @@ export function Header({
                 <FileText size={15} aria-hidden="true" />
                 <span>Terms of Service</span>
               </a>
-
-              {cloudConfigured && (
-                <>
-                  <div className="header-menu-divider" role="separator" />
-
-                  {!cloudAccount ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      tabIndex={-1}
-                      className="header-menu-item"
-                      disabled={cloudStatus === 'signing_in' || cloudDisconnecting}
-                      onClick={() => {
-                        closeMenu();
-                        onCloudSignIn();
-                      }}
-                    >
-                      <GoogleMarkIcon />
-                      <span>{cloudStatus === 'signing_in' ? 'Signing in…' : 'Sign in with Google'}</span>
-                    </button>
-                  ) : (
-                    <>
-                      <div className="header-menu-account">
-                        <CloudAvatar account={cloudAccount} size="sm" expired={cloudStatus === 'expired'} />
-                        <div className="header-menu-account-text">
-                          <div className="header-menu-account-name">{cloudAccount.displayName}</div>
-                          <div className="header-menu-account-sub">
-                            {cloudStatus === 'expired'
-                              ? 'Session expired'
-                              : cloudAccount.email || cloudProviderLabel}
-                          </div>
-                        </div>
-                      </div>
-
-                      {cloudStatus === 'expired' && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          tabIndex={-1}
-                          className="header-menu-item"
-                          onClick={() => {
-                            closeMenu();
-                            onCloudSignIn();
-                          }}
-                        >
-                          <RefreshCw size={15} aria-hidden="true" />
-                          <span>Reconnect {cloudProviderLabel}</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex={-1}
-                        className="header-menu-item"
-                        onClick={() => {
-                          closeMenu();
-                          onOpenCloudDialog('save');
-                        }}
-                      >
-                        <CloudUpload size={15} aria-hidden="true" />
-                        <span>Save to {cloudProviderLabel}…</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex={-1}
-                        className="header-menu-item"
-                        onClick={() => {
-                          closeMenu();
-                          onOpenCloudDialog('load');
-                        }}
-                      >
-                        <CloudDownload size={15} aria-hidden="true" />
-                        <span>Load from {cloudProviderLabel}…</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex={-1}
-                        className="header-menu-item header-menu-item-danger"
-                        disabled={cloudDisconnecting}
-                        onClick={() => {
-                          closeMenu();
-                          onCloudSignOut();
-                        }}
-                      >
-                        <LogOut size={15} aria-hidden="true" />
-                        <span>Sign out</span>
-                      </button>
-                      {cloudStatus === 'signed_in' && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          tabIndex={-1}
-                          className="header-menu-item header-menu-item-danger"
-                          disabled={cloudDisconnecting}
-                          onClick={() => {
-                            closeMenu();
-                            onCloudDisconnect();
-                          }}
-                        >
-                          <LogOut size={15} aria-hidden="true" />
-                          <span>{cloudDisconnecting ? 'Disconnecting…' : 'Disconnect Google Drive'}</span>
-                        </button>
-                      )}
-                    </>
-                  )}
-                </>
-              )}
             </div>
           )}
 

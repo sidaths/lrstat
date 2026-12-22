@@ -24,7 +24,7 @@ export const reviewReasons = {
   camera: 'Cameras with the same display name have conflicting specifications.',
   cameraBrand: 'These cameras have no known brand.',
   cropFactor: 'These cameras have no known crop factor.',
-  lens: 'These lens reports still need identification.',
+  lens: 'Review lens identities and missing specifications.',
   lensBrand: 'These pending lens reports have no known brand.',
   country: 'These country names don’t match a region on the map.',
 };

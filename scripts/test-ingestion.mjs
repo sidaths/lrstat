@@ -1,3 +1,4 @@
+import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -95,7 +96,7 @@ async function checkCatalog(page) {
   // Include the scan, which has no camera. The copy, videos and invalid
   // capture stay outside the default population.
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
-  await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
+  await selectPreset(page, 'Camera Models / Year (100%)');
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
   const csv = await download(page, 'Download underlying data as CSV');
   assert.deepEqual(csv.toString().trim().split(/\r?\n/), [
@@ -154,7 +155,21 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     }
     await page.getByRole('button', { name: 'Import .lrcat or Open .lrstat' }).click();
     const dialog = page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' });
+    if (path === catalog && !recover) {
+      await page.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (...args) {
+          if (args[0]?.type !== 'ingest') return post.apply(this, args);
+          window.resumeScan = () => post.apply(this, args);
+        };
+      });
+    }
     await dialog.locator('input[type=file]').setInputFiles(path);
+    if (path === catalog && !recover) {
+      await dialog.getByRole('heading', { name: 'Importing Lightroom Catalog' }).waitFor();
+      assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Opening Lightroom catalog');
+      await page.evaluate(() => window.resumeScan());
+    }
     if (recover) {
       const retry = page.getByRole('button', { name: 'Open temporarily' });
       await retry.waitFor();

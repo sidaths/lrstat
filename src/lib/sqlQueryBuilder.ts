@@ -1,3 +1,9 @@
+import {
+  canLimitExplorerCategories,
+  explorerLimitTarget,
+  normalizeLimitCount,
+  normalizeLimitPercentile,
+} from './explorerRules';
 import type {
   CleanupRules,
   FieldCleanupRules,
@@ -26,6 +32,12 @@ import {
   SHUTTER_BUCKET_CUTOFFS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
+import {
+  LENS_APERTURE_TYPE_ORDER,
+  LENS_FOCAL_CLASS_ORDER,
+  LENS_SPEED_ORDER,
+  LENS_TYPE_ORDER,
+} from './lensSpecsParser';
 
 export const EDIT_FEATURE_DEFS: readonly {
   key: EditFeatureKey;
@@ -94,6 +106,18 @@ export function createDefaultFilters(): GlobalFilters {
     excludedLenses: [],
     lensesMatchNone: false,
     lensBrands: [],
+    lensTypes: [],
+    lensTypesMatchNone: false,
+    lensSpeedClasses: [],
+    lensSpeedClassesMatchNone: false,
+    lensApertureTypes: [],
+    lensApertureTypesMatchNone: false,
+    lensFocalClasses: [],
+    lensFocalClassesMatchNone: false,
+    lensFocalCoverages: [],
+    lensFocalCoveragesMatchNone: false,
+    lensTraits: [],
+    lensTraitsMatchNone: false,
     countries: [],
     countriesMatchNone: false,
     fileFormats: [],
@@ -121,9 +145,12 @@ export function createDefaultFilters(): GlobalFilters {
     locationBounds: null,
     focalLengthBucket: null,
     focalLength35mmBucket: null,
-    apertureBucket: null,
-    isoBucket: null,
-    shutterBucket: null,
+    apertureBuckets: [],
+    apertureBucketsMatchNone: false,
+    isoBuckets: [],
+    isoBucketsMatchNone: false,
+    shutterBuckets: [],
+    shutterBucketsMatchNone: false,
     keyword: null,
     collection: null,
     shootName: null,
@@ -288,18 +315,19 @@ export function buildLensContextSql(
   rules: CleanupRules, decisions: readonly LensDecision[] = [], forReview = false
 ): string {
   const choices = decisions.filter(d => d.enabled);
-  // In review the committed decision IDs already include body and date
-  // scope. Count those groups once, independently of any pending mapping.
+  const scoped = choices.length > 0;
+  // Group focal observations only after the same scope join that assigns
+  // identities in photos_clean. Review uses already committed decision IDs.
   const observed = forReview
     ? `SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
          lens_decision_id AS choice_id, COUNT(*) AS n FROM photos_clean GROUP BY ALL`
-    : choices.length
-    ? `WITH ${validatedCaptureSql()}
-       SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
-         COALESCE(lens_raw, '') AS lens_raw, scope.choice_id
-       FROM validated_capture p LEFT ${buildLensScopeJoin(choices, 'p.capture_date')}`
-    : `SELECT DISTINCT COALESCE(camera_raw, '') AS camera_raw,
-         COALESCE(lens_raw, '') AS lens_raw, NULL::VARCHAR AS choice_id FROM photos_raw`;
+    : `${scoped ? `WITH ${validatedCaptureSql()}` : ''}
+       SELECT COALESCE(camera_raw, '') AS camera_raw, COALESCE(lens_raw, '') AS lens_raw,
+         ${scoped ? 'scope.choice_id' : 'NULL::VARCHAR AS choice_id'},
+         MIN(focal_length) FILTER (WHERE isfinite(focal_length) AND focal_length > 0) AS min_f,
+         MAX(focal_length) FILTER (WHERE isfinite(focal_length) AND focal_length > 0) AS max_f
+       FROM ${scoped ? `validated_capture p LEFT ${buildLensScopeJoin(choices, 'p.capture_date')}` : 'photos_raw'}
+       GROUP BY ALL`;
   const lensRxExpr = buildRegexListSql('lens_raw', rules.lens.regexes);
   const { model, brand } = lensExpressions(rules, forReview);
   return `WITH
@@ -331,7 +359,7 @@ SELECT
   lm.lens AS model,
   ${forReview
     ? `lm.rx_val AS key, lm.mid_lens AS mid, ${brand} AS "patternIndex", p.n AS count`
-    : `COALESCE(ab.to_val, ${brand}) AS brand`}
+    : `COALESCE(ab.to_val, ${brand}) AS brand, p.min_f, p.max_f`}
 FROM (${observed}) p
 JOIN lens_clean lm ON lm.lens_raw = p.lens_raw
 ${forReview
@@ -474,9 +502,21 @@ SELECT
   lm.brand_source AS lens_brand_source,
   lm.reason AS lens_reason,
   lm.decision_id AS lens_decision_id,
+  lm.lens_map_id,
   ctm.country,
   cm_db.camera_brand,
   lm.lens_brand,
+  COALESCE(lm.lens_type, 'Unknown') AS lens_type,
+  lm.lens_focal_min,
+  lm.lens_focal_max,
+  COALESCE(lm.lens_focal_class, 'Unknown') AS lens_focal_class,
+  COALESCE(lm.lens_focal_classes, []::VARCHAR[]) AS lens_focal_classes,
+  lm.lens_max_aperture_wide,
+  lm.lens_max_aperture_tele,
+  COALESCE(lm.lens_speed_class, 'Unknown') AS lens_speed_class,
+  COALESCE(lm.lens_aperture_type, 'Unknown') AS lens_aperture_type,
+  COALESCE(lm.lens_traits, []::VARCHAR[]) AS lens_traits,
+  COALESCE(lm.lens_spec_source, 'unmatched') AS lens_spec_source,
   cm_db.crop_factor AS sensor_crop_factor,
   COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source,
   COALESCE(cm_db.camera_mount, 'Unknown') AS camera_mount,
@@ -563,6 +603,34 @@ function gearClauses(
   return clauses;
 }
 
+const LENS_SPEC_FACETS = [
+  { key: 'lensTypes', none: 'lensTypesMatchNone', column: 'lens_type' },
+  { key: 'lensSpeedClasses', none: 'lensSpeedClassesMatchNone', column: 'lens_speed_class' },
+  { key: 'lensApertureTypes', none: 'lensApertureTypesMatchNone', column: 'lens_aperture_type' },
+  { key: 'lensFocalClasses', none: 'lensFocalClassesMatchNone', column: 'lens_focal_class' },
+  { key: 'lensFocalCoverages', none: 'lensFocalCoveragesMatchNone', column: 'lens_focal_classes', many: true },
+  { key: 'lensTraits', none: 'lensTraitsMatchNone', column: 'lens_traits', many: true },
+] as const;
+
+type LensSpecFacet = typeof LENS_SPEC_FACETS[number];
+const LENS_SPEC_DEFAULTS = Object.fromEntries(LENS_SPEC_FACETS.flatMap(
+  ({ key, none }) => [[key, []], [none, false]] as const,
+));
+
+
+function lensSpecClauses(filters: GlobalFilters, omitted?: LensSpecFacet['key']): string[] {
+  return LENS_SPEC_FACETS.flatMap((facet) => {
+    if (facet.key === omitted) return [];
+    if (filters[facet.none]) return ['1 = 0'];
+    const values = filters[facet.key].map(sqlQuote);
+    if (!values.length) return [];
+    if ('many' in facet) {
+      return [`(${values.map(value => `list_contains(${facet.column}, ${value})`).join(' OR ')})`];
+    }
+    return [`${facet.column} IN (${values.join(', ')})`];
+  });
+}
+
 export function buildWhereClause(filters: GlobalFilters): string {
   const clauses = buildPopulationClauses(filters);
   if (filters.media === 'photos') {
@@ -598,7 +666,10 @@ export function buildWhereClause(filters: GlobalFilters): string {
     filters.ratingsMatchNone ||
     filters.picksMatchNone ||
     filters.colorLabelsMatchNone ||
-    filters.editFeaturesMatchNone
+    filters.editFeaturesMatchNone ||
+    filters.apertureBucketsMatchNone ||
+    filters.isoBucketsMatchNone ||
+    filters.shutterBucketsMatchNone
   ) {
     clauses.push('1 = 0');
   }
@@ -613,6 +684,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push(`camera_mount IN (${filters.cameraMounts.map(sqlQuote).join(', ')})`);
   }
   clauses.push(...gearClauses('lens', filters.lenses, filters.lensBrands, filters.excludedLenses));
+  clauses.push(...lensSpecClauses(filters));
   if (filters.countries.length > 0) {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
   }
@@ -671,14 +743,14 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.focalLength35mmBucket) {
     clauses.push(`focal_length_35mm_bucket = ${sqlQuote(filters.focalLength35mmBucket)}`);
   }
-  if (filters.apertureBucket) {
-    clauses.push(`aperture_bucket = ${sqlQuote(filters.apertureBucket)}`);
+  if (filters.apertureBuckets.length > 0) {
+    clauses.push(`aperture_bucket IN (${filters.apertureBuckets.map(sqlQuote).join(', ')})`);
   }
-  if (filters.isoBucket) {
-    clauses.push(`iso_bucket = ${sqlQuote(filters.isoBucket)}`);
+  if (filters.isoBuckets.length > 0) {
+    clauses.push(`iso_bucket IN (${filters.isoBuckets.map(sqlQuote).join(', ')})`);
   }
-  if (filters.shutterBucket) {
-    clauses.push(`shutter_bucket = ${sqlQuote(filters.shutterBucket)}`);
+  if (filters.shutterBuckets.length > 0) {
+    clauses.push(`shutter_bucket IN (${filters.shutterBuckets.map(sqlQuote).join(', ')})`);
   }
   if (filters.keyword) {
     clauses.push(`list_contains(keywords, ${sqlQuote(filters.keyword)})`);
@@ -702,6 +774,31 @@ export function buildFacetCondition(
   return `(${where.replace(/^WHERE\s+/i, '')})`;
 }
 
+export function buildLensFacetOptionsSql(filters: GlobalFilters, baseScope: string): string {
+  const photoCondition = buildFacetCondition(filters, LENS_SPEC_DEFAULTS);
+  const columns = LENS_SPEC_FACETS.map(facet =>
+    `COALESCE(lm.${facet.column}, ${'many' in facet ? '[]::VARCHAR[]' : "'Unknown'"}) AS ${facet.column}`);
+  const optionRows = LENS_SPEC_FACETS.map(facet => {
+    const value = 'many' in facet ? `UNNEST(${facet.column})` : facet.column;
+    const requirements = lensSpecClauses(filters, facet.key).join(' AND ') || 'TRUE';
+    return `SELECT '${facet.key}' AS facet, ${value} AS value,
+      CASE WHEN ${requirements} THEN photo_count ELSE 0 END AS count FROM lens_facets`;
+  });
+  // Count base photos once. All optical attributes are constant per scoped
+  // lens identity, so selected lenses and array membership can be counted
+  // on the small grouped result before the option totals are assembled.
+  return `WITH lens_facet_counts AS (
+    SELECT lens_map_id, COUNT(*) FILTER (WHERE ${photoCondition}) AS photo_count
+    FROM photos_clean WHERE ${baseScope} GROUP BY lens_map_id
+  ), lens_facets AS MATERIALIZED (
+    SELECT photo_count, ${columns.join(', ')}
+    FROM lens_facet_counts LEFT JOIN lens_map lm USING (lens_map_id)
+  )
+  SELECT facet, value, SUM(count)::BIGINT AS count FROM (
+    ${optionRows.join('\n    UNION ALL\n    ')}
+  ) GROUP BY facet, value ORDER BY count DESC, value ASC`;
+}
+
 function buildBucketSortCase(colSql: string, order: readonly string[]): string {
   const whens = order
     .map((label, idx) => `WHEN ${sqlQuote(label)} THEN ${idx}`)
@@ -713,7 +810,7 @@ export interface DimensionSpec {
   selectExpr: string;
   orderExpr: string;
   unnestAlias?: string;
-  unnestColumn?: 'keywords' | 'collections';
+  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits';
   unknownFilterExpr?: string;
 }
 
@@ -807,6 +904,46 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: 'lens_brand',
         orderExpr: `${alias}`,
         unknownFilterExpr: "lens_brand != 'Unknown'",
+      };
+    case 'lens_type':
+      return {
+        selectExpr: 'lens_type',
+        orderExpr: buildBucketSortCase(alias, LENS_TYPE_ORDER),
+        unknownFilterExpr: "lens_type != 'Unknown'",
+      };
+    case 'lens_speed_class':
+      return {
+        selectExpr: 'lens_speed_class',
+        orderExpr: buildBucketSortCase(alias, LENS_SPEED_ORDER),
+        unknownFilterExpr: "lens_speed_class != 'Unknown'",
+      };
+    case 'lens_aperture_type':
+      return {
+        selectExpr: 'lens_aperture_type',
+        orderExpr: buildBucketSortCase(alias, LENS_APERTURE_TYPE_ORDER),
+        unknownFilterExpr: "lens_aperture_type != 'Unknown'",
+      };
+    case 'lens_focal_class':
+      return {
+        selectExpr: 'lens_focal_class',
+        orderExpr: buildBucketSortCase(alias, LENS_FOCAL_CLASS_ORDER),
+        unknownFilterExpr: "lens_focal_class != 'Unknown'",
+      };
+    case 'lens_focal_coverage':
+      return {
+        selectExpr: 'lcov_unnest',
+        orderExpr: buildBucketSortCase(alias, LENS_FOCAL_CLASS_ORDER),
+        unnestAlias: 'lcov_unnest',
+        unnestColumn: 'lens_focal_classes',
+        unknownFilterExpr: "lcov_unnest IS NOT NULL AND lcov_unnest != ''",
+      };
+    case 'lens_trait':
+      return {
+        selectExpr: 'ltrait_unnest',
+        orderExpr: `${alias}`,
+        unnestAlias: 'ltrait_unnest',
+        unnestColumn: 'lens_traits',
+        unknownFilterExpr: "ltrait_unnest IS NOT NULL AND ltrait_unnest != ''",
       };
     case 'focal_length_bucket':
       return {
@@ -993,7 +1130,8 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
 function buildFromWithUnnest(
   whereSql: string,
   specs: DimensionSpec[],
-  extraConditions: string[]
+  extraConditions: string[],
+  preserveEmptyList?: string
 ): string {
   const unnestCols = new Map<string, string>();
   for (const s of specs) {
@@ -1008,7 +1146,8 @@ function buildFromWithUnnest(
     // UNNESTs in one SELECT would zip keywords and collections by position.
     let source = `photos_clean ${whereSql}`;
     for (const [col, alias] of unnestCols.entries()) {
-      source = `(SELECT *, UNNEST(${col}) AS ${alias} FROM ${source})`;
+      const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
+      source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
     }
     return `FROM ${source}${extraConditions.length ? ` WHERE ${extraConditions.join(' AND ')}` : ''}`;
   }
@@ -1022,13 +1161,15 @@ function buildFromWithUnnest(
   return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
 }
 
-function topFractionSql(config: ExplorerChartConfig): string {
-  const pct = Math.max(50, Math.min(99, Math.round(config.topPercentile ?? 90)));
+function topFractionSql(percentile?: number): string {
+  const pct = normalizeLimitPercentile(percentile);
   return (pct / 100).toFixed(4);
 }
 
 function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
-  const topN = Math.max(2, Math.min(50, config.topN));
+  const topN = normalizeLimitCount(config.topN, 'series');
+  // Missing data gets its own stack and does not use the budget for named series.
+  const namedSeries = config.showUnknownBreakdown ? "WHERE b_raw != 'Unknown'" : '';
   const counts = `series_counts AS (
   SELECT b_raw, COUNT(*) AS cnt
   FROM base
@@ -1049,11 +1190,12 @@ series_ranked AS (
       0
     ) AS prev_cum
   FROM series_counts
+  ${namedSeries}
 ),
 top_series AS (
   SELECT b_raw
   FROM series_ranked
-  WHERE prev_cum < total_cnt * ${topFractionSql(config)}
+  WHERE prev_cum < total_cnt * ${topFractionSql(config.topPercentile)}
   ORDER BY cnt DESC, b_raw ASC
   LIMIT 50
 )`
@@ -1061,14 +1203,42 @@ top_series AS (
 top_series AS (
   SELECT b_raw
   FROM series_counts
+  ${namedSeries}
   ORDER BY cnt DESC, b_raw ASC
   LIMIT ${topN}
 )`;
 }
 
-// The visible series and their exact medians must use identical filters,
-// ranking and remainder membership. NULL identifies the remainder. A missing
-// raw breakdown value also falls into it, along with the non-retained names.
+function buildBreakdownInput(
+  config: ExplorerChartConfig, whereSql: string, xSpec: DimensionSpec, bSpec: DimensionSpec
+): { fromSql: string; breakdown: string } {
+  const conditions: string[] = [];
+  if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
+  if (config.hideUnknown && !config.showUnknownBreakdown && bSpec.unknownFilterExpr) {
+    conditions.push(bSpec.unknownFilterExpr);
+  }
+  const preserveEmptyList = config.showUnknownBreakdown ? bSpec.unnestColumn : undefined;
+  const validBreakdown = bSpec.unknownFilterExpr ?? `NULLIF(${bSpec.selectExpr}, '') IS NOT NULL`;
+  return {
+    fromSql: buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions, preserveEmptyList),
+    breakdown: config.showUnknownBreakdown
+      ? `CASE WHEN ${validBreakdown} THEN ${bSpec.selectExpr} ELSE 'Unknown' END`
+      : bSpec.selectExpr,
+  };
+}
+
+// NULL identifies the remainder after ranking. Keep this expression shared by
+// charts and medians so the same names contribute to both.
+function bucketedSeriesSql(config: ExplorerChartConfig): string {
+  const retainUnknown = config.showUnknownBreakdown ? "b_raw = 'Unknown' OR " : '';
+  return `bucketed AS (
+  SELECT
+    * EXCLUDE (b_raw),
+    CASE WHEN ${retainUnknown}b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
+  FROM base
+)`;
+}
+
 function buildBreakdownCtes(
   config: ExplorerChartConfig,
   whereSql: string,
@@ -1076,24 +1246,16 @@ function buildBreakdownCtes(
   bSpec: DimensionSpec,
   columns: string
 ): string {
-  const conditions = config.hideUnknown
-    ? [xSpec.unknownFilterExpr, bSpec.unknownFilterExpr].filter((expr): expr is string => !!expr)
-    : [];
-  const fromSql = buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions);
+  const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
   return `
 WITH base AS (
   SELECT
-    ${bSpec.selectExpr} AS b_raw,
+    ${breakdown} AS b_raw,
     ${columns}
   ${fromSql}
 ),
 ${buildTopSeriesCtesSql(config)},
-bucketed AS (
-  SELECT
-    * EXCLUDE (b_raw),
-    CASE WHEN b_raw IN (SELECT b_raw FROM top_series) THEN b_raw END AS series_val
-  FROM base
-)`;
+${bucketedSeriesSql(config)}`;
 }
 
 // Label the remainder after grouping. Pick the first available label across
@@ -1115,24 +1277,6 @@ remainder_label AS (
   ORDER BY i
   LIMIT 1
 )`;
-}
-
-function isCalendarAxis(dim: DimensionKey): boolean {
-  return dim === 'year' || dim === 'year_month';
-}
-
-/** Keep Explorer controls in sync with what the query actually ranks. */
-export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'categories' | null {
-  const { chartType, xDim, breakdownDim } = config;
-  if (chartType === 'heatmap') return null;
-  if (breakdownDim !== 'none' && breakdownDim !== xDim) return 'series';
-  if (
-    chartType === 'world_map' || chartType === 'table' || isCalendarAxis(xDim) ||
-    xDim === 'month' || xDim === 'day_of_week' || xDim === 'hour' ||
-    xDim === 'crop_factor' || xDim === 'sensor_format' || xDim === 'camera_type' ||
-    xDim.endsWith('_bucket')
-  ) return null;
-  return 'categories';
 }
 
 // A photo can contribute to several X categories or to several labels
@@ -1190,17 +1334,19 @@ export function buildExplorerQuery(
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
   const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
   const sortDirection = sortOrder === 'metric_desc' || sortOrder === 'dim_desc' ? 'DESC' : 'ASC';
+  const orderCategories = (metric: string, dimension: DimensionSpec, label = 'x_val') =>
+    `${sortByMetric ? metric : dimension.orderExpr} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
-    const rankCategories = !isCumulative && explorerLimitTarget(config) === 'categories';
+    const rankCategories =
+      !isCumulative && explorerLimitTarget(config) === 'categories' && config.topMode !== 'all';
     const limitSql = rankCategories
-      ? `LIMIT ${Math.max(1, Math.min(50, Math.trunc(config.topN)))}`
+      ? `LIMIT ${normalizeLimitCount(config.topN, 'categories')}`
       : pageLimit;
 
-    const sortExpr = sortByMetric ? 'metric_val' : xSpec.orderExpr;
-    const orderBy = `${sortExpr} ${sortDirection} NULLS LAST, x_val ASC NULLS LAST`;
+    const orderBy = orderCategories('metric_val', xSpec);
 
     // Both limits describe a subset of the same filtered population. The
     // percentile query has already removed categories by the final SELECT.
@@ -1248,7 +1394,7 @@ ranked AS (
 ),
 filtered AS (
   SELECT * FROM ranked
-  WHERE prev_cum < total_cnt * ${topFractionSql(config)}
+  WHERE prev_cum < total_cnt * ${topFractionSql(config.topPercentile)}
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
 )` : '';
@@ -1285,9 +1431,13 @@ ORDER BY ${orderBy}
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
   const aggregateSortMetric = sortByMetric && kind !== 'count' && kind !== 'share';
-  const metricOrder = `${aggregateSortMetric ? 'x_metric' : 'x_total'} ${sortDirection} NULLS LAST`;
-  const xOrderExpr = sortByMetric ? metricOrder : `${bOrderSpec.orderExpr} ${sortDirection} NULLS LAST`;
-  const rankUniqueEntries = bSpec.unnestColumn !== undefined && sortByMetric;
+  const xMetric = aggregateSortMetric ? 'x_metric' : 'x_total';
+  const xOrderExpr = orderCategories(xMetric, bOrderSpec, 'b.x_val');
+  const canRankX = !isCumulative && canLimitExplorerCategories(config);
+  const useXPercentile = canRankX && config.xTopMode === 'percentile';
+  const useXCount = canRankX && !useXPercentile && config.xTopN !== undefined;
+  const rankXCategories = useXPercentile || useXCount;
+  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByMetric || rankXCategories);
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
@@ -1325,25 +1475,83 @@ FROM periods b
 CROSS JOIN series s
 LEFT JOIN period_counts c ON c.x_val IS NOT DISTINCT FROM b.x_val
   AND c.series_val IS NOT DISTINCT FROM s.series_val
-ORDER BY ${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('s')}
+ORDER BY ${xOrderExpr}, row_count DESC, ${seriesOrder('s')}
 ${pageLimit}
 `.trim();
   }
 
-  // Top N ranks series only. A dimension sort needs no second aggregation.
-  // Keyword and collection breakdowns can repeat an entry within one X value.
-  // Keep those memberships in the series while ranking X by unique entries.
-  const xRankSource = rankUniqueEntries
-    ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
-    : 'base';
-  const ranked = sortByMetric ? `
+  let ranked: string;
+  if (rankXCategories) {
+    const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
+    const xRankSource = rankUniqueEntries
+      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM raw_base)'
+      : 'raw_base';
+    const xTotalsCte = `x_totals AS (
+  SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
+  FROM ${xRankSource}
+  GROUP BY x_val
+)`;
+    const topXCte = useXPercentile
+      ? `x_ranked AS (
+  SELECT
+    x_val,
+    x_total,
+    SUM(x_total) OVER () AS total_cnt,
+    COALESCE(
+      SUM(x_total) OVER (
+        ORDER BY x_total DESC, x_val ASC NULLS LAST
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ),
+      0
+    ) AS prev_cum
+  FROM x_totals
+),
+top_x AS (
+  SELECT x_val
+  FROM x_ranked
+  WHERE prev_cum < total_cnt * ${topFractionSql(config.xTopPercentile)}
+  ORDER BY x_total DESC, x_val ASC NULLS LAST
+  LIMIT 50
+)`
+      : `top_x AS (
+  SELECT x_val
+  FROM x_totals
+  ORDER BY ${orderCategories(xMetric, xSpec)}
+  LIMIT ${normalizeLimitCount(config.xTopN!, 'categories')}
+)`;
+    ranked = `
+WITH raw_base AS (
+  SELECT
+    ${breakdown} AS b_raw,
+    ${columns.join(', ')}
+  ${fromSql}
+),
+${xTotalsCte},
+${topXCte},
+base AS (
+  SELECT rb.*
+  FROM raw_base rb
+  SEMI JOIN top_x tx ON rb.x_val IS NOT DISTINCT FROM tx.x_val
+),
+${buildTopSeriesCtesSql(config)},
+${bucketedSeriesSql(config)},
+${remainderLabelCtes(config.breakdownDim)}`;
+  } else {
+    // Top N ranks series only. A dimension sort needs no second aggregation.
+    // Keyword and collection breakdowns can repeat an entry within one X value.
+    // Keep those memberships in the series while ranking X by unique entries.
+    const xRankSource = rankUniqueEntries
+      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
+      : 'base';
+    ranked = sortByMetric ? `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
 )` : breakdownCtes;
-  const orderBy = `${xOrderExpr}, b.x_val ASC NULLS LAST, row_count DESC, ${seriesOrder('b')}`;
+  }
+  const orderBy = `${xOrderExpr}, row_count DESC, ${seriesOrder('b')}`;
   const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
   const cells = `

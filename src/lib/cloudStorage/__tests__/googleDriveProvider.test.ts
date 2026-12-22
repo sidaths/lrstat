@@ -123,6 +123,27 @@ describe('GoogleDriveProvider', () => {
     });
   });
 
+  it('uses the full lifetime returned by Google without extending it on reload', async () => {
+    const storage = createMemoryStorage();
+    const issued = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(issued);
+    installMockGis({ access_token: 'test-token', expires_in: 735 });
+    const options = {
+      clientId: 'test-client-id', session: new DriveSession(storage), useXhrUpload: false,
+      fetchFn: async () => Response.json({ user: { emailAddress: 'ada@example.com' } }),
+    };
+    const session = await new GoogleDriveProvider(options).signIn();
+    expect(session.expiresAt).toBe(issued + 735_000);
+
+    now.mockReturnValue(issued + 734_999);
+    const reloaded = new DriveSession(storage);
+    expect(reloaded.getSnapshot().session?.expiresAt).toBe(session.expiresAt);
+    now.mockReturnValue(issued + 735_000);
+    const expired = reloaded.sync();
+    expect(expired.session).toBeNull();
+    expect(expired.account?.email).toBe('ada@example.com');
+  });
+
   it('restores the remembered account after expiry and uses login_hint on reconnect', async () => {
     const storage = createMemoryStorage();
     storage.setItem(

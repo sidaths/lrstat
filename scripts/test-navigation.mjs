@@ -1,3 +1,4 @@
+import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -7,6 +8,8 @@ import { createServer } from 'vite';
 let server, browser, origin;
 before(async () => {
   server = await createServer({
+    // Parallel browser suites must not replace one another's optimized modules.
+    cacheDir: 'node_modules/.vite-tests/navigation',
     define: { 'import.meta.env.VITE_GOOGLE_CLIENT_ID': '""' },
     server: { host: '127.0.0.1', port: 0, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
@@ -197,13 +200,13 @@ test('a bookmark survives first import and reload, and sample links leave the ca
   await button(page, 'Reset all filters').click();
   assert.equal(hash(page), '#/gear');
   await page.goBack();
-  await button(page, 'Reset all filters').waitFor();
+  await page.getByRole('button', { name: 'Reset all filters', disabled: false }).waitFor();
   await page.goBack();
   await total(page, '532');
   await page.goForward();
   await active(page, 'Gear & Optics');
   await page.goForward();
-  await button(page, 'Reset all filters').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Reset all filters', disabled: true }).waitFor();
   assert.equal(hash(page), '#/gear');
 
   await page.goto(origin + '/#/overview?sample=1&vc=1');
@@ -362,7 +365,7 @@ test('Explorer clears search before closing and restores the selected highlight'
   await search.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await listbox.waitFor({ state: 'hidden' });
-  await button(page, 'Primary Dimension (X)').and(page.locator(':focus')).waitFor();
+  await button(page, 'Primary Dimension').and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
 
   await trigger.press('Enter');
@@ -409,7 +412,7 @@ test('tapping the mobile dropdown sheet backdrop does not click through to under
   await backdrop.waitFor({ state: 'hidden' });
   await trigger.and(page.locator(':focus')).waitFor();
   assert.equal(await backdrop.count(), 0);
-  assert.equal(await page.locator('[aria-expanded="true"]').count(), 0);
+  assert.equal(await page.locator('[aria-haspopup="listbox"][aria-expanded="true"]').count(), 0);
 });
 
 test('only the latest pending filter change refreshes the menus', async t => {
@@ -544,7 +547,7 @@ test('a bad parameter does not lose a valid filter and missing values can be edi
   await page.locator('[data-filter-id="camera"] .sfd-trigger').click();
   await page.goBack();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await button(page, 'Reset all filters').waitFor();
+  await page.getByRole('button', { name: 'Reset all filters', disabled: false }).waitFor();
   assert.match(hash(page), /cbrand=Unavailable/);
 });
 
@@ -683,6 +686,85 @@ test('Culling updates its eight cards with one summary query per filter change',
   assert.equal(await videos.locator('.kpi-sub').innerText(), 'Detected in 12.9%');
 });
 
+for (const [dimension, title, filter] of [
+  ['keyword', 'Top Keywords', 'kw'], ['collection', 'Top Collections', 'col'],
+]) {
+  test(`Culling ${title} preserves ranked totals and filter clicks across capture years`, async t => {
+    const page = await start(t, '#/culling?sample=1');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await total(page, '3,415');
+    const card = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    });
+    const plot = card.locator('.chart-host');
+    let core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    t.after(() => core.dispose());
+    const readStack = async host => {
+      const stack = await page.waitForFunction(({ el, core: { echarts } }) => {
+        const option = echarts.getInstanceByDom(el)?.getOption();
+        if (!option?.series?.length || el.style.opacity !== '1') return false;
+        return {
+          labels: option.yAxis[0].data,
+          series: option.series.map(({ name, stack, data }) => ({ name, stack, data })),
+        };
+      }, { el: await host.elementHandle(), core });
+      return stack.jsonValue();
+    };
+
+    const expected = await page.evaluate(async xDim => {
+      const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+      const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+      const rows = await duckdbEngine.queryExplorer({
+        chartType: 'hbar', xDim, yDim: 'month', breakdownDim: 'none', metric: 'count',
+        topN: 18, sortOrder: 'metric_desc', hideUnknown: true,
+      }, createDefaultFilters());
+      return rows.map(row => [row.x_val, row.metric_val]);
+    }, dimension);
+    const source = await readStack(plot);
+    assert.deepEqual(source.series.map(series => series.name),
+      ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
+    assert.ok(source.series.every(series => series.stack === 'total'));
+    assert.deepEqual(source.labels.map((label, index) => [
+      label, source.series.reduce((sum, series) => sum + series.data[index], 0),
+    ]).reverse(), expected);
+
+    const category = expected[0][0];
+    for (const selected of [category, null]) {
+      await plot.scrollIntoViewIfNeeded();
+      const hit = await page.waitForFunction(({ el, core: { echarts }, category }) => {
+        const chart = echarts.getInstanceByDom(el);
+        const option = chart?.getOption();
+        const index = option?.yAxis?.[0]?.data?.indexOf(category) ?? -1;
+        if (index < 0 || el.style.opacity !== '1' || !chart.getZr().animation.isFinished()) return false;
+        const positive = option.series.map(series => series.data[index]).filter(value => value > 0);
+        const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [positive[0] + positive[1] / 2, index]);
+        const rect = el.getBoundingClientRect();
+        return { x: rect.left + x, y: rect.top + y };
+      }, { el: await plot.elementHandle(), core, category });
+      const { x, y } = await hit.jsonValue();
+      await page.mouse.click(x, y);
+      await page.waitForFunction(({ filter, selected }) =>
+        new URLSearchParams(location.hash.split('?')[1]).get(filter) === selected, { filter, selected });
+      assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), null);
+    }
+
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    const params = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(params.get('e.type'), 'stacked_hbar');
+    assert.equal(params.get('e.x'), dimension);
+    assert.equal(params.get('e.by'), 'year');
+    assert.equal(params.get('e.xtop'), '18');
+    assert.equal(params.get('e.top'), '50');
+    assert.equal(params.get('e.bunk'), '1');
+    const explorer = page.locator('.explorer-layout .chart-host');
+    assert.deepEqual(await readStack(explorer), source);
+    await core.dispose();
+    await page.reload();
+    core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    assert.deepEqual(await readStack(explorer), source);
+  });
+}
+
 test('one Explorer gesture adds one entry and Back restores the original Culling measure', async t => {
   const page = await start(t, '#/culling?sample=1');
   await page.getByRole('group', { name: 'Camera Model rate' }).getByText('3★+').click();
@@ -717,6 +799,217 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   assert.equal(hash(page), source);
   await page.reload();
   await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
+});
+
+test('Explorer stack scale shares count rows and keeps orientation, limits and history', async t => {
+  const page = await start(t, '?perf=1#/explorer?sample=1&e.type=stacked_hbar&e.x=lens&e.top=4&e.xtop=3&media=all');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  await selected('Count');
+  await button(page, 'Show underlying data table').click();
+  const rows = page.locator('.explorer-layout table tbody');
+  await rows.locator('tr').first().waitFor();
+  const counts = await rows.textContent();
+  const original = hash(page);
+  await page.evaluate(() => window.__lrstatPerf.reset());
+  await button(scale, '100%').click();
+  await selected('100%');
+  const normalized = hash(page);
+  assert.equal(normalized, original.replace('stacked_hbar', 'stacked_hbar_100'));
+  assert.equal(await rows.textContent(), counts);
+  assert.equal(await scale.evaluate(el => el.closest('.card-toolbar').scrollWidth <= el.closest('.card-toolbar').clientWidth), true);
+  const queries = await page.evaluate(() => window.__lrstatPerf.getReport().queries);
+  assert.equal(queries.filter(q => q.name.startsWith('explorer:')).length, 0);
+  await page.goBack();
+  await selected('Count');
+  assert.equal(hash(page), original);
+  await page.goForward();
+  assert.equal(hash(page), normalized);
+  // The diagnostics overlay obscures Save at phone widths. Reload the
+  // same chart without it once the query assertions are complete.
+  await page.evaluate(() => history.replaceState(history.state, '', location.pathname + location.hash));
+  await page.reload();
+  await selected('100%');
+  await page.locator('#exp-save-title').fill('Lens shares');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  await button(page, 'Open Lens shares in Chart Explorer').click();
+  await selected('100%');
+  assert.equal(hash(page), normalized);
+});
+
+test('Explorer offers a vertical scale only for counts with a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  await button(scale, 'Count').click();
+  assert.match(hash(page), /e.type=stacked_bar(?:&|$)/);
+  await button(scale, '100%').click();
+  assert.doesNotMatch(hash(page), /e.type=/); // Vertical 100% is the default.
+  for (const state of ['e.type=stacked_bar&e.by=none', 'e.m=pct', 'e.m=total_megapixels']) {
+    await page.goto(origin + '/#/explorer?sample=1&' + state);
+    await scale.waitFor({ state: 'hidden' });
+    await page.locator('.explorer-layout .chart-host').waitFor();
+    assert.equal(await page.locator('.explorer-layout .error-banner').count(), 0);
+  }
+});
+
+test('Explorer rate switches keep stars and flags separate on return to Culling', async t => {
+  const page = await start(t, '#/culling?sample=1');
+  await button(page, 'Open Pick Rate by Camera Model in Chart Explorer').click();
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+  const selected = name => rate.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  await selected('Picks');
+  const picks = hash(page);
+  await button(rate, '3★+').click();
+  await selected('3★+');
+  assert.equal(hash(page), picks.replace('pick_rate', 'rated_3_plus_rate'));
+  await page.getByRole('heading', { name: 'Rated 3★ or Higher (%) by Camera Model' }).waitFor();
+  await page.reload();
+  await selected('3★+');
+  await page.goBack();
+  await selected('Picks');
+  assert.equal(hash(page), picks);
+  await page.goBack();
+  await active(page, 'Culling & Tags');
+  await page.getByRole('group', { name: 'Camera Model rate' }).getByRole('button', { name: 'Picks', pressed: true }).waitFor();
+});
+
+test('Explorer preserves primary limits across controls and keyboard gestures', async t => {
+  const url = '#/explorer?sample=1&e.type=bar&e.x=camera&e.by=lens&e.top=2&e.xtop=1';
+  const page = await start(t, url);
+  const waitLimit = (key, value) => page.waitForFunction(([key, value]) =>
+    new URLSearchParams(location.hash.split('?')[1]).get(key) === value, [key, value]);
+
+  for (const [id, key, min] of [['exp-x-topn', 'e.xtop', 1], ['exp-topn', 'e.top', 2]]) {
+    const slider = page.locator('#' + id);
+    assert.equal(await slider.inputValue(), String(min));
+    await slider.press('ArrowRight');
+    await waitLimit(key, String(min + 1));
+    await slider.press('Home');
+    await waitLimit(key, String(min));
+    assert.equal(await slider.inputValue(), String(min));
+  }
+
+  const choose = async (id, name) => {
+    await page.locator('#exp-' + id).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  for (const [xtop, top] of [['3', '3'], ['70p', '70p'], [null, 'all']]) {
+    const params = new URLSearchParams(url.split('?')[1]);
+    params.set('e.top', '6');
+    if (xtop) params.set('e.xtop', xtop);
+    else params.delete('e.xtop');
+    await page.goto(origin + '/#/explorer?' + params);
+    await choose('chart-type', 'Donut / Pie');
+    await waitLimit('e.top', top);
+    await waitLimit('e.xtop', null);
+  }
+});
+
+test('Gear primary clicks, 100% links and saved charts keep the same selection', async t => {
+  const page = await start(t, '#/gear?sample=1&media=all');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('heading', { name: 'Items by Camera Brand', exact: true }).waitFor();
+  const card = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: 'Top Camera Models', exact: true }),
+  });
+  const plot = card.locator('.chart-host');
+  const cameraScale = page.getByRole('group', { name: 'Top cameras scale' });
+  const lensScale = page.getByRole('group', { name: 'Top lenses scale' });
+  const mode = (group, name) => group.getByRole('button', { name, exact: true });
+  const expectModes = async (cameras, lenses) => {
+    await cameraScale.getByRole('button', { name: cameras, pressed: true, exact: true }).waitFor();
+    await lensScale.getByRole('button', { name: lenses, pressed: true, exact: true }).waitFor();
+  };
+  await mode(lensScale, '100%').click();
+  assert.match(hash(page), /v.lens=pct/);
+  await mode(cameraScale, '100%').click();
+  assert.match(hash(page), /v.cam=pct/);
+  await page.goBack();
+  await expectModes('Count', '100%');
+  await page.goForward();
+  await expectModes('100%', '100%');
+  await page.reload();
+  await expectModes('100%', '100%');
+  await plot.scrollIntoViewIfNeeded();
+  const host = await plot.elementHandle();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  let target;
+  try {
+    const hit = await page.waitForFunction(({ host, core: { echarts } }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const option = chart?.getOption();
+      const labels = option?.yAxis?.[0]?.data;
+      if (!labels?.length || !chart.getZr().animation.isFinished()) return false;
+      const index = labels.length - 1;
+      const values = option.series.map(series => series.data[index]);
+      if (Math.abs(values.reduce((sum, value) => sum + value, 0) - 100) > 0.5) return false;
+      const value = values.find(value => value > 0);
+      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [value / 2, index]);
+      const rect = host.getBoundingClientRect();
+      return { x: rect.left + x, y: rect.top + y, label: labels[index] };
+    }, { host, core });
+    target = await hit.jsonValue();
+    await hit.dispose();
+  } finally {
+    await core.dispose();
+    await host.dispose();
+  }
+  await page.mouse.click(target.x, target.y);
+  await page.waitForFunction(label =>
+    new URLSearchParams(location.hash.split('?')[1]).get('cam') === label, target.label);
+  await button(page, 'Open Top Camera Models in Chart Explorer').click();
+  await active(page, 'Chart Explorer');
+  const chartHash = hash(page);
+  const params = new URLSearchParams(chartHash.split('?')[1]);
+  assert.equal(params.get('e.type'), 'stacked_hbar_100');
+  assert.equal(params.get('e.bunk'), '1');
+  assert.equal(params.get('e.xtop'), '15');
+  assert.equal(params.get('e.top'), '50');
+  assert.equal(params.get('cam'), target.label);
+  assert.equal(params.get('media'), 'all');
+
+  await page.goBack();
+  await expectModes('100%', '100%');
+  await button(page, 'Open Top Lenses in Chart Explorer').click();
+  await active(page, 'Chart Explorer');
+  const lensParams = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(lensParams.get('e.type'), 'stacked_hbar_100');
+  assert.equal(lensParams.get('e.x'), 'lens');
+  assert.equal(lensParams.get('e.bunk'), '1');
+  await page.goBack();
+  await expectModes('100%', '100%');
+  await button(page, 'Open Top Camera Models in Chart Explorer').click();
+  await active(page, 'Chart Explorer');
+  assert.equal(hash(page), chartHash);
+  await page.reload();
+  assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
+  await page.locator('#exp-save-title').fill('Camera usage test');
+  await button(page, 'Save').click();
+  await page.getByText('Saved "Camera usage test" to Custom Board', { exact: true }).waitFor();
+  await link(page, 'Custom Board').click();
+  await page.reload();
+  await button(page, 'Open Camera usage test in Chart Explorer').click();
+  assert.equal(hash(page), chartHash);
+});
+
+test('Gear lens spec links keep unknown secondary values visible', async t => {
+  const page = await start(t, '#/gear?sample=1');
+  for (const [title, category, breakdown] of [
+    ['Prime vs. Zoom', 'lens_type', 'lens_speed_class'],
+    ['Lens Speed Class', 'lens_speed_class', 'lens_type'],
+  ]) {
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    await active(page, 'Chart Explorer');
+    const params = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(params.get('e.x'), category);
+    assert.equal(params.get('e.by'), breakdown);
+    assert.equal(params.get('e.bunk'), '1');
+    assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
+    await page.goBack();
+    await active(page, 'Gear & Optics');
+  }
 });
 
 async function readHeatmap(plot) {
@@ -848,7 +1141,7 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   await button(page, 'Open Monthly exposure in Chart Explorer').click();
   assert.equal(await iso.isChecked(), true);
   assert.equal(hash(page), saved);
-  await button(page, 'Pick Rate by Lens').click();
+  await selectPreset(page, 'Pick Rate by Lens');
   assert.equal(await page.locator('#exp-median').count(), 0);
   assert.doesNotMatch(hash(page), /e\.median/);
 });
@@ -1101,6 +1394,58 @@ test('clearing missing camera selections retains valid models, exclusions and da
   assert.equal(await remove.count(), 0);
 });
 
+test('removing missing lens filters preserves valid gear, dates and browser history', async t => {
+  const base = '#/overview?sample=1&y=2023&cam=Nikon+Z+7&cam.exclude=Missing+Camera';
+  const clean = base + '&lens=EF+50mm+f%2F1.2L+USM&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA';
+  const stale = base + '&lens=EF+50mm+f%2F1.2L+USM,Missing+Lens&lbrand=Missing+Brand,Sony' +
+    '&lens.exclude=FE+35mm+F1.4+ZA,Missing+Exclusion';
+  const page = await start(t, stale);
+  const remove = button(page, 'Remove missing lens filters');
+  const cameraRemove = button(page, 'Remove missing camera filters');
+  const notice = page.getByRole('status').filter({ has: remove });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Selected lenses or brands missing from this catalog — Missing Brand, Missing Lens\./);
+  assert.match(await notice.innerText(), /These lens exclusions have no effect — Missing Exclusion\./);
+  assert.equal(hash(page), stale);
+
+  await remove.click();
+  assert.equal(hash(page), clean);
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(await cameraRemove.isVisible(), true);
+  await page.goBack();
+  await notice.waitFor();
+  assert.equal(hash(page), stale);
+  await page.goForward();
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(hash(page), clean);
+});
+
+test('renaming an excluded lens reveals the stale exclusion without changing the link', async t => {
+  const url = '#/overview?sample=1&lens.exclude=FE+35mm+F1.4+ZA';
+  const page = await start(t, url);
+  await total(page, '3,292');
+  const remove = button(page, 'Remove missing lens filters');
+  assert.equal(await remove.count(), 0);
+  await link(page, 'Cleanup Rules').click();
+  await button(page.getByRole('group', { name: 'Rule category' }), 'Lenses').click();
+  const lenses = page.getByRole('region', { name: 'Lenses', exact: true });
+  await lenses.getByRole('button', { name: /^All groups \(/ }).click();
+  await lenses.getByRole('button', { name: /^Rename FE 35mm F1\.4 ZA ·/ }).click();
+  await lenses.getByLabel('Display name', { exact: true }).fill('My 35 mm');
+  await button(lenses, 'Save global rename').click();
+  await button(lenses, 'Undo').waitFor();
+  await link(page, 'Overview').click();
+
+  await total(page, '3,415');
+  const notice = page.getByRole('status').filter({ has: remove });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /These lens exclusions have no effect — FE 35mm F1\.4 ZA\./);
+  assert.equal(hash(page), url);
+  await page.reload();
+  await remove.click();
+  assert.equal(hash(page), '#/overview?sample=1');
+});
+
 test('compact headers keep the menu, navigation and catalog actions reachable', async t => {
   const page = await start(t, '');
   await page.setViewportSize({ width: 320, height: 740 });
@@ -1264,4 +1609,968 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   await row.waitFor();
   assert.deepEqual(await headers(), expected);
   assert.deepEqual(await row.locator('td').allTextContents(), values);
+});
+
+test('a late-page preset follows its link across tabs, return visits and reshuffles', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const pager = page.getByRole('navigation', { name: 'Preset pages' });
+  const next = button(page, 'Next preset page');
+  const prev = button(page, 'Previous preset page');
+  await pager.waitFor();
+  for (let i = 0; i < 3 && await next.isEnabled(); i++) await next.click();
+  const late = await page.locator('.preset-chip:not(.is-active)').first().innerText();
+  const latePage = await pager.innerText();
+  for (let i = 0; i < 3 && await prev.isEnabled(); i++) await prev.click();
+  assert.equal(await button(page, late).count(), 0);
+  await selectPreset(page, late);
+  const selected = p => p.locator('.preset-chip[aria-pressed=true]').filter({ hasText: late }).waitFor();
+  await selected(page);
+  const route = hash(page);
+  await prev.click();
+  assert.equal(await button(page, late).count(), 0, 'manual paging stays possible');
+  await link(page, 'Overview').click();
+  await active(page, 'Overview');
+  await link(page, 'Chart Explorer').click();
+  await selected(page);
+  assert.equal(await pager.innerText(), latePage);
+  await page.reload();
+  await selected(page);
+  await selected(await start(t, route));
+});
+
+test('focal coverage names the overlapping unit in the chart, table and CSV', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Focal Coverage by Camera');
+  await page.getByText(/Each bar shows the share of focal band memberships/).waitFor();
+  await button(page, 'Show underlying data table').click();
+  await page.getByRole('columnheader', { name: 'Focal band memberships' }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').first().click(),
+  ]);
+  const [, ...lines] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
+  const cameras = new Map();
+  for (const line of lines) {
+    const [camera, , metric, count, unit, , denominator, scope] = line.split(',');
+    assert.equal(unit, 'focal band memberships');
+    assert.equal(scope, 'within_camera');
+    assert.ok(Math.abs(Number(metric) - 100 * Number(count) / Number(denominator)) < 0.006);
+    const current = cameras.get(camera) ?? { total: 0, denominator: Number(denominator) };
+    current.total += Number(count);
+    cameras.set(camera, current);
+  }
+  assert.ok(cameras.size > 1);
+  for (const { total, denominator } of cameras.values()) assert.equal(total, denominator);
+  assert.ok([...cameras.values()].reduce((sum, c) => sum + c.total, 0) > 3415);
+});
+
+test('ten filter controls fit at desktop and tablet widths and stay usable on phones', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await total(page, '3,415');
+  await page.evaluate(() => document.fonts.ready);
+  const controls = page.locator('.filter-controls');
+  const icons = controls.locator('.sfd-trigger .sfd-field-label > svg[aria-hidden="true"][focusable="false"]');
+  assert.equal(await icons.count(), 10);
+  await icons.first().click();
+  await page.getByRole('dialog', { name: 'Dates filter' }).waitFor();
+  await page.keyboard.press('Escape');
+  await button(controls, 'Dates: All dates').and(page.locator(':focus')).waitFor();
+  const cases = [
+    [1920, [10]], [1536, [10]], [1440, [10]], [1320, [5, 5]], [1280, [5, 5]],
+    [1024, [5, 5]], [768, [5, 5]], [761, [5, 5]],
+    [760, [2]], [640, [2]], [390, [2]], [320, [2]],
+  ];
+  for (const [width, expected] of cases) {
+    await page.setViewportSize({ width, height: 850 });
+    const result = await controls.evaluate(el => {
+      const rows = new Map();
+      for (const field of el.querySelectorAll('.sfd-field')) {
+        if (!field.getClientRects().length) continue;
+        const bottom = Math.round(field.getBoundingClientRect().bottom);
+        rows.set(bottom, (rows.get(bottom) ?? 0) + 1);
+      }
+      const clipped = [...el.querySelectorAll('.sfd-trigger-label, .sfd-field-label')]
+        .filter(label => label.getClientRects().length && label.scrollWidth > label.clientWidth + 1)
+        .map(label => label.textContent);
+      return { rows: [...rows.values()], clipped, overflow: el.scrollWidth > el.clientWidth + 1 };
+    });
+    assert.deepEqual(result, { rows: expected, clipped: [], overflow: false }, String(width));
+  }
+  await button(page, 'All filters').tap();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    const clipped = await controls.locator('.sfd-field-label, .sfd-trigger-label').evaluateAll(
+      labels => labels.filter(label => label.scrollWidth > label.clientWidth + 1).map(label => label.textContent)
+    );
+    assert.deepEqual(clipped, [], String(width));
+  }
+  const specs = controls.getByRole('button', { name: 'Lens Specs: All specs' });
+  await specs.locator('.sfd-field-label').tap();
+  await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await specs.waitFor();
+});
+
+const exposureGroup = (picker, name) => picker.getByRole('group', { name, exact: true });
+const countedCheckbox = (group, value) => group.getByRole('checkbox', {
+  name: new RegExp('^' + RegExp.escape(value) + ' [\\d,]+$'),
+});
+
+test('Exposure edits a chart selection using the existing link and focal-length filter', async t => {
+  const page = await start(t, '#/gear?sample=1&fl35=50%E2%80%9369+mm');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1320, height: 850 });
+  const chartHost = page.locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'ISO Sensitivity Distribution' }) })
+    .locator('.chart-host');
+  await chartHost.scrollIntoViewIfNeeded();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const hit = await page.waitForFunction(({ host, core: { echarts } }) => {
+    const chart = echarts.getInstanceByDom(host);
+    const option = chart?.getOption();
+    const labels = option?.xAxis?.[0]?.data;
+    const value = option?.series[0]?.data[0];
+    if (!labels?.length || !value || !chart.getZr().animation.isFinished()) return false;
+    const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [0, value / 2]);
+    const rect = host.getBoundingClientRect();
+    return { x: rect.left + x, y: rect.top + y, label: labels[0] };
+  }, { host: await chartHost.elementHandle(), core });
+  const { x, y, label } = await hit.jsonValue();
+  await hit.dispose();
+  await core.dispose();
+  await page.mouse.click(x, y);
+  const trigger = page.getByRole('button', { name: /^Exposure: ISO / });
+  await trigger.waitFor();
+  const chartHash = hash(page);
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('iso'), label);
+  assert.equal(params().get('fl35'), '50–69 mm');
+  assert.equal(await page.getByRole('button', { name: /^Remove ISO:/ }).count(), 0);
+  await page.getByRole('button', { name: /^Remove Focal \(35mm\):/ }).waitFor();
+
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  const iso = exposureGroup(picker, 'ISO');
+  const aperture = exposureGroup(picker, 'Shot Aperture');
+  const shutter = exposureGroup(picker, 'Shutter Speed');
+  const apply = button(picker, 'Apply');
+  const count = async option => Number((await option.locator('.sfd-count').textContent()).replaceAll(',', ''));
+  const labelFor = bucket => bucket.locator('..').locator('.sfd-option-label').textContent();
+  const firstAvailable = group => group.getByRole('checkbox', {
+    name: / [1-9][\d,]*$/, checked: false,
+  }).first();
+  await trigger.click();
+  const chartBucket = countedCheckbox(iso, label);
+  assert.equal(await chartBucket.isChecked(), true);
+  const allApertures = aperture.getByRole('button', { name: /^All shot apertures / });
+  const allShutters = shutter.getByRole('button', { name: /^All shutter speeds / });
+  const initialCount = await count(chartBucket.locator('..'));
+  assert.equal(await count(allApertures), initialCount);
+  assert.equal(await count(allShutters), initialCount);
+  const nextIso = firstAvailable(iso);
+  const isoValue = await labelFor(nextIso);
+  const combinedCount = initialCount + await count(nextIso.locator('..'));
+  await nextIso.check();
+  assert.equal(await count(allApertures), combinedCount);
+  assert.equal(await count(allShutters), combinedCount);
+  await picker.getByText(combinedCount.toLocaleString() + ' matching', { exact: true }).waitFor();
+
+  const nextAperture = firstAvailable(aperture);
+  const apertureValue = await labelFor(nextAperture);
+  const apertureCount = await count(nextAperture.locator('..'));
+  await nextAperture.check();
+  assert.equal(await count(allShutters), apertureCount);
+  const nextShutter = firstAvailable(shutter);
+  const shutterValue = await labelFor(nextShutter);
+  const shutterCount = await count(nextShutter.locator('..'));
+  await nextShutter.check();
+  await picker.getByText(shutterCount.toLocaleString() + ' matching', { exact: true }).waitFor();
+  assert.equal(hash(page), chartHash);
+  await apply.click();
+  const appliedHash = hash(page);
+  const isoList = [label, isoValue].sort().join(',');
+  assert.equal(params().get('iso'), isoList);
+  assert.equal(params().get('ap'), apertureValue);
+  assert.equal(params().get('shutter'), shutterValue);
+  assert.equal(params().get('fl35'), '50–69 mm');
+  await page.goBack();
+  assert.equal(hash(page), chartHash);
+  await page.goForward();
+  assert.equal(hash(page), appliedHash);
+  await page.reload();
+  await trigger.click();
+  assert.equal(await countedCheckbox(iso, label).isChecked(), true);
+  assert.equal(await countedCheckbox(iso, isoValue).isChecked(), true);
+  assert.equal(await countedCheckbox(aperture, apertureValue).isChecked(), true);
+  assert.equal(await countedCheckbox(shutter, shutterValue).isChecked(), true);
+  await allApertures.click();
+  assert.equal(await allApertures.getAttribute('aria-pressed'), 'true');
+  await apply.click();
+  assert.equal(params().has('ap'), false);
+  assert.equal(params().get('iso'), isoList);
+  assert.equal(params().get('shutter'), shutterValue);
+  await button(page, 'Reset exposure filter').click();
+  await button(page, 'Exposure: All exposures').waitFor();
+  assert.equal(params().has('iso'), false);
+  assert.equal(params().has('shutter'), false);
+  assert.equal(params().get('fl35'), '50–69 mm');
+});
+
+test('Exposure distinguishes an unavailable linked range, no ranges, and all ranges', async t => {
+  const page = await start(t, '#/overview?sample=1&iso=Unavailable%2C+range');
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await page.getByText('No matching items', { exact: true }).waitFor();
+  const trigger = button(page, 'Exposure: ISO Unavailable, range');
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  const iso = exposureGroup(picker, 'ISO');
+  const unavailable = iso.getByRole('checkbox', { name: 'Unavailable, range (unavailable) 0', exact: true });
+  const all = iso.getByRole('button', { name: /^All ISO values / });
+  const apply = button(picker, 'Apply');
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  await trigger.press('Enter');
+  assert.equal(await unavailable.isChecked(), true);
+  await picker.getByText('0 matching', { exact: true }).waitFor();
+  await button(iso, 'Select none').click();
+  assert.equal(await unavailable.isChecked(), false);
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await picker.getByText('0 matching', { exact: true }).waitFor();
+  assert.equal(params().get('iso'), 'Unavailable, range');
+  await apply.click();
+  assert.equal(params().has('iso'), false);
+  assert.equal(params().get('none'), 'iso');
+
+  await page.reload();
+  await page.getByText('No matching items', { exact: true }).waitFor();
+  await button(page, 'Exposure: No ISO values (0)').press('Enter');
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await all.click();
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
+  assert.equal(params().get('none'), 'iso');
+  await apply.click();
+  await total(page, '3,415');
+  assert.equal(params().has('none'), false);
+});
+
+test('checkbox search applies bulk actions only to the shown ranges or formats', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await total(page, '3,415');
+  const cases = [
+    {
+      trigger: 'Exposure: All exposures', pickerName: 'Exposure filter', groupName: 'ISO',
+      allName: /^All ISO values(?: |$)/, kept: '500–800', shown: '250–400',
+    },
+    {
+      trigger: 'Media: Photos only', pickerName: 'Media filter', groupName: 'File Formats',
+      allName: /^All file formats(?: |$)/, kept: 'RAF', shown: 'DNG',
+    },
+  ];
+  for (const { trigger, pickerName, groupName, allName, kept, shown } of cases) {
+    const picker = page.getByRole('dialog', { name: pickerName });
+    const group = picker.getByRole('group', { name: groupName, exact: true });
+    const search = picker.getByRole('textbox', { name: /^Search / });
+    const all = group.getByRole('button', { name: allName });
+    const keptOption = countedCheckbox(group, kept);
+    const shownOption = countedCheckbox(group, shown);
+    await button(page, trigger).press('Enter');
+    await all.waitFor();
+    assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    await keptOption.check();
+    await search.fill(shown);
+    await all.waitFor({ state: 'hidden' });
+    await keptOption.waitFor({ state: 'hidden' });
+    await button(group, 'Select shown').click();
+    assert.equal(await shownOption.isChecked(), true);
+
+    await button(picker, 'Clear search').click();
+    await all.waitFor();
+    assert.equal(await all.getAttribute('aria-pressed'), 'false');
+    assert.equal(await keptOption.isChecked(), true);
+    assert.equal(await shownOption.isChecked(), true);
+
+    await search.fill(shown);
+    await button(group, 'Deselect shown').click();
+    assert.equal(await shownOption.isChecked(), false);
+    await button(picker, 'Clear search').click();
+    await all.waitFor();
+    await button(group, 'Select none').waitFor();
+    assert.equal(await keptOption.isChecked(), true);
+    assert.equal(await shownOption.isChecked(), false);
+    await button(picker, 'Cancel').click();
+    await picker.waitFor({ state: 'hidden' });
+    assert.equal(hash(page), '#/overview?sample=1');
+  }
+});
+
+test('camera bulk actions share one row and retain explicit model exclusions', async t => {
+  const page = await start(t, '#/overview?sample=1&cbrand=Canon&cam.exclude=Canon+EOS+5D+Mark+IV');
+  const buttonForCamera = page.getByRole('button', { name: /^Camera Models: Canon/ });
+  await buttonForCamera.click();
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const all = button(picker, 'All except excluded');
+  await all.waitFor();
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  await button(picker, 'Select none').click();
+  await picker.getByText('0 matching', { exact: true }).waitFor();
+  await all.click();
+  await picker.getByText('2,732 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  await total(page, '2,732');
+  await button(page, 'Camera Models: All cameras · 1 excluded').waitFor();
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.has('cbrand'), false);
+  assert.equal(params.get('cam.exclude'), 'Canon EOS 5D Mark IV');
+});
+
+test('desktop filters summarize the applied selection against the eligible media and reset together', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const summary = bar.locator('.filter-summary');
+  const result = summary.locator('.filter-summary-count');
+  const select = async filters => {
+    await page.evaluate(filters => {
+      location.hash = '#/overview?' + new URLSearchParams({ sample: '1', ...filters });
+    }, filters);
+  };
+  const expectResult = async (n, description, count) => {
+    const label = n ? n + ' active ' + (n === 1 ? 'filter' : 'filters') : 'No active filters';
+    await summary.getByText(label, { exact: true }).waitFor();
+    await result.filter({ hasText: count }).waitFor();
+    assert.equal(await result.textContent(), count);
+    const values = summary.locator('.filter-summary-values');
+    assert.equal(await values.textContent(), description);
+    assert.equal(await values.getAttribute('title'), description);
+    const artwork = icons => icons.map(icon => icon.innerHTML);
+    const icons = await values.locator('svg[aria-hidden="true"]').evaluateAll(artwork);
+    assert.equal(icons.length, n);
+    // Independent chart filters follow the active pickers in the summary.
+    const pickers = await bar.locator('.sfd-box.is-active .sfd-field-icon').evaluateAll(artwork);
+    assert.deepEqual(icons.slice(0, pickers.length), pickers);
+  };
+  const reset = button(summary, 'Reset all filters');
+  const full = () => expectResult(0, '', '3,415 of 3,415 photos (100%)');
+  await full();
+  assert.ok(await reset.isDisabled());
+  const initialHeight = (await bar.boundingBox()).height;
+  const resetPosition = await reset.boundingBox();
+  await select({ iso: '250–400', ap: 'f/4.5–5.6', shutter: '>1/500–1/125s' });
+  await expectResult(1, 'ISO 250–400 · f/4.5–5.6 · >1/500–1/125s', '36 of 3,415 photos (1.1%)');
+  await page.getByRole('button', { name: /^Exposure: ISO/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Exposure filter' });
+  await button(dialog, 'Clear filter').click();
+  await dialog.getByText('3,415 matching').waitFor();
+  assert.equal(await result.textContent(), '36 of 3,415 photos (1.1%)');
+  await page.keyboard.press('Escape');
+  await select({ pick: 'picked', media: 'all' });
+  await expectResult(2, 'Picked · Photos + Videos', '846 of 3,547 items (23.9%)');
+  await select({ media: 'videos' });
+  await expectResult(1, 'Videos only', '132 of 132 videos (100%)');
+  assert.equal((await bar.boundingBox()).height, initialHeight);
+  assert.deepEqual(await reset.boundingBox(), resetPosition);
+  await reset.click();
+  await full();
+  assert.equal((await bar.boundingBox()).height, initialHeight);
+  assert.deepEqual(await reset.boundingBox(), resetPosition);
+  await select({ vc: '1', media: 'all' });
+  await expectResult(2, 'Photos + Videos · Include virtual copies', '3,600 of 3,600 items (100%)');
+  await select({ kw: 'MissingKeyword' });
+  await expectResult(1, 'Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
+  await reset.press('Enter');
+  await total(page, '3,415');
+  await full();
+  await reset.and(page.locator(':focus')).waitFor();
+  assert.ok(await reset.isDisabled());
+  await reset.press('Enter');
+  assert.equal(hash(page), '#/overview?sample=1');
+  await page.goBack();
+  await expectResult(1, 'Keyword: MissingKeyword', '0 of 3,415 photos (0%)');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await summary.isVisible(), false);
+  await button(bar, 'Reset all filters').click();
+  await total(page, '3,415');
+});
+
+test('phone filters preserve the draft, active order, focus and history', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const disclosure = bar.locator('.filter-disclosure');
+  const focus = page.locator(':focus');
+  const reset = button(bar, 'Reset all filters');
+  const visibleGroups = () => bar.locator('.sfd-box:visible').evaluateAll(
+    boxes => boxes.map(box => box.dataset.filterId)
+  );
+  await disclosure.waitFor();
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  assert.equal(await reset.getAttribute('aria-disabled'), 'true');
+  const initialResetBox = await reset.boundingBox();
+
+  await disclosure.press('Enter');
+  const allGroups = await visibleGroups();
+  assert.deepEqual(allGroups, [
+    'years', 'camera-specs', 'camera', 'lens-specs', 'lens',
+    'exposure', 'location', 'rating', 'edits', 'media',
+  ]);
+  assert.equal(await disclosure.textContent(), 'Show less');
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await bar.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  const ratings = page.getByRole('dialog', { name: 'Ratings filter' });
+  const rating = summary => button(bar, 'Ratings: ' + summary);
+  await rating('All ratings').tap();
+  await ratings.getByRole('checkbox', { name: /^Picked/ }).check();
+  assert.equal(await bar.locator('.filter-bar-count').count(), 0);
+  assert.doesNotMatch(hash(page), /pick=/);
+  await button(ratings, 'Apply').tap();
+  await rating('Picked').and(focus).waitFor();
+  assert.match(hash(page), /pick=picked/);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await visibleGroups(), allGroups);
+  assert.equal(await bar.locator('.filter-bar-count').textContent(), '1 active');
+
+  await disclosure.press('Enter');
+  assert.deepEqual(await visibleGroups(), ['rating']);
+  assert.deepEqual(await reset.boundingBox(), initialResetBox);
+  await rating('Picked').press('Enter');
+  await button(ratings, 'Clear filter').click();
+  await button(ratings, 'Apply').press('Enter');
+  await disclosure.and(focus).waitFor();
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+
+  await page.goBack();
+  await rating('Picked').focus();
+  assert.deepEqual(await visibleGroups(), ['rating']);
+  await page.goForward();
+  await button(bar, 'Dates: All dates').waitFor();
+  await disclosure.and(focus).waitFor();
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+  await page.goBack();
+  await rating('Picked').waitFor();
+
+  await disclosure.tap();
+  await reset.press('Enter');
+  await reset.and(focus).waitFor();
+  assert.equal(await reset.getAttribute('aria-disabled'), 'true');
+  assert.deepEqual(await reset.boundingBox(), initialResetBox);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await visibleGroups(), allGroups);
+  await disclosure.press('Enter');
+  assert.deepEqual(await visibleGroups(), ['years', 'camera']);
+});
+
+test('phone filters count multiple ranges across Exposure as one group', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const disclosure = bar.locator('.filter-disclosure');
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  const facets = [
+    { name: 'ISO', param: 'iso', ranges: [['250–400', 101], ['500–800', 45]] },
+    { name: 'Shot Aperture', param: 'ap', ranges: [['f/4.5–5.6', 74], ['f/6.3–8.0', 72]] },
+    { name: 'Shutter Speed', param: 'shutter', ranges: [['>1/500–1/125s', 88], ['>1/125–1/30s', 58]] },
+  ];
+  await disclosure.tap();
+  await button(bar, 'Exposure: All exposures').tap();
+  for (const { name, ranges } of facets) {
+    const group = exposureGroup(picker, name);
+    for (const [range] of ranges) await countedCheckbox(group, range).check();
+  }
+  for (const { name, ranges } of facets) {
+    const group = exposureGroup(picker, name);
+    for (const [range, count] of ranges) {
+      await group.getByRole('checkbox', {
+        name: range + ' ' + count, exact: true, checked: true,
+      }).waitFor();
+    }
+  }
+  await picker.getByText('146 matching', { exact: true }).waitFor();
+  assert.equal(hash(page), '#/overview?sample=1');
+  await button(picker, 'Apply').tap();
+  await total(page, '146');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  for (const { param, ranges } of facets) {
+    assert.equal(params.get(param), ranges.map(([range]) => range).sort().join(','));
+  }
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await disclosure.tap();
+  assert.equal(await bar.locator('.filter-bar-count').textContent(), '1 active');
+  assert.equal(await bar.locator('.sfd-box:visible').getAttribute('data-filter-id'), 'exposure');
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await button(bar,
+    'Exposure: ISO 250–400, 500–800 · f/4.5–5.6, f/6.3–8.0 · >1/500–1/125s, >1/125–1/30s'
+  ).tap();
+  await button(picker, 'Clear filter').tap();
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').tap();
+  await total(page, '3,415');
+  await disclosure.and(page.locator(':focus')).waitFor();
+  await button(bar, 'Camera Models: All cameras').waitFor();
+});
+
+test('phone filters keep exclusions, empty matches and chart selections visible', async t => {
+  const keyword = 'LongKeyword'.repeat(15);
+  const camera = 'LongCameraModel'.repeat(10);
+  const query = new URLSearchParams({
+    sample: '1',
+    'cam.exclude': camera,
+    none: 'ltype',
+    pick: 'picked',
+    media: 'all',
+    resets: '1',
+    vc: '1',
+    kw: keyword,
+  });
+  const page = await start(t, '#/overview?' + query.toString());
+  await page.setViewportSize({ width: 320, height: 844 });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const labels = () => bar.locator('.sfd-box:visible').evaluateAll(boxes => boxes.map(box => box.dataset.filterId));
+  await bar.locator('.filter-bar-count').filter({ hasText: '7 active' }).waitFor();
+  assert.deepEqual(await labels(), ['camera', 'lens-specs', 'rating', 'media']);
+  await button(bar, 'Camera Models: All cameras · 1 excluded').waitFor();
+  await button(bar, 'Lens Specs: No specs (0)').waitFor();
+  await button(bar, 'Ratings: Picked').waitFor();
+  const media = button(bar, 'Media: Photos + Videos');
+  await media.waitFor();
+  await button(bar, 'Remove Exclude camera · ' + camera + ' filter').waitFor();
+  await button(bar, 'Remove Keyword: ' + keyword + ' filter').waitFor();
+  await button(bar, 'Remove Include virtual copies filter').waitFor();
+  await bar.getByRole('checkbox', { name: /Include videos with possible clock resets/, checked: true }).waitFor();
+  await bar.getByText(/These camera exclusions have no effect/).waitFor();
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.equal(await bar.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.ok(await media.locator('.sfd-trigger-label').evaluate(
+      el => el.scrollWidth <= el.clientWidth + 1
+    ), 'Media selection clipped at ' + width);
+  }
+
+  await page.evaluate(model => {
+    location.hash = '#/overview?' + new URLSearchParams({ sample: '1', cam: model });
+  }, camera);
+  const longTrigger = button(bar, 'Camera Models: ' + camera);
+  await longTrigger.waitFor();
+  assert.equal(await longTrigger.locator('.sfd-trigger-label').evaluate(
+    el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'
+  ), true);
+  await longTrigger.press('Enter');
+  await page.getByRole('dialog', { name: 'Camera Models filter' }).getByText(camera).waitFor();
+  await page.keyboard.press('Escape');
+  await longTrigger.and(page.locator(':focus')).waitFor();
+
+  await page.evaluate(() => { location.hash = '#/overview?sample=1&invdate=1&vc=1'; });
+  await button(bar, 'Remove Include invalid dates filter').waitFor();
+  await button(bar, 'Remove Include virtual copies filter').waitFor();
+  assert.deepEqual(await labels(), ['years', 'camera']);
+  assert.equal(await button(bar, 'Reset all filters').getAttribute('aria-disabled'), 'false');
+  await button(bar, 'Remove Include virtual copies filter').press('Enter');
+  await button(bar, 'All filters').and(page.locator(':focus')).waitFor();
+});
+
+test('a lens class and a covered band have different labels, totals and links', async t => {
+  const band = 'Wide (24–<35mm)';
+  for (const [param, prefix, count] of [['lfocal', 'Class', '329'], ['lcov', 'Covers', '1,256']]) {
+    const page = await start(t, '#/overview?sample=1&' + param + '=' + encodeURIComponent(band));
+    await page.setViewportSize({ width: 390, height: 850 });
+    await total(page, count);
+    const trigger = button(page, 'Lens Specs: ' + prefix + ' ' + band);
+    assert.equal(await trigger.locator('.sfd-field-label').innerText(), 'Lens Specs');
+    assert.equal(await trigger.locator('.sfd-trigger-label').innerText(), prefix + ' ' + band);
+    await trigger.press('Enter');
+    await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await button(page, 'Reset lens specs filter').click();
+    await total(page, '3,415');
+    assert.doesNotMatch(hash(page), /lfocal=|lcov=/);
+  }
+});
+
+test('custom chart views keep independent edits, labels and the active view on a saved card', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2025-2026');
+  const group = (scope, name) => scope.getByRole('group', { name, exact: true });
+  const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
+  const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
+  const chartView = group(page, 'Chart view');
+  const scale = group(page, 'Stack scale');
+  const rate = group(page, 'Culling rate');
+  const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
+  const saveTitle = page.locator('#exp-save-title');
+  const saveWidth = button(page, 'Saved card width');
+  const saveHeight = button(page, 'Saved card height');
+  const first = 'Camera mix';
+  const second = 'Lens ratings';
+  const title = 'Camera and lens views';
+  const checkSaveSettings = async () => {
+    assert.equal(await saveTitle.inputValue(), title);
+    assert.equal(await saveWidth.innerText(), '2/3 Width');
+    assert.equal(await saveHeight.innerText(), 'Full Height');
+  };
+
+  await pressed(scale, '100%');
+  await tab('View 1', true).waitFor();
+  assert.equal(await viewName.inputValue(), 'View 1');
+  await button(page, 'Add view').press('Enter');
+  await viewName.and(page.locator(':focus')).waitFor();
+  await tab('View 2', true).waitFor();
+  await pressed(chartView, 'View 2');
+  await pressed(scale, '100%');
+
+  assert.equal(await viewName.inputValue(), 'View 2');
+  await viewName.fill(second);
+  await viewName.press('Enter');
+  await tab('View 1').click();
+  assert.equal(await viewName.inputValue(), 'View 1');
+  await viewName.fill(first);
+  await viewName.press('Tab');
+  await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
+  await pressed(chartView, first);
+  const presets = page.getByRole('region', { name: 'Quick Presets' });
+  const settings = page.getByRole('region', { name: 'Chart Settings' });
+  const save = page.getByRole('region', { name: 'Save to Custom Board' });
+  await presets.getByText(first, { exact: true }).waitFor();
+  await settings.getByRole('tabpanel', { name: first, exact: true }).waitFor();
+  await tab(second).click();
+  await pressed(chartView, second);
+  await presets.getByText(second, { exact: true }).waitFor();
+  await settings.getByRole('tabpanel', { name: second, exact: true }).waitFor();
+  await save.getByText('Both views share this title and size.').waitFor();
+  await selectPreset(page, 'Pick Rate by Lens');
+  await pressed(rate, 'Picks');
+  await button(rate, '3★+').click();
+  await pressed(rate, '3★+');
+
+  await saveTitle.fill(title);
+  const preview = page.locator('.explorer-preview .chart-host');
+  const height = await preview.evaluate(el => el.clientHeight);
+  await saveWidth.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await saveHeight.click();
+  await page.getByRole('option', { name: 'Full Height', exact: true }).click();
+  assert.equal(await preview.evaluate(el => el.clientHeight), height, 'the board size must not move Save');
+  await tab(first).click();
+  await pressed(chartView, first);
+  await pressed(scale, '100%');
+  await checkSaveSettings();
+  await button(chartView, second).click();
+  await tab(second, true).waitFor();
+  await pressed(rate, '3★+');
+  await checkSaveSettings();
+
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: title, exact: true }),
+  });
+  const savedViews = group(card, 'Chart view');
+  await pressed(savedViews, second);
+  await card.getByText('Rated 3★ or Higher (%) · 15 lenses · Top 15', { exact: true }).waitFor();
+  await button(savedViews, first).click();
+  await pressed(savedViews, first);
+  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+  await page.reload();
+  await pressed(savedViews, first);
+  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+
+  await button(card, `Open ${title} in Chart Explorer`).click();
+  await tab(first, true).waitFor();
+  await pressed(scale, '100%');
+  await button(chartView, second).click();
+  await pressed(rate, '3★+');
+  await page.reload();
+  await tab(second, true).waitFor();
+  await pressed(rate, '3★+');
+
+  await tab(first).click();
+  await button(page, 'Remove view').press('Enter');
+  await tab(second, true).waitFor();
+  assert.equal(await editor.getByRole('tab').count(), 1);
+  assert.equal(await viewName.inputValue(), second);
+  await chartView.waitFor({ state: 'hidden' });
+  await pressed(rate, '3★+');
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), '2025-2026');
+});
+
+test('custom chart views keep keyboard focus, history and two limits across a table switch', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3' +
+    '&e.view=1&e.label1=Kit&e.label2=Places&e.alt.type=table&e.alt.x=city&e.alt.by=none');
+  await page.setViewportSize({ width: 320, height: 740 });
+  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  const focus = name => button(views, name).and(page.locator(':focus')).waitFor();
+  const checkLimits = async () => {
+    assert.equal(await page.locator('#exp-x-topn').inputValue(), '3');
+    assert.equal(await page.locator('#exp-topn').inputValue(), '4');
+  };
+  await checkLimits();
+  await button(page, 'Show underlying data table').click();
+  await page.locator('.explorer-layout table tbody tr').first().waitFor();
+  assert.equal(await views.count(), 1);
+  await button(page, 'Hide underlying data table').click();
+  const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
+  await viewName.fill('places');
+  await viewName.press('Enter');
+  await page.getByText(/previous label was kept/).waitFor();
+  assert.equal(await viewName.inputValue(), 'Kit');
+  await button(views, 'Places').press('Enter');
+  await focus('Places');
+  await page.locator('.explorer-layout table tbody tr').first().waitFor();
+  await page.goBack();
+  await checkLimits();
+  await page.goForward();
+  await views.getByRole('button', { name: 'Places', pressed: true }).waitFor();
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const preview = page.getByRole('textbox', { name: /View link/ });
+  assert.doesNotMatch(await preview.inputValue(), /Kit|Places/);
+  assert.match(await preview.inputValue(), /e.alt.xtop=3/);
+  await page.getByRole('checkbox', { name: /custom view names/ }).check();
+  assert.match(await preview.inputValue(), /e.label1=Kit&e.label2=Places/);
+  await page.keyboard.press('Escape');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
+  await button(page, 'View Kit / Places full screen').click();
+  await button(views, 'Kit').press('Enter');
+  await focus('Kit');
+  await page.locator('.is-fullscreen .chart-host canvas').first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.is-fullscreen').waitFor({ state: 'hidden' });
+  await button(page, 'View Kit / Places full screen').and(page.locator(':focus')).waitFor();
+  assert.equal(await views.evaluate(el => {
+    const header = el.closest('.card-header');
+    return header.scrollWidth <= header.clientWidth && el.scrollWidth <= el.clientWidth;
+  }), true);
+  await button(views, 'Places').press('Enter');
+  await focus('Places');
+});
+
+test('a custom chart view with an invalid alternate cannot be saved until repaired or removed', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=heatmap&e.alt.x=hour&e.alt.y=hour');
+  await page.getByText(/Check View 2 before saving/).waitFor();
+  assert.equal(await button(page, 'Save').isDisabled(), true);
+  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  await button(views, 'View 2').click();
+  await page.getByText(/Choose different dimensions for the two heatmap axes/).waitFor();
+  await button(page, 'Remove view').click();
+  await page.getByRole('tab', { name: 'View 1', selected: true, exact: true }).waitFor();
+  assert.equal(await button(page, 'Save').isEnabled(), true);
+});
+
+test('switching custom chart views preserves cards added or deleted in another tab', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=line');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  await views.waitFor();
+  const other = await page.context().newPage();
+  await other.goto(origin + '/#/explorer?sample=1');
+  await other.locator('#exp-save-title').fill('Another card');
+  await button(other, 'Save').click();
+  await link(other, 'Custom Board').click();
+  await other.getByRole('heading', { name: 'Another card' }).waitFor();
+  await button(views, 'View 2').click();
+  await page.getByRole('heading', { name: 'Another card' }).waitFor();
+  const remove = button(other, 'Delete View 1 / View 2');
+  await remove.click();
+  await remove.waitFor({ state: 'hidden' });
+  await button(views, 'View 1').click();
+  await views.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.getByRole('heading', { name: 'Another card' }).waitFor();
+  assert.equal(await views.count(), 0);
+});
+
+test('Explorer sidebar groups category and series controls and fits at phone, tablet and desktop widths', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3');
+  const sidebar = page.getByRole('complementary', { name: 'Chart configuration' });
+  const region = name => sidebar.getByRole('region', { name, exact: true });
+  const presets = region('Quick Presets');
+  const settings = region('Chart Settings');
+  const save = page.getByRole('region', { name: 'Save to Custom Board' });
+  const primary = settings.locator('.explorer-primary');
+  const breakdown = settings.locator('.explorer-breakdown');
+  const metric = settings.locator('.explorer-metric');
+
+  const toggle = button(presets, 'Quick Presets');
+  const list = presets.locator('.preset-list');
+  await list.waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await toggle.press('Enter');
+  await list.waitFor({ state: 'hidden' });
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await toggle.press('Enter');
+  await list.waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+
+  await primary.locator('#exp-x-dim').waitFor();
+  await primary.locator('#exp-sort').waitFor();
+  await breakdown.locator('#exp-breakdown').waitFor();
+  await metric.locator('#exp-metric').waitFor();
+  await save.locator('#exp-save-title').waitFor();
+  assert.equal(await primary.locator('#exp-x-topn').inputValue(), '3');
+  assert.equal(await breakdown.locator('#exp-topn').inputValue(), '4');
+
+  const checkFit = async width => {
+    for (const panel of [sidebar, presets, settings, save]) {
+      assert.ok(await panel.evaluate(el => {
+        const { left, right } = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth + 1 && left >= 0 && right <= document.documentElement.clientWidth + 1;
+      }), `${panel} overflows at ${width}px`);
+    }
+  };
+  for (const width of [1440, 1021, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await checkFit(width);
+    const x = await primary.boundingBox();
+    const series = await breakdown.boundingBox();
+    if (width === 768) assert.ok(x.x + x.width < series.x, 'the tablet layout has two columns');
+    else assert.ok(x.y + x.height <= series.y, 'the primary controls precede the breakdown');
+  }
+
+  const choose = async (id, name) => {
+    await settings.locator('#' + id).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await choose('exp-breakdown', 'None (Single Series)');
+  assert.equal(await primary.locator('#exp-topn').inputValue(), '3');
+  assert.equal(await settings.locator('#exp-x-topn').count(), 0);
+  assert.equal(await breakdown.locator('#exp-topn').count(), 0);
+  await checkFit(320);
+
+  await choose('exp-chart-type', '2D Heatmap');
+  await settings.locator('#exp-y-dim').waitFor();
+  assert.equal(await settings.locator('#exp-breakdown, #exp-topn, #exp-x-topn').count(), 0);
+  await checkFit(320);
+
+  // A pointer user can go straight from typing a name to adding a tab.
+  const viewName = settings.getByRole('textbox', { name: 'View name' });
+  const names = ['Cameras', 'Lenses', 'ISO', 'By year'];
+  for (const [index, name] of names.entries()) {
+    if (index > 0) {
+      await button(settings, 'Add view').click();
+      await settings.getByRole('tab', { selected: true }).and(page.locator(':focus')).waitFor();
+    }
+    await viewName.fill(name);
+  }
+  await viewName.press('Enter');
+  const tabs = settings.getByRole('tab');
+  assert.deepEqual(await tabs.allTextContents(), names);
+  assert.ok(await tabs.evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth + 1)));
+  await checkFit(320);
+  await button(settings, 'Remove view').click();
+  await button(settings, 'Add view').waitFor();
+});
+
+test('Back discards a pending view name without losing Forward on blur', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const name = page.getByRole('textbox', { name: 'View name', exact: true });
+  await name.fill('My kit');
+  await name.press('Enter');
+  await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
+  const named = hash(page);
+  await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
+  const changed = hash(page);
+  assert.notEqual(changed, named);
+  await name.fill('Uncommitted');
+  await page.goBack();
+  await page.waitForFunction(() => document.getElementById('exp-view-name')?.value === 'My kit');
+  await name.press('Tab');
+  assert.equal(hash(page), named);
+  await page.goForward();
+  assert.equal(hash(page), changed);
+  await page.reload();
+  await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
+  assert.equal(await name.inputValue(), 'My kit');
+});
+
+test('four custom views keep their limits, fit a half-width card, and save after removing a middle view', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3');
+  await page.setViewportSize({ width: 1101, height: 900 });
+  const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
+  const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
+  const add = button(page, 'Add view');
+  const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
+  const primaryLimit = page.locator('#exp-x-topn');
+  const seriesLimit = page.locator('#exp-topn');
+  const names = ['Bodies by lens option', 'Lens use by camera', 'Camera and lens counts', 'Most used camera kits'];
+  const checkLimits = async index => {
+    assert.equal(await primaryLimit.inputValue(), String(3 + index));
+    assert.equal(await seriesLimit.inputValue(), String(4 + index));
+  };
+
+  for (const [index, name] of names.entries()) {
+    if (index > 0) {
+      await add.press('Enter');
+      await viewName.and(page.locator(':focus')).waitFor();
+      await primaryLimit.press('ArrowRight');
+      await seriesLimit.press('ArrowRight');
+    }
+    await checkLimits(index);
+    await viewName.fill(name);
+    await viewName.press('Enter');
+    await tab(name, true).waitFor();
+  }
+  assert.deepEqual(await editor.getByRole('tab').allTextContents(), names);
+  assert.equal(await add.isDisabled(), true);
+
+  await tab(names[3]).press('ArrowLeft');
+  await tab(names[2], true).and(page.locator(':focus')).waitFor();
+  await checkLimits(2);
+  await tab(names[2]).press('ArrowRight');
+  await tab(names[3], true).and(page.locator(':focus')).waitFor();
+  await checkLimits(3);
+
+  const saveAs = async title => {
+    await page.locator('#exp-save-title').fill(title);
+    await button(page, 'Save').click();
+    await link(page, 'Custom Board').click();
+    return page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    });
+  };
+  const title = 'Four kit views';
+  const card = await saveAs(title);
+  await card.getByText('W: ½', { exact: true }).waitFor();
+  const savedViews = scope => scope.getByRole('group', { name: 'Chart view', exact: true });
+  const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  const fourViews = savedViews(card);
+  await pressed(fourViews, names[3]);
+  assert.deepEqual(await fourViews.getByRole('button').allTextContents(), names);
+  for (const width of [1101, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await fourViews.evaluate(el => {
+      const header = el.closest('.card-header');
+      return el.scrollWidth <= el.clientWidth + 1 && header.scrollWidth <= header.clientWidth + 1;
+    }), `the four-view toolbar overflows at ${width}px`);
+  }
+  await button(fourViews, names[1]).click();
+  await pressed(fourViews, names[1]);
+  await page.reload();
+  await pressed(fourViews, names[1]);
+
+  await button(card, `Open ${title} in Chart Explorer`).click();
+  await tab(names[1], true).waitFor();
+  await checkLimits(1);
+  await button(page, 'Remove view').click();
+  await tab(names[0], true).waitFor();
+  await checkLimits(0);
+  const survivors = [0, 2, 3];
+  const remaining = survivors.map(index => names[index]);
+  assert.deepEqual(await editor.getByRole('tab').allTextContents(), remaining);
+  assert.equal(await add.isEnabled(), true);
+
+  const revised = 'Three kit views';
+  const revisedCard = await saveAs(revised);
+  const threeViews = savedViews(revisedCard);
+  await pressed(threeViews, names[0]);
+  await page.reload();
+  await pressed(threeViews, names[0]);
+  assert.deepEqual(await threeViews.getByRole('button').allTextContents(), remaining);
+  await button(revisedCard, `Open ${revised} in Chart Explorer`).click();
+  for (const index of survivors) {
+    await tab(names[index]).click();
+    await tab(names[index], true).waitFor();
+    await checkLimits(index);
+  }
 });

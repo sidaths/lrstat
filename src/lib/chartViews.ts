@@ -1,0 +1,66 @@
+import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
+
+export const MAX_CHART_VIEWS = 4;
+export const DEFAULT_VIEW_LABELS = Array.from({ length: MAX_CHART_VIEWS }, (_, index) => `View ${index + 1}`);
+export const VIEW_LABEL_LENGTH = 24;
+
+export function validViewLabels(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_CHART_VIEWS) return false;
+  const seen = new Set<string>();
+  for (const label of value) {
+    if (typeof label !== 'string' || label !== label.trim() || !label || label.length > VIEW_LABEL_LENGTH ||
+        /[\p{Cc}\p{Cs}]/u.test(label) || seen.has(label.toLowerCase())) return false;
+    seen.add(label.toLowerCase());
+  }
+  return true;
+}
+
+// Rebuild the short ordered list only when changing tabs. The active
+// configuration always lives at the top level, never in two places.
+function unpack({ viewSwitch, ...current }: ExplorerChartConfig) {
+  const active = viewSwitch?.active ?? 0;
+  const labels = viewSwitch?.labels ?? [DEFAULT_VIEW_LABELS[0]];
+  const views = viewSwitch?.alternates.slice() ?? [];
+  views.splice(active, 0, current);
+  return { active, labels, views };
+}
+
+function pack(views: ExplorerViewConfig[], labels: string[], active: number): ExplorerChartConfig {
+  if (labels.length === 1 && labels[0] === DEFAULT_VIEW_LABELS[0]) return views[0];
+  return {
+    ...views[active],
+    viewSwitch: { active, labels, alternates: views.filter((_, index) => index !== active) },
+  };
+}
+
+export function addChartView(config: ExplorerChartConfig): ExplorerChartConfig {
+  const { active, labels, views } = unpack(config);
+  if (views.length >= MAX_CHART_VIEWS) return config;
+  // The usual next name may already have been used for a custom tab.
+  const used = new Set(labels.map(label => label.toLowerCase()));
+  const name = [DEFAULT_VIEW_LABELS[views.length], ...DEFAULT_VIEW_LABELS]
+    .find(label => !used.has(label.toLowerCase()));
+  if (!name) return config;
+  return pack([...views, { ...views[active] }], [...labels, name], views.length);
+}
+
+export function selectChartView(config: ExplorerChartConfig, index: number): ExplorerChartConfig {
+  const views = config.viewSwitch;
+  if (!views || index === views.active || !Number.isInteger(index) || index < 0 || index >= views.labels.length) {
+    return config;
+  }
+  return pack(unpack(config).views, views.labels, index);
+}
+
+export function renameChartView(config: ExplorerChartConfig, name: string): ExplorerChartConfig {
+  const { active, labels, views } = unpack(config);
+  const names = labels.map((label, index) => index === active ? name : label);
+  return validViewLabels(names) && name !== labels[active] ? pack(views, names, active) : config;
+}
+
+export function removeChartView(config: ExplorerChartConfig): ExplorerChartConfig {
+  const { active, labels, views } = unpack(config);
+  if (views.length === 1) return config;
+  views.splice(active, 1);
+  return pack(views, labels.filter((_, index) => index !== active), Math.max(0, active - 1));
+}

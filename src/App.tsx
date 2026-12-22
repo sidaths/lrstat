@@ -14,6 +14,7 @@ import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './li
 import { useCatalogSession } from './lib/useCatalogSession';
 import type { CatalogFile } from './lib/catalogSources';
 import { useNavigationState } from './lib/useNavigationState';
+import { useLensReviewState } from './lib/lensReviewState';
 import { configureExplorer } from './lib/explorerRules';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
 import { downloadBytesAsFile } from './lib/snapshotStore';
@@ -52,15 +53,25 @@ const EMPTY_OPTIONS = createEmptyFilterOptions();
 export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const routing = useNavigationState(duckdbEngine);
-  const { state: navigation, navigate, notice, dismissNotice, tabHref } = routing;
+  const { state: navigation, navigate, notice, dismissNotice, tabHref, lensReport } = routing;
   const { tab: activeTab, filters } = navigation;
   const session = useCatalogSession(routing);
   const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
   const metadata = catalog?.metadata ?? null;
   const snapshotId = catalog?.id ?? '';
+  const lensReviewState = useLensReviewState(snapshotId);
   const isSampleCatalog = catalog?.sample ?? false;
-  const [facets, setFacets] = useState<{ revision: number; options: FilterOptions }>();
-  const filterOptions = facets?.revision === revision ? facets.options : EMPTY_OPTIONS;
+  const [facets, setFacets] = useState<{
+    revision: number;
+    filters: GlobalFilters;
+    options: FilterOptions;
+    failed?: boolean;
+  }>();
+  // Keep menus usable during refresh, but never pair new filters with an old total.
+  const currentFacets = facets?.revision === revision ? facets : null;
+  const filterOptions = currentFacets?.options ?? EMPTY_OPTIONS;
+  const countsStatus = currentFacets?.filters !== filters ? 'pending'
+    : currentFacets.failed ? 'failed' : 'ready';
   const [importOpen, setImportOpen] = useState(false);
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
@@ -70,6 +81,7 @@ export function App() {
   } | null>(null);
   const [ingestProgress, setIngestProgress] = useState<IngestProgress | null>(null);
   const [ingestError, setIngestError] = useState<string | null>(null);
+  const [dismissedMergeRevision, setDismissedMergeRevision] = useState<number | null>(null);
   const resolvedTheme = resolveTheme(workspace.theme, systemTheme);
   const cloud = useCloudStorage();
 
@@ -91,9 +103,14 @@ export function App() {
         const opts = await perfMonitor.measureAsync('boot', 'effect:queryFilterOptions', () =>
           duckdbEngine.queryFilterOptions(filters)
         );
-        if (!cancelled) setFacets({ revision, options: opts });
+        if (!cancelled) setFacets({ revision, filters, options: opts });
       } catch (err) {
+        if (cancelled) return;
         console.warn('Failed to refresh faceted filter options:', err);
+        setFacets(previous => ({
+          revision, filters, failed: true,
+          options: previous?.revision === revision ? previous.options : EMPTY_OPTIONS,
+        }));
       }
     }
     // Wait for an in-flight batch on the same data. Superseded effects
@@ -182,6 +199,33 @@ export function App() {
         next.lenses = patch.lenses ?? [];
         next.lensesMatchNone = false;
       }
+      if ('lensTypes' in patch) {
+        next.lensTypesMatchNone = false;
+      }
+      if ('lensSpeedClasses' in patch) {
+        next.lensSpeedClassesMatchNone = false;
+      }
+      if ('lensApertureTypes' in patch) {
+        next.lensApertureTypesMatchNone = false;
+      }
+      if ('lensFocalClasses' in patch) {
+        next.lensFocalClassesMatchNone = false;
+      }
+      if ('lensFocalCoverages' in patch) {
+        next.lensFocalCoveragesMatchNone = false;
+      }
+      if ('lensTraits' in patch) {
+        next.lensTraitsMatchNone = false;
+      }
+      if ('apertureBuckets' in patch) {
+        next.apertureBucketsMatchNone = false;
+      }
+      if ('isoBuckets' in patch) {
+        next.isoBucketsMatchNone = false;
+      }
+      if ('shutterBuckets' in patch) {
+        next.shutterBucketsMatchNone = false;
+      }
       if ('countries' in patch) {
         next.countriesMatchNone = false;
       }
@@ -208,13 +252,6 @@ export function App() {
   const handleOpenInExplorer = (config: ExplorerChartConfig) => {
     navigate({ tab: 'explorer', explorer: configureExplorer(config) });
   };
-
-  // Do not silently broaden a selection when cleanup renames a filtered
-  // lens. Keep the selection visible and offer to clear just that facet.
-  const missingLensFilter = facets?.revision === revision && (
-    filters.lenses.some(value => !filterOptions.lenses.some(l => l.value === value)) ||
-    filters.lensBrands.some(value => !filterOptions.lensBrands.some(b => b.value === value))
-  );
 
   return (
     <div className="app-shell">
@@ -333,16 +370,16 @@ export function App() {
               <GlobalFilterBar
                 filters={filters}
                 options={filterOptions}
+                countsStatus={countsStatus}
                 onChange={filters => navigate({ filters })}
+                cleanupMergeImpact={
+                  session.cleanupMergeImpact &&
+                  session.cleanupMergeImpact.revision !== dismissedMergeRevision
+                    ? session.cleanupMergeImpact
+                    : undefined
+                }
+                onDismissCleanupMergeImpact={setDismissedMergeRevision}
               />
-            )}
-            {!inCleanup && missingLensFilter && (
-              <div className="sample-banner" role="status">
-                A selected lens or brand is no longer available in this population.
-                <button className="btn btn-sm" onClick={() => handleCrossFilter({ lenses: [], excludedLenses: [] })}>
-                  Clear lens filter
-                </button>
-              </div>
             )}
             {activeTab === 'overview' && (
               <OverviewDashboard
@@ -367,6 +404,9 @@ export function App() {
               >
                 {activeTab === 'gear' && (
                   <GearDashboard
+                    gear={navigation.gear}
+                    onGearChange={patch => navigate(s => ({ gear: { ...s.gear, ...patch } }))}
+                    onReviewLens={label => navigate({ tab: 'cleanup', cleanup: 'lens' }, label)}
                     filters={filters}
                     theme={resolvedTheme}
                     onCrossFilter={handleCrossFilter}
@@ -435,7 +475,14 @@ export function App() {
                     cleanupVersion={revision}
                     lensReview={{
                       snapshotId, profiles: workspace.lensProfiles ?? [], lensReceipt: session.lensReceipt,
+                      specifications: workspace.lensSpecs ?? [], onChangeSpecs: session.changeLensSpecs,
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
+                      ...lensReviewState,
+                      handoff: lensReport ? {
+                        label: lensReport,
+                        back: () => navigate({ tab: 'gear' }),
+                        resume: () => navigate({ tab: 'cleanup', cleanup: 'lens' }),
+                      } : undefined,
                     }}
                     onChangeRules={session.changeRules}
                     cleanupReceipt={session.cleanupReceipt}
@@ -465,7 +512,8 @@ export function App() {
 
       {cloudDialog && (
         <cloudDialog.Dialog
-          key={cloud.connection.generation}
+          key={cloud.account?.email ?? 'signed-out'}
+          progress={ingestProgress}
           initialMode={cloudDialog.mode}
           onClose={() => setCloudDialog(null)}
           cloud={cloud}

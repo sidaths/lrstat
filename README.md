@@ -86,8 +86,19 @@ A regular link uses the catalog and workspace in the browser that opens it.
 If the browser has no catalog, import one to continue from the bookmark.
 Custom Board layouts and cleanup rules stay in the local workspace.
 
-**More actions → Copy view link** previews a link with filters and map areas
-omitted by default. Check **Include filters and map area** for the full view.
+In **Chart Explorer**, start with **View 1** under **Chart Settings**. Use
+**+** beside the tabs to copy the selected view, up to four views per card.
+Give each tab a name and adjust its chart or apply a **Quick Preset**.
+Each tab keeps its own settings. **Remove view** deletes the selected
+tab when there are at least two.
+
+Under the preview, **Save to Custom Board** saves all the tabs together.
+They share the card title, size and global filters. Switch views directly
+on the saved card or open it in Explorer to edit the settings.
+
+**More actions → Copy view link** includes every view's settings and omits
+filters, map areas and custom view names by default. Tick the checkbox
+in the preview to include those details.
 The address bar always contains the full selection. Its fragment stays out
 of hosting requests, but anyone with the link or access to browser history
 can read labels and precise coordinates. In Travel, Clusters can also request
@@ -155,17 +166,29 @@ importing a workspace or resetting rules clears this history.
 
 **Reset all cleanup rules** lists the categories it would restore to their
 defaults across every catalog in this workspace. The reset keeps snapshot
-lens decisions and cannot be undone. See [cleanup safety](docs/cleanup-safety.md).
+lens decisions and custom lens specifications. It cannot be undone.
+See [cleanup safety](docs/cleanup-safety.md).
 
 ### Review ambiguous lenses
 
 Open **Cleanup Rules → Lenses**. **Needs review** starts with the largest
-unresolved groups. If there are none, the panel opens **All groups**.
+groups needing identification or specifications. If there are none, the
+panel opens **All groups**.
 
 - Choose **Review** to identify a lens in this snapshot. Compare evidence
   from the same body, inspect possible matches or search **All lenses**.
   Other mounts stay available for adapted lenses. Type your own model or
   assign just a brand if the reference is incomplete.
+- Filter by **Missing specifications** to find incomplete ratings. Identify
+  the maker and model first if the report only gives a description like
+  “50mm”. Then choose **Specs**. Enter the type, focal length or zoom range
+  in mm, and the widest aperture available at each end of the lens. Leave
+  anything you don't know on **Automatic**. Remaining gaps stay pending.
+- Specifications apply to this model on every camera in every catalog in
+  this workspace. Check the current snapshot's affected count before saving.
+  **All groups → Custom specifications** finds your edits. Use **Clear
+  overrides** to restore automatic values. These changes leave your
+  recorded focal lengths and apertures intact.
 - **Edit scope** limits the decision by body and inclusive dates. Check
   the item count before saving. **Already correct** keeps the reported
   model immediately. **Decide now** accepts a unique same-body model.

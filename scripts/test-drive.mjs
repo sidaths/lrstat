@@ -68,9 +68,9 @@ after(async () => {
   if (cache) await rm(cache, { recursive: true, force: true });
 });
 
-async function setup(t, server = configured) {
+async function setup(t, server = configured, options = {}) {
   const origin = new URL(server.resolvedUrls.local[0]).origin;
-  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const context = await browser.newContext({ serviceWorkers: 'block', ...options });
   context.setDefaultTimeout(12_000);
   const requests = [];
   const errors = [];
@@ -130,7 +130,7 @@ async function choose(page, name) {
 
 async function openDrive(page) {
   await choose(page, 'Save to Google Drive…');
-  await page.getByRole('dialog', { name: 'Google Drive' }).waitFor();
+  await page.getByRole('dialog', { name: /^(Save to|Load from) Google Drive$/ }).waitFor();
 }
 
 async function showWorkspaces(page) {
@@ -176,23 +176,103 @@ test('a stock build hides its optional Drive entry even with a saved connection'
   assert.equal(requests.length, 0);
 });
 
-test('a configured build appends Drive sign-in after Terms in the keyboard menu', {
+test('a configured build groups Drive sign-in beside the local file actions', {
   timeout: 30_000,
 }, async t => {
   const { tab, requests } = await setup(t);
   const page = await tab();
   const focused = page.locator(':focus');
   const item = name => page.getByRole('menuitem', { name, exact: true });
-  await menu(page).press('ArrowUp');
+  await menu(page).press('ArrowDown');
+  await item('Import catalog or snapshot…').and(focused).waitFor();
+  await page.keyboard.press('s');
   await item('Sign in with Google').and(focused).waitFor();
   await page.keyboard.press('ArrowUp');
-  await item('Terms of Service').and(focused).waitFor();
+  await item('Export Workspace').and(focused).waitFor();
   await page.keyboard.press('ArrowDown');
   await item('Sign in with Google').and(focused).waitFor();
   await page.keyboard.press('Escape');
   await menu(page).and(focused).waitFor();
   assert.equal(requests.length, 0);
 });
+
+for (const colorScheme of ['light', 'dark']) {
+  test(`Drive transfers stay readable and reachable in the ${colorScheme} theme`, {
+    timeout: 35_000,
+  }, async t => {
+    const phone = colorScheme === 'dark';
+    const viewport = phone ? { width: 320, height: 640 } : { width: 1280, height: 820 };
+    const { tab, mock, requests } = await setup(t, configured, { viewport, colorScheme, hasTouch: phone });
+    const token = 'synthetic-catalogue-owner-with-a-long-email-address';
+    const name = 'Northern coast summer catalogue with original filenames and map coordinates';
+    const delayed = pause();
+    t.after(() => delayed.release.resolve());
+    const reply = mock.reply;
+    mock.reply = async (route, url, auth, method) => {
+      if (url.searchParams.get('q')?.includes("'snapshot'")) {
+        delayed.started.resolve();
+        await delayed.release.promise;
+        return route.fulfill({ json: { files: [{
+          ...snapshotFile(name), size: '5263800', appProperties: { totalRows: '12840' },
+        }] } });
+      }
+      return reply(route, url, auth, method);
+    };
+
+    await seed(await tab('/mock-session'), token);
+    const page = await tab();
+    await openLocalSnapshot(page);
+    await menu(page).click();
+    const menuPanel = page.getByRole('menu');
+    await menuPanel.getByRole('group', { name: 'On this device' }).getByText('Load Workspace').waitFor();
+    const driveGroup = menuPanel.getByRole('group', { name: 'Google Drive' });
+    await driveGroup.getByText(token + '@example.invalid').waitFor();
+    await page.keyboard.press('End');
+    await menuPanel.getByRole('menuitem', { name: 'Terms of Service' }).and(page.locator(':focus')).waitFor();
+    const bounds = await menuPanel.boundingBox();
+    assert.ok(bounds.y + bounds.height <= viewport.height);
+    const load = driveGroup.getByRole('menuitem', { name: 'Load from Google Drive…' });
+    if (phone) await load.tap();
+    else await load.click();
+
+    const dialog = page.getByRole('dialog', { name: 'Load from Google Drive' });
+    await dialog.waitFor();
+    await delayed.started.promise;
+    await dialog.getByText('Loading…', { exact: true }).waitFor();
+    assert.equal(await dialog.locator('.cloud-empty').count(), 0);
+    const snapshots = dialog.getByRole('tab', { name: 'Snapshots', exact: true });
+    await snapshots.focus();
+    await page.keyboard.press('ArrowRight');
+    await dialog.getByRole('tab', { name: 'Workspaces', exact: true }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Home');
+    await snapshots.and(page.locator(':focus')).waitFor();
+    delayed.release.resolve();
+
+    await dialog.getByRole('tab', { name: 'Snapshots (1)', selected: true }).waitFor();
+    const row = dialog.getByRole('listitem');
+    await row.getByText(name + '.lrstat', { exact: true }).waitFor();
+    assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true);
+    assert.equal(await row.evaluate(element => element.scrollWidth <= element.clientWidth), true);
+
+    for (const action of ['Replace', 'Trash']) {
+      let message;
+      page.once('dialog', async confirmation => {
+        message = confirmation.message();
+        await confirmation.dismiss();
+      });
+      await row.getByRole('button', { name: action }).click();
+      assert.ok(message.includes(name));
+      assert.ok(message.includes(token + '@example.invalid'));
+      assert.match(message, action === 'Replace' ? /overwrites the file/ : /restore this file/);
+    }
+    assert.equal(requests.some(request => request.method === 'PATCH' || request.method === 'PUT'), false);
+    await page.keyboard.press('Escape');
+    await menu(page).and(page.locator(':focus')).waitFor();
+
+    await openDrive(page);
+    await page.getByRole('textbox', { name: 'Snapshot filename' }).and(page.locator(':focus')).waitFor();
+  });
+}
 
 for (const restriction of ['getter', 'writes']) {
   test(`Drive remains usable when browser storage denies ${restriction}`, { timeout: 30_000 }, async t => {
@@ -476,7 +556,7 @@ test('save and Trash stay successful when lists fail; Retry list performs no wri
   failList = false;
   await retry.click();
   await page.getByText('Saved workspace', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Delete Saved workspace' }).click();
+  await page.locator('.cloud-item').filter({ hasText: 'Saved workspace' }).getByRole('button', { name: 'Trash', exact: true }).click();
   await page.getByText(/Moved .* to Google Drive Trash/).waitFor();
   await retry.waitFor();
   failList = false;
@@ -513,7 +593,7 @@ test('Replace and Trash detect changes and content replacement preserves a Drive
   const replace = page.getByRole('button', { name: 'Replace', exact: true });
   await replace.click();
   await page.getByRole('alert').getByText(/file changed in Google Drive/).waitFor();
-  await page.getByRole('button', { name: 'Delete Original' }).click();
+  await page.locator('.cloud-item').filter({ hasText: 'Original' }).getByRole('button', { name: 'Trash', exact: true }).click();
   await page.getByRole('alert').getByText(/file changed in Google Drive/).waitFor();
   assert.equal(requests.filter(request => request.method === 'PATCH').length, 0);
   await page.getByRole('button', { name: 'Refresh files from Google Drive' }).click();
@@ -602,7 +682,13 @@ test('an account change during snapshot staging leaves the active catalog intact
   await openDrive(page);
   await page.getByRole('button', { name: 'Load', exact: true }).click();
   await page.waitForFunction(() => window.resumeStage);
+  const saving = page.getByRole('dialog').getByRole('progressbar', { name: /Saving snapshot to browser cache/ });
+  await saving.waitFor();
+  // Only the active dialog owns this import. The local picker stays idle.
+  assert.equal(await page.locator('dialog progress').count(), 1);
+  assert.equal(await saving.getAttribute('value'), null);
   await replaceAccount(page, other);
+  assert.equal(await page.locator('.cloud-transfer').count(), 0);
   await page.evaluate(() => window.resumeStage());
   await page.getByRole('button', { name: 'Close dialog' }).click();
   await page.locator('.brand-title').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
@@ -665,7 +751,7 @@ test('a malformed, aborted or timed-out snapshot PUT always frees the dialog', {
     assert.equal(await page.getByRole('button', { name: 'Close dialog' }).isEnabled(), true);
     assert.equal(await page.locator('.cloud-transfer').count(), 0);
     await page.keyboard.press('Escape');
-    await page.getByRole('dialog', { name: 'Google Drive' }).waitFor({ state: 'hidden' });
+    await page.getByRole('dialog', { name: /^(Save to|Load from) Google Drive$/ }).waitFor({ state: 'hidden' });
     if (fault === 'malformed') assert.equal(puts(fault), 1);
     if (fault === 'timeout') assert.equal(puts(fault), 0);
   }
@@ -802,7 +888,7 @@ test('a lost workspace save or Trash acknowledgement can be checked without a se
   await check.click();
   await page.getByText('Saved despite missing acknowledgement', { exact: true }).waitFor();
 
-  await page.getByRole('button', { name: 'Delete Saved despite missing acknowledgement' }).click();
+  await page.locator('.cloud-item').filter({ hasText: 'Saved despite missing acknowledgement' }).getByRole('button', { name: 'Trash', exact: true }).click();
   await page.getByRole('alert').getByText(/did not confirm the move to Trash/).waitFor();
   await check.click();
   await page.getByText('No workspaces saved in Google Drive yet.').waitFor();
@@ -894,5 +980,42 @@ test('Drive fetch deadlines release a stalled list, download and save', { timeou
   save.release.resolve();
   assert.equal(await page.getByRole('button', { name: 'Close dialog' }).isEnabled(), true);
   await page.keyboard.press('Escape');
-  await page.getByRole('dialog', { name: 'Google Drive' }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: /^(Save to|Load from) Google Drive$/ }).waitFor({ state: 'hidden' });
+});
+
+test('open dialogs distinguish an expired session from a successful empty list', { timeout: 35_000 }, async t => {
+  const { tab, context, requests } = await setup(t);
+  const now = Date.now();
+  await context.clock.install({ time: now });
+  const witness = await tab('/mock-session');
+  await seed(witness, 'A', now + 120_000);
+  const tabs = [await tab(), await tab()];
+  for (const page of tabs) {
+    await openDrive(page);
+    await page.getByText(/snapshots saved in Google Drive yet/).waitFor();
+    await showWorkspaces(page);
+    await page.getByText('A workspace', { exact: true }).waitFor();
+  }
+  const before = requests.length;
+  await context.clock.fastForward(120_500);
+  for (const page of tabs) {
+    const dialog = page.getByRole('dialog', { name: /^(Save to|Load from) Google Drive$/ });
+    await dialog.getByRole('button', { name: 'Reconnect' }).waitFor();
+    await checkAccount(page, 'A');
+    await dialog.getByRole('tab', { name: 'Workspaces', exact: true, selected: true }).waitFor();
+    assert.equal(await dialog.locator('.cloud-empty, .cloud-item').count(), 0);
+    assert.equal(await dialog.getByRole('button', { name: 'Save workspace' }).count(), 0);
+  }
+  assert.equal(requests.length, before);
+  await tabs[0].getByRole('dialog').getByRole('button', { name: 'Reconnect' }).click();
+  for (const page of tabs) await page.getByText('A workspace', { exact: true }).waitFor();
+  assert.deepEqual(await tabs[0].evaluate(() => window.oauthRequest),
+    ['A@example.invalid', { login_hint: 'A@example.invalid', prompt: '' }]);
+  await seed(witness, null);
+  for (const page of tabs) {
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Sign in with Google' }).waitFor();
+    await dialog.getByRole('tab', { name: 'Snapshots', exact: true, selected: true }).waitFor();
+    assert.equal(await dialog.locator('.cloud-empty, .cloud-item, .cloud-dialog-account').count(), 0);
+  }
 });

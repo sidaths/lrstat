@@ -28,7 +28,8 @@ export interface CheckboxSectionConfig {
   clearsRadioSectionIds?: string[];
   gear?: 'brand' | 'model';
   modelBrands?: ModelBrands;
-  showBulkActions?: boolean;
+  /** Removing this restriction can also include entries with no recorded value. */
+  unrestricted?: { label: string; count?: number };
 }
 
 export interface RangeSectionConfig {
@@ -130,6 +131,22 @@ export function withMissingSelections(
   });
 }
 
+// The absence of a restriction includes every row. Explicitly deselecting
+// all the checkboxes must instead preserve an empty result, including in links.
+export function checkboxValue(selected: readonly string[], matchNone: boolean): CheckboxSectionValue {
+  return {
+    kind: 'checkbox',
+    mode: matchNone || selected.length ? 'custom' : 'all',
+    selected: matchNone ? [] : [...selected],
+  };
+}
+
+export function resolveCheckbox(section: FilterDropdownValue[string]) {
+  const custom = section?.kind === 'checkbox' && section.mode === 'custom';
+  const selected = custom ? section.selected : [];
+  return { selected, matchNone: custom && selected.length === 0 };
+}
+
 export function gearSelection(value: FilterDropdownValue) {
   const b = value.brands?.kind === 'checkbox' ? value.brands : undefined;
   const m = value.models?.kind === 'checkbox' ? value.models : undefined;
@@ -138,6 +155,17 @@ export function gearSelection(value: FilterDropdownValue) {
   const matchNone = brands.length === 0 && models.length === 0 &&
     (b?.mode === 'custom' || m?.mode === 'custom');
   return { brands, models, matchNone, excluded: m?.excluded ?? [] };
+}
+
+// Brands and models share one inclusion rule. A bulk action on that
+// rule preserves explicit exclusions, which have their own undo buttons.
+export function setGearInclusions(value: FilterDropdownValue, matchNone: boolean): FilterDropdownValue {
+  const { excluded } = gearSelection(value);
+  return {
+    ...value,
+    brands: checkboxValue([], false),
+    models: { ...checkboxValue([], matchNone), excluded },
+  };
 }
 
 export function toggleModelExclusion(value: FilterDropdownValue, model: string): FilterDropdownValue {

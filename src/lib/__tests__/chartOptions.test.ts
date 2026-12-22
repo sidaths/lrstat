@@ -1942,6 +1942,44 @@ describe('chartOptions theming', () => {
     }
   });
 
+  it('orders capture-year stacks numerically, preserving colours through a filter change', () => {
+    const resolve = createSeriesColorResolver();
+    const rows: ExplorerRow[] = [
+      { x_val: 'travel', series_val: 'Other', series_is_remainder: true, metric_val: 90, row_count: 90 },
+      { x_val: 'travel', series_val: '2001', metric_val: 70, row_count: 70 },
+      { x_val: 'travel', series_val: 'Unknown', metric_val: 40, row_count: 40 },
+      { x_val: 'travel', series_val: '99', metric_val: 10, row_count: 10 },
+    ];
+    const option = (visible: ExplorerRow[]) => resolve(buildSeriesOption(
+      { chartType: 'stacked_hbar', metric: 'count', xDim: 'keyword', breakdownDim: 'year' },
+      visible, 'light'
+    ));
+    const all = option(rows);
+    expect(extractLegendNames(all)).toEqual(['99', '2001', 'Unknown', 'Other']);
+    expect(all.series).toMatchObject([
+      { name: '99', data: [10] }, { name: '2001', data: [70] },
+      { name: 'Unknown', data: [40] }, { name: 'Other', data: [90] },
+    ]);
+
+    const filtered = option(rows.filter(row => row.series_val !== '99'));
+    expect(extractLegendNames(filtered)).toEqual(['2001', 'Unknown', 'Other']);
+    expect(filtered.color).toEqual(CHART_PALETTE_LIGHT.slice(1, 4));
+  });
+
+  it('hides overlapping count ticks only on horizontal value axes', () => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'travel', series_val: '2025', metric_val: 300, row_count: 300 },
+    ];
+    const base = { metric: 'count', xDim: 'keyword', breakdownDim: 'year' } as const;
+    const horizontal = buildSeriesOption({ ...base, chartType: 'stacked_hbar' }, rows, 'light', 320);
+    expect(horizontal.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
+    expect(horizontal.yAxis).not.toHaveProperty('axisLabel.hideOverlap');
+
+    const vertical = buildSeriesOption({ ...base, chartType: 'stacked_bar' }, rows, 'light', 320);
+    expect(vertical.yAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: false } });
+    expect(vertical.xAxis).not.toHaveProperty('axisLabel.hideOverlap');
+  });
+
   it('highlights the active series row in multi-series axis tooltips across themes', () => {
     const sampleParams = [
       { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Sony A7 IV', marker: '', value: 60 },

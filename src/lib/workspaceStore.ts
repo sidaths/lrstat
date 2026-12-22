@@ -1,11 +1,16 @@
 import type {
   CleanupRules,
+  ExplorerChartConfig,
+  ExplorerViewConfig,
   SavedChart,
   WorkspaceConfig,
 } from '../types/photo';
+import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
-import { CHART_TYPES, DIMENSIONS, SORT_ORDERS } from './explorerOptions';
+import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
+import { normalizeExplorerLimits } from './explorerRules';
+import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
@@ -57,21 +62,54 @@ export function createDefaultWorkspace(): WorkspaceConfig {
     theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
     lensProfiles: [],
+    lensSpecs: [],
     savedCharts: createDefaultSavedCharts(),
   };
 }
 
 // Keep a retired metric string so Explorer can explain how to replace it.
 // A broken card structure, on the other hand, cannot be opened for editing.
-function readableChart(chart: SavedChart): boolean {
-  const config = chart?.config;
-  return typeof chart?.id === 'string' && !!chart.id.trim() && typeof chart.title === 'string'
-    && !!config && CHART_TYPES.includes(config.chartType) && DIMENSIONS.includes(config.xDim)
-    && DIMENSIONS.includes(config.yDim)
-    && (config.breakdownDim === 'none' || DIMENSIONS.includes(config.breakdownDim))
+function readableView(raw: unknown): raw is ExplorerViewConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const config = raw as ExplorerViewConfig;
+  return CHART_TYPES.includes(config.chartType) && READABLE_DIMENSIONS.includes(config.xDim)
+    && READABLE_DIMENSIONS.includes(config.yDim)
+    && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
     && (config.median === undefined || isMedianChoice(config, config.median))
-    && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN);
+    && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)
+    && (config.showUnknownBreakdown === undefined || typeof config.showUnknownBreakdown === 'boolean')
+    && (config.topMode === undefined || ['count', 'percentile', 'all'].includes(config.topMode))
+    && (config.topPercentile === undefined || Number.isFinite(config.topPercentile))
+    && (config.xTopN === undefined || Number.isFinite(config.xTopN))
+    && (config.xTopMode === undefined || config.xTopMode === 'count' || config.xTopMode === 'percentile')
+    && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile));
+}
+
+function readChartConfig(chart: SavedChart): ExplorerChartConfig | null {
+  const config = chart?.config;
+  if (typeof chart?.id !== 'string' || !chart.id.trim() || typeof chart.title !== 'string'
+      || !readableView(config)) return null;
+
+  const stored: unknown = config.viewSwitch;
+  if (stored === undefined) return config;
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null;
+  const { active, labels, alternates, alternate } = stored as Record<string, unknown>;
+  if (!validViewLabels(labels) || typeof active !== 'number' || !Number.isInteger(active)
+      || active < 0 || active >= labels.length || (alternates !== undefined && alternate !== undefined)) {
+    return null;
+  }
+
+  // Earlier saves stored the one other view as a single config.
+  const others = alternates === undefined ? [alternate] : alternates;
+  if (!Array.isArray(others) || others.length !== labels.length - 1 || !others.every(
+    (view): view is ExplorerViewConfig => readableView(view) && !Object.hasOwn(view, 'viewSwitch'),
+  )) return null;
+
+  return {
+    ...config,
+    viewSwitch: { active, labels, alternates: others.map(normalizeExplorerLimits) },
+  };
 }
 
 function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'import'): SavedChart[] {
@@ -82,13 +120,15 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
   const charts: SavedChart[] = [];
   const ids = new Set<string>();
   for (const [index, entry] of raw.entries()) {
-    if (!readableChart(entry) || ids.has(entry.id)) {
+    const config = readChartConfig(entry);
+    if (!config || ids.has(entry.id)) {
       // Reject a whole import, but recover the other cards in an existing workspace.
       if (mode === 'restore') continue;
       throw new Error(`Invalid or duplicate saved chart at position ${index + 1}.`);
     }
     ids.add(entry.id);
     const { width, height, row, ...card } = entry as SavedChart;
+    card.config = config;
     if (version < 3 && card.id === 'preset-focal-buckets'
         && card.config.xDim === 'focal_length_bucket' && card.title === 'Focal Length Distribution') {
       card.title = 'Focal Length (35mm) Distribution';
@@ -96,6 +136,7 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
     }
     charts.push({
       ...card,
+      config: normalizeExplorerLimits(card.config),
       width: width === 'third' || width === 'two_thirds' || width === 'full' ? width : 'half',
       height: height === 'full' ? 'full' : 'half',
       ...(typeof row === 'number' && Number.isInteger(row) && row >= 0 ? { row } : {}),
@@ -110,6 +151,7 @@ export function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceCon
     version: WORKSPACE_VERSION,
     theme: parseThemePreference(parsed.theme, 'system'),
     lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
+    lensSpecs: normalizeLensSpecOverrides(parsed.lensSpecs, 'restore'),
     cleanupRules:
       sourceVersion < WORKSPACE_VERSION
         ? createDefaultCleanupRules()
@@ -142,6 +184,8 @@ export function parseWorkspaceImport(json: string, current: WorkspaceConfig): Wo
     ...current,
     lensProfiles: parsed.lensProfiles === undefined
       ? current.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+    lensSpecs: parsed.lensSpecs === undefined
+      ? current.lensSpecs : normalizeLensSpecOverrides(parsed.lensSpecs),
     theme: parseThemePreference(parsed.theme, current.theme),
     cleanupRules: parsed.cleanupRules ? normalizeCleanupRules(parsed.cleanupRules) : current.cleanupRules,
     savedCharts: parsed.savedCharts === undefined

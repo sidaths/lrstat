@@ -1,41 +1,38 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  BarChart3,
-  BarChartHorizontal,
-  BookmarkPlus,
-  Download,
-  Grid2x2,
-  PieChart,
-  Table2,
-  TrendingUp,
-} from 'lucide-react';
+import { BookmarkPlus, Download, Table2 } from 'lucide-react';
+import { ExplorerLimit } from './ExplorerLimit';
+import { ExplorerPresets } from './ExplorerPresets';
 import { buildExplorerCardOptions, EChartCard } from './EChart';
+import { CullingRateSwitch } from './CullingRateSwitch';
+import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
+import { selectChartView } from '../lib/chartViews';
 import { ExplorerTable } from './ExplorerTable';
-import { PanelCard } from './PanelCard';
+import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { formatChartDataSummary } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
   CHART_TYPE_GROUPS,
-  DEFAULT_EXPLORER_CONFIG,
   DIMENSION_GROUPS,
   DIMENSION_LABELS,
   METRIC_GROUPS,
   SORT_ORDER_GROUPS,
 } from '../lib/explorerOptions';
-import { configureExplorer, metricIssue, supportsBreakdown } from '../lib/explorerRules';
+import {
+  canLimitExplorerCategories,
+  chartIssue,
+  editExplorer,
+  explorerLimitTarget,
+  metricIssue,
+  supportsBreakdown,
+} from '../lib/explorerRules';
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { countUnit, denominatorScope, metricLabel } from '../lib/metricPresentation';
 import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
-import { explorerLimitTarget } from '../lib/sqlQueryBuilder';
 import { useExplorerData } from './useExplorerData';
-import {
-  getPresetChartTone,
-  type SelectOptionGroup,
-} from '../lib/selectDropdownState';
+import type { SelectOptionGroup } from '../lib/selectDropdownState';
 import type {
-  ChartKind,
   ExplorerChartConfig,
   GlobalFilters,
   SavedChart,
@@ -75,270 +72,14 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
   },
 ];
 
-function renderPresetIcon(chartType: ChartKind) {
-  switch (chartType) {
-    case 'heatmap':
-      return <Grid2x2 size={11} aria-hidden="true" />;
-    case 'hbar':
-    case 'stacked_hbar':
-    case 'stacked_hbar_100':
-      return <BarChartHorizontal size={11} aria-hidden="true" />;
-    case 'line':
-    case 'area':
-      return <TrendingUp size={11} aria-hidden="true" />;
-    case 'pie':
-    case 'treemap':
-    case 'world_map':
-      return <PieChart size={11} aria-hidden="true" />;
-    case 'table':
-      return <Table2 size={11} aria-hidden="true" />;
-    default:
-      return <BarChart3 size={11} aria-hidden="true" />;
+function countStack({ metric, chartType, xDim, breakdownDim }: ExplorerChartConfig) {
+  if (metric !== 'count' || breakdownDim === 'none' || breakdownDim === xDim) return;
+  if (chartType === 'stacked_bar' || chartType === 'stacked_bar_100') {
+    return { count: 'stacked_bar', share: 'stacked_bar_100' } as const;
   }
-}
-
-const STARTER_PRESETS: { label: string; config: ExplorerChartConfig }[] = [
-  {
-    label: 'Camera Models / Year (100%)',
-    config: DEFAULT_EXPLORER_CONFIG,
-  },
-  {
-    label: 'Lenses / Year',
-    config: {
-      chartType: 'stacked_bar',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'lens',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Lens Brands / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'lens_brand',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Crop Factor / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'crop_factor',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Sensor Format / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'sensor_format',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Lens Mount / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'camera_mount',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Day × Hour Heatmap',
-    config: {
-      chartType: 'heatmap',
-      xDim: 'hour',
-      yDim: 'day_of_week',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 15,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Pick Rate by Lens',
-    config: {
-      chartType: 'hbar',
-      xDim: 'lens',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'pick_rate',
-      topN: 15,
-      sortOrder: 'metric_desc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Countries by Year',
-    config: {
-      chartType: 'stacked_bar',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'country',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'GPS Coverage / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'gps_status',
-      metric: 'count',
-      topN: 5,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Process Version / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'process_version',
-      metric: 'count',
-      topN: 8,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
-  },
-  {
-    label: 'Retouch Tools',
-    config: {
-      chartType: 'hbar',
-      xDim: 'retouch_type',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'metric_desc',
-      hideUnknown: true,
-    },
-  },
-];
-
-const RANGE_KEYS = [
-  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
-];
-
-interface ExplorerLimitProps {
-  config: ExplorerChartConfig;
-  target: NonNullable<ReturnType<typeof explorerLimitTarget>>;
-  patch: (changes: Partial<ExplorerChartConfig>) => void;
-}
-
-function ExplorerLimit({ config, target, patch }: ExplorerLimitProps) {
-  const percentile = config.topMode === 'percentile';
-  const value = percentile ? config.topPercentile ?? 90 : config.topN;
-  const [preview, setPreview] = useState<number>();
-  const gesture = useRef<'pointer' | 'keyboard' | 'cancelled' | null>(null);
-  const shown = preview ?? value;
-
-  // Preview locally so one drag or held key leads to one query and one
-  // history entry. A release after Back must never overwrite that entry.
-  useEffect(() => {
-    const discard = () => {
-      if (gesture.current) gesture.current = 'cancelled';
-      setPreview(undefined);
-    };
-    window.addEventListener('popstate', discard);
-    window.addEventListener('hashchange', discard);
-    return () => {
-      window.removeEventListener('popstate', discard);
-      window.removeEventListener('hashchange', discard);
-    };
-  }, []);
-
-  function commit(next: number) {
-    if (next !== value) patch(percentile ? { topPercentile: next } : { topN: next });
+  if (chartType === 'stacked_hbar' || chartType === 'stacked_hbar_100') {
+    return { count: 'stacked_hbar', share: 'stacked_hbar_100' } as const;
   }
-
-  function finish() {
-    if (gesture.current && gesture.current !== 'cancelled' && preview !== undefined) commit(preview);
-    gesture.current = null;
-    setPreview(undefined);
-  }
-
-  return (
-    <div className="form-group">
-      <div style={{
-        display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6,
-      }}>
-        <label htmlFor="exp-topn">
-          {percentile ? `Top Percentile (${shown}%, max 50)` : `Top N ${target} (${shown})`}
-        </label>
-        <div className="segmented" role="group" aria-label="Series limit mode">
-          <button type="button" aria-pressed={!percentile} onClick={() => patch({ topMode: 'count' })}>
-            Top N
-          </button>
-          <button
-            type="button"
-            aria-pressed={percentile}
-            onClick={() => patch({ topMode: 'percentile', topPercentile: config.topPercentile ?? 90 })}
-          >
-            Percentile
-          </button>
-        </div>
-      </div>
-      <input
-        id="exp-topn"
-        type="range"
-        min={percentile ? 50 : Math.min(3, value)}
-        max={percentile ? 99 : 50}
-        value={shown}
-        onPointerDown={() => { gesture.current = 'pointer'; }}
-        onPointerUp={finish}
-        onPointerCancel={() => { gesture.current = null; setPreview(undefined); }}
-        onKeyDown={e => {
-          if (!e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && RANGE_KEYS.includes(e.key)) {
-            gesture.current = 'keyboard';
-          }
-        }}
-        onKeyUp={e => { if (RANGE_KEYS.includes(e.key)) finish(); }}
-        onBlur={finish}
-        onChange={e => {
-          const next = e.currentTarget.valueAsNumber;
-          if (!gesture.current) commit(next);
-          else if (gesture.current !== 'cancelled') setPreview(next);
-        }}
-      />
-      {percentile && (
-        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          Targets {shown}% coverage (up to 50 {target})
-        </span>
-      )}
-    </div>
-  );
 }
 
 export function ExplorerView({
@@ -355,9 +96,13 @@ export function ExplorerView({
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
+  // A 100% stack rescales the same underlying counts for display. Keep
+  // the original chart type in the URL, the chart and the saved card.
+  const scale = countStack(config);
+  const queryChartType = scale?.count ?? config.chartType;
   const queryConfig = useMemo<ExplorerChartConfig>(
     () => ({
-      chartType: config.chartType,
+      chartType: queryChartType,
       xDim: config.xDim,
       yDim: config.yDim,
       breakdownDim: config.breakdownDim,
@@ -366,11 +111,15 @@ export function ExplorerView({
       topN: config.topN,
       topMode: config.topMode,
       topPercentile: config.topPercentile,
+      xTopN: config.xTopN,
+      xTopMode: config.xTopMode,
+      xTopPercentile: config.xTopPercentile,
       sortOrder: config.sortOrder,
       hideUnknown: config.hideUnknown,
+      showUnknownBreakdown: config.showUnknownBreakdown,
     }),
     [
-      config.chartType,
+      queryChartType,
       config.xDim,
       config.yDim,
       config.breakdownDim,
@@ -379,16 +128,31 @@ export function ExplorerView({
       config.topN,
       config.topMode,
       config.topPercentile,
+      config.xTopN,
+      config.xTopMode,
+      config.xTopPercentile,
       config.sortOrder,
       config.hideUnknown,
+      config.showUnknownBreakdown,
     ]
   );
 
   const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(queryConfig, filters);
+  const fullscreen = usePanelFullscreen();
+  const views = config.viewSwitch;
+  const multiple = Boolean(views?.alternates.length);
+  const invalidIndex = views?.alternates.findIndex(view => chartIssue(view)) ?? -1;
+  const invalidName = views && invalidIndex >= 0
+    ? views.labels[invalidIndex < views.active ? invalidIndex : invalidIndex + 1] : null;
+  const viewSwitch = multiple && (
+    <ChartViewSwitch config={config} onSelect={index => onChangeConfig(selectChartView(config, index))} />
+  );
 
   const metric = METRIC_DEFINITIONS[config.metric];
-  const limitTarget = metric?.kind === 'running' && config.breakdownDim === 'none'
-    ? null : explorerLimitTarget(config);
+  const heatmap = config.chartType === 'heatmap';
+  const worldMap = config.chartType === 'world_map';
+  const primaryLabel = heatmap ? 'X Axis Dimension' : 'Primary Dimension';
+  const hasSeries = explorerLimitTarget(config) === 'series';
   const metrics = METRIC_GROUPS.map(group => ({
     ...group,
     options: group.options.map(option => {
@@ -499,19 +263,23 @@ export function ExplorerView({
     if (inline) return table;
     return (
       <PanelCard
+        fullscreen={config.chartType === 'table' ? fullscreen : undefined}
         title={`${autoTitle} — Underlying Data`}
         subtitle={`${pagination.total.toLocaleString()} rows${limitNote}`}
         headerRight={
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={exporting || loading || !tableRows.length}
-            onClick={handleExportCsv}
-            title={exporting ? 'Preparing CSV…' : 'Download all result rows as CSV'}
-            aria-label="Download underlying data as CSV"
-          >
-            <Download size={14} aria-hidden="true" />
-          </button>
+          <>
+            {config.chartType === 'table' && viewSwitch}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={exporting || loading || !tableRows.length}
+              onClick={handleExportCsv}
+              title={exporting ? 'Preparing CSV…' : 'Download all result rows as CSV'}
+              aria-label="Download underlying data as CSV"
+            >
+              <Download size={14} aria-hidden="true" />
+            </button>
+          </>
         }
       >
         {exportError && <div className="error-banner" role="alert">CSV download failed. Please retry.</div>}
@@ -520,8 +288,9 @@ export function ExplorerView({
     );
   };
 
+  const suggestedTitle = views ? views.labels.join(' / ') : autoTitle;
   const handleSave = async () => {
-    const title = saveTitle.trim() || autoTitle;
+    const title = saveTitle.trim() || suggestedTitle;
     setSaving(true);
     const saved = await onSaveChart({
       id: `chart-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`,
@@ -541,259 +310,217 @@ export function ExplorerView({
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
-  const patch = (p: Partial<ExplorerChartConfig>) => {
-    const next = configureExplorer({ ...config, ...p });
-    // A map can seed Top 200 and Top 1 is valid only for categories.
-    // Switching charts should show the same limit that the query applies.
-    const target = explorerLimitTarget(next);
-    if (target) next.topN = Math.min(50, Math.max(target === 'series' ? 2 : 1, next.topN));
-    onChangeConfig(next);
-  };
+  const patch = (change: Partial<ExplorerChartConfig>) =>
+    onChangeConfig(editExplorer(config, change));
 
   return (
     <div className="explorer-layout">
       <aside className="explorer-sidebar" aria-label="Chart configuration">
-        <div className="form-group">
-          <label>Quick Presets</label>
-          <div className="preset-list">
-            {STARTER_PRESETS.map((p) => {
-              const isActive =
-                config.chartType === p.config.chartType &&
-                config.xDim === p.config.xDim &&
-                (config.chartType !== 'heatmap' || config.yDim === p.config.yDim) &&
-                config.breakdownDim === p.config.breakdownDim &&
-                config.metric === p.config.metric &&
-                config.sortOrder === p.config.sortOrder;
-              return (
-                <button
-                  key={p.label}
-                  type="button"
-                  className={`preset-chip${isActive ? ' is-active' : ''}`}
-                  data-tone={getPresetChartTone(p.config.chartType)}
-                  aria-pressed={isActive}
-                  onClick={() => onChangeConfig(p.config)}
-                >
-                  {renderPresetIcon(p.config.chartType)}
-                  <span>{p.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <ExplorerPresets config={config} onChange={onChangeConfig} />
 
-        <div className="form-group">
-          <label htmlFor="exp-chart-type">Chart Type</label>
-          <SearchableSelectDropdown
-            id="exp-chart-type"
-            ariaLabel="Chart Type"
-            groups={CHART_TYPE_GROUPS}
-            value={config.chartType}
-            searchPlaceholder="Search chart types..."
-            popoverWidth={330}
-            onChange={(chartType) => patch({ chartType })}
-          />
-        </div>
-
-        {config.chartType !== 'world_map' ? (
-          <div className="form-group">
-            <label htmlFor="exp-x-dim">
-              {config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
-            </label>
-            <SearchableSelectDropdown
-              id="exp-x-dim"
-              ariaLabel={config.chartType === 'heatmap' ? 'X Axis Dimension' : 'Primary Dimension (X)'}
-              groups={DIMENSION_GROUPS}
-              value={config.xDim}
-              searchPlaceholder="Search dimensions..."
-              popoverWidth={340}
-              onChange={(xDim) => patch({ xDim })}
-            />
-          </div>
-        ) : <span>Dimension · Country</span>}
-
-        {config.chartType === 'heatmap' ? (
-          <div className="form-group">
-            <label htmlFor="exp-y-dim">Y Axis Dimension</label>
-            <SearchableSelectDropdown
-              id="exp-y-dim"
-              ariaLabel="Y Axis Dimension"
-              groups={DIMENSION_GROUPS}
-              value={config.yDim}
-              searchPlaceholder="Search dimensions..."
-              popoverWidth={340}
-              onChange={(yDim) => patch({ yDim })}
-            />
-          </div>
-        ) : supportsBreakdown(config.chartType) && (
-          <div className="form-group">
-            <label htmlFor="exp-breakdown">Breakdown / Color By</label>
-            <SearchableSelectDropdown
-              id="exp-breakdown"
-              ariaLabel="Breakdown / Color By"
-              groups={BREAKDOWN_GROUPS}
-              value={config.breakdownDim}
-              searchPlaceholder="Search breakdown dimensions..."
-              popoverWidth={340}
-              onChange={(breakdownDim) => patch({ breakdownDim })}
-            />
-          </div>
-        )}
-
-        <div className="form-group">
-          <label htmlFor="exp-metric">Metric (Y)</label>
-          <SearchableSelectDropdown
-            id="exp-metric"
-            ariaLabel="Metric (Y)"
-            groups={metrics}
-            value={config.metric}
-            searchPlaceholder="Search metrics..."
-            popoverWidth={340}
-            onChange={(metric) => patch({ metric })}
-          />
-        </div>
-
-        {reference && (
-          <label
-            className="filter-toggle"
-            title={reference === 'y'
-              ? 'Use individual photo readings across the series.'
-              : 'Use the distribution of photos along the X axis.'}
+        <section className="card explorer-settings" aria-label="Chart Settings">
+          <ChartViewEditor config={config} onChange={onChangeConfig} />
+          <div
+            className="explorer-fields" role="tabpanel" id="exp-view-panel"
+            aria-labelledby={`exp-view-${views?.active ?? 0}`}
           >
-            <input
-              id="exp-median"
-              type="checkbox"
-              checked={medianAxis(config) === reference}
-              onChange={event => patch({ median: event.target.checked ? reference : 'off' })}
-            />
-            <span>{referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
-          </label>
-        )}
-
-        {(config.chartType === 'heatmap' || config.chartType === 'world_map') && (
-          <div className="form-group">
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-              }}
-            >
-              <label>Color Scaling</label>
-              <div className="segmented" role="group" aria-label="Color scaling mode">
-                <button
-                  type="button"
-                  aria-pressed={config.colorScale !== 'linear'}
-                  onClick={() => patch({ colorScale: 'adaptive' })}
-                >
-                  Adaptive
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={config.colorScale === 'linear'}
-                  onClick={() => patch({ colorScale: 'linear' })}
-                >
-                  Linear
-                </button>
+            <div className="explorer-field-group">
+              <ViewName key={views?.labels[views.active]} config={config} onChange={onChangeConfig} />
+              <div className="form-group explorer-setting-row">
+                <label htmlFor="exp-chart-type">Chart Type</label>
+                <SearchableSelectDropdown
+                  id="exp-chart-type"
+                  ariaLabel="Chart Type"
+                  groups={CHART_TYPE_GROUPS}
+                  value={config.chartType}
+                  searchPlaceholder="Search chart types..."
+                  popoverWidth={330}
+                  onChange={(chartType) => patch({ chartType })}
+                />
               </div>
             </div>
-          </div>
-        )}
 
-        {config.chartType !== 'heatmap' && config.chartType !== 'world_map' && (
-          <div className="form-group">
-            <label htmlFor="exp-sort">Sort Order</label>
-            <SearchableSelectDropdown
-              id="exp-sort"
-              ariaLabel="Sort Order"
-              groups={metric?.kind === 'running' ? [SORT_ORDER_GROUPS[1]] : SORT_ORDER_GROUPS}
-              value={config.sortOrder}
-              searchPlaceholder="Search sort orders..."
-              popoverWidth={310}
-              onChange={(sortOrder) => patch({ sortOrder })}
-            />
-          </div>
-        )}
-
-        {limitTarget && (
-          <ExplorerLimit config={config} target={limitTarget} patch={patch} />
-        )}
-
-        <label className="filter-toggle">
-          <input
-            type="checkbox"
-            checked={config.hideUnknown}
-            onChange={(e) => patch({ hideUnknown: e.target.checked })}
-          />
-          <span>Hide Unknown / Empty</span>
-        </label>
-
-        <hr style={{ border: 0, borderBlockStart: '1px solid var(--border-subtle)', inlineSize: '100%' }} />
-
-        <div className="form-group">
-          <label htmlFor="exp-save-title">Save to Custom Board</label>
-          <input
-            id="exp-save-title"
-            type="text"
-            placeholder={autoTitle}
-            value={saveTitle}
-            onChange={(e) => setSaveTitle(e.target.value)}
-          />
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlockStart: 4 }}>
-            <div style={{ flex: '1 1 130px', minInlineSize: 0 }}>
-              <SearchableSelectDropdown
-                id="exp-save-width"
-                ariaLabel="Saved card width"
-                groups={SAVE_WIDTH_GROUPS}
-                value={saveWidth}
-                searchable={false}
-                popoverWidth={180}
-                onChange={setSaveWidth}
-              />
+            <div className="explorer-field-group explorer-primary" role="group" aria-label={primaryLabel}>
+              {worldMap ? (
+                <div className="explorer-setting-row"><span>Primary Dimension</span>Country</div>
+              ) : (
+                <>
+                  <div className="form-group">
+                    <label htmlFor="exp-x-dim">{primaryLabel}</label>
+                    <SearchableSelectDropdown
+                      id="exp-x-dim"
+                      ariaLabel={primaryLabel}
+                      groups={DIMENSION_GROUPS}
+                      value={config.xDim}
+                      placeholder="Choose a dimension"
+                      searchPlaceholder="Search dimensions..."
+                      popoverWidth={340}
+                      onChange={(xDim) => patch({ xDim })}
+                    />
+                  </div>
+                  {canLimitExplorerCategories(config) && (
+                    <ExplorerLimit config={config} target="categories" onChange={patch} />
+                  )}
+                  {!heatmap && (
+                    <div className="form-group explorer-setting-row">
+                      <label htmlFor="exp-sort">Sort Order</label>
+                      <SearchableSelectDropdown
+                        id="exp-sort"
+                        ariaLabel="Sort Order"
+                        groups={metric?.kind === 'running' ? [SORT_ORDER_GROUPS[1]] : SORT_ORDER_GROUPS}
+                        value={config.sortOrder}
+                        searchPlaceholder="Search sort orders..."
+                        popoverWidth={310}
+                        onChange={(sortOrder) => patch({ sortOrder })}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
             </div>
-            <div style={{ flex: '1 1 130px', minInlineSize: 0 }}>
-              <SearchableSelectDropdown
-                id="exp-save-height"
-                ariaLabel="Saved card height"
-                groups={SAVE_HEIGHT_GROUPS}
-                value={saveHeight}
-                searchable={false}
-                popoverWidth={180}
-                onChange={setSaveHeight}
-              />
+
+            {heatmap ? (
+              <div className="explorer-field-group explorer-y" role="group" aria-label="Y Axis Dimension">
+                <div className="form-group">
+                  <label htmlFor="exp-y-dim">Y Axis Dimension</label>
+                  <SearchableSelectDropdown
+                    id="exp-y-dim"
+                    ariaLabel="Y Axis Dimension"
+                    groups={DIMENSION_GROUPS}
+                    value={config.yDim}
+                    placeholder="Choose a dimension"
+                    searchPlaceholder="Search dimensions..."
+                    popoverWidth={340}
+                    onChange={(yDim) => patch({ yDim })}
+                  />
+                </div>
+              </div>
+            ) : supportsBreakdown(config.chartType) && (
+              <div className="explorer-field-group explorer-breakdown" role="group" aria-label="Breakdown">
+                <div className="form-group">
+                  <label htmlFor="exp-breakdown">Breakdown</label>
+                  <SearchableSelectDropdown
+                    id="exp-breakdown"
+                    ariaLabel="Breakdown"
+                    groups={BREAKDOWN_GROUPS}
+                    value={config.breakdownDim}
+                    placeholder="Choose a dimension"
+                    searchPlaceholder="Search breakdown dimensions..."
+                    popoverWidth={340}
+                    onChange={(breakdownDim) => patch({ breakdownDim })}
+                  />
+                </div>
+                {hasSeries && <ExplorerLimit config={config} target="series" onChange={patch} />}
+              </div>
+            )}
+
+            <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
+              <div className="form-group">
+                <label htmlFor="exp-metric">Metric</label>
+                <SearchableSelectDropdown
+                  id="exp-metric"
+                  ariaLabel="Metric"
+                  groups={metrics}
+                  value={config.metric}
+                  searchPlaceholder="Search metrics..."
+                  popoverWidth={340}
+                  onChange={(metric) => patch({ metric })}
+                />
+              </div>
+              {reference && (
+                <label
+                  className="filter-toggle"
+                  title={reference === 'y'
+                    ? 'Use individual photo readings across the series.'
+                    : 'Use the distribution of photos along the X axis.'}
+                >
+                  <input
+                    id="exp-median"
+                    type="checkbox"
+                    checked={medianAxis(config) === reference}
+                    onChange={event => patch({ median: event.target.checked ? reference : 'off' })}
+                  />
+                  <span>{referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
+                </label>
+              )}
+              {(heatmap || worldMap) && (
+                <div className="explorer-setting-row">
+                  <span>Color Scaling</span>
+                  <div className="segmented" role="group" aria-label="Color scaling mode">
+                    <button
+                      type="button"
+                      aria-pressed={config.colorScale !== 'linear'}
+                      onClick={() => patch({ colorScale: 'adaptive' })}
+                    >
+                      Adaptive
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={config.colorScale === 'linear'}
+                      onClick={() => patch({ colorScale: 'linear' })}
+                    >
+                      Linear
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={saving || Boolean(issue)}
-              onClick={handleSave}
-              style={{ flex: '1 0 100%' }}
-            >
-              <BookmarkPlus size={14} aria-hidden="true" />
-              <span>Save</span>
-            </button>
+
+            <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
+              <label className="filter-toggle">
+                <input
+                  type="checkbox"
+                  checked={config.hideUnknown}
+                  onChange={(e) => patch({ hideUnknown: e.target.checked })}
+                />
+                <span>{config.showUnknownBreakdown ? 'Hide Unknown / Empty Categories' : 'Hide Unknown / Empty'}</span>
+              </label>
+              {hasSeries && (
+                <label className="filter-toggle">
+                  <input
+                    type="checkbox"
+                    checked={config.showUnknownBreakdown ?? false}
+                    onChange={(e) => patch({ showUnknownBreakdown: e.target.checked || undefined })}
+                  />
+                  <span>Keep Unknown in the breakdown</span>
+                </label>
+              )}
+            </div>
           </div>
-          {saveNotice && (
-            <span style={{ fontSize: 12, color: 'var(--success)' }}>{saveNotice}</span>
-          )}
-        </div>
+        </section>
       </aside>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minInlineSize: 0 }}>
-        {issue && <div className="error-banner" role="status">{issue}</div>}
+      <div className="explorer-preview">
+        {issue && (multiple || fullscreen.isFullscreen ? (
+          <PanelCard title={autoTitle} fullscreen={fullscreen} headerRight={viewSwitch}>
+            <div className="error-banner" role="status">{issue}</div>
+          </PanelCard>
+        ) : <div className="error-banner" role="status">{issue}</div>)}
         {!issue && config.chartType !== 'table' && (
           <EChartCard
+            fullscreen={fullscreen}
             title={autoTitle}
             subtitle={formatChartDataSummary(config, rows, heatCells) + limitNote}
             {...chartOptions}
             renderDataTable={showTable ? renderDataTable : undefined}
-            height={saveHeight === 'full' ? 680 : 440}
+            height={440}
             className="col-12"
             loading={loading}
             emptyMessage={tableRows.length === 0 && !loading ? 'No matching data' : undefined}
             headerRight={
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <>
+                {viewSwitch}
+                {scale && (
+                  <div className="segmented" role="group" aria-label="Stack scale">
+                    <button type="button" aria-pressed={config.chartType === scale.count}
+                      onClick={() => patch({ chartType: scale.count })}>Count</button>
+                    <button type="button" aria-pressed={config.chartType === scale.share}
+                      title="Share within each bar" onClick={() => patch({ chartType: scale.share })}>100%</button>
+                  </div>
+                )}
+                {(config.metric === 'pick_rate' || config.metric === 'rated_3_plus_rate') && (
+                  <CullingRateSwitch label="Culling rate" metric={config.metric} onChange={metric => patch({ metric })} />
+                )}
                 <button
                   type="button"
                   className={`btn btn-ghost btn-sm${showTable ? ' is-active' : ''}`}
@@ -814,12 +541,68 @@ export function ExplorerView({
                 >
                   <Download size={14} aria-hidden="true" />
                 </button>
-              </div>
+              </>
             }
           />
         )}
 
         {!issue && config.chartType === 'table' && renderDataTable(false)}
+
+        <section className="card explorer-save" aria-label="Save to Custom Board">
+          <div className="explorer-panel-header">
+            <h3>Save to Custom Board</h3>
+            {multiple && views && (
+              <span className="explorer-shared">
+                {views.labels.length === 2 ? 'Both' : `All ${views.labels.length}`} views share this title and size.
+              </span>
+            )}
+          </div>
+          <div className="explorer-save-fields">
+            <div className="form-group">
+              <label htmlFor="exp-save-title">Card title</label>
+              <input
+                id="exp-save-title"
+                type="text"
+                placeholder={suggestedTitle}
+                value={saveTitle}
+                onChange={(e) => setSaveTitle(e.target.value)}
+              />
+            </div>
+            <div className="explorer-card-size">
+              <SearchableSelectDropdown
+                id="exp-save-width"
+                ariaLabel="Saved card width"
+                groups={SAVE_WIDTH_GROUPS}
+                value={saveWidth}
+                searchable={false}
+                popoverWidth={180}
+                onChange={setSaveWidth}
+              />
+              <SearchableSelectDropdown
+                id="exp-save-height"
+                ariaLabel="Saved card height"
+                groups={SAVE_HEIGHT_GROUPS}
+                value={saveHeight}
+                searchable={false}
+                popoverWidth={180}
+                onChange={setSaveHeight}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={saving || Boolean(issue || invalidName)}
+              onClick={handleSave}
+            >
+              <BookmarkPlus size={14} aria-hidden="true" />
+              <span>Save</span>
+            </button>
+          </div>
+          {views && invalidName && (
+            <small role="alert">Check {invalidName} before saving. {chartIssue(views.alternates[invalidIndex])}</small>
+          )}
+          {saveNotice && <span className="explorer-save-notice" role="status">{saveNotice}</span>}
+        </section>
       </div>
     </div>
   );

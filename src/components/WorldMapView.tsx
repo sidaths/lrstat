@@ -214,6 +214,15 @@ export default function WorldMapView(props: WorldMapViewProps) {
       return;
     }
     mapRef.current = map;
+    // MapLibre expands the first time it enters compact mode, which can
+    // happen when street source metadata loads. Start compact and closed
+    // so later style and layout changes leave the user's choice alone.
+    const attribution = container.querySelector<HTMLDetailsElement>('details.maplibregl-ctrl-attrib');
+    if (attribution) {
+      attribution.classList.add('maplibregl-compact');
+      attribution.classList.remove('maplibregl-compact-show');
+      attribution.open = false;
+    }
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     // Keep one visible copy, including on very wide cards. Panning moves

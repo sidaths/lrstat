@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CleanupRules, FieldCleanupRules, LensProfile, SnapshotMetadata, WorkspaceConfig } from '../types/photo';
 import { decisionsFor, prepareCatalog, type Catalog, type CatalogSource } from './catalogSources';
+import type { FilterGain } from './cleanupFilterImpact';
+import { filterKey } from './urlState';
 import { queryReviewValues, type ReviewField, type ReviewRow } from './cleanupReview';
 import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation';
 import { duckdbEngine, type ParquetLoadStage } from './duckdbEngine';
+import { lensSpecKey, normalizeLensSpecOverrides, type LensSpecOverride } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
 import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } from './snapshotStore';
@@ -36,15 +39,19 @@ export interface CleanupReceipt extends HistoryStep {
   edit: CleanupEdit;
   rows: ReviewRow[];
   previous: FieldCleanupRules;
+  impact?: { selection: string; gains: FilterGain[] };
 }
 
 interface LensEdit {
+  specKey?: string;
   snapshotId: string;
   label: string;
 }
 
 export interface LensReceipt extends HistoryStep, LensEdit {
   previousProfiles: WorkspaceConfig['lensProfiles'];
+  previousSpecs: WorkspaceConfig['lensSpecs'];
+  impact?: { selection: string; gains: FilterGain[] };
 }
 
 type PendingReceipt = Omit<CleanupReceipt, 'revision'> | Omit<LensReceipt, 'revision'>;
@@ -130,9 +137,13 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       }
       const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
-      if (importing) await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
+      if (importing) {
+        source.progress({ stage: 'building_parquet', percent: null, message: 'Saving snapshot to browser cache...' });
+        await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
+      }
       return prepared;
     });
+    if (importing) source.progress({ stage: 'done', percent: 100, message: 'Ready' });
     setCatalog(next);
     advanceRevision();
     setSampleError(null);
@@ -272,28 +283,38 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       if (edit && revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');
       }
-      if (edit && 'snapshotId' in edit && (!catalogId || edit.snapshotId !== catalogId)) {
+      if (edit && 'snapshotId' in edit && ((!catalogId && !edit.specKey) || edit.snapshotId !== catalogId)) {
         throw new Error('The active snapshot has changed.');
       }
       guard?.check();
       // Capture the whole field under the session guard using the current
       // rules and lens decisions. Failed reads and saves keep the prior action.
-      const receipt = edit && ('snapshotId' in edit ? {
+      // Optical edits never merge the names monitored by trackCleanupEdit.
+      const editField: ReviewField | undefined = edit && !('specKey' in edit && edit.specKey)
+        ? ('snapshotId' in edit ? 'lens' : edit.field) : undefined;
+      const beforeRows = edit && !('snapshotId' in edit) && editField
+        ? await queryReviewValues(
+          duckdbEngine, editField, workspace.cleanupRules, decisionsFor(catalogId, workspace.lensProfiles),
+        )
+        : undefined;
+      const receipt: PendingReceipt | undefined = edit && ('snapshotId' in edit ? {
         // The previous immutable list preserves profile order and absence.
         // Undoing a first decision removes the profile it created.
-        snapshotId: edit.snapshotId, label: edit.label, action, previousProfiles: workspace.lensProfiles,
+        snapshotId: edit.snapshotId, label: edit.label, action, specKey: edit.specKey,
+        previousProfiles: workspace.lensProfiles, previousSpecs: workspace.lensSpecs,
       } : {
         edit, action, previous: workspace.cleanupRules[edit.field],
-        rows: await queryReviewValues(
-          duckdbEngine, edit.field, workspace.cleanupRules, decisionsFor(catalogId, workspace.lensProfiles),
-        ),
+        rows: beforeRows!,
       });
       const decisions = decisionsFor(catalogId, next.lensProfiles);
+      const apply = () => duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
+        guard?.check();
+        write?.save(next);
+      }, next.lensSpecs);
+      let gains: FilterGain[] = [];
       try {
-        await duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
-          guard?.check();
-          write?.save(next);
-        });
+        if (editField) gains = await duckdbEngine.trackCleanupEdit(editField, state.filters, apply);
+        else await apply();
       } catch (error) {
         // A database COMMIT can fail after the localStorage write succeeded.
         try {
@@ -303,6 +324,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
         }
         throw error;
       }
+      if (receipt && gains.length) receipt.impact = { selection: filterKey(state.filters), gains };
       setWorkspace(next);
       // A valid, explicitly imported JSON can replace broken settings
       // before the user chooses to open a temporary session.
@@ -318,10 +340,23 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       if (!history || history.revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');
       }
-      if ('snapshotId' in history) return { ...workspace, lensProfiles: history.previousProfiles };
+      if ('snapshotId' in history) {
+        return { ...workspace, lensProfiles: history.previousProfiles, lensSpecs: history.previousSpecs };
+      }
       const { edit, previous } = history;
       return { ...workspace, cleanupRules: { ...workspace.cleanupRules, [edit.field]: previous } };
     }, cleanupReceipt?.edit ?? lensReceipt, history?.action === 'undo' ? 'redo' : 'undo');
+  }
+
+  function changeLensSpecs(model: string, maker: string, value: LensSpecOverride | null) {
+    const specKey = lensSpecKey({ model, maker });
+    if (!specKey || (value && lensSpecKey(value) !== specKey)) {
+      return Promise.reject(new Error('Choose an identified lens before editing specifications.'));
+    }
+    return changeWorkspace(() => {
+      const others = (workspace.lensSpecs ?? []).filter(spec => lensSpecKey(spec) !== specKey);
+      return { ...workspace, lensSpecs: normalizeLensSpecOverrides(value ? [...others, value] : others) };
+    }, { specKey, snapshotId: catalog?.id ?? '', label: 'Lens specifications · ' + model });
   }
 
   function changeLensProfile(profile: LensProfile, label = 'Lens decision') {
@@ -374,6 +409,10 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     }
   }
 
+  const cleanupMergeImpact = history?.impact && history.impact.selection === filterKey(state.filters)
+    ? { revision: history.revision, gains: history.impact.gains }
+    : undefined;
+
   return {
     workspace, catalog, revision, operation, bootState, sampleError, clear,
     recovery, openTemporarily, saveRecoveredWorkspace,
@@ -384,7 +423,7 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace), undefined, 'undo', guard, true),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
       changeWorkspace(() => ({ ...workspace, cleanupRules }), edit),
-    cleanupReceipt, lensReceipt, reverseCleanupEdit,
-    changeLensProfile, updatePreferences,
+    cleanupReceipt, lensReceipt, cleanupMergeImpact, reverseCleanupEdit,
+    changeLensProfile, changeLensSpecs, updatePreferences,
   };
 }

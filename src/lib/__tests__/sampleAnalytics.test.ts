@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { ExplorerChartConfig } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DuckDbEngine } from '../duckdbEngine';
@@ -29,6 +30,7 @@ function countRows(rows: readonly { row_count: number }[]) {
 
 describe('bundled sample snapshot', () => {
   let engine: DuckDbEngine;
+  let columns: Awaited<ReturnType<typeof openSnapshot>>['columns'];
   let countMatching: Awaited<ReturnType<typeof openSnapshot>>['countMatching'];
   const defaults = createDefaultFilters();
   const allEntries = {
@@ -38,6 +40,7 @@ describe('bundled sample snapshot', () => {
   beforeAll(async () => {
     const catalog = await openSnapshot();
     engine = catalog.engine;
+    columns = catalog.columns;
     countMatching = catalog.countMatching;
     return catalog.close;
   });
@@ -364,5 +367,119 @@ describe('bundled sample snapshot', () => {
     expect(rows).toHaveLength(topN);
     const counts = rows.map(r => Number(r.metric_val));
     expect(counts).toEqual([...counts].sort((a, b) => b - a));
+  });
+
+  it('applies separate primary category and breakdown series limits in DuckDB', async () => {
+    const limitedBoth = await engine.queryExplorer({
+      chartType: 'stacked_hbar', xDim: 'camera', yDim: 'lens', breakdownDim: 'lens',
+      metric: 'count', xTopN: 3, topN: 2, sortOrder: 'metric_desc', hideUnknown: true,
+    }, defaults);
+    expect(new Set(limitedBoth.map(r => r.x_val)).size).toBe(3);
+    const limitedBothSeries = new Set(limitedBoth.map(r => r.series_val));
+    expect(limitedBothSeries.size).toBeLessThanOrEqual(3);
+    expect(limitedBothSeries.has('Other')).toBe(true);
+
+    const wideSecondary = await engine.queryExplorer({
+      chartType: 'stacked_hbar', xDim: 'lens', yDim: 'camera', breakdownDim: 'camera',
+      metric: 'count', xTopN: 5, topN: 50, sortOrder: 'metric_desc', hideUnknown: true,
+    }, defaults);
+    expect(new Set(wideSecondary.map(r => r.x_val)).size).toBe(5);
+    expect(new Set(wideSecondary.map(r => r.series_val)).has('Other')).toBe(false);
+
+  });
+
+  it.each([
+    ['dim_asc', 'count'],
+    ['dim_desc', 'count'],
+    ['metric_asc', 'count'],
+    ['metric_desc', 'count'],
+    ['dim_asc', 'percentile'],
+    ['dim_desc', 'percentile'],
+    ['metric_asc', 'percentile'],
+    ['metric_desc', 'percentile'],
+  ] as const)('keeps primary categories with %s and a %s limit after adding lenses',
+    async (sortOrder, topMode) => {
+      const config: ExplorerChartConfig = {
+        chartType: 'bar', xDim: 'camera', yDim: 'lens', breakdownDim: 'none',
+        metric: 'count', topN: 3, topMode, topPercentile: 50, sortOrder, hideUnknown: true,
+      };
+      const single = await engine.queryExplorer(config, defaults);
+      const grouped = await engine.queryExplorer({
+        ...config, breakdownDim: 'lens', xTopN: 3, xTopMode: topMode, xTopPercentile: 50,
+      }, defaults);
+      expect(single.length).toBeGreaterThan(1);
+      const totals = new Map<string, number>();
+      for (const row of grouped) {
+        totals.set(row.x_val, (totals.get(row.x_val) ?? 0) + row.row_count);
+      }
+      expect([...totals]).toEqual(single.map(row => [row.x_val, row.row_count]));
+    }
+  );
+
+  it('materializes lens optical specs in photos_clean, populates filter options, and supports filtering & Explorer dimensions', async () => {
+    const cleanCols = columns('photos_clean');
+    expect(cleanCols).not.toContain('lens_projection');
+    for (const col of [
+      'lens_type',
+      'lens_focal_min',
+      'lens_focal_max',
+      'lens_focal_class',
+      'lens_focal_classes',
+      'lens_max_aperture_wide',
+      'lens_max_aperture_tele',
+      'lens_speed_class',
+      'lens_aperture_type',
+      'lens_traits',
+      'lens_spec_source',
+    ]) {
+      expect(cleanCols).toContain(col);
+    }
+
+    const opts = await engine.queryFilterOptions(defaults);
+    expect(opts.lensTypes.length).toBeGreaterThan(0);
+    expect(opts.lensSpeedClasses.length).toBeGreaterThan(0);
+    expect(opts.lensApertureTypes.length).toBeGreaterThan(0);
+    expect(opts.lensFocalClasses.length).toBeGreaterThan(0);
+    expect(opts.lensFocalCoverages.length).toBeGreaterThan(0);
+    expect(opts.lensTraits.length).toBeGreaterThan(0);
+
+    const primeCount = await engine.queryFilterCount({ ...defaults, lensTypes: ['Prime'] });
+    expect(primeCount).toBeGreaterThan(0);
+    expect(primeCount).toBe(countMatching(defaults, "lens_type = 'Prime'"));
+
+    const wideCovCount = await engine.queryFilterCount({
+      ...defaults,
+      lensFocalCoverages: ['Wide (24–<35mm)'],
+    });
+    expect(wideCovCount).toBeGreaterThan(0);
+    expect(wideCovCount).toBe(
+      countMatching(defaults, "list_contains(lens_focal_classes, 'Wide (24–<35mm)')")
+    );
+
+    const baseCfg = {
+      chartType: 'hbar' as const,
+      yDim: 'month' as const,
+      breakdownDim: 'none' as const,
+      metric: 'count' as const,
+      topN: 15,
+      sortOrder: 'dim_asc' as const,
+      hideUnknown: true,
+    };
+
+    const byType = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_type' }, defaults);
+    expect(byType.map(r => r.x_val)).toEqual(['Prime', 'Zoom']);
+    expect(byType.find(r => r.x_val === 'Prime')?.row_count).toBe(primeCount);
+
+    const bySpeed = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_speed_class' }, defaults);
+    expect(bySpeed.length).toBeGreaterThan(0);
+    expect(bySpeed.every(r => r.x_val !== 'Unknown')).toBe(true);
+
+    const byCov = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_focal_coverage' }, defaults);
+    expect(byCov.length).toBeGreaterThan(0);
+    expect(byCov.find(r => r.x_val === 'Wide (24–<35mm)')?.row_count).toBe(wideCovCount);
+
+    const byTrait = await engine.queryExplorer({ ...baseCfg, xDim: 'lens_trait' }, defaults);
+    expect(byTrait.length).toBeGreaterThan(0);
+    expect(byTrait.every(r => r.row_count > 0)).toBe(true);
   });
 });

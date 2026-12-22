@@ -50,6 +50,10 @@ it.each([
   ['keyword', 'none', 'Keyword assignments'],
   ['year', 'collection', 'Collection memberships'],
   ['keyword', 'collection', 'Keyword–collection pairs'],
+  ['camera', 'lens_focal_coverage', 'Focal band memberships'],
+  ['lens_trait', 'none', 'Lens trait assignments'],
+  ['lens_trait', 'lens_focal_coverage', 'Focal band–lens trait pairs'],
+  ['lens_focal_coverage', 'keyword', 'Keyword–focal band pairs'],
 ] as const)('labels %s by %s counts using the actual unit', (xDim, breakdownDim, label) => {
   const html = renderToStaticMarkup(createElement(ExplorerTable, {
     ...firstPage, config: { ...config, xDim, breakdownDim, metric: 'count' }, media: 'photos',

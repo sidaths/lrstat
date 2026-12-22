@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { configureExplorer } from '../../lib/explorerRules';
+import { configureExplorer, editExplorer } from '../../lib/explorerRules';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import type { ExplorerChartConfig, MetricKey } from '../../types/photo';
@@ -22,6 +22,15 @@ function render(changes: Partial<ExplorerChartConfig>) {
 }
 
 describe('Explorer compatibility', () => {
+  it('remembers a series percentile when temporarily switching to Top N', () => {
+    const percentile = configureExplorer({
+      ...base, chartType: 'bar', xDim: 'lens', topMode: 'percentile', topPercentile: 73,
+    });
+    const count = editExplorer(percentile, { topMode: 'count' });
+    expect(count).toMatchObject({ topMode: 'count', topN: 10 });
+    expect(editExplorer(count, { topMode: 'percentile' }).topPercentile).toBe(73);
+  });
+
   it('waits for the selected rate before offering a CSV export', () => {
     const html = render({ chartType: 'table', metric: 'pick_rate' });
     expect(html).toMatch(/<button[^>]*disabled[^>]*aria-label="Download underlying data as CSV"/);

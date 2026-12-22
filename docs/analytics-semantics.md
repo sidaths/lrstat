@@ -94,10 +94,50 @@ facet such as Media can therefore show more items in total than the selected
 view. Year choices span the available years independently of the selected
 range.
 
+Exposure supports any number of ISO, shot aperture and shutter speed ranges.
+A photo must match at least one selected range in each restricted field.
+Shot aperture is the setting used for the photo, distinct from the maximum
+aperture in Lens Specs. A Gear chart click narrows its field to one range.
+The original single-range links still work. Multiple selections use the
+standard comma-separated lists in `iso`, `ap` and `shutter`.
+
+Checkbox groups offer **All** and **Select none** before a search. All
+removes one field's restriction, including rows with no recorded value.
+Select none deliberately matches nothing. The link records this with
+`none`. The empty field still offers alternatives even when other counts
+are zero. Brands and models share the same inclusion rule, so they also
+share one pair of actions. Both preserve explicit model exclusions.
+
+During search, **Select shown** and **Deselect shown** add or remove
+only the visible options in a list. They preserve explicit choices outside
+the search. Selecting every visible option can still omit rows with no
+reading and values added in a future catalog. Never derive the unrestricted
+count by summing overlapping options such as lens traits or edit types.
+
+While editing Exposure, each range count reflects the other two draft choices.
+Cache counts of observed combinations under the other catalog filters, then
+sum them for each draft. This keeps the counts current without rescanning the
+catalog on each tap. The preview still counts the full draft independently.
+
 The option list and its `totalCount` start with the date and copy exclusions
 alone. Applying media or gear criteria to that list would hide alternatives.
 For example, the sample has 3,547 dated originals, of which 3,415 are photos.
 When the copy exclusion is lifted those counts become 3,600 and 3,468.
+
+The desktop filter summary shows one icon per applied filter, in picker
+order. Keep the icon with the whole label because a middle dot can also
+separate values within a picker. Multiple exposure ranges count once and
+share the Exposure icon. A chart-only criterion counts separately unless
+a picker already represents it, as with an excluded camera. Editing a draft
+does not change the summary.
+
+Compare matches with all eligible entries of the same media type, keeping
+the current invalid-date, suspected clock-reset and virtual-copy policies
+on both sides. A selection of videos alone can therefore show 132 of 132
+videos in the sample. A date range, file format or any other selection
+narrows the numerator only. Read both counts from the same batch of filter
+options. While it refreshes, avoid showing the previous selection's counts.
+Omit the percentage for an empty population.
 
 A camera or lens matches if its model **or** its brand is selected. An
 explicit model exclusion then removes that model from either group. With
@@ -135,11 +175,32 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
-Rank only when the interface offers a limit. A camera breakdown ranks
-cameras across all cities, so every matching city still contributes to
-the chart and reference lines. A fixed axis, country map or standalone
-table has no implicit category cap. Percentile controls target a fraction
-of the filtered population, up to the advertised 50 categories or series.
+Choose the primary categories before ranking breakdown series. With cities
+on X and cameras in the breakdown, **All** ranks cameras across all matching
+cities. Select three cities and the series ranking, remainder and medians
+use those cities alone. The category limit follows X when a chart change
+adds or removes a breakdown. A fixed axis, country map or standalone table
+has no implicit category cap.
+
+Top Percentile takes the most frequent values until their counts reach
+the chosen share of the population, up to 50 categories or series. Sorting
+changes their display order. Top N selects categories in the requested
+order and ranks breakdown series by volume.
+
+Gear ranks known camera and lens names independently. Each top card shows
+the winner's share of all matching entries, including entries with missing
+names. Its stacked charts retain every known primary value up to the
+category limit. **Keep Unknown in the breakdown** gives missing secondary
+values their own stack outside the budget for named series. A photo with
+a known camera and missing lens still counts towards the camera's total.
+Opening the chart in Explorer or saving it to a board preserves this rule.
+
+Culling ranks the top 18 keywords and collections by total membership.
+Each horizontal bar splits that total by capture year. The year stacks
+and legend run chronologically. Undated entries appear under Unknown
+when included. If more than 50 years contribute, the years outside the
+50 most frequent share an Other segment. Clicking a segment filters the
+keyword or collection across years. Explorer retains both limits.
 
 Explorer and Custom Board display 200 grouped rows per table page.
 Compute series, percentages and cumulative totals before paging, with
@@ -172,13 +233,24 @@ the matching rows in that group. Four additional fields explain them.
 
 | Field | Meaning |
 | --- | --- |
-| `count_unit` | Photos, videos, items, keyword assignments, collection memberships or keyword–collection pairs |
+| `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments or pairs of these list values |
 | `eligible_count` | Non-null readings for a mean, median or megapixel sum, including zero if all are missing |
 | `denominator_count` | Total used to compute a share or rate, before rounding |
 | `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
 
 Leave inapplicable fields empty. A running count accumulates previous
 periods while `row_count` describes only the current period.
+
+### Overlapping lens dimensions
+
+One exposure can belong to several focal bands and carry several traits.
+Explorer counts one membership per covered band or one assignment per trait.
+Crossing these dimensions gives every pair for each exposure. A lens covering
+three bands with two traits contributes six pairs. Counts in the table and
+CSV use those same units. In **Focal Coverage by Camera**, each percentage
+divides the band's memberships by all band memberships for that camera.
+A camera's bar totals 100% before rounding. The number of distinct photos
+may be smaller than the sum of the underlying counts.
 
 ## Heatmaps
 
@@ -461,6 +533,37 @@ an explanation. Saving and exporting resume after a valid choice. An
 incompatible saved chart shows guidance and keeps its original settings
 until the user edits it.
 
+### Up to four views on one card
+
+**Chart Settings** always has an active tab. **+** copies its configuration
+to a new tab and selects it. A preset replaces just the selected chart.
+The Count / 100% and Picks / 3★+ controls also act on that tab. **Remove
+view** selects the previous neighbour, or the next one for the first tab.
+The last tab stays in place.
+
+For example, select Camera Model as the primary dimension and limit
+**Categories** to the top three. Choose Lens as the breakdown and set
+**Series** to the top four. Copy the tab and reverse the dimensions to
+rank lenses first. Explorer ranks categories before choosing series, so
+the two tabs can show different groups. Keeping limits beside their
+dimensions makes their scope clear even on a horizontal chart.
+
+The [view helpers](../src/lib/chartViews.ts) keep the active configuration
+at the top level. Only that configuration feeds queries, medians, tables
+and exports. Validate every tab before saving so a hidden invalid choice
+cannot get stranded on the board. The title, size and global filters are
+shared. Apply edits by card ID to the latest stored board to preserve
+changes saved in another browser tab.
+
+Explorer links store the selected chart in `e.*` and its one-based position
+in `e.view`. The remaining charts follow tab order in `e.alt.*`, `e.alt2.*`
+and `e.alt3.*`. A default single view needs no extra fields. When `e.view`
+is present, `e.n` gives the tab count and defaults to two for earlier links.
+The address bar and workspace keep custom names. Copy view link uses
+numbered names unless the user opts into sharing personal details.
+The [navigation tests](../scripts/test-navigation.mjs) cover editing,
+reload, sharing, tab removal and keyboard focus across chart types.
+
 ## Calendar dates and exposures
 
 Treat capture times as local camera readings. A timezone conversion would
@@ -583,14 +686,64 @@ Overview counts distinct non-missing descriptions. Gear measures brand
 coverage over the entire filtered population and includes inferred brands
 in the available count.
 
+### Optical specifications
+
+Lensfun and the name parser describe the resolved lens. A personal model
+decision takes priority over the report. A compatible spelling or a saved
+display alias can still resolve to the reported lens. When a focal range is
+missing, a substantial EXIF spread can establish a zoom for that camera,
+report and decision. A single observed focal length leaves the type unknown.
+
+The [workspace](../src/lib/lensSpecOverrides.ts) can supply a lens type,
+focal endpoints and rated maximum aperture at each end. Each supplied
+field takes priority. A fixed focal length implies a prime. A focal range
+or variable maximum aperture implies a zoom. Discard incompatible automatic
+values, such as a zoom range on a corrected prime. Keep compatible fields
+and all actual exposure settings. An observed range remains provisional
+even if the user supplied the aperture.
+
+Share ratings only after identifying a maker and model. Match the maker
+before display formatting and ignore case, extra spaces, dash variants
+and a repeated maker prefix. A unique reference entry can join two names
+for the same model. Never use the camera mount to pick a shared definition
+from competing matches. A display rename can retain the original identified
+lens. A snapshot assignment selects the model for its own scope first.
+An unidentified report such as “50mm” cannot receive a shared rating.
+Only record positive traits. A fisheye or panoramic design can be
+identified explicitly. A reference with no such tag does not establish
+a rectilinear design, so there is no separate projection dimension.
+An existing card or link can still name this retired axis. Ask for a
+replacement in Explorer before querying it. Substituting Lens Trait
+would change which entries count and could count the same entry twice.
+
+**Class** assigns a lens to one band using the geometric mean of its
+focal endpoints. **Covers** includes every band touched by its range.
+A zoom can cover Wide even when its primary class is Standard. For the
+actual setting of an exposure, use the focal length from the photo.
+
+Converter specifications describe the combined optical system when supported.
+For a rear teleconverter, reference generation requires an identified bare
+lens and a stated or recognizable converter factor. It preserves an adjusted
+XML range that agrees with the expected range. The Sony 21mm f/2.8 report
+describes the [FE 28mm lens with the SEL075UWC](https://www.sony.com/en-ae/electronics/converters-mount-adapters/sel075uwc/specifications).
+Ambiguous combined ranges and apertures remain unknown.
+
+Lens review and analytics use the validated Lensfun data from the same
+committed catalog revision. A failed or slow request leaves name parsing
+and scoped observations available. The next catalog load or Cleanup
+application retries the reference request.
+
 ### Photographer review
 
 **Cleanup Rules → Lenses** ranks groups by item count across the snapshot,
-including items outside dashboard filters. **Needs review** omits missing
-descriptions, saved decisions and a single consistent report from a fixed
-lens camera. A missing brand alone on that camera is insufficient evidence
-to ask the photographer for an identification. **All groups** remains
-available for inspecting or correcting it.
+including items outside dashboard filters. **Needs review** combines
+identification questions and incomplete ratings. Count each affected
+group once, even if both the focal range and maximum aperture are missing.
+A known model can still need specifications after a snapshot decision.
+A single consistent report from a fixed lens camera can lack a rating
+even though a missing brand alone would not prompt for identification.
+Omit missing descriptions and respect deliberate unresolved decisions.
+**All groups** remains available for inspecting or correcting them.
 
 **Same body** requires a named, confirmed lens on the same recorded
 camera and nonempty body serial, with matching focal and maximum aperture

@@ -8,6 +8,7 @@ import type {
   GlobalFilters,
   GpsViewportBounds,
   LensDecision,
+  MediaFilter,
   MetricKey,
 } from '../types/photo';
 import {
@@ -21,6 +22,7 @@ import {
   buildHeatmapQuery,
   buildLensBrandNamesSql,
   buildLensContextSql,
+  buildLensFacetOptionsSql,
   buildLensRenameSql,
   buildLensScopeJoin,
   buildPopulationClauses,
@@ -33,6 +35,8 @@ import {
 import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
+import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
+import type { ReviewField } from './cleanupReview';
 import { buildCleanupNeeds } from './cleanupNeeds';
 import { projectCountryAliases, type CountryValue } from './countryPreview';
 import { perfMonitor } from './perfMonitor';
@@ -45,9 +49,20 @@ import {
   type CameraRenamePreview,
 } from './cameraPreview';
 import { SENSOR_FORMAT_ORDER } from './exifFormat';
+import type { ExposureDistributionRow } from './exposureFacets';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
 import type { LensBrandInput } from './lensBrandPreview';
+import { lensMetadataKey, resolveLensSpecs } from './lensMetadata';
+import type { LensSpecOverride } from './lensSpecOverrides';
+import { loadLensDb } from './lensReferenceDb';
+import type { LensReference } from './lensSuggestions';
+import {
+  LENS_APERTURE_TYPE_ORDER,
+  LENS_FOCAL_CLASS_ORDER,
+  LENS_SPEED_ORDER,
+  LENS_TYPE_ORDER,
+} from './lensSpecsParser';
 import {
   canFormatBrand, groupLensReview, labelLenses, resolveLenses,
   type LensContext, type LensBodyGroup, type LensLabelInput,
@@ -98,6 +113,42 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
   maxYear: null,
 };
 
+export interface GearKpis {
+  totalShots: number;
+  topCamera: { name: string; count: number } | null;
+  topLens: { name: string; count: number } | null;
+  camerasCount: number;
+  lensesCount: number;
+  cameraBrandsCount: number;
+  lensBrandsCount: number;
+  sensorFormatsCount: number;
+  cameraMountsCount: number;
+  focalCount: number;
+  apertureCount: number;
+  isoCount: number;
+  medianFocalLength35mm: number | null;
+  medianAperture: number | null;
+  medianIso: number | null;
+}
+
+export const EMPTY_GEAR_KPIS: GearKpis = {
+  totalShots: 0,
+  topCamera: null,
+  topLens: null,
+  camerasCount: 0,
+  lensesCount: 0,
+  cameraBrandsCount: 0,
+  lensBrandsCount: 0,
+  sensorFormatsCount: 0,
+  cameraMountsCount: 0,
+  focalCount: 0,
+  apertureCount: 0,
+  isoCount: 0,
+  medianFocalLength35mm: null,
+  medianAperture: null,
+  medianIso: null,
+};
+
 export interface BrandedFilterOption {
   value: string;
   brands: string[];
@@ -140,6 +191,13 @@ export interface FilterOptions {
   cameraMounts: { value: string; count: number }[];
   lenses: BrandedFilterOption[];
   lensBrands: { value: string; count: number }[];
+  lensTypes: { value: string; count: number }[];
+  lensSpeedClasses: { value: string; count: number }[];
+  lensApertureTypes: { value: string; count: number }[];
+  lensFocalClasses: { value: string; count: number }[];
+  lensFocalCoverages: { value: string; count: number }[];
+  lensTraits: { value: string; count: number }[];
+  exposure: readonly ExposureDistributionRow[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
@@ -149,11 +207,9 @@ export interface FilterOptions {
     withoutGps: number;
     offlineGps: number;
   };
-  mediaCounts: {
-    photos: number;
-    videos: number;
-    all: number;
-  };
+  mediaCounts: Record<MediaFilter, number>;
+  /** Eligible items by media after catalogue-wide date, clock and copy exclusions. */
+  mediaTotals: Record<MediaFilter, number>;
   ratingCounts: Record<number, number>;
   pickCounts: {
     picked: number;
@@ -185,11 +241,19 @@ export function createEmptyFilterOptions(): FilterOptions {
     cameraMounts: [],
     lenses: [],
     lensBrands: [],
+    lensTypes: [],
+    lensSpeedClasses: [],
+    lensApertureTypes: [],
+    lensFocalClasses: [],
+    lensFocalCoverages: [],
+    lensTraits: [],
+    exposure: [],
     countries: [],
     fileFormats: [],
     colorLabels: [],
     gpsCounts: { all: 0, withGps: 0, withoutGps: 0, offlineGps: 0 },
     mediaCounts: { photos: 0, videos: 0, all: 0 },
+    mediaTotals: { photos: 0, videos: 0, all: 0 },
     ratingCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     pickCounts: { picked: 0, unflagged: 0, rejected: 0 },
     editCounts: { all: 0, edited: 0, unedited: 0, features },
@@ -337,10 +401,11 @@ export interface DevelopTimelineRow {
 
 export interface CropByLensRow {
   lens: string;
-  total_photos: number;
-  cropped_photos: number;
+  total_entries: number;
+  cropped_entries: number;
+  measured_crops: number;
   crop_rate_pct: number;
-  avg_retained_pct: number;
+  avg_retained_pct: number | null;
 }
 
 export interface GpsPointRow {
@@ -425,7 +490,8 @@ interface EngineSession {
 export class DuckDbEngine {
   constructor(
     private session: EngineSession | null = null,
-    private readonly getSensorDb = loadCameraSensorDb
+    private readonly getSensorDb = loadCameraSensorDb,
+    private readonly getLensDb = loadLensDb
   ) {}
 
   private initPromise: Promise<void> | null = null;
@@ -433,7 +499,9 @@ export class DuckDbEngine {
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
   private needs = buildCleanupNeeds();
+  private lensLookup?: Awaited<ReturnType<DuckDbEngine['buildLensLookup']>>;
   get cleanupNeeds() { return this.needs; }
+  get lensReference() { return this.lensLookup?.lensDb ?? null; }
   private lastEmbeddedMetadata: EmbeddedSnapshotMetadata | null = null;
   private virtualFileSeq = 0;
   private activeQueries = 0;
@@ -561,7 +629,7 @@ export class DuckDbEngine {
    * and saved. A separate worker also isolates failures in the WASM runtime.
    */
   async replaceCatalog<T>(prepare: (candidate: DuckDbEngine) => Promise<T>): Promise<T> {
-    const candidate = new DuckDbEngine(null, this.getSensorDb);
+    const candidate = new DuckDbEngine(null, this.getSensorDb, this.getLensDb);
     try {
       const result = await prepare(candidate);
       this.clear();
@@ -569,6 +637,7 @@ export class DuckDbEngine {
       this.hasData = candidate.hasData;
       this.brandIndex = candidate.brandIndex;
       this.needs = candidate.needs;
+      this.lensLookup = candidate.lensLookup;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
       return result;
     } catch (error) {
@@ -581,9 +650,11 @@ export class DuckDbEngine {
   async loadFromArrowIPC(
     ipcBytes: Uint8Array,
     rules: CleanupRules,
-    embeddedMeta?: EmbeddedSnapshotMetadata
+    embeddedMeta?: EmbeddedSnapshotMetadata,
+    overrides?: readonly LensSpecOverride[]
   ): Promise<void> {
     const { conn } = await this.ensureConn();
+    this.lensLookup = undefined;
     await conn.query('DROP TABLE IF EXISTS photos_raw');
     await conn.insertArrowFromIPCStream(ipcBytes, {
       name: 'photos_raw',
@@ -591,7 +662,7 @@ export class DuckDbEngine {
     });
     this.hasData = true;
     this.lastEmbeddedMetadata = embeddedMeta ?? null;
-    await this.applyCleanupRules(rules);
+    await this.applyCleanupRules(rules, [], undefined, overrides);
   }
 
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
@@ -599,7 +670,8 @@ export class DuckDbEngine {
     parquetBytes: Uint8Array,
     rules: CleanupRules,
     onProgress?: (stage: ParquetLoadStage, percent: number, message: string) => void,
-    decisions: readonly LensDecision[] = []
+    decisions: readonly LensDecision[] = [],
+    overrides?: readonly LensSpecOverride[]
   ): Promise<{
     totalRows: number;
     photoCount: number;
@@ -626,6 +698,7 @@ export class DuckDbEngine {
             `CREATE OR REPLACE TABLE photos_raw AS SELECT * FROM read_parquet('${tempFile}')`
           )
         );
+        this.lensLookup = undefined;
         try {
           const kvRows = await perfMonitor.measureAsync('duckdb', 'parquet:kvMetadata', () =>
             this.runRows<{ key: unknown; value: unknown }>(
@@ -648,7 +721,7 @@ export class DuckDbEngine {
       this.lastEmbeddedMetadata = embeddedMetadata;
       onProgress?.('applying_rules', 82, 'Applying cleanup rules & camera sensor database...');
       await perfMonitor.measureAsync('duckdb', 'parquet:applyCleanupRules', () =>
-        this.applyCleanupRules(rules, decisions)
+        this.applyCleanupRules(rules, decisions, undefined, overrides)
       );
 
       onProgress?.('finalizing', 94, 'Preparing catalog summary...');
@@ -708,13 +781,19 @@ export class DuckDbEngine {
     this.hasData = false;
     this.brandIndex = indexGearBrands([]);
     this.needs = buildCleanupNeeds();
+    this.lensLookup = undefined;
     this.lastEmbeddedMetadata = null;
     void retired?.db.terminate?.().catch(error => console.warn('Worker cleanup failed', error));
   }
 
   /** Keep every derived table at its previous revision if validation or saving fails. */
+  async trackCleanupEdit(field: ReviewField, filters: GlobalFilters, apply: () => Promise<void>) {
+    return trackFilterGains(field, filters, sql => this.runRows<FilterGain>(sql, 'cleanup:filterGains'), apply);
+  }
+
   async applyCleanupRules(
-    rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void
+    rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void,
+    overrides: readonly LensSpecOverride[] = []
   ): Promise<void> {
     validateLensDecisions(decisions);
     const { conn } = await this.ensureConn();
@@ -724,7 +803,7 @@ export class DuckDbEngine {
       return;
     }
     this.lastFacets.clear();
-    const update = this.commitCleanup(conn, rules, decisions, persist);
+    const update = this.commitCleanup(conn, rules, decisions, overrides, persist);
     // Readers can proceed after either commit or rollback. Only the caller
     // applying the change needs to handle a rejected edit.
     this.cleanupSettled = update.catch(() => {});
@@ -736,11 +815,13 @@ export class DuckDbEngine {
   }
 
   private async commitCleanup(
-    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[], persist?: () => void
+    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[],
+    overrides: readonly LensSpecOverride[], persist?: () => void
   ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
-      const { cameras, identities } = await this.materializeCleanup(rules, decisions);
+      const { cameras, lenses } = await this.materializeCleanup(rules, decisions, overrides);
+      const { identities, lensSpecsByKey } = lenses;
       // Both lookups already cover the full snapshot, including undated
       // items and copies excluded from facets. Reuse them instead of two
       // full scans for brands. Only country labels need a distinct read.
@@ -751,18 +832,24 @@ export class DuckDbEngine {
       const countries = await this.executeRows<Pick<CountryValue, 'raw' | 'name'>>(`
         SELECT DISTINCT COALESCE(country_raw, '') AS raw, country AS name FROM photos_clean
       `, 'country:labels');
-      const needs = buildCleanupNeeds(cameras, identities, countries);
+      const needs = buildCleanupNeeds(cameras, identities.map(row => ({
+        ...row, maker: row.beforeFormatting,
+        specs: lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId)),
+      })), countries);
       persist?.();
       await conn.query('COMMIT');
       this.brandIndex = brands;
       this.needs = needs;
+      this.lensLookup = lenses;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
     }
   }
 
-  private async materializeCleanup(rules: CleanupRules, decisions: readonly LensDecision[]) {
+  private async materializeCleanup(
+    rules: CleanupRules, decisions: readonly LensDecision[], overrides: readonly LensSpecOverride[]
+  ) {
     return perfMonitor.measureAsync('duckdb', 'duckdb:applyCleanupRules', async () => {
       const { conn } = await this.ensureConn();
 
@@ -791,13 +878,14 @@ export class DuckDbEngine {
       await populateAliasTable('alias_country', rules.country.aliases);
       await populateAliasTable('alias_lens_brand', rules.lensBrand?.aliases ?? []);
 
-      const [schemaRows, cameras] = await Promise.all([
+      const [schemaRows, cameras, lensDb] = await Promise.all([
         this.executeRows<{ column_name: string }>(
           'DESCRIBE photos_raw',
           'describe:photos_raw'
         ).catch(() => [] as { column_name: string }[]),
         // The resolver runs inside this transaction. Only previews wait for it.
         resolveCameras(rules, this.getSensorDb(), this.executeRows.bind(this)),
+        this.getLensDb(),
       ]);
 
       const hasNativeFocal35 = schemaRows.some(
@@ -820,24 +908,78 @@ export class DuckDbEngine {
         await conn.query(`INSERT INTO camera_metadata VALUES ${metaRows}`);
       }
 
-      const contexts = await this.executeRows<LensContext>(buildLensContextSql(rules, decisions), 'lens:contexts');
-      const identities = await this.resolveLensLabels(
-        resolveLenses(contexts, rules, decisions), rules, this.executeRows.bind(this),
-      );
-      await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
-        camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
-        model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR
-      )`);
-      if (identities.length) {
-        const values = identities.map(row => [
+      // A rename can supply a missing mount, so compare resolved mounts.
+      // Take a value snapshot of ordered rules and scopes, even if edited in place.
+      const cameraMountsByRaw = new Map(cameras.map(c => [c.raw, c.mount]));
+      const signature = JSON.stringify([
+        rules.lens, rules.lensBrand, decisions, overrides,
+        [...cameraMountsByRaw].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+      ]);
+      const lenses = this.lensLookup?.signature === signature && this.lensLookup.lensDb === lensDb
+        ? this.lensLookup
+        : await this.buildLensLookup(conn, rules, decisions, overrides, cameraMountsByRaw, lensDb, signature);
+
+      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
+      return { cameras, lenses };
+    });
+  }
+
+  private async buildLensLookup(
+    conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[],
+    overrides: readonly LensSpecOverride[], cameraMountsByRaw: ReadonlyMap<string, string>,
+    lensDb: readonly LensReference[] | null, signature: string,
+  ) {
+    const contexts = await this.executeRows<LensContext & { min_f: number | null; max_f: number | null }>(
+      buildLensContextSql(rules, decisions), 'lens:contexts',
+    );
+    const identities = await this.resolveLensLabels(
+      resolveLenses(contexts, rules, decisions), rules, this.executeRows.bind(this),
+    );
+    const observedFocalsByKey = new Map(contexts.flatMap(r => r.min_f !== null && r.max_f !== null ? [
+      [lensMetadataKey(r.cameraRaw, r.lensRaw, r.decisionId), { min: r.min_f, max: r.max_f }] as const,
+    ] : []));
+    const lensSpecsByKey = resolveLensSpecs(identities, lensDb ?? [], {
+      cameraMountsByRaw,
+      observedFocalsByKey, overrides,
+    });
+    const sqlNumber = (n: number | null | undefined) =>
+      n !== null && n !== undefined && Number.isFinite(n) ? String(n) : 'NULL';
+    const sqlStringList = (list: readonly string[] | undefined) =>
+      list && list.length > 0 ? `[${list.map(sqlQuote).join(', ')}]` : '[]::VARCHAR[]';
+    await conn.query(`CREATE OR REPLACE TEMP TABLE lens_map (
+      lens_map_id INTEGER, camera_raw VARCHAR, lens_raw VARCHAR, decision_id VARCHAR, lens VARCHAR,
+      model VARCHAR, lens_brand VARCHAR, maker VARCHAR, model_source VARCHAR, brand_source VARCHAR, reason VARCHAR,
+      lens_type VARCHAR, lens_focal_min DOUBLE, lens_focal_max DOUBLE,
+      lens_focal_class VARCHAR, lens_focal_classes VARCHAR[],
+      lens_max_aperture_wide DOUBLE, lens_max_aperture_tele DOUBLE,
+      lens_speed_class VARCHAR, lens_aperture_type VARCHAR,
+      lens_traits VARCHAR[], lens_spec_source VARCHAR
+    )`);
+    if (identities.length) {
+      const values = identities.map((row, index) => {
+        const specs = lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId));
+        const baseValues = [
           row.cameraRaw, row.lensRaw, row.decisionId, row.chartName, row.model,
           row.brand, row.beforeFormatting, row.modelSource, row.brandSource, row.reason,
-        ].map(s => s === null ? 'NULL' : sqlQuote(s)).join(', '));
-        await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
-      }
-      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
-      return { cameras, identities };
-    });
+        ].map(s => s === null ? 'NULL' : sqlQuote(s));
+        const specValues = [
+          sqlQuote(specs?.lensType ?? 'Unknown'),
+          sqlNumber(specs?.focalMin),
+          sqlNumber(specs?.focalMax),
+          sqlQuote(specs?.focalClass ?? 'Unknown'),
+          sqlStringList(specs?.focalClasses),
+          sqlNumber(specs?.maxApWide),
+          sqlNumber(specs?.maxApTele),
+          sqlQuote(specs?.speedClass ?? 'Unknown'),
+          sqlQuote(specs?.apertureType ?? 'Unknown'),
+          sqlStringList(specs?.traits),
+          sqlQuote(specs?.specSource ?? 'unmatched'),
+        ];
+        return [index, ...baseValues, ...specValues].join(', ');
+      });
+      await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
+    }
+    return { signature, lensDb, identities, lensSpecsByKey };
   }
 
   async exportCurrentParquet(embeddedMeta?: EmbeddedSnapshotMetadata | null): Promise<Uint8Array> {
@@ -921,6 +1063,97 @@ export class DuckDbEngine {
     };
   }
 
+  async queryGearKpis(filters: GlobalFilters): Promise<GearKpis> {
+    if (!this.hasData) return { ...EMPTY_GEAR_KPIS };
+    const whereSql = buildWhereClause(filters);
+    const rows = await this.runRows<{
+      total_shots: number;
+      top_camera: string | null;
+      top_camera_count: number | null;
+      top_lens: string | null;
+      top_lens_count: number | null;
+      cameras_count: number;
+      lenses_count: number;
+      camera_brands_count: number;
+      lens_brands_count: number;
+      sensor_formats_count: number;
+      camera_mounts_count: number;
+      focal_count: number;
+      aperture_count: number;
+      iso_count: number;
+      median_focal_length_35mm: number | null;
+      median_aperture: number | null;
+      median_iso: number | null;
+    }>(`
+      WITH filtered AS (
+        SELECT camera, lens, camera_brand, lens_brand, sensor_format, camera_mount,
+          CASE WHEN focal_length_35mm > 0 THEN focal_length_35mm END AS focal,
+          CASE WHEN aperture > 0 THEN aperture END AS aperture, iso
+        FROM photos_clean
+        ${whereSql}
+      ),
+      top_camera AS (
+        SELECT camera AS name, COUNT(*) AS count
+        FROM filtered
+        WHERE camera != 'Unknown'
+        GROUP BY camera
+        ORDER BY count DESC, camera ASC
+        LIMIT 1
+      ),
+      top_lens AS (
+        SELECT lens AS name, COUNT(*) AS count
+        FROM filtered
+        WHERE lens != 'Unknown'
+        GROUP BY lens
+        ORDER BY count DESC, lens ASC
+        LIMIT 1
+      )
+      SELECT
+        COUNT(*) AS total_shots,
+        (SELECT name FROM top_camera) AS top_camera,
+        (SELECT count FROM top_camera) AS top_camera_count,
+        (SELECT name FROM top_lens) AS top_lens,
+        (SELECT count FROM top_lens) AS top_lens_count,
+        COUNT(DISTINCT NULLIF(camera, 'Unknown')) AS cameras_count,
+        COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
+        COUNT(DISTINCT NULLIF(camera_brand, 'Unknown')) AS camera_brands_count,
+        COUNT(DISTINCT NULLIF(lens_brand, 'Unknown')) AS lens_brands_count,
+        COUNT(DISTINCT NULLIF(sensor_format, 'Unknown')) AS sensor_formats_count,
+        COUNT(DISTINCT NULLIF(camera_mount, 'Unknown')) AS camera_mounts_count,
+        COUNT(focal) AS focal_count,
+        COUNT(aperture) AS aperture_count,
+        COUNT(iso) AS iso_count,
+        MEDIAN(focal) AS median_focal_length_35mm,
+        MEDIAN(aperture) AS median_aperture,
+        ${METRIC_DEFINITIONS.median_iso.aggregateSql} AS median_iso
+      FROM filtered
+    `,
+      'gearKpis'
+    );
+
+    const r = rows[0];
+    const finiteOrNull = (v: unknown): number | null =>
+      v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null;
+    const medianIso = finiteOrNull(r?.median_iso);
+    return {
+      totalShots: Number(r?.total_shots ?? 0),
+      topCamera: r?.top_camera ? { name: r.top_camera, count: Number(r.top_camera_count) } : null,
+      topLens: r?.top_lens ? { name: r.top_lens, count: Number(r.top_lens_count) } : null,
+      camerasCount: Number(r?.cameras_count ?? 0),
+      lensesCount: Number(r?.lenses_count ?? 0),
+      cameraBrandsCount: Number(r?.camera_brands_count ?? 0),
+      lensBrandsCount: Number(r?.lens_brands_count ?? 0),
+      sensorFormatsCount: Number(r?.sensor_formats_count ?? 0),
+      cameraMountsCount: Number(r?.camera_mounts_count ?? 0),
+      focalCount: Number(r?.focal_count ?? 0),
+      apertureCount: Number(r?.aperture_count ?? 0),
+      isoCount: Number(r?.iso_count ?? 0),
+      medianFocalLength35mm: finiteOrNull(r?.median_focal_length_35mm),
+      medianAperture: finiteOrNull(r?.median_aperture),
+      medianIso: medianIso !== null ? Math.round(medianIso) : null,
+    };
+  }
+
   async queryFilterCount(filters: GlobalFilters): Promise<number> {
     if (!this.hasData) return 0;
     const whereSql = buildWhereClause(filters);
@@ -984,6 +1217,13 @@ export class DuckDbEngine {
         lensBrands: [],
         lensesMatchNone: false,
       });
+      // The selector can derive all three counts without a fresh query
+      // while only exposure selections change.
+      const exposureCond = buildFacetCondition(filters, {
+        isoBuckets: [], isoBucketsMatchNone: false,
+        apertureBuckets: [], apertureBucketsMatchNone: false,
+        shutterBuckets: [], shutterBucketsMatchNone: false,
+      });
       const countryCond = buildFacetCondition(filters, {
         countries: [],
         countriesMatchNone: false,
@@ -1027,6 +1267,8 @@ export class DuckDbEngine {
         cameraTypeRows,
         cameraMountRows,
         lensRows,
+        lensSpecRows,
+        exposureRows,
         countryRows,
         formatRows,
         labelRows,
@@ -1056,6 +1298,17 @@ export class DuckDbEngine {
           `SELECT lens AS value, lens_brand AS brand, SUM(CASE WHEN ${lensCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1, 2 ORDER BY 1, 2`,
           'filterOpts:lenses'
         ),
+        this.facetRows<{ facet: string; value: string; count: number }>(
+          buildLensFacetOptionsSql(filters, baseScope),
+          'filterOpts:lensSpecs'
+        ),
+        this.facetRows<ExposureDistributionRow>(
+          `SELECT iso_bucket AS isoBucket, aperture_bucket AS apertureBucket,
+                 shutter_bucket AS shutterBucket, COUNT(*) FILTER (WHERE ${exposureCond}) AS count
+           FROM photos_clean WHERE ${baseScope}
+           GROUP BY iso_bucket, aperture_bucket, shutter_bucket`,
+          'filterOpts:exposure'
+        ),
         this.facetRows<{ value: string; count: number }>(
           `SELECT country AS value, SUM(CASE WHEN ${countryCond} THEN 1 ELSE 0 END) AS count FROM photos_clean WHERE ${baseScope} GROUP BY 1 ORDER BY count DESC, value ASC`,
           'filterOpts:countries'
@@ -1072,6 +1325,7 @@ export class DuckDbEngine {
           `
         SELECT
           COUNT(*) AS total_count,
+          COUNT(*) FILTER (WHERE is_video = TRUE) AS eligible_video_count,
           MIN(capture_date)::VARCHAR AS min_date,
           MAX(capture_date)::VARCHAR AS max_date,
           ${resetCountSql} AS suspected_clock_reset_count,
@@ -1109,24 +1363,33 @@ export class DuckDbEngine {
 
       const withGps = Number(s.with_gps ?? 0);
       const withoutGps = Number(s.without_gps ?? 0);
+      const totalCount = Number(s.total_count ?? 0);
+      const eligibleVideoCount = Number(s.eligible_video_count ?? 0);
       const photosCount = Number(s.photos_count ?? 0);
       const videosCount = Number(s.videos_count ?? 0);
       const editedCount = Number(s.edited_count ?? 0);
       const uneditedCount = Number(s.unedited_count ?? 0);
 
-      const sensorOrder = new Map<string, number>(
-        SENSOR_FORMAT_ORDER.map((label, idx) => [label, idx])
-      );
-      const sensorFormats = sensorFormatRows
-        .map((r) => ({ value: String(r.value), count: Number(r.count) }))
-        .sort(
-          (a, b) =>
-            (sensorOrder.get(a.value) ?? 999) - (sensorOrder.get(b.value) ?? 999) ||
-            b.count - a.count
-        );
+      const sortByCanonicalOrder = (
+        rows: { value: string; count: number }[],
+        order: readonly string[]
+      ) => {
+        const orderMap = new Map<string, number>(order.map((label, idx) => [label, idx]));
+        return rows
+          .map((r) => ({ value: String(r.value), count: Number(r.count) }))
+          .sort(
+            (a, b) =>
+              (orderMap.get(a.value) ?? 999) - (orderMap.get(b.value) ?? 999) ||
+              b.count - a.count ||
+              a.value.localeCompare(b.value)
+          );
+      };
+      const sensorFormats = sortByCanonicalOrder(sensorFormatRows, SENSOR_FORMAT_ORDER);
+      const lensOptions = (facet: string) => lensSpecRows
+        .filter(row => row.facet === facet).map(({ value, count }) => ({ value, count }));
 
       return {
-        totalCount: Number(s.total_count ?? 0),
+        totalCount,
         suspectedClockResetCount: Number(s.suspected_clock_reset_count ?? 0),
         years: yearRows.map((r) => Number(r.year)),
         minDate: (s.min_date as unknown as string | null) ?? null,
@@ -1144,6 +1407,13 @@ export class DuckDbEngine {
         })),
         lenses,
         lensBrands,
+        lensTypes: sortByCanonicalOrder(lensOptions('lensTypes'), LENS_TYPE_ORDER),
+        lensSpeedClasses: sortByCanonicalOrder(lensOptions('lensSpeedClasses'), LENS_SPEED_ORDER),
+        lensApertureTypes: sortByCanonicalOrder(lensOptions('lensApertureTypes'), LENS_APERTURE_TYPE_ORDER),
+        lensFocalClasses: sortByCanonicalOrder(lensOptions('lensFocalClasses'), LENS_FOCAL_CLASS_ORDER),
+        lensFocalCoverages: sortByCanonicalOrder(lensOptions('lensFocalCoverages'), LENS_FOCAL_CLASS_ORDER),
+        lensTraits: lensOptions('lensTraits'),
+        exposure: exposureRows,
         countries: countryRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         fileFormats: formatRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
         colorLabels: labelRows.map((r) => ({ value: String(r.value), count: Number(r.count) })),
@@ -1157,6 +1427,11 @@ export class DuckDbEngine {
           photos: photosCount,
           videos: videosCount,
           all: photosCount + videosCount,
+        },
+        mediaTotals: {
+          photos: totalCount - eligibleVideoCount,
+          videos: eligibleVideoCount,
+          all: totalCount,
         },
         ratingCounts: {
           0: Number(s.r0 ?? 0),
@@ -1268,7 +1543,7 @@ export class DuckDbEngine {
       SELECT
         year,
         COUNT(*) AS photos,
-        ${metricSql('avg_aperture')} AS avg_aperture,
+        ${metricSql('avg_aperture', 1)} AS avg_aperture,
         ${metricSql('avg_iso', 0)} AS avg_iso,
         ${metricSql('avg_focal_length')} AS avg_focal_length,
         ${metricSql('avg_focal_length_35mm')} AS avg_focal_length_35mm,
@@ -1505,7 +1780,10 @@ export class DuckDbEngine {
       FROM usage u JOIN lens_map lm ON lm.camera_raw = u.camera_raw AND lm.lens_raw = u.lens_raw
         AND lm.decision_id IS NOT DISTINCT FROM u.lens_decision_id
       ORDER BY u.body`, 'lens:review');
-    return groupLensReview(rows);
+    // The badge, editor and charts all use the same committed resolution.
+    return groupLensReview(rows).map(row => ({
+      ...row, specs: this.lensLookup?.lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId)),
+    }));
   }
 
   async previewLensDecisions(choices: readonly LensDecision[]): Promise<number[]> {
@@ -1770,25 +2048,27 @@ export class DuckDbEngine {
     const rows = await this.runRows<CropByLensRow>(`
       SELECT
         lens,
-        CAST(COUNT(*) AS INTEGER) AS total_photos,
-        CAST(SUM(CASE WHEN is_cropped THEN 1 ELSE 0 END) AS INTEGER) AS cropped_photos,
-        ROUND(100.0 * AVG(CASE WHEN is_cropped THEN 1.0 ELSE 0.0 END), 1) AS crop_rate_pct,
-        ROUND(100.0 * COALESCE(AVG(CASE WHEN is_cropped AND crop_ratio IS NOT NULL THEN crop_ratio END), 1.0), 1) AS avg_retained_pct
+        COUNT(*) AS total_entries,
+        COUNT(*) FILTER (WHERE is_cropped) AS cropped_entries,
+        COUNT(crop_ratio) FILTER (WHERE is_cropped) AS measured_crops,
+        ROUND(100.0 * cropped_entries / total_entries, 1) AS crop_rate_pct,
+        ROUND(100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped), 1) AS avg_retained_pct
       FROM photos_clean
       ${cond}
       GROUP BY lens
       HAVING COUNT(*) >= 10
-      ORDER BY cropped_photos DESC, crop_rate_pct DESC
+      ORDER BY cropped_entries DESC, crop_rate_pct DESC
       LIMIT ${Math.max(5, Math.min(50, limit))}
     `,
       'cropByLens'
     );
     return rows.map((r) => ({
       lens: String(r.lens),
-      total_photos: Number(r.total_photos ?? 0),
-      cropped_photos: Number(r.cropped_photos ?? 0),
-      crop_rate_pct: Number(r.crop_rate_pct ?? 0),
-      avg_retained_pct: Number(r.avg_retained_pct ?? 100),
+      total_entries: Number(r.total_entries),
+      cropped_entries: Number(r.cropped_entries),
+      measured_crops: Number(r.measured_crops),
+      crop_rate_pct: Number(r.crop_rate_pct),
+      avg_retained_pct: r.avg_retained_pct === null ? null : Number(r.avg_retained_pct),
     }));
   }
 }

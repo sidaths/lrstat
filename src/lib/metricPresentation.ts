@@ -7,17 +7,29 @@ type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
 type Counts = Partial<PopulationCounts>;
 
-function membershipUnit(config: Context) {
+// These dimensions expand a list per photo. Two list dimensions form
+// every pair within that photo, independently of axis order.
+const memberships = [
+  ['keyword', 'keyword', 'keyword assignments'],
+  ['collection', 'collection', 'collection memberships'],
+  ['lens_focal_coverage', 'focal band', 'focal band memberships'],
+  ['lens_trait', 'lens trait', 'lens trait assignments'],
+] as const;
+
+export function membershipUnit(config: Omit<Context, 'metric'>) {
   const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  const keyword = config.xDim === 'keyword' || second === 'keyword';
-  const collection = config.xDim === 'collection' || second === 'collection';
-  if (keyword && collection) return 'keyword–collection pairs';
-  if (keyword) return 'keyword assignments';
-  if (collection) return 'collection memberships';
+  const [one, two] = memberships.filter(([dim]) => dim === config.xDim || dim === second);
+  return two ? `${one[1]}–${two[1]} pairs` : one?.[2];
 }
 
+export const MEDIA_NOUNS: Record<MediaFilter, string> = {
+  photos: 'Photos',
+  videos: 'Videos',
+  all: 'Items',
+};
+
 export function countUnit(config: Context, media: MediaFilter) {
-  return membershipUnit(config) ?? (media === 'all' ? 'items' : media);
+  return membershipUnit(config) ?? MEDIA_NOUNS[media].toLowerCase();
 }
 
 function withinX(config: Context) {
@@ -72,7 +84,11 @@ export function populationValue(row: Counts) {
 export function populationDetail(config: Context, row: Counts, media: MediaFilter = 'photos') {
   if (row.row_count === undefined) return '';
   const measured = row.eligible_count !== undefined;
-  if (!membershipUnit(config) && row.denominator_count === undefined &&
+  // A perfect rate for a single shot is otherwise indistinguishable from
+  // a perfect rate over an entire trip. Each group's row count is its base.
+  const groupedRate = METRIC_DEFINITIONS[config.metric]?.kind === 'rate' &&
+    config.chartType !== 'world_map' && config.chartType !== 'heatmap';
+  if (!groupedRate && !membershipUnit(config) && row.denominator_count === undefined &&
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
   const singular = (row.denominator_count ?? row.row_count) === 1;

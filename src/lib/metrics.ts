@@ -109,8 +109,8 @@ export function isPhotoFrequencyMetric(metric: MetricKey): boolean {
   return kind === 'count' || kind === 'share' || kind === 'running';
 }
 
-// The annual dashboard rounds ISO to whole numbers. Round the source
-// average once at the requested precision to avoid double rounding.
+// The annual dashboard uses whole ISO and one decimal place for aperture.
+// Round the source average once at the requested display precision.
 export function metricSql(metric: MetricKey, precision = METRIC_DEFINITIONS[metric].decimalPlaces): string {
   const { aggregateSql } = METRIC_DEFINITIONS[metric];
   return precision === undefined ? aggregateSql : `ROUND(${aggregateSql}, ${precision})`;

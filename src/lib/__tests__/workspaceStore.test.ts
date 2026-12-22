@@ -1,4 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import type { ExplorerChartConfig, SavedChart } from '../../types/photo';
+import { chartIssue, editExplorer } from '../explorerRules';
+import { DIMENSIONS } from '../explorerOptions';
+import { formatHash, parseUrlState } from '../urlState';
 import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport } from '../workspaceStore';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -12,6 +16,12 @@ it('rejects malformed chart imports before they can replace a working board', ()
     [{ ...chart, config: { ...chart.config, sortOrder: null } }],
     [{ ...chart, config: { ...chart.config, chartType: 'line', median: 'bogus' } }],
     [{ ...chart, config: { ...chart.config, chartType: 'line', median: 'y' } }],
+    [{ ...chart, config: { ...chart.config, topMode: 'bogus' } }],
+    [{ ...chart, config: { ...chart.config, topPercentile: 'bad' } }],
+    [{ ...chart, config: { ...chart.config, xTopN: 'bad' } }],
+    [{ ...chart, config: { ...chart.config, xTopMode: 'bogus' } }],
+    [{ ...chart, config: { ...chart.config, xTopPercentile: null } }],
+    [{ ...chart, config: { ...chart.config, showUnknownBreakdown: 'bad' } }],
   ]) {
     expect(() => parseWorkspaceImport(JSON.stringify({ savedCharts }), current)).toThrow(/chart/i);
   }
@@ -34,6 +44,88 @@ it('restores and imports each saved chart with its own reference line setting', 
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
 });
 
+it('restores and imports four saved views in order with their own limits and active selection', () => {
+  const current = createDefaultWorkspace();
+  const [chart, legacy] = current.savedCharts;
+  const viewSwitch: NonNullable<ExplorerChartConfig['viewSwitch']> = {
+    active: 2,
+    labels: ['By Lens', 'By Camera', 'Annual ISO', 'Focal Length'],
+    alternates: [
+      { ...legacy.config, chartType: 'stacked_hbar', xDim: 'camera', breakdownDim: 'lens',
+        topMode: 'percentile', topPercentile: 22, xTopN: 80 },
+      { ...legacy.config, xDim: 'camera', topN: 80 },
+      legacy.config,
+    ],
+  };
+  const switched: SavedChart = { ...chart, row: 2, config: {
+    ...chart.config, chartType: 'area', metric: 'avg_iso', median: 'y', topN: 1, viewSwitch,
+  } };
+  const json = JSON.stringify({ ...current, savedCharts: [switched, legacy] });
+  const expected = [{ ...switched, config: {
+    ...switched.config,
+    topN: 2,
+    viewSwitch: { ...viewSwitch, alternates: [
+      { ...viewSwitch.alternates[0], topPercentile: 50, xTopN: 50 },
+      { ...viewSwitch.alternates[1], topN: 50 },
+      viewSwitch.alternates[2],
+    ] },
+  } }, legacy];
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(expected);
+  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(expected);
+});
+
+it('retains the name of a saved view with no alternatives', () => {
+  const current = createDefaultWorkspace();
+  const [chart] = current.savedCharts;
+  chart.config.viewSwitch = { active: 0, labels: ['Annual Mix'], alternates: [] };
+  const json = JSON.stringify(current);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
+  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(current.savedCharts);
+});
+
+it('migrates the earlier two-view format with the same labels and selection', () => {
+  const current = createDefaultWorkspace();
+  const [chart, legacy] = current.savedCharts;
+  const viewSwitch = { active: 1, labels: ['Focal Length', 'Shots by Year'] };
+  const stored = { ...chart, config: { ...chart.config, viewSwitch: { ...viewSwitch, alternate: legacy.config } } };
+  const json = JSON.stringify({ ...current, savedCharts: [stored] });
+  const expected = [{ ...chart, config: { ...chart.config, viewSwitch: { ...viewSwitch, alternates: [legacy.config] } } }];
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(expected);
+  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(expected);
+});
+
+it('rejects malformed view switches on import and recovers other cards on restore', () => {
+  const current = createDefaultWorkspace();
+  const [chart, legacy] = current.savedCharts;
+  const viewSwitch = { active: 0, labels: ['Shots', 'Focal Length'], alternates: [legacy.config] };
+  for (const swap of [
+    null,
+    { ...viewSwitch, active: -1 },
+    { ...viewSwitch, active: 0.5 },
+    { ...viewSwitch, active: 2 },
+    { active: 0, labels: [], alternates: [] },
+    { active: 0, labels: ['A', 'B', 'C', 'D', 'E'], alternates: Array(4).fill(legacy.config) },
+    { ...viewSwitch, labels: ['Shots'] },
+    { ...viewSwitch, labels: ['Shots', ' shots'] },
+    { ...viewSwitch, labels: ['Shots', 'shots'] },
+    { ...viewSwitch, labels: ['Shots', 'x'.repeat(25)] },
+    { ...viewSwitch, alternates: legacy.config },
+    { ...viewSwitch, alternates: [null] },
+    { ...viewSwitch, alternates: [{ ...legacy.config, median: 'y' }] },
+    { ...viewSwitch, alternates: [{ ...legacy.config, viewSwitch }] },
+    { ...viewSwitch, alternate: legacy.config },
+  ]) {
+    const invalid = { ...chart, config: { ...chart.config, viewSwitch: swap } };
+    const json = JSON.stringify({ ...current, savedCharts: [invalid, legacy] });
+    expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
+    vi.stubGlobal('localStorage', { getItem: () => json });
+    expect(loadWorkspace()).toEqual({ ...current, savedCharts: [legacy] });
+  }
+});
+
 it('isolates damaged stored cards without resetting other cards, rules or lens profiles', () => {
   const old = createDefaultWorkspace();
   old.theme = 'dark';
@@ -52,4 +144,86 @@ it('keeps retired metric names available to the editor for an explicit replaceme
   const retired = { ...chart, config: { ...chart.config, metric: 'keeper_rate' } };
   const imported = parseWorkspaceImport(JSON.stringify({ savedCharts: [retired] }), current);
   expect(imported.savedCharts[0].config.metric).toBe('keeper_rate');
+});
+
+it.each([
+  ['e.x=lens_projection', 'xDim'],
+  ['e.by=lens_projection', 'breakdownDim'],
+  ['e.type=heatmap&e.y=lens_projection', 'yDim'],
+] as const)('keeps retired projection cards editable without plotting a replacement for %s', (query, field) => {
+  const old = createDefaultWorkspace();
+  const [chart] = old.savedCharts;
+  chart.config = { ...chart.config, chartType: field === 'yDim' ? 'heatmap' : 'stacked_bar_100',
+    [field]: 'lens_projection' };
+  const json = JSON.stringify(old);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  for (const source of [loadWorkspace(), parseWorkspaceImport(json, createDefaultWorkspace())]) {
+    expect(source.savedCharts).toHaveLength(2);
+    expect(chartIssue(source.savedCharts[0].config)).toMatch(/Lens Projection/);
+  }
+  const url = '#/explorer?' + query;
+  const { state } = parseUrlState(url);
+  expect(formatHash(state)).toBe(url);
+  expect(chartIssue(state.explorer)).toMatch(/Lens Projection/);
+  expect(chartIssue(editExplorer(state.explorer, { [field]: 'lens' }))).toBeNull();
+  expect(DIMENSIONS).not.toContain('lens_projection');
+});
+
+it('restores and imports saved charts with separate primary category limits', () => {
+  const current = createDefaultWorkspace();
+  const [first, second] = current.savedCharts;
+  first.config = {
+    ...first.config,
+    chartType: 'stacked_hbar',
+    xDim: 'camera',
+    breakdownDim: 'lens',
+    showUnknownBreakdown: true,
+    xTopN: 15,
+    topN: 50,
+  };
+  second.config = {
+    ...second.config,
+    chartType: 'stacked_hbar',
+    xDim: 'camera',
+    breakdownDim: 'lens',
+    xTopMode: 'percentile',
+    xTopPercentile: 80,
+    topN: 25,
+  };
+  const json = JSON.stringify(current);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
+  expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
+});
+
+it.each([
+  [{ xTopN: 0, topN: 1 }, { xTopN: 1, topN: 2 }],
+  [{ xTopN: -25, topN: 80 }, { xTopN: 1, topN: 50 }],
+  [{ xTopN: 1.9, topN: 8.8 }, { xTopN: 1, topN: 8 }],
+  [{ xTopN: 51 }, { xTopN: 50 }],
+  [{ xTopMode: 'percentile', xTopPercentile: 110 }, { xTopPercentile: 99 }],
+  [{ topMode: 'percentile', topPercentile: 22 }, { topPercentile: 50 }],
+])('normalizes saved limits %j on import and restore', (overrides, expected) => {
+  const current = createDefaultWorkspace();
+  const [chart] = current.savedCharts;
+  const saved = { ...chart, config: {
+    ...chart.config, xDim: 'camera', breakdownDim: 'lens', ...overrides,
+  } };
+  const json = JSON.stringify({ ...current, savedCharts: [saved] });
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().savedCharts[0].config).toMatchObject(expected);
+  expect(parseWorkspaceImport(json, current).savedCharts[0].config).toMatchObject(expected);
+});
+
+it('restores lens specifications independently and rejects malformed imports before applying them', () => {
+  const lens = { maker: 'Optics', model: 'Glass Series', focal: [20, 35], maxAp: [3.2, 4] };
+  const empty = createDefaultWorkspace();
+  const current = parseWorkspaceImport(JSON.stringify({ lensSpecs: [lens] }), empty);
+  expect(current.lensSpecs).toEqual([lens]);
+  expect(parseWorkspaceImport('{"theme":"dark"}', current).lensSpecs).toEqual([lens]);
+  expect(parseWorkspaceImport('{"lensSpecs":[]}', current).lensSpecs).toEqual([]);
+  const damaged = JSON.stringify({ ...current, theme: 'dark', lensSpecs: [lens, { ...lens, focal: [80, 35] }] });
+  expect(() => parseWorkspaceImport(damaged, current)).toThrow(/focal length/i);
+  vi.stubGlobal('localStorage', { getItem: () => damaged });
+  expect(loadWorkspace()).toEqual({ ...current, theme: 'dark' });
 });

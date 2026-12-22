@@ -4,6 +4,7 @@ import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { buildSeriesOption } from '../chartOptions';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import type { DuckDbEngine } from '../duckdbEngine';
+import { formatMetricCell } from '../metrics';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
@@ -76,4 +77,26 @@ describe('photographic measurements', () => {
     const rows = await engine.queryExplorer({ ...monthly, metric: 'avg_focal_length_35mm' }, filters);
     expect(rows.at(-1)).toMatchObject({ metric_val: null, row_count: 1 });
   });
+});
+
+it('rounds yearly aperture and ISO from the source to dashboard and Explorer precision', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  const [photo] = createAnalyticsCatalog();
+  for (let i = 0; i < 20; i += 1) {
+    encoder.append({ ...photo, id: i + 1, aperture: 1.746, iso: i < 9 ? 101 : 100 });
+  }
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const filters = createDefaultFilters();
+    const [year] = await engine.queryParameterAverages(filters);
+    expect(year).toMatchObject({ year: 2022, photos: 20, avg_aperture: 1.7, avg_iso: 100 });
+
+    const annual = { ...monthly, xDim: 'year' } as const;
+    const [aperture] = await engine.queryExplorer({ ...annual, metric: 'avg_aperture' }, filters);
+    const [iso] = await engine.queryExplorer(annual, filters);
+    expect(formatMetricCell(aperture.metric_val, 'csv')).toBe('1.75');
+    expect(formatMetricCell(iso.metric_val, 'csv')).toBe('100.5');
+  } finally {
+    await close();
+  }
 });

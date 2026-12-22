@@ -1,3 +1,4 @@
+import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -17,6 +18,8 @@ import { registerWorkspaceTabTests } from './workspace-tab-cases.mjs';
 let browser, server, origin, photos;
 before(async () => {
   server = await createServer({
+    // Parallel browser suites must not replace one another's optimized modules.
+    cacheDir: 'node_modules/.vite-tests/catalog',
     server: { host: '127.0.0.1', port: 0, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
@@ -72,12 +75,148 @@ async function checkCatalog(page, file, count) {
   assert.deepEqual(await readFile(await (await download).path()), file.buffer);
 }
 
+test('manual snapshot progress follows the file, engine and cache before reload', async t => {
+  const page = await openApp(t);
+  await page.evaluate(async () => {
+    const { localSnapshotStore } = await import('/src/lib/snapshotStore.ts');
+    const read = File.prototype.arrayBuffer;
+    const save = localSnapshotStore.saveSnapshot.bind(localSnapshotStore);
+    File.prototype.arrayBuffer = async function () {
+      if (this.name === 'steps.lrstat') await new Promise(resolve => { window.resumeRead = resolve; });
+      return read.call(this);
+    };
+    localSnapshotStore.saveSnapshot = async (...args) => {
+      await new Promise(resolve => { window.resumeSave = resolve; });
+      return save(...args);
+    };
+  });
+  // Stop the engine at its first real milestone, after the read and fingerprint.
+  let resumeEngine;
+  const held = new Promise(resolve => { resumeEngine = resolve; });
+  await page.route(/duckdb.*\.wasm/, async route => {
+    await held;
+    await route.continue();
+  });
+  const file = snapshot('steps.lrstat', 3);
+  const panel = page.locator('.import-progress-panel');
+  const progress = panel.locator('progress');
+  const active = panel.locator('[aria-current="step"]');
+  await selectFile(page, file);
+  await page.waitForFunction(() => !!window.resumeRead);
+  assert.equal(await active.innerText(), 'Reading snapshot file');
+  assert.equal(await progress.getAttribute('value'), null);
+  await page.evaluate(() => window.resumeRead());
+  await panel.getByRole('progressbar', { name: /Starting DuckDB/ }).waitFor();
+  assert.equal(await active.innerText(), 'Loading snapshot & DuckDB engine');
+  assert.equal(await progress.getAttribute('value'), '45');
+  resumeEngine();
+  await page.waitForFunction(() => !!window.resumeSave);
+  await panel.getByRole('progressbar', { name: /Saving snapshot to browser cache/ }).waitFor();
+  assert.equal(await progress.getAttribute('value'), null);
+  await page.evaluate(() => window.resumeSave());
+  await checkCatalog(page, file, 3);
+  await page.reload();
+  await checkCatalog(page, file, 3);
+});
+
 test('a direct sample link starts one catalog read, even during Strict Mode replay', async t => {
   const page = await openApp(t, '#/overview?sample=1&y=2023');
   await page.locator('.kpi-value').first().filter({ hasText: /^532$/ }).waitFor();
   const reads = await page.evaluate(() => performance.getEntriesByType('resource')
     .filter(r => new URL(r.name).pathname === '/sample.lrstat').length);
   assert.equal(reads, 1);
+});
+
+test('dashboard counts follow the media filter after reload', async t => {
+  const page = await openApp(t);
+  const rows = Array.from({ length: 23 }, (_, i) => i);
+  const file = snapshot('Mixed media.lrstat', rows.length, {
+    camera_raw: rows.map(() => 'Canon EOS R5'),
+    capture_time: rows.map(() => '2024-07-04T11:00:00'),
+    is_virtual_copy: rows.map(() => false),
+    is_video: rows.map(i => i >= 20),
+    pick: rows.map(i => i % 2),
+    aperture: rows.map(() => 1.746),
+  });
+  await selectFile(page, file);
+  await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+
+  for (const [media, noun, count, percent] of [
+    ['photos', 'Photos', 20, '50%'],
+    ['videos', 'Videos', 3, '33.33%'],
+    ['all', 'Items', 23, '47.83%'],
+  ]) {
+    const query = media === 'photos' ? '' : `?media=${media}`;
+    await page.goto(origin + '/#/culling' + query);
+    await page.reload();
+    await page.locator('.kpi-card').filter({ hasText: `Total ${noun}` })
+      .locator('.kpi-value').filter({ hasText: new RegExp(`^${count}$`) }).waitFor();
+    const plot = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: 'Pick Rate by Camera Model', exact: true }),
+    }).locator('.chart-host');
+    await plot.scrollIntoViewIfNeeded();
+    const host = await plot.elementHandle();
+    const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+    const point = await page.waitForFunction(({ host, echarts }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const bar = chart?.getModel()?.getSeriesByIndex(0)?.getData().getItemLayout(0);
+      if (!bar?.width || !chart.getZr().animation.isFinished()) return false;
+      const { left, top } = host.getBoundingClientRect();
+      return [left + bar.x + bar.width / 2, top + bar.y + bar.height / 2];
+    }, { host, echarts });
+    await page.mouse.move(...await point.jsonValue());
+    const tooltip = plot.locator('.chart-axis-tooltip');
+    await tooltip.getByText(percent, { exact: true }).waitFor();
+    await tooltip.getByText(`${count} ${noun.toLowerCase()}`, { exact: true }).waitFor();
+
+    await page.goto(origin + '/#/overview' + query);
+    const yearly = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Avg ISO' }) });
+    await yearly.getByRole('columnheader', { name: noun, exact: true }).waitFor();
+    await yearly.getByRole('cell', { name: String(count), exact: true }).waitFor();
+    await yearly.getByRole('cell', { name: 'f/1.7', exact: true }).waitFor();
+    await page.getByRole('heading', { name: `${media === 'photos' ? 'Shots' : noun} per Year by Camera Model` }).waitFor();
+
+    await page.goto(origin + '/#/develop' + query);
+    await page.getByText(`Annual count of ${noun.toLowerCase()} using each develop or AI feature`, { exact: false }).waitFor();
+  }
+});
+
+test('Develop reports crop rate and measured frame retention by lens', async t => {
+  const page = await openApp(t);
+  const groups = [
+    { lens: 'Acme Measured Lens', count: 10, crops: [0.5, 0.75] },
+    { lens: 'Acme Mixed Lens', count: 10, crops: [0.5, null, 0.75, null] },
+    { lens: 'Acme Missing Lens', count: 10, crops: [null, null, null] },
+    { lens: 'Acme Uncropped Lens', count: 10, crops: [] },
+    { lens: 'Acme Small Group', count: 9, crops: [0.5, 0.75] },
+  ];
+  const rows = groups.flatMap(({ lens, count, crops }) => Array.from({ length: count }, (_, i) => ({
+    lens,
+    cropped: i < crops.length,
+    ratio: i < crops.length ? crops[i] : 1,
+  })));
+  const file = snapshot('Crop coverage.lrstat', rows.length, {
+    camera_raw: rows.map(() => 'Canon EOS R5'),
+    lens_raw: rows.map(row => row.lens),
+    capture_time: rows.map(() => '2024-07-04T11:00:00'),
+    is_virtual_copy: rows.map(() => false),
+    is_video: rows.map(() => false),
+    is_cropped: rows.map(row => row.cropped),
+    crop_ratio: rows.map(row => row.ratio),
+  });
+  await selectFile(page, file);
+  await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+  await page.goto(origin + '/#/develop');
+  const table = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Measured Crops' }) });
+  await table.getByRole('cell', { name: '62.5%', exact: true }).first().waitFor();
+  assert.deepEqual(await table.locator('tbody tr').evaluateAll(trs => trs.map(tr =>
+    [...tr.cells].map(td => td.innerText)
+  )), [
+    ['Acme Mixed Lens', '10', '4', '40.0%', '2', '62.5%'],
+    ['Acme Missing Lens', '10', '3', '30.0%', '0', 'Unavailable'],
+    ['Acme Measured Lens', '10', '2', '20.0%', '2', '62.5%'],
+    ['Acme Uncropped Lens', '10', '0', '0.0%', '0', 'Unavailable'],
+  ]);
 });
 
 test('Develop describes related Explorer analyses for a photo with overlapping flags', async t => {
@@ -447,7 +586,7 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   assert.equal(await models.innerText(), '1');
   await page.keyboard.press('Escape');
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
-  await page.getByRole('button', { name: 'Camera Models / Year (100%)' }).click();
+  await selectPreset(page, 'Camera Models / Year (100%)');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();
   const csv = await readFile(await (await download).path(), 'utf8');
@@ -457,9 +596,9 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   assert.equal(lines.reduce((n, line) => n + Number(line.split(',')[count]), 0), 3);
 });
 
-async function openSampleCameras(t) {
-  const page = await openApp(t);
-  await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
+async function openSampleCameras(t, fragment = '') {
+  const page = await openApp(t, fragment);
+  if (!fragment) await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
   await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
   const cameras = page.getByRole('region', { name: 'Cameras', exact: true });
   const rename = cameras.getByRole('button', { name: 'Rename ILCE-7RM3', exact: true });
@@ -785,6 +924,7 @@ test('global reset requires confirmation and only a confirmed reset retires came
   const warning = await dialog.innerText();
   assert.match(warning, /all catalogs/i);
   assert.match(warning, /lens decisions/i);
+  assert.match(warning, /lens specifications/i);
   assert.match(warning, /Camera Models/);
   assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).evaluate(b => document.activeElement === b), true);
   await page.keyboard.press('Escape');
@@ -1174,4 +1314,24 @@ test('city tables page on screen and export the full selection from any page', a
   await previous.click();
   await names.first().filter({ hasText: 'City 201' }).waitFor();
   assert.deepEqual(await names.allTextContents(), cities.slice(1).reverse());
+});
+
+test('Cleanup warns only for the selection that gained entries when the edit was saved', async t => {
+  const { page, cameras, rename, name, save, merge } =
+    await openSampleCameras(t, '#/overview?sample=1&cam=Fujifilm+X100F');
+  await rename.click();
+  await name.fill('Fujifilm X100F');
+  await merge.check();
+  await save.click();
+  await cameras.getByRole('button', { name: 'Undo', exact: true, disabled: false }).waitFor();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  const warning = page.getByRole('status').filter({ hasText: 'Cleanup added' });
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /603 items to the camera filter — Fujifilm X100F/);
+  await page.locator('.kpi-value').first().filter({ hasText: '1,185' }).waitFor();
+  await page.getByRole('button', { name: 'Reset all filters' }).click();
+  await warning.waitFor({ state: 'detached' });
+  await page.goBack();
+  await warning.getByRole('button', { name: 'Dismiss' }).click();
+  await warning.waitFor({ state: 'detached' });
 });

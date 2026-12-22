@@ -1,16 +1,19 @@
 # Google Drive storage
 
 LRStat can save a `.lrstat` snapshot or a workspace file directly from
-your browser to your Google Drive. Open **More actions** to sign in and
-choose **Save to Google Drive** or **Load from Google Drive**. The commands
-appear when the build has a Google OAuth client ID.
+your browser to your Google Drive. In **More actions → Google Drive**,
+sign in and choose **Load from Google Drive** or **Save to Google Drive**.
+The dialog puts the selected operation first. Switch between **Snapshots**
+and **Workspaces** to see the relevant files and save options. The **On
+this device** group in the menu has the local import and export commands.
+The Drive group appears when the build has a Google OAuth client ID.
 
 - **Snapshots** contain derived catalog metadata, potentially including
   filenames, capture dates and GPS coordinates. Saving a snapshot uploads
   that file to Drive. Opening your Lightroom catalog reads the original
   `.lrcat` locally.
-- **Workspaces** save the theme, saved charts, cleanup rules and lens
-  decisions as JSON in a `.lrstat-workspace` file. Loading a full workspace
+- **Workspaces** save the theme, saved charts, cleanup rules, lens decisions
+  and custom lens specifications as JSON in a `.lrstat-workspace` file. Loading a full workspace
   replaces those settings in this browser. Older JSON imports can omit
   sections, which keep their current settings. Local import accepts
   `.lrstat-workspace` and legacy `.json` files, including
@@ -46,6 +49,14 @@ the token is valid. Scripts running on the same site can read browser
 storage. If the browser blocks local storage, you can connect for the
 current tab. When the token expires or Drive rejects it, **Reconnect**
 asks Google for a new token and passes your remembered email.
+
+Google sets the [user access token lifetime](https://docs.cloud.google.com/docs/authentication/token-types#user-access-tokens).
+LRStat uses the full `expires_in` returned at sign-in, subject to earlier
+revocation. Reloading or opening a second tab keeps the original deadline.
+The browser-only [token model](https://developers.google.com/identity/oauth2/web/guides/use-token-model#token_expiration)
+requires a user action to request another token. LRStat does not keep a
+refresh token. A server exchanging authorization codes and storing refresh
+tokens would be a separate design and would change the privacy model.
 
 - **Sign out** clears the saved Drive connection and remembered account
   from this browser. It leaves the Google authorization in place.

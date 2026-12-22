@@ -107,3 +107,14 @@ it('keeps country population notes separate from the numeric map key', () => {
   expect(data.formatScale(1)).toBe('320');
   expect(tooltip(option, { name: 'France' })).toBe('France: No data');
 });
+
+it('discloses the sample size behind a perfect pick rate on a trip', () => {
+  const config = { chartType: 'hbar', xDim: 'shoot_name', breakdownDim: 'none', metric: 'pick_rate' } as const;
+  const rows = [1, 12].map(n => ({ x_val: 'Trip ' + n, series_val: 'Total', metric_val: 100, row_count: n }));
+  const option = buildSeriesOption(config, rows, 'light');
+  for (const row of rows) {
+    const html = tooltip(option, [{ axisValue: row.x_val, seriesName: 'Total', value: 100 }]);
+    expect(html).toContain(row.row_count === 1 ? '1 photo' : '12 photos');
+    expect(html).toContain('100%');
+  }
+});

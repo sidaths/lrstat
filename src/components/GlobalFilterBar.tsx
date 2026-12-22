@@ -1,16 +1,23 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { X } from 'lucide-react';
+import {
+  formatActiveFilterMergeWarning,
+  type FilterGain,
+} from '../lib/cleanupFilterImpact';
 import type { ModelBrands } from '../lib/gearBrands';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import {
+  checkboxValue,
   gearSelection,
+  resolveCheckbox,
+  isDropdownValueActive,
   type CheckboxSectionValue,
   type FilterDropdownValue,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { createDefaultFilters, EDIT_FEATURE_DEFS } from '../lib/sqlQueryBuilder';
 import {
-  createDateFilters, formatDateFilter, formatIsoYear, hasDateFilter, yearSetFilter,
+  createDateFilters, formatDateFilter, formatIsoYear, yearSetFilter,
 } from '../lib/dateFilters';
 import { formatBoundsShort } from '../lib/gpsMapUtils';
 import type {
@@ -21,12 +28,17 @@ import type {
   MediaFilter,
   PickFilter,
 } from '../types/photo';
-import { ResetArrowIcon, SearchableFilterDropdown } from './SearchableFilterDropdown';
+import { ExposureFilter, exposureSummary } from './ExposureFilter';
+import { FilterBarLayout, type FilterSelection } from './FilterBarLayout';
+import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
 interface GlobalFilterBarProps {
   filters: GlobalFilters;
   options: FilterOptions;
+  countsStatus: 'pending' | 'failed' | 'ready';
   onChange: (next: GlobalFilters) => void;
+  cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
+  onDismissCleanupMergeImpact?: (revision: number) => void;
 }
 
 const STAR_VALUES = [5, 4, 3, 2, 1, 0] as const;
@@ -76,32 +88,80 @@ function gearPicker(
   return { sections, value, summary, defaultSummary };
 }
 
-// Camera filters in links target display names. Never retarget a saved
-// filter after a rename or infer that a model vanished just because the
-// current date range contains no matching photos.
-function MissingCameraFilters({ filters, onChange }: Omit<GlobalFilterBarProps, 'options'>) {
-  const { cameras, cameraBrands, excludedCameras } = filters;
-  if (!cameras.length && !cameraBrands.length && !excludedCameras.length) return null;
-  const index = duckdbEngine.gearBrands.cameras;
-  const brands = new Set(cameraBrands.length ? [...index.values()].flat() : []);
-  const missing = [...cameraBrands.filter(b => !brands.has(b)), ...cameras.filter(c => !index.has(c))];
-  const excluded = excludedCameras.filter(c => !index.has(c));
-  if (!missing.length && !excluded.length) return null;
+const GEAR_FILTER_FIELDS = {
+  camera: { models: 'cameras', brands: 'cameraBrands', exclusions: 'excludedCameras' },
+  lens: { models: 'lenses', brands: 'lensBrands', exclusions: 'excludedLenses' },
+} as const;
+
+// Links target display names. Check the complete catalog so a selection
+// with zero matches in the current population can remain in the link.
+function MissingGearFilters({ gear, filters, onChange }: Pick<GlobalFilterBarProps, 'filters' | 'onChange'> & {
+  gear: keyof typeof GEAR_FILTER_FIELDS;
+}) {
+  const { models, brands, exclusions } = GEAR_FILTER_FIELDS[gear];
+  const selectedModels = filters[models];
+  const selectedBrands = filters[brands];
+  const excludedModels = filters[exclusions];
+  if (!selectedModels.length && !selectedBrands.length && !excludedModels.length) return null;
+
+  const index = duckdbEngine.gearBrands[models];
+  const availableBrands = new Set(selectedBrands.length ? [...index.values()].flat() : []);
+  const missing = [
+    ...selectedBrands.filter(brand => !availableBrands.has(brand)),
+    ...selectedModels.filter(model => !index.has(model)),
+  ];
+  const missingExclusions = excludedModels.filter(model => !index.has(model));
+  if (!missing.length && !missingExclusions.length) return null;
+
   return <div className="sample-banner" role="status">
     <span style={{ overflowWrap: 'anywhere' }}>
-      {!!missing.length && <>Selected cameras or brands missing from this catalog — {missing.join(', ')}. </>}
-      {!!excluded.length && <>These camera exclusions have no effect — {excluded.join(', ')}.</>}
+      {!!missing.length && <>Selected {models} or brands missing from this catalog — {missing.join(', ')}. </>}
+      {!!missingExclusions.length && <>These {gear} exclusions have no effect — {missingExclusions.join(', ')}.</>}
     </span>
     <button type="button" className="btn btn-sm" onClick={() => onChange({
       ...filters,
-      cameras: cameras.filter(c => index.has(c)),
-      cameraBrands: cameraBrands.filter(b => brands.has(b)),
-      excludedCameras: excludedCameras.filter(c => index.has(c)),
-    })}>Remove missing camera filters</button>
+      [models]: selectedModels.filter(model => index.has(model)),
+      [brands]: selectedBrands.filter(brand => availableBrands.has(brand)),
+      [exclusions]: excludedModels.filter(model => index.has(model)),
+    })}>Remove missing {gear} filters</button>
   </div>;
 }
 
-export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarProps) {
+function CleanupMergeFilterWarning({
+  cleanupMergeImpact,
+  onDismiss,
+}: {
+  cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
+  onDismiss?: (revision: number) => void;
+}) {
+  if (!cleanupMergeImpact) return null;
+  return (
+    <div className="sample-banner" role="status">
+      <span style={{ overflowWrap: 'anywhere' }}>
+        {formatActiveFilterMergeWarning(cleanupMergeImpact.gains)}
+      </span>
+      {onDismiss && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => onDismiss(cleanupMergeImpact.revision)}
+        >
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function GlobalFilterBar({
+  filters,
+  options,
+  countsStatus,
+  onChange,
+  cleanupMergeImpact,
+  onDismissCleanupMergeImpact,
+}: GlobalFilterBarProps) {
+  const controlsId = useId();
   const patch = (partial: Partial<GlobalFilters>) => onChange({ ...filters, ...partial });
 
   // 1. Dates
@@ -164,6 +224,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'sensorFormats',
         kind: 'checkbox',
         label: 'Sensor Format',
+        unrestricted: { label: 'All sensor formats' },
         options: options.sensorFormats.map((s) => ({
           value: s.value,
           label: s.value,
@@ -174,6 +235,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'cameraTypes',
         kind: 'checkbox',
         label: 'Camera Type',
+        unrestricted: { label: 'All camera types' },
         options: options.cameraTypes.map((t) => ({
           value: t.value,
           label: t.value,
@@ -184,6 +246,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'cameraMounts',
         kind: 'checkbox',
         label: 'Lens Mount',
+        unrestricted: { label: 'All lens mounts' },
         options: options.cameraMounts.map((m) => ({
           value: m.value,
           label: m.value,
@@ -195,19 +258,10 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   );
 
   const cameraSpecsValue = useMemo<FilterDropdownValue>(() => {
-    const toSectionState = (
-      selected: readonly string[],
-      matchNone: boolean
-    ): CheckboxSectionValue =>
-      matchNone
-        ? { kind: 'checkbox', mode: 'custom', selected: [] }
-        : selected.length > 0
-          ? { kind: 'checkbox', mode: 'custom', selected: [...selected] }
-          : { kind: 'checkbox', mode: 'all', selected: [] };
     return {
-      sensorFormats: toSectionState(filters.sensorFormats, filters.sensorFormatsMatchNone),
-      cameraTypes: toSectionState(filters.cameraTypes, filters.cameraTypesMatchNone),
-      cameraMounts: toSectionState(filters.cameraMounts, filters.cameraMountsMatchNone),
+      sensorFormats: checkboxValue(filters.sensorFormats, filters.sensorFormatsMatchNone),
+      cameraTypes: checkboxValue(filters.cameraTypes, filters.cameraTypesMatchNone),
+      cameraMounts: checkboxValue(filters.cameraMounts, filters.cameraMountsMatchNone),
     };
   }, [
     filters.cameraMounts,
@@ -219,15 +273,6 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
   ]);
 
   const applyCameraSpecsDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const resolveCheckbox = (sec: FilterDropdownValue[string]) => {
-      if (sec?.kind !== 'checkbox' || sec.mode === 'all') {
-        return { selected: [] as string[], matchNone: false };
-      }
-      if (sec.selected.length === 0) {
-        return { selected: [] as string[], matchNone: true };
-      }
-      return { selected: sec.selected, matchNone: false };
-    };
     const sf = resolveCheckbox(draft.sensorFormats);
     const ct = resolveCheckbox(draft.cameraTypes);
     const cm = resolveCheckbox(draft.cameraMounts);
@@ -267,7 +312,175 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     filters.sensorFormatsMatchNone,
   ]);
 
-  // 3. A brand follows new catalog members. An explicit model list stays fixed.
+  // 3. Lens Specs (Lens Type + Max Aperture + Aperture Type + Primary Focal Class + Focal Coverage + Special Traits)
+  const lensSpecsSections = useMemo<FilterSectionConfig[]>(
+    () => [
+      {
+        id: 'lensTypes',
+        kind: 'checkbox',
+        label: 'Lens Type',
+        unrestricted: { label: 'All lens types' },
+        options: options.lensTypes.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensSpeedClasses',
+        kind: 'checkbox',
+        label: 'Max Aperture',
+        unrestricted: { label: 'All maximum apertures' },
+        options: options.lensSpeedClasses.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensApertureTypes',
+        kind: 'checkbox',
+        label: 'Aperture Type',
+        unrestricted: { label: 'All aperture types' },
+        options: options.lensApertureTypes.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensFocalClasses',
+        kind: 'checkbox',
+        label: 'Primary Focal Class',
+        unrestricted: { label: 'All focal classes' },
+        options: options.lensFocalClasses.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensFocalCoverages',
+        kind: 'checkbox',
+        label: 'Focal Coverage (Overlap)',
+        unrestricted: { label: 'All focal coverages' },
+        options: options.lensFocalCoverages.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+      {
+        id: 'lensTraits',
+        kind: 'checkbox',
+        label: 'Special Traits',
+        unrestricted: { label: 'All traits' },
+        options: options.lensTraits.map((o) => ({
+          value: o.value,
+          label: o.value,
+          count: o.count,
+        })),
+      },
+    ],
+    [
+      options.lensApertureTypes,
+      options.lensFocalClasses,
+      options.lensFocalCoverages,
+      options.lensSpeedClasses,
+      options.lensTraits,
+      options.lensTypes,
+    ]
+  );
+
+  const lensSpecsValue = useMemo<FilterDropdownValue>(() => {
+    return {
+      lensTypes: checkboxValue(filters.lensTypes, filters.lensTypesMatchNone),
+      lensSpeedClasses: checkboxValue(filters.lensSpeedClasses, filters.lensSpeedClassesMatchNone),
+      lensApertureTypes: checkboxValue(filters.lensApertureTypes, filters.lensApertureTypesMatchNone),
+      lensFocalClasses: checkboxValue(filters.lensFocalClasses, filters.lensFocalClassesMatchNone),
+      lensFocalCoverages: checkboxValue(filters.lensFocalCoverages, filters.lensFocalCoveragesMatchNone),
+      lensTraits: checkboxValue(filters.lensTraits, filters.lensTraitsMatchNone),
+    };
+  }, [
+    filters.lensApertureTypes,
+    filters.lensApertureTypesMatchNone,
+    filters.lensFocalClasses,
+    filters.lensFocalClassesMatchNone,
+    filters.lensFocalCoverages,
+    filters.lensFocalCoveragesMatchNone,
+    filters.lensSpeedClasses,
+    filters.lensSpeedClassesMatchNone,
+    filters.lensTraits,
+    filters.lensTraitsMatchNone,
+    filters.lensTypes,
+    filters.lensTypesMatchNone,
+  ]);
+
+  const applyLensSpecsDraft = (draft: FilterDropdownValue): GlobalFilters => {
+    const lt = resolveCheckbox(draft.lensTypes);
+    const ls = resolveCheckbox(draft.lensSpeedClasses);
+    const la = resolveCheckbox(draft.lensApertureTypes);
+    const lf = resolveCheckbox(draft.lensFocalClasses);
+    const lc = resolveCheckbox(draft.lensFocalCoverages);
+    const tr = resolveCheckbox(draft.lensTraits);
+    return {
+      ...filters,
+      lensTypes: lt.selected,
+      lensTypesMatchNone: lt.matchNone,
+      lensSpeedClasses: ls.selected,
+      lensSpeedClassesMatchNone: ls.matchNone,
+      lensApertureTypes: la.selected,
+      lensApertureTypesMatchNone: la.matchNone,
+      lensFocalClasses: lf.selected,
+      lensFocalClassesMatchNone: lf.matchNone,
+      lensFocalCoverages: lc.selected,
+      lensFocalCoveragesMatchNone: lc.matchNone,
+      lensTraits: tr.selected,
+      lensTraitsMatchNone: tr.matchNone,
+    };
+  };
+
+  const lensSpecsSummary = useMemo(() => {
+    if (
+      filters.lensTypesMatchNone ||
+      filters.lensSpeedClassesMatchNone ||
+      filters.lensApertureTypesMatchNone ||
+      filters.lensFocalClassesMatchNone ||
+      filters.lensFocalCoveragesMatchNone ||
+      filters.lensTraitsMatchNone
+    ) {
+      return 'No specs (0)';
+    }
+    const parts: string[] = [];
+    if (filters.lensTypes.length === 1) parts.push(filters.lensTypes[0]);
+    else if (filters.lensTypes.length > 1) parts.push(`${filters.lensTypes.length} types`);
+    if (filters.lensSpeedClasses.length === 1) parts.push(filters.lensSpeedClasses[0]);
+    else if (filters.lensSpeedClasses.length > 1) parts.push(`${filters.lensSpeedClasses.length} speeds`);
+    if (filters.lensApertureTypes.length === 1) parts.push(filters.lensApertureTypes[0]);
+    else if (filters.lensApertureTypes.length > 1) parts.push(`${filters.lensApertureTypes.length} aperture types`);
+    if (filters.lensFocalClasses.length === 1) parts.push(`Class ${filters.lensFocalClasses[0]}`);
+    else if (filters.lensFocalClasses.length > 1) parts.push(`${filters.lensFocalClasses.length} classes`);
+    if (filters.lensFocalCoverages.length === 1) parts.push(`Covers ${filters.lensFocalCoverages[0]}`);
+    else if (filters.lensFocalCoverages.length > 1) parts.push(`Covers ${filters.lensFocalCoverages.length} bands`);
+    if (filters.lensTraits.length === 1) parts.push(filters.lensTraits[0]);
+    else if (filters.lensTraits.length > 1) parts.push(`${filters.lensTraits.length} traits`);
+    return parts.length > 0 ? parts.join(' · ') : 'All specs';
+  }, [
+    filters.lensApertureTypes,
+    filters.lensApertureTypesMatchNone,
+    filters.lensFocalClasses,
+    filters.lensFocalClassesMatchNone,
+    filters.lensFocalCoverages,
+    filters.lensFocalCoveragesMatchNone,
+    filters.lensSpeedClasses,
+    filters.lensSpeedClassesMatchNone,
+    filters.lensTraits,
+    filters.lensTraitsMatchNone,
+    filters.lensTypes,
+    filters.lensTypesMatchNone,
+  ]);
+
+  // 4. A brand follows new catalog members. An explicit model list stays fixed.
   const { gearBrands } = duckdbEngine;
   const camera = useMemo(() => gearPicker(
     'camera', options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
@@ -335,6 +548,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'countries',
         kind: 'checkbox',
         label: 'Countries',
+        unrestricted: { label: 'All countries' },
         options: options.countries.map((c) => ({
           value: c.value,
           label: c.value,
@@ -425,6 +639,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'stars',
         kind: 'checkbox',
         label: 'Star Rating',
+        unrestricted: { label: 'All ratings' },
         options: STAR_VALUES.map((r) => ({
           value: String(r),
           label: r === 0 ? 'Unrated' : `${r} ★`,
@@ -436,6 +651,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'flags',
         kind: 'checkbox',
         label: 'Pick Flag',
+        unrestricted: { label: 'All flags' },
         options: PICK_OPTIONS.map((p) => ({
           value: p.value,
           label: p.label,
@@ -449,6 +665,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'colorLabels',
         kind: 'checkbox',
         label: 'Color Labels',
+        unrestricted: { label: 'All color labels' },
         options: options.colorLabels.map((cl) => ({
           value: cl.value,
           label: cl.value,
@@ -615,6 +832,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'features',
         kind: 'checkbox',
         label: 'Edit Types',
+        unrestricted: { label: 'All edit types' },
         clearsRadioSectionIds: ['status'],
         options: EDIT_FEATURE_DEFS.map((d) => ({
           value: d.key,
@@ -662,18 +880,16 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
 
   const editSummary = useMemo(() => {
     if (filters.editFeaturesMatchNone) return 'No edit types (0)';
+    const parts: string[] = [];
+    if (filters.onlyEdited || filters.editStatus === 'edited') parts.push('Edited only');
+    else if (filters.editStatus === 'unedited') parts.push('Not edited');
     if (filters.editFeatures.length === 1) {
-      return (
-        EDIT_FEATURE_DEFS.find((d) => d.key === filters.editFeatures[0])?.label ??
-        filters.editFeatures[0]
-      );
+      const key = filters.editFeatures[0];
+      parts.push(EDIT_FEATURE_DEFS.find(d => d.key === key)?.label ?? key);
+    } else if (filters.editFeatures.length > 1) {
+      parts.push(`${filters.editFeatures.length} edit types`);
     }
-    if (filters.editFeatures.length > 1) {
-      return `${filters.editFeatures.length} edit types`;
-    }
-    if (filters.onlyEdited || filters.editStatus === 'edited') return 'Edited only';
-    if (filters.editStatus === 'unedited') return 'Not edited';
-    return 'All edits';
+    return parts.join(' · ') || 'All edits';
   }, [filters.editFeatures, filters.editFeaturesMatchNone, filters.editStatus, filters.onlyEdited]);
 
   // 7. Media (Media radio + File formats checkboxes)
@@ -694,6 +910,7 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
         id: 'formats',
         kind: 'checkbox',
         label: 'File Formats',
+        unrestricted: { label: 'All file formats' },
         options: options.fileFormats.map((f) => ({
           value: f.value,
           label: f.value,
@@ -746,262 +963,274 @@ export function GlobalFilterBar({ filters, options, onChange }: GlobalFilterBarP
     && (options.suspectedClockResetCount > 0 || filters.includeSuspectedClockResets);
 
   // Filters without a permanent picker and model exclusions.
-  const crossFilterChips: { label: string; clear: () => void }[] = [];
+  const crossFilterChips: (FilterSelection & { clear: () => void; inPicker?: boolean })[] = [];
   if (!filters.excludeInvalidDates) {
     crossFilterChips.push({
-      label: 'Include invalid dates',
+      icon: 'years', label: 'Include invalid dates',
       clear: () => patch({ excludeInvalidDates: true }),
     });
   }
   if (!filters.excludeVirtualCopies) {
     crossFilterChips.push({
-      label: 'Include virtual copies',
+      icon: 'copies', label: 'Include virtual copies',
       clear: () => patch({ excludeVirtualCopies: true }),
     });
   }
   for (const name of filters.excludedCameras) {
     crossFilterChips.push({
-      label: `Exclude camera · ${name}`,
+      icon: 'camera', label: `Exclude camera · ${name}`,
+      inPicker: true,
       clear: () => patch({ excludedCameras: filters.excludedCameras.filter(c => c !== name) }),
     });
   }
   for (const name of filters.excludedLenses) {
     crossFilterChips.push({
-      label: `Exclude lens · ${name}`,
+      icon: 'lens', label: `Exclude lens · ${name}`,
+      inPicker: true,
       clear: () => patch({ excludedLenses: filters.excludedLenses.filter(l => l !== name) }),
     });
   }
   if (filters.focalLength35mmBucket) {
     crossFilterChips.push({
-      label: `Focal (35mm): ${filters.focalLength35mmBucket}`,
+      icon: 'lens-specs', label: `Focal (35mm): ${filters.focalLength35mmBucket}`,
       clear: () => patch({ focalLength35mmBucket: null }),
     });
   }
   if (filters.focalLengthBucket) {
     crossFilterChips.push({
-      label: `Focal (Actual): ${filters.focalLengthBucket}`,
+      icon: 'lens-specs', label: `Focal (Actual): ${filters.focalLengthBucket}`,
       clear: () => patch({ focalLengthBucket: null }),
-    });
-  }
-  if (filters.apertureBucket) {
-    crossFilterChips.push({
-      label: `Aperture: ${filters.apertureBucket}`,
-      clear: () => patch({ apertureBucket: null }),
-    });
-  }
-  if (filters.isoBucket) {
-    crossFilterChips.push({
-      label: `ISO: ${filters.isoBucket}`,
-      clear: () => patch({ isoBucket: null }),
-    });
-  }
-  if (filters.shutterBucket) {
-    crossFilterChips.push({
-      label: `Shutter: ${filters.shutterBucket}`,
-      clear: () => patch({ shutterBucket: null }),
     });
   }
   if (filters.keyword) {
     crossFilterChips.push({
-      label: `Keyword: ${filters.keyword}`,
+      icon: 'keyword', label: `Keyword: ${filters.keyword}`,
       clear: () => patch({ keyword: null }),
     });
   }
   if (filters.collection) {
     crossFilterChips.push({
-      label: `Collection: ${filters.collection}`,
+      icon: 'collection', label: `Collection: ${filters.collection}`,
       clear: () => patch({ collection: null }),
     });
   }
   if (filters.shootName) {
     crossFilterChips.push({
-      label: `Shoot: ${filters.shootName}`,
+      icon: 'location', label: `Shoot: ${filters.shootName}`,
       clear: () => patch({ shootName: null }),
     });
   }
   if (filters.onlyHdr) {
     crossFilterChips.push({
-      label: 'HDR only',
+      icon: 'edits', label: 'HDR only',
+      inPicker: filters.editFeatures.length === 1 && filters.editFeatures[0] === 'hdr_edit',
       clear: () => patch({ onlyHdr: false }),
     });
   }
   if (filters.onlyBw) {
     crossFilterChips.push({
-      label: 'B&W only',
+      icon: 'edits', label: 'B&W only',
+      inPicker: filters.editFeatures.length === 1 && filters.editFeatures[0] === 'bw',
       clear: () => patch({ onlyBw: false }),
     });
   }
 
-  const hasAnyActiveFilter =
-    filters.includeSuspectedClockResets ||
-    hasDateFilter(filters) ||
-    cameraSpecsSummary !== 'All specs' ||
-    camera.summary !== camera.defaultSummary ||
-    lens.summary !== lens.defaultSummary ||
-    locationSummary !== 'All locations' ||
-    ratingSummary !== 'All ratings' ||
-    editSummary !== 'All edits' ||
-    mediaSummary !== 'Photos only' ||
-    crossFilterChips.length > 0;
+  // Keep one icon and count per active picker. A label can itself contain
+  // several values, and some chips repeat an exclusion already in a picker.
+  const selections: FilterSelection[] = [];
+  const addPicker = (
+    icon: string, sections: FilterSectionConfig[], value: FilterDropdownValue, label: string
+  ) => {
+    if (isDropdownValueActive(sections, value)) selections.push({ icon, label });
+  };
+  addPicker('years', dateSections, dateValue, dateSummary);
+  addPicker('camera-specs', cameraSpecsSections, cameraSpecsValue, cameraSpecsSummary);
+  addPicker('camera', camera.sections, camera.value, camera.summary);
+  addPicker('lens-specs', lensSpecsSections, lensSpecsValue, lensSpecsSummary);
+  addPicker('lens', lens.sections, lens.value, lens.summary);
+  const exposure = exposureSummary(filters);
+  if (exposure) selections.push({ icon: 'exposure', label: exposure });
+  addPicker('location', locationSections, locationValue, locationSummary);
+  addPicker('rating', ratingSections, ratingValue, ratingSummary);
+  addPicker('edits', editSections, editValue, editSummary);
+  addPicker('media', mediaSections, mediaValue, mediaSummary);
+  if (showClockResets && filters.includeSuspectedClockResets) {
+    selections.push({ icon: 'clock', label: 'Include possible clock resets' });
+  }
+  selections.push(...crossFilterChips.filter(chip => !chip.inPicker));
 
   return (
-    <search className="filter-bar" aria-label="Catalog filters">
-      <div className="panel-corner-row">
-        <div className="panel-corner-main filter-controls">
-        <SearchableFilterDropdown
-          id="years"
-          label="Dates"
-          headerLabel="Dates"
-          defaultSummary="All dates"
-          summary={dateSummary}
-          sections={dateSections}
-          value={dateValue}
-          searchPlaceholder="Search year or decade..."
-          popoverWidth={360}
-          onApply={(d) => onChange(applyDateDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyDateDraft(d))}
-        />
-
-        <SearchableFilterDropdown
-          id="camera-specs"
-          label="Camera Specs"
-          headerLabel="Camera Specs"
-          defaultSummary="All specs"
-          summary={cameraSpecsSummary}
-          sections={cameraSpecsSections}
-          value={cameraSpecsValue}
-          searchPlaceholder="Search format, type, or mount..."
-          onApply={(d) => onChange(applyCameraSpecsDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraSpecsDraft(d))}
-        />
-
-        <SearchableFilterDropdown
-          id="camera"
-          label="Camera Models"
-          headerLabel="Camera Models"
-          defaultSummary={camera.defaultSummary}
-          summary={camera.summary}
-          sections={camera.sections}
-          value={camera.value}
-          searchPlaceholder="Search camera brands or models..."
-          onApply={(d) => onChange(applyCameraDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraDraft(d))}
-        />
-
-        <SearchableFilterDropdown
-          id="lens"
-          label="Lenses"
-          headerLabel="Lenses"
-          defaultSummary={lens.defaultSummary}
-          summary={lens.summary}
-          sections={lens.sections}
-          value={lens.value}
-          searchPlaceholder="Search brands or lenses..."
-          onApply={(d) => onChange(applyLensDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensDraft(d))}
-        />
-
-        <SearchableFilterDropdown
-          id="location"
-          label="Locations"
-          headerLabel="Locations"
-          defaultSummary="All locations"
-          summary={locationSummary}
-          sections={locationSections}
-          value={locationValue}
-          searchPlaceholder="Search GPS or countries..."
-          onApply={(d) => onChange(applyLocationDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLocationDraft(d))}
-        />
-
-        <SearchableFilterDropdown
-          id="rating"
-          label="Ratings"
-          headerLabel="Ratings"
-          defaultSummary="All ratings"
-          summary={ratingSummary}
-          sections={ratingSections}
-          value={ratingValue}
-          searchPlaceholder="Search ratings, flags, or labels..."
-          onApply={(d) => onChange(applyRatingDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyRatingDraft(d))}
-        />
-
-        <SearchableFilterDropdown
-          id="edits"
-          label="Edits"
-          headerLabel="Edits"
-          defaultSummary="All edits"
-          summary={editSummary}
-          sections={editSections}
-          value={editValue}
-          searchPlaceholder="Search edit status or type..."
-          onApply={(d) => onChange(applyEditDraft(d))}
-          getDraftCount={(d) => duckdbEngine.queryFilterCount(applyEditDraft(d))}
-        />
-
-          <SearchableFilterDropdown
-            id="media"
-            label="Media"
-            headerLabel="Media"
-            defaultSummary="Photos only"
-            summary={mediaSummary}
-            sections={mediaSections}
-            value={mediaValue}
-            searchPlaceholder="Search media or file formats..."
-            onApply={(d) => onChange(applyMediaDraft(d))}
-            getDraftCount={(d) => duckdbEngine.queryFilterCount(applyMediaDraft(d))}
+    <FilterBarLayout
+      selections={selections}
+      media={filters.media}
+      counts={countsStatus === 'ready' ? {
+        matching: options.mediaCounts[filters.media],
+        eligible: options.mediaTotals[filters.media],
+      } : countsStatus}
+      controlsId={controlsId}
+      onReset={() => onChange(createDefaultFilters())}
+      extras={
+        <>
+          {(showClockResets || crossFilterChips.length > 0) && (
+            <div className="filter-chips">
+              {showClockResets && (
+                <label className="filter-toggle">
+                  <input
+                    type="checkbox"
+                    checked={filters.includeSuspectedClockResets}
+                    onChange={e => patch({ includeSuspectedClockResets: e.target.checked })}
+                  />
+                  <span>
+                    Include videos with possible clock resets (1 Jan 1970, 00:00:00) ·{' '}
+                    <strong role="status">
+                      {options.suspectedClockResetCount.toLocaleString()}{' '}
+                      {filters.includeSuspectedClockResets ? 'included' : 'excluded'}
+                    </strong>
+                  </span>
+                </label>
+              )}
+              {crossFilterChips.map((chip) => (
+                <span key={chip.label} className="chip">
+                  <span>{chip.label}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${chip.label} filter`}
+                    onClick={chip.clear}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <MissingGearFilters gear="camera" filters={filters} onChange={onChange} />
+          <MissingGearFilters gear="lens" filters={filters} onChange={onChange} />
+          <CleanupMergeFilterWarning
+            cleanupMergeImpact={cleanupMergeImpact}
+            onDismiss={onDismissCleanupMergeImpact}
           />
-        </div>
+        </>
+      }
+    >
+      <SearchableFilterDropdown
+        id="years"
+        label="Dates"
+        headerLabel="Dates"
+        defaultSummary="All dates"
+        summary={dateSummary}
+        sections={dateSections}
+        value={dateValue}
+        searchPlaceholder="Search year or decade..."
+        popoverWidth={360}
+        onApply={(d) => onChange(applyDateDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyDateDraft(d))}
+      />
 
-        <div className="panel-corner-actions filter-bar-actions">
-          {hasAnyActiveFilter && (
-            <button
-              type="button"
-              className="filter-reset-btn"
-              aria-label="Reset all filters"
-              title="Reset all filters"
-              onClick={() => onChange(createDefaultFilters())}
-            >
-              <ResetArrowIcon size={17} strokeWidth={2.4} />
-            </button>
-          )}
-        </div>
-      </div>
+      <SearchableFilterDropdown
+        id="camera-specs"
+        label="Camera Specs"
+        headerLabel="Camera Specs"
+        defaultSummary="All specs"
+        summary={cameraSpecsSummary}
+        sections={cameraSpecsSections}
+        value={cameraSpecsValue}
+        searchPlaceholder="Search format, type, or mount..."
+        onApply={(d) => onChange(applyCameraSpecsDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraSpecsDraft(d))}
+      />
 
-      {(showClockResets || crossFilterChips.length > 0) && (
-        <div className="filter-chips">
-          {showClockResets && (
-            <label className="filter-toggle">
-              <input
-                type="checkbox"
-                checked={filters.includeSuspectedClockResets}
-                onChange={e => patch({ includeSuspectedClockResets: e.target.checked })}
-              />
-              <span>
-                Include videos with possible clock resets (1 Jan 1970, 00:00:00) ·{' '}
-                <strong role="status">
-                  {options.suspectedClockResetCount.toLocaleString()}{' '}
-                  {filters.includeSuspectedClockResets ? 'included' : 'excluded'}
-                </strong>
-              </span>
-            </label>
-          )}
-          {crossFilterChips.map((chip) => (
-            <span key={chip.label} className="chip">
-              <span>{chip.label}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${chip.label} filter`}
-                onClick={chip.clear}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-      <MissingCameraFilters filters={filters} onChange={onChange} />
-    </search>
+      <SearchableFilterDropdown
+        id="camera"
+        label="Camera Models"
+        headerLabel="Camera Models"
+        defaultSummary={camera.defaultSummary}
+        summary={camera.summary}
+        sections={camera.sections}
+        value={camera.value}
+        searchPlaceholder="Search camera brands or models..."
+        onApply={(d) => onChange(applyCameraDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraDraft(d))}
+      />
+
+      <SearchableFilterDropdown
+        id="lens-specs"
+        label="Lens Specs"
+        headerLabel="Lens Specs"
+        defaultSummary="All specs"
+        summary={lensSpecsSummary}
+        sections={lensSpecsSections}
+        value={lensSpecsValue}
+        searchPlaceholder="Search prime/zoom, speed, focal class, or trait..."
+        onApply={(d) => onChange(applyLensSpecsDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensSpecsDraft(d))}
+      />
+
+      <SearchableFilterDropdown
+        id="lens"
+        label="Lenses"
+        headerLabel="Lenses"
+        defaultSummary={lens.defaultSummary}
+        summary={lens.summary}
+        sections={lens.sections}
+        value={lens.value}
+        searchPlaceholder="Search brands or lenses..."
+        onApply={(d) => onChange(applyLensDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensDraft(d))}
+      />
+
+      <ExposureFilter filters={filters} options={options.exposure} onChange={onChange} />
+
+      <SearchableFilterDropdown
+        id="location"
+        label="Locations"
+        headerLabel="Locations"
+        defaultSummary="All locations"
+        summary={locationSummary}
+        sections={locationSections}
+        value={locationValue}
+        searchPlaceholder="Search GPS or countries..."
+        onApply={(d) => onChange(applyLocationDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLocationDraft(d))}
+      />
+
+      <SearchableFilterDropdown
+        id="rating"
+        label="Ratings"
+        headerLabel="Ratings"
+        defaultSummary="All ratings"
+        summary={ratingSummary}
+        sections={ratingSections}
+        value={ratingValue}
+        searchPlaceholder="Search ratings, flags, or labels..."
+        onApply={(d) => onChange(applyRatingDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyRatingDraft(d))}
+      />
+
+      <SearchableFilterDropdown
+        id="edits"
+        label="Edits"
+        headerLabel="Edits"
+        defaultSummary="All edits"
+        summary={editSummary}
+        sections={editSections}
+        value={editValue}
+        searchPlaceholder="Search edit status or type..."
+        onApply={(d) => onChange(applyEditDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyEditDraft(d))}
+      />
+
+      <SearchableFilterDropdown
+        id="media"
+        label="Media"
+        headerLabel="Media"
+        defaultSummary="Photos only"
+        summary={mediaSummary}
+        sections={mediaSections}
+        value={mediaValue}
+        searchPlaceholder="Search media or file formats..."
+        onApply={(d) => onChange(applyMediaDraft(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyMediaDraft(d))}
+      />
+    </FilterBarLayout>
   );
 }

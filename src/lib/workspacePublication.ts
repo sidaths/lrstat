@@ -1,4 +1,5 @@
 import type { CleanupRules, SavedChart, WorkspaceConfig } from '../types/photo';
+import { selectChartView } from './chartViews';
 import { WORKSPACE_STORAGE_KEY } from './theme';
 import { restoreWorkspace, WORKSPACE_VERSION } from './workspaceStore';
 
@@ -51,6 +52,7 @@ export function workspaceWrite() {
           throw new Error('This board contains unreadable cards. Export the workspace before replacing it.');
         }
         if (next.lensProfiles === current.lensProfiles) output.lensProfiles = parsed.lensProfiles;
+        if (next.lensSpecs === current.lensSpecs) output.lensSpecs = parsed.lensSpecs;
         if (next.cleanupRules === current.cleanupRules) output.cleanupRules = parsed.cleanupRules ?? next.cleanupRules;
       }
       const json = JSON.stringify(output);
@@ -84,7 +86,9 @@ export function mergeWorkspaceEdit(
   }
   if (target === 'profiles') {
     checkBase(expected.lensProfiles, current.lensProfiles);
-    return { ...current, lensProfiles: next.lensProfiles };
+    // A lens receipt restores both collections together, including on Undo.
+    checkBase(expected.lensSpecs, current.lensSpecs);
+    return { ...current, lensProfiles: next.lensProfiles, lensSpecs: next.lensSpecs };
   }
   if (target === 'reset') {
     checkBase(expected.cleanupRules, current.cleanupRules);
@@ -102,7 +106,7 @@ export type PreferenceUpdate = Pick<WorkspaceConfig, 'theme'> | {
 // Board layout is applied to the latest card. Protect the underlying
 // analysis from a stale edit after a workspace replacement.
 function cardContent(card: SavedChart) {
-  return [card.createdAt, card.title, card.config];
+  return [card.createdAt, card.title, selectChartView(card.config, 0)];
 }
 
 export function preferencePatch(update: PreferenceUpdate, base: WorkspaceConfig, current: WorkspaceConfig) {

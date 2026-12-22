@@ -1,0 +1,118 @@
+import type { ExplorerChartConfig } from '../../types/photo';
+
+export function formatGearMedianFocal(mm: number | null): string {
+  if (mm === null || !Number.isFinite(mm) || mm <= 0) return '—';
+  const rounded = Math.round(mm * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} mm`;
+}
+
+export function formatGearMedianAperture(f: number | null): string {
+  if (f === null || !Number.isFinite(f) || f <= 0) return '—';
+  const rounded = Math.round(f * 10) / 10;
+  return `f/${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}`;
+}
+
+export function formatSharePct(part: number, total: number): string {
+  if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0 || part <= 0) {
+    return '0.0%';
+  }
+  return `${((part / total) * 100).toFixed(1)}%`;
+}
+
+export const TOP_CAMERAS_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'camera',
+  yDim: 'lens',
+  breakdownDim: 'lens',
+  metric: 'count',
+  xTopN: 15,
+  topN: 50,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const TOP_LENSES_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'lens',
+  yDim: 'camera',
+  breakdownDim: 'camera',
+  metric: 'count',
+  xTopN: 15,
+  topN: 50,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const TOP_CAMERA_BRANDS_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'camera_brand',
+  yDim: 'sensor_format',
+  breakdownDim: 'sensor_format',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const TOP_LENS_BRANDS_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'lens_brand',
+  yDim: 'camera_brand',
+  breakdownDim: 'camera_brand',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const SENSOR_FORMATS_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'sensor_format',
+  yDim: 'camera_brand',
+  breakdownDim: 'camera_brand',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const CAMERA_MOUNTS_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'camera_mount',
+  yDim: 'camera_brand',
+  breakdownDim: 'camera_brand',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'metric_desc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const LENS_TYPES_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'lens_type',
+  yDim: 'lens_speed_class',
+  breakdownDim: 'lens_speed_class',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
+
+export const LENS_SPEED_CLASSES_CONFIG: ExplorerChartConfig = {
+  chartType: 'stacked_hbar',
+  xDim: 'lens_speed_class',
+  yDim: 'lens_type',
+  breakdownDim: 'lens_type',
+  metric: 'count',
+  topN: 12,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+  showUnknownBreakdown: true,
+};
