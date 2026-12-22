@@ -45,13 +45,19 @@ import {
 } from '../lib/filterDropdownState';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
 
+type DraftRanges = (draft: FilterDropdownValue) => {
+  sections: CheckboxSectionConfig[];
+  matching: number;
+};
+
 export interface SearchableFilterDropdownProps {
   id: string;
   label: string;
   headerLabel?: string;
   defaultSummary: string;
   summary: string;
-  sections: FilterSectionConfig[] | ((draft: FilterDropdownValue) => FilterSectionConfig[]);
+  sections: FilterSectionConfig[];
+  loadDraftRanges?: () => Promise<DraftRanges>;
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
   onReset?: () => void;
@@ -140,6 +146,7 @@ export function SearchableFilterDropdown({
   defaultSummary,
   summary,
   sections: suppliedSections,
+  loadDraftRanges,
   value,
   onApply,
   onReset,
@@ -155,13 +162,31 @@ export function SearchableFilterDropdown({
 
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<FilterDropdownValue>(value);
-  const sectionValue = open && typeof suppliedSections === 'function' ? draft : value;
+  const [ranges, setRanges] = useState<{
+    load: () => Promise<DraftRanges>;
+    derive: DraftRanges | null;
+  } | null>(null);
+
+  // A picker can close or change scope before the database answers. Keep
+  // the trigger usable, and never describe pending linked values as missing.
+  useEffect(() => {
+    if (!open || !loadDraftRanges) return;
+    let current = true;
+    loadDraftRanges().then(
+      derive => { if (current) setRanges({ load: loadDraftRanges, derive }); },
+      () => { if (current) setRanges({ load: loadDraftRanges, derive: null }); },
+    );
+    return () => { current = false; };
+  }, [open, loadDraftRanges]);
+
+  const derive = open && ranges && ranges.load === loadDraftRanges ? ranges.derive : undefined;
+  const draftRanges = useMemo(() => derive?.(draft), [derive, draft]);
+  const rangesUnavailable = Boolean(loadDraftRanges && !draftRanges);
   const sections = useMemo(
-    () => withMissingSelections(
-      typeof suppliedSections === 'function' ? suppliedSections(sectionValue) : suppliedSections,
-      value
-    ),
-    [suppliedSections, sectionValue, value]
+    () => open && !rangesUnavailable
+      ? withMissingSelections(draftRanges?.sections ?? suppliedSections, value)
+      : suppliedSections,
+    [open, rangesUnavailable, draftRanges, suppliedSections, value]
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
@@ -180,6 +205,7 @@ export function SearchableFilterDropdown({
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
   const draftError = getDraftError(draft);
+  const matching = draftRanges?.matching ?? (liveCount?.draft === draft ? liveCount.count : undefined);
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
@@ -205,6 +231,7 @@ export function SearchableFilterDropdown({
 
   const openPopover = useCallback(() => {
     setDraft(value);
+    setRanges(null);
     setSearchQuery('');
     setExpandedZeros({});
     setLiveCount(null);
@@ -433,7 +460,7 @@ export function SearchableFilterDropdown({
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
     e.preventDefault();
-    if (draftError) return;
+    if (draftError || rangesUnavailable) return;
     const res = resolveSearchEnter(sections, draft, searchQuery);
     if (res.applied) {
       commitAndClose(res.nextValue);
@@ -453,8 +480,8 @@ export function SearchableFilterDropdown({
     const listId = `${popoverId}-options-${sec.id}`;
     const expanded = expandedZeros[sec.id] ?? false;
     const { rows, zeroCount } = checkboxRows(sec, filteredOptions, draft, {
-      canCollapse: !queryActive && countsReady && (
-        typeof suppliedSections === 'function' || checkboxCountsCurrent(sec, draft, value)
+      canCollapse: !queryActive && (
+        !!draftRanges || (countsReady && checkboxCountsCurrent(sec, draft, value))
       ),
       expanded,
     });
@@ -692,7 +719,13 @@ export function SearchableFilterDropdown({
                   onSelect={() => setDraft(clearGearInclusions)}
                 />
               )}
-              {!hasAnyVisibleContent ? (
+              {rangesUnavailable ? (
+                <div role="status" className="sfd-empty">
+                  {derive === null
+                    ? `Could not load ${label.toLowerCase()} ranges. Reopen the filter to try again.`
+                    : `Loading ${label.toLowerCase()} ranges…`}
+                </div>
+              ) : !hasAnyVisibleContent ? (
                 <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
               ) : (
                 visibleSections.map(({ sec, filteredOptions }) => {
@@ -931,7 +964,7 @@ export function SearchableFilterDropdown({
 
             <div className="sfd-footer">
               <span className="sfd-footer-meta" aria-live="polite">
-                {draftError ?? (liveCount?.draft === draft ? `${liveCount.count.toLocaleString()} matching` : '\u00A0')}
+                {draftError ?? (matching !== undefined ? `${matching.toLocaleString()} matching` : '\u00A0')}
               </span>
               <div className="sfd-footer-actions">
                 <button
@@ -939,7 +972,7 @@ export function SearchableFilterDropdown({
                   className="btn btn-ghost btn-sm"
                   aria-label="Clear filter"
                   title="Clear filter"
-                  disabled={!isDraftActive && !draftError}
+                  disabled={rangesUnavailable || (!isDraftActive && !draftError)}
                   onClick={() => {
                     setDraft(createDefaultDropdownValue(sections));
                     setDateInputRevision((revision) => revision + 1);
@@ -957,7 +990,7 @@ export function SearchableFilterDropdown({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={Boolean(draftError)}
+                  disabled={rangesUnavailable || Boolean(draftError)}
                   onClick={() => commitAndClose(draft)}
                 >
                   Apply

@@ -130,10 +130,18 @@ option can still omit rows with no reading and values added in a future
 catalog. Never derive the unrestricted count by summing overlapping
 options such as lens traits or edit types.
 
-While editing Exposure, each range count reflects the other two draft choices.
-Cache counts of observed combinations under the other catalog filters, then
-sum them for each draft. This keeps the counts current without rescanning the
-catalog on each tap. The preview still counts the full draft independently.
+Opening Exposure requests counts for observed ISO, shot aperture and shutter
+speed combinations under all other catalog filters. The trigger, reset action
+and summary work directly from the applied criteria, so changing filters
+with the picker closed needs no Exposure query. Reuse the distribution until
+the other criteria or catalog change, including when only ranges change.
+
+Each combination contributes to a field's alternatives if it matches the
+other two draft choices. It contributes to the preview total only if it
+matches all three. Count each combination once, including missing readings
+in unrestricted fields. This keeps both numbers current without a database
+query per tap. While loading, wait for the distribution before labeling a
+linked range unavailable. Reopening after an error retries the query.
 
 The option list and its `totalCount` start with the date and copy exclusions
 alone. Applying media or gear criteria to that list would hide alternatives.

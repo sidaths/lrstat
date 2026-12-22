@@ -8,6 +8,7 @@ import { GlobalFilterBar } from '../GlobalFilterBar';
 
 function render(media: MediaFilter, count: number, includeSuspectedClockResets = false) {
   return renderToStaticMarkup(createElement(GlobalFilterBar, {
+    revision: 1,
     countsStatus: 'ready',
     filters: { ...createDefaultFilters(), media, includeSuspectedClockResets },
     options: { ...createEmptyFilterOptions(), suspectedClockResetCount: count },

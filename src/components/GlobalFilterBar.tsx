@@ -32,6 +32,7 @@ import { FilterBarLayout, type FilterSelection } from './FilterBarLayout';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
 interface GlobalFilterBarProps {
+  revision: number;
   filters: GlobalFilters;
   options: FilterOptions;
   countsStatus: 'pending' | 'failed' | 'ready';
@@ -150,6 +151,7 @@ function CleanupMergeFilterWarning({
 }
 
 export function GlobalFilterBar({
+  revision,
   filters,
   options,
   countsStatus,
@@ -1113,7 +1115,7 @@ export function GlobalFilterBar({
         getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensDraft(d))}
       />
 
-      <ExposureFilter filters={filters} options={options.exposure} onChange={onChange} />
+      <ExposureFilter key={revision} filters={filters} summary={exposure} onChange={onChange} />
 
       <SearchableFilterDropdown
         id="location"

@@ -1729,9 +1729,77 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   await specs.waitFor();
 });
 
+const canonSample = '#/overview?sample=1&cam=Canon+EOS+5D+Mark+IV';
 const exposureGroup = (picker, name) => picker.getByRole('group', { name, exact: true });
 const countedCheckbox = (group, value) => group.getByRole('checkbox', {
   name: new RegExp('^' + RegExp.escape(value) + ' [\\d,]+$'),
+});
+
+test('Exposure loads on demand and reuses one distribution for drafts and reopening', async t => {
+  const page = await start(t, '?perf=1#/overview?sample=1');
+  const queries = () => page.evaluate(() => window.__lrstatPerf.getReport().queries
+    .map(q => q.name).filter(name => name === 'filterOpts:exposure' || name === 'filterCount'));
+  const result = page.locator('.filter-summary-count');
+  const trigger = button(page, 'Exposure: All exposures');
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  await result.filter({ hasText: /^3,415 of / }).waitFor();
+  await page.evaluate(() => { location.hash = '#/overview?sample=1&iso=1000%E2%80%931600'; });
+  await button(page, 'Reset exposure filter').click();
+  await result.filter({ hasText: /^3,415 of / }).waitFor();
+  await page.evaluate(url => { location.hash = url; }, canonSample + '&country=Japan&y=2023');
+  await result.filter({ hasText: /^6 of / }).waitFor();
+  assert.deepEqual(await queries(), []);
+
+  await trigger.click();
+  await picker.getByText('6 matching', { exact: true }).waitFor();
+  await countedCheckbox(exposureGroup(picker, 'ISO'), '1000–1600').check();
+  await picker.getByText('2 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  await result.filter({ hasText: /^2 of / }).waitFor();
+  await button(page, 'Exposure: ISO 1000–1600').click();
+  await picker.getByText('2 matching', { exact: true }).waitFor();
+  await button(picker, 'Cancel').click();
+  await button(page, 'Reset all filters').click();
+  await result.filter({ hasText: /^3,415 of / }).waitFor();
+  assert.deepEqual(await queries(), ['filterOpts:exposure']);
+
+  await trigger.click();
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
+  assert.deepEqual(await queries(), ['filterOpts:exposure', 'filterOpts:exposure']);
+});
+
+test('Exposure retries on reopening and ignores a late result from a cancelled load', async t => {
+  const page = await start(t, '#/overview?sample=1&iso=1000%E2%80%931600');
+  const trigger = button(page, 'Exposure: ISO 1000–1600');
+  const picker = page.getByRole('dialog', { name: 'Exposure filter' });
+  await trigger.waitFor();
+  await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryExposureDistribution.bind(db);
+    let attempts = 0;
+    db.queryExposureDistribution = async filters => {
+      attempts++;
+      if (attempts === 1) return new Promise(resolve => { window.release = () => resolve([]); });
+      if (attempts === 2) throw new Error('Simulated exposure query failure');
+      return query(filters);
+    };
+  });
+  await trigger.click();
+  await picker.getByText('Loading exposure ranges…').waitFor();
+  assert.equal(await picker.getByRole('checkbox').count(), 0);
+  assert.equal(await button(picker, 'Apply').isDisabled(), true);
+  await button(picker, 'Cancel').click();
+  await trigger.click();
+  await picker.getByText('Could not load exposure ranges. Reopen the filter to try again.').waitFor();
+  assert.equal(await button(picker, 'Apply').isDisabled(), true);
+  assert.equal(await button(picker, 'Clear filter').isDisabled(), true);
+  await button(picker, 'Cancel').click();
+  await trigger.click();
+  const selected = countedCheckbox(exposureGroup(picker, 'ISO'), '1000–1600');
+  assert.equal(await selected.isChecked(), true);
+  await page.evaluate(() => window.release());
+  await button(picker, 'Clear filter').click();
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
 });
 
 test('Exposure edits a chart selection using the existing link and focal-length filter', async t => {
@@ -1960,8 +2028,6 @@ test('a Media draft exposes formats that the applied video counts would hide', a
   await show.waitFor();
   assert.equal(hash(page), url);
 });
-
-const canonSample = '#/overview?sample=1&cam=Canon+EOS+5D+Mark+IV';
 
 test('lens search includes zero counts and restores the preceding disclosure state', async t => {
   const page = await start(t, canonSample);
