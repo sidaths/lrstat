@@ -829,6 +829,14 @@ function sourceDimension(column: string, alias: string, labels: Record<string, s
   };
 }
 
+function flagDimension(condition: string, alias: string, yes: string, no: string): DimensionSpec {
+  return {
+    selectExpr: `CASE (${condition}) WHEN TRUE THEN ${sqlQuote(yes)} WHEN FALSE THEN ${sqlQuote(no)} ELSE 'Unknown' END`,
+    orderExpr: alias,
+    unknownFilterExpr: `(${condition}) IS NOT NULL`,
+  };
+}
+
 // Only compute display labels for the requested dimensions. Hide Unknown
 // should exclude exactly the rows that receive the fallback label.
 function editCategory(alias: string, cases: string, fallback: string): DimensionSpec {
@@ -1055,6 +1063,8 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "file_format != 'UNKNOWN'",
       };
+    case 'is_virtual_copy':
+      return flagDimension(dim, alias, 'Virtual Copy', 'Original');
     case 'rating':
       return {
         selectExpr:
@@ -1129,6 +1139,11 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: "CASE WHEN is_cropped THEN 'Cropped' ELSE 'Uncropped' END",
         orderExpr: `${alias}`,
       };
+    case 'has_profile_corrections':
+    case 'has_ca_removal':
+      return flagDimension(dim, alias, 'Enabled', 'Not Recorded');
+    case 'has_faces':
+      return flagDimension('face_count > 0', alias, 'Faces Recorded', 'No Faces Recorded');
     case 'keyword':
       return {
         selectExpr: 'kw_unnest',

@@ -201,6 +201,7 @@ export type DimensionKey =
   | 'shoot_name'
   | 'root_folder'
   | 'file_format'
+  | 'is_virtual_copy'
   | 'rating'
   | 'pick_label'
   | 'color_label'
@@ -213,6 +214,9 @@ export type DimensionKey =
   | 'white_balance'
   | 'process_version'
   | 'crop_status'
+  | 'has_profile_corrections'
+  | 'has_ca_removal'
+  | 'has_faces'
   | 'keyword'
   | 'collection';
 
@@ -225,6 +229,7 @@ export type MetricKey =
   | 'cumulative'
   | 'pick_rate'
   | 'rated_3_plus_rate'
+  | 'edited_rate'
   | 'avg_iso'
   | 'median_iso'
   | 'avg_focal_length'

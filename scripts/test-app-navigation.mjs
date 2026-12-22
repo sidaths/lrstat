@@ -1752,6 +1752,53 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   assert.deepEqual(await savedRow.locator('td').allTextContents(), values);
 });
 
+test('Explorer metadata survives a share link, CSV export and a saved Board card', async t => {
+  const page = await start(t, '#/explorer?sample=1&vc=1&e.type=table&e.by=none');
+  const preview = page.locator('.explorer-preview');
+  const choose = async (control, search, text, option) => {
+    await button(page, control).click();
+    await page.getByPlaceholder(search).fill(text);
+    await page.getByRole('listbox', { name: control }).getByRole('option', { name: option }).click();
+  };
+  await choose('Primary Dimension', 'Search dimensions...', 'lens brand source', /^Lens Brand Source/);
+  await preview.getByRole('cell', { name: 'Confirmed', exact: true }).waitFor();
+  await choose('Primary Dimension', 'Search dimensions...', 'virtual copy', /^Copy Status/);
+  await choose('Metric', 'Search metrics...', 'edited rate', /^Edited Rate/);
+  await preview.getByRole('columnheader', { name: 'Edited Rate (%)', exact: true }).waitFor();
+  const copyRow = preview.getByRole('row').filter({ hasText: 'Virtual Copy' });
+  await copyRow.waitFor();
+  const values = await copyRow.getByRole('cell').allTextContents();
+  assert.equal(values.at(-1), '53');
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+  ]);
+  const csv = await readFile(await file.path(), 'utf8');
+  assert.ok(csv.split('\n').includes(`"Virtual Copy","Total",${values.at(-2)},53,photos,,53,group`));
+
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  await page.getByRole('checkbox', { name: 'Include filters and map area' }).check();
+  const shared = await page.getByRole('textbox', { name: /View link/ }).inputValue();
+  const params = new URLSearchParams(new URL(shared).hash.split('?')[1]);
+  assert.equal(params.get('e.x'), 'is_virtual_copy');
+  assert.equal(params.get('e.m'), 'edited_rate');
+  assert.equal(params.get('vc'), '1');
+  await page.goto(shared);
+  await copyRow.waitFor();
+  assert.deepEqual(await copyRow.getByRole('cell').allTextContents(), values);
+
+  const title = 'Edited rate by copy status';
+  await page.locator('#exp-save-title').fill(title);
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+  await link(page, 'Custom Board').click();
+  await page.reload();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const restored = card.getByRole('row').filter({ hasText: 'Virtual Copy' });
+  await restored.waitFor();
+  assert.deepEqual(await restored.getByRole('cell').allTextContents(), values);
+});
+
 test('a late-page preset follows its link across tabs, return visits and reshuffles', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const pager = page.getByRole('navigation', { name: 'Preset pages' });

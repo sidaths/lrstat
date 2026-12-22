@@ -10,7 +10,7 @@ it('allows only additive metrics in slices and also shares in stacks', () => {
   expect(allowed('pie')).toEqual(['count', 'total_megapixels']);
   expect(allowed('stacked_bar')).toEqual(['count', 'pct', 'total_megapixels']);
   expect(METRICS.filter(metric => metricSuffix(metric) === '%').sort())
-    .toEqual(['pct', 'pick_rate', 'rated_3_plus_rate']);
+    .toEqual(['edited_rate', 'pct', 'pick_rate', 'rated_3_plus_rate']);
 });
 
 it('keeps unavailable workspace metrics out of the query and export paths', () => {

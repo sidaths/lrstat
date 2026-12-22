@@ -689,6 +689,23 @@ equivalent is available. Camera Database and Crop Factor Override identify
 the factor used to calculate the equivalent. An entry with no equivalent
 is Unknown and follows the chart's missing-category settings.
 
+### Recorded settings and copy status
+
+**Lens Profile Corrections** and **Chromatic Aberration Removal** each
+group entries by their own Develop flag. Enabled means the snapshot
+records that flag. Not Recorded includes explicit off settings and
+catalogue schemas that did not supply the field. Both categories stay
+visible with Hide Unknown enabled. **Face Records** counts entries with
+one or more Lightroom face records. No Faces Recorded includes entries
+that Lightroom never analyzed. Null snapshot values use Unknown.
+
+**Copy Status** uses the regular Explorer filters. Enable **Include
+virtual copies** to compare the copy and original groups. **Edited Rate**
+divides the count of entries marked edited by all matching entries in
+each group, including reset and untouched entries. It uses the same
+edited flag as Overview. In a breakdown by a multi-valued dimension,
+each group uses its own membership count.
+
 ### Grouped scatter plots
 
 Scatter adds three choices to the standard metrics. **Cropped Count**

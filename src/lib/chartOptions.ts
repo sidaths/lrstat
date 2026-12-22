@@ -842,6 +842,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   shoot_name: ['shoot / trip folder', 'shoot / trip folders'],
   root_folder: ['root folder', 'root folders'],
   file_format: ['file format', 'file formats'],
+  is_virtual_copy: ['copy status', 'copy statuses'],
   rating: ['star rating', 'star ratings'],
   pick_label: ['pick flag', 'pick flags'],
   color_label: ['color label', 'color labels'],
@@ -854,6 +855,9 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   white_balance: ['white balance mode', 'white balance modes'],
   process_version: ['process version', 'process versions'],
   crop_status: ['crop status', 'crop statuses'],
+  has_profile_corrections: ['correction status', 'correction statuses'],
+  has_ca_removal: ['CA removal status', 'CA removal statuses'],
+  has_faces: ['face record status', 'face record statuses'],
   keyword: ['keyword', 'keywords'],
   collection: ['collection', 'collections'],
 };

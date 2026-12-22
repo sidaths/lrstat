@@ -148,6 +148,11 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     label: 'Culling & File',
     options: [
       { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg', 'cr3'] },
+      {
+        value: 'is_virtual_copy', label: 'Copy Status',
+        keywords: ['original', 'virtual copy', 'duplicate'],
+        description: 'Enable Include virtual copies in Filters to compare both groups',
+      },
       { value: 'rating', label: 'Star Rating', keywords: ['stars', 'favorite'] },
       { value: 'pick_label', label: 'Pick Flag', keywords: ['picked', 'rejected', 'flag'] },
       { value: 'color_label', label: 'Color Label', keywords: ['red', 'yellow', 'green', 'blue'] },
@@ -166,6 +171,16 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'white_balance', label: 'White Balance', keywords: ['as shot', 'custom', 'wb'] },
       { value: 'process_version', label: 'Process Version', keywords: ['pv', 'engine'] },
       { value: 'crop_status', label: 'Crop Status', keywords: ['cropped', 'uncropped', 'aspect'] },
+      {
+        value: 'has_profile_corrections', label: 'Lens Profile Corrections',
+        keywords: ['optics', 'lens correction', 'distortion', 'vignette'],
+        description: 'Whether Lightroom recorded profile corrections as enabled',
+      },
+      {
+        value: 'has_ca_removal', label: 'Chromatic Aberration Removal',
+        keywords: ['optics', 'ca', 'lens correction', 'color fringing', 'defringe'],
+        description: 'Whether Lightroom recorded this setting as enabled',
+      },
     ],
   },
   {
@@ -174,6 +189,11 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'keyword', label: 'Keyword', keywords: ['unnest', 'tag', 'iptc'] },
       { value: 'collection', label: 'Collection', keywords: ['unnest', 'album', 'set'] },
+      {
+        value: 'has_faces', label: 'Face Records',
+        keywords: ['people', 'faces', 'face recognition', 'detected'],
+        description: 'Whether Lightroom saved any face records for each entry',
+      },
     ],
   },
 ];
@@ -235,6 +255,16 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
       metricOption('avg_aperture_35mm', ['dof', 'equivalent']),
     ],
   },
+  {
+    id: 'develop',
+    label: 'Develop',
+    options: [
+      {
+        ...metricOption('edited_rate', ['adjusted', 'develop', 'share', 'percent']),
+        description: 'Share of matching entries marked edited in Lightroom',
+      },
+    ],
+  },
 ];
 
 const METRIC_ORDER: SelectOptionGroup<SortOrder> = {
@@ -252,7 +282,8 @@ const NAME_DIMENSIONS = new Set<DimensionKey>([
   'lens_brand_source', 'focal_length_35mm_source',
   'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'color_label',
   'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
-  'crop_status', 'keyword', 'collection',
+  'crop_status', 'keyword', 'collection', 'has_profile_corrections', 'has_ca_removal',
+  'has_faces', 'is_virtual_copy',
 ]);
 
 export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
