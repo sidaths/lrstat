@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -6,12 +6,14 @@ import {
   ArrowUp,
   Compass,
   Sparkles,
+  Table2,
   Trash2,
 } from 'lucide-react';
 import { EChartCard } from './EChart';
 import { ChartViewSwitch } from './ChartViewSwitch';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
+import { ScatterTable } from './ScatterTable';
 import { WorldPhotoCoverageCard } from './WorldPhotoCoverageCard';
 import { selectChartView } from '../lib/chartViews';
 import {
@@ -81,11 +83,13 @@ function SavedChartCard({
   onCrossFilter,
 }: SavedChartCardProps) {
   const { config } = chart;
+  const [showData, setShowData] = useState(false);
+  const dataButton = useRef<HTMLButtonElement>(null);
   const fullscreen = usePanelFullscreen();
-  const { displayConfig, rows, issue, loading, pagination, table, map, option, summary, emptyMessage } =
+  const { displayConfig, rows, issue, loading, pagination, scatter, table, map, option, summary, emptyMessage } =
     useExplorerPreview(config, filters, theme);
   const mLabel = metricLabel(displayConfig, filters.media, true);
-  const subtitle = issue ? undefined : `${mLabel} · ${summary}`;
+  const subtitle = issue ? undefined : scatter ? summary : `${mLabel} · ${summary}`;
 
   const isFullHeight = chart.height === 'full';
   const cardHeight = isFullHeight ? 700 : 340;
@@ -98,7 +102,10 @@ function SavedChartCard({
     full: '1/3 width',
   };
 
-  const viewSwitch = <ChartViewSwitch config={config} onSelect={onChangeView} />;
+  const viewSwitch = <ChartViewSwitch config={config} onSelect={index => {
+    setShowData(false);
+    onChangeView(index);
+  }} />;
   const actions = (
     <>
       <button
@@ -189,8 +196,23 @@ function SavedChartCard({
     );
   }
 
-  const headerButtons = <>{viewSwitch}{actions}</>;
-  if (table) {
+  // A standalone plot still needs a way to inspect overlapping or missing
+  // groups. Looking at its data should not change the saved view.
+  const dataToggle = scatter && !table && (
+    <button
+      ref={dataButton} type="button" className="btn btn-ghost btn-sm" aria-pressed={showData}
+      aria-label={showData ? 'Hide underlying data table' : 'Show underlying data table'}
+      title={showData ? 'Hide data table' : 'Show data table'}
+      onClick={() => {
+        setShowData(!showData);
+        requestAnimationFrame(() => dataButton.current?.focus({ preventScroll: true }));
+      }}
+    >
+      <Table2 size={14} aria-hidden="true" />
+    </button>
+  );
+  const headerButtons = <>{viewSwitch}{dataToggle}{actions}</>;
+  if (table || (scatter && showData)) {
     return (
       <PanelCard
         fullscreen={fullscreen}
@@ -226,6 +248,9 @@ function SavedChartCard({
           >
             No matching data
           </div>
+        ) : scatter ? (
+          <ScatterTable config={config} rows={rows} media={filters.media}
+            label={chart.title} height={cardHeight} loading={loading} />
         ) : (
           <ExplorerTable config={config} rows={rows} media={filters.media}
             label={chart.title} height={cardHeight} pagination={pagination} />

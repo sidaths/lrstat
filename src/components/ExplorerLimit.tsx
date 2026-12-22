@@ -22,7 +22,7 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
   const percentile = (separate ? config.xTopMode : config.topMode) === 'percentile';
   const isAll = separate ? !percentile && count === undefined : config.topMode === 'all';
   const value = percentile ? coverage : count ?? 15;
-  const label = categories ? 'Categories' : 'Series';
+  const label = config.chartType === 'scatter' ? 'Groups' : categories ? 'Categories' : 'Series';
   const modeGroupLabel = categories ? 'Category limit mode' : 'Series limit mode';
   const [preview, setPreview] = useState<number>();
   const gesture = useRef<'pointer' | 'keyboard' | 'cancelled' | null>(null);
@@ -78,9 +78,11 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
           <button type="button" aria-pressed={!isAll && !percentile} onClick={() => onModeChange('count')}>
             Top N
           </button>
-          <button type="button" aria-pressed={percentile} onClick={() => onModeChange('percentile')}>
-            Percentile
-          </button>
+          {config.chartType !== 'scatter' && (
+            <button type="button" aria-pressed={percentile} onClick={() => onModeChange('percentile')}>
+              Percentile
+            </button>
+          )}
         </div>
       </div>
       {!isAll && (

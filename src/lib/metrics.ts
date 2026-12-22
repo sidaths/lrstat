@@ -43,8 +43,23 @@ function rate(key: CullingRate): MetricDefinition {
 // Shares and running totals first count observations. Their windows run
 // later, after grouping, so these three metrics share a base aggregate.
 const entries = { inputs: [], aggregateSql: 'CAST(COUNT(*) AS DOUBLE)' };
+export const CROPPED_COUNT_SQL = 'COUNT(*) FILTER (WHERE is_cropped)';
+export const MEASURED_CROPS_SQL = 'COUNT(crop_ratio) FILTER (WHERE is_cropped)';
 
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
+  cropped_count: {
+    label: 'Cropped Count', kind: 'sum', unit: 'entries', inputs: ['is_cropped'],
+    aggregateSql: CROPPED_COUNT_SQL,
+  },
+  crop_rate: {
+    label: 'Crop Rate (%)', kind: 'rate', unit: '%', inputs: ['is_cropped'],
+    aggregateSql: `100.0 * (${CROPPED_COUNT_SQL}) / COUNT(*)`, decimalPlaces: 1,
+  },
+  avg_frame_retained_pct: {
+    label: 'Average Frame Retained (%)', compactLabel: 'Frame Retained (%)',
+    kind: 'rate', unit: '%', inputs: ['crop_ratio', 'is_cropped'],
+    aggregateSql: '100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped)', decimalPlaces: 1,
+  },
   count: { label: 'Photo Count', kind: 'count', unit: 'entries', ...entries },
   pct: { label: '% of Total', kind: 'share', unit: '%', ...entries },
   cumulative: { label: 'Cumulative Count', kind: 'running', unit: 'entries', ...entries },

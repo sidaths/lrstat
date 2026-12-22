@@ -19,7 +19,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Independent pick and 3★ or higher rates by camera model and lens, file formats, virtual copies, keywords, and collections.
   - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions.
-- **Chart Explorer & Custom Board** lets you combine 35+ dimensions, 14 metrics and 11 chart types. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to your board or export PNG images and CSV data.
+- **Chart Explorer & Custom Board** lets you combine 35+ dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to your board or export PNG images and CSV data.
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
 - **Live Cleanup Rules:** Normalize noisy camera model names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override crop factors for each camera model—via a live DuckDB `photos_clean` table with no re-ingest required.
@@ -112,6 +112,14 @@ Use **Filter view** to apply the area to the catalog. Pan and choose
 The zoom reset leaves the filter in place. Saving a card remembers the
 selected view. Each map has its own zoom and position while the board
 is open. Country data is available as a table and CSV in Explorer.
+
+Choose **Scatter Plot** to compare two metrics for each group. Try
+**Crop Aggressiveness by Lens** in Develop or Quick Presets. Lenses at
+the lower right are cropped frequently and retain less of the frame.
+The comparison starts with the 15 lenses with the most crops, each with
+at least 10 matching items. Change the grouping, metrics, minimum size
+or ranking in Explorer. A number inside a marker means several groups
+share its coordinates. The table includes groups with missing readings.
 
 For stacked bars with a breakdown, choose **Photo Count** and use
 **Count / 100%** in the preview. For example, a bar for each year can

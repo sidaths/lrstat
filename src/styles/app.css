@@ -3594,8 +3594,8 @@ html:has(.filter-pin[aria-pressed='true']) {
     align-content: start;
   }
 
-  .explorer-fields:has(.explorer-y, .explorer-breakdown) .explorer-primary,
-  .explorer-field-group:is(.explorer-y, .explorer-breakdown) {
+  .explorer-fields:has(.explorer-y, .explorer-breakdown, .explorer-scatter) .explorer-primary,
+  .explorer-field-group:is(.explorer-y, .explorer-breakdown, .explorer-scatter) {
     grid-column: auto;
   }
 

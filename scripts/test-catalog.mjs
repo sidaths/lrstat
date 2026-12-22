@@ -184,21 +184,22 @@ test('dashboard counts follow the media filter after reload', async t => {
 test('Develop reports crop rate and measured frame retention by lens', async t => {
   const page = await openApp(t);
   const groups = [
-    { lens: 'Acme Measured Lens', count: 10, crops: [0.5, 0.75] },
-    { lens: 'Acme Mixed Lens', count: 10, crops: [0.5, null, 0.75, null] },
-    { lens: 'Acme Missing Lens', count: 10, crops: [null, null, null] },
-    { lens: 'Acme Uncropped Lens', count: 10, crops: [] },
-    { lens: 'Acme Small Group', count: 9, crops: [0.5, 0.75] },
+    { lens: 'Acme Measured Lens', year: 2024, count: 10, crops: [0.5, 0.75] },
+    { lens: 'Acme Mixed Lens', year: 2023, count: 10, crops: [0.5, null, 0.75, null] },
+    { lens: 'Acme Missing Lens', year: 2023, count: 10, crops: [null, null, null] },
+    { lens: 'Acme Uncropped Lens', year: 2024, count: 10, crops: [] },
+    { lens: 'Acme Small Group', year: 2024, count: 9, crops: [0.5, 0.75] },
   ];
-  const rows = groups.flatMap(({ lens, count, crops }) => Array.from({ length: count }, (_, i) => ({
+  const rows = groups.flatMap(({ lens, year, count, crops }) => Array.from({ length: count }, (_, i) => ({
     lens,
+    year,
     cropped: i < crops.length,
     ratio: i < crops.length ? crops[i] : 1,
   })));
   const file = snapshot('Crop coverage.lrstat', rows.length, {
     camera_raw: rows.map(() => 'Canon EOS R5'),
     lens_raw: rows.map(row => row.lens),
-    capture_time: rows.map(() => '2024-07-04T11:00:00'),
+    capture_time: rows.map(row => `${row.year}-07-04T11:00:00`),
     is_virtual_copy: rows.map(() => false),
     is_video: rows.map(() => false),
     is_cropped: rows.map(row => row.cropped),
@@ -206,17 +207,60 @@ test('Develop reports crop rate and measured frame retention by lens', async t =
   });
   await selectFile(page, file);
   await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
-  await page.goto(origin + '/#/develop');
-  const table = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Measured Crops' }) });
-  await table.getByRole('cell', { name: '62.5%', exact: true }).first().waitFor();
-  assert.deepEqual(await table.locator('tbody tr').evaluateAll(trs => trs.map(tr =>
+  const card = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: 'Crop Aggressiveness by Lens', exact: true }),
+  });
+  const table = card.getByRole('table');
+  const measuredColumn = table.getByRole('columnheader', { name: 'Measured Crops', exact: true });
+  const subtitle = card.locator('.card-header .card-subtitle');
+  const coverageCaveat = /Frame retention uses measured crops only\./;
+  const tableRows = () => table.locator('tbody tr').evaluateAll(trs => trs.map(tr =>
     [...tr.cells].map(td => td.innerText)
-  )), [
+  ));
+  const plot = card.locator('.chart-host');
+  const plotButton = card.getByRole('button', { name: 'Plot', exact: true });
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  async function showLensTooltip(lens) {
+    await plot.scrollIntoViewIfNeeded();
+    await page.waitForFunction(({ el, echarts, lens }) => {
+      const chart = echarts.getInstanceByDom(el);
+      const dataIndex = chart?.getOption()?.series?.[0]?.data?.findIndex(point => point.name === lens) ?? -1;
+      if (dataIndex < 0) return false;
+      chart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex });
+      return true;
+    }, { el: await plot.elementHandle(), echarts, lens });
+    await plot.getByText(lens, { exact: true }).waitFor();
+    await plot.getByText('62.5%', { exact: true }).waitFor();
+    return plot.innerText();
+  }
+
+  await page.goto(origin + '/#/develop?y=2024');
+  await table.getByRole('button', { name: 'Acme Measured Lens', exact: true }).waitFor();
+  assert.equal(await measuredColumn.count(), 0);
+  assert.doesNotMatch(await subtitle.innerText(), /measured crops/i);
+  assert.deepEqual(await tableRows(), [
+    ['Acme Measured Lens', '10', '2', '20.0%', '62.5%'],
+    ['Acme Uncropped Lens', '10', '0', '0.0%', 'Unavailable'],
+  ]);
+  await plotButton.click();
+  assert.doesNotMatch(await showLensTooltip('Acme Measured Lens'), /crops measured/);
+  assert.doesNotMatch(await subtitle.innerText(), /measured crops/i);
+
+  await page.goto(origin + '/#/develop');
+  await table.getByRole('button', { name: 'Acme Mixed Lens', exact: true }).waitFor();
+  await measuredColumn.waitFor();
+  assert.match(await subtitle.innerText(), coverageCaveat);
+  assert.deepEqual(await tableRows(), [
     ['Acme Mixed Lens', '10', '4', '40.0%', '2', '62.5%'],
     ['Acme Missing Lens', '10', '3', '30.0%', '0', 'Unavailable'],
     ['Acme Measured Lens', '10', '2', '20.0%', '2', '62.5%'],
     ['Acme Uncropped Lens', '10', '0', '0.0%', '0', 'Unavailable'],
   ]);
+  await plotButton.click();
+  assert.match(await showLensTooltip('Acme Mixed Lens'), /2 of 4 crops measured/);
+  assert.doesNotMatch(await showLensTooltip('Acme Measured Lens'), /crops measured/);
+  assert.match(await subtitle.innerText(), coverageCaveat);
+  await echarts.dispose();
 });
 
 test('Variable aperture follows the lens rating and links as a trait', async t => {

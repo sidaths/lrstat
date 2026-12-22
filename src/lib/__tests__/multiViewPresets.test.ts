@@ -33,7 +33,7 @@ it.each(presets)('round-trips every view of $label in tab order', ({ label, conf
   const { active, labels, alternates } = config.viewSwitch!;
   expect(active).toBe(0);
   expect(validViewLabels(labels)).toBe(true);
-  const pair = label === 'World Photo Coverage';
+  const pair = label === 'World Photo Coverage' || label === 'Crop Aggressiveness by Lens';
   expect(alternates).toHaveLength(pair ? 1 : 2);
   expect(labels).toHaveLength(alternates.length + 1);
 

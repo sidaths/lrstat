@@ -276,6 +276,11 @@ export interface ExplorerRow extends PopulationCounts {
   series_val: string;
   series_is_remainder?: true;
   metric_val: number | null;
+  metric_y_val?: number | null;
+  eligible_y_count?: number;
+  denominator_y_count?: number;
+  cropped_count?: number;
+  measured_crops?: number;
   x_median?: number | null;
   y_median?: number | null;
 }
@@ -286,13 +291,20 @@ interface ExplorerSqlRow extends Omit<ExplorerRow, 'series_val' | 'series_is_rem
 }
 
 function explorerRow(row: ExplorerSqlRow): ExplorerRow {
-  return {
+  const result: ExplorerRow = {
     x_val: String(row.x_val ?? 'Unknown'),
     series_val: String(row.remainder_label ?? row.series_val ?? 'Total'),
     ...(row.remainder_label == null ? {} : { series_is_remainder: true }),
     metric_val: row.metric_val === null ? null : Number(row.metric_val),
     ...populationCounts(row),
   };
+  if (row.metric_y_val !== undefined) {
+    result.metric_y_val = row.metric_y_val === null ? null : Number(row.metric_y_val);
+    for (const key of ['eligible_y_count', 'denominator_y_count', 'cropped_count', 'measured_crops'] as const) {
+      if (row[key] !== undefined) result[key] = Number(row[key]);
+    }
+  }
+  return result;
 }
 
 export interface HeatmapCell extends Partial<PopulationCounts> {
@@ -395,15 +407,6 @@ export interface DevelopTimelineRow {
   pano: number;
   aiDenoise: number;
   cropped: number;
-}
-
-export interface CropByLensRow {
-  lens: string;
-  total_entries: number;
-  cropped_entries: number;
-  measured_crops: number;
-  crop_rate_pct: number;
-  avg_retained_pct: number | null;
 }
 
 export interface GpsPointRow {
@@ -1472,7 +1475,8 @@ export class DuckDbEngine {
   ): Promise<ExplorerRow[]> {
     if (!this.hasData) return [];
     const sql = buildExplorerQuery(config, filters);
-    const label = `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
+    const label = config.chartType === 'scatter' ? `explorer:scatter:${config.xDim}:${config.metric}×${config.yMetric ?? 'count'}`
+      : `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
     const medianSql = buildAreaExactMedianQuery(config, filters);
 
     let rows: ExplorerSqlRow[];
@@ -2042,36 +2046,6 @@ export class DuckDbEngine {
     }));
   }
 
-  async queryCropByLens(filters: GlobalFilters, limit = 15): Promise<CropByLensRow[]> {
-    if (!this.hasData) return [];
-    const whereSql = buildWhereClause(filters);
-    const cond = whereSql ? `${whereSql} AND lens != 'Unknown'` : "WHERE lens != 'Unknown'";
-    const rows = await this.runRows<CropByLensRow>(`
-      SELECT
-        lens,
-        COUNT(*) AS total_entries,
-        COUNT(*) FILTER (WHERE is_cropped) AS cropped_entries,
-        COUNT(crop_ratio) FILTER (WHERE is_cropped) AS measured_crops,
-        ROUND(100.0 * cropped_entries / total_entries, 1) AS crop_rate_pct,
-        ROUND(100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped), 1) AS avg_retained_pct
-      FROM photos_clean
-      ${cond}
-      GROUP BY lens
-      HAVING COUNT(*) >= 10
-      ORDER BY cropped_entries DESC, crop_rate_pct DESC
-      LIMIT ${Math.max(5, Math.min(50, limit))}
-    `,
-      'cropByLens'
-    );
-    return rows.map((r) => ({
-      lens: String(r.lens),
-      total_entries: Number(r.total_entries),
-      cropped_entries: Number(r.cropped_entries),
-      measured_crops: Number(r.measured_crops),
-      crop_rate_pct: Number(r.crop_rate_pct),
-      avg_retained_pct: r.avg_retained_pct === null ? null : Number(r.avg_retained_pct),
-    }));
-  }
 }
 
 export const duckdbEngine = new DuckDbEngine();

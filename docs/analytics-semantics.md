@@ -673,7 +673,35 @@ be summed to recover a year's value.
 | Pie and treemap | One category | Count or total megapixels |
 | World map | Country, one value per country | All except cumulative |
 | GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
+| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct group metrics, excluding cumulative counts and shares of the selection |
 | Heatmap | Two different axes | All except cumulative |
+
+### Grouped scatter plots
+
+Scatter adds three choices to the standard metrics. **Cropped Count**
+counts entries marked cropped. **Crop Rate** divides that count by all
+matching entries in the group. **Average Frame Retained** averages
+measured crop ratios on cropped entries only and expresses the result
+as a percentage. A group can have a zero crop rate and no measured
+retention. Keep it in the table and CSV, omit its point and show how
+many groups have no point. Keep overlapping groups at their actual
+coordinates with a shared tooltip and a count on the marker.
+
+The Lightroom importer identifies a crop from its retained area, so every
+crop it flags already has a measurement. Show the measurement count in a
+tooltip only when a snapshot flags more crops than have ratios. Show the
+Measured Crops column and subtitle caveat if any returned group has that
+gap. A group with no crops has no retention average and no missing crop
+measurements. CSV keeps both counts regardless of coverage.
+
+Filter groups by minimum size before ranking. Develop requires ten entries
+per known lens, ranks by cropped count and breaks ties by crop rate and
+then name. Switching Table / Plot reuses the same 15 rows. In Explorer
+choose All or Top N, change the rank or group by a different dimension.
+Both axes have their own eligible counts and denominators where relevant.
+Changing an axis can change the groups when ranking by X.
+
+### Other charts
 
 A pie's percentages describe the displayed slices, including any category
 limit. Select a grouped bar or table to compare rates, averages or medians.

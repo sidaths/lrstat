@@ -7,11 +7,11 @@ import {
   EDIT_FEATURE_DEFS,
 } from './sqlQueryBuilder';
 import {
-  CHART_TYPES, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
+  CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
   canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
-  usesSeparateExplorerCategoryLimit,
+  usesSeparateExplorerCategoryLimit, validGroupSize,
 } from './explorerRules';
 import {
   compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
@@ -37,6 +37,7 @@ const dashboardViews = {
   gps: ['travel', 'gps', 'source'],
   tags: ['culling', 'year', 'flag'],
   collections: ['culling', 'year', 'flag'],
+  crop: ['develop', 'table', 'plot'],
 } satisfies Record<string, [ActiveTab, ...string[]]>;
 export type DashboardViewKey = keyof typeof dashboardViews;
 export type ViewSelections = Partial<Record<DashboardViewKey, number>>;
@@ -183,7 +184,7 @@ export function filterKey(filters: GlobalFilters): string {
 
 // Workspaces accept retired metric names for repair. Bookmarks never expose
 // arbitrary stored names. Browser history uses a fixed marker for repair.
-const linkMetrics = [...METRICS, 'keeper_rate' as MetricKey];
+const linkMetrics = [...METRICS, ...CROP_METRICS.options.map(o => o.value), 'keeper_rate' as MetricKey];
 const unavailableMetric = 'unavailable' as MetricKey;
 const readableMetrics = [...linkMetrics, unavailableMetric];
 const viewPositions = Array.from({ length: MAX_CHART_VIEWS }, (_, i) => String(i + 1));
@@ -196,6 +197,13 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   const separate = usesSeparateExplorerCategoryLimit(c);
   q.set(`${prefix}.type`, c.chartType, d.chartType);
   if (c.chartType === 'gps_clusters') return;
+  if (c.chartType === 'scatter') {
+    const y = c.yMetric && linkMetrics.includes(c.yMetric) ? c.yMetric : markUnavailable ? unavailableMetric : null;
+    q.set(`${prefix}.ym`, y);
+    if (validGroupSize(c.minGroupSize)) q.set(`${prefix}.min`, String(c.minGroupSize), '1');
+    if (c.scatterRank === 'cropped') q.set(`${prefix}.rank`, 'cropped');
+    if (c.scatterView === 'table') q.set(`${prefix}.display`, 'table');
+  }
   q.set(`${prefix}.x`, c.xDim, d.xDim);
   if (c.chartType === 'heatmap') q.set(`${prefix}.y`, c.yDim, d.yDim);
   else if (supportsBreakdown(c.chartType)) {
@@ -455,6 +463,14 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  if (c.chartType === 'scatter') {
+    c.yMetric = q.choice(`${prefix}.ym`, readableMetrics, c.metric === 'pick_rate' ? 'count' : 'pick_rate');
+    const size = q.one(`${prefix}.min`);
+    if (size && /^\d+$/.test(size) && validGroupSize(Number(size))) c.minGroupSize = Number(size);
+    else if (size) q.warning = true;
+    if (q.flag(`${prefix}.rank`, 'cropped')) c.scatterRank = 'cropped';
+    if (q.flag(`${prefix}.display`, 'table')) c.scatterView = 'table';
+  }
   c.sortOrder = q.choice(`${prefix}.sort`, SORT_ORDERS, c.sortOrder);
   c.hideUnknown = !q.flag(`${prefix}.unk`);
   if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
@@ -473,7 +489,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   if (top && (target === 'series' || (target === 'categories' && !separate))) {
     if (top === 'all' && target === 'categories') {
       config.topMode = 'all';
-    } else if (/^[5-9]\dp$/.test(top)) {
+    } else if (c.chartType !== 'scatter' && /^[5-9]\dp$/.test(top)) {
       config.topMode = 'percentile';
       config.topPercentile = Number(top.slice(0, -1));
     } else if (/^\d{1,2}$/.test(top) && Number(top) >= (target === 'series' ? 2 : 1) && Number(top) <= 50) {

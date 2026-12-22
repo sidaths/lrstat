@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   BarChart3, BarChartHorizontal, ChevronDown, ChevronLeft, ChevronRight,
-  Earth, Grid2x2, Layers, PieChart, Table2, TrendingUp,
+  ChartScatter, Earth, Grid2x2, Layers, PieChart, Table2, TrendingUp,
 } from 'lucide-react';
 import {
   paginatePresets, PRESETS_PER_PAGE, type ExplorerPreset,
@@ -26,6 +26,8 @@ function renderPresetIcon(chartType: ChartKind) {
     case 'world_map':
     case 'gps_clusters':
       return <Earth size={11} aria-hidden="true" />;
+    case 'scatter':
+      return <ChartScatter size={11} aria-hidden="true" />;
     case 'table':
       return <Table2 size={11} aria-hidden="true" />;
     default:

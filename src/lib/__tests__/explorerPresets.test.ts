@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHART_TYPES,
+  CROP_METRICS,
   DIMENSIONS,
   METRICS,
   SORT_ORDERS,
@@ -27,8 +28,8 @@ function seededRng(seed: number): () => number {
 }
 
 describe('explorerPresets', () => {
-  it('defines five pages of unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(49);
+  it('defines five full pages of unique, valid presets spanning all required chart families', () => {
+    expect(EXPLORER_PRESETS).toHaveLength(50);
     expect(PRESETS_PER_PAGE).toBe(10);
     expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(5);
 
@@ -51,7 +52,11 @@ describe('explorerPresets', () => {
       if (config.breakdownDim !== 'none') {
         expect(DIMENSIONS).toContain(config.breakdownDim);
       }
-      expect(METRICS).toContain(config.metric);
+      if (config.chartType === 'scatter') {
+        const available = [...METRICS, ...CROP_METRICS.options.map(option => option.value)];
+        expect(available).toContain(config.metric);
+        expect(available).toContain(config.yMetric);
+      } else expect(METRICS).toContain(config.metric);
       expect(SORT_ORDERS).toContain(config.sortOrder);
 
       expect(metricIssue(config, config.metric)).toBeNull();
@@ -73,6 +78,7 @@ describe('explorerPresets', () => {
       'treemap',
       'world_map',
       'gps_clusters',
+      'scatter',
       'table',
     ];
     for (const family of requiredFamilies) {

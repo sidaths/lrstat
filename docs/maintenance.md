@@ -72,6 +72,12 @@ GPS clusters query a padded grid and an exact viewport count. They skip
 the ordinary country query. Exercise both renderers with `npm run test:viewport`
 after changing the map, fullscreen layout or area filters.
 
+For scatter plots the grouping dimension stays in `xDim`. The numeric
+axes are `metric` and `yMetric`. Keep the selected plot or table out of
+the SQL inputs so the two displays share identical rows. Check
+[both axes and missing readings](../src/lib/__tests__/scatter.test.ts)
+when changing ranking, population counts or CSV columns.
+
 ## Adding a Lightroom field
 
 The database returns a positional row. The snapshot contains normalized

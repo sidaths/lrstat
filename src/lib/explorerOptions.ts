@@ -43,6 +43,7 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
     options: [
       { value: 'line', label: 'Line', keywords: ['trend', 'median', 'series'] },
       { value: 'area', label: 'Area', keywords: ['distribution', 'median', 'filled'] },
+      { value: 'scatter', label: 'Scatter Plot', keywords: ['comparison', 'points', 'correlation', 'crop'] },
     ],
   },
   {
@@ -181,6 +182,15 @@ export const BREAKDOWN_GROUPS: SelectOptionGroup<DimensionKey | 'none'>[] = [
 function metricOption(value: MetricKey, keywords: string[]) {
   return { value, label: METRIC_DEFINITIONS[value].label, keywords };
 }
+
+export const CROP_METRICS: SelectOptionGroup<MetricKey> = {
+  id: 'crop', label: 'Crop & Framing',
+  options: [
+    metricOption('crop_rate', ['cropping', 'percent']),
+    metricOption('avg_frame_retained_pct', ['cropping', 'retention']),
+    metricOption('cropped_count', ['cropping', 'total']),
+  ],
+};
 
 export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
   {

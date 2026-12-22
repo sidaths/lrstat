@@ -36,7 +36,9 @@ import { explorerCsv } from '../lib/explorerCsv';
 import { METRIC_DEFINITIONS } from '../lib/metrics';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { useExplorerPreview } from './useExplorerPreview';
+import { ScatterTable } from './ScatterTable';
 import { WorldPhotoCoverageCard } from './WorldPhotoCoverageCard';
+import { ScatterControls, ScatterRanking } from './ScatterControls';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
 import type {
   ExplorerChartConfig,
@@ -123,7 +125,7 @@ export function ExplorerView({
   const scale = config.metric === 'count' ? stack : undefined;
   const {
     queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote,
-    table, map, option, summary, emptyMessage,
+    scatter, table, map, option, summary, emptyMessage,
   } = useExplorerPreview(config, filters, theme);
   const fullscreen = usePanelFullscreen();
   const views = config.viewSwitch;
@@ -154,7 +156,7 @@ export function ExplorerView({
   const heatmap = config.chartType === 'heatmap';
   const worldMap = config.chartType === 'world_map';
   const clusters = config.chartType === 'gps_clusters';
-  const primaryLabel = heatmap ? 'X Axis Dimension' : 'Primary Dimension';
+  const primaryLabel = scatter ? 'Group by' : heatmap ? 'X Axis Dimension' : 'Primary Dimension';
   const hasSeries = explorerLimitTarget(config) === 'series';
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const metrics = METRIC_GROUPS.map(group => ({
@@ -185,6 +187,7 @@ export function ExplorerView({
       : DIMENSION_LABELS.get(config.breakdownDim) ?? config.breakdownDim;
 
   const autoTitle = clusters ? 'GPS Clusters'
+    : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
     : config.chartType === 'heatmap'
       ? `${mLabel}: ${xLabel} × ${yLabel}`
       : bLabel && displayConfig.metric === 'pct'
@@ -237,6 +240,8 @@ export function ExplorerView({
   const renderDataTable = (inline: boolean) => {
     const content = !tableRows.length && !loading ? (
       <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No matching data</div>
+    ) : scatter ? (
+      <ScatterTable config={config} rows={tableRows} media={filters.media} label="Underlying data" loading={loading} />
     ) : (
       <ExplorerTable config={displayConfig} rows={tableRows} media={filters.media}
         label="Underlying data" pagination={pagination} />
@@ -246,7 +251,7 @@ export function ExplorerView({
       <PanelCard
         fullscreen={table ? fullscreen : undefined}
         title={`${autoTitle} — Underlying Data`}
-        subtitle={`${pagination.total.toLocaleString()} rows${limitNote}`}
+        subtitle={scatter ? summary : `${pagination.total.toLocaleString()} rows${limitNote}`}
         headerRight={
           <>
             {table && viewSwitch}
@@ -270,7 +275,7 @@ export function ExplorerView({
   };
 
   // A generated name such as "View 2" can survive removal of the first tab.
-  // Prefer the preset name over a list of tabs for the saved card.
+  // A pair of labels like Table / Plot does not identify the saved analysis.
   const suggestedTitle = multiple && activePreset >= 0 ? presets[activePreset].label
     : views && (multiple || !DEFAULT_VIEW_LABELS.includes(views.labels[0]))
     ? views.labels.join(' / ') : autoTitle;
@@ -325,7 +330,7 @@ export function ExplorerView({
       </button>
     </>
   );
-  const rateSwitch = (config.metric === 'pick_rate' || config.metric === 'rated_3_plus_rate') && (
+  const rateSwitch = !scatter && (config.metric === 'pick_rate' || config.metric === 'rated_3_plus_rate') && (
     <CullingRateSwitch className="explorer-mode" label="Culling rate" metric={config.metric}
       onChange={metric => patch({ metric })} />
   );
@@ -383,7 +388,9 @@ export function ExplorerView({
                   {canLimitExplorerCategories(config) && (
                     <ExplorerLimit config={config} target="categories" onChange={patch} />
                   )}
-                  {!heatmap && (
+                  {scatter ? (
+                    <ScatterRanking config={config} onChange={patch} />
+                  ) : !heatmap && (
                     <div className="form-group explorer-setting-row">
                       <label htmlFor="exp-sort">Sort Order</label>
                       <SearchableSelectDropdown
@@ -450,7 +457,9 @@ export function ExplorerView({
               </div>
             )}
 
-            {!clusters && <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
+            {scatter ? (
+              <ScatterControls config={config} media={filters.media} onChange={patch} />
+            ) : !clusters && <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
               <div className="form-group">
                 <label htmlFor="exp-metric">Metric</label>
                 <SearchableSelectDropdown

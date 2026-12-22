@@ -3957,3 +3957,91 @@ test('four custom views keep their limits, fit a half-width card, and save after
     await checkLimits(index);
   }
 });
+
+test('Develop crop Table and Plot share rows and the selected view survives navigation', async t => {
+  const page = await start(t, '#/develop?sample=1');
+  const title = 'Crop Aggressiveness by Lens';
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const plot = (pressed = true) => card.getByRole('button', { name: 'Plot', exact: true, pressed });
+  const table = (pressed = true) => card.getByRole('button', { name: 'Table', exact: true, pressed });
+  await table().waitFor();
+  await card.locator('tbody tr').nth(14).waitFor();
+  const expected = await card.getByRole('table').evaluate(el => {
+    const headers = [...el.tHead.rows[0].cells].map(cell => cell.textContent.trim());
+    const xIndex = headers.indexOf('Crop Rate (%)');
+    const yIndex = headers.indexOf('Average Frame Retained (%)');
+    return [...el.tBodies[0].rows].map(row => ({
+      name: row.cells[0].textContent.trim(),
+      value: [Number.parseFloat(row.cells[xIndex].textContent), Number.parseFloat(row.cells[yIndex].textContent)],
+    }));
+  });
+  const queries = await trackExplorerQueries(page);
+  await plot(false).press('Enter');
+  await plot().and(page.locator(':focus')).waitFor();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const host = card.locator('.chart-host');
+  const result = await page.waitForFunction(({ el, core: { echarts } }) => {
+    const option = echarts.getInstanceByDom(el)?.getOption();
+    return option?.series[0]?.data.length && {
+      x: option.xAxis[0].name, y: option.yAxis[0].name,
+      data: option.series[0].data.map(({ name, value }) => ({ name, value })),
+    };
+  }, { el: await host.elementHandle(), core });
+  const option = await result.jsonValue();
+  assert.match(option.x, /Crop Rate/i);
+  assert.match(option.y, /Frame Retained/i);
+  assert.deepEqual(option.data, expected);
+  assert.equal(await queries(), 0);
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('v.crop'), 'plot');
+
+  await page.goBack();
+  await table().waitFor();
+  await page.goForward();
+  await plot().waitFor();
+  await page.reload();
+  await plot().waitFor();
+  await page.setViewportSize({ width: 320, height: 750 });
+  assert.ok(await card.locator('.card-header').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await button(card, `View ${title} full screen`).click();
+  await card.locator('.chart-host canvas').first().waitFor();
+  await page.keyboard.press('Escape');
+  await button(card, `View ${title} full screen`).waitFor();
+});
+
+test('Develop opens the selected crop scatter with both views and saves it to Custom Board', async t => {
+  const page = await start(t, '#/develop?sample=1&v.crop=plot');
+  const cropTitle = 'Crop Aggressiveness by Lens';
+  const handoff = button(page, `Open ${cropTitle} in Chart Explorer`);
+  await handoff.click();
+  await active(page, 'Chart Explorer');
+  const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
+  const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
+  await tab('Plot', true).waitFor();
+  assert.deepEqual(await editor.getByRole('tab').allTextContents(), ['Table', 'Plot']);
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('e.type'), 'scatter');
+  assert.equal(params.get('e.m'), 'crop_rate');
+  assert.equal(params.get('e.ym'), 'avg_frame_retained_pct');
+  assert.equal(params.get('e.rank'), 'cropped');
+  assert.equal(params.get('e.min'), '10');
+  assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), cropTitle);
+  const preview = page.locator('.explorer-preview');
+  await preview.locator('.chart-host canvas').first().waitFor();
+  await tab('Table').click();
+  await preview.locator('tbody tr').nth(14).waitFor();
+  await tab('Plot').click();
+  const title = 'Lens crop comparison';
+  await page.locator('#exp-save-title').fill(title);
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const selected = name => card.getByRole('button', { name, exact: true, pressed: true });
+  await selected('Plot').waitFor();
+  await page.reload();
+  await selected('Plot').waitFor();
+  await button(card, 'Table').click();
+  await selected('Table').waitFor();
+  await card.locator('tbody tr').nth(14).waitFor();
+});

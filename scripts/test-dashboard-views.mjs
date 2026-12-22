@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
@@ -271,4 +272,67 @@ test('Travel has independent location views and an exact country table with keyb
   await button(saved, 'Open Travel location coverage in Chart Explorer').click();
   await waitForExplorerView(page, ['GPS Data', 'Location Names'], 'GPS Data');
   assert.equal(hashParams(page).get('e.x'), 'gps_status');
+});
+
+test('Explorer builds a two-metric scatter, reuses its rows, exports and saves the exact grouping', async t => {
+  const page = await openSample(t, 'explorer');
+  const preview = page.locator('.explorer-preview');
+  async function choose(id, name) {
+    await page.locator('#' + id).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  }
+  await choose('exp-chart-type', 'Scatter Plot');
+  assert.equal(await page.locator('#exp-breakdown').count(), 0);
+  assert.equal(await button(page, 'Percentile').count(), 0);
+  await choose('exp-x-dim', 'Camera Model');
+  await choose('exp-metric', 'Average ISO');
+  await choose('exp-y-metric', 'Average Aperture (f/)');
+  await choose('exp-sort', 'Highest X first');
+  await page.locator('#exp-min-group').fill('30');
+  await page.locator('#exp-min-group').press('Enter');
+  const settings = hashParams(page);
+  assert.equal(settings.get('e.ym'), 'avg_aperture');
+  assert.equal(settings.get('e.min'), '30');
+  assert.equal(settings.get('e.sort'), 'metric_desc');
+  await page.reload();
+  await preview.locator('.chart-host canvas').first().waitFor();
+  assert.equal(await page.locator('#exp-min-group').inputValue(), '30');
+
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    window.scatterReads = 0;
+    duckdbEngine.queryExplorer = (...args) => { window.scatterReads++; return query(...args); };
+  });
+  const modes = page.getByRole('group', { name: 'Scatter display' });
+  await button(modes, 'Table').click();
+  const table = preview.locator('table');
+  await table.locator('tbody tr').first().waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
+  ]);
+  const [header, ...lines] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+  assert.match(header, /^camera,avg_iso,avg_aperture,row_count,count_unit,eligible_count,denominator_count,eligible_y_count,/);
+  assert.equal(lines.length, await table.locator('tbody tr').count());
+  const values = lines.map(line => line.split('",')[1].split(',').map(Number));
+  assert.ok(values.every(([iso, aperture, count]) => iso > 0 && aperture > 0 && count >= 30));
+  assert.deepEqual(values.map(([iso]) => iso), values.map(([iso]) => iso).sort((a, b) => b - a));
+  await button(modes, 'Plot').click();
+  await preview.locator('.chart-host canvas').first().waitFor();
+  assert.equal(await page.evaluate(() => window.scatterReads), 0);
+  for (const width of [768, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await page.locator('.explorer-settings').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  }
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.locator('#exp-save-title').fill('Exposure comparison');
+  await button(page, 'Save').click();
+  await page.getByRole('link', { name: 'Custom Board', exact: true }).click();
+  await page.reload();
+  const saved = card(page, 'Exposure comparison');
+  await button(saved, 'Show underlying data table').click();
+  await saved.locator('tbody tr').first().waitFor();
+  assert.equal(await saved.locator('tbody tr').count(), lines.length);
+  await button(saved, 'Hide underlying data table').click();
+  await saved.locator('.chart-host canvas').first().waitFor();
 });

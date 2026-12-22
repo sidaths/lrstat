@@ -1,14 +1,20 @@
 import { toggleYearFilter } from '../../lib/dateFilters';
 import { useEffect, useId, useMemo, useState } from 'react';
+import { Compass } from 'lucide-react';
+import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
-import { PanelCard } from '../PanelCard';
+import { PanelCard, usePanelFullscreen } from '../PanelCard';
+import { ScatterTable } from '../ScatterTable';
+import { useExplorerPreview } from '../useExplorerPreview';
 import { countLabel, filteredShare } from './kpiText';
 import { buildSeriesOption } from '../../lib/chartOptions';
+import { dashboardViews } from '../../lib/chartViews';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
+import { hasScatterPoint, scatterCoverageNote } from '../../lib/scatter';
+import { CROP_SCATTER_VIEWS } from '../../lib/scatterConfig';
 import {
   duckdbEngine,
-  type CropByLensRow,
   type DevelopStats,
   type DevelopTimelineRow,
   type ExplorerRow,
@@ -109,6 +115,76 @@ interface DevelopDashboardProps extends DashboardProps {
   onChangeTimelineMode: (mode: TimelineMode) => void;
 }
 
+interface CropComparisonCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> {
+  active: number;
+  onSelect: (index: number) => void;
+  onLensClick: (lens: string) => void;
+}
+
+function CropComparisonCard({
+  filters, theme, active, onSelect, onLensClick, onOpenInExplorer,
+}: CropComparisonCardProps) {
+  const fullscreen = usePanelFullscreen();
+  const config = useMemo(() => dashboardViews(CROP_SCATTER_VIEWS, active), [active]);
+  const { rows, option, loading, issue, table } = useExplorerPreview(config, filters, theme);
+  const title = 'Crop Aggressiveness by Lens';
+  const media = MEDIA_NOUNS[filters.media].toLowerCase();
+  const description = [
+    `Top 15 lenses by cropped count, with at least 10 matching ${media}. Crop rate uses all matching ${media}.`,
+    scatterCoverageNote(config, rows),
+  ].filter(Boolean).join(' ');
+  const emptyMessage = 'No lens crop data for the current filters.';
+  const switcher = <ChartViewSwitch config={config} onSelect={onSelect} />;
+  const open = () => onOpenInExplorer(config);
+  const onPointClick = ({ name }: { name: string }) => { if (name) onLensClick(name); };
+
+  return (
+    <div className="col-12" data-chart-view-owner>
+      {!table ? (
+        <EChartCard
+          className=""
+          fullscreen={fullscreen}
+          title={title}
+          subtitle={description}
+          headerRight={switcher}
+          option={option}
+          onOpenInExplorer={open}
+          onPointClick={onPointClick}
+          loading={loading}
+          height={390}
+          emptyMessage={issue ?? (!loading && !rows.some(hasScatterPoint)
+            ? rows.length ? 'No lenses have a measured crop.' : emptyMessage : undefined)}
+        />
+      ) : (
+        <PanelCard
+          fullscreen={fullscreen}
+          title={title}
+          subtitle={`${description} Click a lens to filter.`}
+          headerRight={<>
+            {switcher}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={open}
+              title="Open in Chart Explorer" aria-label={`Open ${title} in Chart Explorer`}>
+              <Compass size={14} aria-hidden="true" />
+            </button>
+          </>}
+        >
+          <ScatterTable
+            config={config}
+            rows={rows}
+            media={filters.media}
+            loading={loading}
+            label="Lens crop data"
+            height={650}
+            emptyMessage={issue ?? emptyMessage}
+            onGroupClick={onLensClick}
+            activeGroup={filters.lenses.length === 1 ? filters.lenses[0] : undefined}
+          />
+        </PanelCard>
+      )}
+    </div>
+  );
+}
+
 export function DevelopDashboard({
   timelineMode,
   onChangeTimelineMode,
@@ -116,6 +192,8 @@ export function DevelopDashboard({
   theme,
   onCrossFilter,
   onOpenInExplorer,
+  viewSelections,
+  onSelectView,
 }: DevelopDashboardProps) {
   const retouchDescriptionId = useId();
   const mergeDescriptionId = useId();
@@ -129,7 +207,6 @@ export function DevelopDashboard({
   const [timeline, setTimeline] = useState<DevelopTimelineRow[]>([]);
   const [processRows, setProcessRows] = useState<ExplorerRow[]>([]);
   const [wbRows, setWbRows] = useState<ExplorerRow[]>([]);
-  const [cropLensRows, setCropLensRows] = useState<CropByLensRow[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,15 +218,13 @@ export function DevelopDashboard({
       duckdbEngine.queryDevelopTimeline(filters),
       duckdbEngine.queryExplorer(PROCESS_VERSION_CONFIG, filters),
       duckdbEngine.queryExplorer(WHITE_BALANCE_CONFIG, filters),
-      duckdbEngine.queryCropByLens(filters, 15),
     ])
-      .then(([developStats, timelineRows, pvRows, whiteBalRows, cropRows]) => {
+      .then(([developStats, timelineRows, pvRows, whiteBalRows]) => {
         if (cancelled) return;
         setStats(developStats);
         setTimeline(timelineRows);
         setProcessRows(pvRows);
         setWbRows(whiteBalRows);
-        setCropLensRows(cropRows);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -440,72 +515,14 @@ export function DevelopDashboard({
           onOpenInExplorer={() => onOpenInExplorer(WHITE_BALANCE_CONFIG)}
         />
 
-        <PanelCard
-          className="col-12"
-          title="Crop Aggressiveness by Lens"
-          subtitle={`Top 15 lenses with at least 10 ${mediaPlural}. Frame retention uses measured crops. Click a lens to filter.`}
-        >
-
-          {cropLensRows.length === 0 && !loading ? (
-            <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
-              No lens crop data for the current filters.
-            </div>
-          ) : (
-            <div className="table-wrap" style={{ opacity: loading ? 0.6 : 1 }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Lens</th>
-                    <th className="num">Total {mediaLabel}</th>
-                    <th className="num">Cropped {mediaLabel}</th>
-                    <th className="num">Crop Rate (%)</th>
-                    <th className="num">Measured Crops</th>
-                    <th className="num">Avg Frame Retained (%)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {cropLensRows.map((row) => {
-                    const isFiltered =
-                      filters.lenses.length === 1 && filters.lenses[0] === row.lens;
-                    return (
-                      <tr key={row.lens}>
-                        <td>
-                          <button
-                            type="button"
-                            onClick={() => handleLensClick(row.lens)}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              padding: 0,
-                              font: 'inherit',
-                              color: isFiltered ? 'var(--accent)' : 'var(--text-primary)',
-                              fontWeight: isFiltered ? 600 : 500,
-                              textAlign: 'start',
-                              cursor: 'pointer',
-                              textDecoration: 'underline',
-                              textDecorationColor: 'var(--border-strong)',
-                              textUnderlineOffset: 3,
-                            }}
-                            title={`Filter by ${row.lens}`}
-                          >
-                            {row.lens}
-                          </button>
-                        </td>
-                        <td className="num">{row.total_entries.toLocaleString()}</td>
-                        <td className="num">{row.cropped_entries.toLocaleString()}</td>
-                        <td className="num">{row.crop_rate_pct.toFixed(1)}%</td>
-                        <td className="num">{row.measured_crops.toLocaleString()}</td>
-                        <td className="num">
-                          {row.avg_retained_pct === null ? 'Unavailable' : `${row.avg_retained_pct.toFixed(1)}%`}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </PanelCard>
+        <CropComparisonCard
+          active={viewSelections?.crop ?? 0}
+          onSelect={index => onSelectView?.('crop', index)}
+          onLensClick={handleLensClick}
+          filters={filters}
+          theme={theme}
+          onOpenInExplorer={onOpenInExplorer}
+        />
       </div>
     </>
   );

@@ -162,6 +162,7 @@ export type ChartKind =
   | 'heatmap'
   | 'world_map'
   | 'gps_clusters'
+  | 'scatter'
   | 'table';
 
 export type DimensionKey =
@@ -214,6 +215,9 @@ export type DimensionKey =
   | 'collection';
 
 export type MetricKey =
+  | 'crop_rate'
+  | 'cropped_count'
+  | 'avg_frame_retained_pct'
   | 'count'
   | 'pct'
   | 'cumulative'
@@ -243,6 +247,11 @@ export interface ExplorerViewConfig {
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
+  // Scatter groups by xDim, using metric and yMetric as coordinates.
+  yMetric?: MetricKey;
+  minGroupSize?: number;
+  scatterRank?: 'cropped';
+  scatterView?: 'table' | 'plot';
   topN: number;
   topMode?: TopSeriesMode | 'all';
   topPercentile?: number;

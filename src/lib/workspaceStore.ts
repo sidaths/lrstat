@@ -9,7 +9,7 @@ import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
-import { normalizeExplorerView, SERIES_ORDERS } from './explorerRules';
+import { normalizeExplorerView, SERIES_ORDERS, validGroupSize } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
@@ -83,6 +83,11 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     && READABLE_DIMENSIONS.includes(config.yDim)
     && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
+    && (config.chartType !== 'scatter' || (typeof config.yMetric === 'string'
+      && (config.minGroupSize === undefined || validGroupSize(config.minGroupSize))
+      && (config.scatterRank === undefined || config.scatterRank === 'cropped')
+      && (config.scatterView === undefined || config.scatterView === 'table' || config.scatterView === 'plot')
+      && config.topMode !== 'percentile'))
     && (config.seriesOrder === undefined || SERIES_ORDERS.includes(config.seriesOrder))
     && (config.median === undefined || isMedianChoice(config, config.median))
     && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)

@@ -21,14 +21,17 @@ const noCells: HeatmapResult[] = [];
 // switch can reuse the current query, on the board as well as in Explorer.
 function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
   const {
+    yMetric, minGroupSize, scatterRank,
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   } = view;
   const chartType = metric === 'count' ? stackScales(view)?.count ?? view.chartType : view.chartType;
   return useMemo(() => ({
+    yMetric, minGroupSize, scatterRank,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   }), [
+    yMetric, minGroupSize, scatterRank,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   ]);

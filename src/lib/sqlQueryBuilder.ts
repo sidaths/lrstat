@@ -1,6 +1,7 @@
 import {
   canLimitExplorerCategories,
   explorerLimitTarget,
+  MAX_GROUP_SIZE,
   normalizeLimitCount,
   normalizeLimitPercentile,
   usesSeparateExplorerCategoryLimit,
@@ -21,7 +22,9 @@ import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
-import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
+import {
+  CROPPED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
+} from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
@@ -1302,6 +1305,57 @@ function denominatorSql(metric: MetricKey, total: string): string {
 
 export const EXPLORER_PAGE_SIZE = 200;
 
+// A scatter row is one group, even when one or both readings are missing.
+// The same ranked rows feed the plot, accessible table and CSV.
+function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters): string {
+  const xMetric = config.metric;
+  const yMetric = config.yMetric ?? 'count';
+  const group = getDimensionSpec(config.xDim, 'x_val');
+  const conditions = config.hideUnknown && group.unknownFilterExpr ? [group.unknownFilterExpr] : [];
+  const fromSql = buildFromWithUnnest(buildWhereClause(filters), [group], conditions);
+  const requestedSize = config.minGroupSize ?? 1;
+  const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
+  const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
+    const { kind, inputs } = METRIC_DEFINITIONS[metric];
+    const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
+    const denominator = axis === 'x' ? 'denominator_count' : 'denominator_y_count';
+    if (metric === 'cropped_count') return [];
+    if (metric === 'avg_frame_retained_pct') return [
+      `${MEASURED_CROPS_SQL} AS ${eligible}`,
+      `${CROPPED_COUNT_SQL} AS ${denominator}`,
+    ];
+    if (kind === 'measurement' || kind === 'sum' || kind === 'distinct') return [
+      `COUNT(${inputs[0]}) AS ${eligible}`,
+    ];
+    return kind === 'rate' ? [`COUNT(*) AS ${denominator}`] : [];
+  };
+
+  const { sortOrder } = config;
+  const sortDirection = sortOrder.endsWith('_desc') ? 'DESC' : 'ASC';
+  const dimensionOrder = hasAlphabeticOrder(config.xDim) ? 'x_val COLLATE NOCASE' : group.orderExpr;
+  const sortField = sortOrder.startsWith('dim_') ? dimensionOrder
+    : sortOrder.startsWith('frequency_') ? 'row_count' : 'metric_val';
+  const rankByCrop = config.scatterRank === 'cropped';
+  const orderBy = rankByCrop ? 'cropped_count DESC, crop_rank_rate DESC' : `${sortField} ${sortDirection} NULLS LAST`;
+  const includesCrop = rankByCrop || [xMetric, yMetric].some(metric =>
+    metric === 'crop_rate' || metric === 'avg_frame_retained_pct' || metric === 'cropped_count');
+  const columns = [
+    `${group.selectExpr} AS x_val`, "'Total' AS series_val", 'COUNT(*) AS row_count',
+    `${metricSql(xMetric)} AS metric_val`, `${metricSql(yMetric)} AS metric_y_val`,
+    ...coverage(xMetric, 'x'), ...coverage(yMetric, 'y'),
+    ...(includesCrop ? [`${CROPPED_COUNT_SQL} AS cropped_count`, `${MEASURED_CROPS_SQL} AS measured_crops`] : []),
+    ...(rankByCrop ? [`${metricSql('crop_rate')} AS crop_rank_rate`] : []),
+  ];
+  const limit = config.topMode === 'all' ? '' : `LIMIT ${normalizeLimitCount(config.topN, 'categories')}`;
+  return `
+SELECT ${columns.join(',\n  ')}
+${fromSql}
+GROUP BY 1
+HAVING COUNT(*) >= ${minGroupSize}
+ORDER BY ${orderBy}, x_val ASC NULLS LAST
+${limit}`.trim();
+}
+
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters,
@@ -1313,6 +1367,7 @@ export function buildExplorerQuery(
   if (paged && (config.chartType !== 'table' || !Number.isSafeInteger(pageIndex) || pageIndex < 0)) {
     throw new Error('Expected a data table and a non-negative page index.');
   }
+  if (config.chartType === 'scatter') return buildScatterQuery(config, filters);
   const pageCount = paged ? ', COUNT(*) OVER () AS total_rows' : '';
   const pageLimit = paged
     ? `LIMIT ${EXPLORER_PAGE_SIZE} OFFSET ${EXPLORER_PAGE_SIZE * pageIndex}`

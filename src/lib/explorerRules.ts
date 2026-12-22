@@ -1,14 +1,19 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
-import { DEFAULT_EXPLORER_CONFIG, RETIRED_PROJECTION } from './explorerOptions';
+import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
-  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'heatmap'].includes(chart);
+  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap'].includes(chart);
 }
 
 export function isMapChart(chart: ChartKind) {
   return chart === 'world_map' || chart === 'gps_clusters';
+}
+
+export const MAX_GROUP_SIZE = 1_000_000;
+export function validGroupSize(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_GROUP_SIZE;
 }
 
 export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
@@ -30,8 +35,12 @@ export function metricIssue(
   }
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
   const { kind } = METRIC_DEFINITIONS[metric];
-  const additive = kind === 'count' || kind === 'sum';
   if (chartType === 'gps_clusters') return metric === 'count' ? null : 'GPS clusters show counts only.';
+  if (chartType === 'scatter') {
+    return kind === 'share' || kind === 'running' ? 'Choose a metric calculated within each group.' : null;
+  }
+  if (CROP_METRICS.options.some(option => option.value === metric)) return 'Choose Scatter Plot to use crop metrics.';
+  const additive = kind === 'count' || kind === 'sum';
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
   }
@@ -58,6 +67,13 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   }
   const problem = metricIssue(config, config.metric);
   if (problem) return problem;
+  if (chartType === 'scatter') {
+    if (!config.yMetric || config.metric === config.yMetric) return 'Choose two different metrics for the scatter plot.';
+    const yIssue = metricIssue(config, config.yMetric);
+    if (yIssue) return yIssue;
+    if (config.minGroupSize !== undefined && !validGroupSize(config.minGroupSize)) return 'Choose a valid minimum group size.';
+    if (config.topMode === 'percentile') return 'Choose All or Top N for scatter plots.';
+  }
   if (chartType === 'world_map' && xDim !== 'country') return 'World maps require Country as the dimension.';
   if (chartType === 'heatmap' && xDim === config.yDim) return 'Choose different dimensions for the two heatmap axes.';
   if (chartType !== 'heatmap' && !supportsBreakdown(chartType) && breakdownDim !== 'none') {
@@ -88,6 +104,7 @@ export function canLimitExplorerCategories(
   config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric'>
 ): boolean {
   const { chartType, xDim, metric } = config;
+  if (chartType === 'scatter') return true;
   if (chartType === 'heatmap' || isMapChart(chartType) || chartType === 'table') {
     return false;
   }
@@ -117,7 +134,8 @@ export function canOrderExplorerSeries(config: ExplorerChartConfig): boolean {
 // Older single-axis Year charts can carry an inactive topN. Use xTop for
 // explicit Year limits so those charts still include every year.
 export function usesSeparateExplorerCategoryLimit(config: ExplorerChartConfig): boolean {
-  return canLimitExplorerCategories(config) && (config.xDim === 'year' || explorerLimitTarget(config) === 'series');
+  return config.chartType !== 'scatter' && canLimitExplorerCategories(config)
+    && (config.xDim === 'year' || explorerLimitTarget(config) === 'series');
 }
 
 export function normalizeLimitCount(value: number, target: 'series' | 'categories'): number {
@@ -150,6 +168,17 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   const next = { ...config };
+  if (next.chartType === 'scatter') {
+    if (next.topMode === 'percentile') delete next.topMode;
+    delete next.topPercentile;
+    delete next.colorScale;
+    if (next.scatterRank === 'cropped') next.sortOrder = 'metric_desc';
+  } else {
+    delete next.yMetric;
+    delete next.minGroupSize;
+    delete next.scatterRank;
+    delete next.scatterView;
+  }
   const scale = stackScales(next);
   if (scale && next.metric === 'pct') {
     next.chartType = scale.share;
@@ -194,6 +223,13 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (config.chartType !== 'scatter' && updated.chartType === 'scatter') {
+    if (metricIssue(updated, updated.metric)) updated.metric = 'count';
+    updated.yMetric ??= updated.metric === 'pick_rate' ? 'count' : 'pick_rate';
+    updated.sortOrder = patch.sortOrder ?? 'frequency_desc';
+  } else if (config.chartType === 'scatter' && updated.chartType !== 'scatter') {
+    if (metricIssue(updated, updated.metric)) updated.metric = 'count';
+  }
   // Counts and shares encode frequency as metric order in saved links.
   // Preserve the visible choice when a rate or measurement separates them.
   if (updated.metric !== config.metric && patch.sortOrder === undefined &&
@@ -202,6 +238,9 @@ export function editExplorer(
     if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
   }
   if (updated.breakdownDim !== config.breakdownDim) delete updated.seriesOrder;
+  // Scatter has a single group limit even for Year. Moving between
+  // dimensions never needs the separate category and series budgets.
+  if (config.chartType === 'scatter' && updated.chartType === 'scatter') return configureExplorer(updated);
   if ((config.xDim === 'year') !== (updated.xDim === 'year')) {
     updated.xTopN = patch.xTopN;
     updated.xTopMode = patch.xTopMode;

@@ -1,4 +1,5 @@
 import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
+import { CROP_SCATTER_CONFIG } from './scatterConfig';
 import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
 import { explorerPanelKey } from './urlState';
@@ -283,6 +284,10 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'World Photo Coverage',
     config: WORLD_PHOTO_COVERAGE,
+  },
+  {
+    label: 'Crop Aggressiveness by Lens',
+    config: CROP_SCATTER_CONFIG,
   },
   {
     label: 'World Photo Map',
