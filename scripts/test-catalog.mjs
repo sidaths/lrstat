@@ -12,6 +12,7 @@ import { registerLensTests } from './cleanup-lens-cases.mjs';
 import { registerMappingTests } from './cleanup-mapping-cases.mjs';
 import { registerValueTests } from './cleanup-value-cases.mjs';
 import { registerWorkspaceRecoveryTests } from './workspace-recovery-cases.mjs';
+import { registerWorkspaceTabTests } from './workspace-tab-cases.mjs';
 
 let browser, server, origin, photos;
 before(async () => {
@@ -490,6 +491,7 @@ registerMappingTests(cleanupHelpers);
 registerValueTests(cleanupHelpers);
 registerRuleEditTests(cleanupHelpers);
 registerWorkspaceRecoveryTests({ ...cleanupHelpers, openApp, selectFile, snapshot, checkCatalog });
+registerWorkspaceTabTests({ test, openApp, readWorkspace });
 
 test('Cleanup category activation keeps keyboard focus and tab order', async t => {
   const { page } = await openSampleCameras(t);
