@@ -1869,6 +1869,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
+.card-heading {
+  display: contents;
+}
+
 .card-title {
   overflow-wrap: anywhere;
   grid-column: 1;
@@ -1970,8 +1974,9 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 @container (max-width: 280px) {
-  /* Keep the zoom controls alongside the area filter on narrow phones. */
-  .map-controls .segmented button {
+  /* Keep map controls and three short view labels together on narrow phones. */
+  .map-controls .segmented button,
+  .dashboard-grid .card-header .chart-view-switch button {
     padding-inline: 5px;
   }
 }
@@ -2054,20 +2059,145 @@ html:has(.filter-pin[aria-pressed='true']) {
   overflow-wrap: anywhere;
 }
 
+/* Keep the action icons together. Let the actual title and view labels
+   decide whether the controls fit on the first line. On phones, give the
+   controls the full card width, including the space below the icons. */
+.dashboard-grid .card-header:has(.chart-view-switch) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@container (min-width: 440px) {
+  .dashboard-grid .card-heading:has(.chart-view-switch) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+  }
+
+  .dashboard-grid .card-header:has(.chart-view-switch) :is(.card-title, .card-actions) {
+    display: flex;
+    align-items: center;
+    min-block-size: 29px;
+  }
+
+  .dashboard-grid .card-heading .card-title {
+    flex-grow: 1;
+  }
+
+  .dashboard-grid .card-header:has(.chart-view-switch) .card-actions {
+    align-self: start;
+  }
+}
+
+@container (width < 440px) {
+  .dashboard-grid .card-header:has(.chart-view-switch) .card-toolbar {
+    grid-row: 2;
+  }
+
+  .dashboard-grid .card-header:has(.chart-view-switch) .card-subtitle {
+    grid-row: 3;
+  }
+}
+
 /* Long custom labels should wrap before the title turns into a column. */
-.card-header:has(.chart-view-switch) {
+:where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) {
   grid-template-columns: minmax(230px, 1fr) auto auto;
 }
 
 @container (max-width: 880px) {
-  .card-header:has(.chart-view-switch) {
+  :where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .card-header:has(.chart-view-switch) .card-toolbar {
+  :where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) .card-toolbar {
     grid-column: 1 / -1;
     grid-row: 3;
     justify-self: start;
+  }
+}
+
+/* The underlined choice changes the current chart. Reserve the raised
+   segmented treatment in this toolbar for switching between views. */
+.explorer-mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.explorer-mode button {
+  block-size: 29px;
+  padding-inline: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.explorer-mode button[aria-pressed='true'] {
+  color: var(--accent);
+  text-decoration: underline 2px;
+  text-underline-offset: 5px;
+}
+
+.explorer-mode button:is(:hover, :focus-visible) {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+/* Anchor the views against the data tools. Keep room for the wider
+   Count / 100% control even when the active chart has no scale switch. */
+.explorer-preview .card-toolbar:has(.chart-view-switch) {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, max-content) auto auto;
+  justify-self: end;
+  align-self: start;
+}
+
+.explorer-preview .chart-view-switch {
+  grid-column: 2;
+}
+
+@container (max-width: 460px) {
+  /* Place the views above the variable-height title. The scale and the
+     four actions can then share a single row below the subtitle. */
+  .explorer-preview .card-header:has(.chart-view-switch) {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    gap: 6px 3px;
+  }
+
+  .explorer-preview .card-toolbar:has(.chart-view-switch) {
+    display: contents;
+  }
+
+  .explorer-preview .chart-view-switch,
+  .explorer-preview .card-header:has(.chart-view-switch) :is(.card-title, .card-subtitle) {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+
+  .explorer-preview .chart-view-switch {
+    grid-row: 1;
+  }
+
+  .explorer-preview .card-header:has(.chart-view-switch) .card-actions,
+  .explorer-preview .card-toolbar:has(.chart-view-switch) > :not(.chart-view-switch) {
+    grid-row: 4;
+    justify-self: start;
+  }
+
+  .explorer-preview .card-header:has(.chart-view-switch) .card-actions {
+    grid-column: 4;
+  }
+
+  .explorer-preview .card-toolbar:has(.chart-view-switch) > button:first-of-type {
+    grid-column: 2;
+  }
+
+  .explorer-preview .card-toolbar:has(.chart-view-switch) > button:last-of-type {
+    grid-column: 3;
   }
 }
 
@@ -3322,15 +3452,23 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--accent);
 }
 
-/* A blur can rename the tab as the user clicks a preset. Keep that
-   target still while the new name is being committed. */
-.explorer-scope {
-  margin: 0 0 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
+.preset-views {
+  border-inline-start: 1px solid var(--chip-border);
+  padding-inline-start: 6px;
+  font-weight: 500;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.preset-confirm {
+  inline-size: min(440px, 94vw);
+  text-align: start;
+}
+
+.preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .explorer-tab-row {
@@ -3388,6 +3526,26 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .explorer-setting-row > label {
   flex-basis: 82px;
+}
+
+#exp-view-name {
+  color: var(--text-primary);
+}
+
+#exp-view-name:disabled {
+  cursor: not-allowed;
+  color: var(--text-muted);
+  background: var(--bg-canvas);
+  border-color: var(--border-subtle);
+}
+
+#exp-view-name::placeholder {
+  color: inherit;
+  opacity: 1;
+}
+
+#exp-view-name:focus::placeholder {
+  opacity: 0;
 }
 
 .explorer-settings .sfd-trigger-label {
@@ -3481,8 +3639,8 @@ html:has(.filter-pin[aria-pressed='true']) {
     align-content: start;
   }
 
-  .explorer-fields:has(.explorer-y, .explorer-breakdown) .explorer-primary,
-  .explorer-field-group:is(.explorer-y, .explorer-breakdown) {
+  .explorer-fields:has(.explorer-y, .explorer-breakdown, .explorer-scatter) .explorer-primary,
+  .explorer-field-group:is(.explorer-y, .explorer-breakdown, .explorer-scatter) {
     grid-column: auto;
   }
 
@@ -3519,7 +3677,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 
   .explorer-setting-row > label {
-    flex-basis: 70px;
+    flex-basis: 76px;
   }
 
   .explorer-card-size .ssd-trigger,

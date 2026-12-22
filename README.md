@@ -19,7 +19,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Independent pick and 3★ or higher rates by camera model and lens, file formats, virtual copies, keywords, and collections.
   - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions.
-- **Chart Explorer & Custom Board** lets you combine 35+ dimensions, 14 metrics and 11 chart types. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to your board or export PNG images and CSV data.
+- **Chart Explorer & Custom Board** lets you combine 35+ dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to your board or export PNG images and CSV data.
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
 - **Live Cleanup Rules:** Normalize noisy camera model names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override crop factors for each camera model—via a live DuckDB `photos_clean` table with no re-ingest required.
@@ -88,9 +88,64 @@ Custom Board layouts and cleanup rules stay in the local workspace.
 
 In **Chart Explorer**, start with **View 1** under **Chart Settings**. Use
 **+** beside the tabs to copy the selected view, up to four views per card.
-Give each tab a name and adjust its chart or apply a **Quick Preset**.
-Each tab keeps its own settings. **Remove view** deletes the selected
-tab when there are at least two.
+With two or more tabs, use **View name** to replace a numbered placeholder.
+Each tab keeps its own settings. **Remove view** deletes the selected tab
+when there are at least two.
+
+**Quick Presets** replaces the whole chart, including all its views.
+If you have unsaved edits, choose **Keep editing** and save the chart to
+Custom Board first, or choose **Load preset** to discard them. Your global
+filters stay in place. Each page includes a multi-view example. Try
+**Focal Length and Picks** to compare how often you used each focal length
+with how often you flagged those photos as picks.
+
+The compass on a dashboard opens the whole panel in Explorer with the
+current view selected. Try **Shooting days** on Overview to distinguish
+an active month from a single high-volume shoot, or compare how a lens
+was used across cameras, actual focal ranges and years on Gear.
+
+Choose **World Photo Coverage** for two map views. **Countries** includes
+named countries even when photos have no coordinates. **Clusters** counts
+geotagged items in the visible area. Zooming changes the grouping.
+Use **Filter view** to apply the area to the catalog. Pan and choose
+**Update area** to change it, or **Return to selected area** to revisit it.
+The zoom reset leaves the filter in place. Saving a card remembers the
+selected view. Each map has its own zoom and position while the board
+is open. Country data is available as a table and CSV in Explorer.
+
+Choose **Scatter Plot** to compare two metrics for each group. Try
+**Crop Aggressiveness by Lens** in Develop or Quick Presets. Lenses at
+the lower right are cropped frequently and retain less of the frame.
+The comparison starts with the 15 lenses with the most crops, each with
+at least 10 matching items. Change the grouping, metrics, minimum size
+or ranking in Explorer. A number inside a marker means several groups
+share its coordinates. The table includes groups with missing readings.
+
+For stacked bars with a breakdown, choose **Photo Count** and use
+**Count / 100%** in the preview. For example, a bar for each year can
+show the number of photos from each camera or each camera's share of
+that year's photos. In **100%** mode the tooltip shows percentages.
+Open the data table or download the CSV for the counts and totals behind
+them. The underline shows the selected scale or culling rate. The raised
+buttons switch between named views.
+
+Open **Shots per Year by Camera Model** from Overview to compare the two
+limits. **Categories** starts at **All** years. Choose **Top N** and
+**Newest first** for the latest years. **Series** sets the number
+of cameras to show separately within that selection.
+
+Under **Primary Dimension**, **Sort Order** determines which categories
+make the **Top N** cut. With Camera Model and **Top 10**, **Alphabetic A–Z**
+takes the first ten names. **Most frequent first** takes the ten cameras
+with the most matching photos, even when each bar adds up to 100%.
+
+Use **Series Order** under **Breakdown** to rearrange the chart and its
+legend. Dates and ranges start in ascending order. Names start with the
+most frequent. For example, with cameras on the primary axis and focal
+length as the breakdown, **Top 8** keeps the eight most common ranges.
+**Ascending** draws those ranges from wide to long, followed by **Other**
+if any ranges remain. You can also choose **Descending** or **Most
+frequent first**. Each view remembers its own choice.
 
 Under the preview, **Save to Custom Board** saves all the tabs together.
 They share the card title, size and global filters. Switch views directly
@@ -101,8 +156,8 @@ filters, map areas and custom view names by default. Tick the checkbox
 in the preview to include those details.
 The address bar always contains the full selection. Its fragment stays out
 of hosting requests, but anyone with the link or access to browser history
-can read labels and precise coordinates. In Travel, Clusters can also request
-street tiles for the visible area from OpenFreeMap.
+can read labels and precise coordinates. In Travel, Explorer and Custom
+Board, Clusters can request street tiles for the visible area from OpenFreeMap.
 
 ### Find values to review
 
@@ -301,7 +356,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
-- **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. In Travel, Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
+- **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
 - **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The welcome country and cluster maps share a smaller 1:110 million atlas.
 - **Testing:** Vitest
 

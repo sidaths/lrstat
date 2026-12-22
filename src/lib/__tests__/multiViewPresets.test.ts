@@ -1,0 +1,115 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { ExplorerChartConfig } from '../../types/photo';
+import { selectChartView, validViewLabels } from '../chartViews';
+import type { DuckDbEngine } from '../duckdbEngine';
+import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
+import { EXPLORER_PRESETS } from '../explorerPresets';
+import { chartIssue, explorerLimitTarget } from '../explorerRules';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+import { createNavigation, formatHash, parseUrlState } from '../urlState';
+import { openSnapshot } from './analyticsHarness';
+
+const presets = EXPLORER_PRESETS.filter(preset => preset.config.viewSwitch);
+
+function presetViews(label: string) {
+  const { config } = presets.find(preset => preset.label === label)!;
+  return config.viewSwitch!.labels.map((_, index) => selectChartView(config, index));
+}
+
+function linkedView({ viewSwitch: _, ...view }: ExplorerChartConfig) {
+  // Links omit the limit when this chart has no category or series ranking.
+  return explorerLimitTarget(view) ? view : { ...view, topN: DEFAULT_EXPLORER_CONFIG.topN };
+}
+
+function countsByCategory(rows: readonly { x_val: string; row_count: number }[]) {
+  const total = new Map<string, number>();
+  for (const { x_val, row_count } of rows) {
+    total.set(x_val, (total.get(x_val) ?? 0) + row_count);
+  }
+  return total;
+}
+
+it.each(presets)('round-trips every view of $label in tab order', ({ label, config }) => {
+  const { active, labels, alternates } = config.viewSwitch!;
+  expect(active).toBe(0);
+  expect(validViewLabels(labels)).toBe(true);
+  const pair = label === 'World Photo Coverage' || label === 'Crop Aggressiveness by Lens';
+  expect(alternates).toHaveLength(pair ? 1 : 2);
+  expect(labels).toHaveLength(alternates.length + 1);
+
+  const views = [config, ...alternates].map(linkedView);
+  for (const [index, view] of views.entries()) {
+    expect(chartIssue(view)).toBeNull();
+    const explorer = selectChartView(config, index);
+    const hash = formatHash({ ...createNavigation(), tab: 'explorer', explorer });
+    const restored = parseUrlState(hash);
+    expect(restored.warning).toBe(false);
+    expect(restored.state.explorer).toEqual({
+      ...view,
+      viewSwitch: { active: index, labels, alternates: views.filter((_, i) => index !== i) },
+    });
+  }
+});
+
+describe('multi-view presets on the bundled sample', () => {
+  let engine: DuckDbEngine;
+  const filters = createDefaultFilters();
+
+  beforeAll(async () => {
+    const sample = await openSnapshot();
+    engine = sample.engine;
+    return sample.close;
+  });
+
+  it('compares different gear breakdowns over the same years', async () => {
+    const [models, brands, sensors] = await Promise.all(
+      presetViews('Camera Use over Time').map(view => engine.queryExplorer(view, filters)),
+    );
+    const modelTotals = countsByCategory(models);
+    expect(modelTotals.size).toBe(8);
+    expect(countsByCategory(brands)).toEqual(modelTotals);
+    expect(countsByCategory(sensors)).toEqual(modelTotals);
+    expect(models.some(row => row.series_val === 'Canon EOS 5D Mark IV')).toBe(true);
+    expect(brands.some(row => row.series_val === 'Canon')).toBe(true);
+    expect(new Set(sensors.map(row => row.series_val)).size).toBeGreaterThan(1);
+  });
+
+  it('compares equivalent focal length counts, pick rates and camera distributions', async () => {
+    const [counts, picks, cameras] = await Promise.all(
+      presetViews('Focal Length and Picks').map(view => engine.queryExplorer(view, filters)),
+    );
+    const focalTotals = countsByCategory(counts);
+    expect(focalTotals.size).toBeGreaterThan(1);
+    expect(countsByCategory(picks)).toEqual(focalTotals);
+    expect(picks.some(row => (row.metric_val ?? 0) > 0)).toBe(true);
+    expect(countsByCategory(cameras)).toEqual(focalTotals);
+    expect(new Set(cameras.map(row => row.series_val)).size).toBeGreaterThan(1);
+  });
+
+  it('provides the map counts as a country table and more detail by city', async () => {
+    const [map, table, cities] = presetViews('Photo Locations');
+    const mapRows = await engine.queryExplorer(map, filters);
+    const tablePage = await engine.queryExplorerPage(table, filters, 0);
+    const cityRows = await engine.queryExplorer(cities, filters);
+    expect(mapRows).toHaveLength(22);
+    expect(tablePage).toEqual({ rows: mapRows, totalRows: mapRows.length });
+    expect(cityRows).toHaveLength(25);
+    expect(cityRows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ x_val: 'London', row_count: 368 }),
+    ]));
+  });
+
+  it('compares the day-and-hour pattern with hourly totals and pick rates', async () => {
+    const [heatmap, hours, picks] = presetViews('Shooting Rhythm');
+    const cells = await engine.queryHeatmap(
+      heatmap.xDim, heatmap.yDim, heatmap.metric, filters, heatmap.hideUnknown,
+    );
+    const hourly = await engine.queryExplorer(hours, filters);
+    const rates = await engine.queryExplorer(picks, filters);
+    const hourTotals = countsByCategory(hourly);
+    expect(hourTotals.size).toBeGreaterThan(1);
+    expect(countsByCategory(cells)).toEqual(hourTotals);
+    expect(countsByCategory(rates)).toEqual(hourTotals);
+    expect(new Set(rates.map(row => row.metric_val)).size).toBeGreaterThan(1);
+  });
+});

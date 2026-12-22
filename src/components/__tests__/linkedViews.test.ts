@@ -59,9 +59,14 @@ it('opens the requested Cleanup field without editing any rules', () => {
   expect(html).not.toContain('aria-label="Search cameras"');
 });
 
+const explorerProps = {
+  ...shared, edited: false, onLoadPreset: () => {},
+  onChangeConfig: () => {}, onSaveChart: async () => true,
+};
+
 it('restores the Explorer percentile for both its label and range input', () => {
   const html = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...explorerProps,
     config: { ...DEFAULT_EXPLORER_CONFIG, topMode: 'percentile', topPercentile: 85 },
   }));
   expect(html).toContain('aria-label="Series coverage"');
@@ -74,7 +79,7 @@ it.each([['none', 1], ['camera', 2], ['camera', 10]] as const)(
   'shows %s breakdown and restored limit %i with its actual slider range',
   (breakdownDim, topN) => {
     const html = renderToStaticMarkup(createElement(ExplorerView, {
-      ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+      ...explorerProps,
       config: {
         ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'lens', breakdownDim, topN,
       },
@@ -85,7 +90,7 @@ it.each([['none', 1], ['camera', 2], ['camera', 10]] as const)(
 
 it('renders separate primary category and breakdown limit controls when applicable', () => {
   const dualCount = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...explorerProps,
     config: {
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar', xDim: 'camera',
       breakdownDim: 'lens', xTopN: 15, topN: 50,
@@ -96,7 +101,7 @@ it('renders separate primary category and breakdown limit controls when applicab
   expect(dualCount).toContain('aria-label="Category limit mode"');
 
   const dualPct = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...explorerProps,
     config: {
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar', xDim: 'camera',
       breakdownDim: 'lens', xTopMode: 'percentile', xTopPercentile: 80, topN: 25,
@@ -109,7 +114,7 @@ it('renders separate primary category and breakdown limit controls when applicab
   expect(dualPct).toMatch(/id="exp-topn"[^>]*value="25"/);
 
   const allCategories = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...explorerProps,
     config: {
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar', xDim: 'camera',
       breakdownDim: 'lens', topN: 10,
@@ -120,14 +125,24 @@ it('renders separate primary category and breakdown limit controls when applicab
   expect(allCategories).toMatch(/id="exp-topn"[^>]*value="10"/);
 
   const fixedX = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...explorerProps,
     config: {
-      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', xDim: 'year',
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', xDim: 'year_month',
       breakdownDim: 'camera', topN: 10,
     },
   }));
   expect(fixedX).not.toContain('aria-label="Category limit mode"');
   expect(fixedX).not.toContain('id="exp-x-topn"');
+
+  const singleYear = renderToStaticMarkup(createElement(ExplorerView, {
+    ...explorerProps,
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'year', breakdownDim: 'none', topN: 2,
+    },
+  }));
+  expect(singleYear).toMatch(/aria-label="Category limit mode"><button[^>]+aria-pressed="true">All<\/button>/);
+  expect(singleYear).not.toContain('aria-label="Series limit mode"');
+  expect(singleYear).not.toContain('type="range"');
 });
 
 it('renders the Lens Specs dropdown before Lenses and displays its selected summary', () => {

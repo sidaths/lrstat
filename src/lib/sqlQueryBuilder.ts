@@ -1,8 +1,10 @@
 import {
   canLimitExplorerCategories,
   explorerLimitTarget,
+  MAX_GROUP_SIZE,
   normalizeLimitCount,
   normalizeLimitPercentile,
+  usesSeparateExplorerCategoryLimit,
 } from './explorerRules';
 import type {
   CleanupRules,
@@ -13,14 +15,16 @@ import type {
   ExplorerChartConfig,
   GlobalFilters,
   GpsViewportBounds,
-  LocationSource,
   MetricKey,
   RegexRule,
 } from '../types/photo';
-import { OFFLINE_GPS_SOURCES } from '../types/photo';
+import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { createDateFilters, parseIsoDate } from './dateFilters';
+import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
-import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
+import {
+  CROPPED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
+} from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
@@ -80,14 +84,6 @@ export function sqlQuote(value: string): string {
 }
 
 export const OFFLINE_GPS_SQL = `location_source IN (${OFFLINE_GPS_SOURCES.map(sqlQuote).join(', ')})`;
-
-const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
-  lightroom: 'Included in Lightroom',
-  gps_polygon: 'GPS polygon match',
-  gps_coastal: 'GPS coastal estimate',
-  offline_gps: 'Filled by LRStat',
-  none: 'No Location Name',
-};
 
 export function createDefaultFilters(): GlobalFilters {
   return {
@@ -1309,6 +1305,57 @@ function denominatorSql(metric: MetricKey, total: string): string {
 
 export const EXPLORER_PAGE_SIZE = 200;
 
+// A scatter row is one group, even when one or both readings are missing.
+// The same ranked rows feed the plot, accessible table and CSV.
+function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters): string {
+  const xMetric = config.metric;
+  const yMetric = config.yMetric ?? 'count';
+  const group = getDimensionSpec(config.xDim, 'x_val');
+  const conditions = config.hideUnknown && group.unknownFilterExpr ? [group.unknownFilterExpr] : [];
+  const fromSql = buildFromWithUnnest(buildWhereClause(filters), [group], conditions);
+  const requestedSize = config.minGroupSize ?? 1;
+  const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
+  const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
+    const { kind, inputs } = METRIC_DEFINITIONS[metric];
+    const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
+    const denominator = axis === 'x' ? 'denominator_count' : 'denominator_y_count';
+    if (metric === 'cropped_count') return [];
+    if (metric === 'avg_frame_retained_pct') return [
+      `${MEASURED_CROPS_SQL} AS ${eligible}`,
+      `${CROPPED_COUNT_SQL} AS ${denominator}`,
+    ];
+    if (kind === 'measurement' || kind === 'sum' || kind === 'distinct') return [
+      `COUNT(${inputs[0]}) AS ${eligible}`,
+    ];
+    return kind === 'rate' ? [`COUNT(*) AS ${denominator}`] : [];
+  };
+
+  const { sortOrder } = config;
+  const sortDirection = sortOrder.endsWith('_desc') ? 'DESC' : 'ASC';
+  const dimensionOrder = hasAlphabeticOrder(config.xDim) ? 'x_val COLLATE NOCASE' : group.orderExpr;
+  const sortField = sortOrder.startsWith('dim_') ? dimensionOrder
+    : sortOrder.startsWith('frequency_') ? 'row_count' : 'metric_val';
+  const rankByCrop = config.scatterRank === 'cropped';
+  const orderBy = rankByCrop ? 'cropped_count DESC, crop_rank_rate DESC' : `${sortField} ${sortDirection} NULLS LAST`;
+  const includesCrop = rankByCrop || [xMetric, yMetric].some(metric =>
+    metric === 'crop_rate' || metric === 'avg_frame_retained_pct' || metric === 'cropped_count');
+  const columns = [
+    `${group.selectExpr} AS x_val`, "'Total' AS series_val", 'COUNT(*) AS row_count',
+    `${metricSql(xMetric)} AS metric_val`, `${metricSql(yMetric)} AS metric_y_val`,
+    ...coverage(xMetric, 'x'), ...coverage(yMetric, 'y'),
+    ...(includesCrop ? [`${CROPPED_COUNT_SQL} AS cropped_count`, `${MEASURED_CROPS_SQL} AS measured_crops`] : []),
+    ...(rankByCrop ? [`${metricSql('crop_rate')} AS crop_rank_rate`] : []),
+  ];
+  const limit = config.topMode === 'all' ? '' : `LIMIT ${normalizeLimitCount(config.topN, 'categories')}`;
+  return `
+SELECT ${columns.join(',\n  ')}
+${fromSql}
+GROUP BY 1
+HAVING COUNT(*) >= ${minGroupSize}
+ORDER BY ${orderBy}, x_val ASC NULLS LAST
+${limit}`.trim();
+}
+
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters,
@@ -1320,6 +1367,7 @@ export function buildExplorerQuery(
   if (paged && (config.chartType !== 'table' || !Number.isSafeInteger(pageIndex) || pageIndex < 0)) {
     throw new Error('Expected a data table and a non-negative page index.');
   }
+  if (config.chartType === 'scatter') return buildScatterQuery(config, filters);
   const pageCount = paged ? ', COUNT(*) OVER () AS total_rows' : '';
   const pageLimit = paged
     ? `LIMIT ${EXPLORER_PAGE_SIZE} OFFSET ${EXPLORER_PAGE_SIZE * pageIndex}`
@@ -1332,25 +1380,34 @@ export function buildExplorerQuery(
   const eligibleCount = eligibleCountSql(config.metric);
   const isCumulative = kind === 'running';
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
-  const sortByMetric = sortOrder === 'metric_asc' || sortOrder === 'metric_desc';
-  const sortDirection = sortOrder === 'metric_desc' || sortOrder === 'dim_desc' ? 'DESC' : 'ASC';
-  const orderCategories = (metric: string, dimension: DimensionSpec, label = 'x_val') =>
-    `${sortByMetric ? metric : dimension.orderExpr} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
+  const sortByValue = !sortOrder.startsWith('dim_');
+  const byFrequency = sortOrder.startsWith('frequency_') || kind === 'count' || kind === 'share';
+  const sortDirection = sortOrder.endsWith('_desc') ? 'DESC' : 'ASC';
+  const alphabetic = hasAlphabeticOrder(config.xDim);
+  const orderCategories = (metric: string, dimension: DimensionSpec, label = 'x_val') => {
+    const dimensionOrder = alphabetic ? `${label} COLLATE NOCASE` : dimension.orderExpr;
+    return `${sortByValue ? metric : dimensionOrder} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
+  };
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
     const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
+    const separate = usesSeparateExplorerCategoryLimit(config);
+    const topMode = separate ? config.xTopMode : config.topMode;
+    const topN = separate ? config.xTopN : config.topN;
+    const topPercentile = separate ? config.xTopPercentile : config.topPercentile;
     const rankCategories =
-      !isCumulative && explorerLimitTarget(config) === 'categories' && config.topMode !== 'all';
-    const limitSql = rankCategories
-      ? `LIMIT ${normalizeLimitCount(config.topN, 'categories')}`
+      !isCumulative && explorerLimitTarget(config) === 'categories' && topMode !== 'all';
+    const limitSql = rankCategories && topN !== undefined
+      ? `LIMIT ${normalizeLimitCount(topN, 'categories')}`
       : pageLimit;
 
-    const orderBy = orderCategories('metric_val', xSpec);
+    // Rounded shares can be identical for different counts at a Top N cutoff.
+    const orderBy = orderCategories(byFrequency ? 'row_count' : 'metric_val', xSpec);
 
     // Both limits describe a subset of the same filtered population. The
     // percentile query has already removed categories by the final SELECT.
-    const usePercentile = config.topMode === 'percentile' && rankCategories;
+    const usePercentile = topMode === 'percentile' && rankCategories;
     const totalCount = usePercentile ? 'total_cnt' : 'SUM(row_count) OVER ()';
     const metricSelectExpr =
       kind === 'share'
@@ -1369,12 +1426,13 @@ export function buildExplorerQuery(
   ${fromSql}
 ),
 ` : '';
+    // Keep counts integral so the percentile cutoff uses exact decimal arithmetic.
     const groups = `
 WITH ${readings}agg AS (
   SELECT
     ${measurement ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${metricExpr} AS metric_val,
-    CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}
+    COUNT(*) AS row_count${eligibleCount}
   ${measurement ? 'FROM readings' : fromSql}
   GROUP BY 1
 )`;
@@ -1394,7 +1452,7 @@ ranked AS (
 ),
 filtered AS (
   SELECT * FROM ranked
-  WHERE prev_cum < total_cnt * ${topFractionSql(config.topPercentile)}
+  WHERE prev_cum < total_cnt * ${topFractionSql(topPercentile)}
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
 )` : '';
@@ -1430,14 +1488,14 @@ ORDER BY ${orderBy}
   const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
-  const aggregateSortMetric = sortByMetric && kind !== 'count' && kind !== 'share';
+  const aggregateSortMetric = sortByValue && !byFrequency;
   const xMetric = aggregateSortMetric ? 'x_metric' : 'x_total';
   const xOrderExpr = orderCategories(xMetric, bOrderSpec, 'b.x_val');
   const canRankX = !isCumulative && canLimitExplorerCategories(config);
   const useXPercentile = canRankX && config.xTopMode === 'percentile';
   const useXCount = canRankX && !useXPercentile && config.xTopN !== undefined;
   const rankXCategories = useXPercentile || useXCount;
-  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByMetric || rankXCategories);
+  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByValue || rankXCategories);
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
@@ -1543,7 +1601,7 @@ ${remainderLabelCtes(config.breakdownDim)}`;
     const xRankSource = rankUniqueEntries
       ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
       : 'base';
-    ranked = sortByMetric ? `
+    ranked = sortByValue ? `
 ${breakdownCtes},
 x_totals AS (
   SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
@@ -1552,7 +1610,7 @@ x_totals AS (
 )` : breakdownCtes;
   }
   const orderBy = `${xOrderExpr}, row_count DESC, ${seriesOrder('b')}`;
-  const sortColumns = sortByMetric ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
+  const sortColumns = sortByValue ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
   const cells = `
 SELECT
@@ -1566,7 +1624,7 @@ SELECT
   } AS metric_val,
   CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
 FROM bucketed b
-${sortByMetric ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
+${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
   if (!measurement) return `${ranked}${cells}\nORDER BY ${orderBy}\n${pageLimit}`.trim();
 

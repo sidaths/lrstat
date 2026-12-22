@@ -4,6 +4,7 @@ import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboar
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { buildSeriesOption } from '../chartOptions';
+import { stackShareRows } from '../metricPresentation';
 import { perfMonitor } from '../perfMonitor';
 import { deriveExposureFacets } from '../exposureFacets';
 import type { DuckDbEngine } from '../duckdbEngine';
@@ -616,7 +617,7 @@ describe('analytics on a small catalog', () => {
         series: { name: string; data: number[] }[];
       };
       expect(option.series.map(({ name, data }) => [name, data[0]])).toEqual([
-        ['Unknown', 58.8], ['Lens X', 23.5], ['Lens Y', 11.8], ['Other', 5.9],
+        ['Unknown', 58.82], ['Lens X', 23.53], ['Lens Y', 11.76], ['Other', 5.88],
       ]);
 
       const percentile = await fixture.queryExplorer({
@@ -637,6 +638,99 @@ describe('analytics on a small catalog', () => {
         topCamera: { name: 'Camera A', count: 17 },
         topLens: { name: 'Lens Z', count: 10 },
       });
+    } finally {
+      close();
+    }
+  });
+
+  it('limits percentage stacks by camera frequency in both sort directions', async () => {
+    const [base] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    const groups = [
+      ['Camera C', 'Lens X', 2],
+      ['Camera D', 'Lens X', 6],
+      ['Camera D', 'Lens Y', 3],
+      ['Camera D', 'Lens Z', 1],
+      ['Camera A', 'Lens X', 1],
+      ['Camera A', 'Lens W', 1],
+      ['Camera B', 'Lens W', 1],
+    ] as const;
+    let id = 0;
+    for (const [camera_raw, lens_raw, count] of groups) {
+      for (let n = 0; n < count; n++) encoder.append({ ...base, id: ++id, camera_raw, lens_raw });
+    }
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const chart = {
+        ...TOP_CAMERAS_CONFIG, chartType: 'stacked_hbar_100', metric: 'pct', xTopN: 2, topN: 2,
+      } as const;
+      const descending = await fixture.queryExplorer({ ...chart, sortOrder: 'metric_desc' }, defaults);
+      // Camera A wins the count tie with Camera C at the cutoff in both directions.
+      expect(descending.map(({ x_val, series_val, row_count, denominator_count, metric_val }) =>
+        [x_val, series_val, row_count, denominator_count, metric_val])).toEqual([
+        ['Camera D', 'Lens X', 6, 10, 60],
+        ['Camera D', 'Lens Y', 3, 10, 30],
+        ['Camera D', 'Other', 1, 10, 10],
+        ['Camera A', 'Lens X', 1, 2, 50],
+        ['Camera A', 'Other', 1, 2, 50],
+      ]);
+
+      const ascending = await fixture.queryExplorer({ ...chart, sortOrder: 'metric_asc' }, defaults);
+      expect(ascending.map(({ x_val, series_val, row_count, denominator_count, metric_val }) =>
+        [x_val, series_val, row_count, denominator_count, metric_val])).toEqual([
+        ['Camera B', 'Lens W', 1, 1, 100],
+        ['Camera A', 'Lens W', 1, 2, 50],
+        ['Camera A', 'Lens X', 1, 2, 50],
+      ]);
+    } finally {
+      close();
+    }
+  });
+
+  it('rounds a share halfway between two hundredths consistently on stacks and tables', async () => {
+    const [base] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    for (let id = 1; id <= 4000; id++) {
+      encoder.append({ ...base, id, camera_raw: id <= 23 ? 'Camera A' : 'Camera B' });
+    }
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const chart = { ...annual, chartType: 'stacked_bar', breakdownDim: 'camera' } as const;
+      const counts = await fixture.queryExplorer(chart, defaults);
+      const table = await fixture.queryExplorer({ ...chart, chartType: 'table', metric: 'pct' }, defaults);
+      expect(stackShareRows(counts)).toEqual(table);
+      expect(table.find(row => row.series_val === 'Camera A')).toMatchObject({
+        metric_val: 0.58, row_count: 23, denominator_count: 4000,
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it('limits camera shares by exact counts when the displayed percentages tie', async () => {
+    const [base] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    // Out of 25,000 photos, A and B both round to 0.01%, and C and D both round to 24%.
+    const groups = [
+      ['Camera A', 3], ['Camera B', 2], ['Camera C', 6_000],
+      ['Camera D', 6_001], ['Camera E', 12_994],
+    ] as const;
+    let id = 0;
+    for (const [camera_raw, count] of groups) {
+      for (let n = 0; n < count; n++) encoder.append({ ...base, id: ++id, camera_raw });
+    }
+    const { engine: fixture, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const chart = { ...annual, xDim: 'camera', metric: 'pct', topN: 2 } as const;
+      const descending = await fixture.queryExplorer({ ...chart, sortOrder: 'metric_desc' }, defaults);
+      expect(descending.map(row => [row.x_val, row.row_count, row.metric_val])).toEqual([
+        ['Camera E', 12_994, 51.98], ['Camera D', 6_001, 24],
+      ]);
+
+      const ascending = await fixture.queryExplorer({ ...chart, sortOrder: 'metric_asc' }, defaults);
+      expect(ascending.map(row => [row.x_val, row.row_count, row.metric_val])).toEqual([
+        ['Camera B', 2, 0.01], ['Camera A', 3, 0.01],
+      ]);
     } finally {
       close();
     }

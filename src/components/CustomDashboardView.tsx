@@ -1,18 +1,19 @@
-import { useMemo, type CSSProperties } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Compass,
   Sparkles,
+  Table2,
   Trash2,
 } from 'lucide-react';
-import { buildExplorerCardOptions, EChartCard } from './EChart';
+import { EChartCard } from './EChart';
 import { ChartViewSwitch } from './ChartViewSwitch';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
-import { formatChartDataSummary } from '../lib/chartOptions';
+import { ScatterTable } from './ScatterTable';
+import { WorldPhotoCoverageCard } from './WorldPhotoCoverageCard';
 import { selectChartView } from '../lib/chartViews';
 import {
   canMoveChart,
@@ -26,10 +27,11 @@ import {
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
 import { metricLabel } from '../lib/metricPresentation';
-import { useExplorerData } from './useExplorerData';
+import { useExplorerPreview } from './useExplorerPreview';
 import type {
   ExplorerChartConfig,
   GlobalFilters,
+  GpsViewportBounds,
   SavedChart,
 } from '../types/photo';
 
@@ -38,10 +40,13 @@ export interface CustomDashboardViewProps {
   filters: GlobalFilters;
   theme: 'dark' | 'light';
   onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string) => void;
-  onEditInExplorer: (config: ExplorerChartConfig) => void;
+  onCrossFilter: (patch: Partial<GlobalFilters>) => void;
+  onEditInExplorer: (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => void;
 }
 
 interface SavedChartCardProps {
+  camera?: GpsViewportBounds;
+  onCameraChange: (bounds: GpsViewportBounds | null) => void;
   chart: SavedChart;
   filters: GlobalFilters;
   theme: 'dark' | 'light';
@@ -54,10 +59,13 @@ interface SavedChartCardProps {
   onChangeView: (active: number) => void;
   onMove: (dir: BoardMoveDirection) => void;
   onDelete: () => void;
-  onEditInExplorer: (config: ExplorerChartConfig) => void;
+  onCrossFilter: CustomDashboardViewProps['onCrossFilter'];
+  onEditInExplorer: CustomDashboardViewProps['onEditInExplorer'];
 }
 
 function SavedChartCard({
+  camera,
+  onCameraChange,
   chart,
   filters,
   theme,
@@ -71,26 +79,20 @@ function SavedChartCard({
   onMove,
   onDelete,
   onEditInExplorer,
+  onCrossFilter,
 }: SavedChartCardProps) {
   const { config } = chart;
+  const [showData, setShowData] = useState(false);
+  const dataButton = useRef<HTMLButtonElement>(null);
   const fullscreen = usePanelFullscreen();
-  const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(config, filters);
-
-  const mLabel = metricLabel(config, filters.media, true);
-
-  const summary = config.chartType === 'table'
-    ? `${pagination.total.toLocaleString()} rows`
-    : formatChartDataSummary(config, rows, heatCells) + limitNote;
-  const subtitle = issue ? undefined : `${mLabel} · ${summary}`;
+  const { displayConfig, rows, issue, loading, pagination, scatter, table, map, option, summary, emptyMessage } =
+    useExplorerPreview(config, filters, theme);
+  const mLabel = metricLabel(displayConfig, filters.media, true);
+  const subtitle = issue ? undefined : scatter ? summary : `${mLabel} · ${summary}`;
 
   const isFullHeight = chart.height === 'full';
   const cardHeight = isFullHeight ? 700 : 340;
   const gridClass = 'col-12';
-
-  const chartOptions = useMemo(
-    () => issue ? { option: {} } : buildExplorerCardOptions({ ...config, media: filters.media }, rows, heatCells, theme),
-    [config, filters.media, heatCells, rows, theme, issue]
-  );
 
   const nextWidthLabel: Record<SavedChart['width'], string> = {
     third: '1/2 width',
@@ -99,9 +101,12 @@ function SavedChartCard({
     full: '1/3 width',
   };
 
-  const headerButtons = (
+  const viewSwitch = <ChartViewSwitch config={config} onSelect={index => {
+    setShowData(false);
+    onChangeView(index);
+  }} />;
+  const actions = (
     <>
-      <ChartViewSwitch config={config} onSelect={onChangeView} />
       <button
         type="button"
         className="btn btn-ghost btn-sm"
@@ -176,29 +181,46 @@ function SavedChartCard({
     </>
   );
 
-  if (config.chartType === 'table') {
+  if (map) {
+    return (
+      <WorldPhotoCoverageCard
+        title={chart.title} filters={filters} theme={theme} className={gridClass} height={cardHeight}
+        mode={config.chartType === 'gps_clusters' ? 'gps' : 'choropleth'}
+        countryConfig={issue ? undefined : displayConfig} countryRows={rows} countryLoading={loading} countryIssue={issue}
+        onCrossFilter={onCrossFilter} fullscreen={fullscreen}
+        camera={camera} onCameraChange={onCameraChange}
+        headerRight={<>{viewSwitch}{actions}</>}
+        onOpenInExplorer={(_, bounds) => onEditInExplorer(config, bounds)}
+      />
+    );
+  }
+
+  // A standalone plot still needs a way to inspect overlapping or missing
+  // groups. Looking at its data should not change the saved view.
+  const dataToggle = scatter && !table && (
+    <button
+      ref={dataButton} type="button" className="btn btn-ghost btn-sm" aria-pressed={showData}
+      aria-label={showData ? 'Hide underlying data table' : 'Show underlying data table'}
+      title={showData ? 'Hide data table' : 'Show data table'}
+      onClick={() => {
+        setShowData(!showData);
+        requestAnimationFrame(() => dataButton.current?.focus({ preventScroll: true }));
+      }}
+    >
+      <Table2 size={14} aria-hidden="true" />
+    </button>
+  );
+  const headerButtons = <>{viewSwitch}{dataToggle}{actions}</>;
+  if (table || (scatter && showData)) {
     return (
       <PanelCard
         fullscreen={fullscreen}
         className={gridClass}
         title={chart.title}
         subtitle={subtitle}
-        headerRight={
-          <>
-            {headerButtons}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => onEditInExplorer(config)}
-              title="Open in Chart Explorer"
-              aria-label={`Open ${chart.title} in Chart Explorer`}
-            >
-              <Compass size={14} aria-hidden="true" />
-            </button>
-          </>
-        }
+        headerRight={headerButtons}
+        onOpenInExplorer={() => onEditInExplorer(config)}
       >
-
         {issue ? (
           <div className="error-banner">{issue}</div>
         ) : rows.length === 0 && !loading ? (
@@ -212,6 +234,9 @@ function SavedChartCard({
           >
             No matching data
           </div>
+        ) : scatter ? (
+          <ScatterTable config={config} rows={rows} media={filters.media}
+            label={chart.title} height={cardHeight} loading={loading} />
         ) : (
           <ExplorerTable config={config} rows={rows} media={filters.media}
             label={chart.title} height={cardHeight} pagination={pagination} />
@@ -220,19 +245,16 @@ function SavedChartCard({
     );
   }
 
-  const isEmpty =
-    config.chartType === 'heatmap' ? heatCells.length === 0 : rows.length === 0;
-
   return (
     <EChartCard
       fullscreen={fullscreen}
       title={chart.title}
       subtitle={subtitle}
-      {...chartOptions}
+      option={option}
       height={cardHeight}
       className={gridClass}
       loading={loading}
-      emptyMessage={issue ?? (isEmpty && !loading ? 'No matching data' : undefined)}
+      emptyMessage={emptyMessage}
       headerRight={headerButtons}
       onOpenInExplorer={() => onEditInExplorer(config)}
     />
@@ -245,8 +267,20 @@ export function CustomDashboardView({
   theme,
   onUpdateCharts,
   onEditInExplorer,
+  onCrossFilter,
 }: CustomDashboardViewProps) {
   const rows = useMemo(() => packChartsIntoRows(charts), [charts]);
+  // Grid row membership changes when a user moves or resizes a card.
+  // Keep positions through those remounts, outside the saved workspace.
+  const [cameras, setCameras] = useState(() => new Map<string, GpsViewportBounds>());
+  const rememberCamera = (id: string, bounds: GpsViewportBounds | null) => {
+    setCameras(previous => {
+      const next = new Map(previous);
+      if (bounds) next.set(id, bounds);
+      else next.delete(id);
+      return next;
+    });
+  };
 
   if (charts.length === 0) {
     return (
@@ -308,6 +342,8 @@ export function CustomDashboardView({
               >
                 <SavedChartCard
                   chart={chart}
+                  camera={cameras.get(chart.id)}
+                  onCameraChange={bounds => rememberCamera(chart.id, bounds)}
                   filters={filters}
                   theme={theme}
                   canMoveLeft={canMoveChart(rows, rowIdx, colIdx, 'left')}
@@ -319,6 +355,7 @@ export function CustomDashboardView({
                   onChangeView={active => handleChangeView(chart.id, active)}
                   onMove={(dir) => handleMove(chart.id, dir)}
                   onDelete={() => handleDelete(chart.id)}
+                  onCrossFilter={onCrossFilter}
                   onEditInExplorer={onEditInExplorer}
                 />
               </div>

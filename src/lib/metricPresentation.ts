@@ -1,7 +1,8 @@
 import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
-import type { PopulationCounts } from './duckdbEngine';
+import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
-import { COUNT_LABELS, METRIC_DEFINITIONS } from './metrics';
+import { stackScales } from './explorerRules';
+import { COUNT_LABELS, countPercentage, METRIC_DEFINITIONS } from './metrics';
 
 type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
@@ -30,6 +31,30 @@ export const MEDIA_NOUNS: Record<MediaFilter, string> = {
 
 export function countUnit(config: Context, media: MediaFilter) {
   return membershipUnit(config) ?? MEDIA_NOUNS[media].toLowerCase();
+}
+
+// The selector names the underlying measure. Chart titles, tables and
+// exports describe the values on the selected scale.
+export function displayMetricConfig(config: ExplorerChartConfig): ExplorerChartConfig {
+  return config.metric === 'count' && config.chartType === stackScales(config)?.share
+    ? { ...config, metric: 'pct' } : config;
+}
+
+// Match the two-decimal SQL share. Sum the whole stack, including the
+// remainder and hidden series, before slicing the underlying table into pages.
+export function stackShareRows(counts: readonly ExplorerRow[]): ExplorerRow[] {
+  const totals = new Map<string, number>();
+  for (const row of counts) {
+    totals.set(row.x_val, (totals.get(row.x_val) ?? 0) + row.row_count);
+  }
+  return counts.map(row => {
+    const total = totals.get(row.x_val)!;
+    return {
+      ...row,
+      metric_val: countPercentage(row.row_count, total),
+      denominator_count: total,
+    };
+  });
 }
 
 function withinX(config: Context) {

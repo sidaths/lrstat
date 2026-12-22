@@ -11,8 +11,8 @@ export interface LensReviewState {
   expanded?: string;
 }
 
-export function createLensReviewState(tab?: LensReviewView): LensReviewState {
-  return { tab, step: 'regexes', search: '', filter: 'any', skipped: new Set() };
+export function createLensReviewState(): LensReviewState {
+  return { step: 'regexes', search: '', filter: 'any', skipped: new Set() };
 }
 
 export function useLensReviewState(snapshotId: string) {

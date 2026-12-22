@@ -1,11 +1,22 @@
-import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey } from '../types/photo';
-import { RETIRED_PROJECTION } from './explorerOptions';
+import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
+import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
-  return !['pie', 'treemap', 'world_map', 'heatmap'].includes(chart);
+  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap'].includes(chart);
 }
+
+export function isMapChart(chart: ChartKind) {
+  return chart === 'world_map' || chart === 'gps_clusters';
+}
+
+export const MAX_GROUP_SIZE = 1_000_000;
+export function validGroupSize(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_GROUP_SIZE;
+}
+
+export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
 
 const cumulativeAxes = new Set<DimensionKey>([
   'year', 'year_month', 'month', 'day_of_week', 'hour', 'rating', 'crop_factor',
@@ -24,6 +35,11 @@ export function metricIssue(
   }
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
   const { kind } = METRIC_DEFINITIONS[metric];
+  if (chartType === 'gps_clusters') return metric === 'count' ? null : 'GPS clusters show counts only.';
+  if (chartType === 'scatter') {
+    return kind === 'share' || kind === 'running' ? 'Choose a metric calculated within each group.' : null;
+  }
+  if (CROP_METRICS.options.some(option => option.value === metric)) return 'Choose Scatter Plot to use crop metrics.';
   const additive = kind === 'count' || kind === 'sum';
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
@@ -51,6 +67,13 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   }
   const problem = metricIssue(config, config.metric);
   if (problem) return problem;
+  if (chartType === 'scatter') {
+    if (!config.yMetric || config.metric === config.yMetric) return 'Choose two different metrics for the scatter plot.';
+    const yIssue = metricIssue(config, config.yMetric);
+    if (yIssue) return yIssue;
+    if (config.minGroupSize !== undefined && !validGroupSize(config.minGroupSize)) return 'Choose a valid minimum group size.';
+    if (config.topMode === 'percentile') return 'Choose All or Top N for scatter plots.';
+  }
   if (chartType === 'world_map' && xDim !== 'country') return 'World maps require Country as the dimension.';
   if (chartType === 'heatmap' && xDim === config.yDim) return 'Choose different dimensions for the two heatmap axes.';
   if (chartType !== 'heatmap' && !supportsBreakdown(chartType) && breakdownDim !== 'none') {
@@ -63,7 +86,6 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
 }
 
 const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
-  'year',
   'year_month',
   'month',
   'day_of_week',
@@ -82,12 +104,14 @@ export function canLimitExplorerCategories(
   config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric'>
 ): boolean {
   const { chartType, xDim, metric } = config;
-  if (chartType === 'heatmap' || chartType === 'world_map' || chartType === 'table') {
+  if (chartType === 'scatter') return true;
+  if (chartType === 'heatmap' || isMapChart(chartType) || chartType === 'table') {
     return false;
   }
   if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
     return false;
   }
+  if (xDim === 'year') return chartType === 'bar' || chartType === 'hbar' || chartType.startsWith('stacked_');
   if (FIXED_CATEGORY_DIMS.has(xDim) || xDim.endsWith('_bucket')) {
     return false;
   }
@@ -102,6 +126,18 @@ export function explorerLimitTarget(config: ExplorerChartConfig): 'series' | 'ca
   return canLimitExplorerCategories(config) ? 'categories' : null;
 }
 
+/** Display order applies to plotted series. Tables can still group their rows. */
+export function canOrderExplorerSeries(config: ExplorerChartConfig): boolean {
+  return config.chartType !== 'table' && explorerLimitTarget(config) === 'series';
+}
+
+// Older single-axis Year charts can carry an inactive topN. Use xTop for
+// explicit Year limits so those charts still include every year.
+export function usesSeparateExplorerCategoryLimit(config: ExplorerChartConfig): boolean {
+  return config.chartType !== 'scatter' && canLimitExplorerCategories(config)
+    && (config.xDim === 'year' || explorerLimitTarget(config) === 'series');
+}
+
 export function normalizeLimitCount(value: number, target: 'series' | 'categories'): number {
   return Math.max(target === 'series' ? 2 : 1, Math.min(50, Math.trunc(value)));
 }
@@ -110,9 +146,45 @@ export function normalizeLimitPercentile(value = 90): number {
   return Math.max(50, Math.min(99, Math.round(value)));
 }
 
-/** Normalize saved limits without changing the chart or its metric. */
-export function normalizeExplorerLimits(config: ExplorerChartConfig): ExplorerChartConfig {
+// A share within each category is the 100% scale of a count stack.
+// Without a breakdown, a share uses the entire selection instead.
+export function stackScales({ chartType, xDim, breakdownDim }: ExplorerChartConfig) {
+  if (breakdownDim === 'none' || breakdownDim === xDim) return;
+  if (chartType === 'stacked_bar' || chartType === 'stacked_bar_100') {
+    return { count: 'stacked_bar', share: 'stacked_bar_100' } as const;
+  }
+  if (chartType === 'stacked_hbar' || chartType === 'stacked_hbar_100') {
+    return { count: 'stacked_hbar', share: 'stacked_hbar_100' } as const;
+  }
+}
+
+/** Use the same representation for edits, incoming links and saved views. */
+export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChartConfig {
+  if (config.chartType === 'gps_clusters') {
+    // Coordinates and zoom belong to the live card, never the saved query.
+    return {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'gps_clusters', xDim: 'country', breakdownDim: 'none',
+      ...(config.viewSwitch && { viewSwitch: config.viewSwitch }),
+    };
+  }
   const next = { ...config };
+  if (next.chartType === 'scatter') {
+    if (next.topMode === 'percentile') delete next.topMode;
+    delete next.topPercentile;
+    delete next.colorScale;
+    if (next.scatterRank === 'cropped') next.sortOrder = 'metric_desc';
+  } else {
+    delete next.yMetric;
+    delete next.minGroupSize;
+    delete next.scatterRank;
+    delete next.scatterView;
+  }
+  const scale = stackScales(next);
+  if (scale && next.metric === 'pct') {
+    next.chartType = scale.share;
+    next.metric = 'count';
+  }
+  if (next.seriesOrder === undefined || !canOrderExplorerSeries(next)) delete next.seriesOrder;
   const target = explorerLimitTarget(next);
   if (target) next.topN = normalizeLimitCount(next.topN, target);
   if (next.topMode === 'percentile' || next.topPercentile !== undefined) {
@@ -120,7 +192,7 @@ export function normalizeExplorerLimits(config: ExplorerChartConfig): ExplorerCh
   }
   if (next.topMode === 'all' && target === 'series') delete next.topMode;
 
-  if (target !== 'series' || !canLimitExplorerCategories(next)) {
+  if (!usesSeparateExplorerCategoryLimit(next)) {
     delete next.xTopN;
     delete next.xTopMode;
     delete next.xTopPercentile;
@@ -135,7 +207,7 @@ export function normalizeExplorerLimits(config: ExplorerChartConfig): ExplorerCh
   return next;
 }
 
-/** Resolve dependent controls when editing. Never silently change a metric. */
+/** Resolve dependent controls when editing. Keep unsupported metrics visible for repair. */
 export function configureExplorer(config: ExplorerChartConfig): ExplorerChartConfig {
   const next = { ...config };
   if (next.chartType === 'world_map') next.xDim = 'country';
@@ -143,36 +215,69 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   if (next.breakdownDim === 'none') delete next.showUnknownBreakdown;
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
   if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
-  return normalizeExplorerLimits(next);
+  return normalizeExplorerView(next);
 }
 
-/** Move the active primary limit when a control adds or removes the breakdown. */
+/** Keep the user's sort and limits attached to the controls they edited. */
 export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
+  const updated = { ...config, ...patch };
+  if (config.chartType !== 'scatter' && updated.chartType === 'scatter') {
+    if (metricIssue(updated, updated.metric)) updated.metric = 'count';
+    updated.yMetric ??= updated.metric === 'pick_rate' ? 'count' : 'pick_rate';
+    updated.sortOrder = patch.sortOrder ?? 'frequency_desc';
+  } else if (config.chartType === 'scatter' && updated.chartType !== 'scatter') {
+    if (metricIssue(updated, updated.metric)) updated.metric = 'count';
+  }
+  // Counts and shares encode frequency as metric order in saved links.
+  // Preserve the visible choice when a rate or measurement separates them.
+  if (updated.metric !== config.metric && patch.sortOrder === undefined &&
+      (config.metric === 'count' || config.metric === 'pct')) {
+    if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
+    if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
+  }
+  if (updated.breakdownDim !== config.breakdownDim) delete updated.seriesOrder;
+  // Scatter has a single group limit even for Year. Moving between
+  // dimensions never needs the separate category and series budgets.
+  if (config.chartType === 'scatter' && updated.chartType === 'scatter') return configureExplorer(updated);
+  if ((config.xDim === 'year') !== (updated.xDim === 'year')) {
+    updated.xTopN = patch.xTopN;
+    updated.xTopMode = patch.xTopMode;
+    updated.xTopPercentile = patch.xTopPercentile;
+  }
   const from = explorerLimitTarget(config);
-  const next = configureExplorer({ ...config, ...patch });
-  const to = explorerLimitTarget(next);
-  if (from === 'series' && to === 'categories') {
-    if (config.xTopMode === 'percentile') {
-      next.topMode = 'percentile';
-      next.topPercentile = config.xTopPercentile;
-    } else if (config.xTopN !== undefined) {
-      next.topMode = 'count';
-      next.topN = config.xTopN;
-    } else {
-      next.topMode = 'all';
+  const to = explorerLimitTarget(updated);
+  if (from === 'categories' && config.xDim !== 'year' && to === 'series') {
+    // topN used to limit X. Give the new series its own budget, even
+    // when the old category limit was a percentage.
+    updated.topN = patch.topN ?? DEFAULT_EXPLORER_CONFIG.topN;
+    updated.topMode = patch.topMode;
+    updated.topPercentile = patch.topPercentile;
+    if (updated.xDim !== 'year' && patch.xTopN === undefined && patch.xTopMode === undefined) {
+      if (config.topMode === 'percentile') {
+        updated.xTopMode = 'percentile';
+        updated.xTopPercentile = config.topPercentile;
+      } else if (config.topMode !== 'all') {
+        updated.xTopN = config.topN;
+      }
     }
-  } else if (
-    from === 'categories' && to === 'series' && canLimitExplorerCategories(next) &&
-    patch.xTopN === undefined && patch.xTopMode === undefined
-  ) {
-    if (config.topMode === 'percentile') {
-      next.xTopMode = 'percentile';
-      next.xTopPercentile = config.topPercentile;
-    } else if (config.topMode !== 'all') {
-      next.xTopN = config.topN;
+  } else if (to === 'categories' && updated.xDim !== 'year' &&
+             patch.topMode === undefined && patch.topN === undefined &&
+             (from === 'series' || config.xDim === 'year')) {
+    // Year always has its own budget. A replacement dimension starts
+    // with all categories, regardless of the old series limit.
+    if (config.xDim === 'year') {
+      updated.topMode = 'all';
+    } else if (config.xTopMode === 'percentile') {
+      updated.topMode = 'percentile';
+      updated.topPercentile = config.xTopPercentile;
+    } else if (config.xTopN !== undefined) {
+      updated.topMode = 'count';
+      updated.topN = config.xTopN;
+    } else {
+      updated.topMode = 'all';
     }
   }
-  return normalizeExplorerLimits(next);
+  return configureExplorer(updated);
 }

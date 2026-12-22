@@ -7,6 +7,29 @@ import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport } from '../
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('opens earlier percentage stacks on the 100% scale in every view and link', () => {
+  const workspace = createDefaultWorkspace();
+  const [saved] = workspace.savedCharts;
+  const share = { ...saved.config, chartType: 'stacked_hbar', metric: 'pct', xTopN: 3 } as const;
+  saved.config = {
+    ...share, viewSwitch: {
+      active: 0, labels: ['Across', 'Up', 'Line'],
+      alternates: [{ ...share, chartType: 'stacked_bar_100' }, { ...share, chartType: 'line' }],
+    },
+  };
+  const [restored] = parseWorkspaceImport(JSON.stringify(workspace), createDefaultWorkspace()).savedCharts;
+  expect(restored.config).toMatchObject({ chartType: 'stacked_hbar_100', metric: 'count', xTopN: 3 });
+  expect(restored.config.viewSwitch?.alternates).toMatchObject([
+    { chartType: 'stacked_bar_100', metric: 'count' },
+    { chartType: 'line', metric: 'pct' },
+  ]);
+  const { state, warning } = parseUrlState('#/explorer?e.type=stacked_hbar&e.m=pct&e.xtop=3');
+  expect(warning).toBe(false);
+  expect(formatHash(state)).toBe('#/explorer?e.type=stacked_hbar_100&e.xtop=3');
+  const single = editExplorer(share, { breakdownDim: 'none' });
+  expect(single).toMatchObject({ chartType: 'stacked_hbar', metric: 'pct', breakdownDim: 'none' });
+});
+
 it('rejects malformed chart imports before they can replace a working board', () => {
   const current = createDefaultWorkspace();
   const [chart] = current.savedCharts;
@@ -22,6 +45,7 @@ it('rejects malformed chart imports before they can replace a working board', ()
     [{ ...chart, config: { ...chart.config, xTopMode: 'bogus' } }],
     [{ ...chart, config: { ...chart.config, xTopPercentile: null } }],
     [{ ...chart, config: { ...chart.config, showUnknownBreakdown: 'bad' } }],
+    [{ ...chart, config: { ...chart.config, colorScale: 'bad' } }],
   ]) {
     expect(() => parseWorkspaceImport(JSON.stringify({ savedCharts }), current)).toThrow(/chart/i);
   }
@@ -42,6 +66,37 @@ it('restores and imports each saved chart with its own reference line setting', 
   vi.stubGlobal('localStorage', { getItem: () => json });
   expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
+});
+
+it('keeps explicit Year limits in saved charts as the breakdown changes', () => {
+  const current = createDefaultWorkspace();
+  const [saved] = current.savedCharts;
+  const yearly = { ...saved.config, xTopN: 3 };
+  const single = editExplorer(yearly, { chartType: 'bar', breakdownDim: 'none' });
+  expect(single).toMatchObject({ xTopN: 3, topN: saved.config.topN });
+  const json = JSON.stringify({ ...current, savedCharts: [{ ...saved, config: single }] });
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  const [restored] = loadWorkspace().savedCharts;
+  expect(restored.config).toEqual(single);
+  expect(editExplorer(restored.config, { chartType: 'stacked_bar', breakdownDim: 'camera' })).toEqual(yearly);
+});
+
+it('starts Year and Camera Model independently when changing the primary dimension', () => {
+  const [saved] = createDefaultWorkspace().savedCharts;
+  const camera = {
+    ...saved.config, xDim: 'camera', breakdownDim: 'lens', xTopMode: 'percentile', xTopPercentile: 65,
+  } as const;
+  const annual = editExplorer(camera, { xDim: 'year' });
+  expect(annual.xTopMode).toBeUndefined();
+  expect(annual.xTopN).toBeUndefined();
+  expect(annual.topN).toBe(camera.topN);
+
+  const limited = editExplorer(camera, { xDim: 'year', xTopN: 2 });
+  expect(limited.xTopN).toBe(2);
+  expect(editExplorer(limited, { xDim: 'camera' }).xTopN).toBeUndefined();
+  const regrouped = editExplorer(limited, { xDim: 'lens' });
+  expect(regrouped).toMatchObject({ breakdownDim: 'none', topMode: 'all' });
+  expect(regrouped.xTopN).toBeUndefined();
 });
 
 it('restores and imports four saved views in order with their own limits and active selection', () => {
@@ -123,6 +178,21 @@ it('rejects malformed view switches on import and recovers other cards on restor
     expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
     vi.stubGlobal('localStorage', { getItem: () => json });
     expect(loadWorkspace()).toEqual({ ...current, savedCharts: [legacy] });
+  }
+});
+
+it('restores the default color scale for a damaged view while rejecting new invalid imports', () => {
+  const current = createDefaultWorkspace();
+  const [chart, other] = current.savedCharts;
+  chart.config.viewSwitch = { active: 0, labels: ['Shots', 'Focal Length'], alternates: [{ ...other.config }] };
+  for (const alternate of [false, true]) {
+    const damaged = structuredClone(current);
+    const { config } = damaged.savedCharts[0];
+    Object.assign(alternate ? config.viewSwitch!.alternates[0] : config, { colorScale: false });
+    const json = JSON.stringify(damaged);
+    expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
+    vi.stubGlobal('localStorage', { getItem: () => json });
+    expect(loadWorkspace()).toEqual(current);
   }
 });
 

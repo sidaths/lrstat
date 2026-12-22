@@ -60,11 +60,70 @@ it.each(['stacked_bar_100', 'stacked_hbar_100'] as const)(
       axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val,
     })));
     expect(html).toContain('33.33%');
-    expect(html).toContain('1 of 3 photos');
+    expect(html).not.toContain('of 3 photos');
     expect(html).toContain('100%');
     expect(html).not.toContain('% (');
   }
 );
+
+it.each(['stacked_bar_100', 'stacked_hbar_100'] as const)(
+  'calculates visible totals from the original counts and denominator on %s', chartType => {
+    const counts = ['A', 'B', 'Other'].map(series_val => ({
+      x_val: '2024', series_val, metric_val: 1, row_count: 1,
+      ...(series_val === 'Other' ? { series_is_remainder: true as const } : {}),
+    }));
+    const shares = counts.map(row => ({ ...row, metric_val: 33.33, denominator_count: 3 }));
+    const entries = counts.map(({ series_val }) => ({ axisValue: '2024', seriesName: series_val, value: 33.33 }));
+    const config = { chartType, xDim: 'year', breakdownDim: 'camera' } as const;
+    const fromCounts = buildSeriesOption({ ...config, metric: 'count' }, counts, 'light');
+    const fromShares = buildSeriesOption({ ...config, metric: 'pct' }, shares, 'light');
+    expect(fromCounts.series).toEqual(fromShares.series);
+    for (const option of [fromCounts, fromShares]) {
+      expect(tooltip(option, entries)).toContain('>100%<');
+      const withoutRemainder = tooltip(option, entries.slice(0, 2));
+      expect(withoutRemainder).toContain('>66.67%<');
+      expect(withoutRemainder).not.toContain('>Other<');
+      expect(withoutRemainder).not.toContain('% (');
+    }
+  }
+);
+
+it('rounds each count share and its visible total to the same hundredth', () => {
+  const rows = [
+    { x_val: '2024', series_val: 'A', metric_val: 23, row_count: 23 },
+    { x_val: '2024', series_val: 'B', metric_val: 3977, row_count: 3977 },
+  ];
+  const option = buildSeriesOption({ chartType: 'stacked_bar_100', metric: 'count' }, rows, 'light');
+  expect(option.series).toMatchObject([{ name: 'B', data: [99.43] }, { name: 'A', data: [0.58] }]);
+  const html = tooltip(option, [{ axisValue: '2024', seriesName: 'A', value: 0.58 }]);
+  expect(html.match(/>0\.58%</g)).toHaveLength(2);
+});
+
+it('distinguishes a very small share from an empty series', () => {
+  const rows = [
+    { x_val: '2024', series_val: 'A', metric_val: 1, row_count: 1 },
+    { x_val: '2024', series_val: 'B', metric_val: 29999, row_count: 29999 },
+  ];
+  const option = buildSeriesOption({ chartType: 'stacked_bar_100', metric: 'count' }, rows, 'light');
+  const html = tooltip(option, [
+    { axisValue: '2024', seriesName: 'A', value: 0 },
+    { axisValue: '2024', seriesName: 'Absent', value: 0 },
+  ]);
+  expect(html).not.toContain('Absent');
+  expect(html.match(/&lt;0\.01%/g)).toHaveLength(2);
+});
+
+it('uses one share and preserves measured coverage and MP units on a 100% megapixel stack', () => {
+  const rows = [
+    { ...reading, metric_val: 48.1 },
+    { ...reading, series_val: 'Other', metric_val: 15.9 },
+  ];
+  const option = buildSeriesOption({ chartType: 'stacked_bar_100', metric: 'total_megapixels' }, rows, 'dark');
+  expect(option.series).toMatchObject([{ data: [75.16] }, { data: [24.84] }]);
+  const html = tooltip(option, [{ axisValue: '2022', seriesName: reading.series_val, value: 75.16 }]);
+  expect(html.match(/75\.16% \(48\.1 MP\)/g)).toHaveLength(2);
+  expect(html).toContain('2 of 3 photos measured');
+});
 
 it.each(['pie', 'treemap'] as const)('identifies assignments in %s categories and escapes names', chartType => {
   const config = { chartType, xDim: 'keyword', metric: 'count' } as const;

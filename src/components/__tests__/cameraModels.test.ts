@@ -8,8 +8,8 @@ import { GearDashboard } from '../dashboards/GearDashboard';
 import { OverviewDashboard } from '../dashboards/OverviewDashboard';
 import { ExplorerView } from '../ExplorerView';
 
-const shared = { theme: 'light' as const, filters: createDefaultFilters() };
-const dashboardProps = { ...shared, onCrossFilter: () => {}, onOpenInExplorer: () => {} };
+const shared = { theme: 'light' as const, filters: createDefaultFilters(), onCrossFilter: () => {} };
+const dashboardProps = { ...shared, onOpenInExplorer: () => {} };
 
 it('describes camera counts and groups as models across the dashboards', () => {
   const overview = renderToStaticMarkup(createElement(OverviewDashboard, {
@@ -36,7 +36,8 @@ it('names the same model dimension in the saved preset and Explorer', () => {
   const preset = createDefaultSavedCharts().find(chart => chart.config.breakdownDim === 'camera')!;
   expect(preset.title).toContain('by Camera Model');
   const html = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, config: preset.config, onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...shared, config: preset.config, edited: false, onLoadPreset: () => {},
+    onChangeConfig: () => {}, onSaveChart: async () => true,
   }));
   expect(html).toContain('>Camera Model<');
 });

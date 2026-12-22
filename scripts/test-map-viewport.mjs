@@ -3,13 +3,14 @@ import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { registerTravelCountryCases } from './travel-country-cases.mjs';
+import { selectPreset } from './explorer-preset.mjs';
 
 let browser, server, origin;
 before(async () => {
   server = await createServer({
     // Parallel browser suites must not replace one another's optimized modules.
     cacheDir: 'node_modules/.vite-tests/map-viewport',
-    server: { host: '127.0.0.1', port: 0, hmr: false },
+    server: { host: '127.0.0.1', port: 53031, hmr: false },
     optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
   await server.listen();
@@ -21,7 +22,7 @@ after(async () => {
   await server?.close();
 });
 
-async function openMap(t, canvas, query = '', { pageOptions, routeExternal = route => route.abort() } = {}) {
+async function mapPage(t, canvas, { pageOptions, routeExternal = route => route.abort() } = {}) {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 560 }, reducedMotion: 'reduce', serviceWorkers: 'block',
     ...pageOptions,
@@ -40,6 +41,11 @@ async function openMap(t, canvas, query = '', { pageOptions, routeExternal = rou
       };
     });
   }
+  return { page, errors };
+}
+
+async function openMap(t, canvas, query = '', options = {}) {
+  const { page, errors } = await mapPage(t, canvas, options);
   await page.goto(origin + (query.startsWith('/#/') ? query : '/scripts/map-viewport.html' + query));
   const stage = page.locator('.gps-map-stage');
   const button = name => page.getByRole('button', { name, exact: true });
@@ -346,9 +352,11 @@ for (const renderer of ['MapLibre', 'ECharts']) {
   test(`${renderer} keeps counts and the applied selection aligned with the map`, async t => {
     const canvas = renderer === 'ECharts';
     const { page, errors, stage, button, subtitle, waitForItems } = await openMap(t, canvas);
+    const rendererCanvas = stage.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').first();
+    await rendererCanvas.evaluate(el => { el.dataset.beforeModeSwitch = 'true'; });
 
     // The overview clips both longitudes to the world edges. Panning in
-    // the margins still changes the camera used to mount the next mode.
+    // the margins still changes the camera used for the next mode.
     let pannedLongitude, afterSwitch;
     if (canvas) {
       pannedLongitude = await page.evaluate(() => {
@@ -359,6 +367,7 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     }
     await button('Clusters').click();
     await waitForItems(3);
+    assert.equal(await rendererCanvas.getAttribute('data-before-mode-switch'), 'true');
     const initialSubtitle = await subtitle.textContent();
     assert.ok(!initialSubtitle.includes('° grid'), initialSubtitle);
     assert.ok(initialSubtitle.includes('5 Jan 2022'), initialSubtitle);
@@ -541,10 +550,174 @@ test('Travel explains empty charts and restores PNG export when filters are clea
   await button('Countries').click();
   await button('Reset all filters').click();
   await waitForCharts();
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
-    png('GPS Coverage by Year').click(),
-  ]);
-  assert.equal(download.suggestedFilename(), 'gps-coverage-by-year.png');
+  const download = async title => {
+    const [file] = await Promise.all([page.waitForEvent('download'), png(title).click()]);
+    return file.suggestedFilename();
+  };
+  assert.equal(await download('GPS Coverage by Year'), 'gps-coverage-by-year.png');
+  assert.equal(await download(mapTitle), 'world-photo-coverage.png');
+  await button('Clusters').click();
+  await png(mapTitle).and(enabled).waitFor();
+  assert.equal(await download(mapTitle), 'world-photo-coverage.png');
   assert.deepEqual(errors, []);
 });
+
+for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} preset keeps both map modes and independent Board cameras`, async t => {
+    const canvas = renderer === 'ECharts';
+    const { page, errors } = await mapPage(t, canvas, { pageOptions: { viewport: { width: 1280, height: 850 } } });
+    await page.goto(origin + '/#/explorer?sample=1&country=United%20Kingdom');
+    const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+    await selectPreset(page, 'World Photo Coverage');
+
+    const mapCanvas = scope => scope.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').first();
+    const mapMode = (scope, mode) => button(scope.getByRole('group', { name: 'Chart view' }), mode);
+    const zoom = scope => scope.locator('.gps-map-stage').getAttribute('data-zoom');
+    const readyCountries = scope => scope.locator('.card-subtitle').filter({ hasText: /1 country · click again/ }).waitFor();
+    const readyClusters = scope => scope.locator('.card-subtitle').filter({ hasText: /items? in view/ }).waitFor();
+    const checkHeader = async scope => {
+      const header = scope.locator('.card-header');
+      assert.ok(await header.evaluate(el => {
+        const { left, right } = el.getBoundingClientRect();
+        const title = el.querySelector('.card-title');
+        if (el.scrollWidth > el.clientWidth + 1 || title.clientWidth < 60 || title.scrollWidth > title.clientWidth + 1) {
+          return false;
+        }
+        return Array.from(el.querySelectorAll('button')).every(button => {
+          const box = button.getBoundingClientRect();
+          return box.left >= left - 1 && box.right <= right + 1;
+        });
+      }), `Title and controls fit inside the map card at ${page.viewportSize().width}px`);
+    };
+    const preview = page.locator('.explorer-preview .world-map-card');
+    const save = async title => {
+      await page.locator('#exp-save-title').fill(title);
+      await button(page, 'Save').click();
+      await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+    };
+    const switchMode = async (scope, to, ready) => {
+      await mapCanvas(scope).evaluate(el => { el.dataset.keptMapCanvas = 'true'; });
+      await mapMode(scope, to).click();
+      await ready(scope);
+      assert.equal(await mapMode(scope, to).getAttribute('aria-pressed'), 'true');
+      assert.equal(await mapCanvas(scope).getAttribute('data-kept-map-canvas'), 'true');
+    };
+
+    await readyCountries(preview);
+    assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), 'World Photo Coverage');
+    await checkHeader(preview);
+    await page.setViewportSize({ width: 320, height: 844 });
+    await checkHeader(preview);
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await save('Coverage A');
+    await switchMode(preview, 'Clusters', readyClusters);
+    await switchMode(preview, 'Countries', readyCountries);
+    await switchMode(preview, 'Clusters', readyClusters);
+    await save('Coverage B');
+
+    await page.getByRole('link', { name: 'Custom Board', exact: true }).click();
+    const saved = title => page.locator('section.world-map-card').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    });
+    const country = saved('Coverage A');
+    const clusters = saved('Coverage B');
+    await readyCountries(country);
+    await readyClusters(clusters);
+    await mapCanvas(country).waitFor();
+    await switchMode(clusters, 'Countries', readyCountries);
+    await switchMode(clusters, 'Clusters', readyClusters);
+
+    await page.evaluate(async () => {
+      const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+      const calls = window.areaQueries = [];
+      const queryExplorer = duckdbEngine.queryExplorer.bind(duckdbEngine);
+      duckdbEngine.queryExplorer = (config, filters, ...args) => {
+        if (config.chartType === 'world_map') calls.push({ mode: 'choropleth', bounds: filters.locationBounds });
+        return queryExplorer(config, filters, ...args);
+      };
+      for (const method of ['queryGpsViewSummary', 'queryGpsPoints']) {
+        const query = duckdbEngine[method].bind(duckdbEngine);
+        duckdbEngine[method] = (filters, ...args) => {
+          calls.push({ mode: 'gps', bounds: filters.locationBounds });
+          return query(filters, ...args);
+        };
+      }
+    });
+    const initial = { country: await zoom(country), clusters: await zoom(clusters) };
+    await button(country, 'Zoom in map').click();
+    await page.waitForFunction(({ node, previous }) => Number(node.dataset.zoom) > Number(previous), {
+      node: await country.locator('.gps-map-stage').elementHandle(), previous: initial.country,
+    });
+    const filterView = button(country, 'Filter catalog to items in current map view');
+    await filterView.and(page.locator(':enabled')).waitFor();
+    assert.ok(Number(await zoom(country)) > Number(initial.country));
+    assert.equal(await zoom(clusters), initial.clusters);
+    assert.deepEqual(await page.evaluate(() => window.areaQueries), []);
+
+    await filterView.click();
+    await page.waitForFunction(() =>
+      ['choropleth', 'gps'].every(mode => window.areaQueries.some(call => call.mode === mode && call.bounds))
+    );
+    const urlFilters = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+    assert.ok(urlFilters().has('bbox'));
+    assert.equal(urlFilters().get('country'), 'United Kingdom');
+    const clear = button(clusters, 'Clear map viewport location filter');
+    await clear.click();
+    await page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('bbox'));
+    assert.equal(urlFilters().get('country'), 'United Kingdom');
+    await readyCountries(country);
+    await readyClusters(clusters);
+
+    // Repacking the Board replaces the row elements. Retain the position
+    // with the chart ID, without writing it into the saved card.
+    await button(country, 'Move Coverage A up').click();
+    await readyCountries(country);
+    await filterView.and(page.locator(':enabled')).waitFor();
+    await page.reload();
+    await readyCountries(country);
+    await readyClusters(clusters);
+    await filterView.and(page.locator(':disabled')).waitFor();
+
+    for (const card of [country, clusters]) {
+      await checkHeader(card);
+    }
+    await page.setViewportSize({ width: 320, height: 844 });
+    for (const card of [country, clusters]) {
+      await checkHeader(card);
+    }
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} hands a zoomed Travel cluster view to Explorer without saving the camera`, async t => {
+    const canvas = renderer === 'ECharts';
+    const { page, errors } = await mapPage(t, canvas);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await page.goto(origin + '/#/travel?sample=1&v.map=gps&v.view=49,56,-5,2');
+    const ready = () => page.locator('.world-map-card .card-subtitle').filter({ hasText: /items? in view/ }).waitFor();
+    await ready();
+    await button('Open World Photo Coverage in Chart Explorer').click();
+    const preview = page.locator('.explorer-preview .world-map-card');
+    await preview.waitFor();
+    await ready();
+    const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+    assert.equal(params.get('e.type'), 'gps_clusters');
+    assert.equal(params.get('e.alt.type'), 'world_map');
+    assert.equal(params.has('bbox') || params.has('v.view'), false);
+    assert.equal(await button('Clusters').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#exp-metric, #exp-x-dim, #exp-sort, #exp-breakdown').count(), 0);
+    assert.equal(await button('Download underlying data as CSV').count(), 0);
+    const filter = button('Filter catalog to items in current map view');
+    await filter.and(page.locator(':enabled')).waitFor();
+    await filter.click();
+    const [south, north, west, east] = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('bbox').split(',').map(Number);
+    assert.ok(south < 52 && north > 52 && west < -1 && east > -1 && east - west < 60, [south, north, west, east]);
+    await button('Clear map viewport location filter').click();
+    await preview.getByRole('button', { name: 'Countries', exact: true }).click();
+    await button('Download underlying data as CSV').and(page.locator(':enabled')).waitFor();
+    await button('Show underlying data table').click();
+    await page.locator('.explorer-preview table tbody tr').first().waitFor();
+    assert.deepEqual(errors, []);
+  });
+}

@@ -1,4 +1,4 @@
-import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SortOrder } from '../types/photo';
+import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder, SortOrder } from '../types/photo';
 import type { SelectOptionGroup } from './selectDropdownState';
 import { METRIC_DEFINITIONS } from './metrics';
 
@@ -43,6 +43,7 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
     options: [
       { value: 'line', label: 'Line', keywords: ['trend', 'median', 'series'] },
       { value: 'area', label: 'Area', keywords: ['distribution', 'median', 'filled'] },
+      { value: 'scatter', label: 'Scatter Plot', keywords: ['comparison', 'points', 'correlation', 'crop'] },
     ],
   },
   {
@@ -53,6 +54,7 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
       { value: 'treemap', label: 'Treemap', keywords: ['hierarchy', 'proportion'] },
       { value: 'heatmap', label: '2D Heatmap', keywords: ['matrix', 'grid', 'x y'] },
       { value: 'world_map', label: 'World Map', keywords: ['geo', 'country', 'choropleth'] },
+      { value: 'gps_clusters', label: 'GPS Clusters', keywords: ['geo', 'locations', 'coordinates', 'map'] },
     ],
   },
   {
@@ -181,6 +183,15 @@ function metricOption(value: MetricKey, keywords: string[]) {
   return { value, label: METRIC_DEFINITIONS[value].label, keywords };
 }
 
+export const CROP_METRICS: SelectOptionGroup<MetricKey> = {
+  id: 'crop', label: 'Crop & Framing',
+  options: [
+    metricOption('crop_rate', ['cropping', 'percent']),
+    metricOption('avg_frame_retained_pct', ['cropping', 'retention']),
+    metricOption('cropped_count', ['cropping', 'total']),
+  ],
+};
+
 export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
   {
     id: 'volume',
@@ -216,24 +227,79 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
   },
 ];
 
-export const SORT_ORDER_GROUPS: SelectOptionGroup<SortOrder>[] = [
-  {
-    id: 'metric',
-    label: 'By Metric Value',
+const METRIC_ORDER: SelectOptionGroup<SortOrder> = {
+  id: 'metric', label: 'By Metric Value',
+  options: [
+    { value: 'metric_desc', label: 'Metric Descending', keywords: ['highest', 'top'] },
+    { value: 'metric_asc', label: 'Metric Ascending', keywords: ['lowest', 'bottom'] },
+  ],
+};
+
+// Only describe text sorts as alphabetic. Ranges and calendar labels
+// follow their underlying values, and some categories have a fixed order.
+const NAME_DIMENSIONS = new Set<DimensionKey>([
+  'camera', 'camera_brand', 'camera_type', 'camera_mount', 'lens', 'lens_brand', 'lens_trait',
+  'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'color_label',
+  'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
+  'crop_status', 'keyword', 'collection',
+]);
+
+export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
+  return dimension !== 'none' && NAME_DIMENSIONS.has(dimension);
+}
+
+function dimensionLabels(dimension: DimensionKey | 'none') {
+  if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
+  if (dimension === 'year' || dimension === 'year_month') return ['Oldest first', 'Newest first'];
+  return ['Ascending', 'Descending'];
+}
+
+function frequencyOrder(useMetric: boolean): SelectOptionGroup<SortOrder> {
+  return {
+    id: 'frequency', label: 'By Frequency',
     options: [
-      { value: 'metric_desc', label: 'Metric Descending', keywords: ['highest', 'top'] },
-      { value: 'metric_asc', label: 'Metric Ascending', keywords: ['lowest', 'bottom'] },
+      {
+        value: useMetric ? 'metric_desc' : 'frequency_desc', label: 'Most frequent first',
+        keywords: ['count', 'volume', 'top', 'descending'],
+      },
+      {
+        value: useMetric ? 'metric_asc' : 'frequency_asc', label: 'Least frequent first',
+        keywords: ['count', 'volume', 'ascending'],
+      },
     ],
-  },
-  {
-    id: 'dimension',
-    label: 'By Dimension Order',
+  };
+}
+
+function dimensionOrder(xDim: DimensionKey | 'none'): SelectOptionGroup<SortOrder> {
+  const [ascending, descending] = dimensionLabels(xDim);
+  return {
+    id: 'dimension', label: 'By Dimension',
     options: [
-      { value: 'dim_asc', label: 'Dimension Ascending', keywords: ['chronological', 'a-z', 'ascending'] },
-      { value: 'dim_desc', label: 'Dimension Descending', keywords: ['reverse', 'z-a', 'newest'] },
+      { value: 'dim_asc', label: ascending, keywords: ['chronological', 'a-z', 'ascending'] },
+      { value: 'dim_desc', label: descending, keywords: ['reverse', 'z-a', 'descending'] },
     ],
-  },
-];
+  };
+}
+
+export function primaryOrderGroups({ xDim, metric }: ExplorerChartConfig): SelectOptionGroup<SortOrder>[] {
+  const dimension = dimensionOrder(xDim);
+  const kind = METRIC_DEFINITIONS[metric]?.kind;
+  if (kind === 'running') return [dimension];
+  if (kind === 'count' || kind === 'share') return [frequencyOrder(true), dimension];
+  return [METRIC_ORDER, frequencyOrder(false), dimension];
+}
+
+export function seriesOrderGroups(dimension: ExplorerChartConfig['breakdownDim']): SelectOptionGroup<SeriesOrder>[] {
+  const [ascending, descending] = dimensionLabels(dimension);
+  return [{
+    id: 'series-order', label: 'Series Order',
+    options: [
+      { value: 'dim_asc', label: ascending },
+      { value: 'dim_desc', label: descending },
+      { value: 'frequency', label: 'Most frequent first' },
+    ],
+  }];
+}
 
 export const DIMENSION_LABELS = new Map<DimensionKey, string>(
   DIMENSION_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
@@ -251,4 +317,4 @@ export const DIMENSIONS = values(DIMENSION_GROUPS);
 export const RETIRED_PROJECTION = 'lens_projection' as DimensionKey;
 export const READABLE_DIMENSIONS = [...DIMENSIONS, RETIRED_PROJECTION];
 export const METRICS = values(METRIC_GROUPS);
-export const SORT_ORDERS = values(SORT_ORDER_GROUPS);
+export const SORT_ORDERS = values([METRIC_ORDER, frequencyOrder(false), dimensionOrder('none')]);

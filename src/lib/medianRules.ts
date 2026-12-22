@@ -29,7 +29,7 @@ export function medianOption(config: MedianConfig): 'x' | 'y' | undefined {
   if (chartType !== 'line' && chartType !== 'area') return;
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return;
   if (METRIC_DEFINITIONS[metric].kind === 'measurement') return 'y';
-  if (!isPhotoFrequencyMetric(metric) || sortOrder?.startsWith('metric_')) return;
+  if (!isPhotoFrequencyMetric(metric) || (sortOrder && !sortOrder.startsWith('dim_'))) return;
   if (xDim === undefined || ORDERED_AREA_MEDIAN_DIMS.has(xDim)) return 'x';
 }
 

@@ -12,16 +12,16 @@ interface ViewProps {
 }
 
 interface SwitchProps {
+  ariaLabel?: string;
   config: ExplorerChartConfig;
   onSelect: (index: number) => void;
 }
 
-// Preview and Board only need a switch when there are choices.
-export function ChartViewSwitch({ config, onSelect }: SwitchProps) {
+export function ChartViewSwitch({ config, onSelect, ariaLabel = 'Chart view' }: SwitchProps) {
   const views = config.viewSwitch;
   if (!views || views.labels.length === 1) return null;
   return (
-    <div className="segmented chart-view-switch" role="group" aria-label="Chart view">
+    <div className="segmented chart-view-switch" role="group" aria-label={ariaLabel}>
       {views.labels.map((name, index) => (
         <button
           type="button" key={index} aria-pressed={views.active === index}
@@ -31,7 +31,7 @@ export function ChartViewSwitch({ config, onSelect }: SwitchProps) {
             // keyboard focus inside this card when React replaces the panel.
             if (e.detail === 0) {
               const button = e.currentTarget;
-              const owner = button.closest('.explorer-preview, .custom-board-slot');
+              const owner = button.closest('.explorer-preview, .custom-board-slot, .dashboard-chart-slot, [data-chart-view-owner]');
               requestAnimationFrame(() => {
                 if (!button.isConnected && document.activeElement === document.body) {
                   owner?.querySelector<HTMLElement>('.chart-view-switch [aria-pressed="true"]')?.focus();
@@ -128,12 +128,15 @@ export function ViewName({ config, onChange }: ViewProps) {
   const field = useRef<HTMLInputElement>(null);
   const views = config.viewSwitch;
   const name = views ? views.labels[views.active] : DEFAULT_VIEW_LABELS[0];
+  const canRename = (views?.labels.length ?? 1) > 1;
+  const hasDefaultName = DEFAULT_VIEW_LABELS.includes(name);
+  const inputValue = hasDefaultName ? '' : name;
 
   // Back can restore a different chart with the same tab name. Never
   // commit a pending draft to that chart or discard Forward on blur.
   useEffect(() => {
     function discard() {
-      if (field.current) field.current.value = name;
+      if (field.current) field.current.value = inputValue;
       setWarning('');
     }
     window.addEventListener('popstate', discard);
@@ -142,24 +145,25 @@ export function ViewName({ config, onChange }: ViewProps) {
       window.removeEventListener('popstate', discard);
       window.removeEventListener('hashchange', discard);
     };
-  }, [name]);
+  }, [inputValue]);
 
   return (
     <div className="form-group">
       <div className="explorer-setting-row">
         <label htmlFor="exp-view-name">View name</label>
         <input
-          id="exp-view-name" ref={field} type="text" defaultValue={name} maxLength={VIEW_LABEL_LENGTH}
+          id="exp-view-name" ref={field} type="text" defaultValue={inputValue}
+          placeholder={hasDefaultName ? name : undefined} maxLength={VIEW_LABEL_LENGTH} disabled={!canRename}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Escape') e.currentTarget.value = name;
+            if (e.key === 'Escape') e.currentTarget.value = inputValue;
             if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
           }}
           onBlur={e => {
             // Commit once per edit so Back never walks through keystrokes.
-            const label = e.currentTarget.value.trim();
+            const label = e.currentTarget.value.trim() || (hasDefaultName ? name : '');
             const next = renameChartView(config, label);
-            e.currentTarget.value = next === config ? name : label;
+            e.currentTarget.value = next === config ? inputValue : label;
             if (next === config && label !== name) {
               setWarning('Use a unique, nonempty name. The previous label was kept.');
               return;

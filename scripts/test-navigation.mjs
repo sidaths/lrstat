@@ -47,6 +47,16 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
+async function trackExplorerQueries(page) {
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    window.explorerQueries = 0;
+    duckdbEngine.queryExplorer = (...args) => { window.explorerQueries++; return query(...args); };
+  });
+  return () => page.evaluate(() => window.explorerQueries);
+}
+
 for (const path of ['privacy.html', 'terms.html']) {
   test(`${path} keeps its visible theme icon, label and workspace in sync`, async t => {
     const page = await start(t, path);
@@ -808,22 +818,43 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
   await selected('Count');
   await button(page, 'Show underlying data table').click();
-  const rows = page.locator('.explorer-layout table tbody');
-  await rows.locator('tr').first().waitFor();
-  const counts = await rows.textContent();
+  const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
+  const rows = table.locator('tbody tr');
+  const readRows = () => rows.evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+  await rows.first().waitFor();
+  await table.getByRole('columnheader', { name: 'Item Count', exact: true }).waitFor();
+  const counts = await readRows();
+  const asNumber = value => Number(value.replaceAll(',', ''));
+  const totals = new Map();
+  for (const row of counts) {
+    assert.equal(row.length, 3);
+    const [lens, , count] = row;
+    assert.match(count, /^[\d,]+$/);
+    totals.set(lens, (totals.get(lens) ?? 0) + asNumber(count));
+  }
   const original = hash(page);
   await page.evaluate(() => window.__lrstatPerf.reset());
   await button(scale, '100%').click();
   await selected('100%');
   const normalized = hash(page);
   assert.equal(normalized, original.replace('stacked_hbar', 'stacked_hbar_100'));
-  assert.equal(await rows.textContent(), counts);
+  await table.getByRole('columnheader', { name: '% within lens', exact: true }).waitFor();
+  const shares = await readRows();
+  assert.equal(shares.length, counts.length);
+  for (const [index, [lens, camera, share, population]] of shares.entries()) {
+    const [countLens, countCamera, count] = counts[index];
+    assert.deepEqual([lens, camera], [countLens, countCamera]);
+    const total = totals.get(lens);
+    assert.equal(population, `${count} of ${total.toLocaleString('en-US')}`);
+    assert.ok(Math.abs(asNumber(share) - 100 * asNumber(count) / total) < 0.0051, share);
+  }
   assert.equal(await scale.evaluate(el => el.closest('.card-toolbar').scrollWidth <= el.closest('.card-toolbar').clientWidth), true);
   const queries = await page.evaluate(() => window.__lrstatPerf.getReport().queries);
   assert.equal(queries.filter(q => q.name.startsWith('explorer:')).length, 0);
   await page.goBack();
   await selected('Count');
   assert.equal(hash(page), original);
+  assert.deepEqual(await readRows(), counts);
   await page.goForward();
   assert.equal(hash(page), normalized);
   // The diagnostics overlay obscures Save at phone widths. Reload the
@@ -839,6 +870,40 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   assert.equal(hash(page), normalized);
 });
 
+test('Overview opens with all years and an independent camera limit in Explorer', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await button(page, 'Open Shots per Year by Camera Model in Chart Explorer').click();
+  const categories = page.getByRole('group', { name: 'Category limit mode' });
+  const all = categories.getByRole('button', { name: 'All', pressed: true });
+  const series = page.getByRole('slider', { name: 'Top series' });
+  const years = page.getByRole('slider', { name: 'Top categories' });
+  await all.waitFor();
+  assert.equal(await series.inputValue(), '10');
+  assert.equal(await years.count(), 0);
+  await button(page, 'Show underlying data table').click();
+  const rows = page.locator('.explorer-preview tbody tr td:first-child');
+  const displayed = async () => {
+    await rows.first().waitFor();
+    return [...new Set(await rows.allTextContents())];
+  };
+  const original = await displayed();
+  assert.ok(original.length > 1);
+  await button(categories, 'Top N').click();
+  await years.press('Home');
+  assert.deepEqual(await displayed(), original.slice(0, 1));
+  assert.equal(await series.inputValue(), '10');
+  assert.match(hash(page), /e\.xtop=1(?:&|$)/);
+  await button(categories, 'Percentile').click();
+  await page.getByRole('slider', { name: 'Category coverage' }).press('Home');
+  await page.reload();
+  assert.equal(await page.getByRole('slider', { name: 'Category coverage' }).inputValue(), '50');
+  await button(categories, 'All').click();
+  await all.waitFor();
+  await button(page, 'Show underlying data table').click();
+  assert.deepEqual(await displayed(), original);
+  assert.doesNotMatch(hash(page), /e\.xtop=/);
+});
+
 test('Explorer offers a vertical scale only for counts with a breakdown', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const scale = page.getByRole('group', { name: 'Stack scale' });
@@ -846,12 +911,68 @@ test('Explorer offers a vertical scale only for counts with a breakdown', async 
   assert.match(hash(page), /e.type=stacked_bar(?:&|$)/);
   await button(scale, '100%').click();
   assert.doesNotMatch(hash(page), /e.type=/); // Vertical 100% is the default.
-  for (const state of ['e.type=stacked_bar&e.by=none', 'e.m=pct', 'e.m=total_megapixels']) {
+  for (const state of [
+    'e.type=stacked_bar&e.by=none', 'e.type=stacked_bar&e.by=none&e.m=pct', 'e.m=total_megapixels',
+  ]) {
     await page.goto(origin + '/#/explorer?sample=1&' + state);
     await scale.waitFor({ state: 'hidden' });
     await page.locator('.explorer-layout .chart-host').waitFor();
     assert.equal(await page.locator('.explorer-layout .error-banner').count(), 0);
   }
+});
+
+test('Explorer opens legacy 100% stacks as counts and shows percentages alone in the tooltip', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.by=focal_length_35mm_bucket' +
+    '&e.m=pct&e.top=8&e.sort=metric_desc&e.view=1&e.n=1&e.label1=Line');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
+  await selected('100%');
+  const metric = button(page, 'Metric');
+  await metric.click();
+  const options = page.getByRole('listbox', { name: 'Metric', exact: true });
+  await options.getByRole('option', { name: 'Photo Count', selected: true, exact: true }).waitFor();
+  const withinYear = options.getByRole('option', { name: /^% within year\b/ });
+  assert.equal(await withinYear.count(), 0);
+  await page.keyboard.press('Escape');
+  await options.waitFor({ state: 'hidden' });
+
+  const plot = page.locator('.explorer-preview .chart-host');
+  await plot.scrollIntoViewIfNeeded();
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const hoveredBar = await page.waitForFunction(({ el, echarts }) => {
+    const chart = echarts.getInstanceByDom(el);
+    const option = chart?.getOption();
+    const series = option?.series;
+    const years = option?.yAxis?.[0]?.data;
+    if (!series?.length || !years?.length || !chart.getZr().animation.isFinished()) return false;
+    const dataIndex = years.findIndex((_, i) => series.filter(s => s.data[i] > 0).length > 1);
+    if (dataIndex < 0) return false;
+    const seriesIndex = series.findIndex(s => s.data[dataIndex] > 0);
+    chart.dispatchAction({ type: 'showTip', seriesIndex, dataIndex });
+    return series.filter(s => s.data[dataIndex] > 0).map(s => [s.name, s.data[dataIndex]]);
+  }, { el: await plot.elementHandle(), echarts });
+  const tooltip = plot.locator('.chart-axis-tooltip');
+  const footer = tooltip.getByText('Total', { exact: true }).locator('..');
+  await footer.waitFor();
+  assert.match(await footer.innerText(), /^Total\s+100%$/);
+  for (const [name, share] of await hoveredBar.jsonValue()) {
+    const row = tooltip.getByText(name, { exact: true }).locator('..');
+    const displayed = share.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
+    assert.equal((await row.innerText()).trim().split(/\s+/).at(-1), displayed);
+  }
+  assert.doesNotMatch(await tooltip.innerText(), /\bof [\d,]+ photos?\b/i);
+  await echarts.dispose();
+
+  await button(scale, 'Count').click();
+  await selected('Count');
+  assert.match(hash(page), /e\.type=stacked_hbar(?:&|$)/);
+  await button(page, 'Chart Type').click();
+  await page.getByRole('option', { name: 'Bar (Vertical)', exact: true }).click();
+  await scale.waitFor({ state: 'hidden' });
+  await metric.click();
+  await withinYear.click();
+  assert.match(hash(page), /e\.m=pct(?:&|$)/);
 });
 
 test('Explorer rate switches keep stars and flags separate on return to Culling', async t => {
@@ -1618,12 +1739,14 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   const prev = button(page, 'Previous preset page');
   await pager.waitFor();
   for (let i = 0; i < 3 && await next.isEnabled(); i++) await next.click();
-  const late = await page.locator('.preset-chip:not(.is-active)').first().innerText();
+  const late = await page.locator('.preset-chip:not(.is-active)').first().locator('span').first().innerText();
   const latePage = await pager.innerText();
   for (let i = 0; i < 3 && await prev.isEnabled(); i++) await prev.click();
   assert.equal(await button(page, late).count(), 0);
   await selectPreset(page, late);
-  const selected = p => p.locator('.preset-chip[aria-pressed=true]').filter({ hasText: late }).waitFor();
+  const selected = p => p.locator('.preset-list').getByRole('button', {
+    name: late, pressed: true, exact: true,
+  }).waitFor();
   await selected(page);
   const route = hash(page);
   await prev.click();
@@ -1636,6 +1759,353 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   await page.reload();
   await selected(page);
   await selected(await start(t, route));
+});
+
+test('a Quick Preset replaces the whole chart only after confirmation', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2025-2026&e.view=1&e.label1=Camera+mix&e.label2=Lens+picks' +
+    '&e.alt.type=hbar&e.alt.x=lens&e.alt.by=none&e.alt.m=pick_rate&e.alt.sort=metric_desc&e.alt.top=15');
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const tabs = editor.getByRole('tab');
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true });
+  const viewName = page.getByRole('textbox', { name: 'View name' });
+  const title = page.getByRole('textbox', { name: 'Card title' });
+  const width = button(page, 'Saved card width');
+  const height = button(page, 'Saved card height');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const showTable = button(page, 'Show underlying data table');
+  const hideTable = button(page, 'Hide underlying data table');
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+
+  await editor.getByRole('tab', { name: 'Lens picks' }).click();
+  await button(rate, '3★+').click();
+  await viewName.fill('Lens ratings');
+  await viewName.press('Enter');
+  await title.fill('My camera and lens chart');
+  await width.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await height.click();
+  await page.getByRole('option', { name: 'Full Height', exact: true }).click();
+  await showTable.click();
+  const previous = hash(page);
+  const checkDraft = async () => {
+    assert.equal(hash(page), previous);
+    await selectedTab('Lens ratings').waitFor();
+    assert.deepEqual(await tabs.allTextContents(), ['Camera mix', 'Lens ratings']);
+    await rate.getByRole('button', { name: '3★+', pressed: true, exact: true }).waitFor();
+    assert.equal(await title.inputValue(), 'My camera and lens chart');
+    assert.equal(await width.innerText(), '2/3 Width');
+    assert.equal(await height.innerText(), 'Full Height');
+    await hideTable.waitFor();
+  };
+
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Keep editing').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await checkDraft();
+  await selectPreset(page, 'Photo Locations');
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await checkDraft();
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Load preset').click();
+
+  await selectedTab('World Map').waitFor();
+  assert.deepEqual(await tabs.allTextContents(), ['World Map', 'Country Table', 'City Treemap']);
+  assert.equal(await viewName.inputValue(), 'World Map');
+  assert.equal(await button(page, 'Chart Type').innerText(), 'World Map');
+  assert.equal(await title.inputValue(), '');
+  assert.equal(await width.innerText(), '1/2 Width');
+  assert.equal(await height.innerText(), '1/2 Height');
+  await showTable.waitFor();
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('y'), '2025-2026');
+  assert.equal(params.get('e.view'), '1');
+});
+
+test('a delayed Explorer save leaves a replacement preset and its new title alone', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const title = page.getByRole('textbox', { name: 'Card title' });
+  const width = button(page, 'Saved card width');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await title.fill('My comparison');
+  await width.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+
+  await page.evaluate(() => new Promise(ready => {
+    void navigator.locks.request('lrstat.workspace.v1', () => new Promise(release => {
+      window.releaseWorkspace = release;
+      ready();
+    }));
+  }));
+  try {
+    await button(page, 'Save').click();
+    await selectPreset(page, 'Pick Rate by Lens');
+    await button(dialog, 'Load preset').click();
+    await page.getByRole('group', { name: 'Culling rate' }).waitFor();
+    assert.equal(await title.inputValue(), '');
+    // The same text now belongs to a different draft.
+    await title.fill('My comparison');
+  } finally {
+    await page.evaluate(() => window.releaseWorkspace());
+  }
+  await page.getByRole('button', { name: 'Save', exact: true, disabled: false }).waitFor();
+  const card = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).savedCharts.at(-1));
+  assert.equal(card.title, 'My comparison');
+  assert.equal(card.width, 'two_thirds');
+  assert.equal(await title.inputValue(), 'My comparison');
+  assert.equal(await width.innerText(), '1/2 Width');
+
+  // Clearing the new title leaves the untouched preset at its default size.
+  await title.clear();
+  await selectPreset(page, 'Photo Locations');
+  await dialog.or(button(page, 'World Map')).waitFor();
+  assert.equal(await dialog.count(), 0);
+});
+
+test('switching a preset view and saving edits both allow loading a preset without a warning', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.type=stacked_hbar&e.x=lens&e.top=4');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
+  const preview = page.getByRole('group', { name: 'Chart view' });
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+  const selectedPreset = page.locator('.preset-list').getByRole('button', {
+    name: 'Photo Locations', pressed: true, exact: true,
+  });
+
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map');
+  await button(preview, 'Country Table').click();
+  await selectedTab('Country Table');
+  await page.getByRole('columnheader', { name: 'Country', exact: true }).waitFor();
+  await selectedPreset.waitFor();
+  await button(preview, 'City Treemap').click();
+  await selectedTab('City Treemap');
+  assert.equal(await button(page, 'Chart Type').innerText(), 'Treemap');
+  await selectPreset(page, 'Pick Rate by Lens');
+  await selectedTab('View 1');
+  await preview.waitFor({ state: 'hidden' });
+  assert.equal(await dialog.count(), 0);
+  await rate.getByRole('button', { name: 'Picks', pressed: true, exact: true }).waitFor();
+
+  await button(rate, '3★+').click();
+  await button(page, 'Add view').click();
+  await selectedTab('View 2');
+  await button(preview, 'View 1').click();
+  await selectedTab('View 1');
+  const title = 'Saved lens ratings';
+  await page.getByRole('textbox', { name: 'Card title' }).fill(title);
+  await button(page, 'Saved card width').click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+  await page.goBack();
+  await selectedTab('View 2');
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map');
+  assert.equal(await dialog.count(), 0);
+  await link(page, 'Custom Board').click();
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+});
+
+test('Back restores the preset warning only for entries with unsaved changes', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const draft = page.getByRole('group', { name: 'Stack scale' });
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(draft, 'Count').click();
+  const edited = hash(page);
+  await link(page, 'Overview').click();
+  await link(page, 'Chart Explorer').click();
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Load preset').click();
+  await button(page, 'World Map').waitFor();
+  await page.goBack();
+  await draft.waitFor();
+  assert.equal(hash(page), edited);
+  await selectPreset(page, 'Photo Locations');
+  await dialog.waitFor();
+  assert.equal(await button(dialog, 'Keep editing').and(page.locator(':focus')).count(), 1);
+  await page.goForward();
+  await dialog.waitFor({ state: 'hidden' });
+  await button(page, 'World Map').waitFor();
+  await selectPreset(page, 'Shooting Rhythm');
+  await button(page, 'Day × Hour').waitFor();
+  await page.goBack();
+  await button(page, 'World Map').waitFor();
+  await selectPreset(page, 'Pick Rate by Lens');
+  await page.getByRole('group', { name: 'Culling rate' }).waitFor();
+});
+
+test('Forward to a saved panel stays clean after visiting an earlier draft', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const selected = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
+  await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
+  const earlierDraft = hash(page);
+  await button(page, 'Add view').click();
+  await selected('View 2');
+  const savedPanel = hash(page);
+  await editor.getByRole('tab', { name: 'View 1', exact: true }).click();
+  await button(page, 'Save').click();
+  await page.getByText(/Saved .* to Custom Board/).waitFor();
+
+  // Saved tabs remain clean across a reload, even if an older entry
+  // still carries the draft comparison from before the save.
+  await page.reload();
+  await selected('View 1');
+  await page.goBack();
+  await selected('View 2');
+  assert.equal(hash(page), savedPanel);
+  await page.goBack();
+  await selected('View 1');
+  assert.equal(hash(page), earlierDraft);
+  await selectPreset(page, 'Photo Locations');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(dialog, 'Keep editing').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.goForward();
+  await selected('View 2');
+  assert.equal(hash(page), savedPanel);
+
+  await selectPreset(page, 'Photo Locations');
+  assert.equal(await page.getByRole('dialog', { name: 'Replace unsaved chart?' }).count(), 0);
+  await selected('World Map');
+});
+
+for (const [description, edit] of [
+  ['a chart setting', page => button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click()],
+  ['a view name', page => page.getByRole('textbox', { name: 'View name' }).fill('Renamed view')],
+  ['the card title', page => page.getByRole('textbox', { name: 'Card title' }).fill('My draft')],
+  ['the saved card size', async page => {
+    await button(page, 'Saved card width').click();
+    await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  }],
+]) {
+  test(`a Quick Preset warns when only ${description} has changed`, async t => {
+    const page = await start(t, '#/explorer?sample=1&e.view=1');
+    await edit(page);
+    await selectPreset(page, 'Photo Locations');
+    const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+    await dialog.waitFor();
+    await button(dialog, 'Keep editing').click();
+    await dialog.waitFor({ state: 'hidden' });
+  });
+}
+
+test('Most frequent first ranks cameras by volume and leaves focal ranges in ascending order', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
+    '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=10&e.view=1&e.n=1&e.label1=Line');
+  const order = button(page, 'Sort Order');
+  const series = button(page, 'Series Order');
+  await order.waitFor();
+  assert.equal(await order.innerText(), 'Alphabetic A–Z');
+  await order.click();
+  await page.getByRole('option', { name: 'Most frequent first', exact: true }).click();
+  assert.match(hash(page), /e\.sort=metric_desc/);
+  // This sample has seven camera models. Select three to check which
+  // ones make the cutoff, even though every stack adds up to 100%.
+  const limit = page.getByRole('slider', { name: 'Top categories' });
+  await limit.press('Home');
+  await limit.press('ArrowRight');
+  await limit.press('ArrowRight');
+  await page.reload();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const result = await page.waitForFunction(({ echarts }) => {
+    const host = document.querySelector('.explorer-preview .chart-host');
+    const opt = host && echarts.getInstanceByDom(host)?.getOption();
+    if (opt?.yAxis?.[0]?.data?.length !== 3 || !opt.series?.length) return false;
+    // Horizontal bar labels run bottom to top in ECharts' option.
+    return { cameras: [...opt.yAxis[0].data].reverse(), bands: opt.series.map(s => s.name) };
+  }, core);
+  const { cameras, bands } = await result.jsonValue();
+  assert.deepEqual(cameras, ['Canon EOS 5D Mark IV', 'Sony α7R III', 'Fujifilm X100F']);
+  assert.equal(await order.innerText(), 'Most frequent first');
+  assert.equal(await series.innerText(), 'Ascending');
+  assert.deepEqual(bands, [...bands].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)));
+  await series.click();
+  await page.getByRole('option', { name: 'Descending', exact: true }).click();
+  assert.equal(await order.innerText(), 'Most frequent first');
+  await order.click();
+  await page.getByRole('option', { name: 'Alphabetic Z–A', exact: true }).click();
+  assert.equal(await series.innerText(), 'Descending');
+  await core.dispose();
+});
+
+test('Changing Metric keeps the most frequent cameras until the sort changes', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=hbar&e.x=camera&e.by=none&e.top=3&e.sort=metric_desc');
+  const choose = async (control, option) => {
+    await button(page, control).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await button(page, 'Show underlying data table').click();
+  const table = page.getByRole('region', { name: 'Underlying data' });
+  const cameras = table.locator('tbody td:first-child');
+  await cameras.first().waitFor();
+  const frequent = await cameras.allTextContents();
+  assert.deepEqual(frequent, ['Canon EOS 5D Mark IV', 'Sony α7R III', 'Fujifilm X100F']);
+  await choose('Metric', 'Pick Rate (%)');
+  assert.equal(await button(page, 'Sort Order').innerText(), 'Most frequent first');
+  assert.match(hash(page), /e\.sort=frequency_desc/);
+  await table.getByRole('columnheader', { name: 'Pick Rate (%)', exact: true }).waitFor();
+  await cameras.first().waitFor();
+  assert.deepEqual(await cameras.allTextContents(), frequent);
+  await choose('Sort Order', 'Metric Descending');
+  await cameras.first().waitFor();
+  assert.notDeepEqual(await cameras.allTextContents(), frequent);
+});
+
+test('Series Order rearranges focal ranges without changing cameras, percentages or queries', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
+    '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=25&e.view=1&e.n=1&e.label1=Line');
+  const order = button(page, 'Series Order');
+  const choose = async label => {
+    await order.click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+  };
+  const stack = async (host, first) => {
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    const chart = await page.waitForFunction(({ el, first, core: { echarts } }) => {
+      const option = echarts.getInstanceByDom(el)?.getOption();
+      if (option?.series?.[0]?.name !== first) return false;
+      return {
+        cameras: option.yAxis[0].data,
+        bands: option.series.map(s => s.name),
+        values: Object.fromEntries(option.series.map(s => [s.name, s.data])),
+      };
+    }, { el: await host.elementHandle(), first, core });
+    await core.dispose();
+    return chart.jsonValue();
+  };
+  const plot = page.locator('.explorer-preview .chart-host').first();
+  const original = await stack(plot, '0–14 mm');
+  assert.deepEqual(original.bands, [
+    '0–14 mm', '15–24 mm', '25–34 mm', '35–49 mm', '50–69 mm', '70–99 mm', '100–150 mm', '151–200 mm',
+  ]);
+  assert.equal(await order.innerText(), 'Ascending');
+  const queryCount = await trackExplorerQueries(page);
+  await choose('Most frequent first');
+  const frequent = await stack(plot, '25–34 mm');
+  assert.deepEqual(frequent.cameras, original.cameras);
+  assert.deepEqual(frequent.values, original.values);
+  await choose('Descending');
+  const reversed = await stack(plot, '151–200 mm');
+  assert.deepEqual(reversed.bands, [...original.bands].reverse());
+  assert.deepEqual(reversed.cameras, original.cameras);
+  assert.deepEqual(reversed.values, original.values);
+  assert.equal(await queryCount(), 0);
+  assert.match(hash(page), /e\.series=dim_desc/);
+  await page.reload();
+  assert.deepEqual(await stack(plot, '151–200 mm'), reversed);
+  await page.locator('#exp-save-title').fill('Focal ranges');
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
+  assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
+  await button(card, 'Open Focal ranges in Chart Explorer').click();
+  await choose('Ascending');
+  assert.deepEqual(await stack(plot, '0–14 mm'), original);
+  assert.doesNotMatch(hash(page), /e\.series=/);
 });
 
 test('focal coverage names the overlapping unit in the chart, table and CSV', async t => {
@@ -2969,6 +3439,69 @@ test('a lens class and a covered band have different labels, totals and links', 
   }
 });
 
+test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.xtop=3' +
+    '&e.view=1&e.n=4&e.label1=Cameras&e.label2=Picks&e.label3=ISO&e.label4=Years' +
+    '&e.alt.type=bar&e.alt.x=lens&e.alt.m=pick_rate&e.alt2.type=area&e.alt2.x=iso_bucket&e.alt2.by=none');
+  const preview = page.locator('.explorer-preview');
+  const group = name => preview.getByRole('group', { name, exact: true });
+  const views = group('Chart view');
+  const scale = group('Stack scale');
+  const rate = group('Culling rate');
+  await button(scale, '100%').click();
+  await page.evaluate(() => document.fonts.ready);
+
+  for (const width of [1440, 1200, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    // Wait for the navigation labels to finish resizing above the editor.
+    await page.locator('.main-nav').evaluate(async nav => {
+      await Promise.allSettled(nav.getAnimations({ subtree: true }).map(a => a.finished));
+    });
+    await preview.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 120));
+    const start = await views.boundingBox();
+    for (const [label, control] of [['Picks', rate], ['ISO', null], ['Cameras', scale]]) {
+      await button(views, label).click();
+      await views.getByRole('button', { name: label, pressed: true }).waitFor();
+      const box = await views.boundingBox();
+      assert.ok(Math.abs(box.x - start.x) <= 1 && Math.abs(box.y - start.y) <= 1 &&
+        Math.abs(box.width - start.width) <= 1,
+        `${label} at ${width}px moved the views from ${JSON.stringify(start)} to ${JSON.stringify(box)}`);
+      if (control) {
+        const mode = await control.boundingBox();
+        if (width >= 768) assert.ok(mode.x + mode.width <= box.x);
+        else assert.ok(mode.y >= box.y + box.height);
+        assert.ok(await control.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      } else {
+        assert.equal(await scale.count() + await rate.count(), 0);
+      }
+    }
+    await scale.getByRole('button', { name: '100%', pressed: true }).waitFor();
+  }
+});
+
+test('Custom Board reuses counts across scales and series order until a query limit changes', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.n=3&e.alt.type=stacked_bar' +
+    '&e.alt.series=dim_desc&e.alt2.xtop=1');
+  const title = 'Counts by camera';
+  await page.locator('#exp-save-title').fill(title);
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`).waitFor();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const views = card.getByRole('group', { name: 'Chart view' });
+  const shares = card.getByText(/^% within year · \d+ years, stacked with /);
+  await shares.waitFor();
+  const queryCount = await trackExplorerQueries(page);
+  await button(views, 'View 2').click();
+  await card.getByText(/^Photo Count · \d+ years, stacked with /).waitFor();
+  await button(views, 'View 1').click();
+  await shares.waitFor();
+  assert.equal(await queryCount(), 0);
+  await button(views, 'View 3').click();
+  await card.getByText(/^% within year · 1 year, stacked with /).waitFor();
+  assert.equal(await queryCount(), 1);
+});
+
 test('custom chart views keep independent edits, labels and the active view on a saved card', async t => {
   const page = await start(t, '#/explorer?sample=1&y=2025-2026');
   const group = (scope, name) => scope.getByRole('group', { name, exact: true });
@@ -2985,6 +3518,10 @@ test('custom chart views keep independent edits, labels and the active view on a
   const first = 'Camera mix';
   const second = 'Lens ratings';
   const title = 'Camera and lens views';
+  const checkDefaultName = async name => {
+    assert.equal(await viewName.getAttribute('placeholder'), name);
+    assert.equal(await viewName.inputValue(), '');
+  };
   const checkSaveSettings = async () => {
     assert.equal(await saveTitle.inputValue(), title);
     assert.equal(await saveWidth.innerText(), '2/3 Width');
@@ -2993,33 +3530,51 @@ test('custom chart views keep independent edits, labels and the active view on a
 
   await pressed(scale, '100%');
   await tab('View 1', true).waitFor();
-  assert.equal(await viewName.inputValue(), 'View 1');
+  await checkDefaultName('View 1');
+  assert.equal(await viewName.isDisabled(), true);
   await button(page, 'Add view').press('Enter');
   await viewName.and(page.locator(':focus')).waitFor();
   await tab('View 2', true).waitFor();
   await pressed(chartView, 'View 2');
   await pressed(scale, '100%');
 
-  assert.equal(await viewName.inputValue(), 'View 2');
+  await checkDefaultName('View 2');
+  assert.equal(await viewName.evaluate(el => getComputedStyle(el, '::placeholder').opacity), '0');
+  const defaultNameHash = hash(page);
+  await viewName.press('Enter');
+  assert.equal(hash(page), defaultNameHash);
+  assert.equal(await page.getByText(/previous label was kept/).count(), 0);
+  await viewName.fill('Discarded name');
+  await viewName.press('Escape');
+  await checkDefaultName('View 2');
+  assert.equal(hash(page), defaultNameHash);
   await viewName.fill(second);
+  assert.equal(await viewName.evaluate(el =>
+    getComputedStyle(el).color === getComputedStyle(el.closest('.card').querySelector('h3')).color), true);
   await viewName.press('Enter');
   await tab('View 1').click();
-  assert.equal(await viewName.inputValue(), 'View 1');
+  await checkDefaultName('View 1');
   await viewName.fill(first);
   await viewName.press('Tab');
   await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
   await pressed(chartView, first);
-  const presets = page.getByRole('region', { name: 'Quick Presets' });
   const settings = page.getByRole('region', { name: 'Chart Settings' });
   const save = page.getByRole('region', { name: 'Save to Custom Board' });
-  await presets.getByText(first, { exact: true }).waitFor();
   await settings.getByRole('tabpanel', { name: first, exact: true }).waitFor();
   await tab(second).click();
   await pressed(chartView, second);
-  await presets.getByText(second, { exact: true }).waitFor();
   await settings.getByRole('tabpanel', { name: second, exact: true }).waitFor();
   await save.getByText('Both views share this title and size.').waitFor();
-  await selectPreset(page, 'Pick Rate by Lens');
+  const choose = async (control, option) => {
+    await button(settings, control).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await choose('Chart Type', 'Bar (Horizontal)');
+  await choose('Breakdown', 'None (Single Series)');
+  await choose('Primary Dimension', 'Lens');
+  await choose('Metric', 'Pick Rate (%)');
+  await choose('Sort Order', 'Metric Descending');
+  await button(settings.getByRole('group', { name: 'Category limit mode' }), 'Top N').click();
   await pressed(rate, 'Picks');
   await button(rate, '3★+').click();
   await pressed(rate, '3★+');
@@ -3048,13 +3603,13 @@ test('custom chart views keep independent edits, labels and the active view on a
   });
   const savedViews = group(card, 'Chart view');
   await pressed(savedViews, second);
-  await card.getByText('Rated 3★ or Higher (%) · 15 lenses · Top 15', { exact: true }).waitFor();
+  await card.getByText('Rated 3★ or Higher (%) · 10 lenses · Top 10', { exact: true }).waitFor();
   await button(savedViews, first).click();
   await pressed(savedViews, first);
-  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+  await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
   await page.reload();
   await pressed(savedViews, first);
-  await card.getByText(/^Photo Count · 2 years, stacked with /).waitFor();
+  await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
 
   await button(card, `Open ${title} in Chart Explorer`).click();
   await tab(first, true).waitFor();
@@ -3070,9 +3625,20 @@ test('custom chart views keep independent edits, labels and the active view on a
   await tab(second, true).waitFor();
   assert.equal(await editor.getByRole('tab').count(), 1);
   assert.equal(await viewName.inputValue(), second);
+  assert.equal(await viewName.isDisabled(), true);
   await chartView.waitFor({ state: 'hidden' });
   await pressed(rate, '3★+');
   assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), '2025-2026');
+
+  await page.reload();
+  await tab(second, true).waitFor();
+  assert.equal(await viewName.isDisabled(), true);
+  assert.equal(await viewName.inputValue(), second);
+  await button(page, 'Add view').press('Enter');
+  await viewName.and(page.locator(':focus')).waitFor();
+  await tab(second).click();
+  assert.equal(await viewName.isEnabled(), true);
+  assert.equal(await viewName.inputValue(), second);
 });
 
 test('custom chart views keep keyboard focus, history and two limits across a table switch', async t => {
@@ -3228,16 +3794,23 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
 
   // A pointer user can go straight from typing a name to adding a tab.
   const viewName = settings.getByRole('textbox', { name: 'View name' });
-  const names = ['Cameras', 'Lenses', 'ISO', 'By year'];
-  for (const [index, name] of names.entries()) {
-    if (index > 0) {
-      await button(settings, 'Add view').click();
-      await settings.getByRole('tab', { selected: true }).and(page.locator(':focus')).waitFor();
-    }
-    await viewName.fill(name);
-  }
-  await viewName.press('Enter');
+  const add = button(settings, 'Add view');
   const tabs = settings.getByRole('tab');
+  const tab = name => settings.getByRole('tab', { name, exact: true });
+  const focusedTab = settings.getByRole('tab', { selected: true }).and(page.locator(':focus'));
+  const names = ['Cameras', 'Lenses', 'ISO', 'By year'];
+  await add.click();
+  await focusedTab.waitFor();
+  await tab('View 1').click();
+  await viewName.fill(names[0]);
+  await tab('View 2').click();
+  for (const name of names.slice(1, -1)) {
+    await viewName.fill(name);
+    await add.click();
+    await focusedTab.waitFor();
+  }
+  await viewName.fill(names[3]);
+  await viewName.press('Enter');
   assert.deepEqual(await tabs.allTextContents(), names);
   assert.ok(await tabs.evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth + 1)));
   await checkFit(320);
@@ -3248,23 +3821,44 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
 test('Back discards a pending view name without losing Forward on blur', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const name = page.getByRole('textbox', { name: 'View name', exact: true });
+  const scale = page.getByRole('group', { name: 'Stack scale' });
+  const checkDraft = async (changeTo, expected) => {
+    const original = hash(page);
+    await button(scale, changeTo).click();
+    const changed = hash(page);
+    assert.notEqual(changed, original);
+    await name.fill('Uncommitted');
+    await page.goBack();
+    await page.waitForFunction(value => document.getElementById('exp-view-name')?.value === value, expected);
+    await name.press('Tab');
+    assert.equal(hash(page), original);
+    await page.goForward();
+    assert.equal(hash(page), changed);
+  };
+
+  await button(page, 'Add view').press('Enter');
+  await name.and(page.locator(':focus')).waitFor();
+  await checkDraft('Count', '');
+  assert.equal(await name.getAttribute('placeholder'), 'View 2');
   await name.fill('My kit');
   await name.press('Enter');
   await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
-  const named = hash(page);
-  await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
-  const changed = hash(page);
-  assert.notEqual(changed, named);
-  await name.fill('Uncommitted');
-  await page.goBack();
-  await page.waitForFunction(() => document.getElementById('exp-view-name')?.value === 'My kit');
-  await name.press('Tab');
-  assert.equal(hash(page), named);
-  await page.goForward();
-  assert.equal(hash(page), changed);
+  await checkDraft('100%', 'My kit');
   await page.reload();
   await page.getByRole('tab', { name: 'My kit', selected: true }).waitFor();
   assert.equal(await name.inputValue(), 'My kit');
+});
+
+test('the final generated tab name stays a placeholder when saving a single chart', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1');
+  await button(page, 'Remove view').click();
+  await page.getByRole('tab', { name: 'View 2', selected: true }).waitFor();
+  assert.equal(await page.locator('#exp-view-name').isDisabled(), true);
+  const title = await page.locator('.explorer-preview .card-title').first().textContent();
+  assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), title);
+  await button(page, 'Save').click();
+  await link(page, 'Custom Board').click();
+  await page.getByRole('heading', { name: title, exact: true }).first().waitFor();
 });
 
 test('four custom views keep their limits, fit a half-width card, and save after removing a middle view', async t => {
@@ -3282,10 +3876,16 @@ test('four custom views keep their limits, fit a half-width card, and save after
     assert.equal(await seriesLimit.inputValue(), String(4 + index));
   };
 
+  await add.press('Enter');
+  await viewName.and(page.locator(':focus')).waitFor();
+  await tab('View 1').click();
   for (const [index, name] of names.entries()) {
-    if (index > 0) {
+    if (index === 1) await tab('View 2').click();
+    else if (index > 1) {
       await add.press('Enter');
       await viewName.and(page.locator(':focus')).waitFor();
+    }
+    if (index > 0) {
       await primaryLimit.press('ArrowRight');
       await seriesLimit.press('ArrowRight');
     }
@@ -3356,4 +3956,92 @@ test('four custom views keep their limits, fit a half-width card, and save after
     await tab(names[index], true).waitFor();
     await checkLimits(index);
   }
+});
+
+test('Develop crop Table and Plot share rows and the selected view survives navigation', async t => {
+  const page = await start(t, '#/develop?sample=1');
+  const title = 'Crop Aggressiveness by Lens';
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const plot = (pressed = true) => card.getByRole('button', { name: 'Plot', exact: true, pressed });
+  const table = (pressed = true) => card.getByRole('button', { name: 'Table', exact: true, pressed });
+  await table().waitFor();
+  await card.locator('tbody tr').nth(14).waitFor();
+  const expected = await card.getByRole('table').evaluate(el => {
+    const headers = [...el.tHead.rows[0].cells].map(cell => cell.textContent.trim());
+    const xIndex = headers.indexOf('Crop Rate (%)');
+    const yIndex = headers.indexOf('Average Frame Retained (%)');
+    return [...el.tBodies[0].rows].map(row => ({
+      name: row.cells[0].textContent.trim(),
+      value: [Number.parseFloat(row.cells[xIndex].textContent), Number.parseFloat(row.cells[yIndex].textContent)],
+    }));
+  });
+  const queries = await trackExplorerQueries(page);
+  await plot(false).press('Enter');
+  await plot().and(page.locator(':focus')).waitFor();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const host = card.locator('.chart-host');
+  const result = await page.waitForFunction(({ el, core: { echarts } }) => {
+    const option = echarts.getInstanceByDom(el)?.getOption();
+    return option?.series[0]?.data.length && {
+      x: option.xAxis[0].name, y: option.yAxis[0].name,
+      data: option.series[0].data.map(({ name, value }) => ({ name, value })),
+    };
+  }, { el: await host.elementHandle(), core });
+  const option = await result.jsonValue();
+  assert.match(option.x, /Crop Rate/i);
+  assert.match(option.y, /Frame Retained/i);
+  assert.deepEqual(option.data, expected);
+  assert.equal(await queries(), 0);
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('v.crop'), 'plot');
+
+  await page.goBack();
+  await table().waitFor();
+  await page.goForward();
+  await plot().waitFor();
+  await page.reload();
+  await plot().waitFor();
+  await page.setViewportSize({ width: 320, height: 750 });
+  assert.ok(await card.locator('.card-header').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await button(card, `View ${title} full screen`).click();
+  await card.locator('.chart-host canvas').first().waitFor();
+  await page.keyboard.press('Escape');
+  await button(card, `View ${title} full screen`).waitFor();
+});
+
+test('Develop opens the selected crop scatter with both views and saves it to Custom Board', async t => {
+  const page = await start(t, '#/develop?sample=1&v.crop=plot');
+  const cropTitle = 'Crop Aggressiveness by Lens';
+  const handoff = button(page, `Open ${cropTitle} in Chart Explorer`);
+  await handoff.click();
+  await active(page, 'Chart Explorer');
+  const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
+  const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
+  await tab('Plot', true).waitFor();
+  assert.deepEqual(await editor.getByRole('tab').allTextContents(), ['Table', 'Plot']);
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('e.type'), 'scatter');
+  assert.equal(params.get('e.m'), 'crop_rate');
+  assert.equal(params.get('e.ym'), 'avg_frame_retained_pct');
+  assert.equal(params.get('e.rank'), 'cropped');
+  assert.equal(params.get('e.min'), '10');
+  assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), cropTitle);
+  const preview = page.locator('.explorer-preview');
+  await preview.locator('.chart-host canvas').first().waitFor();
+  await tab('Table').click();
+  await preview.locator('tbody tr').nth(14).waitFor();
+  await tab('Plot').click();
+  const title = 'Lens crop comparison';
+  await page.locator('#exp-save-title').fill(title);
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const selected = name => card.getByRole('button', { name, exact: true, pressed: true });
+  await selected('Plot').waitFor();
+  await page.reload();
+  await selected('Plot').waitFor();
+  await button(card, 'Table').click();
+  await selected('Table').waitFor();
+  await card.locator('tbody tr').nth(14).waitFor();
 });

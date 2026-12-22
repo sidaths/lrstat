@@ -451,7 +451,7 @@ describe('sqlQueryBuilder', () => {
     const fixedX = buildExplorerQuery(
       {
         chartType: 'stacked_bar',
-        xDim: 'year',
+        xDim: 'year_month',
         yDim: 'month',
         breakdownDim: 'camera',
         metric: 'count',

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Globe2, SlidersHorizontal } from 'lucide-react';
+import { Globe2, SlidersHorizontal } from 'lucide-react';
 import type { ReviewRow } from '../lib/cleanupReview';
 import { bodyOptions, canDecideNow, lensGroupId, sameReport } from '../lib/lensQueue';
 import type { LensReviewRow } from '../lib/lensReview';
-import { createLensReviewState, type LensReviewState, type LensReviewView } from '../lib/lensReviewState';
+import type { LensReviewState, LensReviewView } from '../lib/lensReviewState';
 import { lensSpecKey, type LensSpecOverride } from '../lib/lensSpecOverrides';
 import { LensSpecEditor } from './LensSpecEditor';
 import type { LensReceipt } from '../lib/useCatalogSession';
@@ -24,7 +24,6 @@ export interface LensReviewProps {
   snapshotId: string;
   state: LensReviewState;
   updateState: (patch: Partial<LensReviewState>) => void;
-  handoff?: { label: string; back: () => void; resume: () => void };
   defaultName: string;
   profiles: LensProfile[];
   lensReceipt?: LensReceipt;
@@ -42,23 +41,17 @@ const filters = {
 
 export function LensReview({
   snapshotId, defaultName, profiles, onChange, lensReceipt, review, specifications, onChangeSpecs,
-  state, updateState, handoff,
+  state, updateState,
 }:
   LensReviewProps & { review: ReviewConfig }) {
   const { receipt, revision, rules, applying } = review;
   const profile = profiles.find(p => p.snapshotId === snapshotId) ?? { name: defaultName, snapshotId, decisions: [] };
   const { decisions } = profile;
   const { rows, values, groups, pending, assigned, choices, loading, failure, retry } = useLensGroups(review, profiles);
-  // Opening a chart label is a visit to its reports. Keep the ordinary
-  // review queue's view and search ready to resume afterwards.
-  const [visit, setVisit] = useState(() => createLensReviewState('all'));
-  const { tab, step, search, filter, expanded } = handoff ? visit : state;
-  const { skipped } = state;
+  const { tab, step, search, filter, expanded, skipped } = state;
   const view = tab ?? (pending ? 'review' : 'all');
   function update(patch: Partial<LensReviewState>) {
-    const next = { tab: view, ...patch };
-    if (handoff) setVisit(current => ({ ...current, ...next }));
-    else updateState(next);
+    updateState({ tab: view, ...patch });
   }
   const [editor, setEditor] = useState<{ selection: Selection; revision: number }>();
   const selection = editor?.revision === revision ? editor.selection : undefined;
@@ -88,10 +81,7 @@ export function LensReview({
     (filter === 'any' || (filter === 'active' && d.enabled) || (filter === 'inactive' && !d.enabled) ||
       (filter === 'unresolved' && d.unresolved)) &&
     matches(d.cameraRaw, d.lensRaw, decisionScope(d), outcome(d)));
-  const reportGroups = handoff ? groups.filter(group => group.value.name === handoff.label) : groups;
-  const skippedReports = handoff ? new Set(reportGroups.map(g => g.id).filter(id => skipped.has(id))) : skipped;
-  // A rename can move every affected report out of the original chart label.
-  const matching = (changesOnly ? groups : reportGroups).filter(({ id, value, row, pending, shortcut, missing }) => {
+  const matching = groups.filter(({ id, value, row, pending, shortcut, missing }) => {
     if (changesOnly) return previous.has(id);
     if (view === 'review') {
       if (!pending || skipped.has(id) !== (filter === 'skipped')) return false;
@@ -133,8 +123,6 @@ export function LensReview({
   const table = useRef<HTMLDivElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
-  const back = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { back.current?.focus(); }, []);
   const restore = useRef<{ id: string; index: number; top: number; specs: boolean } | 'history' | null>(null);
   function remember(index: number, specs = false) {
     const id = inDecisions ? visibleDecisions[index].id : visible[index].id;
@@ -216,8 +204,8 @@ export function LensReview({
 
   const personal = !!snapshotId;
   const sections: Record<LensReviewView, { label: string; count?: number }> = {
-    review: { label: 'Needs review', count: values ? (handoff ? reportGroups.filter(g => g.pending).length : pending) : undefined },
-    all: { label: 'All groups', count: values ? reportGroups.length : undefined },
+    review: { label: 'Needs review', count: values ? pending : undefined },
+    all: { label: 'All groups', count: values ? groups.length : undefined },
     decisions: { label: 'Decisions', count: decisions.length },
     rules: { label: 'Lens rules' },
   };
@@ -227,8 +215,6 @@ export function LensReview({
     : selection === 'reuse' ? 'Choose which decisions to copy into this snapshot.'
     : target ? 'Choose an identification and check which items it covers.'
     : inDecisions ? 'Decisions for this snapshot · ' + profile.name
-    : handoff && changesOnly ? 'Lens groups changed in this snapshot by the last cleanup edit.'
-    : handoff ? 'Lens reports across the whole snapshot. Gear counts use your current dashboard filters.'
     : !pending && values ? 'No lenses need review · Select a source to see each step'
     : inReview ? 'Check lens identities and missing specifications across the whole snapshot.'
     : 'Review for this snapshot or rename across all catalogs.';
@@ -238,13 +224,6 @@ export function LensReview({
       : selection ? <span className="camera-scope">This snapshot only</span>
       : <ReviewSearch label={inDecisions ? 'Search decisions' : 'Search lenses'} value={search}
           input={searchBox} filtered={changesOnly} change={text => { update({ search: text }); setChangedRevision(undefined); }} />}>
-    {handoff && <div className="lens-handoff">
-      <span>From Gear · <strong>{handoff.label}</strong></span>
-      <button type="button" className="btn btn-sm" ref={back} disabled={busy} onClick={handoff.back}>
-        <ArrowLeft size={14} aria-hidden="true" /> Back to Gear
-      </button>
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={handoff.resume}>Resume lens review</button>
-    </div>}
     {!selection && <div className="camera-controls">
       <div className="camera-views" role="group" aria-label="Lens view">
         {(Object.keys(sections) as LensReviewView[]).map(key => {
@@ -265,7 +244,7 @@ export function LensReview({
         {last && <button type="button" className="btn btn-sm" disabled={busy || !values} onClick={() => edit(last)}>Edit</button>}
         {applied && previous.size > 0 && <button className="btn btn-sm" type="button" disabled={busy}
           onClick={() => { changeView('all'); if (!changesOnly) setChangedRevision(revision); }}>
-          {changesOnly ? (handoff ? 'Show lens reports' : 'Show all') :
+          {changesOnly ? 'Show all' :
             'View ' + previous.size + ' changed lens ' + (previous.size === 1 ? 'group' : 'groups')}
         </button>}
       </div>}
@@ -292,11 +271,8 @@ export function LensReview({
           (decisions.length === 1 ? ' decision' : ' decisions') :
           visible.length + (visible.length === 1 ? ' group · ' : ' groups · ') +
           items(visible.reduce((sum, g) => sum + g.row.count, 0))}</span>
-        {inReview && skippedReports.size > 0 && <button type="button" className="btn btn-sm" disabled={busy}
-          onClick={() => {
-            updateState({ skipped: new Set([...skipped].filter(id => !skippedReports.has(id))) });
-            update({ filter: 'any' });
-          }}>Restore skipped{handoff && ` (${skippedReports.size})`}</button>}
+        {inReview && skipped.size > 0 && <button type="button" className="btn btn-sm" disabled={busy}
+          onClick={() => update({ skipped: new Set(), filter: 'any' })}>Restore skipped</button>}
         {personal && profiles.some(p => p.snapshotId !== snapshotId && p.decisions.some(d => d.enabled)) &&
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => open('reuse')}>Reuse decisions</button>}
       </div>}
@@ -331,7 +307,6 @@ export function LensReview({
                 {query || filter !== 'any' || tableView.filtered ? <>No matches. <button type="button" className="btn btn-sm"
                   onClick={() => changeView(view)}>Clear filters</button></> :
                   inDecisions ? 'No decisions in this snapshot.' :
-                  handoff && !reportGroups.length ? 'No reports currently use this chart label.' :
                   <>No more groups to review.{' '}
                     <button type="button" className="btn btn-sm" onClick={() => changeView('all')}>Browse all groups</button></>}
               </td></tr>}

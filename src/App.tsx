@@ -1,3 +1,4 @@
+import type { DashboardProps } from './components/dashboards/types';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
@@ -21,7 +22,7 @@ import { downloadBytesAsFile } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import { applyThemeToDocument, getSystemTheme, resolveTheme, subscribeSystemTheme } from './lib/theme';
 import { exportWorkspaceJson } from './lib/workspaceStore';
-import type { ExplorerChartConfig, GlobalFilters, IngestProgress, ResolvedTheme } from './types/photo';
+import type { ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme } from './types/photo';
 
 const GearDashboard = lazy(() =>
   import('./components/dashboards/GearDashboard').then((m) => ({ default: m.GearDashboard }))
@@ -53,7 +54,7 @@ const EMPTY_OPTIONS = createEmptyFilterOptions();
 export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const routing = useNavigationState(duckdbEngine);
-  const { state: navigation, navigate, notice, dismissNotice, tabHref, lensReport } = routing;
+  const { state: navigation, navigate, notice, dismissNotice, tabHref } = routing;
   const { tab: activeTab, filters } = navigation;
   const session = useCatalogSession(routing);
   const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
@@ -249,8 +250,13 @@ export function App() {
     });
   };
 
-  const handleOpenInExplorer = (config: ExplorerChartConfig) => {
-    navigate({ tab: 'explorer', explorer: configureExplorer(config) });
+  const handleOpenInExplorer = (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => {
+    navigate({ tab: 'explorer', explorer: configureExplorer(config), explorerCamera: bounds });
+  };
+  const dashboard: DashboardProps = {
+    filters, theme: resolvedTheme, onCrossFilter: handleCrossFilter, onOpenInExplorer: handleOpenInExplorer,
+    viewSelections: navigation.viewSelections,
+    onSelectView: (key, index) => navigate(s => ({ viewSelections: { ...s.viewSelections, [key]: index } })),
   };
 
   return (
@@ -387,11 +393,8 @@ export function App() {
                 yearCameraMode={navigation.yearCameraMode}
                 onChangeYearCameraMode={yearCameraMode => navigate({ yearCameraMode })}
                 key={revision}
-                filters={filters}
-                theme={resolvedTheme}
+                {...dashboard}
                 metadata={metadata}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
               />
             )}
             {activeTab !== 'overview' && (
@@ -407,21 +410,14 @@ export function App() {
                   <GearDashboard
                     gear={navigation.gear}
                     onGearChange={patch => navigate(s => ({ gear: { ...s.gear, ...patch } }))}
-                    onReviewLens={label => navigate({ tab: 'cleanup', cleanup: 'lens' }, label)}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'travel' && (
                   <TravelDashboard
                     travel={navigation.travel}
                     onTravelChange={patch => navigate(s => ({ travel: { ...s.travel, ...patch } }))}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'culling' && (
@@ -430,35 +426,36 @@ export function App() {
                     lensRate={navigation.lensRate}
                     onChangeCameraRate={cameraRate => navigate({ cameraRate })}
                     onChangeLensRate={lensRate => navigate({ lensRate })}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'develop' && (
                   <DevelopDashboard
                     timelineMode={navigation.timelineMode}
                     onChangeTimelineMode={timelineMode => navigate({ timelineMode })}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'explorer' && (
                   <ExplorerView
+                    camera={navigation.explorerCamera}
+                    onCrossFilter={handleCrossFilter}
                     filters={filters}
                     theme={resolvedTheme}
                     config={navigation.explorer}
+                    edited={routing.isExplorerEdited(workspace.savedCharts)}
+                    onLoadPreset={handleOpenInExplorer}
                     onChangeConfig={explorer => navigate({ explorer })}
-                    onSaveChart={(chart) =>
-                      updatePreferences({ savedCharts: charts => [...charts, chart] })
-                    }
+                    onSaveChart={async chart => {
+                      const saved = await updatePreferences({ savedCharts: charts => [...charts, chart] });
+                      if (saved) routing.markExplorerSaved(navigation.explorer);
+                      return saved;
+                    }}
                   />
                 )}
                 {activeTab === 'custom' && (
                   <CustomDashboardView
+                    onCrossFilter={handleCrossFilter}
                     charts={workspace.savedCharts}
                     filters={filters}
                     theme={resolvedTheme}
@@ -479,11 +476,6 @@ export function App() {
                       specifications: workspace.lensSpecs ?? [], onChangeSpecs: session.changeLensSpecs,
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
                       ...lensReviewState,
-                      handoff: lensReport ? {
-                        label: lensReport,
-                        back: () => navigate({ tab: 'gear' }),
-                        resume: () => navigate({ tab: 'cleanup', cleanup: 'lens' }),
-                      } : undefined,
                     }}
                     onChangeRules={session.changeRules}
                     cleanupReceipt={session.cleanupReceipt}

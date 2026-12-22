@@ -1,0 +1,46 @@
+.map-controls > .map-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+/* Explorer's chart toolbar grid is designed for stacks and rate switches. */
+.explorer-preview .world-map-card .card-header.has-toolbar .card-toolbar {
+  display: block;
+  justify-self: start;
+}
+
+.world-map-card.is-fullscreen:has(> .table-wrap) > .gps-map-stage {
+  min-block-size: 180px;
+}
+
+@container (max-width: 440px) {
+  .map-controls > .map-zoom-controls {
+    grid-column: auto;
+  }
+
+  .map-controls > .map-card-actions {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 460px) {
+  .explorer-preview .world-map-card .card-header:has(.chart-view-switch) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .explorer-preview .world-map-card .card-header.has-toolbar :is(.card-title, .card-actions) {
+    grid-row: 1;
+  }
+
+  .explorer-preview .world-map-card .card-header.has-toolbar .card-title {
+    grid-column: 1;
+  }
+
+  .explorer-preview .world-map-card .card-header.has-toolbar .card-actions {
+    grid-column: 2;
+    justify-self: end;
+  }
+}

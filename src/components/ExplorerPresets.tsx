@@ -1,10 +1,10 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   BarChart3, BarChartHorizontal, ChevronDown, ChevronLeft, ChevronRight,
-  Grid2x2, PieChart, Table2, TrendingUp,
+  ChartScatter, Earth, Grid2x2, Layers, PieChart, Table2, TrendingUp,
 } from 'lucide-react';
 import {
-  findMatchingPresetIndex, getSessionExplorerPresets, isPresetActive, paginatePresets, PRESETS_PER_PAGE,
+  paginatePresets, PRESETS_PER_PAGE, type ExplorerPreset,
 } from '../lib/explorerPresets';
 import { getPresetChartTone } from '../lib/selectDropdownState';
 import type { ChartKind, ExplorerChartConfig } from '../types/photo';
@@ -22,8 +22,12 @@ function renderPresetIcon(chartType: ChartKind) {
       return <TrendingUp size={11} aria-hidden="true" />;
     case 'pie':
     case 'treemap':
-    case 'world_map':
       return <PieChart size={11} aria-hidden="true" />;
+    case 'world_map':
+    case 'gps_clusters':
+      return <Earth size={11} aria-hidden="true" />;
+    case 'scatter':
+      return <ChartScatter size={11} aria-hidden="true" />;
     case 'table':
       return <Table2 size={11} aria-hidden="true" />;
     default:
@@ -32,23 +36,43 @@ function renderPresetIcon(chartType: ChartKind) {
 }
 
 interface ExplorerPresetsProps {
-  config: ExplorerChartConfig;
-  onChange: (config: ExplorerChartConfig) => void;
+  presets: readonly ExplorerPreset[];
+  active: number;
+  unsaved: boolean;
+  onLoad: (config: ExplorerChartConfig) => void;
 }
 
-export function ExplorerPresets({ config, onChange }: ExplorerPresetsProps) {
+function outside(event: PointerEvent<HTMLDialogElement>) {
+  const bounds = event.currentTarget.getBoundingClientRect();
+  return event.clientX < bounds.left || event.clientX > bounds.right ||
+    event.clientY < bounds.top || event.clientY > bounds.bottom;
+}
+
+export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPresetsProps) {
   const id = useId();
   const [expanded, setExpanded] = useState(true);
-  const presets = useMemo(() => getSessionExplorerPresets(), []);
   // Recompute against this tab's shuffle on entry, without fighting manual paging.
-  const [presetPage, setPresetPage] = useState(() =>
-    Math.floor(Math.max(0, findMatchingPresetIndex(config, presets)) / PRESETS_PER_PAGE)
-  );
+  const [presetPage, setPresetPage] = useState(() => Math.floor(Math.max(0, active) / PRESETS_PER_PAGE));
   const pagedPresets = useMemo(
     () => paginatePresets(presets, presetPage, PRESETS_PER_PAGE),
     [presets, presetPage]
   );
-  const views = config.viewSwitch;
+  const [pending, setPending] = useState<ExplorerPreset>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
+  useEffect(() => {
+    if (!pending) return;
+    const el = dialog.current!;
+    el.showModal();
+    // Never apply a choice confirmed against a different history entry.
+    const close = () => el.close();
+    window.addEventListener('popstate', close);
+    window.addEventListener('hashchange', close);
+    return () => {
+      window.removeEventListener('popstate', close);
+      window.removeEventListener('hashchange', close);
+    };
+  }, [pending]);
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
@@ -92,12 +116,10 @@ export function ExplorerPresets({ config, onChange }: ExplorerPresetsProps) {
         )}
       </div>
       <div id={id} hidden={!expanded}>
-        {views && views.labels.length > 1 && (
-          <p className="explorer-scope">Apply to <strong title={views.labels[views.active]}>{views.labels[views.active]}</strong></p>
-        )}
         <div className="preset-list">
           {pagedPresets.items.map(preset => {
-            const isActive = isPresetActive(config, preset);
+            const isActive = presets[active] === preset;
+            const views = preset.config.viewSwitch?.labels;
             return (
               <button
                 key={preset.label}
@@ -105,15 +127,39 @@ export function ExplorerPresets({ config, onChange }: ExplorerPresetsProps) {
                 className={`preset-chip${isActive ? ' is-active' : ''}`}
                 data-tone={getPresetChartTone(preset.config.chartType)}
                 aria-pressed={isActive}
-                onClick={() => onChange(views ? { ...preset.config, viewSwitch: views } : preset.config)}
+                aria-haspopup={unsaved ? 'dialog' : undefined}
+                aria-description={views ? `${views.length} views: ${views.join(', ')}` : undefined}
+                title={views?.join(' · ')}
+                onClick={() => unsaved ? setPending(preset) : onLoad(preset.config)}
               >
-                {renderPresetIcon(preset.config.chartType)}
+                {views ? <Layers size={12} aria-hidden="true" /> : renderPresetIcon(preset.config.chartType)}
                 <span>{preset.label}</span>
+                {views && <span className="preset-views" aria-hidden="true">{views.length} views</span>}
               </button>
             );
           })}
         </div>
       </div>
+      {pending && (
+        <dialog ref={dialog} className="import-dialog preset-confirm" aria-labelledby="preset-confirm-title"
+          aria-describedby="preset-confirm-detail" {...({ closedby: 'any' } as Record<string, string>)}
+          onClose={() => setPending(undefined)}
+          onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(e); }}
+          onPointerUp={e => { if (pressedOutside.current && outside(e)) e.currentTarget.close(); }}>
+          <div className="dialog-body">
+            <div className="dialog-header"><h1 id="preset-confirm-title">Replace unsaved chart?</h1></div>
+            <p id="preset-confirm-detail">
+              Loading <strong>{pending.label}</strong> will replace this chart and all its views.
+              Save to Custom Board first to keep your changes.
+            </p>
+            <div className="preset-actions">
+              <button type="button" className="btn" onClick={() => dialog.current?.close()}>Keep editing</button>
+              <button type="button" className="btn btn-danger-ghost"
+                onClick={() => { dialog.current?.close(); onLoad(pending.config); }}>Load preset</button>
+            </div>
+          </div>
+        </dialog>
+      )}
     </section>
   );
 }

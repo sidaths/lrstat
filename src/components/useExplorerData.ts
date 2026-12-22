@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
-import { canLimitExplorerCategories, chartIssue, explorerLimitTarget } from '../lib/explorerRules';
+import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
+import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 
 interface Result {
@@ -16,8 +17,43 @@ interface Result {
 const noRows: ExplorerRow[] = [];
 const noCells: HeatmapResult[] = [];
 
+// A change to view labels, series order, color scale or the Count / 100%
+// switch can reuse the current query, on the board as well as in Explorer.
+function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
+  const {
+    yMetric, minGroupSize, scatterRank,
+    xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
+    xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+  } = view;
+  const chartType = metric === 'count' ? stackScales(view)?.count ?? view.chartType : view.chartType;
+  return useMemo(() => ({
+    yMetric, minGroupSize, scatterRank,
+    chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
+    xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+  }), [
+    yMetric, minGroupSize, scatterRank,
+    chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
+    xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+  ]);
+}
+
+function categoryLimitNote(config: ExplorerChartConfig, rows: ExplorerRow[]): string {
+  if (!rows.length || !canLimitExplorerCategories(config)) return '';
+  const separate = usesSeparateExplorerCategoryLimit(config);
+  const mode = separate ? config.xTopMode : config.topMode;
+  if (mode === 'percentile') {
+    const target = separate ? config.xTopPercentile : config.topPercentile;
+    return ` · ${target ?? 90}% target (max 50)`;
+  }
+  const limit = separate ? config.xTopN : config.topN;
+  if (mode === 'all' || limit === undefined || rows.length < limit) return '';
+  if (separate && new Set(rows.map(row => row.x_val)).size < limit) return '';
+  return ` · Top ${limit}`;
+}
+
 /** Keep the chart, table and CSV tied to the same metric and filters. */
-export function useExplorerData(config: ExplorerChartConfig, filters: GlobalFilters) {
+export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters, enabled = true) {
+  const config = useQueryConfig(view);
   const [result, setResult] = useState<Result | null>(null);
   const [page, setPage] = useState({ config, filters, index: 0 });
   if (page.config !== config || page.filters !== filters) {
@@ -28,7 +64,8 @@ export function useExplorerData(config: ExplorerChartConfig, filters: GlobalFilt
   const pageIndex = config.chartType === 'table' ? page.index : 0;
   const invalid = chartIssue(config);
   useEffect(() => {
-    if (invalid) return;
+    // Clusters query the current padded map viewport, never country rows.
+    if (!enabled || invalid || config.chartType === 'gps_clusters') return;
     let cancelled = false;
     async function load() {
       try {
@@ -51,34 +88,23 @@ export function useExplorerData(config: ExplorerChartConfig, filters: GlobalFilt
     }
     void load();
     return () => { cancelled = true; };
-  }, [config, filters, invalid, pageIndex]);
+  }, [config, enabled, filters, invalid, pageIndex]);
 
   // A changed metric is visible before effects run. Never pair its new
   // label with the last result, even if the replacement query fails.
   const current = result?.config === config && result.filters === filters ? result : null;
-  const rows = current?.rows ?? noRows;
-  const limitTarget = explorerLimitTarget(config);
-  const rankedCategories = rows.length > 0 && config.metric !== 'cumulative' && limitTarget === 'categories';
-  const rankedPrimary = rows.length > 0 && limitTarget === 'series' && canLimitExplorerCategories(config);
-  let limitNote = '';
-  if (rankedCategories && config.topMode !== 'all') {
-    limitNote = config.topMode === 'percentile'
-      ? ` · ${config.topPercentile ?? 90}% target (max 50)`
-      : rows.length >= config.topN ? ` · Top ${config.topN}` : '';
-  } else if (rankedPrimary) {
-    if (config.xTopMode === 'percentile') {
-      limitNote = ` · ${config.xTopPercentile ?? 90}% X target (max 50)`;
-    } else if (config.xTopN !== undefined) {
-      const distinctX = new Set(rows.map((r) => r.x_val)).size;
-      if (distinctX >= config.xTopN) limitNote = ` · Top ${config.xTopN}`;
-    }
-  }
+  const rawRows = current?.rows ?? noRows;
+  const displayConfig = useMemo(() => displayMetricConfig(view), [view]);
+  const showShares = config.metric === 'count' && displayConfig.metric === 'pct';
+  const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
   return {
+    queryConfig: config,
+    displayConfig,
     rows,
-    limitNote,
+    limitNote: categoryLimitNote(config, rows),
     heatCells: current?.heatCells ?? noCells,
     issue: invalid ?? current?.error,
-    loading: !invalid && !current,
+    loading: enabled && config.chartType !== 'gps_clusters' && !invalid && !current,
     pagination: {
       index: current?.pageIndex ?? page.index,
       total: current?.totalRows ?? current?.rows?.length ?? current?.heatCells?.length ?? 0,

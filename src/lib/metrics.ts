@@ -21,10 +21,15 @@ type MetricDefinition = {
   | { kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum'; inputs: readonly string[] }
 );
 
-// The query supplies the population. Shares of the whole selection, shares
-// within each X, and rates within a group have different denominators.
+// Round once in hundredths of a percent. Scaling after division can move
+// an exact tie such as 23 of 4,000 just below 0.575% in floating point.
 export function percentageSql(numerator: string, denominator: string): string {
-  return `ROUND(100.0 * ${numerator} / NULLIF(${denominator}, 0), 2)`;
+  return `ROUND(10000.0 * ${numerator} / NULLIF(${denominator}, 0)) / 100.0`;
+}
+
+// Count stacks can change scale without another trip to DuckDB.
+export function countPercentage(count: number, total: number): number {
+  return total ? Math.round(count * 10000 / total) / 100 : 0;
 }
 
 function rate(key: CullingRate): MetricDefinition {
@@ -38,8 +43,23 @@ function rate(key: CullingRate): MetricDefinition {
 // Shares and running totals first count observations. Their windows run
 // later, after grouping, so these three metrics share a base aggregate.
 const entries = { inputs: [], aggregateSql: 'CAST(COUNT(*) AS DOUBLE)' };
+export const CROPPED_COUNT_SQL = 'COUNT(*) FILTER (WHERE is_cropped)';
+export const MEASURED_CROPS_SQL = 'COUNT(crop_ratio) FILTER (WHERE is_cropped)';
 
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
+  cropped_count: {
+    label: 'Cropped Count', kind: 'sum', unit: 'entries', inputs: ['is_cropped'],
+    aggregateSql: CROPPED_COUNT_SQL,
+  },
+  crop_rate: {
+    label: 'Crop Rate (%)', kind: 'rate', unit: '%', inputs: ['is_cropped'],
+    aggregateSql: `100.0 * (${CROPPED_COUNT_SQL}) / COUNT(*)`, decimalPlaces: 1,
+  },
+  avg_frame_retained_pct: {
+    label: 'Average Frame Retained (%)', compactLabel: 'Frame Retained (%)',
+    kind: 'rate', unit: '%', inputs: ['crop_ratio', 'is_cropped'],
+    aggregateSql: '100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped)', decimalPlaces: 1,
+  },
   count: { label: 'Photo Count', kind: 'count', unit: 'entries', ...entries },
   pct: { label: '% of Total', kind: 'share', unit: '%', ...entries },
   cumulative: { label: 'Cumulative Count', kind: 'running', unit: 'entries', ...entries },
@@ -119,8 +139,15 @@ export function metricSql(metric: MetricKey, precision = METRIC_DEFINITIONS[metr
 // A legacy workspace can still carry a retired metric. The editor must
 // stay usable while it asks the user to choose a replacement.
 export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder {
-  return METRIC_DEFINITIONS[metric]?.kind === 'running' && order.startsWith('metric_')
-    ? 'dim_asc' : order;
+  const kind = METRIC_DEFINITIONS[metric]?.kind;
+  if (kind === 'running' && !order.startsWith('dim_')) return 'dim_asc';
+  // Counts and shares already rank by volume. Use the existing link
+  // values for those charts so they have just one pair of frequency sorts.
+  if (kind === 'count' || kind === 'share') {
+    if (order === 'frequency_desc') return 'metric_desc';
+    if (order === 'frequency_asc') return 'metric_asc';
+  }
+  return order;
 }
 
 export function metricSuffix(metric: MetricKey): string {

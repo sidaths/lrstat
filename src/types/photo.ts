@@ -4,6 +4,14 @@ import type { LensSpecOverride } from '../lib/lensSpecOverrides';
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
 export type LocationSource = 'lightroom' | 'none' | typeof OFFLINE_GPS_SOURCES[number];
 
+export const LOCATION_SOURCE_LABELS: Record<LocationSource, string> = {
+  lightroom: 'Included in Lightroom',
+  gps_polygon: 'GPS polygon match',
+  gps_coastal: 'GPS coastal estimate',
+  offline_gps: 'Filled by LRStat',
+  none: 'No Location Name',
+};
+
 export type Orientation = 'Landscape' | 'Portrait' | 'Square' | 'Unknown';
 
 export interface RegexRule {
@@ -153,6 +161,8 @@ export type ChartKind =
   | 'treemap'
   | 'heatmap'
   | 'world_map'
+  | 'gps_clusters'
+  | 'scatter'
   | 'table';
 
 export type DimensionKey =
@@ -205,6 +215,9 @@ export type DimensionKey =
   | 'collection';
 
 export type MetricKey =
+  | 'crop_rate'
+  | 'cropped_count'
+  | 'avg_frame_retained_pct'
   | 'count'
   | 'pct'
   | 'cumulative'
@@ -220,7 +233,9 @@ export type MetricKey =
   | 'distinct_days'
   | 'total_megapixels';
 
-export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc';
+export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc' | 'frequency_desc' | 'frequency_asc';
+
+export type SeriesOrder = 'frequency' | 'dim_asc' | 'dim_desc';
 
 export type TopSeriesMode = 'count' | 'percentile';
 
@@ -232,6 +247,11 @@ export interface ExplorerViewConfig {
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
+  // Scatter groups by xDim, using metric and yMetric as coordinates.
+  yMetric?: MetricKey;
+  minGroupSize?: number;
+  scatterRank?: 'cropped';
+  scatterView?: 'table' | 'plot';
   topN: number;
   topMode?: TopSeriesMode | 'all';
   topPercentile?: number;
@@ -239,6 +259,7 @@ export interface ExplorerViewConfig {
   xTopMode?: TopSeriesMode;
   xTopPercentile?: number;
   sortOrder: SortOrder;
+  seriesOrder?: SeriesOrder;
   hideUnknown: boolean;
   showUnknownBreakdown?: boolean;
   colorScale?: ColorScaleMode;

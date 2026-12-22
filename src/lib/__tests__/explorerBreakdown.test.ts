@@ -27,10 +27,50 @@ describe('Explorer breakdown analytics', () => {
     return catalog.close;
   });
 
+  it('keeps all years in older single-axis bars and honors explicit category limits', async () => {
+    const annual = {
+      ...monthly, xDim: 'year', breakdownDim: 'none', topMode: 'percentile', topPercentile: 50,
+    } as const;
+    const all = await engine.queryExplorer(annual, filters);
+    expect(categories(all)).toEqual(['2022', '2023', '2024']);
+
+    const count = await engine.queryExplorer({ ...annual, metric: 'pct', xTopN: 1 }, filters);
+    expect(count).toMatchObject([{ x_val: '2022', row_count: 5, denominator_count: 11 }]);
+
+    const coverage = await engine.queryExplorer({
+      ...annual, xTopMode: 'percentile', xTopPercentile: 50, sortOrder: 'dim_desc',
+    }, filters);
+    expect(categories(coverage)).toEqual(['2023', '2022']);
+  });
+
+  it('applies the Year category limit before ranking the camera breakdown', async () => {
+    const annual = { ...monthly, chartType: 'stacked_bar_100', xDim: 'year', metric: 'pct' } as const;
+    const all = await engine.queryExplorer(annual, filters);
+    expect(categories(all)).toEqual(['2022', '2023', '2024']);
+    const count = await engine.queryExplorer({ ...annual, xTopN: 1 }, filters);
+    expect(count).toEqual(await engine.queryExplorer(annual, { ...filters, years: [2022] }));
+    const coverage = await engine.queryExplorer({ ...annual, xTopMode: 'percentile', xTopPercentile: 50 }, filters);
+    expect(coverage).toEqual(await engine.queryExplorer(annual, { ...filters, years: [2022, 2023] }));
+  });
+
+  it('keeps every Year for running counts and reference lines even with a category limit', async () => {
+    const running = { ...monthly, xDim: 'year', metric: 'cumulative', breakdownDim: 'none' } as const;
+    const counts = await engine.queryExplorer({ ...running, xTopN: 1 }, filters);
+    expect(counts.map(row => [row.x_val, row.metric_val])).toEqual([
+      ['2022', 5], ['2023', 9], ['2024', 11],
+    ]);
+
+    const trend = { ...monthly, xDim: 'year', chartType: 'line' } as const;
+    const line = await engine.queryExplorer({ ...trend, xTopMode: 'percentile', xTopPercentile: 50 }, filters);
+    expect(categories(line)).toEqual(['2022', '2023', '2024']);
+    expect(line.some(row => row.x_median !== undefined)).toBe(true);
+    expect(line).toEqual(await engine.queryExplorer(trend, filters));
+  });
+
   it('offers each metric once and computes it for the same camera and year', async () => {
     // Three of five 2022 photos are Canon. IDs 1, 3 and 5 have ISO 100,
     // 400 and 200. Each is 24 MP at 50 mm and f/2 on a full-frame body.
-    const expected: Record<MetricKey, number> = {
+    const expected: Partial<Record<MetricKey, number>> = {
       count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72,
       pick_rate: 66.67, rated_3_plus_rate: 66.67, avg_iso: 233.3, median_iso: 200,
       avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,
@@ -102,6 +142,17 @@ describe('Explorer breakdown analytics', () => {
     expect(categories(rows)).toEqual(['2024', '2022', '2023']);
   });
 
+  it.each(['none', 'camera'] as const)('can select the busiest years independently of median ISO by %s', async breakdownDim => {
+    const chart = { ...monthly, xDim: 'year', metric: 'median_iso', breakdownDim, xTopN: 2 } as const;
+    const byVolume = await engine.queryExplorer({ ...chart, sortOrder: 'frequency_desc' }, filters);
+    const byValue = await engine.queryExplorer({ ...chart, sortOrder: 'metric_desc' }, filters);
+    const byFewest = await engine.queryExplorer({ ...chart, sortOrder: 'frequency_asc' }, filters);
+    expect(categories(byVolume)).toEqual(['2022', '2023']);
+    expect(categories(byValue)).toEqual(['2024', '2022']);
+    expect(categories(byFewest)).toEqual(['2024', '2023']);
+    expect(byVolume.filter(row => row.x_val === '2022')).toEqual(byValue.filter(row => row.x_val === '2022'));
+  });
+
   it('places unavailable metric values last and resolves ties by X and series', async () => {
     const rows = await engine.queryExplorer({ ...monthly, metric: 'avg_iso', sortOrder: 'metric_asc' }, filters);
     expect(categories(rows)).toEqual([
@@ -128,6 +179,94 @@ describe('Explorer breakdown analytics', () => {
     ]);
     expect(rows.filter(row => row.x_val === '2022-01').map(row => row.metric_val)).toEqual([50, 50]);
     expect(rows.find(row => row.x_val === '2022-10')?.metric_val).toBe(100);
+  });
+});
+
+describe('Explorer percentile coverage', () => {
+  let engine: DuckDbEngine;
+  const filters = createDefaultFilters();
+  const annual = { ...monthly, xDim: 'year', metric: 'pct' } as const;
+  const through2023 = { ...filters, yearTo: 2023 };
+
+  beforeAll(async () => {
+    const [photo] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    const groups = [
+      [2022, 'Camera A', 10], [2022, 'Camera B', 14], [2022, 'Camera C', 4],
+      [2023, 'Camera A', 18], [2023, 'Camera B', 4],
+      [2024, 'Unknown', 3],
+    ] as const;
+    let id = 1;
+    for (const [year, camera_raw, count] of groups) {
+      for (let i = 0; i < count; i++) {
+        encoder.append({ ...photo, id: id++, camera_raw, capture_time: `${year}-01-01T12:00:00` });
+      }
+    }
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it('stops at the exact Year coverage threshold and preserves the selection denominator', async () => {
+    const rows = await engine.queryExplorer({
+      ...annual, breakdownDim: 'none', xTopMode: 'percentile', xTopPercentile: 56,
+    }, through2023);
+    expect(rows).toEqual([
+      { x_val: '2022', series_val: 'Total', metric_val: 56, row_count: 28, denominator_count: 50 },
+    ]);
+  });
+
+  it('applies exact category coverage before selecting series by count or coverage', async () => {
+    const limited = { ...annual, xTopMode: 'percentile', xTopPercentile: 56 } as const;
+    const coverage = await engine.queryExplorer({
+      ...limited, topMode: 'percentile', topPercentile: 50,
+    }, through2023);
+    const count = await engine.queryExplorer(limited, through2023);
+    expect(coverage.map(row => [row.x_val, row.series_val, row.row_count, row.denominator_count])).toEqual([
+      ['2022', 'Camera B', 14, 28], ['2022', 'Other', 14, 28],
+    ]);
+    expect(count.map(row => [row.x_val, row.series_val, row.row_count, row.denominator_count])).toEqual([
+      ['2022', 'Camera B', 14, 28], ['2022', 'Camera A', 10, 28], ['2022', 'Other', 4, 28],
+    ]);
+  });
+
+  it('reserves Unknown outside the series coverage budget but includes it in shares', async () => {
+    const rows = await engine.queryExplorer({
+      ...annual, xDim: 'month', showUnknownBreakdown: true, hideUnknown: true,
+      topMode: 'percentile', topPercentile: 56,
+    }, filters);
+    expect(rows.map(row => [row.series_val, row.row_count, row.denominator_count, row.metric_val])).toEqual([
+      ['Camera A', 28, 53, 52.83], ['Other', 22, 53, 41.51], ['Unknown', 3, 53, 5.66],
+    ]);
+  });
+});
+
+describe('Explorer alphabetical category order', () => {
+  let engine: DuckDbEngine;
+  const filters = createDefaultFilters();
+
+  beforeAll(async () => {
+    const [photo] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    ['Zebra', 'apple', 'banana', 'Apple', 'apple'].forEach((city, index) => {
+      encoder.append({ ...photo, id: index + 1, city });
+    });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it.each(['none', 'camera'] as const)('ranks mixed-case categories and keeps their labels with %s breakdown', async breakdownDim => {
+    const chart: ExplorerChartConfig = {
+      ...monthly, xDim: 'city', breakdownDim,
+      ...(breakdownDim === 'none' ? { topN: 3 } : { xTopN: 3 }),
+    };
+    const byCategory = async (sortOrder: ExplorerChartConfig['sortOrder']) =>
+      (await engine.queryExplorer({ ...chart, sortOrder }, filters)).map(row => [row.x_val, row.row_count]);
+
+    expect(await byCategory('dim_asc')).toEqual([['Apple', 1], ['apple', 2], ['banana', 1]]);
+    expect(await byCategory('dim_desc')).toEqual([['Zebra', 1], ['banana', 1], ['Apple', 1]]);
+    expect(await byCategory('metric_desc')).toEqual([['apple', 2], ['Apple', 1], ['Zebra', 1]]);
   });
 });
 
@@ -198,8 +337,12 @@ describe('Explorer sorting with multi-valued breakdowns', () => {
     };
     const counts = await engine.queryExplorer(config, filters);
     const shares = await engine.queryExplorer({ ...config, metric: 'pct' }, filters);
+    const ratesByVolume = await engine.queryExplorer({
+      ...config, metric: 'pick_rate', sortOrder: 'frequency_desc',
+    }, filters);
     expect(categories(counts)).toEqual(['2023', '2022']);
     expect(categories(shares)).toEqual(['2023', '2022']);
+    expect(categories(ratesByVolume)).toEqual(['2023', '2022']);
     expect(shares.filter(row => row.x_val === '2022').map(row => [row.metric_val, row.row_count])).toEqual([
       [40, 2], [40, 2], [20, 1],
     ]);

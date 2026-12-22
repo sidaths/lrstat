@@ -124,11 +124,13 @@ export function getPresetChartTone(chartType: ChartKind): PresetChartTone {
     case 'heatmap':
       return 'heatmap';
     case 'line':
+    case 'scatter':
     case 'area':
       return 'trend';
     case 'pie':
     case 'treemap':
     case 'world_map':
+    case 'gps_clusters':
     case 'table':
       return 'part';
   }

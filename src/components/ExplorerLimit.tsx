@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { explorerLimitTarget } from '../lib/explorerRules';
+import { usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import type { ExplorerChartConfig } from '../types/photo';
 
 const RANGE_KEYS = [
@@ -13,17 +13,16 @@ interface ExplorerLimitProps {
 }
 
 export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) {
-  // With a breakdown, topN ranks series and xTopN ranks categories.
-  // Without one, topN is the sole category limit.
+  // Year retains its own optional limit even if the breakdown is removed.
   const categories = target === 'categories';
-  const separate = categories && explorerLimitTarget(config) === 'series';
+  const separate = categories && usesSeparateExplorerCategoryLimit(config);
   const id = separate ? 'exp-x-topn' : 'exp-topn';
   const count = separate ? config.xTopN : config.topN;
   const coverage = (separate ? config.xTopPercentile : config.topPercentile) ?? 90;
   const percentile = (separate ? config.xTopMode : config.topMode) === 'percentile';
   const isAll = separate ? !percentile && count === undefined : config.topMode === 'all';
   const value = percentile ? coverage : count ?? 15;
-  const label = categories ? 'Categories' : 'Series';
+  const label = config.chartType === 'scatter' ? 'Groups' : categories ? 'Categories' : 'Series';
   const modeGroupLabel = categories ? 'Category limit mode' : 'Series limit mode';
   const [preview, setPreview] = useState<number>();
   const gesture = useRef<'pointer' | 'keyboard' | 'cancelled' | null>(null);
@@ -79,9 +78,11 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
           <button type="button" aria-pressed={!isAll && !percentile} onClick={() => onModeChange('count')}>
             Top N
           </button>
-          <button type="button" aria-pressed={percentile} onClick={() => onModeChange('percentile')}>
-            Percentile
-          </button>
+          {config.chartType !== 'scatter' && (
+            <button type="button" aria-pressed={percentile} onClick={() => onModeChange('percentile')}>
+              Percentile
+            </button>
+          )}
         </div>
       </div>
       {!isAll && (

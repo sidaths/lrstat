@@ -49,9 +49,34 @@ explain which results are safe to reuse.
    its unit and displayed precision on both axes. A missing reading stays blank in a numeric CSV cell
    and appears as a dash in a table. Preserve the precision of the source
    aggregate when a dashboard rounds differently.
-4. Add an independent result to `explorerBreakdown.test.ts`. It uses three
+4. Explorer and Custom Board share [the chart query](../src/components/useExplorerData.ts).
+   Include new data inputs in `useQueryConfig` and its dependencies.
+   Keep display choices such as series order out of the query so that
+   switching views can reuse the rows. The chart, table and CSV read
+   the same displayed values, including percentages derived from counts.
+5. Add an independent result to `explorerBreakdown.test.ts`. It uses three
    known Canon photos from a year containing five photos. Exercise extra
    populations, missing values or non-additive behavior separately.
+
+## Dashboard views and maps
+
+Define related dashboard analyses together and pack them with
+[`dashboardViews`](../src/lib/chartViews.ts). Match their order to the
+stable keys in [urlState](../src/lib/urlState.ts). Test both the original
+default and a selected alternate in [Chrome](../scripts/test-dashboard-views.mjs).
+The dashboard, editor and saved card should agree on the population.
+
+Keep camera changes inside [the shared map card](../src/components/WorldPhotoCoverageCard.tsx).
+Explorer and Board use [the same preview logic](../src/components/useExplorerPreview.ts).
+GPS clusters query a padded grid and an exact viewport count. They skip
+the ordinary country query. Exercise both renderers with `npm run test:viewport`
+after changing the map, fullscreen layout or area filters.
+
+For scatter plots the grouping dimension stays in `xDim`. The numeric
+axes are `metric` and `yMetric`. Keep the selected plot or table out of
+the SQL inputs so the two displays share identical rows. Check
+[both axes and missing readings](../src/lib/__tests__/scatter.test.ts)
+when changing ranking, population counts or CSV columns.
 
 ## Adding a Lightroom field
 

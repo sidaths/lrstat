@@ -1,15 +1,18 @@
 import type {
   CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
 } from '../types/photo';
-import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, validViewLabels } from './chartViews';
+import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import {
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
 } from './sqlQueryBuilder';
 import {
-  CHART_TYPES, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
+  CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
-import { canLimitExplorerCategories, configureExplorer, explorerLimitTarget, supportsBreakdown } from './explorerRules';
+import {
+  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
+  usesSeparateExplorerCategoryLimit, validGroupSize,
+} from './explorerRules';
 import {
   compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
 } from './dateFilters';
@@ -22,6 +25,25 @@ export const TAB_TITLES = {
   custom: 'Custom Board', cleanup: 'Cleanup Rules',
 };
 export type ActiveTab = keyof typeof TAB_TITLES;
+
+// Link values are stable even when a label changes with the media filter.
+// The first entry is the original dashboard and needs no URL parameter.
+const dashboardViews = {
+  years: ['overview', 'models', 'brands', 'sensor'],
+  activity: ['overview', 'photos', 'days'],
+  lenses: ['gear', 'camera', 'focal', 'year'],
+  focal: ['gear', 'total', 'type', 'pick'],
+  countries: ['travel', 'photos', 'days', 'all'],
+  gps: ['travel', 'gps', 'source'],
+  tags: ['culling', 'year', 'flag'],
+  collections: ['culling', 'year', 'flag'],
+  crop: ['develop', 'table', 'plot'],
+} satisfies Record<string, [ActiveTab, ...string[]]>;
+export type DashboardViewKey = keyof typeof dashboardViews;
+export type ViewSelections = Partial<Record<DashboardViewKey, number>>;
+export function dashboardKeys(tab: ActiveTab) {
+  return (Object.keys(dashboardViews) as DashboardViewKey[]).filter(key => dashboardViews[key][0] === tab);
+}
 
 export interface TravelState {
   mode: 'choropleth' | 'gps';
@@ -42,10 +64,14 @@ export interface GearState {
 }
 
 export interface NavigationState {
+  viewSelections: ViewSelections;
   tab: ActiveTab;
   sample: boolean;
   filters: GlobalFilters;
   explorer: ExplorerChartConfig;
+  // A dashboard can seed the live Explorer camera. Never put this in a
+  // hash, shared link or saved chart. Only explicit area filters travel.
+  explorerCamera?: GpsViewportBounds | null;
   travel: TravelState;
   gear: GearState;
   cleanup: keyof CleanupRules;
@@ -57,6 +83,7 @@ export interface NavigationState {
 
 export function createNavigation(): NavigationState {
   return {
+    viewSelections: {},
     tab: 'overview', sample: false, filters: createDefaultFilters(),
     explorer: { ...DEFAULT_EXPLORER_CONFIG }, travel: { ...DEFAULT_TRAVEL },
     gear: { cameraMode: 'stacked_hbar', lensMode: 'stacked_hbar' },
@@ -155,40 +182,56 @@ export function filterKey(filters: GlobalFilters): string {
   return q.parts.join('&');
 }
 
-// Workspaces accept retired metric names for repair. Only emit names that
-// recipients can actually read, including in the inactive view.
-const linkMetrics = [...METRICS, 'keeper_rate' as MetricKey];
+// Workspaces accept retired metric names for repair. Bookmarks never expose
+// arbitrary stored names. Browser history uses a fixed marker for repair.
+const linkMetrics = [...METRICS, ...CROP_METRICS.options.map(o => o.value), 'keeper_rate' as MetricKey];
+const unavailableMetric = 'unavailable' as MetricKey;
+const readableMetrics = [...linkMetrics, unavailableMetric];
 const viewPositions = Array.from({ length: MAX_CHART_VIEWS }, (_, i) => String(i + 1));
 const alternateViewPrefixes = ['e.alt', 'e.alt2', 'e.alt3'] as const;
 type ExplorerViewPrefix = 'e' | (typeof alternateViewPrefixes)[number];
 
-function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix) {
+function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix, markUnavailable: boolean) {
   const d = DEFAULT_EXPLORER_CONFIG;
+  const target = explorerLimitTarget(c);
+  const separate = usesSeparateExplorerCategoryLimit(c);
   q.set(`${prefix}.type`, c.chartType, d.chartType);
+  if (c.chartType === 'gps_clusters') return;
+  if (c.chartType === 'scatter') {
+    const y = c.yMetric && linkMetrics.includes(c.yMetric) ? c.yMetric : markUnavailable ? unavailableMetric : null;
+    q.set(`${prefix}.ym`, y);
+    if (validGroupSize(c.minGroupSize)) q.set(`${prefix}.min`, String(c.minGroupSize), '1');
+    if (c.scatterRank === 'cropped') q.set(`${prefix}.rank`, 'cropped');
+    if (c.scatterView === 'table') q.set(`${prefix}.display`, 'table');
+  }
   q.set(`${prefix}.x`, c.xDim, d.xDim);
   if (c.chartType === 'heatmap') q.set(`${prefix}.y`, c.yDim, d.yDim);
   else if (supportsBreakdown(c.chartType)) {
     q.set(`${prefix}.by`, c.breakdownDim, d.breakdownDim);
-    if (explorerLimitTarget(c) === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
+    if (target === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
   }
-  if (linkMetrics.includes(c.metric)) q.set(`${prefix}.m`, c.metric, d.metric);
-  if (explorerLimitTarget(c)) {
+  const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
+  q.set(`${prefix}.m`, metric, d.metric);
+  if (target === 'series' || (target === 'categories' && !separate)) {
     if (c.topMode === 'percentile') q.set(`${prefix}.top`, (c.topPercentile ?? 90) + 'p');
     else if (c.topMode === 'all') q.set(`${prefix}.top`, 'all');
     else q.set(`${prefix}.top`, String(c.topN), String(d.topN));
   }
-  if (explorerLimitTarget(c) === 'series' && canLimitExplorerCategories(c)) {
+  if (separate) {
     if (c.xTopMode === 'percentile') q.set(`${prefix}.xtop`, (c.xTopPercentile ?? 90) + 'p');
     else if (c.xTopN !== undefined) q.set(`${prefix}.xtop`, String(c.xTopN));
   }
   q.set(`${prefix}.sort`, c.sortOrder, d.sortOrder);
+  if (c.seriesOrder && SERIES_ORDERS.includes(c.seriesOrder) && canOrderExplorerSeries(c)) {
+    q.set(`${prefix}.series`, c.seriesOrder);
+  }
   if (!c.hideUnknown) q.set(`${prefix}.unk`, '1');
   if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
   if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
 }
 
-function writeExplorer(q: Writer, config: ExplorerChartConfig) {
-  writeExplorerView(q, config, 'e');
+function writeExplorer(q: Writer, config: ExplorerChartConfig, markUnavailable: boolean) {
+  writeExplorerView(q, config, 'e', markUnavailable);
   const views = config.viewSwitch;
   if (!views) return;
   const count = views.alternates.length + 1;
@@ -199,15 +242,28 @@ function writeExplorer(q: Writer, config: ExplorerChartConfig) {
   q.set('e.view', slot);
   q.set('e.n', String(count), '2');
   if (hasLabels) views.labels.forEach((label, i) => q.set(`e.label${i + 1}`, label, DEFAULT_VIEW_LABELS[i]));
-  views.alternates.forEach((view, i) => writeExplorerView(q, view, alternateViewPrefixes[i]));
+  views.alternates.forEach((view, i) => writeExplorerView(q, view, alternateViewPrefixes[i], markUnavailable));
 }
 
-export function formatHash(s: NavigationState): string {
+// Use the same applicable fields and defaults as a bookmark. Looking at
+// another tab changes the URL, but does not edit the panel or its labels.
+export function explorerPanelKey(config: ExplorerChartConfig): string {
+  const q = new Writer();
+  writeExplorer(q, selectChartView(config, 0), true);
+  return q.parts.join('&');
+}
+
+export function formatHash(s: NavigationState, { markUnavailable = false } = {}): string {
   const q = new Writer();
   if (s.sample) q.set('sample', '1');
   writeFilters(q, s.filters);
+  for (const key of dashboardKeys(s.tab)) {
+    const [, ...values] = dashboardViews[key];
+    const index = s.viewSelections[key] ?? 0;
+    if (index > 0 && values[index]) q.set(`v.${key}`, values[index]);
+  }
   switch (s.tab) {
-    case 'explorer': writeExplorer(q, s.explorer); break;
+    case 'explorer': writeExplorer(q, s.explorer, markUnavailable); break;
     case 'cleanup': q.set('v.field', cleanupKeys[s.cleanup], 'cam'); break;
     case 'travel':
       q.set('v.map', s.travel.mode, 'choropleth');
@@ -398,6 +454,7 @@ function readFilters(q: Reader): GlobalFilters {
 function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewConfig {
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
+  if (c.chartType === 'gps_clusters') return configureExplorer(c);
   c.xDim = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
   if (c.chartType === 'heatmap') c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
   else if (supportsBreakdown(c.chartType)) {
@@ -405,20 +462,34 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     if (q.flag(`${prefix}.bunk`)) c.showUnknownBreakdown = true;
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
-  c.metric = q.choice(`${prefix}.m`, linkMetrics, c.metric);
+  c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  if (c.chartType === 'scatter') {
+    c.yMetric = q.choice(`${prefix}.ym`, readableMetrics, c.metric === 'pick_rate' ? 'count' : 'pick_rate');
+    const size = q.one(`${prefix}.min`);
+    if (size && /^\d+$/.test(size) && validGroupSize(Number(size))) c.minGroupSize = Number(size);
+    else if (size) q.warning = true;
+    if (q.flag(`${prefix}.rank`, 'cropped')) c.scatterRank = 'cropped';
+    if (q.flag(`${prefix}.display`, 'table')) c.scatterView = 'table';
+  }
   c.sortOrder = q.choice(`${prefix}.sort`, SORT_ORDERS, c.sortOrder);
   c.hideUnknown = !q.flag(`${prefix}.unk`);
   if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
   const config = configureExplorer(c);
+  const seriesOrder = q.choice(`${prefix}.series`, SERIES_ORDERS, '');
+  if (seriesOrder) {
+    if (canOrderExplorerSeries(config)) config.seriesOrder = seriesOrder;
+    else q.warning = true;
+  }
   const median = q.one(`${prefix}.median`);
   if (isMedianChoice(config, median)) config.median = median;
   else if (median) q.warning = true;
   const target = explorerLimitTarget(config);
+  const separate = usesSeparateExplorerCategoryLimit(config);
   const top = q.one(`${prefix}.top`);
-  if (top && target) {
+  if (top && (target === 'series' || (target === 'categories' && !separate))) {
     if (top === 'all' && target === 'categories') {
       config.topMode = 'all';
-    } else if (/^[5-9]\dp$/.test(top)) {
+    } else if (c.chartType !== 'scatter' && /^[5-9]\dp$/.test(top)) {
       config.topMode = 'percentile';
       config.topPercentile = Number(top.slice(0, -1));
     } else if (/^\d{1,2}$/.test(top) && Number(top) >= (target === 'series' ? 2 : 1) && Number(top) <= 50) {
@@ -426,7 +497,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     } else q.warning = true;
   }
   const xtop = q.one(`${prefix}.xtop`);
-  if (xtop && target === 'series' && canLimitExplorerCategories(config)) {
+  if (xtop && separate) {
     if (/^[5-9]\dp$/.test(xtop)) {
       config.xTopMode = 'percentile';
       config.xTopPercentile = Number(xtop.slice(0, -1));
@@ -473,6 +544,11 @@ export function parseUrlState(hash: string) {
   else if (path) q.warning = true;
   state.sample = q.flag('sample');
   state.filters = readFilters(q);
+  for (const key of dashboardKeys(state.tab)) {
+    const [, ...values] = dashboardViews[key];
+    const index = values.indexOf(q.choice(`v.${key}`, values, values[0]));
+    if (index > 0) state.viewSelections[key] = index;
+  }
   switch (state.tab) {
     case 'explorer': state.explorer = readExplorer(q); break;
     case 'cleanup': {

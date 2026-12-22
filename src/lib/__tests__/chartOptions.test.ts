@@ -748,22 +748,24 @@ describe('chartOptions theming', () => {
       { chartType: 'stacked_bar_100', metric: 'count' },
       stacked100Rows,
       'dark'
-    ) as { tooltip: { formatter?: (params: unknown) => string } };
-
-    const pctAllHtml = stacked100Opt.tooltip.formatter!([
-      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'FE 35mm', marker: '', value: 20.9 },
-      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.1 },
+    ) as { tooltip: { formatter: (params: unknown) => string }; series: { data: number[] }[] };
+    expect(stacked100Opt.series.map(s => s.data[0])).toEqual([20.91, 0, 79.09]);
+    const pctAllHtml = stacked100Opt.tooltip.formatter([
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'FE 35mm', marker: '', value: 20.91 },
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.09 },
       { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Unused', marker: '', value: 0 },
     ]);
     expect(pctAllHtml).not.toContain('Unused');
-    expect(pctAllHtml).toContain('79.1% (87)');
-    expect(pctAllHtml).toContain('20.9% (23)');
-    expect(pctAllHtml).toContain('100% (110)');
+    expect(pctAllHtml).toContain('>79.09%<');
+    expect(pctAllHtml).toContain('>20.91%<');
+    expect(pctAllHtml).toContain('>100%<');
+    expect(pctAllHtml).not.toContain('% (');
 
-    const pctPartialHtml = stacked100Opt.tooltip.formatter!([
-      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.1 },
+    const pctPartialHtml = stacked100Opt.tooltip.formatter([
+      { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Other', marker: '', value: 79.09 },
     ]);
-    expect(pctPartialHtml).toContain('79.1% (87)');
+    expect(pctPartialHtml.match(/>79\.09%</g)).toHaveLength(2);
+    expect(pctPartialHtml).not.toContain('100%');
 
     const barOpt = buildSeriesOption(
       { chartType: 'bar', metric: 'count' },
@@ -1966,6 +1968,120 @@ describe('chartOptions theming', () => {
     expect(filtered.color).toEqual(CHART_PALETTE_LIGHT.slice(1, 4));
   });
 
+  it.each([
+    ['year_month', '2024-12', '2025-01'],
+    ['month', 'Feb', 'Aug'],
+    ['day_of_week', 'Mon', 'Sun'],
+    ['hour', '07:00', '15:00'],
+    ['focal_length_bucket', '35–49 mm', '100–150 mm'],
+    ['lens_focal_class', 'Wide (24–<35mm)', 'Portrait (70–<135mm)'],
+    ['lens_focal_coverage', 'Standard (35–<70mm)', 'Super-Telephoto (300mm+)'],
+    ['lens_speed_class', 'Fast (≤f/1.8)', 'Slow (>f/4)'],
+    ['aperture_bucket', 'f/6.3–8.0', 'f/9–11'],
+    ['aperture_35mm_bucket', 'f/9–11', 'f/13–16'],
+    ['iso_bucket', '500–800', '1000–1600'],
+    ['shutter_bucket', '>1/2000–1/500s', '>1/4–1s'],
+  ] as const)('orders %s breakdowns by their time or measurement', (breakdownDim, earlier, later) => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Camera', series_val: 'Other', series_is_remainder: true, metric_val: 90, row_count: 90 },
+      { x_val: 'Camera', series_val: later, metric_val: 50, row_count: 50 },
+      { x_val: 'Camera', series_val: 'Unknown', metric_val: 30, row_count: 30 },
+      { x_val: 'Camera', series_val: earlier, metric_val: 10, row_count: 10 },
+    ];
+    const option = buildSeriesOption({ chartType: 'bar', xDim: 'camera', breakdownDim, metric: 'count' }, rows, 'light');
+    expect(extractLegendNames(option)).toEqual([earlier, later, 'Unknown', 'Other']);
+  });
+
+  it.each([undefined, 'frequency'] as const)('keeps %s camera order consistent in every stack and tooltip', seriesOrder => {
+    const rows: ExplorerRow[] = [
+      { x_val: '2025', series_val: 'A', metric_val: 1, row_count: 1 },
+      { x_val: '2025', series_val: 'B', metric_val: 10, row_count: 10 },
+      { x_val: '2026', series_val: 'A', metric_val: 20, row_count: 20 },
+    ];
+    const option = buildSeriesOption({
+      chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim: 'camera', seriesOrder,
+    }, rows, 'light');
+    expect(extractLegendNames(option)).toEqual(['A', 'B']);
+    const tooltip = option.tooltip as { formatter: (params: unknown) => string };
+    const html = tooltip.formatter(rows.slice(0, 2).reverse().map(row => ({
+      axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val,
+    })));
+    expect(html.match(/>[AB]</g)).toEqual(['>A<', '>B<']);
+  });
+
+  it.each([
+    [undefined, ['35–49 mm', '100–150 mm', 'Other', 'Unknown', 'Remaining ranges']],
+    ['dim_asc', ['35–49 mm', '100–150 mm', 'Other', 'Unknown', 'Remaining ranges']],
+    ['dim_desc', ['100–150 mm', '35–49 mm', 'Other', 'Unknown', 'Remaining ranges']],
+    ['frequency', ['Other', '100–150 mm', 'Unknown', '35–49 mm', 'Remaining ranges']],
+  ] as const)('applies %s focal-length order to the percent stack, legend and tooltip', (seriesOrder, order) => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Camera', series_val: '100–150 mm', metric_val: 30, row_count: 60 },
+      { x_val: 'Camera', series_val: 'Remaining ranges', series_is_remainder: true, metric_val: 15, row_count: 30 },
+      { x_val: 'Camera', series_val: 'Unknown', metric_val: 10, row_count: 20 },
+      { x_val: 'Camera', series_val: '35–49 mm', metric_val: 5, row_count: 10 },
+      { x_val: 'Camera', series_val: 'Other', metric_val: 40, row_count: 80 },
+    ];
+    const option = buildSeriesOption({
+      chartType: 'stacked_hbar_100', metric: 'pct', xDim: 'camera', breakdownDim: 'focal_length_35mm_bucket', seriesOrder,
+    }, rows, 'light');
+    const percentages = new Map(rows.map(row => [row.series_val, row.metric_val]));
+    expect(extractLegendNames(option)).toEqual(order);
+    expect(option.series).toMatchObject(order.map(name => ({ name, data: [percentages.get(name)] })));
+
+    const tooltip = option.tooltip as { formatter: (params: unknown) => string };
+    const html = tooltip.formatter(rows.map(row => ({ axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val })));
+    expect(html.match(/35–49 mm|100–150 mm|Other|Unknown|Remaining ranges/g)).toEqual(order);
+  });
+
+  it.each([
+    ['camera', 'Camera 2', 'Camera 10'],
+    ['rating', 'Unrated', '2 ★'],
+    ['crop_factor', '1.15×', '1.2×'],
+    ['lens_focal_coverage', 'Ultra-Wide (<24mm)', 'Portrait (70–<135mm)'],
+  ] as const)('uses natural labels for explicit %s breakdown ordering', (breakdownDim, earlier, later) => {
+    const rows: ExplorerRow[] = [
+      { x_val: 'Jan', series_val: later, metric_val: 40, row_count: 40 },
+      { x_val: 'Jan', series_val: earlier, metric_val: 10, row_count: 10 },
+    ];
+    const config = { chartType: 'line', metric: 'count', xDim: 'month', breakdownDim } as const;
+    const order = (seriesOrder: 'dim_asc' | 'dim_desc') =>
+      extractLegendNames(buildSeriesOption({ ...config, seriesOrder }, rows, 'light'));
+    expect(order('dim_asc')).toEqual([earlier, later]);
+    expect(order('dim_desc')).toEqual([later, earlier]);
+  });
+
+  it.each([
+    ['pick_label', ['Picked', 'Unflagged', 'Rejected']],
+    ['edit_state', ['Adjusted', 'Reset', 'Untouched']],
+    ['location_source', [
+      'Included in Lightroom', 'GPS polygon match', 'GPS coastal estimate', 'Filled by LRStat', 'No Location Name',
+    ]],
+    ['process_version', ['9', '15.10', '15.4']],
+  ] as const)('respects the primary dimension value order for a %s breakdown', (breakdownDim, labels) => {
+    const rows = labels.map((series_val, i) => ({ x_val: '2025', series_val, metric_val: i + 1, row_count: i + 1 }));
+    const config = { chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim } as const;
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_asc' }, rows, 'light'))).toEqual(labels);
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_desc' }, rows, 'light'))).toEqual([...labels].reverse());
+    expect(extractLegendNames(buildSeriesOption(config, rows, 'light'))).toEqual([...labels].reverse());
+  });
+
+  it.each(['UNKNOWN', 'Unknown'])('keeps file format %s after names and before the generated remainder', missing => {
+    const rows: ExplorerRow[] = [
+      { x_val: '2025', series_val: missing, metric_val: 10, row_count: 10 },
+      { x_val: '2025', series_val: 'Other', series_is_remainder: true, metric_val: 9, row_count: 9 },
+      { x_val: '2025', series_val: 'X3F', metric_val: 5, row_count: 5 },
+      { x_val: '2025', series_val: 'RAW', metric_val: 3, row_count: 3 },
+    ];
+    const config = { chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim: 'file_format' } as const;
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_asc' }, rows, 'light')))
+      .toEqual(['RAW', 'X3F', missing, 'Other']);
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_desc' }, rows, 'light')))
+      .toEqual(['X3F', 'RAW', missing, 'Other']);
+    expect(extractLegendNames(buildSeriesOption(config, rows, 'light')))
+      .toEqual([missing, 'X3F', 'RAW', 'Other']);
+  });
+
   it('hides overlapping count ticks only on horizontal value axes', () => {
     const rows: ExplorerRow[] = [
       { x_val: 'travel', series_val: '2025', metric_val: 300, row_count: 300 },
@@ -1978,6 +2094,12 @@ describe('chartOptions theming', () => {
     const vertical = buildSeriesOption({ ...base, chartType: 'stacked_bar' }, rows, 'light', 320);
     expect(vertical.yAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: false } });
     expect(vertical.xAxis).not.toHaveProperty('axisLabel.hideOverlap');
+  });
+
+  it.each(['count', 'pct'] as const)('hides overlapping percentage ticks on a horizontal %s stack', metric => {
+    const rows = [{ x_val: 'travel', series_val: '2025', metric_val: metric === 'count' ? 300 : 100, row_count: 300 }];
+    const option = buildSeriesOption({ chartType: 'stacked_hbar_100', metric }, rows, 'light', 320);
+    expect(option.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
   });
 
   it('highlights the active series row in multi-series axis tooltips across themes', () => {

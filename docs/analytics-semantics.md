@@ -238,10 +238,24 @@ to both camera and lens pickers, pasted bookmarks and browser history.
 
 ## Timelines and rankings
 
-Year and Year-Month return every observed period. A timeline with 96 populated
-months should still have 96 months when the user changes Top N. Empty calendar
-months are not synthesized. With a breakdown, rank series by volume across
-the filtered data and group the rest into a separate remainder. It is labelled
+Year and Year-Month start with every observed period. On annual bar charts
+**Categories** defaults to **All**, including when opening Overview's camera
+chart. **Top N** takes years in the selected sort order. Choose **Newest
+first** for recent years or **Most frequent first** for the busiest years.
+**Percentile** chooses years by frequency. Apply this limit before ranking
+the series, so each camera competes across the displayed years.
+
+Store explicit Year limits in `xTopN` or `xTopMode` and `xTopPercentile`
+(`e.xtop` in links) even when there is no breakdown. Older single-axis
+Year charts can have a dormant `topN`. Reading it as a year limit would
+silently truncate the history. This also keeps the camera budget independent
+when removing or restoring a breakdown.
+
+Yearly lines and areas, running counts and Year-Month retain the full
+sequence. A timeline with 96 populated months should still have 96 months
+when the user changes the series limit. Empty months are not synthesized.
+With a breakdown, rank series by volume across the filtered data and
+group the rest into a separate remainder. It is labelled
 `Other` when that name is unused in the filtered population. If a real value is
 called `Other`, the remainder uses a label such as `Remaining keywords`, with
 a number appended if needed. The legend, table and CSV use the same unique
@@ -257,13 +271,50 @@ Choose the primary categories before ranking breakdown series. With cities
 on X and cameras in the breakdown, **All** ranks cameras across all matching
 cities. Select three cities and the series ranking, remainder and medians
 use those cities alone. The category limit follows X when a chart change
-adds or removes a breakdown. A fixed axis, country map or standalone table
-has no implicit category cap.
+adds or removes a breakdown. When a single Camera Model chart limited to
+three categories gains a Lens breakdown, keep those three cameras and
+start Lens with its own default of ten series. A fixed axis, country map
+or standalone table has no implicit category cap.
 
 Top Percentile takes the most frequent values until their counts reach
 the chosen share of the population, up to 50 categories or series. Sorting
 changes their display order. Top N selects categories in the requested
 order and ranks breakdown series by volume.
+
+For example, **Alphabetic A–Z** takes the first ten camera names when
+**Top 10** is selected. Ignore case when ordering names, using the original
+spelling to break ties. Keep differently cased values in separate groups.
+**Most frequent first** takes the ten cameras with the most matching
+entries. Tied counts use the category label in
+ascending order. Use exact counts for both counts and percentages.
+Two cameras can have the same rounded share but different counts, and
+each bar on a 100% stacked chart has the same total percentage.
+
+Count and share links keep their existing `metric_desc` and `metric_asc`
+values for frequency. For other metrics, `frequency_desc` and
+`frequency_asc` let a view rank by volume independently of the metric.
+For instance, a pick rate chart can show either the most frequently
+used cameras or the cameras with the highest pick rates. Switching from
+count to pick rate keeps **Most frequent first**. Choose **Metric Descending**
+to change the selection to the cameras with the highest rates. Running totals
+only offer dimension order.
+
+**Series Order** applies after that ranking. It changes the plot, legend
+and tooltip without another query. The primary sort, percentages, table
+and CSV stay unchanged. For example, on a camera chart with eight focal
+length ranges, selecting Ascending keeps the eight most common ranges
+and draws them from wide to long. Selecting the shortest eight instead
+could hide the ranges that account for most photos.
+
+Use the calendar or bucket order for dates, hours, EXIF ranges, lens
+speed and lens focal classes. Other breakdowns default to frequency.
+When a user chooses Ascending or Descending, use the same defined order
+as the primary axis for categories such as pick flags and lens types.
+Dimension ordering keeps Unknown after the named values in both
+directions. Frequency ordering includes Unknown at its observed volume.
+The generated remainder always comes last, even when a real series
+is named Other. Changing the breakdown starts with its own default.
+Links and saved cards retain the override independently in each view.
 
 Gear ranks known camera and lens names independently. Each top card shows
 the winner's share of all matching entries, including entries with missing
@@ -294,9 +345,33 @@ Top Percentile only choose which categories to display. For example, with
 counts 4, 3, 2 and 1, Top 3 by volume and 90% coverage both show 40%, 30%
 and 20%. The missing 10% belongs to the omitted category. A breakdown has
 a separate denominator within each X value, including the remainder. The
-metric names the scope, for example **% within year**. A 100% stacked chart
-keeps these percentages as returned. Normalizing a second time would
-change the rounding and show two different figures for one share.
+metric names the scope, for example **% within year**.
+
+On a stacked bar with a breakdown, **% within year** would duplicate
+**Photo Count** with the **100%** scale selected. Offer the count metric
+once and use the scale switch for this choice. A link or saved view
+that requests `pct` on a stack with a breakdown opens on the 100% scale
+in its original orientation. A single series can still show a share of
+the entire selection. Grouped bars, lines and tables retain explicit
+percentage metrics.
+
+Both scales use the same count query. For **100%**, divide each count by
+the sum in its bar and round to two decimal places. Keep that share, the
+count and the denominator together in the table and CSV. Plot a share
+only once. Repeating the denominator below every tooltip entry can push
+the last series and total out of view, so show just the percentages.
+When legend entries are hidden, divide the sum of visible counts by the
+original total. Three equal groups display as 33.33% each, with a total
+of 100% or 66.67% if one is hidden.
+
+A 100% stack of total megapixels represents the share of measured MP.
+Show the original amount with its MP unit and the measurement coverage.
+Use the same rounding for each segment and the visible total.
+
+For shares and rates, round once in hundredths of a percent. Multiplying
+the numerator by 10,000 before division keeps exact halfway cases aligned
+in DuckDB and the browser. For example, 23 of 4,000 gives 0.575% and
+displays as 0.58%.
 
 ### Reading the counts and CSV
 
@@ -499,7 +574,7 @@ Removing the entry earlier can move a different camera into the remainder and
 give the median of an entirely different set of photos. This applies to
 dates, clocks and EXIF values under both Top N and Top Percentile.
 
-Keep legend order by frequency. Within a chart, a camera or other series
+Keep the legend in series order. Within a chart, a camera or other series
 that remains visible through a filter change keeps its palette slot and
 matching median colour. Reuse freed slots for new names. The palette has
 twelve colours, so larger breakdowns repeat colours. The synthetic remainder
@@ -594,10 +669,39 @@ be summed to recover a year's value.
 | Chart | Dimensions | Eligible metrics |
 | --- | --- | --- |
 | Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
-| Stacked bars | X and optional breakdown, required for 100% | Count, total megapixels, within-X shares |
+| Stacked bars | X and optional breakdown, required for 100% | Count or total megapixels. With a breakdown use the 100% scale for shares. Without one, % of total is available. |
 | Pie and treemap | One category | Count or total megapixels |
 | World map | Country, one value per country | All except cumulative |
+| GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
+| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct group metrics, excluding cumulative counts and shares of the selection |
 | Heatmap | Two different axes | All except cumulative |
+
+### Grouped scatter plots
+
+Scatter adds three choices to the standard metrics. **Cropped Count**
+counts entries marked cropped. **Crop Rate** divides that count by all
+matching entries in the group. **Average Frame Retained** averages
+measured crop ratios on cropped entries only and expresses the result
+as a percentage. A group can have a zero crop rate and no measured
+retention. Keep it in the table and CSV, omit its point and show how
+many groups have no point. Keep overlapping groups at their actual
+coordinates with a shared tooltip and a count on the marker.
+
+The Lightroom importer identifies a crop from its retained area, so every
+crop it flags already has a measurement. Show the measurement count in a
+tooltip only when a snapshot flags more crops than have ratios. Show the
+Measured Crops column and subtitle caveat if any returned group has that
+gap. A group with no crops has no retention average and no missing crop
+measurements. CSV keeps both counts regardless of coverage.
+
+Filter groups by minimum size before ranking. Develop requires ten entries
+per known lens, ranks by cropped count and breaks ties by crop rate and
+then name. Switching Table / Plot reuses the same 15 rows. In Explorer
+choose All or Top N, change the rank or group by a different dimension.
+Both axes have their own eligible counts and denominators where relevant.
+Changing an axis can change the groups when ranking by X.
+
+### Other charts
 
 A pie's percentages describe the displayed slices, including any category
 limit. Select a grouped bar or table to compare rates, averages or medians.
@@ -614,10 +718,46 @@ until the user edits it.
 ### Up to four views on one card
 
 **Chart Settings** always has an active tab. **+** copies its configuration
-to a new tab and selects it. A preset replaces just the selected chart.
-The Count / 100% and Picks / 3★+ controls also act on that tab. **Remove
-view** selects the previous neighbour, or the next one for the first tab.
-The last tab stays in place.
+to a new tab and selects it. With multiple tabs, the name field lets you
+replace the numbered placeholder. Leaving that field empty keeps the
+generated name. **Remove view** selects the previous neighbour, or the next
+one for the first tab. A lone tab keeps any existing name and disables
+renaming. A lone numbered tab uses the chart title when saved.
+
+A Quick Preset starts a complete panel. Carrying over the old tabs could
+silently mix unrelated analyses on a saved card. A preset restores its own
+tabs and initial selection, resets the title and size controls, and leaves
+global filters in place. A multi-view example leads each page.
+
+Built-in panels use the same format. Keep the original view first so
+existing links retain their meaning. Only the active dashboard writes
+its view choices to the URL. Keep stack scale across breakdown changes,
+then copy all configurations into independently editable Explorer tabs.
+Compare annual totals, lens and tag rankings across breakdowns. Keep
+unknown secondary values when dropping them would change a category's
+population. Rank countries separately by entries and by distinct local
+dates. The full country table reports counts for every known country.
+
+Compare the settings and names of **all** tabs in their original order
+when highlighting a preset and checking for unsaved changes. Browsing
+tabs alone needs no confirmation. Warn before dropping edits to any tab
+or the shared card title and size. A failed board save keeps the draft
+available for retry. Back can recover the chart settings from the URL.
+Saving a panel covers every tab. Compare earlier history entries with the
+current board so that a reload still distinguishes a saved tab from an
+unsaved draft. Preserve unsupported metrics as a fixed placeholder in
+history so choosing Count is a real change and can be undone. Keep
+unrecognised stored metric names out of links. The draft title and size
+only live in the save form.
+
+Validate the color scale in every view on workspace import. When restoring
+a previously saved workspace, fall back to adaptive coloring for an
+invalid scale so a presentation setting cannot discard an entire card.
+
+The underlined Count / 100% and Picks / 3★+ controls act on the selected
+tab. Leave space for them on
+the left of the view selector so the buttons stay put across chart types.
+On narrow cards the views have their own row above the chart title.
 
 For example, select Camera Model as the primary dimension and limit
 **Categories** to the top three. Choose Lens as the breakdown and set
@@ -950,7 +1090,20 @@ Switching views preserves the camera within the new mode's zoom range
 and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
-Selecting a country on the Travel map, a single-country cluster or a
+The [map card](../src/components/WorldPhotoCoverageCard.tsx) owns the
+live viewport for Travel, Explorer and Custom Board. Travel also records
+camera changes in its own history. Opening a map in Explorer passes the
+current bounds in memory. The saved card records its selected mode.
+Moving a board card keeps its camera by card ID until the board closes.
+Only an explicit area filter affects other cards. Default shared links
+omit that filter, Travel's bounds and custom view names.
+
+Country tables and CSV use the same rows as the colors. Clusters have
+no stable row unit for export because their grid depends on the zoom
+and extends beyond the visible area. Use the exact viewport query for
+the count and date span. Both modes support PNG.
+
+Selecting a country on a map, a single-country cluster or a
 **Top Countries** bar narrows the country filter to that name. Selecting
 it again clears just that filter. Test the actual filter state here.
 The map can show a single country because of a date or area selection

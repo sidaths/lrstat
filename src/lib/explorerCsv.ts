@@ -1,0 +1,38 @@
+import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
+import type { ExplorerRow } from './duckdbEngine';
+import { countUnit, denominatorScope } from './metricPresentation';
+import { formatMetricCell } from './metrics';
+
+const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+
+export function explorerCsv(config: ExplorerChartConfig, rows: readonly ExplorerRow[], media: MediaFilter) {
+  const unit = countUnit(config, media);
+  const { xDim, metric, yMetric } = config;
+  if (config.chartType === 'scatter') {
+    // Both axes have independent measurement coverage. Only crop analyses
+    // need the extra counts, and either axis may already give the crop count.
+    const axes = [metric, yMetric];
+    const crops = axes.includes('crop_rate') || axes.includes('avg_frame_retained_pct');
+    const addCount = crops && !axes.includes('cropped_count');
+    const header = [
+      xDim, metric, yMetric, 'row_count', 'count_unit',
+      'eligible_count', 'denominator_count', 'eligible_y_count', 'denominator_y_count',
+      ...(addCount ? ['cropped_count'] : []), ...(crops ? ['measured_crops'] : []),
+    ];
+    return [header.join(','), ...rows.map(row => [
+      quote(row.x_val), formatMetricCell(row.metric_val, 'csv'), formatMetricCell(row.metric_y_val ?? null, 'csv'),
+      row.row_count, unit, row.eligible_count, row.denominator_count, row.eligible_y_count, row.denominator_y_count,
+      ...(addCount ? [row.cropped_count] : []), ...(crops ? [row.measured_crops] : []),
+    ].join(','))].join('\n');
+  }
+
+  const scope = denominatorScope(config);
+  const header = [
+    'x_value', 'series', 'metric_value', 'row_count', 'count_unit',
+    'eligible_count', 'denominator_count', 'denominator_scope',
+  ];
+  return [header.join(','), ...rows.map(row => [
+    quote(row.x_val), quote(row.series_val), formatMetricCell(row.metric_val, 'csv'),
+    row.row_count, unit, row.eligible_count, scope === 'group' ? row.row_count : row.denominator_count, scope,
+  ].join(','))].join('\n');
+}

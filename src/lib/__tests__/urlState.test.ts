@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DEFAULT_VIEW_LABELS } from '../chartViews';
-import { createNavigation, formatHash, formatViewLinkHash, parseUrlState, type NavigationState } from '../urlState';
-import { configureExplorer } from '../explorerRules';
+import { createNavigation, explorerPanelKey, formatHash, formatViewLinkHash, parseUrlState, type NavigationState } from '../urlState';
+import { chartIssue, configureExplorer } from '../explorerRules';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 
 function roundTrip(hash: string) {
@@ -203,6 +203,26 @@ it('excludes unrecognized metric names in either view from links', () => {
   expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2&e.alt.m=keeper_rate');
   Object.assign(state.explorer.viewSwitch!.alternates[0], { metric: 'PRIVATE' });
   expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2');
+  expect(formatViewLinkHash(state, true)).toBe('#/explorer?e.view=2');
+});
+
+it('keeps unsupported metrics repairable in local history and distinct from Count', () => {
+  const state = roundTrip('#/explorer?e.view=2');
+  const initialKey = explorerPanelKey(state.explorer);
+  Object.assign(state.explorer, { metric: 'Private active metric' });
+  expect(explorerPanelKey(state.explorer)).not.toBe(initialKey);
+  const editedKey = explorerPanelKey(state.explorer);
+  Object.assign(state.explorer.viewSwitch!.alternates[0], { metric: 'Private alternate metric' });
+  expect(explorerPanelKey(state.explorer)).not.toBe(editedKey);
+
+  const hash = formatHash(state, { markUnavailable: true });
+  expect(hash).toBe('#/explorer?e.m=unavailable&e.view=2&e.alt.m=unavailable');
+  const restored = parseUrlState(hash);
+  expect(restored.warning).toBe(false);
+  expect(chartIssue(restored.state.explorer)).toMatch(/supported metric/);
+  expect(chartIssue(restored.state.explorer.viewSwitch!.alternates[0])).toMatch(/supported metric/);
+  expect(explorerPanelKey(restored.state.explorer)).toBe(explorerPanelKey(state.explorer));
+  expect(formatViewLinkHash(restored.state, true)).toBe('#/explorer?e.view=2');
 });
 
 it.each([0, 1] as const)('round trips both chart views with view %i active', active => {
@@ -422,13 +442,25 @@ it('round trips separate primary category limits and omits them when inactive', 
   expect(pct.explorer).toMatchObject({ xTopMode: 'percentile', xTopPercentile: 80, topN: 25 });
   expect(pct.explorer.xTopN).toBeUndefined();
 
-  const fixedX = parseUrlState('#/explorer?e.type=stacked_bar&e.x=year&e.by=camera&e.xtop=5').state;
+  const fixedX = parseUrlState('#/explorer?e.type=stacked_bar&e.x=year_month&e.by=camera&e.xtop=5').state;
   expect(fixedX.explorer.xTopN).toBeUndefined();
   expect(formatHash(fixedX)).not.toContain('e.xtop');
 
   const singleDim = parseUrlState('#/explorer?e.type=hbar&e.x=camera&e.by=none&e.xtop=5').state;
   expect(singleDim.explorer.xTopN).toBeUndefined();
   expect(formatHash(singleDim)).not.toContain('e.xtop');
+});
+
+it('round trips a Year limit independently of the breakdown and its series limit', () => {
+  const grouped = roundTrip('#/explorer?e.type=stacked_bar&e.top=5&e.xtop=2');
+  expect(grouped.explorer).toMatchObject({ xDim: 'year', topN: 5, xTopN: 2 });
+
+  const single = roundTrip('#/explorer?e.type=bar&e.by=none&e.xtop=75p');
+  expect(single.explorer).toMatchObject({ xDim: 'year', xTopMode: 'percentile', xTopPercentile: 75 });
+
+  const legacy = parseUrlState('#/explorer?e.type=bar&e.by=none&e.top=2').state;
+  expect(legacy.explorer.xTopN).toBeUndefined();
+  expect(formatHash(legacy)).toBe('#/explorer?e.type=bar&e.by=none');
 });
 
 it('round trips a visible Unknown breakdown with hidden Unknown categories', () => {

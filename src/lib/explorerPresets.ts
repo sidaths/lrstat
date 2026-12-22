@@ -1,12 +1,73 @@
-import type { ExplorerChartConfig } from '../types/photo';
+import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
+import { CROP_SCATTER_CONFIG } from './scatterConfig';
+import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
+import { explorerPanelKey } from './urlState';
 
 export interface ExplorerPreset {
   label: string;
   config: ExplorerChartConfig;
 }
 
-export const PRESETS_PER_PAGE = 11;
+export const PRESETS_PER_PAGE = 10;
+
+const SENSOR_FORMATS_BY_YEAR: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG,
+  breakdownDim: 'sensor_format',
+};
+
+const DAY_HOUR_HEATMAP: ExplorerViewConfig = {
+  chartType: 'heatmap',
+  xDim: 'hour',
+  yDim: 'day_of_week',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const EQUIVALENT_FOCAL_LENGTH: ExplorerViewConfig = {
+  chartType: 'bar',
+  xDim: 'focal_length_35mm_bucket',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 15,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+const PICKS_BY_FOCAL_LENGTH: ExplorerViewConfig = {
+  ...EQUIVALENT_FOCAL_LENGTH,
+  metric: 'pick_rate',
+};
+
+const FOCAL_LENGTH_BY_CAMERA: ExplorerViewConfig = {
+  ...EQUIVALENT_FOCAL_LENGTH,
+  chartType: 'line',
+  breakdownDim: 'camera',
+  metric: 'pct',
+  topN: 6,
+};
+
+const TOP_CITIES_TREEMAP: ExplorerViewConfig = {
+  ...WORLD_PHOTO_MAP,
+  chartType: 'treemap',
+  xDim: 'city',
+  topN: 25,
+};
+
+const PICKS_BY_HOUR: ExplorerViewConfig = {
+  chartType: 'line',
+  xDim: 'hour',
+  yDim: 'month',
+  breakdownDim: 'none',
+  metric: 'pick_rate',
+  topN: 24,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
 
 export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
@@ -54,16 +115,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Sensor Format / Year',
-    config: {
-      chartType: 'stacked_bar_100',
-      xDim: 'year',
-      yDim: 'month',
-      breakdownDim: 'sensor_format',
-      metric: 'count',
-      topN: 10,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
+    config: SENSOR_FORMATS_BY_YEAR,
   },
   {
     label: 'Lens Mount / Year',
@@ -80,16 +132,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Day × Hour Heatmap',
-    config: {
-      chartType: 'heatmap',
-      xDim: 'hour',
-      yDim: 'day_of_week',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 15,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
+    config: DAY_HOUR_HEATMAP,
   },
   {
     label: 'Pick Rate by Lens',
@@ -171,16 +214,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Focal Length (35mm)',
-    config: {
-      chartType: 'bar',
-      xDim: 'focal_length_35mm_bucket',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 15,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
+    config: EQUIVALENT_FOCAL_LENGTH,
   },
   {
     label: 'Aperture Distribution',
@@ -248,30 +282,20 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
     },
   },
   {
+    label: 'World Photo Coverage',
+    config: WORLD_PHOTO_COVERAGE,
+  },
+  {
+    label: 'Crop Aggressiveness by Lens',
+    config: CROP_SCATTER_CONFIG,
+  },
+  {
     label: 'World Photo Map',
-    config: {
-      chartType: 'world_map',
-      xDim: 'country',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 50,
-      sortOrder: 'metric_desc',
-      hideUnknown: true,
-    },
+    config: WORLD_PHOTO_MAP,
   },
   {
     label: 'Top Cities Treemap',
-    config: {
-      chartType: 'treemap',
-      xDim: 'city',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'count',
-      topN: 25,
-      sortOrder: 'metric_desc',
-      hideUnknown: true,
-    },
+    config: TOP_CITIES_TREEMAP,
   },
   {
     label: 'Rating × Pick Table',
@@ -314,16 +338,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Focal Length by Camera',
-    config: {
-      chartType: 'line',
-      xDim: 'focal_length_35mm_bucket',
-      yDim: 'month',
-      breakdownDim: 'camera',
-      metric: 'pct',
-      topN: 6,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
+    config: FOCAL_LENGTH_BY_CAMERA,
   },
   {
     label: 'ISO by Hour × Year',
@@ -353,29 +368,11 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Pick Rate by Focal Length',
-    config: {
-      chartType: 'bar',
-      xDim: 'focal_length_35mm_bucket',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'pick_rate',
-      topN: 15,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
+    config: PICKS_BY_FOCAL_LENGTH,
   },
   {
     label: 'Pick Rate by Hour',
-    config: {
-      chartType: 'line',
-      xDim: 'hour',
-      yDim: 'month',
-      breakdownDim: 'none',
-      metric: 'pick_rate',
-      topN: 24,
-      sortOrder: 'dim_asc',
-      hideUnknown: true,
-    },
+    config: PICKS_BY_HOUR,
   },
   {
     label: 'Avg Aperture by Focal Length',
@@ -553,7 +550,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       xDim: 'camera',
       yDim: 'month',
       breakdownDim: 'lens_focal_coverage',
-      metric: 'pct',
+      metric: 'count',
       topN: 8,
       sortOrder: 'metric_desc',
       hideUnknown: true,
@@ -570,6 +567,59 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       topN: 10,
       sortOrder: 'dim_asc',
       hideUnknown: true,
+    },
+  },
+  {
+    label: 'Camera Use over Time',
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG,
+      viewSwitch: {
+        active: 0,
+        labels: ['Camera Models', 'Camera Brands', 'Sensor Formats'],
+        alternates: [
+          { ...DEFAULT_EXPLORER_CONFIG, breakdownDim: 'camera_brand' },
+          SENSOR_FORMATS_BY_YEAR,
+        ],
+      },
+    },
+  },
+  {
+    label: 'Focal Length and Picks',
+    config: {
+      ...EQUIVALENT_FOCAL_LENGTH,
+      viewSwitch: {
+        active: 0,
+        labels: ['Photo Counts', 'Pick Rate', 'By Camera'],
+        alternates: [PICKS_BY_FOCAL_LENGTH, FOCAL_LENGTH_BY_CAMERA],
+      },
+    },
+  },
+  {
+    label: 'Photo Locations',
+    config: {
+      ...WORLD_PHOTO_MAP,
+      viewSwitch: {
+        active: 0,
+        labels: ['World Map', 'Country Table', 'City Treemap'],
+        alternates: [
+          { ...WORLD_PHOTO_MAP, chartType: 'table' },
+          TOP_CITIES_TREEMAP,
+        ],
+      },
+    },
+  },
+  {
+    label: 'Shooting Rhythm',
+    config: {
+      ...DAY_HOUR_HEATMAP,
+      viewSwitch: {
+        active: 0,
+        labels: ['Day × Hour', 'Photos by Hour', 'Pick Rate by Hour'],
+        alternates: [
+          { ...PICKS_BY_HOUR, metric: 'count' },
+          PICKS_BY_HOUR,
+        ],
+      },
     },
   },
 ];
@@ -597,7 +647,11 @@ export function shufflePresets<T>(
  */
 export function getSessionExplorerPresets(): readonly ExplorerPreset[] {
   if (!cachedSessionPresets) {
-    cachedSessionPresets = shufflePresets(EXPLORER_PRESETS);
+    // Make one example with named tabs easy to discover on every page.
+    const presets = shufflePresets(EXPLORER_PRESETS.filter(p => !p.config.viewSwitch));
+    const examples = shufflePresets(EXPLORER_PRESETS.filter(p => p.config.viewSwitch));
+    examples.forEach((preset, page) => presets.splice(page * PRESETS_PER_PAGE, 0, preset));
+    cachedSessionPresets = presets;
   }
   return cachedSessionPresets;
 }
@@ -623,28 +677,12 @@ export function paginatePresets<T>(
 }
 
 /**
- * Checks whether an explorer config matches a preset's defining fields.
- */
-export function isPresetActive(
-  config: ExplorerChartConfig,
-  preset: ExplorerPreset
-): boolean {
-  return (
-    config.chartType === preset.config.chartType &&
-    config.xDim === preset.config.xDim &&
-    (config.chartType !== 'heatmap' || config.yDim === preset.config.yDim) &&
-    config.breakdownDim === preset.config.breakdownDim &&
-    config.metric === preset.config.metric &&
-    config.sortOrder === preset.config.sortOrder
-  );
-}
-
-/**
  * Returns the index of the first matching preset, or `-1` if none match.
  */
 export function findMatchingPresetIndex(
   config: ExplorerChartConfig,
   presets: readonly ExplorerPreset[]
 ): number {
-  return presets.findIndex((preset) => isPresetActive(config, preset));
+  const key = explorerPanelKey(config);
+  return presets.findIndex(preset => explorerPanelKey(preset.config) === key);
 }
