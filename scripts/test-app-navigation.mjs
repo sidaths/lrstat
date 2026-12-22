@@ -1837,6 +1837,66 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   await selected(await start(t, route));
 });
 
+test('Quick Presets search finds off-page views and restores paging when cleared at phone width', async t => {
+  const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 820 });
+  const presets = page.getByRole('region', { name: 'Quick Presets' });
+  const search = presets.getByRole('searchbox', { name: 'Search presets' });
+  const clear = button(presets, 'Clear preset search');
+  const pager = presets.getByRole('navigation', { name: 'Preset pages' });
+  const next = button(pager, 'Next preset page');
+  const previous = button(pager, 'Previous preset page');
+  const locations = button(presets, 'Photo Locations');
+  const chips = presets.locator('.preset-chip');
+  const status = presets.getByRole('status');
+  await pager.waitFor();
+  while (await next.isEnabled()) await next.click();
+  if (await locations.count()) await previous.click();
+  assert.equal(await locations.count(), 0);
+  const browsePage = await pager.innerText();
+  const browseChips = await chips.allTextContents();
+  const original = hash(page);
+
+  await search.fill('by');
+  await next.tap();
+  assert.match(await pager.innerText(), /^2 \/ /);
+  await search.fill('year');
+  await pager.waitFor();
+  assert.match(await pager.innerText(), /^1 \/ /);
+  await search.fill('no-such-preset');
+  assert.equal(await status.innerText(), 'No presets match your search.');
+  assert.equal(await chips.count(), 0);
+  await pager.waitFor({ state: 'hidden' });
+  assert.equal(hash(page), original);
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await pager.innerText(), browsePage);
+  assert.deepEqual(await chips.allTextContents(), browseChips);
+
+  await search.fill('  cOuNtRy    TabLE  ');
+  await locations.waitFor();
+  assert.equal(await status.innerText(), '1 preset found');
+  assert.ok(await presets.evaluate(panel => {
+    const search = panel.querySelector('input[type="search"]').getBoundingClientRect();
+    const clear = panel.querySelector('.preset-search-clear').getBoundingClientRect();
+    return panel.scrollWidth <= panel.clientWidth + 1 &&
+      search.left >= 0 && search.right <= document.documentElement.clientWidth &&
+      clear.left >= search.left && clear.right <= search.right;
+  }), 'search and clear control fit at 320px');
+  await search.press('Enter');
+  assert.equal(hash(page), original);
+  await page.keyboard.press('Tab');
+  assert.equal(await clear.and(page.locator(':focus')).count(), 1);
+  await page.keyboard.press('Tab');
+  assert.equal(await locations.and(page.locator(':focus')).count(), 1);
+  await page.keyboard.press('Enter');
+  await presets.getByRole('button', { name: 'Photo Locations', pressed: true, exact: true }).waitFor();
+  await clear.tap();
+  assert.equal(await search.and(page.locator(':focus')).count(), 1);
+  assert.equal(await pager.innerText(), browsePage);
+  assert.deepEqual(await chips.allTextContents(), browseChips);
+});
+
 test('editing and reapplying a multi-view preset restores its original views', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const tabs = page.getByRole('tablist', { name: 'Edit view' });

@@ -3737,6 +3737,53 @@ html:has(.filter-pin[aria-pressed='true']) {
   min-inline-size: 32px;
 }
 
+.preset-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-block-end: 10px;
+}
+
+.preset-search > svg {
+  position: absolute;
+  inset-inline-start: 9px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.preset-search .input {
+  inline-size: 100%;
+  min-block-size: 36px;
+  padding-inline: 30px 40px;
+  font-size: 14px;
+}
+
+.preset-search .input::-webkit-search-cancel-button {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .preset-search .input {
+    font-size: 16px;
+  }
+}
+
+.preset-search-clear {
+  position: absolute;
+  inset-inline-end: 2px;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 32px;
+  padding: 0;
+}
+
+.preset-search-status {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .preset-list {
   display: flex;
   flex-wrap: wrap;

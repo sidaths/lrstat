@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   BarChart3, BarChartHorizontal, ChevronDown, ChevronLeft, ChevronRight,
-  ChartScatter, Earth, Grid2x2, Layers, PieChart, Table2, TrendingUp,
+  ChartScatter, Earth, Grid2x2, Layers, PieChart, Search, Table2, TrendingUp, X,
 } from 'lucide-react';
 import {
-  paginatePresets, PRESETS_PER_PAGE, type ExplorerPreset,
+  filterExplorerPresets, paginatePresets, PRESETS_PER_PAGE, type ExplorerPreset,
 } from '../lib/explorerPresets';
 import { getPresetChartTone } from '../lib/selectDropdownState';
 import type { ChartKind, ExplorerChartConfig } from '../types/photo';
@@ -53,10 +53,13 @@ export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPr
   const [expanded, setExpanded] = useState(true);
   // Recompute against this tab's shuffle on entry, without fighting manual paging.
   const [presetPage, setPresetPage] = useState(() => Math.floor(Math.max(0, active) / PRESETS_PER_PAGE));
-  const pagedPresets = useMemo(
-    () => paginatePresets(presets, presetPage, PRESETS_PER_PAGE),
-    [presets, presetPage]
-  );
+  const [query, setQuery] = useState('');
+  const [searchPage, setSearchPage] = useState(0);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searching = !!query.trim();
+  const matches = useMemo(() => filterExplorerPresets(presets, query), [presets, query]);
+  const pagedPresets = paginatePresets(matches, searching ? searchPage : presetPage);
+  const setPage = searching ? setSearchPage : setPresetPage;
   const [pending, setPending] = useState<ExplorerPreset>();
   const dialog = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
@@ -74,6 +77,11 @@ export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPr
     };
   }, [pending]);
   const Chevron = expanded ? ChevronDown : ChevronRight;
+
+  function updateSearch(next: string) {
+    setQuery(next);
+    setSearchPage(0);
+  }
 
   return (
     <section className="card explorer-presets" aria-label="Quick Presets">
@@ -95,7 +103,7 @@ export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPr
               type="button"
               className="btn btn-ghost btn-sm chart-legend-pager-btn"
               disabled={pagedPresets.page <= 0}
-              onClick={() => setPresetPage(page => Math.max(0, page - 1))}
+              onClick={() => setPage(pagedPresets.page - 1)}
               aria-label="Previous preset page"
             >
               <ChevronLeft size={13} aria-hidden="true" />
@@ -107,7 +115,7 @@ export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPr
               type="button"
               className="btn btn-ghost btn-sm chart-legend-pager-btn"
               disabled={pagedPresets.page >= pagedPresets.totalPages - 1}
-              onClick={() => setPresetPage(page => Math.min(pagedPresets.totalPages - 1, page + 1))}
+              onClick={() => setPage(pagedPresets.page + 1)}
               aria-label="Next preset page"
             >
               <ChevronRight size={13} aria-hidden="true" />
@@ -116,7 +124,37 @@ export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPr
         )}
       </div>
       <div id={id} hidden={!expanded}>
-        <div className="preset-list">
+        <search className="preset-search" aria-label="Quick Presets">
+          <Search size={15} aria-hidden="true" />
+          <input
+            ref={searchInput}
+            className="input"
+            type="search"
+            aria-label="Search presets"
+            aria-controls={`${id}-results`}
+            placeholder="Search presets…"
+            value={query}
+            onChange={e => updateSearch(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.stopPropagation();
+                updateSearch('');
+              }
+            }}
+          />
+          {query && (
+            <button type="button" className="btn btn-ghost preset-search-clear" aria-label="Clear preset search"
+              onClick={() => { updateSearch(''); searchInput.current?.focus(); }}>
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </search>
+        <p className={searching ? 'preset-search-status' : 'visually-hidden'} role="status">
+          {searching && (matches.length === 0 ? 'No presets match your search.' :
+            `${matches.length} ${matches.length === 1 ? 'preset' : 'presets'} found`)}
+        </p>
+        <div className="preset-list" id={`${id}-results`}>
           {pagedPresets.items.map(preset => {
             const isActive = presets[active] === preset;
             const views = preset.config.viewSwitch?.labels;
