@@ -1,3 +1,4 @@
+import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -46,6 +47,11 @@ const link = (page, name) => page.getByRole('link', { name, exact: true });
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
+
+async function saveToBoard(page, title) {
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
+}
 
 async function trackExplorerQueries(page) {
   await page.evaluate(async () => {
@@ -1832,13 +1838,7 @@ test('a delayed Explorer save leaves a replacement preset and its new title alon
   await width.click();
   await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
 
-  await page.evaluate(() => new Promise(ready => {
-    void navigator.locks.request('lrstat.workspace.v1', () => new Promise(release => {
-      window.releaseWorkspace = release;
-      ready();
-    }));
-  }));
-  try {
+  await holdWorkspaceLock(page, async () => {
     await button(page, 'Save').click();
     await selectPreset(page, 'Pick Rate by Lens');
     await button(dialog, 'Load preset').click();
@@ -1846,9 +1846,7 @@ test('a delayed Explorer save leaves a replacement preset and its new title alon
     assert.equal(await title.inputValue(), '');
     // The same text now belongs to a different draft.
     await title.fill('My comparison');
-  } finally {
-    await page.evaluate(() => window.releaseWorkspace());
-  }
+  });
   await page.getByRole('button', { name: 'Save', exact: true, disabled: false }).waitFor();
   const card = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).savedCharts.at(-1));
   assert.equal(card.title, 'My comparison');
@@ -3646,7 +3644,9 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
     '&e.view=1&e.label1=Kit&e.label2=Places&e.alt.type=table&e.alt.x=city&e.alt.by=none');
   await page.setViewportSize({ width: 320, height: 740 });
   const views = page.getByRole('group', { name: 'Chart view', exact: true });
-  const focus = name => button(views, name).and(page.locator(':focus')).waitFor();
+  // The old button can still have focus while a queued save is pending.
+  const focus = name => views.getByRole('button', { name, exact: true, pressed: true })
+    .and(page.locator(':focus')).waitFor();
   const checkLimits = async () => {
     assert.equal(await page.locator('#exp-x-topn').inputValue(), '3');
     assert.equal(await page.locator('#exp-topn').inputValue(), '4');
@@ -3680,7 +3680,15 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   await link(page, 'Custom Board').click();
   await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
   await button(page, 'View Kit / Places full screen').click();
-  await button(views, 'Kit').press('Enter');
+  await button(page, 'Exit full screen for Kit / Places').and(page.locator(':focus')).waitFor();
+  // A different tab may hold the lock beyond the next animation frame.
+  // Keep the table mounted until the original keypress has been painted.
+  await holdWorkspaceLock(page, async () => {
+    await button(views, 'Kit').press('Enter');
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await views.getByRole('button', { name: 'Kit', pressed: false }).and(page.locator(':focus')).waitFor();
+    await views.getByRole('button', { name: 'Places', pressed: true }).waitFor();
+  });
   await focus('Kit');
   await page.locator('.is-fullscreen .chart-host canvas').first().waitFor();
   await page.keyboard.press('Escape');
@@ -3692,6 +3700,70 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   }), true);
   await button(views, 'Places').press('Enter');
   await focus('Places');
+
+  // A delayed switch must not steal focus back after the user moves on.
+  const elsewhere = link(page, 'Overview');
+  await holdWorkspaceLock(page, async () => {
+    await button(views, 'Kit').press('Enter');
+    await elsewhere.focus();
+  });
+  await views.getByRole('button', { name: 'Kit', pressed: true }).waitFor();
+  await elsewhere.and(page.locator(':focus')).waitFor();
+});
+
+test('a queued Board view switch keeps focus from a scatter data table', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=scatter&e.x=lens&e.by=none' +
+    '&e.m=crop_rate&e.ym=avg_frame_retained_pct&e.min=10&e.view=1&e.label1=Plot&e.label2=Kit' +
+    '&e.alt.type=bar&e.alt.x=camera&e.alt.by=none');
+  const title = 'Crop and kit';
+  await page.locator('#exp-save-title').fill(title);
+  await saveToBoard(page, title);
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const selected = name => card.getByRole('button', { name, exact: true, pressed: true });
+  const focused = page.locator(':focus');
+  const row = card.locator('tbody tr').first();
+  await selected('Plot').waitFor();
+  await button(card, 'Show underlying data table').click();
+  await row.waitFor();
+  await button(card, 'Hide underlying data table').and(focused).waitFor();
+
+  const kit = button(card, 'Kit');
+  await holdWorkspaceLock(page, async () => {
+    await kit.press('Enter');
+    await page.waitForFunction(async () => (await navigator.locks.query()).pending
+      .some(lock => lock.name === 'lrstat.workspace.v1'));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await selected('Plot').count(), 1);
+    assert.equal(await kit.and(focused).count(), 1, 'the queued view button keeps keyboard focus');
+    assert.ok(await row.isVisible(), 'the scatter table stays open until the new view is saved');
+  });
+  await selected('Kit').and(focused).waitFor();
+  await row.waitFor({ state: 'hidden' });
+
+  await button(card, 'Plot').press('Enter');
+  await selected('Plot').and(focused).waitFor();
+  await button(card, 'Show underlying data table').waitFor();
+  await card.locator('.chart-host canvas').first().waitFor();
+});
+
+test('a completed keyboard switch does not refocus another view on Back', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=city&e.view=1&e.n=3' +
+    '&e.label1=Places&e.label2=Bodies&e.label3=Lenses&e.alt.type=bar&e.alt.x=camera' +
+    '&e.alt2.type=bar&e.alt2.x=lens');
+  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  const selected = name => views.getByRole('button', { name, exact: true, pressed: true });
+  await selected('Places').waitFor();
+  await button(views, 'Bodies').click();
+  await selected('Bodies').waitFor();
+  // Both plots use the same controls. This keypress is complete before Back.
+  await button(views, 'Lenses').press('Enter');
+  await selected('Lenses').and(page.locator(':focus')).waitFor();
+  await page.goBack();
+  await selected('Bodies').waitFor();
+  await page.goBack();
+  await selected('Places').waitFor();
+  assert.equal(await views.locator(':focus').count(), 0);
 });
 
 test('a custom chart view with an invalid alternate cannot be saved until repaired or removed', async t => {

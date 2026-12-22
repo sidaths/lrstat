@@ -82,7 +82,11 @@ function SavedChartCard({
   onCrossFilter,
 }: SavedChartCardProps) {
   const { config } = chart;
-  const [showData, setShowData] = useState(false);
+  const activeView = config.viewSwitch?.active ?? 0;
+  const [dataView, setDataView] = useState<number | null>(null);
+  const showData = dataView === activeView;
+  // Replace the table and its view switch together when the save commits.
+  if (dataView !== null && !showData) setDataView(null);
   const dataButton = useRef<HTMLButtonElement>(null);
   const fullscreen = usePanelFullscreen();
   const { displayConfig, rows, issue, loading, pagination, scatter, table, map, option, summary, emptyMessage } =
@@ -101,10 +105,7 @@ function SavedChartCard({
     full: '1/3 width',
   };
 
-  const viewSwitch = <ChartViewSwitch config={config} onSelect={index => {
-    setShowData(false);
-    onChangeView(index);
-  }} />;
+  const viewSwitch = <ChartViewSwitch config={config} onSelect={onChangeView} />;
   const actions = (
     <>
       <button
@@ -203,7 +204,7 @@ function SavedChartCard({
       aria-label={showData ? 'Hide underlying data table' : 'Show underlying data table'}
       title={showData ? 'Hide data table' : 'Show data table'}
       onClick={() => {
-        setShowData(!showData);
+        setDataView(showData ? null : activeView);
         requestAnimationFrame(() => dataButton.current?.focus({ preventScroll: true }));
       }}
     >
