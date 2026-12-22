@@ -33,6 +33,7 @@ import {
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
 import { explorerCsv } from '../lib/explorerCsv';
+import { explorerPointFilters } from '../lib/explorerPointFilters';
 import { METRIC_DEFINITIONS } from '../lib/metrics';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { useExplorerPreview } from './useExplorerPreview';
@@ -127,6 +128,10 @@ export function ExplorerView({
     queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote,
     scatter, table, map, option, summary, emptyMessage,
   } = useExplorerPreview(config, filters, theme);
+  const brands = duckdbEngine.gearBrands;
+  const pointFilters = useMemo(() => explorerPointFilters(displayConfig, rows, filters, brands),
+    [displayConfig, rows, filters, brands]);
+  const tableToggle = useRef<HTMLButtonElement>(null);
   const fullscreen = usePanelFullscreen();
   const views = config.viewSwitch;
   const multiple = Boolean(views?.alternates.length);
@@ -237,6 +242,16 @@ export function ExplorerView({
     }
   };
 
+  function filterFromTable(name: string) {
+    const patch = pointFilters?.get(name);
+    if (!patch) return undefined;
+    return () => {
+      // The selected row disappears as the chart and table reload.
+      tableToggle.current?.focus({ preventScroll: true });
+      onCrossFilter(patch);
+    };
+  }
+
   const renderDataTable = (inline: boolean) => {
     const content = !tableRows.length && !loading ? (
       <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No matching data</div>
@@ -244,7 +259,7 @@ export function ExplorerView({
       <ScatterTable config={config} rows={tableRows} media={filters.media} label="Underlying data" loading={loading} />
     ) : (
       <ExplorerTable config={displayConfig} rows={tableRows} media={filters.media}
-        label="Underlying data" pagination={pagination} />
+        label="Underlying data" pagination={pagination} filterCategory={filterFromTable} />
     );
     if (inline) return content;
     return (
@@ -309,6 +324,7 @@ export function ExplorerView({
   const dataActions = !clusters && (
     <>
       <button
+        ref={tableToggle}
         type="button"
         className={`btn btn-ghost btn-sm${showTable ? ' is-active' : ''}`}
         onClick={() => setShowTable((s) => !s)}
@@ -557,8 +573,15 @@ export function ExplorerView({
           <EChartCard
             fullscreen={fullscreen}
             title={autoTitle}
-            subtitle={summary}
+            subtitle={pointFilters?.size ? `${summary} · Select a bar or use the data table to filter` : summary}
             option={option}
+            barFilter={{
+              canSelect: name => !!pointFilters?.has(name),
+              select: name => {
+                const patch = pointFilters?.get(name);
+                if (patch) onCrossFilter(patch);
+              },
+            }}
             renderDataTable={showTable ? renderDataTable : undefined}
             height={440}
             className="col-12"

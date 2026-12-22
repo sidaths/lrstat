@@ -1,0 +1,53 @@
+import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
+import { createDateFilters, formatIsoYear, isDateFilterYear } from './dateFilters';
+import type { ExplorerRow } from './duckdbEngine';
+import { coveredByBrand, type GearBrands } from './gearBrands';
+import { METRIC_DEFINITIONS } from './metrics';
+
+function narrowToYear(filters: GlobalFilters, label: string): Partial<GlobalFilters> | undefined {
+  const year = Number(label);
+  if (!isDateFilterYear(year) || String(year) !== label) return undefined;
+  if (filters.dateFrom !== null || filters.dateTo !== null) {
+    const first = `${formatIsoYear(year)}-01-01`;
+    const last = `${formatIsoYear(year)}-12-31`;
+    const dateFrom = filters.dateFrom && filters.dateFrom > first ? filters.dateFrom : first;
+    const dateTo = filters.dateTo && filters.dateTo < last ? filters.dateTo : last;
+    if (dateFrom > dateTo || (dateFrom === filters.dateFrom && dateTo === filters.dateTo)) return undefined;
+    return createDateFilters({ dateFrom, dateTo });
+  }
+  if (filters.yearFrom === year && filters.yearTo === year) return undefined;
+  return createDateFilters({ yearFrom: year, yearTo: year });
+}
+
+export function explorerPointFilters(
+  config: ExplorerChartConfig, rows: readonly ExplorerRow[], filters: GlobalFilters, brands: GearBrands,
+): ReadonlyMap<string, Partial<GlobalFilters>> | undefined {
+  const { chartType, xDim, breakdownDim, metric } = config;
+  // A segment can encode a different population from the whole category.
+  // A cumulative bar also includes preceding categories.
+  if ((chartType !== 'bar' && chartType !== 'hbar') || breakdownDim !== 'none'
+    || METRIC_DEFINITIONS[metric]?.kind === 'running'
+    || (xDim !== 'camera' && xDim !== 'lens' && xDim !== 'year')) return undefined;
+
+  const gear = xDim === 'lens' ? 'lenses' : 'cameras';
+  const selectedModels = filters[gear];
+  const selectedBrands = new Set(xDim === 'lens' ? filters.lensBrands : filters.cameraBrands);
+  const actions = new Map<string, Partial<GlobalFilters>>();
+  for (const { x_val: name, metric_val: value, series_is_remainder } of rows) {
+    if (series_is_remainder || value === null || !Number.isFinite(value) || value === 0
+      || !name.trim() || name.trim().toLowerCase() === 'unknown' || name.includes('\0')) continue;
+    if (xDim === 'year') {
+      const patch = narrowToYear(filters, name);
+      if (patch) actions.set(name, patch);
+    } else {
+      if (selectedModels.length === 1 && selectedModels[0] === name && selectedBrands.size === 0) continue;
+      // Models and brands in a facet form a union. Replacing it with a
+      // model is safe only if the entire model was already in the union.
+      if (selectedBrands.size && !selectedModels.includes(name) && !coveredByBrand(name, selectedBrands, brands[gear])) {
+        continue;
+      }
+      actions.set(name, { [gear]: [name] });
+    }
+  }
+  return actions;
+}

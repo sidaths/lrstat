@@ -14,12 +14,13 @@ interface ExplorerTableProps {
   height?: number;
   showSeries?: boolean;
   onSelectCategory?: (value: string) => void;
+  filterCategory?: (value: string) => (() => void) | undefined;
   selectedCategory?: string;
   pagination: { index: number; total: number; onChange: (index: number) => void };
 }
 
 export function ExplorerTable({
-  config, rows, media, label, height, showSeries = true, onSelectCategory, selectedCategory, pagination,
+  config, rows, media, label, height, showSeries = true, onSelectCategory, filterCategory, selectedCategory, pagination,
 }: ExplorerTableProps) {
   const { index, total, onChange } = pagination;
   const start = index * EXPLORER_PAGE_SIZE;
@@ -44,22 +45,27 @@ export function ExplorerTable({
             </tr>
           </thead>
           <tbody>
-            {page.map((row, index) => (
-              <tr key={`${row.x_val}-${row.series_val}-${index}`}>
-                <td>
-                  {onSelectCategory ? (
-                    <button type="button" className="btn btn-ghost btn-sm"
-                      aria-pressed={selectedCategory === row.x_val}
-                      onClick={() => onSelectCategory(row.x_val)}>
-                      {row.x_val}
-                    </button>
-                  ) : row.x_val}
-                </td>
-                {showSeries && <td>{row.series_val}</td>}
-                <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
-                {!isCount && <td className="num">{populationValue(row)}</td>}
-              </tr>
-            ))}
+            {page.map((row, index) => {
+              const filter = filterCategory?.(row.x_val);
+              const select = onSelectCategory ? () => onSelectCategory(row.x_val) : undefined;
+              return (
+                <tr key={`${row.x_val}-${row.series_val}-${index}`}>
+                  <td>
+                    {filter || select ? (
+                      <button type="button" className="btn btn-ghost btn-sm"
+                        aria-label={filter ? `Filter by ${row.x_val}` : undefined}
+                        aria-pressed={select ? selectedCategory === row.x_val : undefined}
+                        onClick={filter ?? select}>
+                        {row.x_val}
+                      </button>
+                    ) : row.x_val}
+                  </td>
+                  {showSeries && <td>{row.series_val}</td>}
+                  <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
+                  {!isCount && <td className="num">{populationValue(row)}</td>}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
