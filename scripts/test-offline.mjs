@@ -305,7 +305,7 @@ test('the offline build version has balanced spacing below the footer credit', a
   const label = footer.locator('.footer-version');
   const { version, commit } = buildVersion;
   assert.equal(await label.innerText(), version);
-  for (const width of [1280, 320]) {
+  for (const width of [1280, 440, 320]) {
     await page.setViewportSize({ width, height: 720 });
     const layout = await footer.evaluate(el => {
       const bounds = el.getBoundingClientRect();
@@ -316,6 +316,7 @@ test('the offline build version has balanced spacing below the footer credit', a
       const row = text.getBoundingClientRect();
       return {
         creditTop: credit.top - bounds.top,
+        creditFontSize: getComputedStyle(el.querySelector('p')).fontSize,
         gapAbove: row.top - mark.bottom,
         gapBelow: bounds.bottom - row.bottom,
         centreOffset: (row.left + row.right - bounds.left - bounds.right) / 2,
@@ -323,6 +324,7 @@ test('the offline build version has balanced spacing below the footer credit', a
       };
     });
     assert.equal(layout.creditTop, 24);
+    assert.equal(layout.creditFontSize, width > 640 ? '13px' : '11px');
     assert.ok(Math.abs(layout.gapAbove - layout.gapBelow) <= 2, JSON.stringify(layout));
     assert.ok(Math.abs(layout.centreOffset) < 1);
     assert.ok(layout.fits);

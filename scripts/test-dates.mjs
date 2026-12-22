@@ -201,6 +201,29 @@ test('the modifier shortcut can make a sparse set spanning more than 500 years',
   assert.equal(hash(page), expected);
 });
 
+for (const width of [440, 320]) {
+  test('the date inputs fit in separate rows in the ' + width + 'px touch sheet', async t => {
+    const page = await openSample(t, 'overview?sample=1&d=2023-12-01..2024-01-31', {
+      hasTouch: true, isMobile: true, viewport: { width, height: 844 },
+    });
+    const picker = datesPicker(page);
+    await picker.trigger.tap();
+    await picker.status('98 matching');
+    assert.equal(await picker.dialog.getAttribute('aria-modal'), 'true');
+    const [sheet, from, to] = await Promise.all([
+      picker.dialog.boundingBox(), picker.from.boundingBox(), picker.to.boundingBox(),
+    ]);
+    assert.ok(sheet && from && to, 'The sheet and both native date inputs are visible');
+    assert.ok(from.y + from.height <= to.y, 'Start date is entirely above End date');
+    for (const field of [from, to]) {
+      assert.ok(field.x >= sheet.x && field.x + field.width <= sheet.x + sheet.width,
+        'The date input fits the sheet horizontally');
+      assert.ok(field.y >= sheet.y && field.y + field.height <= sheet.y + sheet.height,
+        'The date input fits the sheet vertically');
+    }
+  });
+}
+
 for (const width of [390, 320]) {
   test('touch multi-select adds and removes years at ' + width + 'px', async t => {
     const page = await openSample(t, 'overview?sample=1', {

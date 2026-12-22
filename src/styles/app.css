@@ -1550,6 +1550,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 10px;
 }
 
+.sfd-placement-sheet .sfd-range {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .sfd-range-field {
   display: flex;
   flex-direction: column;
@@ -1560,6 +1564,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .sfd-range-field input[type='date'] {
   inline-size: 100%;
+  min-inline-size: 0;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -4553,6 +4558,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 
   .app-footer {
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    font-size: 11px;
   }
 
   .welcome-hero {
