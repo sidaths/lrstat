@@ -87,6 +87,25 @@ it('preserves unknown fields and unreadable cards when editing an unrelated sect
   expect(() => later.save({ ...later.current, savedCharts: [] })).toThrow(/unreadable cards/);
 });
 
+it('writes new selections against the latest workspace without replacing other sections', () => {
+  const { read, set } = storage();
+  const base = createDefaultWorkspace();
+  const previous = { id: 'first', name: 'Earlier', filterKey: 'y=2023' };
+  const added = { id: 'second', name: 'Later', filterKey: 'y=2024' };
+  set(JSON.stringify({ ...base, theme: 'dark', savedSelections: [previous] }));
+  const write = workspaceWrite();
+  const patch = preferencePatch({ savedSelections: current => [...current, added] }, base, write.current);
+  write.save({ ...write.current, ...patch });
+  expect(JSON.parse(read())).toMatchObject({ theme: 'dark', savedCharts: base.savedCharts, savedSelections: [previous, added] });
+  const next = workspaceWrite();
+  next.save({ ...next.current, theme: 'light' });
+  expect(JSON.parse(read()).savedSelections).toEqual([previous, added]);
+  expect(() => preferencePatch({
+    targetSelection: { ...previous, filterKey: 'y=2022' },
+    savedSelections: current => current.filter(selection => selection.id !== previous.id),
+  }, base, next.current)).toThrow(/another tab/);
+});
+
 it('keeps newer lens specifications on rule edits and protects them from stale lens Undo', () => {
   const base = createDefaultWorkspace();
   const current = restoreWorkspace(base);

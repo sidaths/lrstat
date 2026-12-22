@@ -321,6 +321,12 @@ export interface LensProfile {
   decisions: LensDecision[];
 }
 
+export interface SavedSelection {
+  id: string;
+  name: string;
+  filterKey: string;
+}
+
 export interface WorkspaceConfig {
   version: number;
   theme: ThemePreference;
@@ -329,6 +335,7 @@ export interface WorkspaceConfig {
   // User-supplied optical data belongs to a model across catalogs and bodies.
   lensSpecs?: LensSpecOverride[];
   savedCharts: SavedChart[];
+  savedSelections?: SavedSelection[];
 }
 
 export interface EmbeddedSnapshotMetadata {

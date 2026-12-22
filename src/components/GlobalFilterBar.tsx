@@ -28,7 +28,7 @@ import type {
   PickFilter,
 } from '../types/photo';
 import { ExposureFilter, exposureSummary } from './ExposureFilter';
-import { FilterBarLayout, type FilterSelection } from './FilterBarLayout';
+import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
 interface GlobalFilterBarProps {
@@ -37,6 +37,8 @@ interface GlobalFilterBarProps {
   options: FilterOptions;
   countsStatus: 'pending' | 'failed' | 'ready';
   onChange: (next: GlobalFilters) => void;
+  activeSelectionDialog?: FilterSelectionDialogKind | null;
+  onOpenSelectionDialog: (kind: FilterSelectionDialogKind) => void;
   cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
   onDismissCleanupMergeImpact?: (revision: number) => void;
 }
@@ -156,6 +158,8 @@ export function GlobalFilterBar({
   options,
   countsStatus,
   onChange,
+  activeSelectionDialog,
+  onOpenSelectionDialog,
   cleanupMergeImpact,
   onDismissCleanupMergeImpact,
 }: GlobalFilterBarProps) {
@@ -1006,6 +1010,8 @@ export function GlobalFilterBar({
       } : countsStatus}
       controlsId={controlsId}
       onReset={() => onChange(createDefaultFilters())}
+      activeSelectionDialog={activeSelectionDialog}
+      onOpenSelectionDialog={onOpenSelectionDialog}
       extras={
         <>
           {(showClockResets || crossFilterChips.length > 0) && (

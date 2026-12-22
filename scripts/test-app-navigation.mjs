@@ -2976,7 +2976,8 @@ for (const width of [320, 1440]) {
     assert.equal(pinBox.width, 32);
     if (width === 320) {
       assert.equal(resetBox.width, 32);
-      await show.getByText('Show filters', { exact: true }).waitFor();
+      assert.equal(disclosureBox.width, 32);
+      assert.equal(await show.innerText(), '');
     }
     const applied = hash(page);
 
@@ -3430,7 +3431,7 @@ test('phone filters preserve the draft, active order, focus and history', async 
     'years', 'camera-specs', 'camera', 'lens-specs', 'lens',
     'exposure', 'location', 'rating', 'edits', 'media',
   ]);
-  assert.equal(await disclosure.textContent(), 'Hide filters');
+  assert.equal(await disclosure.innerText(), 'Hide');
   assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
   assert.equal(await bar.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
   const ratings = page.getByRole('dialog', { name: 'Ratings filter' });
@@ -3558,7 +3559,7 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await bar.getByText(/These camera exclusions have no effect/).waitFor();
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    assert.equal(await bar.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth), `Filter bar overflows at ${width}px`);
     assert.ok(await media.locator('.sfd-trigger-label').evaluate(
       el => el.scrollWidth <= el.clientWidth + 1
     ), 'Media selection clipped at ' + width);

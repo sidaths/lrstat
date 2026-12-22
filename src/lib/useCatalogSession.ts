@@ -15,7 +15,7 @@ import type { useNavigationState } from './useNavigationState';
 import {
   mergeWorkspaceEdit, preferencePatch, withWorkspaceLock, workspaceWrite, type PreferenceUpdate,
 } from './workspacePublication';
-import { loadWorkspace, parseWorkspaceImport, recoverySource, saveWorkspace } from './workspaceStore';
+import { loadWorkspace, parseWorkspaceImport, readSavedSelections, recoverySource, saveWorkspace } from './workspaceStore';
 
 export interface BootLoadState {
   phase: 'sample' | 'searching' | 'found' | 'reading_cache' | ParquetLoadStage;
@@ -89,6 +89,7 @@ export interface WorkspaceRecovery {
 export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigation) {
   const [workspace, setWorkspace] = useState(loadWorkspace);
   const [recovery, setRecovery] = useState<WorkspaceRecovery>();
+  const hasTemporaryWorkspace = Boolean(recovery);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [revision, setRevision] = useState(0);
   // A global lens rename and a personal assignment both change the lens
@@ -374,23 +375,38 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
     void withWorkspaceLock(() => {
       if (localStorage.getItem(WORKSPACE_STORAGE_KEY) === null) saveWorkspace(workspace);
     }).catch(() => { /* Explicit edits report storage denial. */ });
+  }, []);
+
+  useEffect(() => {
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== WORKSPACE_STORAGE_KEY || !ev.newValue) return;
       try {
-        const theme = parseThemePreference(JSON.parse(ev.newValue).theme, 'system');
-        setWorkspace(prev => prev.theme === theme ? prev : { ...prev, theme });
+        // This event can arrive after a newer write to the same workspace.
+        const latest = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+        if (!latest) return;
+        const saved = JSON.parse(latest) as Partial<WorkspaceConfig>;
+        const theme = parseThemePreference(saved.theme, 'system');
+        const selections = hasTemporaryWorkspace ? undefined : readSavedSelections(saved.savedSelections, 'restore');
+        setWorkspace(prev => {
+          const savedSelections = selections && JSON.stringify(selections) !== JSON.stringify(prev.savedSelections)
+            ? selections : prev.savedSelections;
+          return prev.theme === theme && prev.savedSelections === savedSelections
+            ? prev : { ...prev, theme, savedSelections };
+        });
       } catch {
         // Ignore malformed storage updates.
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  }, [hasTemporaryWorkspace]);
 
   async function updatePreferences(update: PreferenceUpdate): Promise<boolean> {
     if (recovery) {
       setWorkspace(prev => ({ ...prev, ...('theme' in update
-        ? update : { savedCharts: update.savedCharts(prev.savedCharts) }) }));
+        ? update : 'savedSelections' in update
+          ? { savedSelections: update.savedSelections(prev.savedSelections ?? []) }
+          : { savedCharts: update.savedCharts(prev.savedCharts) }) }));
       return true;
     }
     try {

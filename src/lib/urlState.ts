@@ -451,6 +451,12 @@ function readFilters(q: Reader): GlobalFilters {
   return f;
 }
 
+export function readSelectionFilters(key: string): GlobalFilters | null {
+  const reader = new Reader(key);
+  const filters = readFilters(reader);
+  return reader.warning || reader.pending.size ? null : filters;
+}
+
 function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewConfig {
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);

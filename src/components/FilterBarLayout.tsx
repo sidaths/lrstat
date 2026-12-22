@@ -1,7 +1,7 @@
 import { Component, createRef, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { MEDIA_NOUNS } from '../lib/metricPresentation';
 import type { MediaFilter } from '../types/photo';
-import { ChevronDown, Pin } from 'lucide-react';
+import { Bookmark, ChevronDown, Columns2, Pin } from 'lucide-react';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
 import { FilterControlsContext, ResetArrowIcon } from './SearchableFilterDropdown';
 
@@ -10,12 +10,16 @@ export interface FilterSelection {
   label: string;
 }
 
+export type FilterSelectionDialogKind = 'saved' | 'compare';
+
 interface FilterBarLayoutProps {
   selections: FilterSelection[];
   media: MediaFilter;
   counts: { matching: number; eligible: number } | 'pending' | 'failed';
   controlsId: string;
   onReset: () => void;
+  activeSelectionDialog?: FilterSelectionDialogKind | null;
+  onOpenSelectionDialog: (kind: FilterSelectionDialogKind) => void;
   children: ReactNode;
   extras: ReactNode;
 }
@@ -220,6 +224,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     if (!this.state.dockExpansion) return;
     const target = event.target as Node;
     if (this.bar.current?.contains(target)) return;
+    if (target instanceof Element && target.closest('.filter-selection-dialog:modal')) return;
     const picker = this.openPicker();
     if ((picker?.closest('.sfd-sheet-backdrop') ?? picker)?.contains(target)) return;
     this.setState({ dockExpansion: null });
@@ -238,6 +243,11 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     if (this.state.dockExpansion === 'hover' && !this.bar.current?.matches(':hover')) {
       this.endHover();
     }
+  };
+
+  private readonly openSelectionDialog = (kind: FilterSelectionDialogKind) => {
+    if (this.state.dockExpansion === 'hover') this.setState({ dockExpansion: 'explicit' });
+    this.props.onOpenSelectionDialog(kind);
   };
 
   private fieldPositions() {
@@ -271,7 +281,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   }
 
   componentDidUpdate(
-    _props: FilterBarLayoutProps,
+    previousProps: FilterBarLayoutProps,
     _state: FilterBarLayoutState,
     snapshot: LayoutSnapshot
   ) {
@@ -285,6 +295,12 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     const isHidden = (element: Element) =>
       !!element.closest('[inert]') || !element.getClientRects().length ||
       getComputedStyle(element).visibility === 'hidden';
+    // Some touch browsers leave focus on the body when a dialog closes.
+    const closedDialog = previousProps.activeSelectionDialog;
+    if (closedDialog && !this.props.activeSelectionDialog && document.activeElement === document.body) {
+      this.bar.current?.querySelector<HTMLElement>(`[data-selection-dialog='${closedDialog}']`)
+        ?.focus({ preventScroll: true });
+    }
     if (focused && isHidden(focused)) {
       requestAnimationFrame(() => {
         const active = document.activeElement;
@@ -333,7 +349,8 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     const mode = expanded ? 'expanded' : isPhone ? 'compact' : 'collapsed';
     const showGrid = docked ? dockExpansion !== null : expanded;
     const controlLocation = docked ? (dockExpansion ? 'docked' : 'hidden') : 'inline';
-    const disclosureLabel = showGrid ? 'Hide filters' : 'Show filters';
+    const disclosureAction = showGrid ? 'Hide' : 'Show';
+    const disclosureLabel = `${disclosureAction} filters`;
     const canReset = selections.length > 0;
     const description = selections.map(selection => selection.label).join(FILTER_GROUP_SEPARATOR);
     return (
@@ -381,6 +398,18 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
               <FilterResult counts={counts} media={media} />
             </span>
             <div className="filter-bar-actions">
+              <button type="button" className="filter-selection-btn"
+                data-selection-dialog="saved" aria-label="Saved filters" aria-haspopup="dialog"
+                title="Saved filters" onClick={() => this.openSelectionDialog('saved')}>
+                <Bookmark size={16} aria-hidden="true" />
+                <span>Saved filters</span>
+              </button>
+              <button type="button" className="filter-selection-btn"
+                data-selection-dialog="compare" aria-label="Compare selections" aria-haspopup="dialog"
+                title="Compare selections" onClick={() => this.openSelectionDialog('compare')}>
+                <Columns2 size={16} aria-hidden="true" />
+                <span>Compare</span>
+              </button>
               <button
                 type="button"
                 className="filter-reset-btn"
@@ -390,7 +419,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
                 onClick={() => { if (canReset) onReset(); }}
               >
                 <ResetArrowIcon size={14} strokeWidth={2.2} />
-                <span>Reset all</span>
+                <span className="filter-action-label-full">Reset all</span>
               </button>
               <button
                 type="button"
@@ -412,7 +441,8 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
                 title={disclosureLabel}
                 onClick={this.toggleExpanded}
               >
-                <span>{disclosureLabel}</span>
+                <span className="filter-action-label-full">{disclosureLabel}</span>
+                <span className="filter-action-label-short">{disclosureAction}</span>
                 <ChevronDown size={14} aria-hidden="true" />
               </button>
             </div>

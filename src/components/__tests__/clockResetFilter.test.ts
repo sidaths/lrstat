@@ -13,6 +13,7 @@ function render(media: MediaFilter, count: number, includeSuspectedClockResets =
     filters: { ...createDefaultFilters(), media, includeSuspectedClockResets },
     options: { ...createEmptyFilterOptions(), suspectedClockResetCount: count },
     onChange: () => {},
+    onOpenSelectionDialog: () => {},
   }));
 }
 

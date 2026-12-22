@@ -1,4 +1,4 @@
-import type { CleanupRules, SavedChart, WorkspaceConfig } from '../types/photo';
+import type { CleanupRules, SavedChart, SavedSelection, WorkspaceConfig } from '../types/photo';
 import { selectChartView } from './chartViews';
 import { WORKSPACE_STORAGE_KEY } from './theme';
 import { restoreWorkspace, WORKSPACE_VERSION } from './workspaceStore';
@@ -51,6 +51,10 @@ export function workspaceWrite() {
         else if (Array.isArray(parsed.savedCharts) && parsed.savedCharts.length !== current.savedCharts.length) {
           throw new Error('This board contains unreadable cards. Export the workspace before replacing it.');
         }
+        if (next.savedSelections === current.savedSelections) output.savedSelections = parsed.savedSelections;
+        else if (Array.isArray(parsed.savedSelections) && parsed.savedSelections.length !== current.savedSelections?.length) {
+          throw new Error('This workspace contains unreadable selections. Export it before replacing them.');
+        }
         if (next.lensProfiles === current.lensProfiles) output.lensProfiles = parsed.lensProfiles;
         if (next.lensSpecs === current.lensSpecs) output.lensSpecs = parsed.lensSpecs;
         if (next.cleanupRules === current.cleanupRules) output.cleanupRules = parsed.cleanupRules ?? next.cleanupRules;
@@ -101,6 +105,9 @@ export function mergeWorkspaceEdit(
 export type PreferenceUpdate = Pick<WorkspaceConfig, 'theme'> | {
   savedCharts: (current: SavedChart[]) => SavedChart[];
   targetId?: string;
+} | {
+  savedSelections: (current: SavedSelection[]) => SavedSelection[];
+  targetSelection?: SavedSelection;
 };
 
 // Board layout is applied to the latest card. Protect the underlying
@@ -111,6 +118,14 @@ function cardContent(card: SavedChart) {
 
 export function preferencePatch(update: PreferenceUpdate, base: WorkspaceConfig, current: WorkspaceConfig) {
   if ('theme' in update) return update;
+  if ('savedSelections' in update) {
+    const selections = current.savedSelections ?? [];
+    if (update.targetSelection) {
+      const target = selections.find(selection => selection.id === update.targetSelection?.id);
+      if (target) checkBase(update.targetSelection, target);
+    }
+    return { savedSelections: update.savedSelections(selections) };
+  }
   const { targetId } = update;
   if (targetId) {
     const target = current.savedCharts.find(card => card.id === targetId);
