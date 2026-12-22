@@ -47,6 +47,16 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
+async function trackExplorerQueries(page) {
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    window.explorerQueries = 0;
+    duckdbEngine.queryExplorer = (...args) => { window.explorerQueries++; return query(...args); };
+  });
+  return () => page.evaluate(() => window.explorerQueries);
+}
+
 for (const path of ['privacy.html', 'terms.html']) {
   test(`${path} keeps its visible theme icon, label and workspace in sync`, async t => {
     const page = await start(t, path);
@@ -2073,12 +2083,7 @@ test('Series Order rearranges focal ranges without changing cameras, percentages
     '0–14 mm', '15–24 mm', '25–34 mm', '35–49 mm', '50–69 mm', '70–99 mm', '100–150 mm', '151–200 mm',
   ]);
   assert.equal(await order.innerText(), 'Ascending');
-  await page.evaluate(async () => {
-    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
-    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
-    window.seriesQueries = 0;
-    duckdbEngine.queryExplorer = (...args) => { window.seriesQueries++; return query(...args); };
-  });
+  const queryCount = await trackExplorerQueries(page);
   await choose('Most frequent first');
   const frequent = await stack(plot, '25–34 mm');
   assert.deepEqual(frequent.cameras, original.cameras);
@@ -2088,7 +2093,7 @@ test('Series Order rearranges focal ranges without changing cameras, percentages
   assert.deepEqual(reversed.bands, [...original.bands].reverse());
   assert.deepEqual(reversed.cameras, original.cameras);
   assert.deepEqual(reversed.values, original.values);
-  assert.equal(await page.evaluate(() => window.seriesQueries), 0);
+  assert.equal(await queryCount(), 0);
   assert.match(hash(page), /e\.series=dim_desc/);
   await page.reload();
   assert.deepEqual(await stack(plot, '151–200 mm'), reversed);
@@ -3472,6 +3477,29 @@ test('Explorer keeps the view switch in place as scale and rate controls come an
     }
     await scale.getByRole('button', { name: '100%', pressed: true }).waitFor();
   }
+});
+
+test('Custom Board reuses counts across scales and series order until a query limit changes', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.n=3&e.alt.type=stacked_bar' +
+    '&e.alt.series=dim_desc&e.alt2.xtop=1');
+  const title = 'Counts by camera';
+  await page.locator('#exp-save-title').fill(title);
+  await button(page, 'Save').click();
+  await page.getByText(`Saved "${title}" to Custom Board`).waitFor();
+  await link(page, 'Custom Board').click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const views = card.getByRole('group', { name: 'Chart view' });
+  const shares = card.getByText(/^% within year · \d+ years, stacked with /);
+  await shares.waitFor();
+  const queryCount = await trackExplorerQueries(page);
+  await button(views, 'View 2').click();
+  await card.getByText(/^Photo Count · \d+ years, stacked with /).waitFor();
+  await button(views, 'View 1').click();
+  await shares.waitFor();
+  assert.equal(await queryCount(), 0);
+  await button(views, 'View 3').click();
+  await card.getByText(/^% within year · 1 year, stacked with /).waitFor();
+  assert.equal(await queryCount(), 1);
 });
 
 test('custom chart views keep independent edits, labels and the active view on a saved card', async t => {

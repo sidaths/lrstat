@@ -25,7 +25,7 @@ import {
   packChartsIntoRows,
   type BoardMoveDirection,
 } from '../lib/customBoardLayout';
-import { displayMetricConfig, metricLabel } from '../lib/metricPresentation';
+import { metricLabel } from '../lib/metricPresentation';
 import { useExplorerData } from './useExplorerData';
 import type {
   ExplorerChartConfig,
@@ -74,9 +74,9 @@ function SavedChartCard({
 }: SavedChartCardProps) {
   const { config } = chart;
   const fullscreen = usePanelFullscreen();
-  const { rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(config, filters);
+  const { displayConfig, rows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(config, filters);
 
-  const mLabel = metricLabel(displayMetricConfig(config), filters.media, true);
+  const mLabel = metricLabel(displayConfig, filters.media, true);
 
   const summary = config.chartType === 'table'
     ? `${pagination.total.toLocaleString()} rows`
@@ -88,8 +88,8 @@ function SavedChartCard({
   const gridClass = 'col-12';
 
   const chartOptions = useMemo(
-    () => issue ? { option: {} } : buildExplorerCardOptions({ ...config, media: filters.media }, rows, heatCells, theme),
-    [config, filters.media, heatCells, rows, theme, issue]
+    () => issue ? { option: {} } : buildExplorerCardOptions({ ...displayConfig, media: filters.media }, rows, heatCells, theme),
+    [displayConfig, filters.media, heatCells, rows, theme, issue]
   );
 
   const nextWidthLabel: Record<SavedChart['width'], string> = {

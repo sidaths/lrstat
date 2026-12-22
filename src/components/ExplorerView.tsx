@@ -30,7 +30,7 @@ import {
   supportsBreakdown,
 } from '../lib/explorerRules';
 import { medianAxis, medianOption } from '../lib/medianRules';
-import { countUnit, denominatorScope, displayMetricConfig, metricLabel, stackShareRows } from '../lib/metricPresentation';
+import { countUnit, denominatorScope, metricLabel } from '../lib/metricPresentation';
 import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { useExplorerData } from './useExplorerData';
@@ -109,54 +109,10 @@ export function ExplorerView({
     onLoadPreset(next);
   }
 
-  // A 100% stack rescales the same underlying counts for display. Keep
-  // the original chart type in the URL, the chart and the saved card.
   const stack = stackScales(config);
   const scale = config.metric === 'count' ? stack : undefined;
-  const queryChartType = scale?.count ?? config.chartType;
-  const queryConfig = useMemo<ExplorerChartConfig>(
-    () => ({
-      chartType: queryChartType,
-      xDim: config.xDim,
-      yDim: config.yDim,
-      breakdownDim: config.breakdownDim,
-      metric: config.metric,
-      median: config.median,
-      topN: config.topN,
-      topMode: config.topMode,
-      topPercentile: config.topPercentile,
-      xTopN: config.xTopN,
-      xTopMode: config.xTopMode,
-      xTopPercentile: config.xTopPercentile,
-      sortOrder: config.sortOrder,
-      hideUnknown: config.hideUnknown,
-      showUnknownBreakdown: config.showUnknownBreakdown,
-    }),
-    [
-      queryChartType,
-      config.xDim,
-      config.yDim,
-      config.breakdownDim,
-      config.metric,
-      config.median,
-      config.topN,
-      config.topMode,
-      config.topPercentile,
-      config.xTopN,
-      config.xTopMode,
-      config.xTopPercentile,
-      config.sortOrder,
-      config.hideUnknown,
-      config.showUnknownBreakdown,
-    ]
-  );
-
-  const { rows: rawRows, heatCells, issue, loading, pagination, limitNote } = useExplorerData(queryConfig, filters);
-  // The chart, table and CSV share one set of values. Changing the scale
-  // keeps the cached count query and the original population of each bar.
-  const displayConfig = useMemo(() => displayMetricConfig(config), [config]);
-  const showShares = config.metric === 'count' && displayConfig.metric === 'pct';
-  const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
+  const { queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote } =
+    useExplorerData(config, filters);
   const fullscreen = usePanelFullscreen();
   const views = config.viewSwitch;
   const multiple = Boolean(views?.alternates.length);

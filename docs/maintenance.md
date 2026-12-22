@@ -49,7 +49,12 @@ explain which results are safe to reuse.
    its unit and displayed precision on both axes. A missing reading stays blank in a numeric CSV cell
    and appears as a dash in a table. Preserve the precision of the source
    aggregate when a dashboard rounds differently.
-4. Add an independent result to `explorerBreakdown.test.ts`. It uses three
+4. Explorer and Custom Board share [the chart query](../src/components/useExplorerData.ts).
+   Include new data inputs in `useQueryConfig` and its dependencies.
+   Keep display choices such as series order out of the query so that
+   switching views can reuse the rows. The chart, table and CSV read
+   the same displayed values, including percentages derived from counts.
+5. Add an independent result to `explorerBreakdown.test.ts`. It uses three
    known Canon photos from a year containing five photos. Exercise extra
    populations, missing values or non-additive behavior separately.
 
