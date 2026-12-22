@@ -33,6 +33,10 @@ npm run test:browser
   tests simulate identity and file requests locally. Use the [individual
   commands](../README.md#development-scripts) to isolate failures.
   The offline suite builds its own preview. No private catalog is needed.
+  Node 26 starts files in name order. Keeping the two longest suites,
+  `test-app-navigation.mjs` and `test-catalog.mjs`, first lets the shorter
+  suites fill both workers towards the end of the run. Recheck the timings
+  when splitting suites or changing Node versions.
 - **Privacy** works without installing dependencies. Run
   `npm run check:privacy -- --staged` before committing. Both modes read
   the Git index, so an unstaged edit cannot hide a staged secret. Only

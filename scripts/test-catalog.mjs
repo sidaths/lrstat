@@ -667,10 +667,10 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
 // the command itself, including visibility, before asserting its effects.
 const waitForEnabled = button => button.and(button.page().locator('button:enabled')).waitFor();
 
-async function openSampleCameras(t, fragment = '') {
-  const page = await openApp(t, fragment);
-  if (!fragment) await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
-  await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+async function openSampleCameras(t, overviewLink) {
+  // Only the filtered navigation case needs to render Overview first.
+  const page = await openApp(t, overviewLink ?? '#/cleanup?sample=1');
+  if (overviewLink) await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
   const cameras = page.getByRole('region', { name: 'Cameras', exact: true });
   const rename = cameras.getByRole('button', { name: 'Rename ILCE-7RM3', exact: true });
   await rename.waitFor({ timeout: 8000 });

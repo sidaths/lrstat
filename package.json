@@ -15,7 +15,7 @@
     "test": "vitest run",
     "test:ci": "node --test scripts/ci/*.test.mjs",
     "test:browser": "node --test --test-concurrency=2 scripts/test-*.mjs",
-    "test:navigation": "node --test scripts/test-navigation.mjs",
+    "test:navigation": "node --test scripts/test-app-navigation.mjs",
     "test:viewport": "node --test scripts/test-map-viewport.mjs",
     "test:offline": "node --test scripts/test-offline.mjs",
     "test:ingestion": "node --test scripts/test-ingestion.mjs",
