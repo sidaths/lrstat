@@ -4,13 +4,12 @@ import type { ExplorerChartConfig } from '../../types/photo';
 import {
   duckdbEngine,
   type ExplorerRow,
-  type HeatmapCell,
   type ParameterAverageRow,
   EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
-import { buildSeriesOption } from '../../lib/chartOptions';
+import { buildSeriesOption, heatmapAxisLabels } from '../../lib/chartOptions';
+import { dashboardViews } from '../../lib/chartViews';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
-import { OVERVIEW_YEAR_CAMERA } from '../../lib/explorerOptions';
 import {
   formatBytes,
   formatBytesPerItem,
@@ -18,23 +17,16 @@ import {
   formatPercentSigFigs,
   formatProcessedTimestamp,
 } from '../../lib/snapshotMeta';
-import { buildExplorerCardOptions, EChartCard } from '../EChart';
+import { ChartViewSwitch } from '../ChartViewSwitch';
+import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
+import { activityViews, yearViews } from './dashboardChartViews';
+import { DashboardScaleSwitch } from './DashboardScaleSwitch';
 import { countLabel } from './kpiText';
 import type { DashboardProps } from './types';
-
-const HEATMAP_EXPLORER_CONFIG: ExplorerChartConfig = {
-  chartType: 'heatmap',
-  xDim: 'year',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 50,
-  sortOrder: 'dim_asc',
-  hideUnknown: true,
-};
+import { useDashboardChart } from './useDashboardChart';
 
 const HOUR_CONFIG: ExplorerChartConfig = {
   chartType: 'area',
@@ -95,10 +87,10 @@ export function OverviewDashboard({
   metadata,
   onCrossFilter,
   onOpenInExplorer,
+  viewSelections,
+  onSelectView,
 }: OverviewDashboardProps) {
   const [kpis, setKpis] = useState(EMPTY_SUMMARY_KPIS);
-  const [yearCameraRows, setYearCameraRows] = useState<ExplorerRow[]>([]);
-  const [heatmapCells, setHeatmapCells] = useState<HeatmapCell[]>([]);
   const [hourRows, setHourRows] = useState<ExplorerRow[]>([]);
   const [ratingRows, setRatingRows] = useState<ExplorerRow[]>([]);
   const [pickRows, setPickRows] = useState<ExplorerRow[]>([]);
@@ -121,8 +113,6 @@ export function OverviewDashboard({
 
     Promise.all([
       duckdbEngine.querySummaryKpis(filters),
-      duckdbEngine.queryExplorer(OVERVIEW_YEAR_CAMERA, filters),
-      duckdbEngine.queryHeatmap('year', 'month', 'count', filters),
       duckdbEngine.queryExplorer(HOUR_CONFIG, filters),
       duckdbEngine.queryExplorer(RATING_CONFIG, filters),
       duckdbEngine.queryExplorer(PICK_CONFIG, filters),
@@ -132,8 +122,6 @@ export function OverviewDashboard({
       .then(
         ([
           summary,
-          ycRows,
-          hmCells,
           hrRows,
           rtRows,
           pkRows,
@@ -143,18 +131,12 @@ export function OverviewDashboard({
           if (cancelled) return;
           endOverviewQueries?.();
           setKpis(summary);
-          setYearCameraRows(ycRows);
-          setHeatmapCells(hmCells);
           setHourRows(hrRows);
           setRatingRows(rtRows);
           setPickRows(pkRows);
           setColorRows(clRows);
           setParamRows(paRows);
           setLoading(false);
-          if (perfOn && !bootMarkedRef.current) {
-            bootMarkedRef.current = true;
-            requestAnimationFrame(() => perfMonitor.markBootDone());
-          }
         }
       )
       .catch((err: unknown) => {
@@ -169,20 +151,27 @@ export function OverviewDashboard({
     };
   }, [filters]);
 
-  const yearCameraConfig = useMemo<ExplorerChartConfig>(
-    () => ({ ...OVERVIEW_YEAR_CAMERA, chartType: yearCameraMode }),
-    [yearCameraMode]
+  const yearActive = viewSelections?.years ?? 0;
+  const yearConfig = useMemo(
+    () => dashboardViews(yearViews(yearCameraMode), yearActive),
+    [yearCameraMode, yearActive]
   );
+  const yearChart = useDashboardChart(yearConfig, filters, theme);
 
-  const yearCameraOption = useMemo(
-    () => buildSeriesOption({ ...yearCameraConfig, media: filters.media }, yearCameraRows, theme),
-    [yearCameraConfig, yearCameraRows, theme, filters.media]
+  const activityActive = viewSelections?.activity ?? 0;
+  const activityConfig = useMemo(
+    () => dashboardViews(activityViews(filters.media), activityActive),
+    [filters.media, activityActive]
   );
+  const activityChart = useDashboardChart(activityConfig, filters, theme);
 
-  const heatmapOption = useMemo(
-    () => buildExplorerCardOptions({ ...HEATMAP_EXPLORER_CONFIG, media: filters.media }, [], heatmapCells, theme).option,
-    [heatmapCells, theme, filters.media]
-  );
+  useEffect(() => {
+    if (loading || error || yearChart.loading || yearChart.issue ||
+        activityChart.loading || activityChart.issue || bootMarkedRef.current ||
+        !perfMonitor.isEnabled()) return;
+    bootMarkedRef.current = true;
+    requestAnimationFrame(() => perfMonitor.markBootDone());
+  }, [loading, error, yearChart.loading, yearChart.issue, activityChart.loading, activityChart.issue]);
 
   const hourOption = useMemo(
     () => buildSeriesOption({ ...HOUR_CONFIG, media: filters.media }, hourRows, theme),
@@ -214,7 +203,7 @@ export function OverviewDashboard({
   const unit = filters.media === 'photos' ? 'shot' : filters.media === 'videos' ? 'video' : 'item';
   const perDay = kpis.shootingDays ? Math.round(10 * kpis.datedCount / kpis.shootingDays) / 10 : null;
 
-  const handleYearCameraClick = ({ name }: { name: string; seriesName?: string }) => {
+  const handleYearClick = ({ name }: { name: string }) => {
     const yr = Number(name);
     if (!Number.isFinite(yr) || yr <= 0) return;
     onCrossFilter(toggleYearFilter(filters, yr));
@@ -222,10 +211,8 @@ export function OverviewDashboard({
 
   const handleHeatmapClick = ({ value }: { name: string; value?: unknown }) => {
     if (!Array.isArray(value) || value.length < 1) return;
-    const xs = Array.from(new Set(heatmapCells.map((c) => c.x_val)));
-    const yr = Number(xs[Number(value[0])]);
-    if (!Number.isFinite(yr) || yr <= 0) return;
-    onCrossFilter(toggleYearFilter(filters, yr));
+    const years = heatmapAxisLabels('year', activityChart.heatCells.map(cell => cell.x_val));
+    handleYearClick({ name: years[Number(value[0])] });
   };
 
   const handleRatingClick = ({ name }: { name: string }) => {
@@ -251,6 +238,12 @@ export function OverviewDashboard({
     if (!mapped) return;
     onCrossFilter({ pick: filters.pick === mapped ? 'all' : mapped });
   };
+
+  const yearBreakdown = yearConfig.breakdownDim === 'camera_brand' ? 'Camera Brand'
+    : yearConfig.breakdownDim === 'sensor_format' ? 'Sensor Format' : 'Camera Model';
+  const yearSubtitle = yearConfig.breakdownDim === 'camera_brand' ? 'Top 10 camera brands by volume'
+    : yearConfig.breakdownDim === 'sensor_format' ? 'Top 10 sensor formats by volume'
+      : 'Top 10 camera models by volume';
 
   return (
     <>
@@ -308,44 +301,47 @@ export function OverviewDashboard({
       <div className="dashboard-grid">
         <EChartCard
           className="col-12"
-          title={`${shotsLabel} per Year by Camera Model`}
-          subtitle="Top 10 camera models by volume · click a bar to filter by year"
-          option={yearCameraOption}
+          title={`${shotsLabel} per Year by ${yearBreakdown}`}
+          subtitle={`${yearSubtitle} · click a bar to filter by year`}
+          option={yearChart.option}
           height={350}
-          loading={loading}
-          emptyMessage={!loading && yearCameraRows.length === 0 ? `No matching ${mediaLabel.toLowerCase()}` : undefined}
+          loading={yearChart.loading}
+          emptyMessage={yearChart.issue ??
+            (!yearChart.loading && yearChart.rows.length === 0 ? `No matching ${mediaLabel.toLowerCase()}` : undefined)}
           headerRight={
-            <div className="segmented" role="group" aria-label="Chart scale">
-              <button
-                type="button"
-                aria-pressed={yearCameraMode === 'stacked_bar'}
-                onClick={() => onChangeYearCameraMode('stacked_bar')}
-              >
-                Count
-              </button>
-              <button
-                type="button"
-                aria-pressed={yearCameraMode === 'stacked_bar_100'}
-                onClick={() => onChangeYearCameraMode('stacked_bar_100')}
-              >
-                100%
-              </button>
-            </div>
+            <>
+              <ChartViewSwitch
+                config={yearConfig} ariaLabel="Yearly breakdown" onSelect={index => onSelectView?.('years', index)}
+              />
+              <DashboardScaleSwitch
+                label="Chart scale" value={yearCameraMode} count="stacked_bar" share="stacked_bar_100"
+                onChange={onChangeYearCameraMode}
+              />
+            </>
           }
-          onPointClick={handleYearCameraClick}
-          onOpenInExplorer={() => onOpenInExplorer(yearCameraConfig)}
+          onPointClick={handleYearClick}
+          onOpenInExplorer={() => onOpenInExplorer(yearConfig)}
         />
 
         <EChartCard
           className="col-6"
           title="Shooting Activity: Year × Month"
-          subtitle="Monthly cadence across years; click a cell to filter year"
-          option={heatmapOption}
+          subtitle={activityConfig.metric === 'distinct_days'
+            ? 'Distinct local capture dates per month · click a cell to filter year'
+            : 'Monthly cadence across years · click a cell to filter year'}
+          option={activityChart.option}
           height={340}
-          loading={loading}
-          emptyMessage={!loading && heatmapCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined}
+          loading={activityChart.loading}
+          emptyMessage={activityChart.issue ??
+            (!activityChart.loading && activityChart.heatCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined)}
+          headerRight={
+            <ChartViewSwitch
+              config={activityConfig} ariaLabel="Shooting activity measure"
+              onSelect={index => onSelectView?.('activity', index)}
+            />
+          }
           onPointClick={handleHeatmapClick}
-          onOpenInExplorer={() => onOpenInExplorer(HEATMAP_EXPLORER_CONFIG)}
+          onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
         />
 
         <EChartCard

@@ -26,6 +26,24 @@ export const TAB_TITLES = {
 };
 export type ActiveTab = keyof typeof TAB_TITLES;
 
+// Link values are stable even when a label changes with the media filter.
+// The first entry is the original dashboard and needs no URL parameter.
+const dashboardViews = {
+  years: ['overview', 'models', 'brands', 'sensor'],
+  activity: ['overview', 'photos', 'days'],
+  lenses: ['gear', 'camera', 'focal', 'year'],
+  focal: ['gear', 'total', 'type', 'pick'],
+  countries: ['travel', 'photos', 'days', 'all'],
+  gps: ['travel', 'gps', 'source'],
+  tags: ['culling', 'year', 'flag'],
+  collections: ['culling', 'year', 'flag'],
+} satisfies Record<string, [ActiveTab, ...string[]]>;
+export type DashboardViewKey = keyof typeof dashboardViews;
+export type ViewSelections = Partial<Record<DashboardViewKey, number>>;
+export function dashboardKeys(tab: ActiveTab) {
+  return (Object.keys(dashboardViews) as DashboardViewKey[]).filter(key => dashboardViews[key][0] === tab);
+}
+
 export interface TravelState {
   mode: 'choropleth' | 'gps';
   bounds: GpsViewportBounds | null;
@@ -45,6 +63,7 @@ export interface GearState {
 }
 
 export interface NavigationState {
+  viewSelections: ViewSelections;
   tab: ActiveTab;
   sample: boolean;
   filters: GlobalFilters;
@@ -60,6 +79,7 @@ export interface NavigationState {
 
 export function createNavigation(): NavigationState {
   return {
+    viewSelections: {},
     tab: 'overview', sample: false, filters: createDefaultFilters(),
     explorer: { ...DEFAULT_EXPLORER_CONFIG }, travel: { ...DEFAULT_TRAVEL },
     gear: { cameraMode: 'stacked_hbar', lensMode: 'stacked_hbar' },
@@ -225,6 +245,11 @@ export function formatHash(s: NavigationState, { markUnavailable = false } = {})
   const q = new Writer();
   if (s.sample) q.set('sample', '1');
   writeFilters(q, s.filters);
+  for (const key of dashboardKeys(s.tab)) {
+    const [, ...values] = dashboardViews[key];
+    const index = s.viewSelections[key] ?? 0;
+    if (index > 0 && values[index]) q.set(`v.${key}`, values[index]);
+  }
   switch (s.tab) {
     case 'explorer': writeExplorer(q, s.explorer, markUnavailable); break;
     case 'cleanup': q.set('v.field', cleanupKeys[s.cleanup], 'cam'); break;
@@ -498,6 +523,11 @@ export function parseUrlState(hash: string) {
   else if (path) q.warning = true;
   state.sample = q.flag('sample');
   state.filters = readFilters(q);
+  for (const key of dashboardKeys(state.tab)) {
+    const [, ...values] = dashboardViews[key];
+    const index = values.indexOf(q.choice(`v.${key}`, values, values[0]));
+    if (index > 0) state.viewSelections[key] = index;
+  }
   switch (state.tab) {
     case 'explorer': state.explorer = readExplorer(q); break;
     case 'cleanup': {

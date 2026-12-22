@@ -12,10 +12,15 @@ interface ExplorerTableProps {
   media: GlobalFilters['media'];
   label: string;
   height?: number;
+  showSeries?: boolean;
+  onSelectCategory?: (value: string) => void;
+  selectedCategory?: string;
   pagination: { index: number; total: number; onChange: (index: number) => void };
 }
 
-export function ExplorerTable({ config, rows, media, label, height, pagination }: ExplorerTableProps) {
+export function ExplorerTable({
+  config, rows, media, label, height, showSeries = true, onSelectCategory, selectedCategory, pagination,
+}: ExplorerTableProps) {
   const { index, total, onChange } = pagination;
   const start = index * EXPLORER_PAGE_SIZE;
   const page = config.chartType === 'table' ? rows : rows.slice(start, start + EXPLORER_PAGE_SIZE);
@@ -33,7 +38,7 @@ export function ExplorerTable({ config, rows, media, label, height, pagination }
           <thead>
             <tr>
               <th>{DIMENSION_LABELS.get(config.xDim) ?? config.xDim}</th>
-              <th>{seriesLabel}</th>
+              {showSeries && <th>{seriesLabel}</th>}
               <th className="num">{metricLabel(config, media)}</th>
               {!isCount && <th className="num">{countLabel(config, media)}</th>}
             </tr>
@@ -41,8 +46,16 @@ export function ExplorerTable({ config, rows, media, label, height, pagination }
           <tbody>
             {page.map((row, index) => (
               <tr key={`${row.x_val}-${row.series_val}-${index}`}>
-                <td>{row.x_val}</td>
-                <td>{row.series_val}</td>
+                <td>
+                  {onSelectCategory ? (
+                    <button type="button" className="btn btn-ghost btn-sm"
+                      aria-pressed={selectedCategory === row.x_val}
+                      onClick={() => onSelectCategory(row.x_val)}>
+                      {row.x_val}
+                    </button>
+                  ) : row.x_val}
+                </td>
+                {showSeries && <td>{row.series_val}</td>}
                 <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
                 {!isCount && <td className="num">{populationValue(row)}</td>}
               </tr>

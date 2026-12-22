@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SavedChart } from '../types/photo';
 import { compactGearFilters, type GearBrands } from './gearBrands';
 import {
-  createNavigation, explorerPanelKey, filterKey, formatHash, parseUrlState, TAB_TITLES,
+  createNavigation, dashboardKeys, explorerPanelKey, filterKey, formatHash, parseUrlState, TAB_TITLES,
   type ActiveTab, type NavigationState,
 } from './urlState';
 
@@ -18,6 +18,10 @@ function href(state: NavigationState) {
 // their last configuration during this session without bloating copied links.
 function restore(previous: NavigationState, incoming: NavigationState): NavigationState {
   const next = { ...previous, tab: incoming.tab, sample: incoming.sample };
+  next.viewSelections = { ...previous.viewSelections };
+  for (const key of dashboardKeys(incoming.tab)) {
+    next.viewSelections[key] = incoming.viewSelections[key] ?? 0;
+  }
   if (filterKey(previous.filters) !== filterKey(incoming.filters)) {
     next.filters = incoming.filters;
   }

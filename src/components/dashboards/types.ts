@@ -1,6 +1,9 @@
 import type { ExplorerChartConfig, GlobalFilters, SnapshotMetadata } from '../../types/photo';
+import type { DashboardViewKey, ViewSelections } from '../../lib/urlState';
 
 export interface DashboardProps {
+  viewSelections?: ViewSelections;
+  onSelectView?: (key: DashboardViewKey, index: number) => void;
   filters: GlobalFilters;
   theme: 'dark' | 'light';
   metadata?: SnapshotMetadata | null;

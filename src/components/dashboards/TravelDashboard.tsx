@@ -1,4 +1,5 @@
-import { toggleYearFilter } from '../../lib/dateFilters';
+import { TOP_COUNTRIES_CONFIG } from './dashboardChartViews';
+import { TravelCountriesCard, TravelGpsCoverageCard, TravelLocationBreakdownCard } from './TravelChartCards';
 import { countLabel, filteredShare } from './kpiText';
 import {
   Suspense,
@@ -83,17 +84,6 @@ const WORLD_CHOROPLETH_CONFIG: ExplorerChartConfig = {
 const CLUSTER_EXPLORER_DISABLED_REASON =
   'Chart Explorer customizations are not available for cluster view';
 
-const TOP_COUNTRIES_CONFIG: ExplorerChartConfig = {
-  chartType: 'hbar',
-  xDim: 'country',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 18,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-};
-
 const TOP_CITIES_CONFIG: ExplorerChartConfig = {
   chartType: 'hbar',
   xDim: 'city',
@@ -127,38 +117,6 @@ const TOP_SHOOTS_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
-const GPS_BY_YEAR_BASE: Omit<ExplorerChartConfig, 'chartType'> = {
-  xDim: 'year',
-  yDim: 'month',
-  breakdownDim: 'gps_status',
-  metric: 'count',
-  topN: 5,
-  sortOrder: 'dim_asc',
-  hideUnknown: true,
-};
-
-const GPS_BREAKDOWN_CONFIG: ExplorerChartConfig = {
-  chartType: 'pie',
-  xDim: 'gps_status',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 5,
-  sortOrder: 'dim_asc',
-  hideUnknown: false,
-};
-
-const LOCATION_SOURCE_CONFIG: ExplorerChartConfig = {
-  chartType: 'pie',
-  xDim: 'location_source',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 5,
-  sortOrder: 'dim_asc',
-  hideUnknown: false,
-};
-
 function visibleDateLine({ minLon, maxLon }: GpsViewportBounds) {
   if (maxLon === 180 && minLon > -180) return 180;
   if (minLon === -180 && maxLon < 180) return -180;
@@ -178,9 +136,12 @@ export function TravelDashboard({
   theme,
   onCrossFilter,
   onOpenInExplorer,
+  viewSelections,
+  onSelectView,
   travel,
   onTravelChange,
 }: TravelDashboardProps) {
+  const cards = { filters, theme, onOpenInExplorer, onCrossFilter, viewSelections, onSelectView };
   const [localTravel, setLocalTravel] = useState(DEFAULT_TRAVEL);
   const { mode: mapMode, bounds: target, gpsYearMode, breakdownMode } = travel ?? localTravel;
   const changeTravel = onTravelChange ?? ((patch: Partial<TravelState>) => {
@@ -216,9 +177,6 @@ export function TravelDashboard({
   const [yearCountryRows, setYearCountryRows] = useState<ExplorerRow[]>([]);
   const [shootRows, setShootRows] = useState<ExplorerRow[]>([]);
   const [locStats, setLocStats] = useState(EMPTY_LOCATION_STATS);
-  const [gpsYearRows, setGpsYearRows] = useState<ExplorerRow[]>([]);
-  const [gpsBreakdownRows, setGpsBreakdownRows] = useState<ExplorerRow[]>([]);
-  const [locSourceRows, setLocSourceRows] = useState<ExplorerRow[]>([]);
   const [mapLoading, setMapLoading] = useState(true);
   const [chartsLoading, setChartsLoading] = useState(true);
 
@@ -411,16 +369,13 @@ export function TravelDashboard({
 
     const loadCharts = async () => {
       try {
-        const [countries, cities, byYear, shoots, stats, gpsYear, gpsPie, sourcePie] =
+        const [countries, cities, byYear, shoots, stats] =
           await Promise.all([
             duckdbEngine.queryExplorer(TOP_COUNTRIES_CONFIG, filters),
             duckdbEngine.queryExplorer(TOP_CITIES_CONFIG, filters),
             duckdbEngine.queryExplorer(COUNTRIES_BY_YEAR_CONFIG, filters),
             duckdbEngine.queryExplorer(TOP_SHOOTS_CONFIG, filters),
             duckdbEngine.queryLocationStats(filters),
-            duckdbEngine.queryExplorer({ ...GPS_BY_YEAR_BASE, chartType: 'stacked_bar' }, filters),
-            duckdbEngine.queryExplorer(GPS_BREAKDOWN_CONFIG, filters),
-            duckdbEngine.queryExplorer(LOCATION_SOURCE_CONFIG, filters),
           ]);
         if (cancelled) return;
         setCountryRows(countries);
@@ -428,9 +383,6 @@ export function TravelDashboard({
         setYearCountryRows(byYear);
         setShootRows(shoots);
         setLocStats(stats);
-        setGpsYearRows(gpsYear);
-        setGpsBreakdownRows(gpsPie);
-        setLocSourceRows(sourcePie);
       } finally {
         if (!cancelled) setChartsLoading(false);
       }
@@ -584,11 +536,6 @@ export function TravelDashboard({
     return buildGpsClusterOption(gpsPoints, theme, { map: 'world', center, zoom, dateLine });
   }, [gpsPoints, theme, useCanvas, mapMode, countryData, dateLine]);
 
-  const countriesOption = useMemo(
-    () => buildSeriesOption(TOP_COUNTRIES_CONFIG, countryRows, theme),
-    [countryRows, theme]
-  );
-
   const citiesOption = useMemo(
     () => buildSeriesOption(TOP_CITIES_CONFIG, cityRows, theme),
     [cityRows, theme]
@@ -602,25 +549,6 @@ export function TravelDashboard({
   const shootsOption = useMemo(
     () => buildSeriesOption(TOP_SHOOTS_CONFIG, shootRows, theme),
     [shootRows, theme]
-  );
-
-  const gpsYearConfig = useMemo<ExplorerChartConfig>(
-    () => ({ ...GPS_BY_YEAR_BASE, chartType: gpsYearMode }),
-    [gpsYearMode]
-  );
-
-  const gpsYearOption = useMemo(
-    () => buildSeriesOption(gpsYearConfig, gpsYearRows, theme),
-    [gpsYearConfig, gpsYearRows, theme]
-  );
-
-  const activeBreakdownConfig =
-    breakdownMode === 'gps' ? GPS_BREAKDOWN_CONFIG : LOCATION_SOURCE_CONFIG;
-  const breakdownRows = breakdownMode === 'gps' ? gpsBreakdownRows : locSourceRows;
-
-  const breakdownOption = useMemo(
-    () => buildSeriesOption(activeBreakdownConfig, breakdownRows, theme),
-    [activeBreakdownConfig, breakdownRows, theme]
   );
 
   const pctOfTotal = (n: number) =>
@@ -900,89 +828,11 @@ export function TravelDashboard({
         </div>
       </section>
 
-      <EChartCard
-        className="col-8"
-        title="GPS Coverage by Year"
-        subtitle="Items with and without GPS coordinates each year; click a bar to filter year"
-        loading={chartsLoading}
-        emptyMessage={!chartsLoading && gpsYearRows.length === 0 ? 'No matching items with capture years' : undefined}
-        option={gpsYearOption}
-        headerRight={
-          <div className="segmented" role="group" aria-label="GPS year scale">
-            <button
-              type="button"
-              aria-pressed={gpsYearMode === 'stacked_bar'}
-              onClick={() => changeTravel({ gpsYearMode: 'stacked_bar' })}
-            >
-              Count
-            </button>
-            <button
-              type="button"
-              aria-pressed={gpsYearMode === 'stacked_bar_100'}
-              onClick={() => changeTravel({ gpsYearMode: 'stacked_bar_100' })}
-            >
-              100%
-            </button>
-          </div>
-        }
-        onPointClick={(p) => {
-          const yr = Number(p.name);
-          if (!Number.isFinite(yr) || yr <= 0) return;
-          onCrossFilter(toggleYearFilter(filters, yr));
-        }}
-        onOpenInExplorer={() => onOpenInExplorer(gpsYearConfig)}
-      />
-
-      <EChartCard
-        className="col-4"
-        title="GPS & Location Breakdown"
-        subtitle={
-          breakdownMode === 'gps'
-            ? 'Items with vs. without GPS; click slice to filter'
-            : 'How place names were populated'
-        }
-        loading={chartsLoading}
-        emptyMessage={!chartsLoading && breakdownRows.length === 0 ? 'No matching items' : undefined}
-        option={breakdownOption}
-        headerRight={
-          <div className="segmented" role="group" aria-label="Breakdown mode">
-            <button
-              type="button"
-              aria-pressed={breakdownMode === 'gps'}
-              onClick={() => changeTravel({ breakdownMode: 'gps' })}
-            >
-              GPS Data
-            </button>
-            <button
-              type="button"
-              aria-pressed={breakdownMode === 'source'}
-              onClick={() => changeTravel({ breakdownMode: 'source' })}
-            >
-              Location Names
-            </button>
-          </div>
-        }
-        onPointClick={(p) => {
-          if (breakdownMode !== 'gps') return;
-          if (p.name === 'With GPS') {
-            onCrossFilter({ gps: filters.gps === 'with_gps' ? 'all' : 'with_gps' });
-          } else if (p.name === 'Without GPS') {
-            onCrossFilter({ gps: filters.gps === 'without_gps' ? 'all' : 'without_gps' });
-          }
-        }}
-        onOpenInExplorer={() => onOpenInExplorer(activeBreakdownConfig)}
-      />
-
-      <EChartCard
-        className="col-6"
-        title="Top Countries"
-        subtitle={soleCountry ? 'Click again to clear the country filter' : 'Click a bar to filter by country'}
-        loading={chartsLoading}
-        emptyMessage={!chartsLoading && countryRows.length === 0 ? 'No matching items with country names' : undefined}
-        option={countriesOption}
-        onPointClick={p => handleCountryClick(p.name)}
-        onOpenInExplorer={() => onOpenInExplorer(TOP_COUNTRIES_CONFIG)}
-      />
+      <TravelGpsCoverageCard {...cards} gpsYearMode={gpsYearMode}
+        onChangeGpsYearMode={gpsYearMode => changeTravel({ gpsYearMode })} />
+      <TravelLocationBreakdownCard {...cards} breakdownMode={breakdownMode}
+        onChangeBreakdownMode={breakdownMode => changeTravel({ breakdownMode })} />
+      <TravelCountriesCard {...cards} photoRows={countryRows} photoLoading={chartsLoading} />
 
       <EChartCard
         className="col-6"

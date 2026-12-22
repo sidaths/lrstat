@@ -1,4 +1,5 @@
 import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
+import { chartIssue, configureExplorer } from './explorerRules';
 
 export const MAX_CHART_VIEWS = 4;
 export const DEFAULT_VIEW_LABELS = Array.from({ length: MAX_CHART_VIEWS }, (_, index) => `View ${index + 1}`);
@@ -31,6 +32,22 @@ function pack(views: ExplorerViewConfig[], labels: string[], active: number): Ex
     ...views[active],
     viewSwitch: { active, labels, alternates: views.filter((_, index) => index !== active) },
   };
+}
+
+// Build the complete editable panel, including views that have never been
+// opened. Only the active view should be queried by the dashboard.
+export function dashboardViews(
+  definitions: readonly { label: string; config: ExplorerViewConfig }[], active = 0
+): ExplorerChartConfig {
+  const labels = definitions.map(({ label }) => label);
+  if (!validViewLabels(labels)) throw new Error('Invalid dashboard view labels.');
+  const views = definitions.map(({ config }) => {
+    const view = configureExplorer(config);
+    const issue = chartIssue(view);
+    if (issue || view.viewSwitch) throw new Error(issue ?? 'Dashboard views cannot be nested.');
+    return view;
+  });
+  return pack(views, labels, Number.isInteger(active) && active >= 0 && active < views.length ? active : 0);
 }
 
 export function addChartView(config: ExplorerChartConfig): ExplorerChartConfig {

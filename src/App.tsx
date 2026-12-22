@@ -1,3 +1,4 @@
+import type { DashboardProps } from './components/dashboards/types';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
@@ -252,6 +253,11 @@ export function App() {
   const handleOpenInExplorer = (config: ExplorerChartConfig) => {
     navigate({ tab: 'explorer', explorer: configureExplorer(config) });
   };
+  const dashboard: DashboardProps = {
+    filters, theme: resolvedTheme, onCrossFilter: handleCrossFilter, onOpenInExplorer: handleOpenInExplorer,
+    viewSelections: navigation.viewSelections,
+    onSelectView: (key, index) => navigate(s => ({ viewSelections: { ...s.viewSelections, [key]: index } })),
+  };
 
   return (
     <div className="app-shell">
@@ -387,11 +393,8 @@ export function App() {
                 yearCameraMode={navigation.yearCameraMode}
                 onChangeYearCameraMode={yearCameraMode => navigate({ yearCameraMode })}
                 key={revision}
-                filters={filters}
-                theme={resolvedTheme}
+                {...dashboard}
                 metadata={metadata}
-                onCrossFilter={handleCrossFilter}
-                onOpenInExplorer={handleOpenInExplorer}
               />
             )}
             {activeTab !== 'overview' && (
@@ -408,20 +411,14 @@ export function App() {
                     gear={navigation.gear}
                     onGearChange={patch => navigate(s => ({ gear: { ...s.gear, ...patch } }))}
                     onReviewLens={label => navigate({ tab: 'cleanup', cleanup: 'lens' }, label)}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'travel' && (
                   <TravelDashboard
                     travel={navigation.travel}
                     onTravelChange={patch => navigate(s => ({ travel: { ...s.travel, ...patch } }))}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'culling' && (
@@ -430,20 +427,14 @@ export function App() {
                     lensRate={navigation.lensRate}
                     onChangeCameraRate={cameraRate => navigate({ cameraRate })}
                     onChangeLensRate={lensRate => navigate({ lensRate })}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'develop' && (
                   <DevelopDashboard
                     timelineMode={navigation.timelineMode}
                     onChangeTimelineMode={timelineMode => navigate({ timelineMode })}
-                    filters={filters}
-                    theme={resolvedTheme}
-                    onCrossFilter={handleCrossFilter}
-                    onOpenInExplorer={handleOpenInExplorer}
+                    {...dashboard}
                   />
                 )}
                 {activeTab === 'explorer' && (

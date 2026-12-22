@@ -1,0 +1,11 @@
+.dashboard-chart-slot {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.country-table-status {
+  display: grid;
+  min-block-size: 300px;
+  place-items: center;
+  color: var(--text-muted);
+}

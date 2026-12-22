@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { dashboardViews } from '../../lib/chartViews';
 import { formatPercentSigFigs } from '../../lib/snapshotMeta';
 import { filteredShare } from './kpiText';
 import { EChartCard } from '../EChart';
+import { ChartViewSwitch } from '../ChartViewSwitch';
 import { CullingRateSwitch } from '../CullingRateSwitch';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
@@ -14,7 +16,9 @@ import {
 } from '../../lib/duckdbEngine';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
+import { tagViews } from './dashboardChartViews';
 import type { DashboardProps } from './types';
+import { useDashboardChart } from './useDashboardChart';
 
 const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
   chartType: 'pie',
@@ -47,24 +51,6 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
   topN: 10,
   sortOrder: 'metric_desc',
   hideUnknown: true,
-};
-
-const TOP_KEYWORDS_CONFIG: ExplorerChartConfig = {
-  chartType: 'stacked_hbar',
-  xDim: 'keyword',
-  yDim: 'month',
-  breakdownDim: 'year',
-  metric: 'count',
-  xTopN: 18,
-  topN: 50,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
-  showUnknownBreakdown: true,
-};
-
-const TOP_COLLECTIONS_CONFIG: ExplorerChartConfig = {
-  ...TOP_KEYWORDS_CONFIG,
-  xDim: 'collection',
 };
 
 interface CullingDashboardProps extends DashboardProps {
@@ -105,9 +91,38 @@ function CullingRateChart({
       emptyMessage={issue ?? (!loading && rows.length === 0 ? 'No matching data' : undefined)}
       option={option}
       headerRight={
-        <CullingRateSwitch label={`${label} rate`} metric={metric} onChange={onChangeMetric} />
+        <CullingRateSwitch
+          className="explorer-mode" label={`${label} rate`} metric={metric} onChange={onChangeMetric}
+        />
       }
       onPointClick={p => onSelect(p.name)}
+      onOpenInExplorer={() => onOpenInExplorer(config)}
+    />
+  );
+}
+
+function CullingTagChart({
+  dimension, filters, theme, onCrossFilter, onOpenInExplorer, viewSelections, onSelectView,
+}: DashboardProps & { dimension: 'keyword' | 'collection' }) {
+  const viewKey = dimension === 'keyword' ? 'tags' : 'collections';
+  const active = viewSelections?.[viewKey] ?? 0;
+  const config = useMemo(() => dashboardViews(tagViews(dimension), active), [dimension, active]);
+  const { rows, issue, loading, option } = useDashboardChart(config, filters, theme);
+  const title = dimension === 'keyword' ? 'Top Keywords' : 'Top Collections';
+  const breakdown = config.breakdownDim === 'pick_label' ? 'pick flag' : 'capture year';
+  return (
+    <EChartCard
+      className="col-6"
+      title={title}
+      subtitle={`Top 18 ${dimension}s by ${breakdown} · click a bar to filter`}
+      height={380}
+      loading={loading}
+      emptyMessage={issue ?? (!loading && rows.length === 0 ? `No ${dimension} data` : undefined)}
+      option={option}
+      headerRight={
+        <ChartViewSwitch config={config} ariaLabel={`${title} breakdown`} onSelect={index => onSelectView?.(viewKey, index)} />
+      }
+      onPointClick={({ name }) => onCrossFilter({ [dimension]: filters[dimension] === name ? null : name })}
       onOpenInExplorer={() => onOpenInExplorer(config)}
     />
   );
@@ -122,14 +137,14 @@ export function CullingDashboard({
   theme,
   onCrossFilter,
   onOpenInExplorer,
+  viewSelections,
+  onSelectView,
 }: CullingDashboardProps) {
   const [loading, setLoading] = useState(true);
   const [kpis, setKpis] = useState(EMPTY_CULLING_KPIS);
   const [fileFormatRows, setFileFormatRows] = useState<ExplorerRow[]>([]);
   const [orientationRows, setOrientationRows] = useState<ExplorerRow[]>([]);
   const [colorLabelRows, setColorLabelRows] = useState<ExplorerRow[]>([]);
-  const [keywordRows, setKeywordRows] = useState<ExplorerRow[]>([]);
-  const [collectionRows, setCollectionRows] = useState<ExplorerRow[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -140,8 +155,6 @@ export function CullingDashboard({
       duckdbEngine.queryExplorer(FILE_FORMAT_CONFIG, filters),
       duckdbEngine.queryExplorer(ORIENTATION_CONFIG, filters),
       duckdbEngine.queryExplorer(COLOR_LABEL_CONFIG, filters),
-      duckdbEngine.queryExplorer(TOP_KEYWORDS_CONFIG, filters),
-      duckdbEngine.queryExplorer(TOP_COLLECTIONS_CONFIG, filters),
     ])
       .then(
         ([
@@ -149,16 +162,12 @@ export function CullingDashboard({
           fmtRows,
           orientRows,
           colorRows,
-          kwRows,
-          colRows,
         ]) => {
           if (!active) return;
           setKpis(cullingKpis);
           setFileFormatRows(fmtRows.slice(0, FILE_FORMAT_CONFIG.topN));
           setOrientationRows(orientRows.slice(0, ORIENTATION_CONFIG.topN));
           setColorLabelRows(colorRows.slice(0, COLOR_LABEL_CONFIG.topN));
-          setKeywordRows(kwRows);
-          setCollectionRows(colRows);
         }
       )
       .catch((err) => {
@@ -186,15 +195,6 @@ export function CullingDashboard({
     () => buildSeriesOption({ ...COLOR_LABEL_CONFIG, media: filters.media }, colorLabelRows, theme),
     [colorLabelRows, theme, filters.media]
   );
-  const keywordOption = useMemo(
-    () => buildSeriesOption({ ...TOP_KEYWORDS_CONFIG, media: filters.media }, keywordRows, theme),
-    [keywordRows, theme, filters.media]
-  );
-  const collectionOption = useMemo(
-    () => buildSeriesOption({ ...TOP_COLLECTIONS_CONFIG, media: filters.media }, collectionRows, theme),
-    [collectionRows, theme, filters.media]
-  );
-
   const { virtualCopies, totalIncludingVirtualCopies: entries, withFaces } = kpis;
   const copyShare = formatPercentSigFigs(virtualCopies, entries);
   const faceShare = formatPercentSigFigs(withFaces, kpis.totalShots, 3);
@@ -316,36 +316,14 @@ export function CullingDashboard({
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
         />
 
-        <EChartCard
-          className="col-6"
-          title="Top Keywords"
-          subtitle="Top 18 keywords by capture year · click bar to filter"
-          height={380}
-          loading={loading}
-          emptyMessage={!loading && keywordRows.length === 0 ? 'No keyword data' : undefined}
-          option={keywordOption}
-          onPointClick={(p) =>
-            onCrossFilter({
-              keyword: filters.keyword === p.name ? null : p.name,
-            })
-          }
-          onOpenInExplorer={() => onOpenInExplorer(TOP_KEYWORDS_CONFIG)}
+        <CullingTagChart
+          dimension="keyword" filters={filters} theme={theme} onCrossFilter={onCrossFilter}
+          onOpenInExplorer={onOpenInExplorer} viewSelections={viewSelections} onSelectView={onSelectView}
         />
 
-        <EChartCard
-          className="col-6"
-          title="Top Collections"
-          subtitle="Top 18 collections by capture year · click bar to filter"
-          height={380}
-          loading={loading}
-          emptyMessage={!loading && collectionRows.length === 0 ? 'No collection data' : undefined}
-          option={collectionOption}
-          onPointClick={(p) =>
-            onCrossFilter({
-              collection: filters.collection === p.name ? null : p.name,
-            })
-          }
-          onOpenInExplorer={() => onOpenInExplorer(TOP_COLLECTIONS_CONFIG)}
+        <CullingTagChart
+          dimension="collection" filters={filters} theme={theme} onCrossFilter={onCrossFilter}
+          onOpenInExplorer={onOpenInExplorer} viewSelections={viewSelections} onSelectView={onSelectView}
         />
       </div>
     </>

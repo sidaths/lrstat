@@ -49,7 +49,7 @@ function categoryLimitNote(config: ExplorerChartConfig, rows: ExplorerRow[]): st
 }
 
 /** Keep the chart, table and CSV tied to the same metric and filters. */
-export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters) {
+export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters, enabled = true) {
   const config = useQueryConfig(view);
   const [result, setResult] = useState<Result | null>(null);
   const [page, setPage] = useState({ config, filters, index: 0 });
@@ -61,7 +61,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
   const pageIndex = config.chartType === 'table' ? page.index : 0;
   const invalid = chartIssue(config);
   useEffect(() => {
-    if (invalid) return;
+    if (!enabled || invalid) return;
     let cancelled = false;
     async function load() {
       try {
@@ -84,7 +84,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     }
     void load();
     return () => { cancelled = true; };
-  }, [config, filters, invalid, pageIndex]);
+  }, [config, enabled, filters, invalid, pageIndex]);
 
   // A changed metric is visible before effects run. Never pair its new
   // label with the last result, even if the replacement query fails.
@@ -100,7 +100,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     limitNote: categoryLimitNote(config, rows),
     heatCells: current?.heatCells ?? noCells,
     issue: invalid ?? current?.error,
-    loading: !invalid && !current,
+    loading: enabled && !invalid && !current,
     pagination: {
       index: current?.pageIndex ?? page.index,
       total: current?.totalRows ?? current?.rows?.length ?? current?.heatCells?.length ?? 0,

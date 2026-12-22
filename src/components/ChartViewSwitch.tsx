@@ -12,16 +12,16 @@ interface ViewProps {
 }
 
 interface SwitchProps {
+  ariaLabel?: string;
   config: ExplorerChartConfig;
   onSelect: (index: number) => void;
 }
 
-// Preview and Board only need a switch when there are choices.
-export function ChartViewSwitch({ config, onSelect }: SwitchProps) {
+export function ChartViewSwitch({ config, onSelect, ariaLabel = 'Chart view' }: SwitchProps) {
   const views = config.viewSwitch;
   if (!views || views.labels.length === 1) return null;
   return (
-    <div className="segmented chart-view-switch" role="group" aria-label="Chart view">
+    <div className="segmented chart-view-switch" role="group" aria-label={ariaLabel}>
       {views.labels.map((name, index) => (
         <button
           type="button" key={index} aria-pressed={views.active === index}
@@ -31,7 +31,7 @@ export function ChartViewSwitch({ config, onSelect }: SwitchProps) {
             // keyboard focus inside this card when React replaces the panel.
             if (e.detail === 0) {
               const button = e.currentTarget;
-              const owner = button.closest('.explorer-preview, .custom-board-slot');
+              const owner = button.closest('.explorer-preview, .custom-board-slot, .dashboard-chart-slot, [data-chart-view-owner]');
               requestAnimationFrame(() => {
                 if (!button.isConnected && document.activeElement === document.body) {
                   owner?.querySelector<HTMLElement>('.chart-view-switch [aria-pressed="true"]')?.focus();

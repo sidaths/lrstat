@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { SearchableSelectDropdown } from '../SearchableSelectDropdown';
 import { countLabel } from './kpiText';
@@ -15,9 +16,11 @@ import {
   heatmapAxisLabels,
 } from '../../lib/chartOptions';
 import type { ExplorerChartConfig } from '../../types/photo';
+import { dashboardViews } from '../../lib/chartViews';
 import type { GearState } from '../../lib/urlState';
 import {
   CAMERA_MOUNTS_CONFIG,
+  FOCAL_LENGTH_VIEWS,
   formatGearMedianAperture,
   formatGearMedianFocal,
   formatSharePct,
@@ -27,9 +30,11 @@ import {
   TOP_CAMERA_BRANDS_CONFIG,
   TOP_CAMERAS_CONFIG,
   TOP_LENS_BRANDS_CONFIG,
-  TOP_LENSES_CONFIG,
+  topLensViews,
 } from './gearStats';
+import { DashboardScaleSwitch } from './DashboardScaleSwitch';
 import type { DashboardProps } from './types';
+import { useDashboardChart } from './useDashboardChart';
 
 const TRUNCATED_KPI_VALUE_STYLE = {
   fontSize: 18,
@@ -38,17 +43,6 @@ const TRUNCATED_KPI_VALUE_STYLE = {
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
 } as const;
-
-const FOCAL_LENGTH_CONFIG: ExplorerChartConfig = {
-  chartType: 'bar',
-  xDim: 'focal_length_35mm_bucket',
-  yDim: 'aperture_bucket',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 20,
-  sortOrder: 'dim_asc',
-  hideUnknown: true,
-};
 
 const APERTURE_CONFIG: ExplorerChartConfig = {
   chartType: 'bar',
@@ -100,12 +94,10 @@ interface GearData {
   cameraBrands: ExplorerRow[];
   sensorFormats: ExplorerRow[];
   cameraMounts: ExplorerRow[];
-  lenses: ExplorerRow[];
   lensBrands: ExplorerRow[];
   lensTypes: ExplorerRow[];
   lensSpeedClasses: ExplorerRow[];
   lensCoverage: Awaited<ReturnType<typeof duckdbEngine.queryLensCoverage>>;
-  focalLengths: ExplorerRow[];
   apertures: ExplorerRow[];
   shutters: ExplorerRow[];
   isos: ExplorerRow[];
@@ -118,12 +110,10 @@ const EMPTY_DATA: GearData = {
   cameraBrands: [],
   sensorFormats: [],
   cameraMounts: [],
-  lenses: [],
   lensBrands: [],
   lensTypes: [],
   lensSpeedClasses: [],
   lensCoverage: { total: 0, unknown: 0, inferred: 0 },
-  focalLengths: [],
   apertures: [],
   shutters: [],
   isos: [],
@@ -144,6 +134,8 @@ export function GearDashboard({
   theme,
   onCrossFilter,
   onOpenInExplorer,
+  viewSelections,
+  onSelectView,
 }: GearDashboardProps) {
   const [data, setData] = useState<GearData>(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
@@ -158,12 +150,10 @@ export function GearDashboard({
       duckdbEngine.queryExplorer(TOP_CAMERA_BRANDS_CONFIG, filters),
       duckdbEngine.queryExplorer(SENSOR_FORMATS_CONFIG, filters),
       duckdbEngine.queryExplorer(CAMERA_MOUNTS_CONFIG, filters),
-      duckdbEngine.queryExplorer(TOP_LENSES_CONFIG, filters),
       duckdbEngine.queryExplorer(TOP_LENS_BRANDS_CONFIG, filters),
       duckdbEngine.queryExplorer(LENS_TYPES_CONFIG, filters),
       duckdbEngine.queryExplorer(LENS_SPEED_CLASSES_CONFIG, filters),
       duckdbEngine.queryLensCoverage(filters),
-      duckdbEngine.queryExplorer(FOCAL_LENGTH_CONFIG, filters),
       duckdbEngine.queryExplorer(APERTURE_CONFIG, filters),
       duckdbEngine.queryExplorer(SHUTTER_CONFIG, filters),
       duckdbEngine.queryExplorer(ISO_CONFIG, filters),
@@ -181,12 +171,10 @@ export function GearDashboard({
           cameraBrands,
           sensorFormats,
           cameraMounts,
-          lenses,
           lensBrands,
           lensTypes,
           lensSpeedClasses,
           lensCoverage,
-          focalLengths,
           apertures,
           shutters,
           isos,
@@ -199,12 +187,10 @@ export function GearDashboard({
             cameraBrands,
             sensorFormats,
             cameraMounts,
-            lenses,
             lensBrands,
             lensTypes,
             lensSpeedClasses,
             lensCoverage,
-            focalLengths,
             apertures,
             shutters,
             isos,
@@ -230,21 +216,22 @@ export function GearDashboard({
     [cameraMode]
   );
 
-  const activeLensesConfig = useMemo<ExplorerChartConfig>(
-    () => ({ ...TOP_LENSES_CONFIG, chartType: lensMode }),
-    [lensMode]
+  const lensesActive = viewSelections?.lenses ?? 0;
+  const activeLensesConfig = useMemo(
+    () => dashboardViews(topLensViews(lensMode), lensesActive),
+    [lensMode, lensesActive]
   );
+  const lensesChart = useDashboardChart(activeLensesConfig, filters, theme);
+
+  const focalActive = viewSelections?.focal ?? 0;
+  const focalConfig = useMemo(() => dashboardViews(FOCAL_LENGTH_VIEWS, focalActive), [focalActive]);
+  const focalChart = useDashboardChart(focalConfig, filters, theme);
 
   const media = filters.media;
   const mediaLabel = media === 'all' ? 'Items' : media === 'videos' ? 'Videos' : 'Photos';
   const camerasOption = useMemo(
     () => buildSeriesOption({ ...activeCamerasConfig, media }, data.cameras, theme),
     [activeCamerasConfig, data.cameras, theme, media]
-  );
-
-  const lensesOption = useMemo(
-    () => buildSeriesOption({ ...activeLensesConfig, media }, data.lenses, theme),
-    [activeLensesConfig, data.lenses, theme, media]
   );
 
   const cameraBrandsOption = useMemo(
@@ -277,11 +264,6 @@ export function GearDashboard({
     [data.cameraMounts, theme, media]
   );
 
-  const focalOption = useMemo(
-    () => buildSeriesOption({ ...FOCAL_LENGTH_CONFIG, media }, data.focalLengths, theme),
-    [data.focalLengths, theme, media]
-  );
-
   const apertureOption = useMemo(
     () => buildSeriesOption({ ...APERTURE_CONFIG, media }, data.apertures, theme),
     [data.apertures, theme, media]
@@ -310,8 +292,17 @@ export function GearDashboard({
   const { kpis } = data;
   const { topCamera, topLens } = kpis;
   const shareTitle = `Share of ${countLabel(kpis.totalShots, 'matching entry', 'matching entries')}`;
-  const reportLabels = [...new Set(data.lenses.map(row => row.x_val))];
+  const reportLabels = [...new Set(lensesChart.rows.map(row => row.x_val))];
   const { total, unknown, inferred } = data.lensCoverage;
+  const lensesSubtitle = activeLensesConfig.breakdownDim === 'focal_length_bucket'
+    ? 'Top 15 lenses by actual focal range · Unknown when focal length is missing'
+    : activeLensesConfig.breakdownDim === 'year'
+      ? 'Top 15 lenses by capture year · Unknown when date is missing'
+      : 'Top 15 lenses by camera · up to 50 named cameras, Unknown and Other';
+  const focalTitle = focalConfig.metric === 'pick_rate' ? 'Pick Rate' : mediaLabel;
+  const focalSubtitle = focalConfig.metric === 'pick_rate' ? 'Share flagged as picked · click a point to filter'
+    : focalConfig.breakdownDim === 'lens_type' ? 'Prime, Zoom and Unknown · click a bar to filter'
+      : '35mm-equivalent focal length range (click a bar to filter)';
   return (
     <>
       <section className="kpi-grid" aria-label="Gear Summary KPIs">
@@ -395,22 +386,10 @@ export function GearDashboard({
             !loading && data.cameras.length === 0 ? 'No matching camera model data' : undefined
           }
           headerRight={
-            <div className="segmented" role="group" aria-label="Top cameras scale">
-              <button
-                type="button"
-                aria-pressed={cameraMode === 'stacked_hbar'}
-                onClick={() => onGearChange({ cameraMode: 'stacked_hbar' })}
-              >
-                Count
-              </button>
-              <button
-                type="button"
-                aria-pressed={cameraMode === 'stacked_hbar_100'}
-                onClick={() => onGearChange({ cameraMode: 'stacked_hbar_100' })}
-              >
-                100%
-              </button>
-            </div>
+            <DashboardScaleSwitch
+              label="Top cameras scale" value={cameraMode} count="stacked_hbar" share="stacked_hbar_100"
+              onChange={mode => onGearChange({ cameraMode: mode })}
+            />
           }
           onPointClick={(p) => onCrossFilter({ cameras: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeCamerasConfig)}
@@ -418,16 +397,23 @@ export function GearDashboard({
 
         <EChartCard
           title="Top Lenses"
-          subtitle="Top 15 lenses by camera · up to 50 named cameras, Unknown and Other"
+          subtitle={lensesSubtitle}
           className="col-6"
           height={360}
-          option={lensesOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.lenses.length === 0 ? 'No matching lens data' : undefined
-          }
+          option={lensesChart.option}
+          loading={lensesChart.loading}
+          emptyMessage={lensesChart.issue ??
+            (!lensesChart.loading && lensesChart.rows.length === 0 ? 'No matching lens data' : undefined)}
           headerRight={<>
-            {onReviewLens && !loading && reportLabels.length > 0 &&
+            <ChartViewSwitch
+              config={activeLensesConfig} ariaLabel="Top lenses breakdown"
+              onSelect={index => onSelectView?.('lenses', index)}
+            />
+            <DashboardScaleSwitch
+              label="Top lenses scale" value={lensMode} count="stacked_hbar" share="stacked_hbar_100"
+              onChange={mode => onGearChange({ lensMode: mode })}
+            />
+            {onReviewLens && !lensesChart.loading && reportLabels.length > 0 &&
               <div>
                 <SearchableSelectDropdown id="gear-lens-report" value="" placeholder="Review lens reports"
                   ariaLabel="Review lens reports" searchPlaceholder="Find a chart label…"
@@ -436,22 +422,6 @@ export function GearDashboard({
                   }]}
                   onChange={index => onReviewLens(reportLabels[Number(index)])} />
               </div>}
-            <div className="segmented" role="group" aria-label="Top lenses scale">
-              <button
-                type="button"
-                aria-pressed={lensMode === 'stacked_hbar'}
-                onClick={() => onGearChange({ lensMode: 'stacked_hbar' })}
-              >
-                Count
-              </button>
-              <button
-                type="button"
-                aria-pressed={lensMode === 'stacked_hbar_100'}
-                onClick={() => onGearChange({ lensMode: 'stacked_hbar_100' })}
-              >
-                100%
-              </button>
-            </div>
           </>}
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeLensesConfig)}
@@ -547,19 +517,22 @@ export function GearDashboard({
         />
 
       <EChartCard
-        title={`${mediaLabel} by Focal Length (35mm)`}
-        subtitle="35mm-equivalent focal length range (click a bar to filter)"
+        title={`${focalTitle} by Focal Length (35mm)`}
+        subtitle={focalSubtitle}
         className="col-6"
         height={310}
-        option={focalOption}
-        loading={loading}
+        option={focalChart.option}
+        loading={focalChart.loading}
         emptyMessage={
-          !loading && data.focalLengths.length === 0
+          focalChart.issue ?? (!focalChart.loading && focalChart.rows.length === 0
             ? 'No matching focal length data'
-            : undefined
+            : undefined)
+        }
+        headerRight={
+          <ChartViewSwitch config={focalConfig} ariaLabel="Focal length view" onSelect={index => onSelectView?.('focal', index)} />
         }
         onPointClick={(p) => onCrossFilter({ focalLength35mmBucket: p.name })}
-        onOpenInExplorer={() => onOpenInExplorer(FOCAL_LENGTH_CONFIG)}
+        onOpenInExplorer={() => onOpenInExplorer(focalConfig)}
       />
 
       <EChartCard

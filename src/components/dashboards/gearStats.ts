@@ -45,6 +45,37 @@ export const TOP_LENSES_CONFIG: ExplorerChartConfig = {
   showUnknownBreakdown: true,
 };
 
+export function topLensViews(chartType: 'stacked_hbar' | 'stacked_hbar_100') {
+  const byCamera = { ...TOP_LENSES_CONFIG, chartType };
+  return [
+    { label: 'Camera', config: byCamera },
+    { label: 'Focal range', config: { ...byCamera, breakdownDim: 'focal_length_bucket' } },
+    { label: 'Year', config: { ...byCamera, breakdownDim: 'year' } },
+  ] satisfies { label: string; config: ExplorerChartConfig }[];
+}
+
+const FOCAL_LENGTH_CONFIG: ExplorerChartConfig = {
+  chartType: 'bar',
+  xDim: 'focal_length_35mm_bucket',
+  yDim: 'aperture_bucket',
+  breakdownDim: 'none',
+  metric: 'count',
+  topN: 20,
+  sortOrder: 'dim_asc',
+  hideUnknown: true,
+};
+
+export const FOCAL_LENGTH_VIEWS = [
+  { label: 'Total', config: FOCAL_LENGTH_CONFIG },
+  {
+    label: 'Lens type',
+    config: {
+      ...FOCAL_LENGTH_CONFIG, chartType: 'stacked_bar', breakdownDim: 'lens_type', showUnknownBreakdown: true,
+    },
+  },
+  { label: 'Pick rate', config: { ...FOCAL_LENGTH_CONFIG, chartType: 'line', metric: 'pick_rate' } },
+] satisfies { label: string; config: ExplorerChartConfig }[];
+
 export const TOP_CAMERA_BRANDS_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_hbar',
   xDim: 'camera_brand',

@@ -2536,7 +2536,8 @@ export function buildHeatmapEChartOption(
   config: SeriesConfig = { chartType: 'heatmap', metric }
 ): EChartsOption {
   const tc = getThemeColors(theme);
-  const suffix = metricSuffix(metric);
+  const suffix = (value: number) => metric === 'distinct_days'
+    ? (value === 1 ? ' day' : ' days') : metricSuffix(metric);
   const xs = xOrder ?? heatmapAxisLabels(config.xDim, cells.map(cell => cell.x_val));
   const ys = yOrder ?? heatmapAxisLabels(config.yDim, cells.map(cell => cell.y_val));
   const xIdx = new Map(xs.map((v, i) => [v, i]));
@@ -2581,7 +2582,7 @@ export function buildHeatmapEChartOption(
         const cell = plotted[dataIndex];
         const detail = cell ? populationDetail(config, cell, config.media) : '';
         const label = `${escapeHtml(xs[x])} × ${escapeHtml(ys[y])}`;
-        const value = detail && metric === 'count' ? escapeHtml(detail) : raw.toLocaleString() + suffix;
+        const value = detail && metric === 'count' ? escapeHtml(detail) : raw.toLocaleString() + suffix(raw);
         return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;
       },
     },
@@ -2618,10 +2619,11 @@ export function buildHeatmapEChartOption(
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
-      text: [maxVal.toLocaleString() + suffix, '0' + suffix],
-      formatter: (val: unknown) =>
-        unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma)
-          .toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix,
+      text: [maxVal.toLocaleString() + suffix(maxVal), '0' + suffix(0)],
+      formatter: (val: unknown) => {
+        const value = unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma);
+        return value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix(value);
+      },
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },
