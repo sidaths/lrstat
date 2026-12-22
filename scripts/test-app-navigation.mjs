@@ -1837,6 +1837,42 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   await selected(await start(t, route));
 });
 
+test('editing and reapplying a multi-view preset restores its original views', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const tabs = page.getByRole('tablist', { name: 'Edit view' });
+  const tab = name => tabs.getByRole('tab', { name, exact: true });
+  const selectedTab = name => tabs.getByRole('tab', { name, selected: true, exact: true });
+  const preset = page.locator('.preset-list').getByRole('button', { name: 'Photo Locations', exact: true });
+  const limit = page.getByRole('slider', { name: 'Top categories', exact: true });
+  const name = page.getByRole('textbox', { name: 'View name' });
+
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map').waitFor();
+  const original = hash(page);
+
+  await tab('City Treemap').click();
+  assert.equal(await limit.inputValue(), '25');
+  await limit.press('ArrowLeft');
+  await name.fill('Fewer cities');
+  await name.press('Enter');
+  await selectedTab('Fewer cities').waitFor();
+  assert.equal(await limit.inputValue(), '24');
+  await button(page, 'Add view').click();
+  await selectedTab('View 4').waitFor();
+  await tab('Country Table').click();
+  await selectedTab('Country Table').waitFor();
+  assert.equal(await preset.getAttribute('aria-pressed'), 'false');
+
+  await preset.click();
+  await button(page.getByRole('dialog', { name: 'Replace unsaved chart?' }), 'Load preset').click();
+  await selectedTab('World Map').waitFor();
+  assert.equal(hash(page), original);
+  assert.equal(await preset.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['World Map', 'Country Table', 'City Treemap']);
+  await tab('City Treemap').click();
+  assert.equal(await limit.inputValue(), '25');
+});
+
 test('a Quick Preset replaces the whole chart only after confirmation', async t => {
   const page = await start(t, '#/explorer?sample=1&y=2025-2026&e.view=1&e.label1=Camera+mix&e.label2=Lens+picks' +
     '&e.alt.type=hbar&e.alt.x=lens&e.alt.by=none&e.alt.m=pick_rate&e.alt.sort=metric_desc&e.alt.top=15');
