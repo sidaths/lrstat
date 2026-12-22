@@ -158,14 +158,16 @@ export function filterKey(filters: GlobalFilters): string {
   return q.parts.join('&');
 }
 
-// Workspaces accept retired metric names for repair. Only emit names that
-// recipients can actually read, including in the inactive view.
+// Workspaces accept retired metric names for repair. Bookmarks never expose
+// arbitrary stored names. Browser history uses a fixed marker for repair.
 const linkMetrics = [...METRICS, 'keeper_rate' as MetricKey];
+const unavailableMetric = 'unavailable' as MetricKey;
+const readableMetrics = [...linkMetrics, unavailableMetric];
 const viewPositions = Array.from({ length: MAX_CHART_VIEWS }, (_, i) => String(i + 1));
 const alternateViewPrefixes = ['e.alt', 'e.alt2', 'e.alt3'] as const;
 type ExplorerViewPrefix = 'e' | (typeof alternateViewPrefixes)[number];
 
-function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix) {
+function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix, markUnavailable: boolean) {
   const d = DEFAULT_EXPLORER_CONFIG;
   const target = explorerLimitTarget(c);
   const separate = usesSeparateExplorerCategoryLimit(c);
@@ -176,7 +178,8 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
     q.set(`${prefix}.by`, c.breakdownDim, d.breakdownDim);
     if (target === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
   }
-  if (linkMetrics.includes(c.metric)) q.set(`${prefix}.m`, c.metric, d.metric);
+  const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
+  q.set(`${prefix}.m`, metric, d.metric);
   if (target === 'series' || (target === 'categories' && !separate)) {
     if (c.topMode === 'percentile') q.set(`${prefix}.top`, (c.topPercentile ?? 90) + 'p');
     else if (c.topMode === 'all') q.set(`${prefix}.top`, 'all');
@@ -195,8 +198,8 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
 }
 
-function writeExplorer(q: Writer, config: ExplorerChartConfig) {
-  writeExplorerView(q, config, 'e');
+function writeExplorer(q: Writer, config: ExplorerChartConfig, markUnavailable: boolean) {
+  writeExplorerView(q, config, 'e', markUnavailable);
   const views = config.viewSwitch;
   if (!views) return;
   const count = views.alternates.length + 1;
@@ -207,23 +210,23 @@ function writeExplorer(q: Writer, config: ExplorerChartConfig) {
   q.set('e.view', slot);
   q.set('e.n', String(count), '2');
   if (hasLabels) views.labels.forEach((label, i) => q.set(`e.label${i + 1}`, label, DEFAULT_VIEW_LABELS[i]));
-  views.alternates.forEach((view, i) => writeExplorerView(q, view, alternateViewPrefixes[i]));
+  views.alternates.forEach((view, i) => writeExplorerView(q, view, alternateViewPrefixes[i], markUnavailable));
 }
 
 // Use the same applicable fields and defaults as a bookmark. Looking at
 // another tab changes the URL, but does not edit the panel or its labels.
 export function explorerPanelKey(config: ExplorerChartConfig): string {
   const q = new Writer();
-  writeExplorer(q, selectChartView(config, 0));
+  writeExplorer(q, selectChartView(config, 0), true);
   return q.parts.join('&');
 }
 
-export function formatHash(s: NavigationState): string {
+export function formatHash(s: NavigationState, { markUnavailable = false } = {}): string {
   const q = new Writer();
   if (s.sample) q.set('sample', '1');
   writeFilters(q, s.filters);
   switch (s.tab) {
-    case 'explorer': writeExplorer(q, s.explorer); break;
+    case 'explorer': writeExplorer(q, s.explorer, markUnavailable); break;
     case 'cleanup': q.set('v.field', cleanupKeys[s.cleanup], 'cam'); break;
     case 'travel':
       q.set('v.map', s.travel.mode, 'choropleth');
@@ -421,7 +424,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     if (q.flag(`${prefix}.bunk`)) c.showUnknownBreakdown = true;
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
-  c.metric = q.choice(`${prefix}.m`, linkMetrics, c.metric);
+  c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
   c.sortOrder = q.choice(`${prefix}.sort`, SORT_ORDERS, c.sortOrder);
   c.hideUnknown = !q.flag(`${prefix}.unk`);
   if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';

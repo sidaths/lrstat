@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DEFAULT_VIEW_LABELS } from '../chartViews';
-import { createNavigation, formatHash, formatViewLinkHash, parseUrlState, type NavigationState } from '../urlState';
-import { configureExplorer } from '../explorerRules';
+import { createNavigation, explorerPanelKey, formatHash, formatViewLinkHash, parseUrlState, type NavigationState } from '../urlState';
+import { chartIssue, configureExplorer } from '../explorerRules';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 
 function roundTrip(hash: string) {
@@ -203,6 +203,26 @@ it('excludes unrecognized metric names in either view from links', () => {
   expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2&e.alt.m=keeper_rate');
   Object.assign(state.explorer.viewSwitch!.alternates[0], { metric: 'PRIVATE' });
   expect(formatViewLinkHash(state)).toBe('#/explorer?e.view=2');
+  expect(formatViewLinkHash(state, true)).toBe('#/explorer?e.view=2');
+});
+
+it('keeps unsupported metrics repairable in local history and distinct from Count', () => {
+  const state = roundTrip('#/explorer?e.view=2');
+  const initialKey = explorerPanelKey(state.explorer);
+  Object.assign(state.explorer, { metric: 'Private active metric' });
+  expect(explorerPanelKey(state.explorer)).not.toBe(initialKey);
+  const editedKey = explorerPanelKey(state.explorer);
+  Object.assign(state.explorer.viewSwitch!.alternates[0], { metric: 'Private alternate metric' });
+  expect(explorerPanelKey(state.explorer)).not.toBe(editedKey);
+
+  const hash = formatHash(state, { markUnavailable: true });
+  expect(hash).toBe('#/explorer?e.m=unavailable&e.view=2&e.alt.m=unavailable');
+  const restored = parseUrlState(hash);
+  expect(restored.warning).toBe(false);
+  expect(chartIssue(restored.state.explorer)).toMatch(/supported metric/);
+  expect(chartIssue(restored.state.explorer.viewSwitch!.alternates[0])).toMatch(/supported metric/);
+  expect(explorerPanelKey(restored.state.explorer)).toBe(explorerPanelKey(state.explorer));
+  expect(formatViewLinkHash(restored.state, true)).toBe('#/explorer?e.view=2');
 });
 
 it.each([0, 1] as const)('round trips both chart views with view %i active', active => {

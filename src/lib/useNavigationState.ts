@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SavedChart } from '../types/photo';
 import { compactGearFilters, type GearBrands } from './gearBrands';
 import {
   createNavigation, explorerPanelKey, filterKey, formatHash, parseUrlState, TAB_TITLES,
   type ActiveTab, type NavigationState,
 } from './urlState';
 
+const historyHashOptions = { markUnavailable: true };
+
 function href(state: NavigationState) {
   const url = new URL(window.location.href);
-  url.hash = formatHash(state);
+  url.hash = formatHash(state, historyHashOptions);
   return url.href;
 }
 
@@ -75,7 +78,12 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const key = next.tab === 'explorer' ? explorerPanelKey(next.explorer) : explorerBase;
     const url = href(next);
     if (url === location.href && report === history.state?.lensReport) {
-      if (opening) markExplorerSaved();
+      if (opening) {
+        setExplorerBase(key);
+        history.replaceState({ ...history.state, draftBase: undefined }, '', url);
+        current.current = next;
+        setState(next);
+      }
       return;
     }
     if (opening) setExplorerBase(key);
@@ -89,7 +97,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     setNotice('');
   }, [compact, explorerBase]);
 
-  function markExplorerSaved(saved = current.current.explorer) {
+  function markExplorerSaved(saved: NavigationState['explorer']) {
     // A queued save can settle after a preset change or a history visit.
     if (current.current.tab !== 'explorer' || current.current.explorer !== saved) return;
     setExplorerBase(explorerPanelKey(current.current.explorer));
@@ -134,10 +142,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       const report = catalog.current && history.state?.lrstat === catalog.current
         ? history.state?.lensReport : undefined;
       setLensReport(typeof report === 'string' ? report : undefined);
-      if (location.hash === formatHash(current.current)) {
-        if (event.type === 'popstate') setNotice(stale ? CHANGED_CATALOG : '');
-        return;
-      }
+      if (event.type === 'hashchange' && location.hash === formatHash(current.current, historyHashOptions)) return;
       const incoming = parseUrlState(location.hash);
       if (incoming.state.sample !== current.current.sample) {
         // Crossing the sample boundary needs a different DuckDB session.
@@ -147,18 +152,15 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       }
       setNotice(incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
       const next = restore(current.current, compact(incoming.state));
+      const draftBase = !stale && typeof history.state?.draftBase === 'string' ? history.state.draftBase : undefined;
       if (next.tab === 'explorer') {
-        const base = history.state?.draftBase;
-        const key = explorerPanelKey(next.explorer);
-        // A save covers every tab. Back to an earlier selection of the
-        // same panel must not bring back that entry's pre-save warning.
-        setExplorerBase(previous => previous !== key && !stale && typeof base === 'string' ? base : key);
+        setExplorerBase(draftBase ?? explorerPanelKey(next.explorer));
       }
       current.current = next;
       setState(next);
       const canonical = href(next);
       if (location.href !== canonical || !history.state?.lrstat) {
-        history.replaceState({ lrstat: catalog.current, lensReport: stale ? undefined : report }, '', canonical);
+        history.replaceState({ lrstat: catalog.current, lensReport: stale ? undefined : report, draftBase }, '', canonical);
       }
     }
     window.addEventListener('popstate', readLocation);
@@ -169,9 +171,16 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     };
   }, [compact]);
 
+  // History entries from before a save still carry their draft comparison.
+  // Check the current board so a reload or a later deletion is reflected too.
+  function isExplorerEdited(charts: readonly SavedChart[]) {
+    const key = explorerPanelKey(state.explorer);
+    return key !== explorerBase && !charts.some(chart => explorerPanelKey(chart.config) === key);
+  }
+
   return {
     state, navigate, bindCatalog, refreshGear, lensReport, notice, dismissNotice: () => setNotice(''),
-    explorerEdited: state.tab === 'explorer' && explorerPanelKey(state.explorer) !== explorerBase,
+    isExplorerEdited,
     markExplorerSaved,
     tabHref: (tab: ActiveTab) => href({ ...state, tab }),
   };

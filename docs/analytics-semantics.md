@@ -699,7 +699,16 @@ when highlighting a preset and checking for unsaved changes. Browsing
 tabs alone needs no confirmation. Warn before dropping edits to any tab
 or the shared card title and size. A failed board save keeps the draft
 available for retry. Back can recover the chart settings from the URL.
-The draft title and size only live in the save form.
+Saving a panel covers every tab. Compare earlier history entries with the
+current board so that a reload still distinguishes a saved tab from an
+unsaved draft. Preserve unsupported metrics as a fixed placeholder in
+history so choosing Count is a real change and can be undone. Keep
+unrecognised stored metric names out of links. The draft title and size
+only live in the save form.
+
+Validate the color scale in every view on workspace import. When restoring
+a previously saved workspace, fall back to adaptive coloring for an
+invalid scale so a presentation setting cannot discard an entire card.
 
 The underlined Count / 100% and Picks / 3★+ controls act on the selected
 tab. Leave space for them on

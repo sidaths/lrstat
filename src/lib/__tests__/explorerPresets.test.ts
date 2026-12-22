@@ -15,7 +15,7 @@ import {
 } from '../explorerPresets';
 import { chartIssue, metricIssue } from '../explorerRules';
 import { selectChartView } from '../chartViews';
-import { explorerPanelKey } from '../urlState';
+import { createNavigation, explorerPanelKey, formatHash, parseUrlState } from '../urlState';
 import type { ChartKind } from '../../types/photo';
 
 function seededRng(seed: number): () => number {
@@ -154,5 +154,20 @@ describe('explorerPresets', () => {
     const alternates = views.alternates.map(view => ({ ...view, hideUnknown: false }));
     expect(findMatchingPresetIndex({ ...config, viewSwitch: { ...views, labels } }, presets)).toBe(-1);
     expect(findMatchingPresetIndex({ ...config, viewSwitch: { ...views, alternates } }, presets)).toBe(-1);
+  });
+
+  it('reopens every preset link with a valid panel and the same selected view', () => {
+    for (const [index, preset] of EXPLORER_PRESETS.entries()) {
+      const count = preset.config.viewSwitch?.labels.length ?? 1;
+      for (let active = 0; active < count; active++) {
+        const config = selectChartView(preset.config, active);
+        const hash = formatHash({ ...createNavigation(), tab: 'explorer', explorer: config });
+        const { state, warning } = parseUrlState(hash);
+        expect(warning, preset.label).toBe(false);
+        expect(chartIssue(state.explorer), preset.label).toBeNull();
+        expect(state.explorer.viewSwitch?.active ?? 0, preset.label).toBe(active);
+        expect(findMatchingPresetIndex(state.explorer, EXPLORER_PRESETS), preset.label).toBe(index);
+      }
+    }
   });
 });

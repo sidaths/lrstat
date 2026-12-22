@@ -69,10 +69,17 @@ export function createDefaultWorkspace(): WorkspaceConfig {
 
 // Keep a retired metric string so Explorer can explain how to replace it.
 // A broken card structure, on the other hand, cannot be opened for editing.
-function readableView(raw: unknown): raw is ExplorerViewConfig {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
-  const config = raw as ExplorerViewConfig;
-  return CHART_TYPES.includes(config.chartType) && READABLE_DIMENSIONS.includes(config.xDim)
+function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  let config = raw as ExplorerViewConfig;
+  if (config.colorScale !== undefined && config.colorScale !== 'adaptive' && config.colorScale !== 'linear') {
+    if (mode === 'import') return null;
+    // Older cards rendered unsupported values as adaptive. Preserve the
+    // card and all its views by restoring the default on this view alone.
+    config = { ...config };
+    delete config.colorScale;
+  }
+  const valid = CHART_TYPES.includes(config.chartType) && READABLE_DIMENSIONS.includes(config.xDim)
     && READABLE_DIMENSIONS.includes(config.yDim)
     && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
@@ -85,12 +92,13 @@ function readableView(raw: unknown): raw is ExplorerViewConfig {
     && (config.xTopN === undefined || Number.isFinite(config.xTopN))
     && (config.xTopMode === undefined || config.xTopMode === 'count' || config.xTopMode === 'percentile')
     && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile));
+  return valid ? config : null;
 }
 
-function readChartConfig(chart: SavedChart): ExplorerChartConfig | null {
-  const config = chart?.config;
+function readChartConfig(chart: SavedChart, mode: 'restore' | 'import'): ExplorerChartConfig | null {
+  const config: ExplorerChartConfig | null = readView(chart?.config, mode);
   if (typeof chart?.id !== 'string' || !chart.id.trim() || typeof chart.title !== 'string'
-      || !readableView(config)) return null;
+      || !config) return null;
 
   const stored: unknown = config.viewSwitch;
   if (stored === undefined) return config;
@@ -103,13 +111,17 @@ function readChartConfig(chart: SavedChart): ExplorerChartConfig | null {
 
   // Earlier saves stored the one other view as a single config.
   const others = alternates === undefined ? [alternate] : alternates;
-  if (!Array.isArray(others) || others.length !== labels.length - 1 || !others.every(
-    (view): view is ExplorerViewConfig => readableView(view) && !Object.hasOwn(view, 'viewSwitch'),
-  )) return null;
+  if (!Array.isArray(others) || others.length !== labels.length - 1) return null;
+  const views: ExplorerViewConfig[] = [];
+  for (const other of others) {
+    const view = readView(other, mode);
+    if (!view || Object.hasOwn(view, 'viewSwitch')) return null;
+    views.push(normalizeExplorerView(view));
+  }
 
   return {
     ...config,
-    viewSwitch: { active, labels, alternates: others.map(normalizeExplorerView) },
+    viewSwitch: { active, labels, alternates: views },
   };
 }
 
@@ -121,7 +133,7 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
   const charts: SavedChart[] = [];
   const ids = new Set<string>();
   for (const [index, entry] of raw.entries()) {
-    const config = readChartConfig(entry);
+    const config = readChartConfig(entry, mode);
     if (!config || ids.has(entry.id)) {
       // Reject a whole import, but recover the other cards in an existing workspace.
       if (mode === 'restore') continue;

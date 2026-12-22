@@ -1927,6 +1927,42 @@ test('Back restores the preset warning only for entries with unsaved changes', a
   await page.getByRole('group', { name: 'Culling rate' }).waitFor();
 });
 
+test('Forward to a saved panel stays clean after visiting an earlier draft', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const selected = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
+  await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
+  const earlierDraft = hash(page);
+  await button(page, 'Add view').click();
+  await selected('View 2');
+  const savedPanel = hash(page);
+  await editor.getByRole('tab', { name: 'View 1', exact: true }).click();
+  await button(page, 'Save').click();
+  await page.getByText(/Saved .* to Custom Board/).waitFor();
+
+  // Saved tabs remain clean across a reload, even if an older entry
+  // still carries the draft comparison from before the save.
+  await page.reload();
+  await selected('View 1');
+  await page.goBack();
+  await selected('View 2');
+  assert.equal(hash(page), savedPanel);
+  await page.goBack();
+  await selected('View 1');
+  assert.equal(hash(page), earlierDraft);
+  await selectPreset(page, 'Photo Locations');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(dialog, 'Keep editing').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.goForward();
+  await selected('View 2');
+  assert.equal(hash(page), savedPanel);
+
+  await selectPreset(page, 'Photo Locations');
+  assert.equal(await page.getByRole('dialog', { name: 'Replace unsaved chart?' }).count(), 0);
+  await selected('World Map');
+});
+
 for (const [description, edit] of [
   ['a chart setting', page => button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click()],
   ['a view name', page => page.getByRole('textbox', { name: 'View name' }).fill('Renamed view')],

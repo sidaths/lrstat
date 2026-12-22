@@ -451,7 +451,7 @@ export function App() {
                     filters={filters}
                     theme={resolvedTheme}
                     config={navigation.explorer}
-                    edited={routing.explorerEdited}
+                    edited={routing.isExplorerEdited(workspace.savedCharts)}
                     onLoadPreset={handleOpenInExplorer}
                     onChangeConfig={explorer => navigate({ explorer })}
                     onSaveChart={async chart => {

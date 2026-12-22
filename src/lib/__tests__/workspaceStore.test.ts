@@ -45,6 +45,7 @@ it('rejects malformed chart imports before they can replace a working board', ()
     [{ ...chart, config: { ...chart.config, xTopMode: 'bogus' } }],
     [{ ...chart, config: { ...chart.config, xTopPercentile: null } }],
     [{ ...chart, config: { ...chart.config, showUnknownBreakdown: 'bad' } }],
+    [{ ...chart, config: { ...chart.config, colorScale: 'bad' } }],
   ]) {
     expect(() => parseWorkspaceImport(JSON.stringify({ savedCharts }), current)).toThrow(/chart/i);
   }
@@ -177,6 +178,21 @@ it('rejects malformed view switches on import and recovers other cards on restor
     expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
     vi.stubGlobal('localStorage', { getItem: () => json });
     expect(loadWorkspace()).toEqual({ ...current, savedCharts: [legacy] });
+  }
+});
+
+it('restores the default color scale for a damaged view while rejecting new invalid imports', () => {
+  const current = createDefaultWorkspace();
+  const [chart, other] = current.savedCharts;
+  chart.config.viewSwitch = { active: 0, labels: ['Shots', 'Focal Length'], alternates: [{ ...other.config }] };
+  for (const alternate of [false, true]) {
+    const damaged = structuredClone(current);
+    const { config } = damaged.savedCharts[0];
+    Object.assign(alternate ? config.viewSwitch!.alternates[0] : config, { colorScale: false });
+    const json = JSON.stringify(damaged);
+    expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
+    vi.stubGlobal('localStorage', { getItem: () => json });
+    expect(loadWorkspace()).toEqual(current);
   }
 });
 
