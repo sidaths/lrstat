@@ -37,6 +37,36 @@ it('keeps primary frequency distinct from metric value and series order in links
   expect(editExplorer(chart, { xDim: 'year', metric: 'cumulative' }).sortOrder).toBe('dim_asc');
 });
 
+it.each(['asc', 'desc'] as const)('keeps frequency %s when the metric changes', direction => {
+  const sortOrder = `metric_${direction}` as const;
+  const frequency = `frequency_${direction}` as const;
+  const count = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'lens', sortOrder } as const;
+  const rate = editExplorer(count, { metric: 'pick_rate' });
+  expect(rate.sortOrder).toBe(frequency);
+  const pct = editExplorer(rate, { metric: 'pct' });
+  expect(pct.sortOrder).toBe(sortOrder);
+  expect(editExplorer(pct, { metric: 'avg_iso' }).sortOrder).toBe(frequency);
+  expect(editExplorer(count, { metric: 'pick_rate', sortOrder }).sortOrder).toBe(sortOrder);
+  expect(editExplorer({ ...count, sortOrder: 'dim_desc' }, { metric: 'pick_rate' }).sortOrder).toBe('dim_desc');
+});
+
+it('keeps a primary limit independent of the new breakdown budget', () => {
+  const single = {
+    ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'camera', breakdownDim: 'none', topN: 3,
+  } as const;
+  const grouped = editExplorer(single, { breakdownDim: 'lens' });
+  expect(grouped).toMatchObject({ xTopN: 3, topN: DEFAULT_EXPLORER_CONFIG.topN });
+  expect(editExplorer(grouped, { breakdownDim: 'none' })).toMatchObject({ topMode: 'count', topN: 3 });
+  const limited = { ...single, topMode: 'percentile', topPercentile: 65 } as const;
+  const breakdown = editExplorer(limited, { breakdownDim: 'lens' });
+  expect(breakdown).toMatchObject({ xTopMode: 'percentile', xTopPercentile: 65 });
+  expect(breakdown.topMode).toBeUndefined();
+  expect(breakdown.topPercentile).toBeUndefined();
+  expect(editExplorer(limited, { breakdownDim: 'year', topN: 4 })).toMatchObject({
+    xTopMode: 'percentile', xTopPercentile: 65, topN: 4,
+  });
+});
+
 it('saves the series order of each view in chart links', () => {
   const { state, warning } = parseUrlState(
     '#/explorer?e.sort=metric_asc&e.series=dim_desc&e.view=2&e.n=4' +

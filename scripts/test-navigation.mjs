@@ -2022,6 +2022,29 @@ test('Most frequent first ranks cameras by volume and leaves focal ranges in asc
   await core.dispose();
 });
 
+test('Changing Metric keeps the most frequent cameras until the sort changes', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=hbar&e.x=camera&e.by=none&e.top=3&e.sort=metric_desc');
+  const choose = async (control, option) => {
+    await button(page, control).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await button(page, 'Show underlying data table').click();
+  const table = page.getByRole('region', { name: 'Underlying data' });
+  const cameras = table.locator('tbody td:first-child');
+  await cameras.first().waitFor();
+  const frequent = await cameras.allTextContents();
+  assert.deepEqual(frequent, ['Canon EOS 5D Mark IV', 'Sony α7R III', 'Fujifilm X100F']);
+  await choose('Metric', 'Pick Rate (%)');
+  assert.equal(await button(page, 'Sort Order').innerText(), 'Most frequent first');
+  assert.match(hash(page), /e\.sort=frequency_desc/);
+  await table.getByRole('columnheader', { name: 'Pick Rate (%)', exact: true }).waitFor();
+  await cameras.first().waitFor();
+  assert.deepEqual(await cameras.allTextContents(), frequent);
+  await choose('Sort Order', 'Metric Descending');
+  await cameras.first().waitFor();
+  assert.notDeepEqual(await cameras.allTextContents(), frequent);
+});
+
 test('Series Order rearranges focal ranges without changing cameras, percentages or queries', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
     '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=25&e.view=1&e.n=1&e.label1=Line');

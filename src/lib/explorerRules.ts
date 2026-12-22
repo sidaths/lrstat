@@ -1,5 +1,5 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
-import { RETIRED_PROJECTION } from './explorerOptions';
+import { DEFAULT_EXPLORER_CONFIG, RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
@@ -177,50 +177,56 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   return normalizeExplorerView(next);
 }
 
-/** Move the active primary limit when a control adds or removes the breakdown. */
+/** Keep the user's sort and limits attached to the controls they edited. */
 export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  // Counts and shares encode frequency as metric order in saved links.
+  // Preserve the visible choice when a rate or measurement separates them.
+  if (updated.metric !== config.metric && patch.sortOrder === undefined &&
+      (config.metric === 'count' || config.metric === 'pct')) {
+    if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
+    if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
+  }
   if (updated.breakdownDim !== config.breakdownDim) delete updated.seriesOrder;
   if ((config.xDim === 'year') !== (updated.xDim === 'year')) {
     updated.xTopN = patch.xTopN;
     updated.xTopMode = patch.xTopMode;
     updated.xTopPercentile = patch.xTopPercentile;
   }
-  const next = configureExplorer(updated);
-  // Year keeps its limit in xTop even if the breakdown is removed. If
-  // Camera Model replaces Year and its matching breakdown disappears,
-  // the series budget must not become a limit on the new primary axis.
-  if (next.xDim === 'year') return next;
-  if (config.xDim === 'year') {
-    if (explorerLimitTarget(next) === 'categories' && patch.topMode === undefined && patch.topN === undefined) {
-      next.topMode = 'all';
-    }
-    return next;
-  }
   const from = explorerLimitTarget(config);
-  const to = explorerLimitTarget(next);
-  if (from === 'series' && to === 'categories') {
-    if (config.xTopMode === 'percentile') {
-      next.topMode = 'percentile';
-      next.topPercentile = config.xTopPercentile;
-    } else if (config.xTopN !== undefined) {
-      next.topMode = 'count';
-      next.topN = config.xTopN;
-    } else {
-      next.topMode = 'all';
+  const to = explorerLimitTarget(updated);
+  if (from === 'categories' && config.xDim !== 'year' && to === 'series') {
+    // topN used to limit X. Give the new series its own budget, even
+    // when the old category limit was a percentage.
+    updated.topN = patch.topN ?? DEFAULT_EXPLORER_CONFIG.topN;
+    updated.topMode = patch.topMode;
+    updated.topPercentile = patch.topPercentile;
+    if (updated.xDim !== 'year' && patch.xTopN === undefined && patch.xTopMode === undefined) {
+      if (config.topMode === 'percentile') {
+        updated.xTopMode = 'percentile';
+        updated.xTopPercentile = config.topPercentile;
+      } else if (config.topMode !== 'all') {
+        updated.xTopN = config.topN;
+      }
     }
-  } else if (
-    from === 'categories' && to === 'series' && canLimitExplorerCategories(next) &&
-    patch.xTopN === undefined && patch.xTopMode === undefined
-  ) {
-    if (config.topMode === 'percentile') {
-      next.xTopMode = 'percentile';
-      next.xTopPercentile = config.topPercentile;
-    } else if (config.topMode !== 'all') {
-      next.xTopN = config.topN;
+  } else if (to === 'categories' && updated.xDim !== 'year' &&
+             patch.topMode === undefined && patch.topN === undefined &&
+             (from === 'series' || config.xDim === 'year')) {
+    // Year always has its own budget. A replacement dimension starts
+    // with all categories, regardless of the old series limit.
+    if (config.xDim === 'year') {
+      updated.topMode = 'all';
+    } else if (config.xTopMode === 'percentile') {
+      updated.topMode = 'percentile';
+      updated.topPercentile = config.xTopPercentile;
+    } else if (config.xTopN !== undefined) {
+      updated.topMode = 'count';
+      updated.topN = config.xTopN;
+    } else {
+      updated.topMode = 'all';
     }
   }
-  return normalizeExplorerView(next);
+  return configureExplorer(updated);
 }

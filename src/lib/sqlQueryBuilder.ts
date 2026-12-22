@@ -19,6 +19,7 @@ import type {
 } from '../types/photo';
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { createDateFilters, parseIsoDate } from './dateFilters';
+import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql } from './metrics';
 import {
@@ -1327,8 +1328,11 @@ export function buildExplorerQuery(
   const sortByValue = !sortOrder.startsWith('dim_');
   const byFrequency = sortOrder.startsWith('frequency_') || kind === 'count' || kind === 'share';
   const sortDirection = sortOrder.endsWith('_desc') ? 'DESC' : 'ASC';
-  const orderCategories = (metric: string, dimension: DimensionSpec, label = 'x_val') =>
-    `${sortByValue ? metric : dimension.orderExpr} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
+  const alphabetic = hasAlphabeticOrder(config.xDim);
+  const orderCategories = (metric: string, dimension: DimensionSpec, label = 'x_val') => {
+    const dimensionOrder = alphabetic ? `${label} COLLATE NOCASE` : dimension.orderExpr;
+    return `${sortByValue ? metric : dimensionOrder} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
+  };
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];

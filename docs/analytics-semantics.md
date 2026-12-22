@@ -271,8 +271,10 @@ Choose the primary categories before ranking breakdown series. With cities
 on X and cameras in the breakdown, **All** ranks cameras across all matching
 cities. Select three cities and the series ranking, remainder and medians
 use those cities alone. The category limit follows X when a chart change
-adds or removes a breakdown. A fixed axis, country map or standalone table
-has no implicit category cap.
+adds or removes a breakdown. When a single Camera Model chart limited to
+three categories gains a Lens breakdown, keep those three cameras and
+start Lens with its own default of ten series. A fixed axis, country map
+or standalone table has no implicit category cap.
 
 Top Percentile takes the most frequent values until their counts reach
 the chosen share of the population, up to 50 categories or series. Sorting
@@ -280,8 +282,10 @@ changes their display order. Top N selects categories in the requested
 order and ranks breakdown series by volume.
 
 For example, **Alphabetic A–Z** takes the first ten camera names when
-**Top 10** is selected. **Most frequent first** takes the ten cameras
-with the most matching entries. Tied counts use the category label in
+**Top 10** is selected. Ignore case when ordering names, using the original
+spelling to break ties. Keep differently cased values in separate groups.
+**Most frequent first** takes the ten cameras with the most matching
+entries. Tied counts use the category label in
 ascending order. Use exact counts for both counts and percentages.
 Two cameras can have the same rounded share but different counts, and
 each bar on a 100% stacked chart has the same total percentage.
@@ -290,7 +294,9 @@ Count and share links keep their existing `metric_desc` and `metric_asc`
 values for frequency. For other metrics, `frequency_desc` and
 `frequency_asc` let a view rank by volume independently of the metric.
 For instance, a pick rate chart can show either the most frequently
-used cameras or the cameras with the highest pick rates. Running totals
+used cameras or the cameras with the highest pick rates. Switching from
+count to pick rate keeps **Most frequent first**. Choose **Metric Descending**
+to change the selection to the cameras with the highest rates. Running totals
 only offer dimension order.
 
 **Series Order** applies after that ranking. It changes the plot, legend

@@ -241,6 +241,35 @@ describe('Explorer percentile coverage', () => {
   });
 });
 
+describe('Explorer alphabetical category order', () => {
+  let engine: DuckDbEngine;
+  const filters = createDefaultFilters();
+
+  beforeAll(async () => {
+    const [photo] = createAnalyticsCatalog();
+    const encoder = createPhotoArrowAccumulator();
+    ['Zebra', 'apple', 'banana', 'Apple', 'apple'].forEach((city, index) => {
+      encoder.append({ ...photo, id: index + 1, city });
+    });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    engine = catalog.engine;
+    return catalog.close;
+  });
+
+  it.each(['none', 'camera'] as const)('ranks mixed-case categories and keeps their labels with %s breakdown', async breakdownDim => {
+    const chart: ExplorerChartConfig = {
+      ...monthly, xDim: 'city', breakdownDim,
+      ...(breakdownDim === 'none' ? { topN: 3 } : { xTopN: 3 }),
+    };
+    const byCategory = async (sortOrder: ExplorerChartConfig['sortOrder']) =>
+      (await engine.queryExplorer({ ...chart, sortOrder }, filters)).map(row => [row.x_val, row.row_count]);
+
+    expect(await byCategory('dim_asc')).toEqual([['Apple', 1], ['apple', 2], ['banana', 1]]);
+    expect(await byCategory('dim_desc')).toEqual([['Zebra', 1], ['banana', 1], ['Apple', 1]]);
+    expect(await byCategory('metric_desc')).toEqual([['apple', 2], ['Apple', 1], ['Zebra', 1]]);
+  });
+});
+
 describe('Explorer sorting with multi-valued breakdowns', () => {
   let engine: DuckDbEngine;
   const filters = { ...createDefaultFilters(), minRating: 3 };

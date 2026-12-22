@@ -233,8 +233,12 @@ const NAME_DIMENSIONS = new Set<DimensionKey>([
   'crop_status', 'keyword', 'collection',
 ]);
 
+export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
+  return dimension !== 'none' && NAME_DIMENSIONS.has(dimension);
+}
+
 function dimensionLabels(dimension: DimensionKey | 'none') {
-  if (dimension !== 'none' && NAME_DIMENSIONS.has(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
+  if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
   if (dimension === 'year' || dimension === 'year_month') return ['Oldest first', 'Newest first'];
   return ['Ascending', 'Descending'];
 }
