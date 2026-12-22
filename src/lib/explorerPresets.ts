@@ -1,3 +1,4 @@
+import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
 import { explorerPanelKey } from './urlState';
@@ -7,7 +8,7 @@ export interface ExplorerPreset {
   config: ExplorerChartConfig;
 }
 
-export const PRESETS_PER_PAGE = 12;
+export const PRESETS_PER_PAGE = 10;
 
 const SENSOR_FORMATS_BY_YEAR: ExplorerViewConfig = {
   ...DEFAULT_EXPLORER_CONFIG,
@@ -47,17 +48,6 @@ const FOCAL_LENGTH_BY_CAMERA: ExplorerViewConfig = {
   breakdownDim: 'camera',
   metric: 'pct',
   topN: 6,
-};
-
-const WORLD_PHOTO_MAP: ExplorerViewConfig = {
-  chartType: 'world_map',
-  xDim: 'country',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 50,
-  sortOrder: 'metric_desc',
-  hideUnknown: true,
 };
 
 const TOP_CITIES_TREEMAP: ExplorerViewConfig = {
@@ -289,6 +279,10 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       sortOrder: 'dim_asc',
       hideUnknown: true,
     },
+  },
+  {
+    label: 'World Photo Coverage',
+    config: WORLD_PHOTO_COVERAGE,
   },
   {
     label: 'World Photo Map',

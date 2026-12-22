@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
 import { Camera, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
@@ -6,12 +6,9 @@ import {
   buildActiveLegendPatch,
   buildActiveMedianPatch,
   buildActiveTooltipPatch,
-  buildCountryMapData,
-  buildCountryMapOption,
   buildHeatmapEChartOption,
   buildSeriesOption,
   createSeriesColorResolver,
-  type CountryMapData,
   ensureWorldMapRegistered,
   extractLegendNames,
   getRemainderSeriesName,
@@ -26,8 +23,6 @@ import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
 import { perfMonitor } from '../lib/perfMonitor';
 import type { ExplorerRow, HeatmapCell } from '../lib/duckdbEngine';
 import type { ResolvedTheme } from '../types/photo';
-import { LazyWorldMapView } from './LazyWorldMapView';
-import type { WorldMapHandle } from './WorldMapView';
 
 /**
  * Clears ZRender's cached hover target on global pointer exit so re-entering
@@ -54,12 +49,13 @@ export interface EChartCardProps {
   title: string;
   subtitle?: ReactNode;
   option: EChartsOption;
-  countryMap?: { data: CountryMapData; theme: ResolvedTheme };
   height?: number;
   className?: string;
   loading?: boolean;
   emptyMessage?: string;
   mergeOption?: boolean;
+  /** Clear the old map layers when the coordinate system changes in place. */
+  optionResetKey?: string;
   bare?: boolean;
   headerRight?: React.ReactNode;
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
@@ -69,20 +65,14 @@ export interface EChartCardProps {
   onChartReady?: (chart: ECharts | null) => void;
   onMapViewChange?: (source: 'roam' | 'resize' | 'render') => void;
   onOpenInExplorer?: () => void;
-  openInExplorerDisabledReason?: string;
 }
 
-/** Explorer and saved cards must share both their country scale and its Canvas fallback. */
 export function buildExplorerCardOptions(
   config: Parameters<typeof buildSeriesOption>[0],
   rows: ExplorerRow[],
   heatCells: HeatmapCell[],
   theme: ResolvedTheme
-): Pick<EChartCardProps, 'option' | 'countryMap'> {
-  if (config.chartType === 'world_map') {
-    const data = buildCountryMapData(config, rows, theme);
-    return { countryMap: { data, theme }, option: buildCountryMapOption(data, theme) };
-  }
+): Pick<EChartCardProps, 'option'> {
   if (config.chartType === 'heatmap') {
     return {
       option: buildHeatmapEChartOption(
@@ -124,12 +114,12 @@ export function EChartCard({
   title,
   subtitle,
   option,
-  countryMap,
   height = 320,
   className = 'col-6',
   loading = false,
   emptyMessage,
   mergeOption = false,
+  optionResetKey,
   bare = false,
   headerRight,
   fullscreen,
@@ -138,7 +128,6 @@ export function EChartCard({
   onChartReady,
   onMapViewChange,
   onOpenInExplorer,
-  openInExplorerDisabledReason,
 }: EChartCardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const medianStatusRef = useRef<HTMLSpanElement | null>(null);
@@ -157,6 +146,7 @@ export function EChartCard({
   titleRef.current = title;
   const hostWidthRef = useRef(0);
   const appliedOptionRef = useRef<EChartsOption | null>(null);
+  const appliedResetKeyRef = useRef(optionResetKey);
   const [renderedOption, setRenderedOption] = useState<EChartsOption | null>(null);
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
@@ -168,10 +158,7 @@ export function EChartCard({
   const lastMedianSeriesRef = useRef<string | null>(null);
   const clearMedianRafRef = useRef<number | null>(null);
   const internalHighlightRef = useRef(false);
-  const [map, setMap] = useState<WorldMapHandle | null>(null);
-  const [mapUnavailable, setMapUnavailable] = useState(false);
-  const showMap = countryMap && !emptyMessage && !mapUnavailable;
-  const hasHost = !emptyMessage && !showMap;
+  const hasHost = !emptyMessage;
   const inspectMedians = hasHost && hasSeriesMedians(option);
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
@@ -562,8 +549,9 @@ export function EChartCard({
     legendPageRef.current = resolved.page;
     setLegendPage(resolved.page);
     setLegendTotalPages(resolved.totalPages);
-    const isInitial = !appliedOptionRef.current;
+    const replaceOption = !appliedOptionRef.current || !mergeOption || appliedResetKeyRef.current !== optionResetKey;
     appliedOptionRef.current = option;
+    appliedResetKeyRef.current = optionResetKey;
     if (clearMedianRafRef.current !== null) {
       cancelAnimationFrame(clearMedianRafRef.current);
       clearMedianRafRef.current = null;
@@ -573,7 +561,7 @@ export function EChartCard({
     if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     chartRef.current.setOption(
       applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
-      isInitial || !mergeOption
+      replaceOption
         ? { notMerge: true }
         : { notMerge: false, replaceMerge: ['legend'] }
     );
@@ -588,7 +576,7 @@ export function EChartCard({
         cancelAnimationFrame(renderedRafId);
       }
     };
-  }, [option, bare, hasHost, mergeOption, worldMapReady]);
+  }, [option, bare, hasHost, mergeOption, optionResetKey, worldMapReady]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {
@@ -631,15 +619,13 @@ export function EChartCard({
     );
   };
 
-  const handleDownloadPng = async () => {
-    const url = showMap
-      ? await map?.exportPng()
-      : chartRef.current?.getDataURL({
-          type: 'png',
-          pixelRatio: 2,
-          backgroundColor: getComputedStyle(hostRef.current ?? document.documentElement)
-            .getPropertyValue('--bg-surface').trim() || '#151922',
-        });
+  const handleDownloadPng = () => {
+    const url = chartRef.current?.getDataURL({
+      type: 'png',
+      pixelRatio: 2,
+      backgroundColor: getComputedStyle(hostRef.current ?? document.documentElement)
+        .getPropertyValue('--bg-surface').trim() || '#151922',
+    });
     if (!url) return;
     const a = document.createElement('a');
     a.href = url;
@@ -662,27 +648,6 @@ export function EChartCard({
       >
         {emptyMessage}
       </div>
-    );
-  } else if (showMap) {
-    content = (
-      <Suspense
-        fallback={
-          <div className="gps-map-host gps-map-loading" style={{ blockSize }}>
-            Loading map…
-          </div>
-        }
-      >
-        <LazyWorldMapView
-          countries={countryMap.data}
-          theme={countryMap.theme}
-          height={height}
-          isFullscreen={isFullscreen}
-          loading={loading}
-          onFallback={() => setMapUnavailable(true)}
-          onReady={setMap}
-          onCountryClick={onPointClick ? name => onPointClick({ name }) : undefined}
-        />
-      </Suspense>
     );
   } else {
     content = (
@@ -734,18 +699,13 @@ export function EChartCard({
         toolbar={headerRight}
         cornerActions={
           <>
-            {(onOpenInExplorer || openInExplorerDisabledReason) && (
+            {onOpenInExplorer && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={onOpenInExplorer}
-                disabled={!onOpenInExplorer}
-                title={openInExplorerDisabledReason ?? 'Open in Chart Explorer'}
-                aria-label={
-                  openInExplorerDisabledReason
-                    ? `Open ${title} in Chart Explorer (${openInExplorerDisabledReason})`
-                    : `Open ${title} in Chart Explorer`
-                }
+                title="Open in Chart Explorer"
+                aria-label={`Open ${title} in Chart Explorer`}
               >
                 <Compass size={14} aria-hidden="true" />
               </button>
@@ -753,7 +713,7 @@ export function EChartCard({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={loading || Boolean(emptyMessage) || (showMap ? !map : option !== renderedOption)}
+              disabled={loading || Boolean(emptyMessage) || option !== renderedOption}
               onClick={handleDownloadPng}
               title="Save chart screenshot (PNG)"
               aria-label={`Save ${title} screenshot as PNG`}

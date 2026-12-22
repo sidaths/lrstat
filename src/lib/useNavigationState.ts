@@ -27,7 +27,10 @@ function restore(previous: NavigationState, incoming: NavigationState): Navigati
   }
   switch (incoming.tab) {
     case 'overview': next.yearCameraMode = incoming.yearCameraMode; break;
-    case 'explorer': next.explorer = incoming.explorer; break;
+    case 'explorer':
+      next.explorer = incoming.explorer;
+      next.explorerCamera = undefined;
+      break;
     case 'travel': next.travel = incoming.travel; break;
     case 'gear': next.gear = incoming.gear; break;
     case 'cleanup': next.cleanup = incoming.cleanup; break;
@@ -76,6 +79,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const prev = current.current;
     const patch = typeof change === 'function' ? change(prev) : change;
     const next = compact({ ...prev, ...patch });
+    if (next.tab !== 'explorer') next.explorerCamera = undefined;
     // Opening a chart supplies both the destination and a complete panel.
     // Edits supply just the new config and keep the original comparison.
     const opening = patch.tab === 'explorer' && patch.explorer !== undefined;

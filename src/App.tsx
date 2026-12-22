@@ -22,7 +22,7 @@ import { downloadBytesAsFile } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import { applyThemeToDocument, getSystemTheme, resolveTheme, subscribeSystemTheme } from './lib/theme';
 import { exportWorkspaceJson } from './lib/workspaceStore';
-import type { ExplorerChartConfig, GlobalFilters, IngestProgress, ResolvedTheme } from './types/photo';
+import type { ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme } from './types/photo';
 
 const GearDashboard = lazy(() =>
   import('./components/dashboards/GearDashboard').then((m) => ({ default: m.GearDashboard }))
@@ -250,8 +250,8 @@ export function App() {
     });
   };
 
-  const handleOpenInExplorer = (config: ExplorerChartConfig) => {
-    navigate({ tab: 'explorer', explorer: configureExplorer(config) });
+  const handleOpenInExplorer = (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => {
+    navigate({ tab: 'explorer', explorer: configureExplorer(config), explorerCamera: bounds });
   };
   const dashboard: DashboardProps = {
     filters, theme: resolvedTheme, onCrossFilter: handleCrossFilter, onOpenInExplorer: handleOpenInExplorer,
@@ -439,6 +439,8 @@ export function App() {
                 )}
                 {activeTab === 'explorer' && (
                   <ExplorerView
+                    camera={navigation.explorerCamera}
+                    onCrossFilter={handleCrossFilter}
                     filters={filters}
                     theme={resolvedTheme}
                     config={navigation.explorer}
@@ -454,6 +456,7 @@ export function App() {
                 )}
                 {activeTab === 'custom' && (
                   <CustomDashboardView
+                    onCrossFilter={handleCrossFilter}
                     charts={workspace.savedCharts}
                     filters={filters}
                     theme={resolvedTheme}

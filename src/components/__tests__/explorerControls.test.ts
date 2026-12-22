@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { configureExplorer, editExplorer } from '../../lib/explorerRules';
-import { buildSeriesOption } from '../../lib/chartOptions';
+import { buildCountryMapData, buildCountryMapOption, buildSeriesOption } from '../../lib/chartOptions';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import type { ExplorerChartConfig, MetricKey } from '../../types/photo';
 import { ExplorerView } from '../ExplorerView';
@@ -13,7 +13,7 @@ const base: ExplorerChartConfig = {
   chartType: 'pie', xDim: 'year', breakdownDim: 'camera', yDim: 'month',
   metric: 'pick_rate', topN: 10, sortOrder: 'dim_asc', hideUnknown: true,
 };
-const shared = { filters: createDefaultFilters(), theme: 'light' as const };
+const shared = { filters: createDefaultFilters(), theme: 'light' as const, onCrossFilter: () => {} };
 function render(changes: Partial<ExplorerChartConfig>) {
   return renderToStaticMarkup(createElement(ExplorerView, {
     ...shared, config: configureExplorer({ ...base, ...changes }),
@@ -78,7 +78,7 @@ describe('Explorer compatibility', () => {
       .toEqual([[11, 9, 100], [0, 1, 200]]);
   });
 
-  it.each(['bar', 'table'] as const)('asks for a new metric on a saved combined %s', chartType => {
+  it.each(['bar', 'table', 'world_map'] as const)('asks for a new metric on a saved combined %s', chartType => {
     // JSON workspaces can still contain the removed option.
     const config = { ...base, chartType, metric: 'keeper_rate' as MetricKey };
     const html = renderToStaticMarkup(createElement(CustomDashboardView, {
@@ -131,18 +131,16 @@ describe('Explorer compatibility', () => {
       { x_val: 'Egypt', series_val: 'Total', metric_val: 0, row_count: 4 },
       { x_val: 'Japan', series_val: 'Total', metric_val: null, row_count: 1 },
     ];
-    const { countryMap, option } = buildExplorerCardOptions(
+    const countryMap = buildCountryMapData(
       { chartType: 'world_map', metric: 'pick_rate', colorScale: 'linear' },
-      rows, [], 'dark'
+      rows, 'dark'
     );
-    expect(countryMap?.theme).toBe('dark');
-    expect(countryMap?.data.entries).toMatchObject([
+    expect(countryMap.entries).toMatchObject([
       { name: 'France', rawValue: 62.5, value: 1 },
       { name: 'Egypt', rawValue: 0, value: 0 },
     ]);
-    expect(option.series).toMatchObject([{ type: 'map', data: countryMap?.data.entries }]);
-    const bar = buildExplorerCardOptions({ chartType: 'bar', metric: 'count' }, rows, [], 'light');
-    expect(bar.countryMap).toBeUndefined();
+    const option = buildCountryMapOption(countryMap, 'dark');
+    expect(option.series).toMatchObject([{ type: 'map', data: countryMap.entries }]);
   });
 
   it('keeps cumulative counts on ordered dimensions', () => {

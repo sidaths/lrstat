@@ -95,9 +95,23 @@ when there are at least two.
 **Quick Presets** replaces the whole chart, including all its views.
 If you have unsaved edits, choose **Keep editing** and save the chart to
 Custom Board first, or choose **Load preset** to discard them. Your global
-filters stay in place. Each page includes a **3 views** example. Try
+filters stay in place. Each page includes a multi-view example. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
+
+The compass on a dashboard opens the whole panel in Explorer with the
+current view selected. Try **Shooting days** on Overview to distinguish
+an active month from a single high-volume shoot, or compare how a lens
+was used across cameras, actual focal ranges and years on Gear.
+
+Choose **World Photo Coverage** for two map views. **Countries** includes
+named countries even when photos have no coordinates. **Clusters** counts
+geotagged items in the visible area. Zooming changes the grouping.
+Use **Filter view** to apply the area to the catalog. Pan and choose
+**Update area** to change it, or **Return to selected area** to revisit it.
+The zoom reset leaves the filter in place. Saving a card remembers the
+selected view. Each map has its own zoom and position while the board
+is open. Country data is available as a table and CSV in Explorer.
 
 For stacked bars with a breakdown, choose **Photo Count** and use
 **Count / 100%** in the preview. For example, a bar for each year can
@@ -134,8 +148,8 @@ filters, map areas and custom view names by default. Tick the checkbox
 in the preview to include those details.
 The address bar always contains the full selection. Its fragment stays out
 of hosting requests, but anyone with the link or access to browser history
-can read labels and precise coordinates. In Travel, Clusters can also request
-street tiles for the visible area from OpenFreeMap.
+can read labels and precise coordinates. In Travel, Explorer and Custom
+Board, Clusters can request street tiles for the visible area from OpenFreeMap.
 
 ### Find values to review
 
@@ -334,7 +348,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
-- **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. In Travel, Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
+- **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
 - **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The welcome country and cluster maps share a smaller 1:110 million atlas.
 - **Testing:** Vitest
 

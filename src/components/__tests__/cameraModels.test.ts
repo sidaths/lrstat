@@ -8,8 +8,8 @@ import { GearDashboard } from '../dashboards/GearDashboard';
 import { OverviewDashboard } from '../dashboards/OverviewDashboard';
 import { ExplorerView } from '../ExplorerView';
 
-const shared = { theme: 'light' as const, filters: createDefaultFilters() };
-const dashboardProps = { ...shared, onCrossFilter: () => {}, onOpenInExplorer: () => {} };
+const shared = { theme: 'light' as const, filters: createDefaultFilters(), onCrossFilter: () => {} };
+const dashboardProps = { ...shared, onOpenInExplorer: () => {} };
 
 it('describes camera counts and groups as models across the dashboards', () => {
   const overview = renderToStaticMarkup(createElement(OverviewDashboard, {

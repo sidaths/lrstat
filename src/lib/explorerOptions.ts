@@ -53,6 +53,7 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
       { value: 'treemap', label: 'Treemap', keywords: ['hierarchy', 'proportion'] },
       { value: 'heatmap', label: '2D Heatmap', keywords: ['matrix', 'grid', 'x y'] },
       { value: 'world_map', label: 'World Map', keywords: ['geo', 'country', 'choropleth'] },
+      { value: 'gps_clusters', label: 'GPS Clusters', keywords: ['geo', 'locations', 'coordinates', 'map'] },
     ],
   },
   {

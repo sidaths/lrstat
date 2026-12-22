@@ -97,6 +97,7 @@ describe('selectDropdownState', () => {
       pie: 'part',
       treemap: 'part',
       world_map: 'part',
+      gps_clusters: 'part',
       table: 'part',
     };
     for (const [chartType, tone] of Object.entries(expected)) {

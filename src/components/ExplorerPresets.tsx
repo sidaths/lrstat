@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   BarChart3, BarChartHorizontal, ChevronDown, ChevronLeft, ChevronRight,
-  Grid2x2, Layers, PieChart, Table2, TrendingUp,
+  Earth, Grid2x2, Layers, PieChart, Table2, TrendingUp,
 } from 'lucide-react';
 import {
-  findMatchingPresetIndex, getSessionExplorerPresets, paginatePresets, PRESETS_PER_PAGE, type ExplorerPreset,
+  paginatePresets, PRESETS_PER_PAGE, type ExplorerPreset,
 } from '../lib/explorerPresets';
 import { getPresetChartTone } from '../lib/selectDropdownState';
 import type { ChartKind, ExplorerChartConfig } from '../types/photo';
@@ -22,8 +22,10 @@ function renderPresetIcon(chartType: ChartKind) {
       return <TrendingUp size={11} aria-hidden="true" />;
     case 'pie':
     case 'treemap':
-    case 'world_map':
       return <PieChart size={11} aria-hidden="true" />;
+    case 'world_map':
+    case 'gps_clusters':
+      return <Earth size={11} aria-hidden="true" />;
     case 'table':
       return <Table2 size={11} aria-hidden="true" />;
     default:
@@ -32,7 +34,8 @@ function renderPresetIcon(chartType: ChartKind) {
 }
 
 interface ExplorerPresetsProps {
-  config: ExplorerChartConfig;
+  presets: readonly ExplorerPreset[];
+  active: number;
   unsaved: boolean;
   onLoad: (config: ExplorerChartConfig) => void;
 }
@@ -43,11 +46,9 @@ function outside(event: PointerEvent<HTMLDialogElement>) {
     event.clientY < bounds.top || event.clientY > bounds.bottom;
 }
 
-export function ExplorerPresets({ config, unsaved, onLoad }: ExplorerPresetsProps) {
+export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPresetsProps) {
   const id = useId();
   const [expanded, setExpanded] = useState(true);
-  const presets = useMemo(() => getSessionExplorerPresets(), []);
-  const active = useMemo(() => findMatchingPresetIndex(config, presets), [config, presets]);
   // Recompute against this tab's shuffle on entry, without fighting manual paging.
   const [presetPage, setPresetPage] = useState(() => Math.floor(Math.max(0, active) / PRESETS_PER_PAGE));
   const pagedPresets = useMemo(

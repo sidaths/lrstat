@@ -58,6 +58,20 @@ explain which results are safe to reuse.
    known Canon photos from a year containing five photos. Exercise extra
    populations, missing values or non-additive behavior separately.
 
+## Dashboard views and maps
+
+Define related dashboard analyses together and pack them with
+[`dashboardViews`](../src/lib/chartViews.ts). Match their order to the
+stable keys in [urlState](../src/lib/urlState.ts). Test both the original
+default and a selected alternate in [Chrome](../scripts/test-dashboard-views.mjs).
+The dashboard, editor and saved card should agree on the population.
+
+Keep camera changes inside [the shared map card](../src/components/WorldPhotoCoverageCard.tsx).
+Explorer and Board use [the same preview logic](../src/components/useExplorerPreview.ts).
+GPS clusters query a padded grid and an exact viewport count. They skip
+the ordinary country query. Exercise both renderers with `npm run test:viewport`
+after changing the map, fullscreen layout or area filters.
+
 ## Adding a Lightroom field
 
 The database returns a positional row. The snapshot contains normalized

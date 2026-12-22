@@ -161,6 +161,7 @@ export type ChartKind =
   | 'treemap'
   | 'heatmap'
   | 'world_map'
+  | 'gps_clusters'
   | 'table';
 
 export type DimensionKey =

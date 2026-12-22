@@ -27,10 +27,10 @@ function seededRng(seed: number): () => number {
 }
 
 describe('explorerPresets', () => {
-  it('defines 48 unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(48);
-    expect(PRESETS_PER_PAGE).toBe(12);
-    expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(4);
+  it('defines five pages of unique, valid presets spanning all required chart families', () => {
+    expect(EXPLORER_PRESETS).toHaveLength(49);
+    expect(PRESETS_PER_PAGE).toBe(10);
+    expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(5);
 
     const labels = new Set<string>();
     const keys = new Set<string>();
@@ -57,6 +57,7 @@ describe('explorerPresets', () => {
       expect(metricIssue(config, config.metric)).toBeNull();
       expect(chartIssue(config)).toBeNull();
       chartTypes.add(config.chartType);
+      for (const view of config.viewSwitch?.alternates ?? []) chartTypes.add(view.chartType);
     }
 
     const requiredFamilies: ChartKind[] = [
@@ -71,6 +72,7 @@ describe('explorerPresets', () => {
       'pie',
       'treemap',
       'world_map',
+      'gps_clusters',
       'table',
     ];
     for (const family of requiredFamilies) {
@@ -98,7 +100,7 @@ describe('explorerPresets', () => {
     expect(first).toBe(second);
     expect(first).toHaveLength(EXPLORER_PRESETS.length);
     for (let i = 0; i < first.length; i += PRESETS_PER_PAGE) {
-      expect(first.slice(i, i + PRESETS_PER_PAGE).filter(p => p.config.viewSwitch)).toHaveLength(1);
+      expect(first.slice(i, i + PRESETS_PER_PAGE).some(p => p.config.viewSwitch)).toBe(true);
     }
     expect(new Set(first.map((p) => p.label))).toEqual(
       new Set(EXPLORER_PRESETS.map((p) => p.label))

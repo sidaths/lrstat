@@ -29,11 +29,12 @@ function countsByCategory(rows: readonly { x_val: string; row_count: number }[])
   return total;
 }
 
-it.each(presets)('round-trips every view of $label in tab order', ({ config }) => {
+it.each(presets)('round-trips every view of $label in tab order', ({ label, config }) => {
   const { active, labels, alternates } = config.viewSwitch!;
   expect(active).toBe(0);
   expect(validViewLabels(labels)).toBe(true);
-  expect(alternates).toHaveLength(2);
+  const pair = label === 'World Photo Coverage';
+  expect(alternates).toHaveLength(pair ? 1 : 2);
   expect(labels).toHaveLength(alternates.length + 1);
 
   const views = [config, ...alternates].map(linkedView);

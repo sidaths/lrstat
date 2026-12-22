@@ -1,4 +1,4 @@
-import type { ExplorerChartConfig, GlobalFilters, SnapshotMetadata } from '../../types/photo';
+import type { ExplorerChartConfig, GlobalFilters, GpsViewportBounds, SnapshotMetadata } from '../../types/photo';
 import type { DashboardViewKey, ViewSelections } from '../../lib/urlState';
 
 export interface DashboardProps {
@@ -8,5 +8,5 @@ export interface DashboardProps {
   theme: 'dark' | 'light';
   metadata?: SnapshotMetadata | null;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
-  onOpenInExplorer: (config: ExplorerChartConfig) => void;
+  onOpenInExplorer: (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => void;
 }

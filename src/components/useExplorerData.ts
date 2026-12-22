@@ -61,7 +61,8 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
   const pageIndex = config.chartType === 'table' ? page.index : 0;
   const invalid = chartIssue(config);
   useEffect(() => {
-    if (!enabled || invalid) return;
+    // Clusters query the current padded map viewport, never country rows.
+    if (!enabled || invalid || config.chartType === 'gps_clusters') return;
     let cancelled = false;
     async function load() {
       try {
@@ -100,7 +101,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     limitNote: categoryLimitNote(config, rows),
     heatCells: current?.heatCells ?? noCells,
     issue: invalid ?? current?.error,
-    loading: enabled && !invalid && !current,
+    loading: enabled && config.chartType !== 'gps_clusters' && !invalid && !current,
     pagination: {
       index: current?.pageIndex ?? page.index,
       total: current?.totalRows ?? current?.rows?.length ?? current?.heatCells?.length ?? 0,

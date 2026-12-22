@@ -4,7 +4,11 @@ import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
-  return !['pie', 'treemap', 'world_map', 'heatmap'].includes(chart);
+  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'heatmap'].includes(chart);
+}
+
+export function isMapChart(chart: ChartKind) {
+  return chart === 'world_map' || chart === 'gps_clusters';
 }
 
 export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
@@ -27,6 +31,7 @@ export function metricIssue(
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
   const { kind } = METRIC_DEFINITIONS[metric];
   const additive = kind === 'count' || kind === 'sum';
+  if (chartType === 'gps_clusters') return metric === 'count' ? null : 'GPS clusters show counts only.';
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
   }
@@ -83,7 +88,7 @@ export function canLimitExplorerCategories(
   config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric'>
 ): boolean {
   const { chartType, xDim, metric } = config;
-  if (chartType === 'heatmap' || chartType === 'world_map' || chartType === 'table') {
+  if (chartType === 'heatmap' || isMapChart(chartType) || chartType === 'table') {
     return false;
   }
   if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
@@ -137,6 +142,13 @@ export function stackScales({ chartType, xDim, breakdownDim }: ExplorerChartConf
 
 /** Use the same representation for edits, incoming links and saved views. */
 export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChartConfig {
+  if (config.chartType === 'gps_clusters') {
+    // Coordinates and zoom belong to the live card, never the saved query.
+    return {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'gps_clusters', xDim: 'country', breakdownDim: 'none',
+      ...(config.viewSwitch && { viewSwitch: config.viewSwitch }),
+    };
+  }
   const next = { ...config };
   const scale = stackScales(next);
   if (scale && next.metric === 'pct') {

@@ -672,6 +672,7 @@ be summed to recover a year's value.
 | Stacked bars | X and optional breakdown, required for 100% | Count or total megapixels. With a breakdown use the 100% scale for shares. Without one, % of total is available. |
 | Pie and treemap | One category | Count or total megapixels |
 | World map | Country, one value per country | All except cumulative |
+| GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
 | Heatmap | Two different axes | All except cumulative |
 
 A pie's percentages describe the displayed slices, including any category
@@ -698,7 +699,16 @@ renaming. A lone numbered tab uses the chart title when saved.
 A Quick Preset starts a complete panel. Carrying over the old tabs could
 silently mix unrelated analyses on a saved card. A preset restores its own
 tabs and initial selection, resets the title and size controls, and leaves
-global filters in place. One three-view example leads each page.
+global filters in place. A multi-view example leads each page.
+
+Built-in panels use the same format. Keep the original view first so
+existing links retain their meaning. Only the active dashboard writes
+its view choices to the URL. Keep stack scale across breakdown changes,
+then copy all configurations into independently editable Explorer tabs.
+Compare annual totals, lens and tag rankings across breakdowns. Keep
+unknown secondary values when dropping them would change a category's
+population. Rank countries separately by entries and by distinct local
+dates. The full country table reports counts for every known country.
 
 Compare the settings and names of **all** tabs in their original order
 when highlighting a preset and checking for unsaved changes. Browsing
@@ -1052,7 +1062,20 @@ Switching views preserves the camera within the new mode's zoom range
 and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
-Selecting a country on the Travel map, a single-country cluster or a
+The [map card](../src/components/WorldPhotoCoverageCard.tsx) owns the
+live viewport for Travel, Explorer and Custom Board. Travel also records
+camera changes in its own history. Opening a map in Explorer passes the
+current bounds in memory. The saved card records its selected mode.
+Moving a board card keeps its camera by card ID until the board closes.
+Only an explicit area filter affects other cards. Default shared links
+omit that filter, Travel's bounds and custom view names.
+
+Country tables and CSV use the same rows as the colors. Clusters have
+no stable row unit for export because their grid depends on the zoom
+and extends beyond the visible area. Use the exact viewport query for
+the count and date span. Both modes support PNG.
+
+Selecting a country on a map, a single-country cluster or a
 **Top Countries** bar narrows the country filter to that name. Selecting
 it again clears just that filter. Test the actual filter state here.
 The map can show a single country because of a date or area selection

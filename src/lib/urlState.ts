@@ -68,6 +68,9 @@ export interface NavigationState {
   sample: boolean;
   filters: GlobalFilters;
   explorer: ExplorerChartConfig;
+  // A dashboard can seed the live Explorer camera. Never put this in a
+  // hash, shared link or saved chart. Only explicit area filters travel.
+  explorerCamera?: GpsViewportBounds | null;
   travel: TravelState;
   gear: GearState;
   cleanup: keyof CleanupRules;
@@ -192,6 +195,7 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   const target = explorerLimitTarget(c);
   const separate = usesSeparateExplorerCategoryLimit(c);
   q.set(`${prefix}.type`, c.chartType, d.chartType);
+  if (c.chartType === 'gps_clusters') return;
   q.set(`${prefix}.x`, c.xDim, d.xDim);
   if (c.chartType === 'heatmap') q.set(`${prefix}.y`, c.yDim, d.yDim);
   else if (supportsBreakdown(c.chartType)) {
@@ -442,6 +446,7 @@ function readFilters(q: Reader): GlobalFilters {
 function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewConfig {
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
+  if (c.chartType === 'gps_clusters') return configureExplorer(c);
   c.xDim = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
   if (c.chartType === 'heatmap') c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
   else if (supportsBreakdown(c.chartType)) {
