@@ -96,6 +96,11 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'lens', label: 'Lens', keywords: ['glass', 'optic'] },
       { value: 'lens_brand', label: 'Lens Brand', keywords: ['sigma', 'tamron', 'zeiss'] },
+      {
+        value: 'lens_brand_source', label: 'Lens Brand Source',
+        keywords: ['provenance', 'inferred', 'confirmed', 'cleanup', 'unresolved'],
+        description: 'How the lens brand was identified',
+      },
       { value: 'lens_type', label: 'Lens Type', keywords: ['prime', 'zoom', 'fixed'] },
       { value: 'lens_speed_class', label: 'Lens Speed (Max Aperture)', keywords: ['fast', 'bright', 'f/1.4', 'f/2.8', 'slow'] },
       { value: 'lens_aperture_type', label: 'Aperture Type', keywords: ['constant', 'variable', 'zoom'] },
@@ -107,6 +112,11 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
           'fisheye', 'panoramic', 'variable aperture'],
       },
       { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
+      {
+        value: 'focal_length_35mm_source', label: 'Focal Length (35mm) Source',
+        keywords: ['provenance', 'exif', 'native', 'database', 'override', 'equivalent'],
+        description: 'Recorded in EXIF or calculated with a crop factor',
+      },
       { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
       { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },
       { value: 'aperture_35mm_bucket', label: 'Aperture (35mm DoF Eq.)', keywords: ['dof', 'depth of field', 'equivalent'] },
@@ -239,6 +249,7 @@ const METRIC_ORDER: SelectOptionGroup<SortOrder> = {
 // follow their underlying values, and some categories have a fixed order.
 const NAME_DIMENSIONS = new Set<DimensionKey>([
   'camera', 'camera_brand', 'camera_type', 'camera_mount', 'lens', 'lens_brand', 'lens_trait',
+  'lens_brand_source', 'focal_length_35mm_source',
   'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'color_label',
   'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
   'crop_status', 'keyword', 'collection',

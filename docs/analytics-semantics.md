@@ -676,6 +676,19 @@ be summed to recover a year's value.
 | Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct group metrics, excluding cumulative counts and shares of the selection |
 | Heatmap | Two different axes | All except cumulative |
 
+### Metadata sources
+
+**Lens Brand Source** groups by the provenance of the cleaned brand.
+Confirmed and Inferred reflect the resolver's evidence. Saved Rule covers
+a cleanup rule and Snapshot Decision covers a scoped lens decision.
+Unresolved and Missing Lens Description are explicit resolution outcomes
+and stay visible with Hide Unknown enabled.
+
+**Focal Length (35mm) Source** shows Native EXIF when the original
+equivalent is available. Camera Database and Crop Factor Override identify
+the factor used to calculate the equivalent. An entry with no equivalent
+is Unknown and follows the chart's missing-category settings.
+
 ### Grouped scatter plots
 
 Scatter adds three choices to the standard metrics. **Cropped Count**

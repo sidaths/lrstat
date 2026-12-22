@@ -22,6 +22,7 @@ import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
+import type { LensSource } from './lensReview';
 import {
   CROPPED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
 } from './metrics';
@@ -810,6 +811,24 @@ export interface DimensionSpec {
   unknownFilterExpr?: string;
 }
 
+const LENS_BRAND_SOURCE_LABELS: Record<LensSource, string> = {
+  confirmed: 'Confirmed',
+  inferred: 'Inferred',
+  saved: 'Saved Rule',
+  assigned: 'Snapshot Decision',
+  unresolved: 'Unresolved',
+  missing: 'Missing Lens Description',
+};
+
+function sourceDimension(column: string, alias: string, labels: Record<string, string>): DimensionSpec {
+  const cases = Object.entries(labels).map(([value, label]) => `WHEN ${sqlQuote(value)} THEN ${sqlQuote(label)}`);
+  return {
+    selectExpr: `CASE ${column} ${cases.join(' ')} ELSE 'Unknown' END`,
+    orderExpr: alias,
+    unknownFilterExpr: `${column} IN (${Object.keys(labels).map(sqlQuote).join(', ')})`,
+  };
+}
+
 // Only compute display labels for the requested dimensions. Hide Unknown
 // should exclude exactly the rows that receive the fallback label.
 function editCategory(alias: string, cases: string, fallback: string): DimensionSpec {
@@ -901,6 +920,8 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "lens_brand != 'Unknown'",
       };
+    case 'lens_brand_source':
+      return sourceDimension(dim, alias, LENS_BRAND_SOURCE_LABELS);
     case 'lens_type':
       return {
         selectExpr: 'lens_type',
@@ -953,6 +974,10 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: buildBucketSortCase(alias, FOCAL_LENGTH_BUCKET_ORDER),
         unknownFilterExpr: "focal_length_35mm_bucket != 'Unknown'",
       };
+    case 'focal_length_35mm_source':
+      return sourceDimension(dim, alias, {
+        native: 'Native EXIF', database: 'Camera Database', override: 'Crop Factor Override',
+      });
     case 'aperture_bucket':
       return {
         selectExpr: 'aperture_bucket',
