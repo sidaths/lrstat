@@ -401,13 +401,13 @@ export function GearDashboard({
           emptyMessage={lensesChart.issue ??
             (!lensesChart.loading && lensesChart.rows.length === 0 ? 'No matching lens data' : undefined)}
           headerRight={<>
-            <ChartViewSwitch
-              config={activeLensesConfig} ariaLabel="Top lenses breakdown"
-              onSelect={index => onSelectView?.('lenses', index)}
-            />
             <DashboardScaleSwitch
               label="Top lenses scale" value={lensMode} count="stacked_hbar" share="stacked_hbar_100"
               onChange={mode => onGearChange({ lensMode: mode })}
+            />
+            <ChartViewSwitch
+              config={activeLensesConfig} ariaLabel="Top lenses breakdown"
+              onSelect={index => onSelectView?.('lenses', index)}
             />
           </>}
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}

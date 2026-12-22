@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Compass,
   Sparkles,
   Table2,
   Trash2,
@@ -219,22 +218,9 @@ function SavedChartCard({
         className={gridClass}
         title={chart.title}
         subtitle={subtitle}
-        headerRight={
-          <>
-            {headerButtons}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => onEditInExplorer(config)}
-              title="Open in Chart Explorer"
-              aria-label={`Open ${chart.title} in Chart Explorer`}
-            >
-              <Compass size={14} aria-hidden="true" />
-            </button>
-          </>
-        }
+        headerRight={headerButtons}
+        onOpenInExplorer={() => onEditInExplorer(config)}
       >
-
         {issue ? (
           <div className="error-banner">{issue}</div>
         ) : rows.length === 0 && !loading ? (

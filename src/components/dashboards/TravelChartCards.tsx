@@ -1,5 +1,4 @@
 import { useMemo, type ReactNode } from 'react';
-import { Compass } from 'lucide-react';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { dashboardViews } from '../../lib/chartViews';
 import { toggleYearFilter } from '../../lib/dateFilters';
@@ -10,7 +9,7 @@ import type { ExplorerChartConfig } from '../../types/photo';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { ExplorerTable } from '../ExplorerTable';
-import { FullscreenButton, PanelHeader, usePanelFullscreen } from '../PanelCard';
+import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import { useExplorerData } from '../useExplorerData';
 import { countryViews, gpsYearViews, LOCATION_BREAKDOWN_VIEWS } from './dashboardChartViews';
 import { DashboardScaleSwitch } from './DashboardScaleSwitch';
@@ -44,11 +43,11 @@ export function TravelGpsCoverageCard({
       option={option}
       headerRight={
         <>
-          <ChartViewSwitch config={config} ariaLabel="Yearly GPS coverage view" onSelect={index => onSelectView?.('gps', index)} />
           <DashboardScaleSwitch
             label="GPS year scale" value={gpsYearMode} count="stacked_bar" share="stacked_bar_100"
             onChange={onChangeGpsYearMode}
           />
+          <ChartViewSwitch config={config} ariaLabel="Yearly GPS coverage view" onSelect={index => onSelectView?.('gps', index)} />
         </>
       }
       onPointClick={({ name }) => {
@@ -129,27 +128,17 @@ function CountryTableCard({
   config, viewSwitch, fullscreen, filters, selectedCountry, onSelectCountry, onOpenInExplorer,
   rows, issue, loading, pagination,
 }: CountryCardProps & Pick<ReturnType<typeof useExplorerData>, 'rows' | 'issue' | 'loading' | 'pagination'>) {
-  const { panelRef, isFullscreen, toggleFullscreen } = fullscreen;
   const measure = MEDIA_NOUNS[filters.media].toLowerCase();
   const emptyMessage = issue ?? (loading ? 'Loading countries…' : rows.length === 0 ? NO_COUNTRIES : undefined);
   const clickLabel = selectedCountry ? 'select again to clear the country filter' : 'select a country to filter';
   return (
-    <section ref={panelRef} className={`card${isFullscreen ? ' is-fullscreen' : ''}`}>
-      <PanelHeader
-        title={COUNTRY_TITLE}
-        subtitle={`All named countries by ${measure} · ${clickLabel}`}
-        toolbar={viewSwitch}
-        cornerActions={
-          <>
-            <button type="button" className="btn btn-ghost btn-sm"
-              title="Open in Chart Explorer" aria-label={`Open ${COUNTRY_TITLE} in Chart Explorer`}
-              onClick={() => onOpenInExplorer(config)}>
-              <Compass size={14} aria-hidden="true" />
-            </button>
-            <FullscreenButton title={COUNTRY_TITLE} isFullscreen={isFullscreen} onToggle={toggleFullscreen} />
-          </>
-        }
-      />
+    <PanelCard
+      fullscreen={fullscreen}
+      title={COUNTRY_TITLE}
+      subtitle={`All named countries by ${measure} · ${clickLabel}`}
+      headerRight={viewSwitch}
+      onOpenInExplorer={() => onOpenInExplorer(config)}
+    >
       {emptyMessage ? (
         <div className="country-table-status" role="status">{emptyMessage}</div>
       ) : (
@@ -159,7 +148,7 @@ function CountryTableCard({
           onSelectCategory={onSelectCountry} selectedCategory={selectedCountry}
         />
       )}
-    </section>
+    </PanelCard>
   );
 }
 

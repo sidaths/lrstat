@@ -51,6 +51,34 @@ async function waitForPressed(choice) {
   await choice.and(choice.page().locator('[aria-pressed="true"]')).waitFor();
 }
 
+// Built-in labels can fit beside the title in a half-width panel. The
+// compass belongs with the corner actions even when a table replaces a plot.
+async function checkHeader(owner, { inline = true, scale = false } = {}) {
+  const layout = await owner.locator('.card-header').evaluate(header => {
+    const rect = selector => header.querySelector(selector).getBoundingClientRect();
+    const mode = header.querySelector('.explorer-mode');
+    return {
+      title: rect('.card-title'),
+      views: rect('.chart-view-switch'),
+      subtitle: rect('.card-subtitle'),
+      compass: rect('.card-actions [title="Open in Chart Explorer"]'),
+      mode: mode?.getBoundingClientRect(),
+      fits: [header, ...header.querySelectorAll('.card-toolbar, .chart-view-switch')]
+        .every(el => el.scrollWidth <= el.clientWidth + 1),
+    };
+  });
+  const { title, views, subtitle, compass, mode, fits } = layout;
+  assert.ok(fits && views.bottom <= subtitle.top);
+  assert.ok(compass.top < title.bottom && title.right <= compass.left);
+  if (inline) {
+    assert.ok(title.right <= views.left && views.right <= compass.left);
+    assert.ok(views.top < compass.bottom && views.bottom > compass.top);
+  } else {
+    assert.ok(views.top >= title.bottom && views.top >= compass.bottom);
+  }
+  if (scale) assert.ok(mode.right <= views.left && mode.bottom > views.top);
+}
+
 async function waitForExplorerView(page, labels, selected) {
   const tablist = page.getByRole('tablist', { name: 'Edit view' });
   await tablist.getByRole('tab', { name: selected, exact: true, selected: true }).waitFor();
@@ -116,6 +144,7 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   const brands = 'Shots per Year by Camera Brand';
   await waitForChart(page, activity);
   await waitForChart(page, models);
+  await checkHeader(card(page, models), { scale: true });
   const queries = await recordQueries(page);
 
   const days = viewButton(card(page, activity), 'Shooting days');
@@ -148,10 +177,27 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   assert.equal(hashParams(page).get('e.m'), 'distinct_days');
 });
 
+test('dashboard controls wrap before a title is squeezed and stay above the subtitle', async t => {
+  const page = await openSample(t, 'overview');
+  const title = 'Shots per Year by Camera Model';
+  await waitForChart(page, title);
+  const years = card(page, title);
+  for (const width of [768, 615, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await checkHeader(years, { inline: width === 768, scale: width >= 390 });
+    if (width === 615) {
+      // The shorter activity controls still fit beside their title at this width.
+      await checkHeader(card(page, 'Shooting Activity: Year × Month'));
+    }
+  }
+});
+
 test('Gear uses actual focal range for lens usage and an equivalent-focal pick rate line', async t => {
   const page = await openSample(t, 'gear');
   const lenses = card(page, 'Top Lenses');
   await waitForChart(page, 'Top Lenses');
+  await checkHeader(lenses, { scale: true });
+  assert.equal(await button(lenses, 'Review lens reports').count(), 0);
   await waitForChart(page, 'Photos by Focal Length (35mm)');
   const queries = await recordQueries(page);
   await viewButton(lenses, 'Focal range').click();
@@ -209,6 +255,7 @@ test('Culling keeps the keyword and collection view selections independent', asy
 
 test('Travel has independent location views and an exact country table with keyboard filtering', async t => {
   const page = await openSample(t, 'travel');
+  await page.setViewportSize({ width: 1320, height: 900 });
   const countries = card(page, 'Top Countries');
   const breakdown = card(page, 'GPS & Location Breakdown');
   const coverage = card(page, 'GPS Coverage by Year');
@@ -217,6 +264,8 @@ test('Travel has independent location views and an exact country table with keyb
   }
   const queries = await recordQueries(page);
 
+  await checkHeader(coverage, { scale: true });
+  await checkHeader(countries);
   await viewButton(breakdown, 'Location Names').click();
   await waitForChart(page, 'GPS & Location Breakdown');
   assert.deepEqual(await queries(), [['explorer:location_source', 'none', 'count']]);
@@ -238,6 +287,7 @@ test('Travel has independent location views and an exact country table with keyb
   await viewButton(countries, 'All countries').press('Enter');
   const table = countries.getByRole('table');
   await table.waitFor();
+  await checkHeader(countries);
   assert.equal(await table.getByRole('row').count(), 23);
   assert.deepEqual(await queries(), [['table:country', 'none', 'count']]);
   assert.equal(await viewButton(countries, 'All countries').evaluate(el => el === document.activeElement), true);

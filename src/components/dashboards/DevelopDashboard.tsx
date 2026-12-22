@@ -1,6 +1,5 @@
 import { toggleYearFilter } from '../../lib/dateFilters';
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Compass } from 'lucide-react';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
@@ -160,13 +159,8 @@ function CropComparisonCard({
           fullscreen={fullscreen}
           title={title}
           subtitle={`${description} Click a lens to filter.`}
-          headerRight={<>
-            {switcher}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={open}
-              title="Open in Chart Explorer" aria-label={`Open ${title} in Chart Explorer`}>
-              <Compass size={14} aria-hidden="true" />
-            </button>
-          </>}
+          headerRight={switcher}
+          onOpenInExplorer={open}
         >
           <ScatterTable
             config={config}

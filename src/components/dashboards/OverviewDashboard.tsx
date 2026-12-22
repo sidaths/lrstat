@@ -310,12 +310,12 @@ export function OverviewDashboard({
             (!yearChart.loading && yearChart.rows.length === 0 ? `No matching ${mediaLabel.toLowerCase()}` : undefined)}
           headerRight={
             <>
-              <ChartViewSwitch
-                config={yearConfig} ariaLabel="Yearly breakdown" onSelect={index => onSelectView?.('years', index)}
-              />
               <DashboardScaleSwitch
                 label="Chart scale" value={yearCameraMode} count="stacked_bar" share="stacked_bar_100"
                 onChange={onChangeYearCameraMode}
+              />
+              <ChartViewSwitch
+                config={yearConfig} ariaLabel="Yearly breakdown" onSelect={index => onSelectView?.('years', index)}
               />
             </>
           }

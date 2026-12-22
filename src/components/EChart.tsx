@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
-import { Camera, Compass, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Camera, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   applyResponsiveHeatmapGrid,
   buildActiveLegendPatch,
@@ -697,19 +697,9 @@ export function EChartCard({
         title={title}
         subtitle={subtitle}
         toolbar={headerRight}
+        onOpenInExplorer={onOpenInExplorer}
         cornerActions={
           <>
-            {onOpenInExplorer && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onOpenInExplorer}
-                title="Open in Chart Explorer"
-                aria-label={`Open ${title} in Chart Explorer`}
-              >
-                <Compass size={14} aria-hidden="true" />
-              </button>
-            )}
             <button
               type="button"
               className="btn btn-ghost btn-sm"

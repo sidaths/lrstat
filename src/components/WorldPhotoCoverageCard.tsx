@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Camera, Compass, Minus, Plus } from 'lucide-react';
+import { Camera, Minus, Plus } from 'lucide-react';
 import type { ECharts, EChartsOption } from '../lib/echartsCore';
 import {
   duckdbEngine,
@@ -583,19 +583,9 @@ export function WorldPhotoCoverageCard({
         title={title}
         subtitle={worldSubtitle}
         toolbar={worldHeaderRight}
+        onOpenInExplorer={onOpenInExplorer && openInExplorer}
         cornerActions={
           <>
-            {onOpenInExplorer && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={openInExplorer}
-                title="Open in Chart Explorer"
-                aria-label={`Open ${title} in Chart Explorer`}
-              >
-                <Compass size={14} aria-hidden="true" />
-              </button>
-            )}
             {cornerActions}
             <button
               type="button"

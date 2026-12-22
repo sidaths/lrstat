@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import { Compass, Maximize2, Minimize2 } from 'lucide-react';
 
 // A preview can enable Save or hide the entire list between keystrokes.
 // Resolve the two ends on demand and leave ordinary Tab traversal native.
@@ -93,6 +93,7 @@ export interface PanelHeaderProps {
   subtitle?: ReactNode;
   toolbar?: ReactNode;
   cornerActions?: ReactNode;
+  onOpenInExplorer?: () => void;
 }
 
 /**
@@ -104,12 +105,30 @@ export function PanelHeader({
   subtitle,
   toolbar,
   cornerActions,
+  onOpenInExplorer,
 }: PanelHeaderProps) {
   return (
     <div className={`card-header${toolbar ? ' has-toolbar' : ''}`}>
-      <h3 className="card-title">{title}</h3>
-      {toolbar && <div className="card-toolbar">{toolbar}</div>}
-      {cornerActions && <div className="card-actions">{cornerActions}</div>}
+      <div className="card-heading">
+        <h3 className="card-title">{title}</h3>
+        {toolbar && <div className="card-toolbar">{toolbar}</div>}
+      </div>
+      {(onOpenInExplorer || cornerActions) && (
+        <div className="card-actions">
+          {onOpenInExplorer && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onOpenInExplorer}
+              title="Open in Chart Explorer"
+              aria-label={`Open ${title} in Chart Explorer`}
+            >
+              <Compass size={14} aria-hidden="true" />
+            </button>
+          )}
+          {cornerActions}
+        </div>
+      )}
       {subtitle && <p className="card-subtitle">{subtitle}</p>}
     </div>
   );
@@ -121,6 +140,7 @@ interface PanelCardProps {
   subtitle?: ReactNode;
   className?: string;
   headerRight?: ReactNode;
+  onOpenInExplorer?: () => void;
   ariaLabel?: string;
   onEscape?: () => void;
   children: ReactNode;
@@ -136,6 +156,7 @@ export function PanelCard({
   subtitle,
   className = '',
   headerRight,
+  onOpenInExplorer,
   ariaLabel,
   onEscape,
   children,
@@ -159,6 +180,7 @@ export function PanelCard({
         title={title}
         subtitle={subtitle}
         toolbar={headerRight}
+        onOpenInExplorer={onOpenInExplorer}
         cornerActions={
           <FullscreenButton
             isFullscreen={isFullscreen}

@@ -1869,6 +1869,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
+.card-heading {
+  display: contents;
+}
+
 .card-title {
   overflow-wrap: anywhere;
   grid-column: 1;
@@ -1970,8 +1974,9 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 @container (max-width: 280px) {
-  /* Keep the zoom controls alongside the area filter on narrow phones. */
-  .map-controls .segmented button {
+  /* Keep map controls and three short view labels together on narrow phones. */
+  .map-controls .segmented button,
+  .dashboard-grid .card-header .chart-view-switch button {
     padding-inline: 5px;
   }
 }
@@ -2054,17 +2059,57 @@ html:has(.filter-pin[aria-pressed='true']) {
   overflow-wrap: anywhere;
 }
 
+/* Keep the action icons together. Let the actual title and view labels
+   decide whether the controls fit on the first line. On phones, give the
+   controls the full card width, including the space below the icons. */
+.dashboard-grid .card-header:has(.chart-view-switch) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@container (min-width: 440px) {
+  .dashboard-grid .card-heading:has(.chart-view-switch) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+  }
+
+  .dashboard-grid .card-header:has(.chart-view-switch) :is(.card-title, .card-actions) {
+    display: flex;
+    align-items: center;
+    min-block-size: 29px;
+  }
+
+  .dashboard-grid .card-heading .card-title {
+    flex-grow: 1;
+  }
+
+  .dashboard-grid .card-header:has(.chart-view-switch) .card-actions {
+    align-self: start;
+  }
+}
+
+@container (width < 440px) {
+  .dashboard-grid .card-header:has(.chart-view-switch) .card-toolbar {
+    grid-row: 2;
+  }
+
+  .dashboard-grid .card-header:has(.chart-view-switch) .card-subtitle {
+    grid-row: 3;
+  }
+}
+
 /* Long custom labels should wrap before the title turns into a column. */
-.card-header:has(.chart-view-switch) {
+:where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) {
   grid-template-columns: minmax(230px, 1fr) auto auto;
 }
 
 @container (max-width: 880px) {
-  .card-header:has(.chart-view-switch) {
+  :where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .card-header:has(.chart-view-switch) .card-toolbar {
+  :where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) .card-toolbar {
     grid-column: 1 / -1;
     grid-row: 3;
     justify-self: start;
