@@ -32,19 +32,6 @@ export interface CheckboxSectionConfig {
   unrestricted?: { label: string; count?: number };
 }
 
-export interface RangeSectionConfig {
-  id: string;
-  kind: 'range';
-  label: string;
-  fromLabel?: string;
-  toLabel?: string;
-  availableValues?: number[];
-  min?: number;
-  max?: number;
-  placeholderFrom?: string;
-  placeholderTo?: string;
-}
-
 export interface DateRangeSectionConfig {
   id: string;
   kind: 'date-range';
@@ -68,7 +55,6 @@ export interface ToggleSectionConfig {
 export type FilterSectionConfig =
   | RadioSectionConfig
   | CheckboxSectionConfig
-  | RangeSectionConfig
   | DateRangeSectionConfig
   | ToggleSectionConfig;
 
@@ -82,12 +68,6 @@ export interface CheckboxSectionValue {
   mode: 'all' | 'custom';
   selected: string[];
   excluded?: string[];
-}
-
-export interface RangeSectionValue {
-  kind: 'range';
-  from: number | null;
-  to: number | null;
 }
 
 export interface DateRangeSectionValue {
@@ -107,7 +87,6 @@ export interface ToggleSectionValue {
 export type SectionValue =
   | RadioSectionValue
   | CheckboxSectionValue
-  | RangeSectionValue
   | DateRangeSectionValue
   | ToggleSectionValue;
 
@@ -228,9 +207,6 @@ export function createDefaultDropdownValue(
       case 'checkbox':
         result[sec.id] = { kind: 'checkbox', mode: 'all', selected: [] };
         break;
-      case 'range':
-        result[sec.id] = { kind: 'range', from: null, to: null };
-        break;
       case 'date-range':
         result[sec.id] = { kind: 'date-range', from: null, to: null };
         break;
@@ -255,9 +231,6 @@ export function isDropdownValueActive(
         break;
       case 'checkbox':
         if (v.kind === 'checkbox' && (v.mode === 'custom' || v.excluded?.length)) return true;
-        break;
-      case 'range':
-        if (v.kind === 'range' && (v.from !== null || v.to !== null)) return true;
         break;
       case 'date-range':
         if (
@@ -421,24 +394,6 @@ export function bulkUpdateShown(
   }
   clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
   return next;
-}
-
-export function setRangeBounds(
-  value: FilterDropdownValue,
-  sectionId: string,
-  patch: { from?: number | null; to?: number | null }
-): FilterDropdownValue {
-  const prev = value[sectionId];
-  const curFrom = prev?.kind === 'range' ? prev.from : null;
-  const curTo = prev?.kind === 'range' ? prev.to : null;
-  return {
-    ...value,
-    [sectionId]: {
-      kind: 'range',
-      from: patch.from !== undefined ? patch.from : curFrom,
-      to: patch.to !== undefined ? patch.to : curTo,
-    },
-  };
 }
 
 export function setDateRangeBounds(

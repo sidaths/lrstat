@@ -18,7 +18,6 @@ import {
   selectOnlyOption,
   selectRadioOption,
   setDateRangeBounds,
-  setRangeBounds,
   toggleCheckboxOption,
   toggleDatePreset,
   type CheckboxSectionConfig,
@@ -362,17 +361,6 @@ describe('filterDropdownState', () => {
       'zzzz'
     );
     expect(zeroEnter.applied).toBe(false);
-  });
-
-  it('tracks optional inclusive range bounds as active', () => {
-    const sections: FilterSectionConfig[] = [
-      { id: 'years', kind: 'range', label: 'Years', availableValues: [2020, 2021, 2022] },
-    ];
-    let val = createDefaultDropdownValue(sections);
-    expect(isDropdownValueActive(sections, val)).toBe(false);
-    val = setRangeBounds(val, 'years', { from: 2021 });
-    expect(isDropdownValueActive(sections, val)).toBe(true);
-    expect(val.years).toEqual({ kind: 'range', from: 2021, to: null });
   });
 
   it('tracks optional inclusive date-range bounds as active', () => {

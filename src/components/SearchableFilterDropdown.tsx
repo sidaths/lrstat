@@ -33,7 +33,6 @@ import {
   selectOnlyOption,
   selectRadioOption,
   setDateRangeBounds,
-  setRangeBounds,
   setToggleValue,
   toggleCheckboxOption,
   toggleDatePreset,
@@ -76,9 +75,6 @@ function getDraftError(draft: FilterDropdownValue): string | null {
     if (value.kind === 'date-range') {
       const error = getDateDraftError(value);
       if (error) return error;
-    }
-    if (value.kind === 'range' && value.from !== null && value.to !== null && value.from > value.to) {
-      return 'Start must come first';
     }
   }
   return null;
@@ -429,7 +425,6 @@ export function SearchableFilterDropdown({
     if (!queryActive) return true;
     return visibleSections.some(
       ({ sec, filteredOptions }) =>
-        sec.kind === 'range' ||
         sec.kind === 'date-range' ||
         (filteredOptions !== null && filteredOptions.length > 0)
     );
@@ -792,97 +787,6 @@ export function SearchableFilterDropdown({
                               )}
                             </label>
                           </div>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  if (sec.kind === 'range') {
-                    const cur = draft[sec.id];
-                    const fromVal = cur?.kind === 'range' ? cur.from : null;
-                    const toVal = cur?.kind === 'range' ? cur.to : null;
-                    return (
-                      <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
-                        <div className="sfd-section-header">
-                          <span className="sfd-section-title">{sec.label}</span>
-                        </div>
-                        <div className="sfd-range">
-                          <label className="sfd-range-field">
-                            <span>{sec.fromLabel ?? 'From'}</span>
-                            {sec.availableValues ? (
-                              <select
-                                aria-label={`${sec.label} ${sec.fromLabel ?? 'From'}`}
-                                value={fromVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      from: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              >
-                                <option value="">{sec.placeholderFrom ?? 'Any'}</option>
-                                {sec.availableValues.map((v) => (
-                                  <option key={v} value={v}>
-                                    {v}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="number"
-                                min={sec.min}
-                                max={sec.max}
-                                placeholder={sec.placeholderFrom ?? 'Any'}
-                                value={fromVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      from: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              />
-                            )}
-                          </label>
-                          <label className="sfd-range-field">
-                            <span>{sec.toLabel ?? 'To'}</span>
-                            {sec.availableValues ? (
-                              <select
-                                aria-label={`${sec.label} ${sec.toLabel ?? 'To'}`}
-                                value={toVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      to: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              >
-                                <option value="">{sec.placeholderTo ?? 'Any'}</option>
-                                {sec.availableValues.map((v) => (
-                                  <option key={v} value={v}>
-                                    {v}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="number"
-                                min={sec.min}
-                                max={sec.max}
-                                placeholder={sec.placeholderTo ?? 'Any'}
-                                value={toVal ?? ''}
-                                onChange={(e) =>
-                                  setDraft((prev) =>
-                                    setRangeBounds(prev, sec.id, {
-                                      to: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  )
-                                }
-                              />
-                            )}
-                          </label>
                         </div>
                       </div>
                     );
