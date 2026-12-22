@@ -8,6 +8,7 @@ import {
 } from '../explorerOptions';
 import {
   EXPLORER_PRESETS,
+  filterExplorerPresets,
   findMatchingPresetIndex,
   getSessionExplorerPresets,
   paginatePresets,
@@ -136,6 +137,18 @@ describe('explorerPresets', () => {
       page: 0,
       totalPages: 1,
     });
+  });
+
+  it('finds terms in preset and view names without changing the shuffled order', () => {
+    const locations = EXPLORER_PRESETS.find(preset => preset.label === 'Photo Locations')!;
+    const countries = EXPLORER_PRESETS.find(preset => preset.label === 'Countries by Year')!;
+    const camera = EXPLORER_PRESETS[0];
+    const presets = Object.freeze([countries, camera, locations]);
+
+    expect(filterExplorerPresets(presets, '   ')).toBe(presets);
+    expect(filterExplorerPresets(presets, 'cOuNtR')).toEqual([countries, locations]);
+    expect(filterExplorerPresets(presets, '  TABLE    locations ')).toEqual([locations]);
+    expect(filterExplorerPresets(presets, 'camera locations')).toEqual([]);
   });
 
   it('compares the settings used by each chart, including limits, axes and missing values', () => {

@@ -24,11 +24,11 @@ import type {
   EditStatusFilter,
   GlobalFilters,
   GpsFilter,
-  MediaFilter,
   PickFilter,
 } from '../types/photo';
 import { ExposureFilter, exposureSummary } from './ExposureFilter';
-import { FilterBarLayout, type FilterSelection } from './FilterBarLayout';
+import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
+import { mediaPicker } from './mediaPicker';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
 interface GlobalFilterBarProps {
@@ -37,6 +37,8 @@ interface GlobalFilterBarProps {
   options: FilterOptions;
   countsStatus: 'pending' | 'failed' | 'ready';
   onChange: (next: GlobalFilters) => void;
+  activeSelectionDialog?: FilterSelectionDialogKind | null;
+  onOpenSelectionDialog: (kind: FilterSelectionDialogKind) => void;
   cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
   onDismissCleanupMergeImpact?: (revision: number) => void;
 }
@@ -156,6 +158,8 @@ export function GlobalFilterBar({
   options,
   countsStatus,
   onChange,
+  activeSelectionDialog,
+  onOpenSelectionDialog,
   cleanupMergeImpact,
   onDismissCleanupMergeImpact,
 }: GlobalFilterBarProps) {
@@ -837,67 +841,10 @@ export function GlobalFilterBar({
     return parts.join(' · ') || 'All edits';
   }, [filters.editFeatures, filters.editFeaturesMatchNone, filters.editStatus, filters.onlyEdited]);
 
-  // 7. Media (Media radio + File formats checkboxes)
-  const mediaSections = useMemo<FilterSectionConfig[]>(
-    () => [
-      {
-        id: 'media',
-        kind: 'radio',
-        label: 'Media Type',
-        defaultValue: 'photos',
-        options: [
-          { value: 'photos', label: 'Photos only', count: options.mediaCounts.photos },
-          { value: 'all', label: 'Photos + Videos', count: options.mediaCounts.all },
-          { value: 'videos', label: 'Videos only', count: options.mediaCounts.videos },
-        ],
-      },
-      {
-        id: 'formats',
-        kind: 'checkbox',
-        label: 'File Formats',
-        unrestricted: { label: 'All file formats' },
-        options: options.fileFormats.map((f) => ({
-          value: f.value,
-          label: f.value,
-          count: f.count,
-        })),
-      },
-    ],
-    [options.fileFormats, options.mediaCounts]
+  const media = useMemo(
+    () => mediaPicker(filters, options, countsStatus === 'ready'),
+    [filters, options, countsStatus]
   );
-
-  const mediaValue = useMemo<FilterDropdownValue>(
-    () => ({
-      media: { kind: 'radio', value: filters.media },
-      formats: checkboxValue(filters.fileFormats, filters.fileFormatsMatchNone),
-    }),
-    [filters.fileFormats, filters.fileFormatsMatchNone, filters.media]
-  );
-
-  const applyMediaDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const m = draft.media;
-    const media: MediaFilter = m?.kind === 'radio' ? (m.value as MediaFilter) : 'photos';
-    const { selected: fileFormats, matchNone: fileFormatsMatchNone } = resolveCheckbox(draft.formats);
-    return {
-      ...filters, media, fileFormats, fileFormatsMatchNone,
-      includeSuspectedClockResets: media !== 'photos' && filters.includeSuspectedClockResets,
-    };
-  };
-
-  const mediaSummary = useMemo(() => {
-    const parts: string[] = [];
-    if (filters.media === 'all') parts.push('Photos + Videos');
-    else if (filters.media === 'videos') parts.push('Videos only');
-
-    if (filters.fileFormatsMatchNone) parts.push('No formats (0)');
-    else if (filters.fileFormats.length === 1) parts.push(filters.fileFormats[0]);
-    else if (filters.fileFormats.length > 1) parts.push(`${filters.fileFormats.length} formats`);
-
-    return parts.length > 0 ? parts.join(' · ') : 'Photos only';
-  }, [filters.fileFormats, filters.fileFormatsMatchNone, filters.media]);
-
-  const showClockResets = filters.media !== 'photos' && filters.excludeInvalidDates
-    && (options.suspectedClockResetCount > 0 || filters.includeSuspectedClockResets);
 
   // Filters without a permanent picker and model exclusions.
   const crossFilterChips: (FilterSelection & { clear: () => void; inPicker?: boolean })[] = [];
@@ -905,12 +852,6 @@ export function GlobalFilterBar({
     crossFilterChips.push({
       icon: 'years', label: 'Include invalid dates',
       clear: () => patch({ excludeInvalidDates: true }),
-    });
-  }
-  if (!filters.excludeVirtualCopies) {
-    crossFilterChips.push({
-      icon: 'copies', label: 'Include virtual copies',
-      clear: () => patch({ excludeVirtualCopies: true }),
     });
   }
   for (const name of filters.excludedCameras) {
@@ -990,10 +931,7 @@ export function GlobalFilterBar({
   addPicker('location', locationSections, locationValue, locationSummary);
   addPicker('rating', ratingSections, ratingValue, ratingSummary);
   addPicker('edits', editSections, editValue, editSummary);
-  addPicker('media', mediaSections, mediaValue, mediaSummary);
-  if (showClockResets && filters.includeSuspectedClockResets) {
-    selections.push({ icon: 'clock', label: 'Include possible clock resets' });
-  }
+  addPicker('media', media.sections, media.value, media.summary);
   selections.push(...crossFilterChips.filter(chip => !chip.inPicker));
 
   return (
@@ -1006,26 +944,12 @@ export function GlobalFilterBar({
       } : countsStatus}
       controlsId={controlsId}
       onReset={() => onChange(createDefaultFilters())}
+      activeSelectionDialog={activeSelectionDialog}
+      onOpenSelectionDialog={onOpenSelectionDialog}
       extras={
         <>
-          {(showClockResets || crossFilterChips.length > 0) && (
+          {crossFilterChips.length > 0 && (
             <div className="filter-chips">
-              {showClockResets && (
-                <label className="filter-toggle">
-                  <input
-                    type="checkbox"
-                    checked={filters.includeSuspectedClockResets}
-                    onChange={e => patch({ includeSuspectedClockResets: e.target.checked })}
-                  />
-                  <span>
-                    Include videos with possible clock resets (1 Jan 1970, 00:00:00) ·{' '}
-                    <strong role="status">
-                      {options.suspectedClockResetCount.toLocaleString()}{' '}
-                      {filters.includeSuspectedClockResets ? 'included' : 'excluded'}
-                    </strong>
-                  </span>
-                </label>
-              )}
               {crossFilterChips.map((chip) => (
                 <span key={chip.label} className="chip">
                   <span>{chip.label}</span>
@@ -1161,12 +1085,12 @@ export function GlobalFilterBar({
         label="Media"
         headerLabel="Media"
         defaultSummary="Photos only"
-        summary={mediaSummary}
-        sections={mediaSections}
-        value={mediaValue}
+        summary={media.summary}
+        sections={media.sections}
+        value={media.value}
+        deriveDraft={media.deriveDraft}
         searchPlaceholder="Search media or file formats..."
-        onApply={(d) => onChange(applyMediaDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyMediaDraft(d))}
+        onApply={draft => onChange(media.apply(draft))}
       />
     </FilterBarLayout>
   );

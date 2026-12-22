@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Plus } from 'lucide-react';
 import {
   addChartView, DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, removeChartView, renameChartView,
@@ -18,6 +18,26 @@ interface SwitchProps {
 }
 
 export function ChartViewSwitch({ config, onSelect, ariaLabel = 'Chart view' }: SwitchProps) {
+  // A board save can wait for another tab. Capture focus when React is
+  // actually removing this switch, even if Enter was several frames ago.
+  const keyboardTarget = useRef<{ button: HTMLButtonElement; index: number } | null>(null);
+  // A switch between two plots can reuse the buttons. Its keypress must
+  // not cause a later Back or Forward to focus a different view.
+  useLayoutEffect(() => { keyboardTarget.current = null; }, [config.viewSwitch?.active]);
+  useLayoutEffect(() => () => {
+    const target = keyboardTarget.current;
+    if (!target || document.activeElement !== target.button) return;
+    const { button, index } = target;
+    const owner = button.closest('.explorer-preview, .custom-board-slot, .dashboard-chart-slot, [data-chart-view-owner]');
+    // The replacement panel is in the DOM when this commit finishes.
+    queueMicrotask(() => {
+      if (!button.isConnected && document.activeElement === document.body) {
+        const next = owner?.querySelectorAll<HTMLButtonElement>('.chart-view-switch button')[index];
+        if (next?.getAttribute('aria-pressed') === 'true') next.focus();
+      }
+    });
+  }, []);
+
   const views = config.viewSwitch;
   if (!views || views.labels.length === 1) return null;
   return (
@@ -25,19 +45,10 @@ export function ChartViewSwitch({ config, onSelect, ariaLabel = 'Chart view' }: 
       {views.labels.map((name, index) => (
         <button
           type="button" key={index} aria-pressed={views.active === index}
+          onBlur={() => { keyboardTarget.current = null; }}
           onClick={e => {
             if (index === views.active) return;
-            // A chart and a table have different panel components. Keep
-            // keyboard focus inside this card when React replaces the panel.
-            if (e.detail === 0) {
-              const button = e.currentTarget;
-              const owner = button.closest('.explorer-preview, .custom-board-slot, .dashboard-chart-slot, [data-chart-view-owner]');
-              requestAnimationFrame(() => {
-                if (!button.isConnected && document.activeElement === document.body) {
-                  owner?.querySelector<HTMLElement>('.chart-view-switch [aria-pressed="true"]')?.focus();
-                }
-              });
-            }
+            keyboardTarget.current = e.detail === 0 ? { button: e.currentTarget, index } : null;
             onSelect(index);
           }}
         >

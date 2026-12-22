@@ -728,6 +728,8 @@ html:has(.filter-pin[aria-pressed='true']) {
 .filter-summary-count {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .filter-summary-count strong {
@@ -757,6 +759,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   white-space: nowrap;
 }
 
+.filter-action-label-short {
+  display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .filter-bar:has(.filter-pin[aria-pressed='true']) {
     transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
@@ -772,10 +778,6 @@ html:has(.filter-pin[aria-pressed='true']) {
 
   .filter-bar-actions button {
     transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
-  }
-
-  .filter-bar-actions:has(.filter-pin[aria-pressed='true']) :is(.filter-disclosure, .filter-reset-btn) {
-    transition-property: background-color, border-color, color, inline-size;
   }
 }
 
@@ -825,6 +827,22 @@ html:has(.filter-pin[aria-pressed='true']) {
   background: transparent;
   color: var(--text-muted);
   cursor: default;
+}
+
+.filter-selection-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.filter-selection-btn:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+
+@media (width > 760px) {
+  .filter-selection-btn:is(:hover, :focus-visible) {
+    background: var(--accent-soft);
+  }
 }
 
 .input,
@@ -1068,6 +1086,14 @@ html:has(.filter-pin[aria-pressed='true']) {
   .filter-bar-actions {
     gap: 2px;
   }
+
+  .filter-selection-btn[data-selection-dialog='compare'] {
+    inline-size: var(--filter-action-size);
+  }
+
+  .filter-selection-btn[data-selection-dialog='compare'] span {
+    display: none;
+  }
 }
 
 @media (max-width: 760px) {
@@ -1118,6 +1144,62 @@ html:has(.filter-pin[aria-pressed='true']) {
     gap: 2px;
   }
 
+  .filter-action-label-full,
+  .filter-selection-btn span {
+    display: none;
+  }
+
+  .filter-action-label-short {
+    display: inline;
+  }
+
+  .filter-disclosure {
+    inline-size: max-content;
+  }
+
+  /* Keep the heading and all five actions on one row, even with a classic scrollbar. */
+  @container (max-width: 320px) {
+    .filter-summary,
+    .filter-bar-heading {
+      column-gap: 4px;
+    }
+
+    .filter-bar-actions {
+      gap: 0;
+    }
+
+    .filter-disclosure {
+      inline-size: var(--filter-action-size);
+    }
+
+    .filter-action-label-short {
+      display: none;
+    }
+  }
+
+  .filter-reset-btn {
+    inline-size: var(--filter-action-size);
+  }
+
+  .filter-bar-actions button svg {
+    flex-shrink: 0;
+  }
+
+  .filter-bar-actions .filter-selection-btn {
+    inline-size: clamp(var(--filter-action-size), 12cqi, 44px);
+    padding-inline: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .filter-selection-btn:active {
+    color: var(--accent);
+  }
+
+  .filter-selection-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
   .filter-controls {
     --filter-cols: 2;
     gap: 8px;
@@ -1138,38 +1220,18 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 }
 
-/* On narrow screens, reserve the pinned row for the applied labels.
-   The three buttons retain their names, order and shared action size. */
+/* Leave room for the applied values in the pinned row. */
 @media (max-width: 520px) {
-  .filter-reset-btn {
-    inline-size: 86px;
-  }
-
-  .filter-bar-actions button span {
-    overflow: hidden;
-  }
-
-  .filter-bar-actions button svg {
-    flex-shrink: 0;
-  }
-
-  .filter-summary[data-docked='true'] :is(.filter-reset-btn, .filter-disclosure) {
+  .filter-summary[data-docked='true'] .filter-disclosure {
     inline-size: var(--filter-action-size);
-    justify-content: center;
   }
 
-  .filter-summary[data-docked='true'] :is(.filter-reset-btn, .filter-disclosure) span {
+  .filter-summary[data-docked='true'] .filter-action-label-short {
     display: none;
   }
 }
 
 @media (max-width: 380px) {
-  .filter-reset-btn {
-    /* Cap the width immediately, even halfway through the pin transition. */
-    max-inline-size: var(--filter-action-size);
-  }
-
-  .filter-reset-btn span,
   .filter-summary-values .sfd-field-icon {
     display: none;
   }
@@ -1403,8 +1465,9 @@ html:has(.filter-pin[aria-pressed='true']) {
   margin: 8px 12px 0;
 }
 
-/* Align the Exposure total with counts in rows that have an (only) action. */
-.sfd-unrestricted .sfd-count {
+/* Align totals and Media checkboxes with rows that have an (only) action. */
+.sfd-unrestricted .sfd-count,
+.sfd-toggle .sfd-count {
   margin-inline-end: calc(var(--only-width) + 4px);
 }
 
@@ -1432,6 +1495,19 @@ html:has(.filter-pin[aria-pressed='true']) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sfd-toggle + .sfd-toggle {
+  margin-block-start: 0;
+  border-block-start: none;
+  padding-block-start: 0;
+}
+
+.sfd-toggle-label {
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .sfd-only-btn {
@@ -1483,6 +1559,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 10px;
 }
 
+.sfd-placement-sheet .sfd-range {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .sfd-range-field {
   display: flex;
   flex-direction: column;
@@ -1493,6 +1573,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .sfd-range-field input[type='date'] {
   inline-size: 100%;
+  min-inline-size: 0;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -2498,6 +2579,139 @@ html:has(.filter-pin[aria-pressed='true']) {
 .dialog-header h1 {
   font-size: 18px;
   font-weight: 700;
+}
+
+.selection-comparison-dialog {
+  inline-size: min(660px, 94vw);
+}
+
+.selection-save,
+.saved-filter-load {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+
+.selection-save .form-group,
+.saved-filter-load .form-group {
+  flex: 1 1 160px;
+  min-inline-size: 0;
+}
+
+.saved-filters-dialog {
+  inline-size: min(520px, 94vw);
+}
+
+.saved-filters-dialog .selection-save {
+  border-block-start: 1px solid var(--border-subtle);
+  padding-block-start: 16px;
+}
+
+.selection-comparison-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.selection-comparison-slot {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.saved-filter-select {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.form-group .saved-filter-select select {
+  appearance: none;
+  min-block-size: 36px;
+  padding-inline-end: 34px;
+  text-overflow: ellipsis;
+}
+
+.saved-filter-select > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 10px;
+  translate: 0 -50%;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.selection-comparison-slot > .btn {
+  justify-self: start;
+}
+
+.selection-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.selection-comparison-table {
+  inline-size: 100%;
+}
+
+.selection-comparison-table :is(td, thead th:not(:first-child)) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-comparison-table tbody th {
+  font-weight: 500;
+}
+
+.selection-comparison-table td small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.selection-comparison-note,
+.saved-filter-status {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.saved-filter-status {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .filter-selection-dialog .dialog-body {
+    padding: 14px;
+  }
+
+  .selection-comparison-slots {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .selection-comparison-slot {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 8px;
+  }
+
+  .selection-comparison-slot .form-group {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .selection-comparison-table :is(th, td) {
+    padding-inline: 5px;
+  }
 }
 
 .dropzone {
@@ -3737,6 +3951,53 @@ html:has(.filter-pin[aria-pressed='true']) {
   min-inline-size: 32px;
 }
 
+.preset-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-block-end: 10px;
+}
+
+.preset-search > svg {
+  position: absolute;
+  inset-inline-start: 9px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.preset-search .input {
+  inline-size: 100%;
+  min-block-size: 36px;
+  padding-inline: 30px 40px;
+  font-size: 14px;
+}
+
+.preset-search .input::-webkit-search-cancel-button {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .preset-search .input {
+    font-size: 16px;
+  }
+}
+
+.preset-search-clear {
+  position: absolute;
+  inset-inline-end: 2px;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 32px;
+  padding: 0;
+}
+
+.preset-search-status {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .preset-list {
   display: flex;
   flex-wrap: wrap;
@@ -4306,6 +4567,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 
   .app-footer {
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    font-size: 11px;
   }
 
   .welcome-hero {

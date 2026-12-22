@@ -196,7 +196,7 @@ const CAPTURE_TIME_RE = new RegExp(CAPTURE_TIME_PATTERN);
 const DAY_OF_WEEK_CACHE_LIMIT = 50_000;
 const dayOfWeekCache = new Map<number, number>();
 
-export function parseCaptureTime(raw: string | null | undefined): ParsedCaptureTime {
+export function parseCaptureTime(raw: string | null | undefined, isVideo = false): ParsedCaptureTime {
   const captureTime = raw?.trim() || null;
   const invalid: ParsedCaptureTime = {
     captureTime, year: null, month: null, day: null, hour: null, dayOfWeek: null, dateValid: false,
@@ -210,7 +210,9 @@ export function parseCaptureTime(raw: string | null | undefined): ParsedCaptureT
   const day = Number(dateText.slice(8, 10));
   if (year === 0 || year > CAPTURE_MAX_YEAR) return invalid;
 
-  if (dateText === CAPTURE_CLOCK_SENTINEL_DATE && clock && !/[1-9]/.test(clock)) {
+  // Media can opt into both video reset dates. Preserve their calendar
+  // fields so the selected videos plot at the time recorded by Lightroom.
+  if (!isVideo && dateText === CAPTURE_CLOCK_SENTINEL_DATE && clock && !/[1-9]/.test(clock)) {
     return invalid;
   }
 

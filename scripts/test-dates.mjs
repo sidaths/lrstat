@@ -74,10 +74,13 @@ test('a partial date stops counts and keyboard Apply until explicitly cleared', 
     const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
     const query = duckdbEngine.queryFilterCount.bind(duckdbEngine);
     window.previewCalls = [];
-    duckdbEngine.queryFilterCount = async filters => {
+    duckdbEngine.queryFilterCount = filters => {
       window.previewCalls.push([filters.dateFrom, filters.dateTo, filters.yearFrom, filters.yearTo]);
       if (filters.dateFrom === '2023-02-01') {
-        await new Promise(resolve => { window.releaseDatePreview = resolve; });
+        const held = Promise.withResolvers();
+        window.releaseDatePreview = held.resolve;
+        window.datePreviewResult = held.promise.then(() => query(filters));
+        return window.datePreviewResult;
       }
       return query(filters);
     };
@@ -96,8 +99,13 @@ test('a partial date stops counts and keyboard Apply until explicitly cleared', 
   assert.equal(hash(page), '#/overview?sample=1&y=2023');
   await total(page, '532');
 
-  await page.evaluate(() => window.releaseDatePreview());
+  await page.evaluate(async () => {
+    window.releaseDatePreview();
+    await window.datePreviewResult;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   await picker.status('Complete or clear the date');
+  assert.equal(await picker.apply.isDisabled(), true);
   assert.deepEqual(await page.evaluate(() => window.previewCalls), [['2023-02-01', '2023-12-31', null, null]]);
 
   // Explicitly empty the Start date to keep only the end bound.
@@ -192,6 +200,29 @@ test('the modifier shortcut can make a sparse set spanning more than 500 years',
   await total(page, '1,439');
   assert.equal(hash(page), expected);
 });
+
+for (const width of [440, 320]) {
+  test('the date inputs fit in separate rows in the ' + width + 'px touch sheet', async t => {
+    const page = await openSample(t, 'overview?sample=1&d=2023-12-01..2024-01-31', {
+      hasTouch: true, isMobile: true, viewport: { width, height: 844 },
+    });
+    const picker = datesPicker(page);
+    await picker.trigger.tap();
+    await picker.status('98 matching');
+    assert.equal(await picker.dialog.getAttribute('aria-modal'), 'true');
+    const [sheet, from, to] = await Promise.all([
+      picker.dialog.boundingBox(), picker.from.boundingBox(), picker.to.boundingBox(),
+    ]);
+    assert.ok(sheet && from && to, 'The sheet and both native date inputs are visible');
+    assert.ok(from.y + from.height <= to.y, 'Start date is entirely above End date');
+    for (const field of [from, to]) {
+      assert.ok(field.x >= sheet.x && field.x + field.width <= sheet.x + sheet.width,
+        'The date input fits the sheet horizontally');
+      assert.ok(field.y >= sheet.y && field.y + field.height <= sheet.y + sheet.height,
+        'The date input fits the sheet vertically');
+    }
+  });
+}
 
 for (const width of [390, 320]) {
   test('touch multi-select adds and removes years at ' + width + 'px', async t => {

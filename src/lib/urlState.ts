@@ -3,6 +3,7 @@ import type {
 } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import {
+  canFilterClockResets,
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
 } from './sqlQueryBuilder';
@@ -168,9 +169,16 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   q.list('feat', f.editFeatures);
   if (f.onlyHdr) q.set('hdr', '1');
   if (f.onlyBw) q.set('bw', '1');
-  q.set('media', f.media, 'photos');
+  if (f.media === 'all' && !f.excludeVirtualCopies) {
+    q.set('media', 'all');
+  } else if (f.media !== 'photos' || !f.excludeVirtualCopies) {
+    const types = [];
+    if (f.media !== 'videos') types.push('p');
+    if (f.media !== 'photos') types.push('v');
+    if (!f.excludeVirtualCopies) types.push('vc');
+    q.list('media', types);
+  }
   if (!f.excludeInvalidDates) q.set('invdate', '1');
-  if (!f.excludeVirtualCopies) q.set('vc', '1');
   if (f.includeSuspectedClockResets) q.set('resets', '1');
   for (const [key, field] of Object.entries(chips)) q.set(key, f[field]);
   q.list('none', Object.entries(matchNone).filter(([, field]) => f[field]).map(([key]) => key));
@@ -439,16 +447,37 @@ function readFilters(q: Reader): GlobalFilters {
   f.editFeatures = q.members('feat', EDIT_FEATURE_DEFS.map(d => d.key));
   f.onlyHdr = q.flag('hdr');
   f.onlyBw = q.flag('bw');
-  f.media = q.choice('media', ['photos', 'all', 'videos'], 'photos');
+  // A copy belongs to a photo or a video. "vc" modifies those media types
+  // and cannot select a population on its own. Accept encoded commas too.
+  const media = q.one('media');
+  if (media === 'all') {
+    f.media = 'all';
+    f.excludeVirtualCopies = false;
+  } else if (media !== null) {
+    const types = media.split(',');
+    const photos = types.includes('p');
+    const videos = types.includes('v');
+    if ((!photos && !videos) || types.some(type => !['p', 'v', 'vc'].includes(type))) {
+      q.warning = true;
+    } else {
+      f.media = photos && videos ? 'all' : videos ? 'videos' : 'photos';
+      f.excludeVirtualCopies = !types.includes('vc');
+    }
+  }
   f.excludeInvalidDates = !q.flag('invdate');
-  f.excludeVirtualCopies = !q.flag('vc');
   f.includeSuspectedClockResets = q.flag('resets');
-  if (f.includeSuspectedClockResets && (f.media === 'photos' || !f.excludeInvalidDates)) {
+  if (f.includeSuspectedClockResets && !canFilterClockResets(f)) {
     f.includeSuspectedClockResets = false;
     q.warning = true;
   }
   for (const [key, field] of Object.entries(chips)) f[field] = q.one(key);
   return f;
+}
+
+export function readSelectionFilters(key: string): GlobalFilters | null {
+  const reader = new Reader(key);
+  const filters = readFilters(reader);
+  return reader.warning || reader.pending.size ? null : filters;
 }
 
 function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewConfig {

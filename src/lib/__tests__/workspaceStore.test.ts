@@ -2,10 +2,34 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ExplorerChartConfig, SavedChart } from '../../types/photo';
 import { chartIssue, editExplorer } from '../explorerRules';
 import { DIMENSIONS } from '../explorerOptions';
-import { formatHash, parseUrlState } from '../urlState';
-import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport } from '../workspaceStore';
+import { filterKey, formatHash, parseUrlState, readSelectionFilters } from '../urlState';
+import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('round-trips saved selections with private labels, date sets and an antimeridian area', () => {
+  const query = 'y=2019,2022-2024&cam.exclude=Camera%2C+Inc.&shoot=Home%2Bpark&bbox=-5,12,178,-176&none=lens';
+  const filters = readSelectionFilters(query)!;
+  expect(filters).toMatchObject({
+    years: [2019, 2022, 2023, 2024], excludedCameras: ['Camera, Inc.'], shootName: 'Home+park',
+    locationBounds: { minLat: -5, maxLat: 12, minLon: 178, maxLon: -176 }, lensesMatchNone: true,
+  });
+  const selection = { id: 'one', name: 'Trip', filterKey: filterKey(filters) };
+  const current = { ...createDefaultWorkspace(), savedSelections: [selection] };
+  expect(parseWorkspaceImport(JSON.stringify(current), createDefaultWorkspace()).savedSelections).toEqual([selection]);
+  expect(parseWorkspaceImport('{"theme":"dark"}', current).savedSelections).toEqual([selection]);
+  expect(parseWorkspaceImport('{"savedSelections":[]}', current).savedSelections).toEqual([]);
+  expect(restoreWorkspace({}).savedSelections).toEqual([]);
+  expect(restoreWorkspace({ savedSelections: [selection, selection] }).savedSelections).toEqual([selection]);
+  for (const malformed of [
+    [{ ...selection, filterKey: 'd=2023-02-30' }],
+    [{ ...selection, filterKey: 'unknown=1' }],
+    [selection, selection],
+    [null],
+  ]) {
+    expect(() => parseWorkspaceImport(JSON.stringify({ savedSelections: malformed }), current)).toThrow(/saved selection/);
+  }
+});
 
 it('opens earlier percentage stacks on the 100% scale in every view and link', () => {
   const workspace = createDefaultWorkspace();

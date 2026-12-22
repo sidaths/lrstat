@@ -97,6 +97,12 @@ const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'lens_speed_class',
   'lens_aperture_type',
   'lens_focal_class',
+  'lens_brand_source',
+  'focal_length_35mm_source',
+  'has_profile_corrections',
+  'has_ca_removal',
+  'has_faces',
+  'is_virtual_copy',
 ]);
 
 /** Whether the primary (X) dimension supports Top N / Percentile limiting. */

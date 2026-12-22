@@ -3,6 +3,7 @@ import type {
   ExplorerChartConfig,
   ExplorerViewConfig,
   SavedChart,
+  SavedSelection,
   WorkspaceConfig,
 } from '../types/photo';
 import { validViewLabels } from './chartViews';
@@ -14,8 +15,10 @@ import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
+import { filterKey, readSelectionFilters } from './urlState';
 
 export const WORKSPACE_VERSION = 4;
+export const SELECTION_NAME_LENGTH = 80;
 
 export function createDefaultSavedCharts(): SavedChart[] {
   return [
@@ -64,6 +67,7 @@ export function createDefaultWorkspace(): WorkspaceConfig {
     lensProfiles: [],
     lensSpecs: [],
     savedCharts: createDefaultSavedCharts(),
+    savedSelections: [],
   };
 }
 
@@ -163,6 +167,27 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
   return charts;
 }
 
+export function readSavedSelections(raw: unknown, mode: 'restore' | 'import'): SavedSelection[] {
+  if (!Array.isArray(raw)) {
+    if (raw === undefined || mode === 'restore') return [];
+    throw new Error('Expected a list of saved selections.');
+  }
+  const selections: SavedSelection[] = [];
+  const ids = new Set<string>();
+  for (const [index, entry] of raw.entries()) {
+    const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+    const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+    const filters = typeof entry?.filterKey === 'string' ? readSelectionFilters(entry.filterKey) : null;
+    if (!id || ids.has(id) || !name || name.length > SELECTION_NAME_LENGTH || !filters) {
+      if (mode === 'restore') continue;
+      throw new Error(`Invalid or duplicate saved selection at position ${index + 1}.`);
+    }
+    ids.add(id);
+    selections.push({ id, name, filterKey: filterKey(filters) });
+  }
+  return selections;
+}
+
 export function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceConfig {
   const sourceVersion = parsed.version ?? 0;
   return {
@@ -175,6 +200,7 @@ export function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceCon
         ? createDefaultCleanupRules()
         : normalizeCleanupRules(parsed.cleanupRules),
     savedCharts: readSavedCharts(parsed.savedCharts, sourceVersion, 'restore'),
+    savedSelections: readSavedSelections(parsed.savedSelections, 'restore'),
   };
 }
 
@@ -208,6 +234,8 @@ export function parseWorkspaceImport(json: string, current: WorkspaceConfig): Wo
     cleanupRules: parsed.cleanupRules ? normalizeCleanupRules(parsed.cleanupRules) : current.cleanupRules,
     savedCharts: parsed.savedCharts === undefined
       ? current.savedCharts : readSavedCharts(parsed.savedCharts, parsed.version ?? WORKSPACE_VERSION, 'import'),
+    savedSelections: parsed.savedSelections === undefined
+      ? current.savedSelections : readSavedSelections(parsed.savedSelections, 'import'),
   };
 }
 

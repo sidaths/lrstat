@@ -1,0 +1,63 @@
+import { expect, it } from 'vitest';
+import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import type { ExplorerRow } from '../duckdbEngine';
+import { explorerPointFilters } from '../explorerPointFilters';
+import { indexGearBrands } from '../gearBrands';
+import { createDefaultFilters } from '../sqlQueryBuilder';
+
+const config: ExplorerChartConfig = {
+  chartType: 'bar', xDim: 'camera', yDim: 'month', breakdownDim: 'none',
+  metric: 'count', topN: 5, sortOrder: 'metric_desc', hideUnknown: false,
+};
+const row = (x_val: string, metric_val: number | null = 1): ExplorerRow => ({
+  x_val, metric_val, series_val: 'Total', row_count: 1,
+});
+const brands = indexGearBrands([
+  { kind: 'cameras', model: 'Shared name', brand: 'A' },
+  { kind: 'cameras', model: 'Shared name', brand: 'B' },
+  { kind: 'cameras', model: 'Single brand', brand: 'A' },
+]);
+function points(
+  rows: ExplorerRow[], filters: Partial<GlobalFilters> = {}, chart: Partial<ExplorerChartConfig> = {},
+) {
+  return explorerPointFilters({ ...config, ...chart }, rows, { ...createDefaultFilters(), ...filters }, brands);
+}
+
+it('treats literal Other as a category and skips missing, synthetic and invisible bars', () => {
+  const filters = points([
+    row('Other'), row('Unknown'), row(''), row('  '), row('Null\0label'), row('No reading', null),
+    row('Zero', 0), row('Infinite', Infinity), { ...row('Remaining series'), series_is_remainder: true },
+  ], {}, { topMode: 'percentile' });
+  expect([...filters!]).toEqual([['Other', { cameras: ['Other'] }]]);
+});
+
+it.each<Partial<ExplorerChartConfig>>([
+  { breakdownDim: 'year' }, { breakdownDim: 'lens' }, { chartType: 'stacked_bar' },
+  { chartType: 'line' }, { xDim: 'country' }, { xDim: 'year', metric: 'cumulative' },
+])('avoids filtering charts whose bars do not describe a single supported category (%j)', chart => {
+  expect(points([row('Other')], {}, chart)).toBeUndefined();
+});
+
+it('narrows gear selections only when the replacement model was already entirely eligible', () => {
+  const rows = [row('Shared name'), row('Single brand')];
+  expect([...points(rows, { cameraBrands: ['A'] })!])
+    .toEqual([['Single brand', { cameras: ['Single brand'] }]]);
+  expect(points(rows, { cameraBrands: ['A', 'B'] })?.get('Shared name'))
+    .toEqual({ cameras: ['Shared name'] });
+  expect(points(rows, { cameraBrands: ['A'], cameras: ['Shared name'] })?.get('Shared name'))
+    .toEqual({ cameras: ['Shared name'] });
+  expect(points([row('Other')], { lenses: ['Other'] }, { xDim: 'lens' })?.size).toBe(0);
+});
+
+it('intersects exact dates and preserves the full precision of either bound', () => {
+  const chart = { xDim: 'year' } as const;
+  const years = [row('2023'), row('2024'), row('10000'), row('2024.5')];
+  const filters = { dateFrom: '2023-10-01', dateTo: '2024-04-19' };
+  expect([...points(years, filters, chart)!]).toMatchObject([
+    ['2023', { dateFrom: '2023-10-01', dateTo: '2023-12-31' }],
+    ['2024', { dateFrom: '2024-01-01', dateTo: '2024-04-19' }],
+  ]);
+  expect(points(years, { dateFrom: '2024-03-12', dateTo: '2024-03-19' }, chart)?.size).toBe(0);
+  expect(points([row('2024')], { years: [2022, 2024] }, chart)?.get('2024'))
+    .toMatchObject({ yearFrom: 2024, yearTo: 2024, years: [] });
+});

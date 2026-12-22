@@ -10,7 +10,8 @@ include an image and its virtual copy, a scan without EXIF, an impossible
 date, three videos and a manual-lens photo. Images 11 and 4294967307 share
 the same low 32 bits. Equal row counts would miss a collision. The test
 decodes the downloaded Parquet with a separate reader to check each ID and
-its associated metadata. The importer uses signed 64-bit Arrow IDs and
+its associated metadata, including the recorded year and midnight hour for
+both video clock resets. The importer uses signed 64-bit Arrow IDs and
 rejects keys outside JavaScript's safe integer range because its lookup
 maps use numeric keys.
 
@@ -21,8 +22,13 @@ and after opening the renamed snapshot in a fresh browser context.
   in Catalog Info.
 - Overview should show three dated original photos and a median ISO of 250.
   The scan contributes a day in 1948 and has no ISO or clock.
-- Videos only should show one video. Opting into possible clock resets
-  adds the 1970 video. The separate 1904 exclusion stays in effect.
+- In Media, Videos only should show one video in 2025. Checking possible
+  clock resets updates the draft count to three. Applying `resets=1`
+  includes both midnight videos, expands the date span to 1904–2025,
+  and puts the reset videos in their respective years in the chart CSV.
+  Switching to Photos + Videos brings the total to six, then including
+  virtual copies brings it to seven of the catalog's eight entries. The
+  photo with the impossible date stays excluded.
 - The Explorer CSV should include the scan under Unknown and two photos
   under Fixture Camera in 2024 when unknown cameras are visible.
 - Snapshot bytes should remain identical. A changed download would also

@@ -22,6 +22,7 @@ import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
+import type { LensSource } from './lensReview';
 import {
   CROPPED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
 } from './metrics';
@@ -153,6 +154,12 @@ export function createDefaultFilters(): GlobalFilters {
   };
 }
 
+export function canFilterClockResets(
+  filters: Pick<GlobalFilters, 'media' | 'excludeInvalidDates'>
+): boolean {
+  return filters.media !== 'photos' && filters.excludeInvalidDates;
+}
+
 function buildRegexListSql(
   colExpr: string,
   regexes?: readonly RegexRule[],
@@ -273,7 +280,10 @@ function validatedCaptureSql() {
   validated_capture AS (
     SELECT * EXCLUDE (parsed_date),
       CASE WHEN YEAR(parsed_date) BETWEEN 1 AND ${CAPTURE_MAX_YEAR}
-        AND NOT (parsed_date = DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)} AND clock_seconds IS NOT DISTINCT FROM 0)
+        -- Keep video resets dated even when an older snapshot discarded
+        -- their calendar fields. Photos retain the 1904 sentinel rule.
+        AND (is_video OR parsed_date <> DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)}
+          OR clock_seconds IS DISTINCT FROM 0)
         THEN parsed_date
       END AS capture_date
     FROM parsed_capture
@@ -489,7 +499,8 @@ SELECT
   DAYOFWEEK(p.capture_date)::INTEGER AS day_of_week,
   CASE WHEN p.capture_date IS NOT NULL THEN FLOOR(p.clock_seconds / 3600)::INTEGER END AS hour,
   CASE WHEN p.capture_date IS NOT NULL THEN p.clock_seconds END AS capture_seconds,
-  COALESCE(p.is_video AND p.capture_date = DATE '1970-01-01' AND p.clock_seconds = 0, FALSE)
+  COALESCE(p.is_video AND p.clock_seconds = 0 AND
+    p.capture_date IN (DATE ${sqlQuote(CAPTURE_CLOCK_SENTINEL_DATE)}, DATE '1970-01-01'), FALSE)
     AS suspected_clock_reset,
   cm_db.camera,
   lm.lens,
@@ -810,6 +821,32 @@ export interface DimensionSpec {
   unknownFilterExpr?: string;
 }
 
+const LENS_BRAND_SOURCE_LABELS: Record<LensSource, string> = {
+  confirmed: 'Confirmed',
+  inferred: 'Inferred',
+  saved: 'Saved Rule',
+  assigned: 'Snapshot Decision',
+  unresolved: 'Unresolved',
+  missing: 'Missing Lens Description',
+};
+
+function sourceDimension(column: string, alias: string, labels: Record<string, string>): DimensionSpec {
+  const cases = Object.entries(labels).map(([value, label]) => `WHEN ${sqlQuote(value)} THEN ${sqlQuote(label)}`);
+  return {
+    selectExpr: `CASE ${column} ${cases.join(' ')} ELSE 'Unknown' END`,
+    orderExpr: alias,
+    unknownFilterExpr: `${column} IN (${Object.keys(labels).map(sqlQuote).join(', ')})`,
+  };
+}
+
+function flagDimension(condition: string, alias: string, yes: string, no: string): DimensionSpec {
+  return {
+    selectExpr: `CASE (${condition}) WHEN TRUE THEN ${sqlQuote(yes)} WHEN FALSE THEN ${sqlQuote(no)} ELSE 'Unknown' END`,
+    orderExpr: alias,
+    unknownFilterExpr: `(${condition}) IS NOT NULL`,
+  };
+}
+
 // Only compute display labels for the requested dimensions. Hide Unknown
 // should exclude exactly the rows that receive the fallback label.
 function editCategory(alias: string, cases: string, fallback: string): DimensionSpec {
@@ -901,6 +938,8 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "lens_brand != 'Unknown'",
       };
+    case 'lens_brand_source':
+      return sourceDimension(dim, alias, LENS_BRAND_SOURCE_LABELS);
     case 'lens_type':
       return {
         selectExpr: 'lens_type',
@@ -953,6 +992,10 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: buildBucketSortCase(alias, FOCAL_LENGTH_BUCKET_ORDER),
         unknownFilterExpr: "focal_length_35mm_bucket != 'Unknown'",
       };
+    case 'focal_length_35mm_source':
+      return sourceDimension(dim, alias, {
+        native: 'Native EXIF', database: 'Camera Database', override: 'Crop Factor Override',
+      });
     case 'aperture_bucket':
       return {
         selectExpr: 'aperture_bucket',
@@ -1030,6 +1073,8 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "file_format != 'UNKNOWN'",
       };
+    case 'is_virtual_copy':
+      return flagDimension(dim, alias, 'Virtual Copy', 'Original');
     case 'rating':
       return {
         selectExpr:
@@ -1104,6 +1149,11 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: "CASE WHEN is_cropped THEN 'Cropped' ELSE 'Uncropped' END",
         orderExpr: `${alias}`,
       };
+    case 'has_profile_corrections':
+    case 'has_ca_removal':
+      return flagDimension(dim, alias, 'Enabled', 'Not Recorded');
+    case 'has_faces':
+      return flagDimension('face_count > 0', alias, 'Faces Recorded', 'No Faces Recorded');
     case 'keyword':
       return {
         selectExpr: 'kw_unnest',

@@ -72,7 +72,7 @@ describe('Explorer breakdown analytics', () => {
     // 400 and 200. Each is 24 MP at 50 mm and f/2 on a full-frame body.
     const expected: Partial<Record<MetricKey, number>> = {
       count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72,
-      pick_rate: 66.67, rated_3_plus_rate: 66.67, avg_iso: 233.3, median_iso: 200,
+      pick_rate: 66.67, rated_3_plus_rate: 66.67, edited_rate: 0, avg_iso: 233.3, median_iso: 200,
       avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,
       avg_aperture: 2, avg_aperture_35mm: 2,
     };

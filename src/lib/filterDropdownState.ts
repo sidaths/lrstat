@@ -46,7 +46,7 @@ export interface DateRangeSectionConfig {
 export interface ToggleSectionConfig {
   id: string;
   kind: 'toggle';
-  label: string;
+  label?: string;
   optionLabel: string;
   count?: number;
   defaultChecked: boolean;

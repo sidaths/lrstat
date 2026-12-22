@@ -4,8 +4,11 @@ import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { GlobalFilterBar } from './components/GlobalFilterBar';
+import type { FilterSelectionDialogKind } from './components/FilterBarLayout';
 import { ImportDialog } from './components/ImportDialog';
 import { ViewLinkDialog } from './components/ViewLinkDialog';
+import { SavedFiltersDialog } from './components/SavedFiltersDialog';
+import { SelectionComparisonDialog } from './components/SelectionComparisonDialog';
 import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { WorkspaceRecoveryBanner } from './components/WorkspaceRecoveryBanner';
 import { WelcomeView } from './components/WelcomeView';
@@ -75,6 +78,7 @@ export function App() {
     : currentFacets.failed ? 'failed' : 'ready';
   const [importOpen, setImportOpen] = useState(false);
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
+  const [selectionDialog, setSelectionDialog] = useState<FilterSelectionDialogKind | null>(null);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
   const [cloudDialog, setCloudDialog] = useState<{
     mode: 'save' | 'load';
@@ -378,7 +382,9 @@ export function App() {
                 filters={filters}
                 options={filterOptions}
                 countsStatus={countsStatus}
+                activeSelectionDialog={selectionDialog}
                 onChange={filters => navigate({ filters })}
+                onOpenSelectionDialog={setSelectionDialog}
                 cleanupMergeImpact={
                   session.cleanupMergeImpact &&
                   session.cleanupMergeImpact.revision !== dismissedMergeRevision
@@ -501,6 +507,23 @@ export function App() {
 
       {viewLinkOpen && (
         <ViewLinkDialog state={navigation} onClose={() => setViewLinkOpen(false)} />
+      )}
+      {selectionDialog === 'saved' && metadata && (
+        <SavedFiltersDialog
+          selections={workspace.savedSelections ?? []}
+          currentFilters={filters}
+          onUpdate={(savedSelections, targetSelection) => updatePreferences({ savedSelections, targetSelection })}
+          onApply={filters => navigate({ filters })}
+          onClose={() => setSelectionDialog(null)}
+        />
+      )}
+      {selectionDialog === 'compare' && metadata && (
+        <SelectionComparisonDialog
+          selections={workspace.savedSelections ?? []}
+          revision={revision}
+          onApply={filters => navigate({ filters })}
+          onClose={() => setSelectionDialog(null)}
+        />
       )}
 
       {cloudDialog && (

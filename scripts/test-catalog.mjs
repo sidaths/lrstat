@@ -142,11 +142,11 @@ test('dashboard counts follow the media filter after reload', async t => {
   await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
 
   for (const [media, noun, count, percent] of [
-    ['photos', 'Photos', 20, '50%'],
-    ['videos', 'Videos', 3, '33.33%'],
-    ['all', 'Items', 23, '47.83%'],
+    ['', 'Photos', 20, '50%'],
+    ['v', 'Videos', 3, '33.33%'],
+    ['p,v', 'Items', 23, '47.83%'],
   ]) {
-    const query = media === 'photos' ? '' : `?media=${media}`;
+    const query = media ? `?media=${media}` : '';
     await page.goto(origin + '/#/culling' + query);
     await page.reload();
     await page.locator('.kpi-card').filter({ hasText: `Total ${noun}` })
@@ -174,7 +174,7 @@ test('dashboard counts follow the media filter after reload', async t => {
     await yearly.getByRole('columnheader', { name: noun, exact: true }).waitFor();
     await yearly.getByRole('cell', { name: String(count), exact: true }).waitFor();
     await yearly.getByRole('cell', { name: 'f/1.7', exact: true }).waitFor();
-    await page.getByRole('heading', { name: `${media === 'photos' ? 'Shots' : noun} per Year by Camera Model` }).waitFor();
+    await page.getByRole('heading', { name: `${media ? noun : 'Shots'} per Year by Camera Model` }).waitFor();
 
     await page.goto(origin + '/#/develop' + query);
     await page.getByText(`Annual count of ${noun.toLowerCase()} using each develop or AI feature`, { exact: false }).waitFor();
@@ -663,10 +663,14 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   assert.equal(lines.reduce((n, line) => n + Number(line.split(',')[count]), 0), 3);
 });
 
-async function openSampleCameras(t, fragment = '') {
-  const page = await openApp(t, fragment);
-  if (!fragment) await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
-  await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+// Rules and rows can render before the workspace write finishes. Check
+// the command itself, including visibility, before asserting its effects.
+const waitForEnabled = button => button.and(button.page().locator('button:enabled')).waitFor();
+
+async function openSampleCameras(t, overviewLink) {
+  // Only the filtered navigation case needs to render Overview first.
+  const page = await openApp(t, overviewLink ?? '#/cleanup?sample=1');
+  if (overviewLink) await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
   const cameras = page.getByRole('region', { name: 'Cameras', exact: true });
   const rename = cameras.getByRole('button', { name: 'Rename ILCE-7RM3', exact: true });
   await rename.waitFor({ timeout: 8000 });
@@ -714,7 +718,7 @@ test('the Cleanup heading, subtitle and category buttons centre on the panel at 
   }
 });
 
-const cleanupHelpers = { test, openSampleCameras, readWorkspace, failNextWorkspaceWrite };
+const cleanupHelpers = { test, openSampleCameras, readWorkspace, failNextWorkspaceWrite, waitForEnabled };
 registerChartVisualTests(openApp);
 registerLensTests({ ...cleanupHelpers, openApp, selectFile, snapshot });
 registerTableTests({ ...cleanupHelpers, openApp, selectFile, snapshot });
@@ -752,7 +756,7 @@ test('camera rename previews hidden merge targets and keeps the draft after a fa
   await cameras.getByText(/618 items already use/).waitFor();
   assert.equal(await save.isDisabled(), true);
   await merge.check();
-  assert.equal(await save.isEnabled(), true);
+  await waitForEnabled(save);
   await name.fill('My Sony');
   await merge.waitFor({ state: 'hidden' });
   assert.deepEqual(await readWorkspace(page), before);
@@ -773,7 +777,7 @@ test('camera rename previews hidden merge targets and keeps the draft after a fa
 });
 
 test('camera search and Undo survive a trip to rules and a failed Undo can be retried', async t => {
-  const { page, cameras, rename, search, name, save, undo, rules, back } = await openSampleCameras(t);
+  const { page, cameras, rename, search, name, save, undo, redo, rules, back } = await openSampleCameras(t);
   const before = await readWorkspace(page);
   await search.fill('ILCE-7RM3');
   await rename.click();
@@ -793,6 +797,7 @@ test('camera search and Undo survive a trip to rules and a failed Undo can be re
   assert.deepEqual(await readWorkspace(page), saved);
   await undo.click();
   await row.getByText('Sony α7R III', { exact: true }).waitFor();
+  await waitForEnabled(redo);
   assert.ok(await undo.isVisible());
   assert.equal(await undo.isDisabled(), true);
   assert.deepEqual(await readWorkspace(page), before);
@@ -808,23 +813,24 @@ test('camera Redo survives Overview and a failed retry, then restores Last edit 
   await save.click();
   await row.getByText('My Sony', { exact: true }).waitFor();
   const saved = (await readWorkspace(page)).cleanupRules;
+  await waitForEnabled(undo);
   assert.ok(await redo.isDisabled());
   await undo.click();
   await row.getByText('Sony α7R III', { exact: true }).waitFor();
   const undone = (await readWorkspace(page)).cleanupRules;
-  assert.ok(await redo.isEnabled());
+  await waitForEnabled(redo);
   assert.doesNotMatch(await row.innerText(), /Global rename/);
 
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
   await page.locator('.kpi-value').first().waitFor();
   await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
   await rules.click();
-  assert.ok(await redo.isEnabled());
+  await waitForEnabled(redo);
   await failNextWorkspaceWrite(page);
   await redo.click();
   await cameras.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
   assert.deepEqual((await readWorkspace(page)).cleanupRules, undone);
-  assert.ok(await redo.isEnabled());
+  await waitForEnabled(redo);
   assert.ok(await undo.isDisabled());
   await redo.click();
   await back.click();
@@ -832,8 +838,8 @@ test('camera Redo survives Overview and a failed retry, then restores Last edit 
   assert.match(await row.innerText(), /Last edit.*Sony α7R III\s*→\s*My Sony/s);
   assert.match(await row.innerText(), /Global rename/);
   assert.deepEqual((await readWorkspace(page)).cleanupRules, saved);
+  await waitForEnabled(undo);
   assert.ok(await redo.isDisabled());
-  assert.ok(await undo.isEnabled());
 });
 
 test('camera name steps distinguish changes from an overridden database suggestion', async t => {
@@ -899,7 +905,7 @@ test('camera rules mark affected rows and Undo after visiting Overview preserves
   assert.ok(await undo.isDisabled());
   await addPattern(cameras, '^ILCE-', 'Camera ');
   await cameras.getByRole('status').filter({ hasText: /643 items/ }).waitFor();
-  assert.ok(await undo.isEnabled());
+  await waitForEnabled(undo);
   const afterPattern = (await readWorkspace(page)).cleanupRules;
   const view = cameras.getByRole('button', { name: 'View 1 changed camera', exact: true });
   const [viewHeight, undoHeight, redoHeight] = await Promise.all([view, undo, redo].map(action =>
@@ -929,8 +935,8 @@ test('camera rules mark affected rows and Undo after visiting Overview preserves
   await back.click();
   await row.getByText('Camera 7RM3', { exact: true }).waitFor();
   assert.deepEqual((await readWorkspace(page)).cleanupRules, afterPattern);
+  await waitForEnabled(redo);
   assert.ok(await undo.isDisabled());
-  assert.ok(await redo.isEnabled());
 
   // Resetting the remaining pattern must also retire the undone exact rename.
   await rules.click();
@@ -948,20 +954,37 @@ test('Undo covers unmatched camera rules, survives a failed save and expires on 
   await addPattern(cameras, '^AbsentModel$', 'New model');
   const pattern = cameras.getByRole('checkbox', { name: 'Toggle regex ^AbsentModel$', exact: true });
   await pattern.waitFor();
-  assert.ok(await undo.isVisible());
-  assert.ok(await undo.isEnabled());
+  await waitForEnabled(undo);
   await failNextWorkspaceWrite(page);
   await addPattern(cameras, '^ILCE-', 'Unsaved ');
   await cameras.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
+
+  // Hold the acknowledgement after the real save. Removing the rule
+  // alone does not mean another edit is safe yet.
+  await page.evaluate(() => {
+    const lock = window.withWorkspaceLock;
+    window.withWorkspaceLock = async action => {
+      window.withWorkspaceLock = lock;
+      const result = await lock(action);
+      await new Promise(resolve => { window.acknowledgeUndo = resolve; });
+      return result;
+    };
+  });
   await undo.click();
-  await pattern.waitFor({ state: 'hidden' });
-  assert.deepEqual((await readWorkspace(page)).cleanupRules, before);
-  assert.ok(await redo.isEnabled());
+  await page.waitForFunction(() => typeof window.acknowledgeUndo === 'function');
+  try {
+    await pattern.waitFor({ state: 'hidden' });
+    assert.deepEqual((await readWorkspace(page)).cleanupRules, before);
+    assert.ok(await redo.isDisabled());
+  } finally {
+    await page.evaluate(() => window.acknowledgeUndo());
+  }
+  await waitForEnabled(redo);
 
   // Another committed edit must retire the older action.
   await addPattern(cameras, '^AbsentModel$', 'Different model');
   await pattern.waitFor();
-  assert.ok(await undo.isEnabled());
+  await waitForEnabled(undo);
   assert.ok(await redo.isDisabled());
   const categories = page.getByRole('group', { name: 'Rule category' });
   await categories.getByRole('button', { name: 'Countries' }).click();
@@ -969,6 +992,8 @@ test('Undo covers unmatched camera rules, survives a failed save and expires on 
   await countries.getByRole('button', { name: 'Country rules', exact: true }).click();
   await addPattern(countries, '^England$', 'United Kingdom');
   await countries.getByRole('checkbox', { name: 'Toggle regex ^England$', exact: true }).waitFor();
+  // A busy workspace disables Undo everywhere. Prove the country now owns it.
+  await waitForEnabled(countries.getByRole('button', { name: 'Undo', exact: true }));
   await categories.getByRole('button', { name: 'Camera Models' }).click();
   await rename.waitFor();
   assert.ok(await undo.isDisabled());
@@ -997,7 +1022,7 @@ test('global reset requires confirmation and only a confirmed reset retires came
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual((await readWorkspace(page)).cleanupRules, edited);
-  assert.ok(await undo.isEnabled());
+  await waitForEnabled(undo);
 
   const confirm = dialog.getByRole('button', { name: 'Reset all rules', exact: true });
   await failNextWorkspaceWrite(page);
@@ -1005,7 +1030,7 @@ test('global reset requires confirmation and only a confirmed reset retires came
   await confirm.click();
   await page.getByRole('alert').filter({ hasText: /storage/i }).waitFor();
   assert.deepEqual((await readWorkspace(page)).cleanupRules, edited);
-  assert.ok(await undo.isEnabled());
+  await waitForEnabled(undo);
 
   await reset.click();
   await confirm.click();

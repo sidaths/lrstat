@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { holdWorkspaceLock } from './workspace-lock.mjs';
 
 const countries = '#/cleanup?sample=1&v.field=country';
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -75,20 +76,12 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
     await Promise.all(tabs.map((page, index) => page.locator('#exp-save-title').fill(titles[index])));
     const before = await readWorkspace(first);
     // Queue both saves behind a real lock. They must reread in order on release.
-    await first.evaluate(() => new Promise(ready => {
-      void navigator.locks.request('lrstat.workspace.v1', () => new Promise(release => {
-        window.releaseWorkspace = release;
-        ready();
-      }));
-    }));
-    try {
+    await holdWorkspaceLock(first, async () => {
       await Promise.all(tabs.map(page => button(page, 'Save').click()));
       await first.waitForFunction(async () => (await navigator.locks.query()).pending
         .filter(lock => lock.name === 'lrstat.workspace.v1').length === 2);
       assert.deepEqual(await readWorkspace(first), before);
-    } finally {
-      await first.evaluate(() => window.releaseWorkspace());
-    }
+    });
     await Promise.all(tabs.map((page, index) =>
       page.getByText('Saved "' + titles[index] + '" to Custom Board').waitFor()));
     await first.waitForFunction(count =>
@@ -105,18 +98,10 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
     await height.waitFor();
     const errors = [];
     page.on('dialog', async dialog => { errors.push(dialog.message()); await dialog.dismiss(); });
-    await page.evaluate(() => new Promise(ready => {
-      void navigator.locks.request('lrstat.workspace.v1', () => new Promise(release => {
-        window.releaseWorkspace = release;
-        ready();
-      }));
-    }));
-    try {
+    await holdWorkspaceLock(page, async () => {
       await height.click();
       await page.getByRole('button', { name: new RegExp('^Switch ' + title + ' width') }).click();
-    } finally {
-      await page.evaluate(() => window.releaseWorkspace());
-    }
+    });
     await page.evaluate(() => navigator.locks.request('lrstat.workspace.v1', () => {}));
     const [card] = (await readWorkspace(page)).savedCharts;
     assert.deepEqual(errors, []);

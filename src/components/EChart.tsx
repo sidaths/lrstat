@@ -62,10 +62,13 @@ export interface EChartCardProps {
   /** Show the underlying data inside the fullscreen boundary or as a separate card. */
   renderDataTable?: (inline: boolean) => ReactNode;
   onPointClick?: (params: { name: string; seriesName?: string; value?: unknown; dataIndex?: number }) => void;
+  barFilter?: { canSelect: (name: string) => boolean; select: (name: string) => void };
   onChartReady?: (chart: ECharts | null) => void;
   onMapViewChange?: (source: 'roam' | 'resize' | 'render') => void;
   onOpenInExplorer?: () => void;
 }
+
+const inactiveBarFilter = { canSelect: () => false, select: () => {} };
 
 export function buildExplorerCardOptions(
   config: Parameters<typeof buildSeriesOption>[0],
@@ -125,6 +128,7 @@ export function EChartCard({
   fullscreen,
   renderDataTable,
   onPointClick,
+  barFilter,
   onChartReady,
   onMapViewChange,
   onOpenInExplorer,
@@ -148,6 +152,9 @@ export function EChartCard({
   const appliedOptionRef = useRef<EChartsOption | null>(null);
   const appliedResetKeyRef = useRef(optionResetKey);
   const [renderedOption, setRenderedOption] = useState<EChartsOption | null>(null);
+  const barFilterRef = useRef(barFilter);
+  // The previous plot can still be on the canvas during an option change.
+  barFilterRef.current = option === renderedOption ? barFilter : barFilter && inactiveBarFilter;
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
   const legendPageRef = useRef(0);
@@ -409,6 +416,18 @@ export function EChartCard({
       const p = params as { notBlur?: boolean };
       if (p?.notBlur) return;
       scheduleMedianClear();
+    });
+
+    chart.on('mousemove', 'series.bar', (params: unknown) => {
+      const filter = barFilterRef.current;
+      const { name } = params as { name?: string };
+      if (filter) chart.getZr().setCursorStyle(name && filter.canSelect(name) ? 'pointer' : 'default');
+    });
+
+    chart.on('click', 'series.bar', (params: unknown) => {
+      const filter = barFilterRef.current;
+      const { name } = params as { name?: string };
+      if (name && filter?.canSelect(name)) filter.select(name);
     });
 
     chart.on('click', (params: unknown) => {

@@ -136,11 +136,18 @@ describe('exifFormat', () => {
     expect(classifySensorFormat(null)).toBe('Unknown');
   });
 
-  it('flags epoch-bug 1904 dates as invalid while parsing valid timestamps', () => {
+  it('retains the recorded 1904 midnight on videos only so Media can include it', () => {
     const bad = parseCaptureTime('1904-01-01T00:00');
     expect(bad.dateValid).toBe(false);
     expect(bad.year).toBeNull();
 
+    expect(parseCaptureTime('1904-01-01T00:00:00.000+05:30', true)).toMatchObject({
+      dateValid: true, year: 1904, month: 1, day: 1, hour: 0, dayOfWeek: 5,
+    });
+    expect(parseCaptureTime('1904-02-30T00:00', true).dateValid).toBe(false);
+  });
+
+  it('extracts calendar fields from a local timestamp', () => {
     const good = parseCaptureTime('2026-01-23T14:35:10');
     expect(good.dateValid).toBe(true);
     expect(good.year).toBe(2026);

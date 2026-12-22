@@ -179,6 +179,7 @@ export type DimensionKey =
   | 'crop_factor'
   | 'lens'
   | 'lens_brand'
+  | 'lens_brand_source'
   | 'lens_type'
   | 'lens_speed_class'
   | 'lens_aperture_type'
@@ -187,6 +188,7 @@ export type DimensionKey =
   | 'lens_trait'
   | 'focal_length_bucket'
   | 'focal_length_35mm_bucket'
+  | 'focal_length_35mm_source'
   | 'aperture_bucket'
   | 'aperture_35mm_bucket'
   | 'shutter_bucket'
@@ -199,6 +201,7 @@ export type DimensionKey =
   | 'shoot_name'
   | 'root_folder'
   | 'file_format'
+  | 'is_virtual_copy'
   | 'rating'
   | 'pick_label'
   | 'color_label'
@@ -211,6 +214,9 @@ export type DimensionKey =
   | 'white_balance'
   | 'process_version'
   | 'crop_status'
+  | 'has_profile_corrections'
+  | 'has_ca_removal'
+  | 'has_faces'
   | 'keyword'
   | 'collection';
 
@@ -223,6 +229,7 @@ export type MetricKey =
   | 'cumulative'
   | 'pick_rate'
   | 'rated_3_plus_rate'
+  | 'edited_rate'
   | 'avg_iso'
   | 'median_iso'
   | 'avg_focal_length'
@@ -314,6 +321,12 @@ export interface LensProfile {
   decisions: LensDecision[];
 }
 
+export interface SavedSelection {
+  id: string;
+  name: string;
+  filterKey: string;
+}
+
 export interface WorkspaceConfig {
   version: number;
   theme: ThemePreference;
@@ -322,6 +335,7 @@ export interface WorkspaceConfig {
   // User-supplied optical data belongs to a model across catalogs and bodies.
   lensSpecs?: LensSpecOverride[];
   savedCharts: SavedChart[];
+  savedSelections?: SavedSelection[];
 }
 
 export interface EmbeddedSnapshotMetadata {

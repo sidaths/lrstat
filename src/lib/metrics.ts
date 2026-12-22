@@ -74,6 +74,10 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),
+  edited_rate: {
+    label: 'Edited Rate (%)', kind: 'rate', unit: '%', inputs: ['is_edited'],
+    aggregateSql: percentageSql('COUNT(*) FILTER (WHERE is_edited)', 'COUNT(*)'),
+  },
   avg_iso: {
     label: 'Average ISO', kind: 'measurement', unit: 'ISO',
     medianLabel: 'Median photo ISO',

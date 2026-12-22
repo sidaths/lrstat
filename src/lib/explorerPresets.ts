@@ -656,6 +656,16 @@ export function getSessionExplorerPresets(): readonly ExplorerPreset[] {
   return cachedSessionPresets;
 }
 
+export function filterExplorerPresets(presets: readonly ExplorerPreset[], query: string): readonly ExplorerPreset[] {
+  const text = query.trim().toLowerCase();
+  if (!text) return presets;
+  const terms = text.split(/\s+/);
+  return presets.filter(({ label, config }) => {
+    const names = [label, ...(config.viewSwitch?.labels ?? [])].join(' ').toLowerCase();
+    return terms.every(term => names.includes(term));
+  });
+}
+
 /**
  * Slices `items` into a page and clamps `page` to `[0, totalPages - 1]`.
  */

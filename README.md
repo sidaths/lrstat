@@ -86,6 +86,16 @@ A regular link uses the catalog and workspace in the browser that opens it.
 If the browser has no catalog, import one to continue from the bookmark.
 Custom Board layouts and cleanup rules stay in the local workspace.
 
+Open **Saved filters** in the catalog filter bar to name and save the current
+filters. To reuse a set, choose it under **Load saved filters** and click
+**Apply filters**. On a phone, **Saved filters** is below the filter controls.
+
+To compare two sets on the open catalog, open **Compare** and choose them from
+the saved list. The comparison shows the matching population and separate pick
+and rating counts and rates. You can apply either selection from Compare.
+Workspace exports include saved filters, which can contain private labels or
+coordinates.
+
 In **Chart Explorer**, start with **View 1** under **Chart Settings**. Use
 **+** beside the tabs to copy the selected view, up to four views per card.
 With two or more tabs, use **View name** to replace a numbered placeholder.

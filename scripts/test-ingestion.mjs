@@ -42,10 +42,10 @@ function checkSnapshot(bytes) {
     [43, null, null, false, false],
     [51, 2025, 12, false, true],
     [53, 1970, 0, false, true],
-    [55, null, null, false, true],
+    [55, 1904, 0, false, true],
     [4294967307, 2024, 0, false, false],
   ]);
-  const [photo, copy, scan, , video, suspect, , manual] = rows;
+  const [photo, copy, scan, , video, reset1970, reset1904, manual] = rows;
   assert.deepEqual([photo.camera_raw, photo.camera_sn, photo.lens_raw],
     ['Fixture Camera', 'Test Body', 'Fixture Lens']);
   assert.deepEqual([photo.aperture, photo.shutter_seconds, photo.focal_length_35mm_raw], [4, 2, 52.5]);
@@ -56,7 +56,8 @@ function checkSnapshot(bytes) {
   assert.deepEqual([scan.iso, scan.camera_raw, manual.lens_raw], [null, 'Unknown', 'Unknown']);
   assert.deepEqual([Array.from(photo.keywords), Array.from(manual.keywords)], [['Landscape'], ['Travel']]);
   assert.equal(video.video_duration, 12.5);
-  assert.equal(suspect.capture_time, '1970-01-01T00:00');
+  assert.equal(reset1970.capture_time, '1970-01-01T00:00');
+  assert.equal(reset1904.capture_time, '1904-01-01T00:00');
 }
 
 async function download(page, name) {
@@ -80,29 +81,80 @@ async function checkCatalog(page) {
   await info.getByText('5 photos · 3 videos').waitFor();
   await info.getByRole('button', { name: 'Close', exact: true }).click();
   const bytes = await download(page, 'Download .lrstat snapshot');
+  const csvRows = async () => {
+    const csv = await download(page, 'Download underlying data as CSV');
+    return csv.toString().trim().split(/\r?\n/);
+  };
+  const header = 'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope';
 
-  const media = page.getByRole('button', { name: 'Media: Photos only' });
-  await media.click();
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const media = summary => bar.getByRole('button', { name: `Media: ${summary}`, exact: true });
+  const reset = bar.getByRole('button', { name: 'Reset all filters' });
+  const summary = bar.locator('.filter-summary-count');
   const menu = page.getByRole('dialog', { name: 'Media filter' });
-  await menu.getByRole('radio', { name: /^Videos only/ }).check();
-  await menu.getByRole('button', { name: 'Apply' }).click();
+  const clockName = /^Include videos with possible clock resets/;
+  const clock = menu.getByRole('checkbox', { name: clockName });
+  const copiesName = /^Include virtual copies/;
+  const copies = menu.getByRole('checkbox', { name: copiesName });
+  const apply = menu.getByRole('button', { name: 'Apply', exact: true });
   const videos = page.locator('.kpi-card').filter({ hasText: 'Total Videos' });
+  await media('Photos only').click();
+  await copies.waitFor();
+  assert.equal(await copies.isChecked(), false);
+  assert.equal(await clock.count(), 0);
+  await menu.getByRole('radio', { name: /^Videos only/ }).check();
+  await menu.getByRole('checkbox', { name: /^Include videos with possible clock resets.* 2$/ }).waitFor();
+  await menu.getByRole('checkbox', { name: 'Include virtual copies 0', exact: true }).waitFor();
+  assert.equal(await clock.isChecked(), false);
+  await menu.getByText('1 matching', { exact: true }).waitFor();
+  await apply.click();
   await videos.getByText('1', { exact: true }).waitFor();
-  // The opt-in restores 1970 while the 1904 reset stays excluded.
-  await page.getByRole('checkbox', { name: /Include videos with possible clock resets/ }).check();
-  await videos.getByText('2', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Reset all filters' }).click();
+  await videos.getByText('2025', { exact: true }).waitFor();
+  await summary.filter({ hasText: '1 of 1 video (100%)' }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/overview?media=v');
+
+  await media('Videos only').click();
+  await clock.check();
+  await menu.getByText('3 matching', { exact: true }).waitFor();
+  assert.equal(await summary.textContent(), '1 of 1 video (100%)');
+  assert.equal(await videos.locator('.kpi-sub').textContent(), '2025');
+  assert.equal(new URL(page.url()).hash, '#/overview?media=v');
+  await apply.click();
+  await videos.getByText('3', { exact: true }).waitFor();
+  await videos.getByText('1904–2025', { exact: true }).waitFor();
+  await summary.filter({ hasText: '3 of 3 videos (100%)' }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/overview?media=v&resets=1');
+  assert.equal(await bar.getByRole('checkbox', { name: clockName }).count(), 0);
+  assert.equal(await bar.getByRole('checkbox', { name: copiesName }).count(), 0);
+
+  await page.getByRole('button', { name: 'Open Videos per Year by Camera Model in Chart Explorer' }).click();
+  assert.deepEqual(await csvRows(), [
+    header,
+    '"1904","Unknown",1,1,videos,,,',
+    '"1970","Unknown",1,1,videos,,,',
+    '"2025","Unknown",1,1,videos,,,',
+  ]);
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await videos.getByText('1904–2025', { exact: true }).waitFor();
+
+  await media('Videos only · Clock resets').click();
+  await menu.getByRole('radio', { name: /^Photos \+ Videos/ }).check();
+  await menu.getByRole('checkbox', { name: 'Include virtual copies 1', exact: true }).waitFor();
+  await menu.getByText('6 matching', { exact: true }).waitFor();
+  await copies.check();
+  await menu.getByText('7 matching', { exact: true }).waitFor();
+  await apply.click();
+  await page.locator('.kpi-card').filter({ hasText: 'Total Items' }).getByText('7', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '8 items' }).waitFor();
+  await summary.filter({ hasText: '7 of 7 items (100%)' }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/overview?media=all&resets=1');
+  await reset.click();
 
   // Include the scan, which has no camera. The copy, videos and invalid
   // capture stay outside the default population.
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
   await selectPreset(page, 'Camera Models / Year (100%)');
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
-  const csvRows = async () => {
-    const csv = await download(page, 'Download underlying data as CSV');
-    return csv.toString().trim().split(/\r?\n/);
-  };
-  const header = 'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope';
   // Each year contains one model. CSV follows the visible stack scale
   // and retains the actual population even when both shares are 100%.
   assert.deepEqual(await csvRows(), [
@@ -158,6 +210,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     await page.goto(origin);
     if (recover) {
       await page.locator('.welcome-actions').waitFor();
+      await page.waitForFunction(() => !!localStorage.getItem('lrstat.workspace.v1'));
       await page.evaluate(() => {
         const saved = JSON.parse(localStorage.getItem('lrstat.workspace.v1'));
         saved.cleanupRules.camera.regexes.push({
@@ -180,7 +233,10 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     }
     await dialog.locator('input[type=file]').setInputFiles(path);
     if (path === catalog && !recover) {
-      await dialog.getByRole('heading', { name: 'Importing Lightroom Catalog' }).waitFor();
+      await Promise.all([
+        dialog.getByRole('heading', { name: 'Importing Lightroom Catalog' }).waitFor(),
+        page.waitForFunction(() => typeof window.resumeScan === 'function'),
+      ]);
       assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Opening Lightroom catalog');
       await page.evaluate(() => window.resumeScan());
     }

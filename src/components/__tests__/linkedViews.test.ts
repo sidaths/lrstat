@@ -152,6 +152,7 @@ it('renders the Lens Specs dropdown before Lenses and displays its selected summ
     filters: { ...createDefaultFilters(), lensTypes: ['Prime'] },
     options: createEmptyFilterOptions(),
     onChange: () => {},
+    onOpenSelectionDialog: () => {},
   }));
   const lensSpecsIdx = html.indexOf('data-filter-id="lens-specs"');
   const lensesIdx = html.indexOf('data-filter-id="lens"');
@@ -167,6 +168,7 @@ it('keeps both edit criteria and distinguishes pending counts from an empty cata
   const render = (countsStatus: 'pending' | 'failed' | 'ready') => renderToStaticMarkup(createElement(GlobalFilterBar, {
     revision: 1,
     filters, countsStatus, options: createEmptyFilterOptions(), onChange: () => {},
+    onOpenSelectionDialog: () => {},
   }));
   expect(render('pending')).toContain('Updating…');
   expect(render('failed')).toContain('Count unavailable');
