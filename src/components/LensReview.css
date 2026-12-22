@@ -214,20 +214,3 @@
     inline-size: 100%;
   }
 }
-
-.lens-handoff {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.lens-handoff > span {
-  flex: 1 1 180px;
-  overflow-wrap: anywhere;
-}

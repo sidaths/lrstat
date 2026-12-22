@@ -54,7 +54,7 @@ const EMPTY_OPTIONS = createEmptyFilterOptions();
 export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const routing = useNavigationState(duckdbEngine);
-  const { state: navigation, navigate, notice, dismissNotice, tabHref, lensReport } = routing;
+  const { state: navigation, navigate, notice, dismissNotice, tabHref } = routing;
   const { tab: activeTab, filters } = navigation;
   const session = useCatalogSession(routing);
   const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
@@ -410,7 +410,6 @@ export function App() {
                   <GearDashboard
                     gear={navigation.gear}
                     onGearChange={patch => navigate(s => ({ gear: { ...s.gear, ...patch } }))}
-                    onReviewLens={label => navigate({ tab: 'cleanup', cleanup: 'lens' }, label)}
                     {...dashboard}
                   />
                 )}
@@ -477,11 +476,6 @@ export function App() {
                       specifications: workspace.lensSpecs ?? [], onChangeSpecs: session.changeLensSpecs,
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
                       ...lensReviewState,
-                      handoff: lensReport ? {
-                        label: lensReport,
-                        back: () => navigate({ tab: 'gear' }),
-                        resume: () => navigate({ tab: 'cleanup', cleanup: 'lens' }),
-                      } : undefined,
                     }}
                     onChangeRules={session.changeRules}
                     cleanupReceipt={session.cleanupReceipt}

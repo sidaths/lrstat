@@ -53,7 +53,6 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   // Explorer unmounts on a visit to another dashboard. Remember the
   // original panel for the same lifetime as the editable configuration.
   const [explorerBase, setExplorerBase] = useState(() => explorerPanelKey(initial.explorer));
-  const [lensReport, setLensReport] = useState<string>();
   const [notice, setNotice] = useState(warning ? INVALID_LINK : '');
   const current = useRef(initial);
   const catalog = useRef('');
@@ -75,7 +74,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
 
   // Keep writes outside React updaters. Updates in one event see the last
   // committed action, even when the corresponding render is still pending.
-  const navigate = useCallback((change: Patch, report?: string) => {
+  const navigate = useCallback((change: Patch) => {
     const prev = current.current;
     const patch = typeof change === 'function' ? change(prev) : change;
     const next = compact({ ...prev, ...patch });
@@ -85,7 +84,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const opening = patch.tab === 'explorer' && patch.explorer !== undefined;
     const key = next.tab === 'explorer' ? explorerPanelKey(next.explorer) : explorerBase;
     const url = href(next);
-    if (url === location.href && report === history.state?.lensReport) {
+    if (url === location.href) {
       if (opening) {
         setExplorerBase(key);
         history.replaceState({ ...history.state, draftBase: undefined }, '', url);
@@ -98,10 +97,9 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     // Back can revisit an edited panel after a preset replaced it. Keep
     // its comparison local to this entry, outside shared links.
     const draftBase = !opening && key !== explorerBase ? explorerBase : undefined;
-    history.pushState({ lrstat: catalog.current, lensReport: report, draftBase }, '', url);
+    history.pushState({ lrstat: catalog.current, draftBase }, '', url);
     current.current = next;
     setState(next);
-    setLensReport(report);
     setNotice('');
   }, [compact, explorerBase]);
 
@@ -121,19 +119,14 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const next = action === 'replace' || action === 'clear'
       ? createNavigation()
       : compact({ ...current.current, sample: action === 'sample' });
-    const savedReport = (action === 'restore' || action === 'sample') && id &&
-      history.state?.lrstat === id && next.tab === 'cleanup' && next.cleanup === 'lens'
-      ? history.state.lensReport : undefined;
-    const report = typeof savedReport === 'string' ? savedReport : undefined;
     if (action === 'replace' || action === 'clear') {
       setExplorerBase(explorerPanelKey(next.explorer));
       setNotice('');
     }
     catalog.current = id;
-    history.replaceState({ lrstat: id, lensReport: report }, '', href(next));
+    history.replaceState({ lrstat: id }, '', href(next));
     current.current = next;
     setState(next);
-    setLensReport(report);
   }, [compact]);
 
   useEffect(() => {
@@ -147,9 +140,6 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       // A traversal can emit both events. Two different catalogs can have
       // identical fragments, so check the entry even when the hash is equal.
       const stale = catalog.current && history.state?.lrstat && history.state.lrstat !== catalog.current;
-      const report = catalog.current && history.state?.lrstat === catalog.current
-        ? history.state?.lensReport : undefined;
-      setLensReport(typeof report === 'string' ? report : undefined);
       if (event.type === 'hashchange' && location.hash === formatHash(current.current, historyHashOptions)) return;
       const incoming = parseUrlState(location.hash);
       if (incoming.state.sample !== current.current.sample) {
@@ -168,7 +158,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       setState(next);
       const canonical = href(next);
       if (location.href !== canonical || !history.state?.lrstat) {
-        history.replaceState({ lrstat: catalog.current, lensReport: stale ? undefined : report, draftBase }, '', canonical);
+        history.replaceState({ lrstat: catalog.current, draftBase }, '', canonical);
       }
     }
     window.addEventListener('popstate', readLocation);
@@ -187,7 +177,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   }
 
   return {
-    state, navigate, bindCatalog, refreshGear, lensReport, notice, dismissNotice: () => setNotice(''),
+    state, navigate, bindCatalog, refreshGear, notice, dismissNotice: () => setNotice(''),
     isExplorerEdited,
     markExplorerSaved,
     tabHref: (tab: ActiveTab) => href({ ...state, tab }),

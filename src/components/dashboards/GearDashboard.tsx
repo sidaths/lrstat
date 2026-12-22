@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
-import { SearchableSelectDropdown } from '../SearchableSelectDropdown';
 import { countLabel } from './kpiText';
 import {
   duckdbEngine,
@@ -123,13 +122,11 @@ const EMPTY_DATA: GearData = {
 interface GearDashboardProps extends DashboardProps {
   gear: GearState;
   onGearChange: (patch: Partial<GearState>) => void;
-  onReviewLens?: (label: string) => void;
 }
 
 export function GearDashboard({
   gear: { cameraMode, lensMode },
   onGearChange,
-  onReviewLens,
   filters,
   theme,
   onCrossFilter,
@@ -292,7 +289,6 @@ export function GearDashboard({
   const { kpis } = data;
   const { topCamera, topLens } = kpis;
   const shareTitle = `Share of ${countLabel(kpis.totalShots, 'matching entry', 'matching entries')}`;
-  const reportLabels = [...new Set(lensesChart.rows.map(row => row.x_val))];
   const { total, unknown, inferred } = data.lensCoverage;
   const lensesSubtitle = activeLensesConfig.breakdownDim === 'focal_length_bucket'
     ? 'Top 15 lenses by actual focal range · Unknown when focal length is missing'
@@ -413,15 +409,6 @@ export function GearDashboard({
               label="Top lenses scale" value={lensMode} count="stacked_hbar" share="stacked_hbar_100"
               onChange={mode => onGearChange({ lensMode: mode })}
             />
-            {onReviewLens && !lensesChart.loading && reportLabels.length > 0 &&
-              <div>
-                <SearchableSelectDropdown id="gear-lens-report" value="" placeholder="Review lens reports"
-                  ariaLabel="Review lens reports" searchPlaceholder="Find a chart label…"
-                  groups={[{ id: 'reports', label: 'Lenses in this chart',
-                    options: reportLabels.map((label, index) => ({ value: String(index), label })),
-                  }]}
-                  onChange={index => onReviewLens(reportLabels[Number(index)])} />
-              </div>}
           </>}
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeLensesConfig)}
