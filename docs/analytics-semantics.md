@@ -709,6 +709,15 @@ for the same model. Never use the camera mount to pick a shared definition
 from competing matches. A display rename can retain the original identified
 lens. A snapshot assignment selects the model for its own scope first.
 An unidentified report such as “50mm” cannot receive a shared rating.
+
+The **Variable aperture** trait uses the final **Aperture Type** classification.
+It means the rated maximum aperture changes across the zoom range. For
+example, an f/3.5–5.6 zoom qualifies even if every photo was shot at f/8.
+Neither different shot apertures nor an observed zoom range establish this
+trait. A corrected rating updates both the type and the trait together.
+Use Aperture Type to compare Variable, Constant and Unknown. Use Lens Trait
+to count overlapping properties such as stabilization and variable aperture.
+
 Only record positive traits. A fisheye or panoramic design can be
 identified explicitly. A reference with no such tag does not establish
 a rectilinear design, so there is no separate projection dimension.

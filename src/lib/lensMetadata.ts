@@ -209,6 +209,7 @@ function sharedIdentity(row: LensSpecIdentityInput, index: LensReferenceIndex) {
 function buildTraits(
   traitKeys: Iterable<LensTraitKey>,
   special: ReturnType<typeof specialLensTrait>,
+  apertureType: LensApertureTypeLabel,
 ): string[] {
   const out = new Set<string>();
   for (const key of traitKeys) {
@@ -216,6 +217,7 @@ function buildTraits(
     if (label) out.add(label);
   }
   if (special) out.add(special);
+  if (apertureType === 'Variable') out.add('Variable aperture');
   return [...out].sort((a, b) => a.localeCompare(b));
 }
 
@@ -329,6 +331,8 @@ export function resolveLensSpecs(
     const special = specialLensTrait(match?.type, !match?.type && parsed.fisheye);
     const maxApWide = maxAp?.[0] ?? null;
     const maxApTele = maxAp?.[1] ?? null;
+    const apertureType = typedAperture ? (variableAperture ? 'Variable' : 'Constant')
+      : classifyApertureType(maxApWide, maxApTele, lensType);
 
     resolved.set(key, {
       identity,
@@ -340,9 +344,8 @@ export function resolveLensSpecs(
       maxApWide,
       maxApTele,
       speedClass: classifyLensSpeed(maxApWide),
-      apertureType: typedAperture ? (variableAperture ? 'Variable' : 'Constant')
-        : classifyApertureType(maxApWide, maxApTele, lensType),
-      traits: buildTraits(traits, special),
+      apertureType,
+      traits: buildTraits(traits, special, apertureType),
       specSource: override ? 'user' : match ? 'lensfun' : hasParsed ? 'parsed' : useObserved ? 'observed' : 'unmatched',
       ...(useObserved && focal === inferredFocal ? { observedFocal: true } : {}),
     });

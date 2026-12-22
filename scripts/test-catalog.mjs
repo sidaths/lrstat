@@ -219,6 +219,29 @@ test('Develop reports crop rate and measured frame retention by lens', async t =
   ]);
 });
 
+test('Variable aperture follows the lens rating and links as a trait', async t => {
+  const page = await openApp(t);
+  const variable = 'Custom 24-85mm f/2.8-4 Macro IS';
+  const constant = 'Custom 24-70mm f/2.8';
+  await selectFile(page, snapshot('Rated zooms.lrstat', 4, {
+    lens_raw: [variable, variable, constant, constant],
+    aperture: [8, 8, 4, 5.6],
+  }));
+  await page.getByRole('button', { name: 'Lens Specs: All specs' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Lens Specs filter' });
+  const types = dialog.getByRole('group', { name: 'Aperture Type' });
+  const traits = dialog.getByRole('group', { name: 'Special Traits' });
+  await types.getByRole('checkbox', { name: 'Variable 2', exact: true }).waitFor();
+  await traits.getByRole('checkbox', { name: 'Variable aperture 2', exact: true }).check();
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.locator('.kpi-value').first().filter({ hasText: /^2$/ }).waitFor();
+  const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(params.get('ltrait'), 'Variable aperture');
+  assert.equal(params.has('laptype'), false);
+  await page.reload();
+  await page.getByRole('button', { name: 'Lens Specs: Variable aperture' }).waitFor();
+});
+
 test('Develop describes related Explorer analyses for a photo with overlapping flags', async t => {
   const page = await openApp(t, '', { viewport: { width: 390, height: 844 } });
   await selectFile(page, snapshot('Develop flags.lrstat', 1, {

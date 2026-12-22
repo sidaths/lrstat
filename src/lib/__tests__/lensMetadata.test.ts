@@ -237,7 +237,7 @@ describe('resolveLensSpecs — Tier 1 (Lensfun)', () => {
       maxApWide: 3.5,
       maxApTele: 5.6,
       apertureType: 'Variable',
-      traits: ['Stabilized'],
+      traits: ['Stabilized', 'Variable aperture'],
     });
   });
 
@@ -395,6 +395,7 @@ describe('resolveLensSpecs — Tier 2 (Name parse)', () => {
       maxApWide: 1.8,
       maxApTele: 2.8,
       apertureType: 'Variable',
+      traits: ['Variable aperture'],
     });
     expect(map.get(lensMetadataKey(thirdParty.cameraRaw, thirdParty.lensRaw, null))).toMatchObject(
       {
