@@ -1,10 +1,8 @@
-import {
-  CALENDAR_BREAKDOWNS,
-  type CalendarBreakdown, type ChartKind, type DimensionKey, type ExplorerChartConfig,
-  type MetricKey, type SeriesOrder, type SortOrder,
+import type {
+  ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder, SortOrder,
 } from '../types/photo';
 import type { SelectOptionGroup } from './selectDropdownState';
-import { EVENT_COUNTS, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 export const DEFAULT_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_bar_100',
@@ -74,7 +72,7 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
 export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
   {
     id: 'time',
-    label: 'Time & Cadence',
+    label: ACTIVITIES.captures.group,
     options: [
       { value: 'year', label: 'Year', keywords: ['annual', 'timeline'] },
       { value: 'year_month', label: 'Year-Month', keywords: ['monthly', 'timeline'] },
@@ -134,13 +132,19 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
         keywords: ['macro', 'stabilized', 'is', 'vr', 'oss', 'tilt-shift', 'teleconverter',
           'fisheye', 'panoramic', 'variable aperture'],
       },
-      { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
+      {
+        value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)',
+        keywords: ['wide', 'telephoto', 'equivalent', 'focal range', 'focal length range'],
+      },
       {
         value: 'focal_length_35mm_source', label: 'Focal Length (35mm) Source',
         keywords: ['provenance', 'exif', 'native', 'database', 'override', 'equivalent'],
         description: 'Recorded in EXIF or calculated with a crop factor',
       },
-      { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
+      {
+        value: 'focal_length_bucket', label: 'Focal Length (Actual)',
+        keywords: ['mm', 'native', 'focal range', 'focal length range'],
+      },
       { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },
       { value: 'aperture_35mm_bucket', label: 'Aperture (35mm DoF Eq.)', keywords: ['dof', 'depth of field', 'equivalent'] },
     ],
@@ -260,36 +264,6 @@ export const BREAKDOWN_GROUPS: SelectOptionGroup<DimensionKey | 'none'>[] = [
   },
   ...DIMENSION_GROUPS,
 ];
-
-const calendarGroups = DIMENSION_GROUPS.map(group => ({
-  ...group,
-  options: group.options.flatMap(option => {
-    if (option.value === 'develop_tool') return []; // Offered with availability checks below.
-    const value = CALENDAR_BREAKDOWNS.find(dimension => dimension === option.value);
-    return value ? [{ ...option, value }] : [];
-  }),
-})).filter(group => group.options.length);
-
-export function calendarBreakdownGroups(
-  developing: boolean, hasTools: boolean,
-): SelectOptionGroup<CalendarBreakdown | 'auto'>[] {
-  return [
-    {
-      id: 'calendar-breakdown', label: 'Cell Details',
-      options: [
-        { value: 'auto', label: 'Automatic', description: 'Develop Tool when available for Develop Actions, otherwise Country' },
-        { value: 'none', label: 'None' },
-        {
-          value: 'develop_tool', label: 'Develop Tool', disabled: !developing || !hasTools,
-          keywords: ['operation', 'action', 'edit'],
-          description: !developing ? 'Switch the calendar to Develop Actions'
-            : !hasTools ? 'This snapshot does not include tools by hour' : 'Recorded actions by tool',
-        },
-      ],
-    },
-    ...calendarGroups,
-  ];
-}
 
 function metricOption(value: MetricKey, keywords: string[]) {
   return { value, label: METRIC_DEFINITIONS[value].label, keywords };
@@ -449,7 +423,7 @@ export const DIMENSION_LABELS = new Map<DimensionKey, string>(
 export function dimensionLabel(dim: DimensionKey, metric: MetricKey): string {
   const label = DIMENSION_LABELS.get(dim) ?? dim;
   if (!isActivityMetric(metric) || !['year', 'year_month', 'month', 'day_of_week', 'hour'].includes(dim)) return label;
-  return `${metric === 'export_events' ? 'Export' : 'Edit'} ${label} (UTC)`;
+  return `${ACTIVITIES[eventType(metric)].axis} ${label} (UTC)`;
 }
 
 export function dimensionGroups<T extends DimensionKey | 'none'>(
@@ -460,7 +434,7 @@ export function dimensionGroups<T extends DimensionKey | 'none'>(
       return isActivityMetric(metric) ? group : { ...group, options: group.options.filter(o => o.value !== 'capture_year') };
     }
     if (group.id !== 'time') return group;
-    const label = metric === 'develop_actions' ? 'Develop Event' : metric === 'export_events' ? 'Export Event' : group.label;
+    const label = ACTIVITIES[eventType(metric)].group;
     const options = group.options.filter(o => o.value !== 'develop_tool' || metric === 'develop_actions').map(option => {
       if (option.value === 'develop_tool' && !hasTools) {
         return { ...option, disabled: true, description: 'Reimport the catalog for dated tools' };
@@ -482,5 +456,5 @@ export const DIMENSIONS = values(DIMENSION_GROUPS);
 // never be offered by a picker or reach a query (see chartIssue).
 export const RETIRED_PROJECTION = 'lens_projection' as DimensionKey;
 export const READABLE_DIMENSIONS = [...DIMENSIONS, RETIRED_PROJECTION];
-export const METRICS = [...values(METRIC_GROUPS), EVENT_COUNTS.develop, EVENT_COUNTS.exports];
+export const METRICS = [...values(METRIC_GROUPS), ACTIVITIES.develop.metric, ACTIVITIES.exports.metric];
 export const SORT_ORDERS = values([METRIC_ORDER, frequencyOrder(false), dimensionOrder('none')]);

@@ -36,7 +36,7 @@ import {
   sqlQuote,
 } from './sqlQueryBuilder';
 import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
-import type { CalendarBreakdownRow, CalendarCapabilities, CalendarRow } from './activityCalendar';
+import type { CalendarBreakdownRow, CalendarRow } from './activityCalendar';
 import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
 import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { validDevelopTool } from './explorerRules';
@@ -1638,7 +1638,7 @@ export class DuckDbEngine {
   // Read the catalog's actual tools once, on demand. A saved choice must
   // remain selectable even if a global filter removes every matching photo.
   async queryDevelopTools(): Promise<string[]> {
-    if (!this.hasData || !this.hasCalendarDevelopTools()) return [];
+    if (!this.hasData || !this.hasDatedDevelopTools()) return [];
     const rows = await this.facetRows<{ tool: string }>(`
       SELECT DISTINCT entry.tool AS tool
       FROM (SELECT UNNEST(develop_tool_hours) AS entry FROM photos_raw)
@@ -1655,7 +1655,7 @@ export class DuckDbEngine {
     Pick<ExplorerChartConfig, 'metric' | 'xDim' | 'breakdownDim' | 'developTool'>) {
     if (!isActivityMetric(metric)) return;
     const tools = developTool || xDim === 'develop_tool' || breakdownDim === 'develop_tool';
-    if (tools ? !this.hasCalendarDevelopTools() : !this.rawColumns.has('activity_hours')) {
+    if (tools ? !this.hasDatedDevelopTools() : !this.rawColumns.has('activity_hours')) {
       throw new Error(`Reimport the Lightroom catalog to include ${tools ? 'dated Develop tools' : 'recorded activity'}.`);
     }
   }
@@ -1724,12 +1724,12 @@ export class DuckDbEngine {
     });
   }
 
-  activityCalendarCapabilities(): CalendarCapabilities {
+  activityCapabilities(): Record<ActivityType, boolean> {
     const hasHistory = this.rawColumns.has('activity_hours');
     return { captures: true, develop: hasHistory, exports: hasHistory };
   }
 
-  hasCalendarDevelopTools(): boolean {
+  hasDatedDevelopTools(): boolean {
     return this.rawColumns.has('develop_tool_hours');
   }
 
@@ -1747,8 +1747,8 @@ export class DuckDbEngine {
   async queryActivityCalendarBreakdown(
     metric: ActivityType, filters: GlobalFilters, period: string, breakdown: Exclude<CalendarBreakdown, 'none'>,
   ): Promise<CalendarBreakdownRow[]> {
-    if (!this.hasData || !this.activityCalendarCapabilities()[metric]) return [];
-    if (breakdown === 'develop_tool' && (metric !== 'develop' || !this.hasCalendarDevelopTools())) return [];
+    if (!this.hasData || !this.activityCapabilities()[metric]) return [];
+    if (breakdown === 'develop_tool' && (metric !== 'develop' || !this.hasDatedDevelopTools())) return [];
     const rows = await this.runRows<CalendarBreakdownRow>(
       buildActivityCalendarBreakdownQuery(metric, filters, period, breakdown), `calendar:${metric}:breakdown:${breakdown}`,
     );

@@ -53,18 +53,37 @@ const activity = {
   rowCountSql: 'SUM(activity_count)::BIGINT',
 };
 
-// The event type is encoded by the metric in saved charts. This keeps
-// the date used for grouping and the population counted inseparable.
-export const EVENT_COUNTS = {
-  captures: 'count', develop: 'develop_actions', exports: 'export_events',
-} as const satisfies Record<ActivityType, MetricKey>;
+// Charts persist a metric and calendars persist its activity type. Keep both
+// selectors, their counts and the time axis tied to the same definition.
+export const ACTIVITIES = {
+  captures: {
+    metric: 'count', label: 'Captures', shortLabel: 'Captures', axis: 'Capture', group: 'Time & Cadence',
+    summary: 'Camera time',
+    hint: 'Analyze catalog items by capture time on the camera clock',
+  },
+  develop: {
+    metric: 'develop_actions', label: 'Develop Actions', shortLabel: 'Develop', axis: 'Edit', group: 'Develop Event',
+    summary: 'Edit time (UTC) · Excludes likely batches',
+    hint: 'Count recognized tool actions by edit time in UTC, excluding likely batches',
+  },
+  exports: {
+    metric: 'export_events', label: 'Exports', shortLabel: 'Exports', axis: 'Export', group: 'Export Event',
+    summary: 'Export time (UTC) · Includes repeat exports',
+    hint: 'Count each recorded photo export by export time in UTC, including repeats',
+  },
+} as const satisfies Record<ActivityType, {
+  metric: MetricKey; label: string; shortLabel: string; axis: string;
+  group: string; summary: string; hint: string;
+}>;
 
 export function eventType(metric: MetricKey): ActivityType {
-  return metric === 'develop_actions' ? 'develop' : metric === 'export_events' ? 'exports' : 'captures';
+  if (metric === ACTIVITIES.develop.metric) return 'develop';
+  if (metric === ACTIVITIES.exports.metric) return 'exports';
+  return 'captures';
 }
 
 export function isActivityMetric(metric: MetricKey): metric is 'export_events' | 'develop_actions' {
-  return metric === 'export_events' || metric === 'develop_actions';
+  return eventType(metric) !== 'captures';
 }
 
 export const CROPPED_COUNT_SQL = 'COUNT(*) FILTER (WHERE is_cropped)';
@@ -104,8 +123,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     aggregateSql: '100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped)', decimalPlaces: 1,
   },
   count: { label: 'Photo Count', kind: 'count', unit: 'entries', ...entries },
-  export_events: { label: 'Exports', kind: 'count', unit: 'entries', ...activity },
-  develop_actions: { label: 'Develop Actions', kind: 'count', unit: 'entries', ...activity },
+  export_events: { label: ACTIVITIES.exports.label, kind: 'count', unit: 'entries', ...activity },
+  develop_actions: { label: ACTIVITIES.develop.label, kind: 'count', unit: 'entries', ...activity },
   pct: { label: '% of Total', kind: 'share', unit: '%', ...entries },
   cumulative: { label: 'Cumulative Count', kind: 'running', unit: 'entries', ...entries },
   distinct_days: {

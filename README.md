@@ -138,13 +138,19 @@ makes quieter days easier to distinguish when a few days dominate. Choose
 **Linear** for equal steps in the counts. Hover over the scale to highlight
 matching cells or focus a cell to see its count on the scale.
 
-Choose a **Breakdown** and hover over a cell or focus it with the keyboard
-to see how its total splits by country, camera or another photo attribute.
-For edits and exports, Country refers to where the photo was taken.
-Automatic groups Develop Actions by tool and Captures and Exports by
-country. The day view stacks the same groups in each hourly bar. Use the
-legend below the chart to hide or show a group, or choose **None** to see
-hourly totals alone.
+Under **Breakdowns**, each activity offers the same choices as a bar chart.
+Search for “focal length range” to group photos by **Focal Length (Actual)**
+or **Focal Length (35mm)**. Each activity keeps its own setting.
+The defaults are Camera Model for Captures, Develop Tool for Develop and
+Capture Year for Exports. Capture Year and Country refer to the original
+photo, even when you are looking at edits or exports. On older snapshots
+without hourly tool counts, Develop uses Country in place of Develop Tool.
+
+Hover over a cell or focus it with the keyboard to see the split. The day
+view stacks the same groups in each hourly bar. Use the legend below the
+chart to hide or show a group, or choose **None (Single Series)** to see
+totals alone. A photo with two keywords counts once under each keyword
+and once in the calendar total.
 
 Captures use the camera clock and omit dates flagged as possible video
 clock resets, even when included in Media. Develop Actions and Exports

@@ -100,7 +100,7 @@ export const SAVED_DEVELOP_TOOLS_CONFIG = dashboardViews([
     config: { ...SAVED_DEVELOP_BY_TOOL, chartType: 'table', hideUnknown: false },
   },
   {
-    label: 'By Capture Year',
+    label: 'By Year',
     config: {
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'heatmap', yDim: 'saved_develop_tool', breakdownDim: 'none',
       hideUnknown: true,
@@ -147,7 +147,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
         },
       },
       {
-        label: 'By Capture Year',
+        label: 'By Year',
         config: {
           ...DEFAULT_EXPLORER_CONFIG, chartType: 'heatmap', yDim: 'saved_mask_type', breakdownDim: 'none',
           hideUnknown: false,
@@ -708,7 +708,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
     config: dashboardViews([
       { label: 'By Flag', config: EXPORT_RATE_BY_FLAG },
       {
-        label: 'By Capture Year',
+        label: 'By Year',
         config: { ...EXPORT_RATE_BY_FLAG, xDim: 'year', breakdownDim: 'pick_label', seriesOrder: 'dim_asc' },
       },
     ]),

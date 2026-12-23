@@ -1,9 +1,9 @@
-import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
-import { validCalendarPeriod } from './activityCalendar';
-import { ACTIVITY_TYPES, CALENDAR_BREAKDOWNS } from '../types/photo';
-import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, RETIRED_PROJECTION } from './explorerOptions';
+import type { ActivityType, CalendarBreakdown, ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
+import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
+import { ACTIVITY_TYPES } from '../types/photo';
+import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
-import { EVENT_COUNTS, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
@@ -15,6 +15,12 @@ export function isMapChart(chart: ChartKind) {
 
 export function validDevelopTool(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z][a-z_]{0,63}$/.test(value);
+}
+
+export function validCalendarBreakdown(activity: ActivityType, value: unknown): value is CalendarBreakdown {
+  if (value === 'none') return true;
+  if (value === 'develop_tool') return activity === 'develop';
+  return DIMENSIONS.some(dimension => dimension === value);
 }
 
 export const MAX_GROUP_SIZE = 1_000_000;
@@ -197,13 +203,20 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   if (config.chartType === 'calendar') {
+    const calendarBreakdowns: NonNullable<ExplorerChartConfig['calendarBreakdowns']> = {};
+    for (const activity of ACTIVITY_TYPES) {
+      const breakdown = config.calendarBreakdowns?.[activity];
+      if (validCalendarBreakdown(activity, breakdown) && breakdown !== DEFAULT_CALENDAR_BREAKDOWNS[activity]) {
+        // Older calendars offered Capture Year as a separate choice for Captures.
+        calendarBreakdowns[activity] = activity === 'captures' && breakdown === 'capture_year' ? 'year' : breakdown;
+      }
+    }
     return {
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none',
       ...(config.calendarMetric && config.calendarMetric !== 'captures' &&
         ACTIVITY_TYPES.includes(config.calendarMetric) && { calendarMetric: config.calendarMetric }),
       ...(validCalendarPeriod(config.calendarPeriod) && { calendarPeriod: config.calendarPeriod }),
-      ...(config.calendarBreakdown && CALENDAR_BREAKDOWNS.includes(config.calendarBreakdown) &&
-        { calendarBreakdown: config.calendarBreakdown }),
+      ...(Object.keys(calendarBreakdowns).length > 0 && { calendarBreakdowns }),
       ...(config.colorScale === 'linear' && { colorScale: config.colorScale }),
       ...(config.viewSwitch && { viewSwitch: config.viewSwitch }),
     };
@@ -211,7 +224,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   const next = { ...config };
   delete next.calendarMetric;
   delete next.calendarPeriod;
-  delete next.calendarBreakdown;
+  delete next.calendarBreakdowns;
   if (next.metric !== 'develop_actions' || !validDevelopTool(next.developTool)) delete next.developTool;
   if (next.chartType === 'scatter') {
     if (next.topMode === 'percentile') delete next.topMode;
@@ -278,7 +291,7 @@ export function editExplorer(
   if (config.chartType !== 'calendar' && updated.chartType === 'calendar') {
     updated.calendarMetric ??= eventType(config.metric);
   } else if (config.chartType === 'calendar' && updated.chartType !== 'calendar' && !patch.metric) {
-    updated.metric = EVENT_COUNTS[config.calendarMetric ?? 'captures'];
+    updated.metric = ACTIVITIES[config.calendarMetric ?? 'captures'].metric;
   }
   if (isActivityMetric(updated.metric) && updated.chartType === 'world_map') updated.metric = 'count';
   if (config.chartType !== 'scatter' && updated.chartType === 'scatter') {

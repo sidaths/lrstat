@@ -25,6 +25,22 @@ it('stacks each selected hour by category while retaining empty hours and unknow
   expect(series.map(({ data }) => [data[8], data[9], data[24]])).toEqual([[1, 0, 4], [2, 0, 0]]);
 });
 
+it('keeps overlapping memberships and leaves hours without matching groups empty', () => {
+  const index = indexCalendarBreakdown([
+    { cell: '08:00', label: 'Sky', count: 2 },
+    { cell: '08:00', label: 'Subject', count: 2 },
+    { cell: '10:00', label: 'Sky', count: 1 },
+  ]);
+  const { option, details } = buildCalendarHourChart(
+    [['08:00', 2], ['09:00', 3], ['10:00', 4]], 'captures', 'saved_mask_type', index, 'dark',
+  );
+  expect(option.series).toMatchObject([
+    { name: 'Sky', data: [2, 0, 1] },
+    { name: 'Subject', data: [2, 0, 0] },
+  ]);
+  expect(details).toEqual(Array.from(index.values()).flat());
+});
+
 it('uses exact hour totals when recorded tool counts are incomplete', () => {
   const index = indexCalendarBreakdown([
     { cell: '10:00', label: 'tone_curve', count: 3 },

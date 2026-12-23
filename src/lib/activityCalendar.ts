@@ -1,11 +1,5 @@
-import type { CalendarBreakdown, ActivityType, GlobalFilters } from '../types/photo';
+import type { CalendarBreakdown, ActivityType } from '../types/photo';
 import { formatIsoYear, parseIsoDate } from './dateFilters';
-
-export const CALENDAR_LABELS: Record<ActivityType, string> = {
-  captures: 'Captures',
-  develop: 'Develop Actions',
-  exports: 'Exports',
-};
 
 export interface CalendarRow {
   date: string | null;
@@ -20,16 +14,18 @@ export interface CalendarBreakdownRow {
   count: number;
 }
 
-export type CalendarCapabilities = Record<ActivityType, boolean>;
+export const DEFAULT_CALENDAR_BREAKDOWNS = {
+  captures: 'camera',
+  develop: 'develop_tool',
+  exports: 'capture_year',
+} as const satisfies Record<ActivityType, CalendarBreakdown>;
 
 export function calendarBreakdownFor(
   metric: ActivityType, breakdown: CalendarBreakdown | undefined, hasDevelopTools: boolean,
-): CalendarBreakdown {
-  const toolsAvailable = metric === 'develop' && hasDevelopTools;
-  if (breakdown === undefined || (breakdown === 'develop_tool' && !toolsAvailable)) {
-    return toolsAvailable ? 'develop_tool' : 'country';
-  }
-  return breakdown;
+): { breakdown: CalendarBreakdown; missingTools: boolean } {
+  const selected = breakdown ?? DEFAULT_CALENDAR_BREAKDOWNS[metric];
+  const missingTools = selected === 'develop_tool' && (metric !== 'develop' || !hasDevelopTools);
+  return { breakdown: missingTools ? 'country' : selected, missingTools };
 }
 
 export function indexCalendarBreakdown(rows: readonly CalendarBreakdownRow[]) {
@@ -155,13 +151,4 @@ export function calendarChildren(period: string, first?: string, last?: string):
     return Array.from({ length: Number(lastDay.slice(-2)) }, (_, index) => period + '-' + String(index + 1).padStart(2, '0'));
   }
   return [];
-}
-
-export function calendarUnit(metric: ActivityType, count: number, media: GlobalFilters['media']): string {
-  const plural = count !== 1;
-  if (metric === 'develop') return plural ? 'Develop actions' : 'Develop action';
-  if (metric === 'exports') return plural ? 'exports' : 'export';
-  if (media === 'photos') return plural ? 'photos' : 'photo';
-  if (media === 'videos') return plural ? 'videos' : 'video';
-  return plural ? 'items' : 'item';
 }

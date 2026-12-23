@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { formatChartDataSummary } from '../lib/chartOptions';
+import { ACTIVITIES, eventType, isActivityMetric } from '../lib/metrics';
 import { isMapChart } from '../lib/explorerRules';
 import { buildScatterOption, hasScatterPoint, scatterSummary } from '../lib/scatter';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
@@ -12,21 +13,22 @@ function usesDimension(config: ExplorerChartConfig, dimension: ExplorerChartConf
 }
 
 function measurementNote(config: ExplorerChartConfig): string | undefined {
-  if (usesDimension(config, 'saved_develop_tool')) {
-    if (config.metric === 'develop_actions' || config.metric === 'export_events') {
-      return 'Each event counts once per tool active in the photo’s settings at scan time';
-    }
-    return 'Each photo counts once per tool active at scan time · Incomplete settings appear under Unknown when shown';
+  const tools = usesDimension(config, 'saved_develop_tool');
+  const masks = usesDimension(config, 'saved_mask_type');
+  if (isActivityMetric(config.metric)) {
+    const summary = ACTIVITIES[eventType(config.metric)].summary;
+    const membership = tools && masks ? 'tool and mask type pair' : tools ? 'tool' : masks ? 'mask type' : undefined;
+    const detail = membership ? ` · Each event counts once per ${membership} saved at scan time` : '';
+    return `${summary} · Date filters use capture dates${detail}`;
   }
-  if (usesDimension(config, 'saved_mask_type')) {
-    if (config.metric === 'develop_actions' || config.metric === 'export_events') {
-      return 'Each event counts once per mask type saved at scan time';
-    }
-    return 'Each item counts once per saved type · Unidentified masks appear under Unknown';
+  if (tools && masks) return 'Tool and mask pairs share a photo · A local tool may belong to a different mask';
+  if (tools || masks) {
+    const year = usesDimension(config, 'year') ? 'Grouped by capture year · ' : '';
+    return year + (tools
+      ? 'Each photo counts once per tool active at scan time · Incomplete settings appear under Unknown when shown'
+      : 'Each item counts once per saved type · Unidentified masks appear under Unknown');
   }
-  if (config.metric === 'export_events') return 'Includes repeat exports · Date filters use capture dates';
-  if (config.metric === 'develop_actions') return 'Excludes likely batches · Date filters use capture dates';
-  if (config.xDim === 'develop_tool_actions' || config.breakdownDim === 'develop_tool_actions') {
+  if (usesDimension(config, 'develop_tool_actions')) {
     return 'Recognized tool actions outside likely batches';
   }
   if (config.metric.startsWith('median_edit_seconds_')) {

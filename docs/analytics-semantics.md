@@ -190,10 +190,11 @@ or any adjustment in Develop.
 The Edits dashboard and **Saved Develop Tools** Explorer preset count still
 photos by adjustments present in their current saved Develop settings at
 import. **By Tool** ranks the twelve most common assignments, **All Tools**
-shows every available category and **By Capture Year** uses the date the
-photo was taken. The preset and the Edits filter respect the selected
-population, including the virtual copy setting. Each photo contributes
-at most once to each tool. A photo with global Exposure and two enabled
+shows every available category and **By Year** initially groups photos by
+capture year. Switching to Develop or Exports groups actions or exports
+by event year. The saved tools still describe the photo at scan time.
+The preset and the Edits filter respect the selected population,
+including the virtual copy setting. Each photo contributes at most once to each tool. A photo with global Exposure and two enabled
 masks that use Local Texture contributes once to each of those tools.
 Percentages use tool assignments. Filtering to Global Exposure keeps
 every assignment on the matching photos.

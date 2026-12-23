@@ -1,9 +1,9 @@
-import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
+import type { ActivityType, ExplorerChartConfig, MediaFilter } from '../types/photo';
 import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
 import { developToolLabel } from './developToolLabels';
 import { stackScales } from './explorerRules';
-import { COUNT_LABELS, countPercentage, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
+import { COUNT_LABELS, countPercentage, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
@@ -34,11 +34,15 @@ export const MEDIA_NOUNS: Record<MediaFilter, string> = {
   all: 'Items',
 };
 
+export function activityUnit(type: ActivityType, media: MediaFilter, count?: number) {
+  const plural = type === 'develop' ? 'Develop actions' : type === 'exports' ? 'exports' : MEDIA_NOUNS[media].toLowerCase();
+  return count === 1 ? plural.slice(0, -1) : plural;
+}
+
 export function countUnit(config: Context, media: MediaFilter) {
-  if (config.metric === 'export_events') return 'exports';
-  if (config.metric === 'develop_actions') return 'Develop actions';
+  if (isActivityMetric(config.metric)) return activityUnit(eventType(config.metric), media);
   if (config.metric === 'median_file_size_mb') return 'source files';
-  return membershipUnit(config) ?? MEDIA_NOUNS[media].toLowerCase();
+  return membershipUnit(config) ?? activityUnit('captures', media);
 }
 
 // The selector names the underlying measure. Chart titles, tables and

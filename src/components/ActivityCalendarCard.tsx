@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, ChevronLeft, ChevronRight, Download, Filter, FilterX } from 'lucide-react';
 import {
-  CALENDAR_LABELS, calendarChildren, calendarPeriodBounds, calendarPeriodLabel,
-  calendarBreakdownFor, calendarPeriodPath, calendarUnit, indexCalendarBreakdown, indexCalendarDays, stepCalendarPeriod,
+  calendarChildren, calendarPeriodBounds, calendarPeriodLabel,
+  calendarBreakdownFor, calendarPeriodPath, indexCalendarBreakdown, indexCalendarDays, stepCalendarPeriod,
   type CalendarBreakdownRow, type CalendarRow,
 } from '../lib/activityCalendar';
 import { buildCalendarHourChart, calendarHourTotals } from '../lib/activityCalendarChart';
@@ -13,16 +13,19 @@ import { createDateFilters, parseIsoDate } from '../lib/dateFilters';
 import { developToolLabel } from '../lib/developToolLabels';
 import { duckdbEngine } from '../lib/duckdbEngine';
 import { echarts, type EChartsOption } from '../lib/echartsCore';
-import { DIMENSION_LABELS } from '../lib/explorerOptions';
+import { dimensionLabel } from '../lib/explorerOptions';
+import { activityUnit, membershipUnit } from '../lib/metricPresentation';
+import { ACTIVITIES } from '../lib/metrics';
 import { ACTIVITY_TYPES } from '../types/photo';
 import type { CalendarBreakdown, ActivityType, ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
+import { ActivitySwitch } from './ActivitySwitch';
 import { downloadCalendarPng } from './calendarPng';
 import { CalendarCellDetails } from './CalendarCellDetails';
 import { EChartCard } from './EChart';
 import { PanelCard, type usePanelFullscreen } from './PanelCard';
 import './ActivityCalendarCard.css';
 
-type CalendarConfig = Pick<ExplorerChartConfig, 'calendarMetric' | 'calendarPeriod' | 'calendarBreakdown' | 'colorScale'>;
+type CalendarConfig = Pick<ExplorerChartConfig, 'calendarMetric' | 'calendarPeriod' | 'calendarBreakdowns' | 'colorScale'>;
 
 interface Props {
   config: CalendarConfig;
@@ -47,16 +50,6 @@ interface CalendarResult {
 
 const NO_ROWS: CalendarRow[] = [];
 const NO_DETAILS: CalendarBreakdownRow[] = [];
-const ACTIVITY_HINTS: Record<ActivityType, string> = {
-  captures: 'Count each capture on the camera clock.',
-  develop: 'Count recorded tool changes outside likely batch edits (UTC).',
-  exports: 'Count every recorded photo export, including repeats (UTC).',
-};
-const CLOCKS: Record<ActivityType, string> = {
-  captures: 'Camera time',
-  develop: 'UTC · Recognized tools outside likely batch edits',
-  exports: 'UTC · Each recorded photo export counts, including repeats',
-};
 
 function useCalendarRows(
   filters: GlobalFilters, metric: ActivityType, enabled: boolean, day?: string,
@@ -108,7 +101,7 @@ function cellTextColor(fill: string) {
 
 function downloadCalendarCsv(metric: ActivityType, period: string, points: [string, number][]) {
   const blob = new Blob([['Period,Measure,Count', ...points.map(([label, count]) =>
-    `${label},${CALENDAR_LABELS[metric]},${count}`)].join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+    `${label},${ACTIVITIES[metric].label},${count}`)].join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -123,7 +116,7 @@ export function ActivityCalendarCard({
   const [local, setLocal] = useState<{ source: CalendarConfig; values: CalendarConfig }>();
   const selection = local?.source === config ? local.values : config;
   const metric = selection.calendarMetric ?? 'captures';
-  const capabilities = duckdbEngine.activityCalendarCapabilities();
+  const capabilities = duckdbEngine.activityCapabilities();
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
 
@@ -134,12 +127,15 @@ export function ActivityCalendarCard({
   const period = selection.calendarPeriod ?? latest ?? 'all';
   const isMonth = period.length === 7;
   const isDay = period.length === 10;
-  const hasDevelopTools = duckdbEngine.hasCalendarDevelopTools();
-  const breakdown = calendarBreakdownFor(metric, selection.calendarBreakdown, hasDevelopTools);
+  const { breakdown, missingTools } = calendarBreakdownFor(
+    metric, selection.calendarBreakdowns?.[metric], duckdbEngine.hasDatedDevelopTools(),
+  );
   const breakdownResult = useCalendarBreakdown(filters, metric, period, breakdown, Boolean(daily?.rows));
   const breakdownIndex = useMemo(() => indexCalendarBreakdown(breakdownResult?.rows ?? NO_DETAILS), [breakdownResult?.rows]);
-  const breakdownLabel = breakdown === 'develop_tool' ? 'Develop Tool'
-    : breakdown === 'none' ? '' : DIMENSION_LABELS.get(breakdown) ?? breakdown;
+  const breakdownLabel = breakdown === 'none' ? '' : dimensionLabel(breakdown, ACTIVITIES[metric].metric);
+  const breakdownNote = membershipUnit({ chartType: 'calendar', breakdownDim: breakdown })
+    ? `Each ${activityUnit(metric, filters.media, 1)} can count in more than one group.`
+    : breakdown === 'nonzero_compensation_thirds' ? 'The breakdown excludes readings rounded to 0 EV.' : undefined;
   const detailLabel = breakdown === 'develop_tool' ? developToolLabel : (label: string) => label;
   const tooltipId = useId();
   const [inspected, setInspected] = useState<{
@@ -192,7 +188,7 @@ export function ActivityCalendarCard({
     return stepped && intervalHasData(stepped) ? stepped : null;
   });
   const periodLabel = calendarPeriodLabel(period);
-  const countLabel = (count: number) => count.toLocaleString() + ' ' + calendarUnit(metric, count, filters.media);
+  const countLabel = (count: number) => count.toLocaleString() + ' ' + activityUnit(metric, filters.media, count);
   const tc = useMemo(() => getThemeColors(theme), [theme]);
   const heatmap = useMemo(
     () => buildHeatmapScale(children.map(countFor), selection.colorScale),
@@ -205,9 +201,11 @@ export function ActivityCalendarCard({
   );
   const hasHourlyActivity = knownHours > 0 || missingClock > 0;
   const loadingHourBreakdown = isDay && hasHourlyActivity && breakdown !== 'none' && !breakdownResult;
-  const hourlyChart = useMemo(() => hasHourlyActivity && !loadingHourBreakdown
+  const noHourGroups = hasHourlyActivity && breakdown !== 'develop_tool' && breakdownResult?.rows?.length === 0;
+  const showHours = hasHourlyActivity && !loadingHourBreakdown && !noHourGroups;
+  const hourlyChart = useMemo(() => showHours
     ? buildCalendarHourChart(hourTotals, metric, breakdown, breakdownResult?.rows && breakdownIndex, theme)
-    : undefined, [hasHourlyActivity, loadingHourBreakdown, hourTotals, metric, breakdown, breakdownResult?.rows, breakdownIndex, theme]);
+    : undefined, [showHours, hourTotals, metric, breakdown, breakdownResult?.rows, breakdownIndex, theme]);
   const points: [string, number][] = isDay ? hourTotals.map(([hour, count]) => [`${period} ${hour}`, count])
     : children.filter(intervalHasData).map(key => [key, countFor(key)]);
   const loadingHours = isDay && !hours;
@@ -330,18 +328,8 @@ export function ActivityCalendarCard({
                 <CaptureFilterIcon size={16} aria-hidden="true" />
               </button>
             )}
-            <div className="explorer-mode activity-calendar-measure" role="group" aria-label="Activity">
-              {ACTIVITY_TYPES.map(key => (
-                <button type="button" key={key} aria-pressed={key === metric}
-                  disabled={key !== metric && !capabilities[key]}
-                  title={capabilities[key] ? ACTIVITY_HINTS[key] : 'Unavailable in this snapshot'}
-                  onClick={() => key !== metric && update({
-                    calendarMetric: key, calendarPeriod: selection.calendarPeriod ?? latest,
-                  })}>
-                  {CALENDAR_LABELS[key]}
-                </button>
-              ))}
-            </div>
+            <ActivitySwitch calendar value={metric} available={capabilities}
+              onChange={key => update({ calendarMetric: key, calendarPeriod: selection.calendarPeriod ?? latest })} />
           </div>
           {headerRight && <div className="activity-calendar-panel-tools">{headerRight}</div>}
         </>
@@ -360,7 +348,7 @@ export function ActivityCalendarCard({
             disabled={!canDownload || loadingHourBreakdown}
             onClick={() => body.current && downloadCalendarPng(body.current, {
               title, colors: tc.heatmapRange,
-              subtitle: `${periodLabel} · ${CALENDAR_LABELS[metric]}`,
+              subtitle: `${periodLabel} · ${ACTIVITIES[metric].label}`,
               filename: `lrstat-calendar-${metric}-${period}.png`,
             })}>
             <Camera size={14} aria-hidden="true" />
@@ -399,7 +387,7 @@ export function ActivityCalendarCard({
         {issue ? <p className="error-banner" role="alert">Unable to load calendar data.</p>
           : loading ? <p className="activity-calendar-status" role="status">Loading activity…</p>
           : unavailable ? <p className="activity-calendar-status" role="status">
-            {CALENDAR_LABELS[metric]} data is unavailable in this snapshot. Reimport the Lightroom catalog to include it.
+            {ACTIVITIES[metric].label} data is unavailable in this snapshot. Reimport the Lightroom catalog to include it.
           </p>
           : <>
               <div className="activity-calendar-summary">
@@ -408,14 +396,18 @@ export function ActivityCalendarCard({
                   {isDay ? hours?.rows && ` · ${knownHours} active ${knownHours === 1 ? 'hour' : 'hours'}`
                     : ` · ${(counts?.activeDays ?? 0).toLocaleString()} active ${counts?.activeDays === 1 ? 'day' : 'days'}`}
                 </span>
-                <span className="card-subtitle" data-calendar-export-text>{CLOCKS[metric]}</span>
+                <span className="card-subtitle" data-calendar-export-text>{ACTIVITIES[metric].summary}</span>
               </div>
-              {metric === 'develop' && selection.calendarBreakdown === 'develop_tool' && !hasDevelopTools && (
-                <p className="card-subtitle">This snapshot does not include tools by hour. Showing Country.</p>
+              {missingTools && (
+                <p className="card-subtitle" data-calendar-export-text>This snapshot does not include tools by hour. Showing Country.</p>
+              )}
+              {breakdownNote && (!breakdownResult || breakdownResult.rows) && (
+                <p className="card-subtitle" data-calendar-export-text>{breakdownNote}</p>
               )}
               {isDay ? (
                 hours?.error ? <p className="error-banner" role="alert">Unable to load hourly activity.</p>
                   : loadingHours || loadingHourBreakdown ? <p role="status">Loading hourly activity…</p>
+                  : noHourGroups ? <p className="activity-calendar-status" data-calendar-export-text>No matching groups for {breakdownLabel} on this day.</p>
                   : hourlyChart ? (
                     <div className="activity-calendar-plot activity-calendar-hours">
                       <EChartCard title={periodLabel} option={hourlyChart.option} height={0} bare />

@@ -1,9 +1,9 @@
 import type { ActivityType, CalendarBreakdown, ResolvedTheme } from '../types/photo';
-import { CALENDAR_LABELS, type CalendarBreakdownRow, type CalendarRow } from './activityCalendar';
+import type { CalendarBreakdownRow, CalendarRow } from './activityCalendar';
 import { buildLegendOption, buildSeriesOption, getThemeColors } from './chartOptions';
 import { developToolLabel } from './developToolLabels';
 import type { ExplorerRow } from './duckdbEngine';
-import { EVENT_COUNTS } from './metrics';
+import { ACTIVITIES } from './metrics';
 
 const HOUR_LABELS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0') + ':00');
 const UNKNOWN_HOUR = 'Unknown hour';
@@ -25,6 +25,7 @@ export function buildCalendarHourChart(
   index: ReadonlyMap<string, readonly CalendarBreakdownRow[]> | undefined,
   theme: ResolvedTheme,
 ) {
+  const activity = ACTIVITIES[metric];
   const split = breakdown !== 'none' && index !== undefined;
   const groups = split ? totals.map(([hour, count]) => {
     const categories = new Map<string, number>();
@@ -35,27 +36,27 @@ export function buildCalendarHourChart(
       categories.set(label, (categories.get(label) ?? 0) + row.count);
       classified += row.count;
     }
-    // Keep each stack equal to the hour total even when a snapshot has
-    // incomplete or inconsistent tool history.
-    if (classified > count) {
-      categories.clear();
-      classified = 0;
-    }
-    if (classified < count) {
+    // Only dated tools come from a separate history that can be incomplete.
+    // Photo groups can overlap or deliberately exclude entries.
+    if (breakdown === 'develop_tool' && classified !== count) {
+      if (classified > count) {
+        categories.clear();
+        classified = 0;
+      }
       categories.set('Unknown', (categories.get('Unknown') ?? 0) + count - classified);
     }
     return Array.from(categories, ([label, count]) => ({ cell: hour, label, count }));
   }) : [];
-  const firstCategory = groups.find(rows => rows.length > 0)?.[0].label ?? CALENDAR_LABELS[metric];
+  const firstCategory = groups.find(rows => rows.length > 0)?.[0].label ?? activity.label;
   const rows: ExplorerRow[] = totals.flatMap(([hour, count], i) =>
-    (groups[i]?.length ? groups[i] : [{ label: firstCategory, count }]).map(row => ({
+    (groups[i]?.length ? groups[i] : [{ label: firstCategory, count: split ? 0 : count }]).map(row => ({
       x_val: hour, series_val: row.label, metric_val: row.count, row_count: row.count,
     }))
   );
   const option = buildSeriesOption({
     chartType: split ? 'stacked_bar' : 'bar',
     xDim: 'hour',
-    metric: EVENT_COUNTS[metric],
+    metric: activity.metric,
     breakdownDim: split ? breakdown : undefined,
   }, rows, theme);
   option.animation = false;

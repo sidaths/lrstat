@@ -1325,7 +1325,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
   }
 }
 
-function filteredPhotoSource(filters: GlobalFilters): string {
+export function filteredPhotoSource(filters: GlobalFilters): string {
   const where = buildWhereClause(filters);
   return where ? `(SELECT * FROM photos_clean ${where})` : 'photos_clean';
 }
@@ -1354,7 +1354,7 @@ function explorerSource(
     ${matchesTool && !keepEmptyPeriods ? `AND ${matchesTool}` : ''})`;
 }
 
-function buildFromWithUnnest(
+export function buildFromWithUnnest(
   source: string,
   specs: DimensionSpec[],
   extraConditions: string[],

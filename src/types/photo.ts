@@ -278,13 +278,7 @@ export type ColorScaleMode = 'adaptive' | 'linear';
 export const ACTIVITY_TYPES = ['captures', 'develop', 'exports'] as const;
 export type ActivityType = typeof ACTIVITY_TYPES[number];
 
-export const CALENDAR_BREAKDOWNS = [
-  'none', 'develop_tool', 'country', 'state', 'city', 'camera', 'camera_brand',
-  'camera_type', 'sensor_format', 'lens', 'lens_brand', 'lens_type', 'file_format',
-  'file_extension', 'orientation', 'rating', 'pick_label', 'color_label',
-] as const satisfies readonly (DimensionKey | 'none')[];
-
-export type CalendarBreakdown = typeof CALENDAR_BREAKDOWNS[number];
+export type CalendarBreakdown = ExplorerViewConfig['breakdownDim'];
 
 export interface ExplorerViewConfig {
   chartType: ChartKind;
@@ -301,7 +295,7 @@ export interface ExplorerViewConfig {
   scatterView?: 'table' | 'plot';
   calendarMetric?: ActivityType;
   calendarPeriod?: string;
-  calendarBreakdown?: CalendarBreakdown;
+  calendarBreakdowns?: Partial<Record<ActivityType, CalendarBreakdown>>;
   topN: number;
   topMode?: TopSeriesMode | 'all';
   topPercentile?: number;

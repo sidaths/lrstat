@@ -681,7 +681,7 @@ test('Explorer Calendar shows selection breakdowns on hover and focus and saves 
   const tooltip = page.getByRole('tooltip');
   const cell = firstActive();
   await cell.hover();
-  await tooltip.getByText('Country', { exact: true }).waitFor();
+  await tooltip.getByText('Camera Model', { exact: true }).waitFor();
   await tooltip.locator('dd').first().waitFor();
   assert.equal(await cell.getAttribute('title'), null);
   const count = text => Number(text.replaceAll(',', ''));
@@ -691,35 +691,91 @@ test('Explorer Calendar shows selection breakdowns on hover and focus and saves 
   await page.mouse.move(2, 2);
   await tooltip.waitFor({ state: 'hidden' });
   await cell.focus();
-  await tooltip.getByText('Country', { exact: true }).waitFor();
+  await tooltip.getByText('Camera Model', { exact: true }).waitFor();
   assert.equal(await cell.getAttribute('aria-describedby'), await tooltip.getAttribute('id'));
   await page.keyboard.press('Escape');
   await tooltip.waitFor({ state: 'hidden' });
   await cell.and(page.locator(':focus')).waitFor();
 
-  const breakdown = button(page, 'Breakdown');
-  await breakdown.click();
-  await page.getByPlaceholder('Search breakdown dimensions...').fill('camera model');
-  await page.getByRole('option', { name: 'Camera Model', exact: true }).click();
-  assert.match(hash(page), /e.by=camera/);
+  const settings = [
+    ['Develop', 'Camera Brand'],
+    ['Exports', 'Camera Model'],
+    ['Captures', 'Country'],
+  ];
+  const checkSettings = async () => {
+    await button(page, 'Captures breakdown').waitFor();
+    const params = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(params.get('e.by.captures'), 'country');
+    assert.equal(params.get('e.by.develop'), 'camera_brand');
+    assert.equal(params.get('e.by.exports'), 'camera');
+    for (const [activity, dimension] of settings) {
+      assert.equal((await button(page, activity + ' breakdown').innerText()).trim(), dimension);
+    }
+  };
+  for (const [activity, dimension] of settings) {
+    await button(page, activity + ' breakdown').click();
+    await page.getByPlaceholder('Search breakdown dimensions...').fill(dimension);
+    await page.getByRole('option', { name: dimension, exact: true }).click();
+  }
+  await page.waitForURL(/e\.by\.captures=country/);
   await page.reload();
+  await checkSettings();
   await cell.hover();
-  await tooltip.getByText('Camera Model', { exact: true }).waitFor();
+  await tooltip.getByText('Country', { exact: true }).waitFor();
   await tooltip.locator('dd').first().waitFor();
-  const cameras = await tooltip.locator('dt').allTextContents();
+  const countries = await tooltip.locator('dt').allTextContents();
   await cell.press('Enter');
   await tooltip.waitFor({ state: 'hidden' });
-  const accessible = card.getByRole('table', { name: 'Camera Model by hour' });
+  const accessible = card.getByRole('table', { name: 'Country by hour' });
   await accessible.waitFor({ state: 'attached' });
   const bars = await readCalendarBars(card);
-  assert.deepEqual(bars.series.map(s => s.name).sort(), cameras.sort());
-  assert.deepEqual(bars.legend.sort(), cameras);
+  assert.deepEqual(bars.series.map(s => s.name).sort(), countries.sort());
+  assert.deepEqual(bars.legend.sort(), countries);
   await saveToBoard(page, 'Activity Calendar');
   await link(page, 'Custom Board').click();
   await accessible.waitFor({ state: 'attached' });
   assert.deepEqual(await readCalendarBars(card), bars);
   await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
-  assert.match(hash(page), /e.by=camera/);
+  await checkSettings();
+});
+
+test('Explorer Calendar offers the bar chart breakdowns and drills into focal length ranges', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=bar');
+  const events = page.getByRole('group', { name: 'Event type', exact: true });
+  const dimensions = async name => {
+    await button(page, name).click();
+    const options = page.getByRole('listbox', { name, exact: true }).getByRole('option');
+    await options.first().waitFor();
+    const labels = await options.allTextContents();
+    await page.keyboard.press('Escape');
+    return labels;
+  };
+  const barOptions = new Map();
+  for (const activity of ['Captures', 'Develop', 'Exports']) {
+    await button(events, activity).click();
+    barOptions.set(activity, await dimensions('Breakdown'));
+  }
+  await page.goto(origin + '/#/explorer?sample=1&e.type=calendar&e.period=2025-01');
+  for (const [activity, expected] of barOptions) {
+    assert.deepEqual(await dimensions(activity + ' breakdown'), expected);
+  }
+  await button(page, 'Captures breakdown').click();
+  await page.getByPlaceholder('Search breakdown dimensions...').fill('focal length range');
+  await page.getByRole('option', { name: 'Focal Length (Actual)', exact: true }).waitFor();
+  await page.getByRole('option', { name: 'Focal Length (35mm)', exact: true }).click();
+  await page.waitForURL(/e\.by\.captures=focal_length_35mm_bucket/);
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const day = card.getByRole('button', { name: /January 14, 2025, 6 photos/ });
+  await day.hover();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.getByText('Focal Length (35mm)', { exact: true }).waitFor();
+  await tooltip.getByText('35–49 mm', { exact: true }).waitFor();
+  const groups = await tooltip.locator('dl > div').evaluateAll(rows =>
+    Object.fromEntries(rows.map(row => [row.querySelector('dt').textContent, Number(row.querySelector('dd').textContent)])));
+  await day.press('Enter');
+  const { series, legend } = await readCalendarBars(card);
+  assert.deepEqual(legend, ['25–34 mm', '35–49 mm', '50–69 mm', '70–99 mm', '151–200 mm']);
+  assert.deepEqual(Object.fromEntries(series.map(s => [s.name, s.data.reduce((a, b) => a + b, 0)])), groups);
 });
 
 test('Explorer Calendar stacks Develop actions by tool and keeps the same totals without a breakdown', async t => {
@@ -739,15 +795,15 @@ test('Explorer Calendar stacks Develop actions by tool and keeps the same totals
   const tooltip = card.locator('.chart-axis-tooltip');
   await tooltip.getByText('22:00', { exact: true }).waitFor();
   assert.match(await tooltip.innerText(), /Total\s*5/);
-  await button(page, 'Breakdown').click();
-  await page.getByRole('option', { name: 'None', exact: true }).click();
+  await button(page, 'Develop breakdown').click();
+  await page.getByRole('option', { name: 'None (Single Series)', exact: true }).click();
   const plain = await readCalendarBars(card);
   assert.equal(plain.series.length, 1);
   assert.deepEqual(plain.series[0].data, totals);
   assert.deepEqual(plain.legend, []);
 });
 
-test('Explorer Calendar automatically shows the sample’s recorded Develop tools', async t => {
+test('Explorer Calendar uses the default breakdown for each activity', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   await button(card, 'Develop Actions').click();
@@ -759,6 +815,32 @@ test('Explorer Calendar automatically shows the sample’s recorded Develop tool
   for (const [tool, count] of [['Contrast', '3'], ['Crop', '1']]) {
     const row = tooltip.locator('dl > div').filter({ has: page.getByText(tool, { exact: true }) });
     assert.equal(await row.locator('dd').textContent(), count);
+  }
+  const active = card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
+  for (const [activity, dimension] of [['Exports', 'Capture Year'], ['Captures', 'Camera Model']]) {
+    await button(card, activity).click();
+    await active.hover();
+    await tooltip.getByText(dimension, { exact: true }).waitFor();
+    await tooltip.locator('dd').first().waitFor();
+  }
+  for (const [activity, dimension] of [['Captures', 'Camera Model'], ['Develop', 'Develop Tool'], ['Exports', 'Capture Year']]) {
+    assert.equal((await button(page, activity + ' breakdown').innerText()).trim(), dimension);
+  }
+  assert.doesNotMatch(hash(page), /e\.by/);
+});
+
+test('Explorer keeps saved tools tied to the scan when counting dated activity', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Saved Develop Tools');
+  await page.getByRole('tab', { name: 'By Year', exact: true }).click();
+  const preview = page.locator('.explorer-preview');
+  await preview.getByText(/Grouped by capture year/).waitFor();
+  const events = page.getByRole('group', { name: 'Event type', exact: true });
+  for (const [name, axis] of [['Develop', 'Edit'], ['Exports', 'Export']]) {
+    await button(events, name).click();
+    await preview.getByRole('heading', { name: new RegExp(axis + ' Year') }).waitFor();
+    await preview.getByText(/Date filters use capture dates · Each event counts once per tool saved at scan time/).waitFor();
+    assert.doesNotMatch(await preview.innerText(), /Grouped by capture year/);
   }
 });
 

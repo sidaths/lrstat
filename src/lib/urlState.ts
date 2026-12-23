@@ -1,20 +1,20 @@
 import type {
   CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
 } from '../types/photo';
-import { ACTIVITY_TYPES, CALENDAR_BREAKDOWNS } from '../types/photo';
+import { ACTIVITY_TYPES } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import {
   canFilterClockResets,
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
 } from './sqlQueryBuilder';
-import { validCalendarPeriod } from './activityCalendar';
+import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
   canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
-  usesSeparateExplorerCategoryLimit, validDevelopTool, validGroupSize,
+  usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validDevelopTool, validGroupSize,
 } from './explorerRules';
 import {
   compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
@@ -208,7 +208,12 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   if (c.chartType === 'calendar') {
     q.set(`${prefix}.activity`, c.calendarMetric ?? 'captures', 'captures');
     if (validCalendarPeriod(c.calendarPeriod)) q.set(`${prefix}.period`, c.calendarPeriod);
-    if (c.calendarBreakdown) q.set(`${prefix}.by`, c.calendarBreakdown);
+    for (const activity of ACTIVITY_TYPES) {
+      const breakdown = c.calendarBreakdowns?.[activity];
+      if (validCalendarBreakdown(activity, breakdown)) {
+        q.set(`${prefix}.by.${activity}`, breakdown, DEFAULT_CALENDAR_BREAKDOWNS[activity]);
+      }
+    }
   } else {
     writeExplorerFields(q, c, prefix, markUnavailable);
   }
@@ -504,8 +509,16 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     const period = q.one(`${prefix}.period`);
     if (validCalendarPeriod(period)) c.calendarPeriod = period;
     else if (period !== null) q.warning = true;
-    const breakdown = q.choice(`${prefix}.by`, [...CALENDAR_BREAKDOWNS, 'auto'], 'auto');
-    if (breakdown !== 'auto') c.calendarBreakdown = breakdown;
+    const calendarBreakdowns: NonNullable<ExplorerViewConfig['calendarBreakdowns']> = {};
+    const legacy = q.one(`${prefix}.by`);
+    if (validCalendarBreakdown(c.calendarMetric, legacy)) calendarBreakdowns[c.calendarMetric] = legacy;
+    else if (legacy !== null && legacy !== 'auto') q.warning = true;
+    for (const activity of ACTIVITY_TYPES) {
+      const breakdown = q.one(`${prefix}.by.${activity}`);
+      if (validCalendarBreakdown(activity, breakdown)) calendarBreakdowns[activity] = breakdown;
+      else if (breakdown !== null) q.warning = true;
+    }
+    c.calendarBreakdowns = calendarBreakdowns;
     return configureExplorer(c);
   }
   c.xDim = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
