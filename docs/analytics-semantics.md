@@ -452,10 +452,28 @@ use the same shorthand.
 
 The timestamp rules apply separately. **Media** shows the number each
 checkbox would add or remove given the other draft choices. Group file
-formats by media type, copy status and clock-reset status once, then
+formats by shoot, media type, copy status and clock-reset status once, then
 recompute the draft in memory. A flagged copy qualifies only when both
 boxes are checked and contributes once. Apply commits all Media choices
 together as one filter.
+
+**Shoots / Folders** uses the same shoot name as Travel. If a relative path
+ends in a date folder such as `2026-05-03`, LRStat uses its parent when
+available. Otherwise it uses the first path component, falling back to the
+root name for an empty path. Folders with the same shoot name count together.
+Choose **All shoots / folders** to keep the rest of the Media choices.
+
+**Ratings & Tags** accepts one keyword and one collection alongside the
+rating, flag and color choices. Each selected field must match. When the
+picker opens, count each item once per distinct name in each list. Show
+alternatives with the other filters applied. If another field changes
+during editing, hide the affected counts until Apply. The matching total
+continues to preview the whole draft.
+
+Search covers every shoot, keyword and collection, including names beyond
+the first page. Selecting a bar in Travel or Culling updates the same
+picker as an existing `shoot`, `kw` or `col` link. Use the corresponding
+**All** option to clear a single field, even for an unavailable name.
 
 The filter summary shows one icon per applied filter, in picker order.
 Use ` / ` between filters in both the row and its tooltip. A middle dot

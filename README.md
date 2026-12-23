@@ -23,7 +23,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
 - **Live Cleanup Rules:** Normalize noisy camera model names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override crop factors for each camera model—via a live DuckDB `photos_clean` table with no re-ingest required.
-- **Global Filters & Themes:** Sticky filter bar (dates, **Camera Specs** for sensor format / camera type / lens mount, camera models, lenses, locations, ratings, edits, media) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
+- **Global Filters & Themes:** Sticky filter bar (dates, **Camera Specs** for sensor format / camera type / lens mount, camera models, lenses, locations, **Ratings & Tags**, edits, media) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
 
 ---
 
@@ -89,6 +89,13 @@ comparison. **Try Sample Catalog** opens Overview from a fresh welcome page.
 A regular link uses the catalog and workspace in the browser that opens it.
 If the browser has no catalog, import one to continue from the bookmark.
 Custom Board layouts and cleanup rules stay in the local workspace.
+
+Choose a shoot under **Media → Shoots / Folders**. To filter videos by
+extension, choose **Videos only** or **Photos + Videos** and select formats
+such as MP4 or MOV. **Ratings & Tags** lets you combine a keyword and a
+collection with ratings, flags and color labels. Search finds names beyond
+the first page. Selections from Travel and Culling appear in the same
+filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
 
 Open **Saved filters** in the catalog filter bar to name and save the current
 filters. To reuse a set, choose it under **Load saved filters** and click

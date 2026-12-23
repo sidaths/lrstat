@@ -259,6 +259,7 @@ export interface FilterOptions {
   lensTraits: { value: string; count: number }[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
+  shoots: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
   gpsCounts: {
     all: number;
@@ -310,6 +311,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     lensTraits: [],
     countries: [],
     fileFormats: [],
+    shoots: [],
     colorLabels: [],
     gpsCounts: { all: 0, withGps: 0, withoutGps: 0, offlineGps: 0 },
     mediaFacetRows: [],
@@ -1379,6 +1381,30 @@ export class DuckDbEngine {
     );
   }
 
+  // Leave the two list expansions off the global refresh path.
+  async queryTagOptions(filters: GlobalFilters) {
+    if (!this.hasData) return { keywords: [], collections: [] };
+    const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
+    // Expand each membership list independently. Equal display names in
+    // different Lightroom hierarchies still match an item only once.
+    const membershipOptions = (field: 'keyword' | 'collection') => {
+      const column = field + 's';
+      const condition = buildFacetCondition(filters, { [field]: null });
+      return this.facetRows<{ value: string; count: number }>(
+        `SELECT value, COUNT(*) FILTER (WHERE matches) AS count
+         FROM (
+           SELECT UNNEST(list_distinct(${column})) AS value, ${condition} AS matches
+           FROM photos_clean WHERE ${baseScope} AND len(${column}) > 0
+         ) WHERE value != '' GROUP BY value ORDER BY count DESC, value ASC`,
+        'filterOpts:' + column
+      );
+    };
+    const [keywords, collections] = await Promise.all([
+      membershipOptions('keyword'), membershipOptions('collection'),
+    ]);
+    return { keywords, collections };
+  }
+
   async queryFilterOptions(
     filters: GlobalFilters = createDefaultFilters()
   ): Promise<FilterOptions> {
@@ -1447,6 +1473,7 @@ export class DuckDbEngine {
         excludeVirtualCopies: false,
         fileFormats: [],
         fileFormatsMatchNone: false,
+        shootName: null,
       });
 
       const featureSelectSql = EDIT_FEATURE_DEFS.filter(d => !d.sourceColumn || this.rawColumns.has(d.sourceColumn)).map(
@@ -1499,11 +1526,11 @@ export class DuckDbEngine {
           'filterOpts:countries'
         ),
         this.facetRows<MediaFacetRow>(
-          `SELECT file_format AS format, is_video AS isVideo,
+          `SELECT file_format AS format, shoot_name AS shootName, is_video AS isVideo,
                   is_virtual_copy AS isVirtualCopy, suspected_clock_reset AS clockReset,
                   COUNT(*) FILTER (WHERE ${mediaCond}) AS count
            FROM photos_clean WHERE ${mediaScope}
-           GROUP BY file_format, is_video, is_virtual_copy, suspected_clock_reset`,
+           GROUP BY file_format, shoot_name, is_video, is_virtual_copy, suspected_clock_reset`,
           'filterOpts:fileFormats'
         ),
         this.facetRows<{ value: string; count: number }>(

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { compressYearRuns } from '../dateFilters';
 import {
   bulkUpdateShown,
-  checkboxCountsCurrent,
+  sectionCountsCurrent,
   checkboxRows,
   checkboxValue,
   computeDateDecades,
@@ -140,15 +140,15 @@ describe('checkbox rows with no matches', () => {
   it('trusts static counts only while the other restrictions still apply', () => {
     const applied = { countries: checkboxValue([], false), offline: { kind: 'toggle' as const, checked: true } };
     const draft = { ...applied, countries: checkboxValue(['Japan'], false) };
-    expect(checkboxCountsCurrent(countries, draft, applied)).toBe(true);
-    expect(checkboxCountsCurrent(countries, {
+    expect(sectionCountsCurrent(countries, draft, applied)).toBe(true);
+    expect(sectionCountsCurrent(countries, {
       ...draft, offline: { kind: 'toggle', checked: false },
     }, applied)).toBe(false);
     const edits = createDefaultDropdownValue(ALTERNATIVE_SECTIONS);
     const changed = selectRadioOption(ALTERNATIVE_SECTIONS, edits, 'status', 'unedited');
     const features = ALTERNATIVE_SECTIONS[1];
     if (features.kind !== 'checkbox') throw new Error('Expected edit type checkboxes');
-    expect(checkboxCountsCurrent(features, changed, edits)).toBe(true);
+    expect(sectionCountsCurrent(features, changed, edits)).toBe(true);
   });
 });
 

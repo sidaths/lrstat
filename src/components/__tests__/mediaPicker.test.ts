@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { createEmptyFilterOptions } from '../../lib/duckdbEngine';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
-import { createDefaultDropdownValue } from '../../lib/filterDropdownState';
+import { createDefaultDropdownValue, resolveSearchEnter } from '../../lib/filterDropdownState';
 import type { GlobalFilters } from '../../types/photo';
 import { GlobalFilterBar } from '../GlobalFilterBar';
 import { mediaPicker } from '../mediaPicker';
@@ -29,6 +29,16 @@ it('keeps both inclusions in one Media selection without extra filter rows', () 
   expect(both).not.toContain('1 Jan 1970');
 });
 
+it('summarizes file formats, shoots, and tags in their pickers without extra filter rows', () => {
+  const active = render({
+    fileFormats: ['RAW'], shootName: 'Root', ratings: [5], keyword: 'Travel', collection: 'Portfolio',
+  });
+  expect(active).toContain('Media: RAW · Shoot: Root');
+  expect(active).toContain('Ratings &amp; Tags: 5 ★ · Keyword: Travel · Collection: Portfolio');
+  expect(active).toContain('2 active filters');
+  expect(active).not.toContain('filter-chips');
+});
+
 it('clears only the irrelevant clock choice on applying Photos only and resets both on Clear', () => {
   const filters = { ...createDefaultFilters(), media: 'all' as const, excludeVirtualCopies: false,
     includeSuspectedClockResets: true, fileFormats: ['RAW'], ratings: [5] };
@@ -48,7 +58,9 @@ it('clears only the irrelevant clock choice on applying Photos only and resets b
 it('keeps a selected format editable if its only record is a virtual copy', () => {
   const picker = mediaPicker(createDefaultFilters(), {
     ...createEmptyFilterOptions(),
-    mediaFacetRows: [{ format: 'RAW', isVideo: false, isVirtualCopy: true, clockReset: false, count: 1 }],
+    mediaFacetRows: [{
+      format: 'RAW', shootName: 'Root', isVideo: false, isVirtualCopy: true, clockReset: false, count: 1,
+    }],
   }, true);
   const draft = {
     ...picker.value, formats: { kind: 'checkbox' as const, mode: 'custom' as const, selected: ['RAW'] },
@@ -59,4 +71,42 @@ it('keeps a selected format editable if its only record is a virtual copy', () =
     options: [{ value: 'RAW', count: 0 }],
   });
   expect(picker.deriveDraft({ ...draft, copies: { kind: 'toggle', checked: true } }).matching).toBe(1);
+});
+
+it('keeps a missing shoot editable and clears a shoot independently of formats', () => {
+  const filters = { ...createDefaultFilters(), shootName: 'Missing', fileFormats: ['RAW'] };
+  const picker = mediaPicker(filters, {
+    ...createEmptyFilterOptions(),
+    mediaFacetRows: [{
+      format: 'RAW', shootName: 'all', isVideo: false, isVirtualCopy: false, clockReset: false, count: 1,
+    }],
+  }, true);
+  const { sections, matching } = picker.deriveDraft(picker.value);
+  expect(sections.at(-1)).toMatchObject({
+    id: 'shoots',
+    options: expect.arrayContaining([
+      { value: '', label: 'All shoots / folders' },
+      { value: 'all', label: 'all', count: 1 },
+      { value: 'Missing', label: 'Missing (unavailable)', count: 0 },
+    ]),
+  });
+  expect(matching).toBe(0);
+  const shoots = createDefaultDropdownValue(sections).shoots;
+  expect(picker.apply({ ...picker.value, shoots })).toEqual({ ...filters, shootName: null });
+  const draft = { ...picker.value, shoots: { kind: 'radio' as const, value: 'all' } };
+  expect(picker.apply(draft)).toEqual({ ...filters, shootName: 'all' });
+  expect(picker.deriveDraft(draft).matching).toBe(1);
+});
+
+it('keeps ambiguous format and folder search results open for an explicit choice', () => {
+  const picker = mediaPicker(createDefaultFilters(), {
+    ...createEmptyFilterOptions(),
+    mediaFacetRows: [{
+      format: 'RAW', shootName: 'RAW', isVideo: false, isVirtualCopy: false, clockReset: false, count: 1,
+    }],
+  }, true);
+  const { sections } = picker.deriveDraft(picker.value);
+  expect(resolveSearchEnter(sections, picker.value, 'RAW')).toEqual({
+    applied: false, nextValue: picker.value,
+  });
 });

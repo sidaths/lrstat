@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useCallback, useId, useMemo } from 'react';
 import { X } from 'lucide-react';
 import {
   formatActiveFilterMergeWarning,
@@ -8,9 +8,11 @@ import type { ModelBrands } from '../lib/gearBrands';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import {
   checkboxValue,
+  sectionCountsCurrent,
   gearSelection,
   resolveCheckbox,
   isDropdownValueActive,
+  type CheckboxSectionConfig,
   type FilterDropdownValue,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
@@ -28,6 +30,7 @@ import type {
 } from '../types/photo';
 import { ExposureFilter, exposureSummary } from './ExposureFilter';
 import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
+import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
 import { mediaPicker } from './mediaPicker';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
@@ -44,6 +47,11 @@ interface GlobalFilterBarProps {
 }
 
 const STAR_VALUES = [5, 4, 3, 2, 1, 0] as const;
+const RATING_DEFAULT_SUMMARY = 'All ratings & tags';
+const TAG_FIELDS = [
+  { id: 'keywords', label: 'Keywords' },
+  { id: 'collections', label: 'Collections' },
+] as const;
 
 const PICK_OPTIONS: { value: Exclude<PickFilter, 'all'>; label: string }[] = [
   { value: 'picked', label: 'Picked' },
@@ -626,10 +634,10 @@ export function GlobalFilterBar({
     filters.locationBounds,
   ]);
 
-  // 5. Rating (Star ratings + Pick flags + Color labels)
+  // 5. Ratings & Tags
   const showColors = options.colorLabels.length > 0 || filters.colorLabels.length > 0 || filters.colorLabelsMatchNone;
-  const ratingSections = useMemo<FilterSectionConfig[]>(() => {
-    const secs: FilterSectionConfig[] = [
+  const ratingCheckboxes = useMemo<CheckboxSectionConfig[]>(() => {
+    const secs: CheckboxSectionConfig[] = [
       {
         id: 'stars',
         kind: 'checkbox',
@@ -671,6 +679,12 @@ export function GlobalFilterBar({
     return secs;
   }, [options.colorLabels, options.pickCounts, options.ratingCounts, showColors]);
 
+  // Inline reset and the active summary work before opening the picker.
+  const ratingSections = [
+    ...ratingCheckboxes,
+    ...TAG_FIELDS.map(({ id, label }) => catalogRadioSection(id, label, [], false)),
+  ];
+
   const ratingValue = useMemo<FilterDropdownValue>(() => {
     const hasMinimum = filters.ratings.length === 0 && filters.minRating > 0;
     const ratings = hasMinimum
@@ -681,14 +695,18 @@ export function GlobalFilterBar({
     const res: FilterDropdownValue = {
       stars: checkboxValue(ratings.map(String), ratingsMatchNone),
       flags: checkboxValue(picks, filters.picksMatchNone),
+      keywords: { kind: 'radio', value: filters.keyword ?? '' },
+      collections: { kind: 'radio', value: filters.collection ?? '' },
     };
     if (showColors) {
       res.colorLabels = checkboxValue(filters.colorLabels, filters.colorLabelsMatchNone);
     }
     return res;
   }, [
+    filters.collection,
     filters.colorLabels,
     filters.colorLabelsMatchNone,
+    filters.keyword,
     filters.minRating,
     filters.pick,
     filters.picks,
@@ -697,6 +715,30 @@ export function GlobalFilterBar({
     filters.ratingsMatchNone,
     showColors,
   ]);
+
+  const loadRatingOptions = useCallback(async () => {
+    // Ratings and existing choices remain editable if the tag lists fail.
+    const tags = await duckdbEngine.queryTagOptions(filters).catch(() => null);
+    return (draft: FilterDropdownValue) => {
+      // The footer previews the whole draft. Suppress counts for a field
+      // when a sibling changed since the options were queried.
+      const sections: FilterSectionConfig[] = ratingCheckboxes.map(section =>
+        countsStatus === 'ready' && sectionCountsCurrent(section, draft, ratingValue)
+          ? section
+          : { ...section, options: section.options.map(opt => ({ ...opt, count: undefined })) }
+      );
+      for (const { id, label } of TAG_FIELDS) {
+        const selected = resolveCatalogRadio(ratingValue[id]);
+        if (!tags?.[id].length && !selected) continue;
+        const choices = tags?.[id] ?? (selected ? [{ value: selected }] : []);
+        sections.push(catalogRadioSection(id, label, choices, sectionCountsCurrent({ id }, draft, ratingValue)));
+      }
+      return {
+        sections,
+        warning: tags ? undefined : 'Could not load keywords and collections. Reopen the filter to try again.',
+      };
+    };
+  }, [countsStatus, filters, ratingCheckboxes, ratingValue]);
 
   const applyRatingDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const stars = resolveCheckbox(draft.stars);
@@ -717,6 +759,8 @@ export function GlobalFilterBar({
       picksMatchNone: flags.matchNone,
       colorLabels,
       colorLabelsMatchNone,
+      keyword: resolveCatalogRadio(draft.keywords),
+      collection: resolveCatalogRadio(draft.collections),
     };
   };
 
@@ -755,11 +799,15 @@ export function GlobalFilterBar({
     } else if (filters.colorLabels.length > 1) {
       parts.push(`${filters.colorLabels.length} colors`);
     }
+    if (filters.keyword) parts.push(`Keyword: ${filters.keyword}`);
+    if (filters.collection) parts.push(`Collection: ${filters.collection}`);
 
-    return parts.length > 0 ? parts.join(' · ') : 'All ratings';
+    return parts.length > 0 ? parts.join(' · ') : RATING_DEFAULT_SUMMARY;
   }, [
+    filters.collection,
     filters.colorLabels,
     filters.colorLabelsMatchNone,
+    filters.keyword,
     filters.minRating,
     filters.pick,
     filters.picks,
@@ -878,24 +926,6 @@ export function GlobalFilterBar({
     crossFilterChips.push({
       icon: 'lens-specs', label: `Focal (Actual): ${filters.focalLengthBucket}`,
       clear: () => patch({ focalLengthBucket: null }),
-    });
-  }
-  if (filters.keyword) {
-    crossFilterChips.push({
-      icon: 'keyword', label: `Keyword: ${filters.keyword}`,
-      clear: () => patch({ keyword: null }),
-    });
-  }
-  if (filters.collection) {
-    crossFilterChips.push({
-      icon: 'collection', label: `Collection: ${filters.collection}`,
-      clear: () => patch({ collection: null }),
-    });
-  }
-  if (filters.shootName) {
-    crossFilterChips.push({
-      icon: 'location', label: `Shoot: ${filters.shootName}`,
-      clear: () => patch({ shootName: null }),
     });
   }
   if (filters.onlyHdr) {
@@ -1055,14 +1085,16 @@ export function GlobalFilterBar({
       />
 
       <SearchableFilterDropdown
+        key={`rating-${revision}`}
         id="rating"
-        label="Ratings"
-        headerLabel="Ratings"
-        defaultSummary="All ratings"
+        label="Ratings & Tags"
+        headerLabel="Ratings & Tags"
+        defaultSummary={RATING_DEFAULT_SUMMARY}
         summary={ratingSummary}
         sections={ratingSections}
+        loadDraftOptions={loadRatingOptions}
         value={ratingValue}
-        searchPlaceholder="Search ratings, flags, or labels..."
+        searchPlaceholder="Search ratings or tags..."
         onApply={(d) => onChange(applyRatingDraft(d))}
         getDraftCount={(d) => duckdbEngine.queryFilterCount(applyRatingDraft(d))}
       />
@@ -1089,7 +1121,7 @@ export function GlobalFilterBar({
         sections={media.sections}
         value={media.value}
         deriveDraft={media.deriveDraft}
-        searchPlaceholder="Search media or file formats..."
+        searchPlaceholder="Search formats or folders..."
         onApply={draft => onChange(media.apply(draft))}
       />
     </FilterBarLayout>

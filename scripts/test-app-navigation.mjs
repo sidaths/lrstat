@@ -1411,6 +1411,11 @@ for (const [dimension, title, filter] of [
       await page.waitForFunction(({ filter, selected }) =>
         new URLSearchParams(location.hash.split('?')[1]).get(filter) === selected, { filter, selected });
       assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), null);
+      const bar = page.getByRole('search', { name: 'Catalog filters' });
+      assert.equal(await bar.locator('.chip').count(), 0);
+      const label = dimension === 'keyword' ? 'Keyword' : 'Collection';
+      const summary = selected ? label + ': ' + selected : 'All ratings & tags';
+      assert.equal(await bar.locator('[data-filter-id="rating"] .sfd-trigger-label').textContent(), summary);
     }
 
     await button(page, `Open ${title} in Chart Explorer`).click();
@@ -3060,12 +3065,12 @@ test('Exposure retries on reopening and ignores a late result from a cancelled l
     };
   });
   await trigger.click();
-  await picker.getByText('Loading exposure ranges…').waitFor();
+  await picker.getByText('Loading exposure options…').waitFor();
   assert.equal(await picker.getByRole('checkbox').count(), 0);
   assert.equal(await button(picker, 'Apply').isDisabled(), true);
   await button(picker, 'Cancel').click();
   await trigger.click();
-  await picker.getByText('Could not load exposure ranges. Reopen the filter to try again.').waitFor();
+  await picker.getByText('Could not load exposure options. Reopen the filter to try again.').waitFor();
   assert.equal(await button(picker, 'Apply').isDisabled(), true);
   assert.equal(await button(picker, 'Clear filter').isDisabled(), true);
   await button(picker, 'Cancel').click();
@@ -3323,6 +3328,107 @@ test('a saved VIDEO selection can be narrowed to a recorded video extension', as
   await button(page, 'Media: Photos + Videos · MP4').waitFor();
   assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('file'), 'MP4');
   await total(page, '132');
+});
+
+test('Media searches every shoot, combines it with a video format and clears just the shoot', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const shoots = picker.getByRole('radiogroup', { name: 'Shoots / Folders' });
+  await button(bar, 'Media: Photos only').click();
+  await picker.getByRole('radio', { name: /^Videos only/ }).check();
+  await picker.getByRole('checkbox', { name: 'MP4 132', exact: true }).check();
+  await picker.getByText('132 matching', { exact: true }).waitFor();
+  const more = button(shoots, 'Show more shoots / folders');
+  await more.waitFor();
+  const shown = await shoots.getByRole('radio').count();
+  await more.click();
+  assert.ok(await shoots.getByRole('radio').count() > shown);
+  const choice = shoots.getByRole('radio', { name: '2026.12 Munich 1', exact: true });
+  assert.equal(await choice.count(), 0);
+  await picker.getByRole('textbox').fill('2026.12 Munich');
+  await choice.check();
+  await picker.getByText('1 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  await total(page, '1');
+  const parameters = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(parameters().get('file'), 'MP4');
+  assert.equal(parameters().get('shoot'), '2026.12 Munich');
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await page.reload();
+  await total(page, '1');
+  await button(bar, 'Media: Videos only · MP4 · Shoot: 2026.12 Munich').click();
+  assert.ok(await choice.isChecked());
+  assert.equal(await shoots.getByRole('radio').count(), shown);
+  await shoots.getByRole('radio', { name: 'All shoots / folders' }).check();
+  await button(picker, 'Apply').click();
+  await total(page, '132');
+  await button(bar, 'Media: Videos only · MP4').waitFor();
+  assert.equal(parameters().has('shoot'), false);
+});
+
+test('Ratings & Tags combines a keyword and collection and restores a missing value', async t => {
+  const page = await start(t, '?perf=1#/overview?sample=1&kw=MissingKeyword');
+  await total(page, '0');
+  const tagQueries = () => page.evaluate(() => window.__lrstatPerf.getReport().queries
+    .map(q => q.name).filter(name => name === 'filterOpts:keywords' || name === 'filterOpts:collections'));
+  assert.deepEqual(await tagQueries(), []);
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
+  await button(bar, 'Ratings & Tags: Keyword: MissingKeyword').click();
+  await picker.getByRole('radio', { name: 'MissingKeyword (unavailable) 0', exact: true, checked: true }).waitFor();
+  const search = picker.getByRole('textbox');
+  await search.fill('golden hour');
+  await picker.getByRole('radio', { name: 'golden hour 342', exact: true }).check();
+  await search.fill('Travel Highlights');
+  await picker.getByRole('radio', { name: 'Travel Highlights', exact: true }).check();
+  await picker.getByText('12 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  await total(page, '12');
+  assert.deepEqual((await tagQueries()).sort(), ['filterOpts:collections', 'filterOpts:keywords']);
+  const applied = button(bar, 'Ratings & Tags: Keyword: golden hour · Collection: Travel Highlights');
+  await applied.waitFor();
+  assert.equal(await bar.locator('.chip').count(), 0);
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('kw'), 'golden hour');
+  assert.equal(params.get('col'), 'Travel Highlights');
+  await applied.click();
+  await picker.getByRole('radio', { name: 'All keywords' }).check();
+  await button(picker, 'Apply').click();
+  await total(page, '132');
+  await button(bar, 'Ratings & Tags: Collection: Travel Highlights').waitFor();
+  await page.goBack();
+  await applied.waitFor();
+  await button(bar, 'Reset ratings & tags filter').click();
+  await total(page, '3,415');
+  assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('a failed tag lookup keeps ratings and the current keyword editable and retries on reopen', async t => {
+  const page = await start(t, '#/overview?sample=1&kw=golden+hour');
+  await total(page, '342');
+  await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryTagOptions.bind(db);
+    db.queryTagOptions = async () => {
+      db.queryTagOptions = query;
+      throw new Error('Simulated tag query failure');
+    };
+  });
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
+  await button(page, 'Ratings & Tags: Keyword: golden hour').click();
+  await picker.getByText('Could not load keywords and collections.', { exact: false }).waitFor();
+  await picker.getByRole('radio', { name: 'golden hour', exact: true, checked: true }).waitFor();
+  await picker.getByRole('checkbox', { name: /^5 ★/ }).check();
+  await button(picker, 'Apply').click();
+  const trigger = button(page, 'Ratings & Tags: 5 ★ · Keyword: golden hour');
+  await trigger.click();
+  await picker.getByRole('radiogroup', { name: 'Collections' }).waitFor();
+  await picker.getByRole('radio', { name: 'All keywords' }).check();
+  await button(picker, 'Apply').click();
+  await button(page, 'Ratings & Tags: 5 ★').waitFor();
+  assert.equal(hash(page), '#/overview?sample=1&r=5');
 });
 
 test('lens search includes zero counts and restores the preceding disclosure state', async t => {
@@ -3585,7 +3691,7 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   const controls = bar.locator('.filter-controls');
   const disclosure = bar.locator('.filter-disclosure');
   const reset = button(bar, 'Reset all filters');
-  const keyword = button(bar, 'Remove Keyword: MissingKeyword filter');
+  const keyword = button(bar, 'Ratings & Tags: Keyword: MissingKeyword');
   const warning = bar.getByText(/These camera exclusions have no effect/);
   const media = button(controls, 'Media: Photos + Videos · Clock resets');
   const focus = page.locator(':focus');
@@ -3667,7 +3773,7 @@ for (const width of [320, 1440]) {
     const show = button(actions, 'Show filters');
     const hide = button(actions, 'Hide filters');
     const disclosure = width === 320 ? show : hide;
-    await button(controls, 'Ratings: Picked').waitFor();
+    await button(controls, 'Ratings & Tags: Picked').waitFor();
     await disclosure.waitFor();
     assert.equal(await pin.getAttribute('aria-pressed'), 'true');
     const [resetBox, pinBox, disclosureBox] = await Promise.all(
@@ -3763,12 +3869,12 @@ for (const width of [320, 1440]) {
     assert.equal(hash(page), applied);
 
     if (width === 320) {
-      await button(controls, 'Ratings: Picked').tap();
-      const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+      await button(controls, 'Ratings & Tags: Picked').tap();
+      const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
       await button(picker, 'Clear filter').tap();
       await button(picker, 'Apply').tap();
       await total(page, '3,415');
-      await button(controls, 'Ratings: All ratings').and(page.locator(':focus')).waitFor();
+      await button(controls, 'Ratings & Tags: All ratings & tags').and(page.locator(':focus')).waitFor();
       assert.equal(hash(page), '#/overview?sample=1');
       await hide.tap();
     } else {
@@ -3804,9 +3910,9 @@ test('pinned filters open on hover and let the pointer reach the picker without 
   const row = bar.locator('.filter-summary');
   const pin = button(bar, 'Pin filter summary');
   const naturalPinTop = (await pin.boundingBox()).y;
-  const rating = button(bar, 'Ratings: All ratings');
-  const pickedRating = button(bar, 'Ratings: Picked');
-  const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+  const rating = button(bar, 'Ratings & Tags: All ratings & tags');
+  const pickedRating = button(bar, 'Ratings & Tags: Picked');
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
   const show = button(bar, 'Show filters');
   await page.mouse.move(1, 1);
   await page.evaluate(() => window.scrollTo(0, 800));
@@ -3820,7 +3926,7 @@ test('pinned filters open on hover and let the pointer reach the picker without 
   await show.waitFor();
   await pickedRating.waitFor({ state: 'hidden' });
   await row.hover();
-  await button(bar, 'Reset ratings filter').click();
+  await button(bar, 'Reset ratings & tags filter').click();
   await rating.waitFor();
   assert.doesNotMatch(hash(page), /pick=/);
   await page.mouse.move(1, 1);
@@ -3858,7 +3964,7 @@ test('pinned filters open on hover and let the pointer reach the picker without 
   assert.ok(Math.abs((await pin.boundingBox()).y - floatingPinTop - 4) <= 1);
   await page.evaluate(() => window.scrollTo(0, 0));
   await button(bar, 'Hide filters').waitFor();
-  await button(bar, 'Ratings: Picked').waitFor();
+  await button(bar, 'Ratings & Tags: Picked').waitFor();
 });
 
 test('hidden pinned filters ignore hover and open on demand without changing the inline layout', async t => {
@@ -3867,7 +3973,7 @@ test('hidden pinned filters ignore hover and open on demand without changing the
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const show = button(bar, 'Show filters');
   const hide = button(bar, 'Hide filters');
-  const rating = button(bar, 'Ratings: All ratings');
+  const rating = button(bar, 'Ratings & Tags: All ratings & tags');
   await hide.click();
   await page.evaluate(() => window.scrollTo(0, 800));
   const row = bar.locator('.filter-summary[data-docked="true"]');
@@ -3881,7 +3987,7 @@ test('hidden pinned filters ignore hover and open on demand without changing the
   const scrollY = await page.evaluate(() => window.scrollY);
   await show.click();
   await rating.click();
-  const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
   await picker.waitFor();
   await page.keyboard.press('Escape');
   await picker.waitFor({ state: 'hidden' });
@@ -4147,9 +4253,9 @@ test('phone filters preserve the draft, active order, focus and history', async 
   assert.equal(await disclosure.innerText(), 'Hide');
   assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
   assert.equal(await bar.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
-  const ratings = page.getByRole('dialog', { name: 'Ratings filter' });
-  const rating = summary => button(bar, 'Ratings: ' + summary);
-  await rating('All ratings').tap();
+  const ratings = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
+  const rating = summary => button(bar, 'Ratings & Tags: ' + summary);
+  await rating('All ratings & tags').tap();
   await ratings.getByRole('checkbox', { name: /^Picked/ }).check();
   assert.equal(await bar.locator('.filter-bar-count').count(), 0);
   assert.doesNotMatch(hash(page), /pick=/);
@@ -4257,17 +4363,16 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await page.setViewportSize({ width: 320, height: 844 });
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const labels = () => bar.locator('.sfd-box:visible').evaluateAll(boxes => boxes.map(box => box.dataset.filterId));
-  await bar.getByText('5 active', { exact: true }).waitFor();
+  await bar.getByText('4 active', { exact: true }).waitFor();
   assert.deepEqual(await labels(), ['camera', 'lens-specs', 'rating', 'media']);
   await button(bar, 'Camera Models: All cameras · 1 excluded').waitFor();
   await button(bar, 'Lens Specs: No specs (0)').waitFor();
-  await button(bar, 'Ratings: Picked').waitFor();
+  await button(bar, 'Ratings & Tags: Picked · Keyword: ' + keyword).waitFor();
   const media = button(bar, 'Media: Photos + Videos · Virtual copies · Clock resets');
   await media.waitFor();
   assert.match(await media.getAttribute('title'), /Photos \+ Videos · Virtual copies · Clock resets/);
   await button(bar, 'Remove Exclude camera · ' + camera + ' filter').waitFor();
-  await button(bar, 'Remove Keyword: ' + keyword + ' filter').waitFor();
-  assert.equal(await bar.locator('.chip').count(), 2);
+  assert.equal(await bar.locator('.chip').count(), 1);
   await bar.getByText(/These camera exclusions have no effect/).waitFor();
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });

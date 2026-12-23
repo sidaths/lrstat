@@ -6,6 +6,7 @@ import type { FilterOptions } from '../lib/duckdbEngine';
 import { deriveMediaCounts } from '../lib/mediaFacets';
 import { ALL_VIDEO_FORMATS, canFilterClockResets } from '../lib/sqlQueryBuilder';
 import type { GlobalFilters, MediaFilter } from '../types/photo';
+import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
 
 const mediaLabels: Record<MediaFilter, string> = {
   photos: 'Photos only', all: 'Photos + Videos', videos: 'Videos only',
@@ -23,6 +24,7 @@ function mediaSummary(filters: GlobalFilters) {
   if (filters.fileFormatsMatchNone) parts.push('No formats (0)');
   else if (filters.fileFormats.length === 1) parts.push(formatLabel(filters.fileFormats[0]));
   else if (filters.fileFormats.length > 1) parts.push(`${filters.fileFormats.length} formats`);
+  if (filters.shootName) parts.push(`Shoot: ${filters.shootName}`);
   return parts.join(' · ') || mediaLabels.photos;
 }
 
@@ -32,6 +34,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     copies: { kind: 'toggle', checked: !filters.excludeVirtualCopies },
     clockResets: { kind: 'toggle', checked: filters.includeSuspectedClockResets },
     formats: checkboxValue(filters.fileFormats, filters.fileFormatsMatchNone),
+    shoots: { kind: 'radio', value: filters.shootName ?? '' },
   };
 
   function apply(draft: FilterDropdownValue): GlobalFilters {
@@ -44,6 +47,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
       includeSuspectedClockResets: clockResets?.kind === 'toggle' && clockResets.checked,
       fileFormats: selected,
       fileFormatsMatchNone: matchNone,
+      shootName: resolveCatalogRadio(draft.shoots),
     };
     if (!canFilterClockResets(next)) next.includeSuspectedClockResets = false;
     return next;
@@ -76,6 +80,9 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
         value, label: formatLabel(value), count: countsReady ? count : undefined,
       })),
     });
+    if (counts.shoots.length || filters.shootName || next.shootName) {
+      sections.push(catalogRadioSection('shoots', 'Shoots / Folders', counts.shoots, countsReady));
+    }
     return sections;
   }
 
@@ -85,7 +92,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     // even if the draft has just unchecked it.
     const counts = deriveMediaCounts(options.mediaFacetRows, next, filters.fileFormats.includes(ALL_VIDEO_FORMATS));
     return {
-      // Changing a checkbox can remove the only row for a selected format.
+      // Keep any format or shoot selected earlier in the draft editable.
       sections: withMissingSelections(sectionsFor(next, counts), draft),
       matching: countsReady ? counts.mediaCounts[next.media] : undefined,
     };

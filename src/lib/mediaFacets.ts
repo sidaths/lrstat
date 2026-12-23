@@ -3,6 +3,7 @@ import { ALL_VIDEO_FORMATS, canFilterClockResets } from './sqlQueryBuilder';
 
 export interface MediaFacetRow {
   format: string;
+  shootName: string;
   isVideo: boolean;
   isVirtualCopy: boolean;
   clockReset: boolean;
@@ -11,14 +12,20 @@ export interface MediaFacetRow {
 
 type MediaSelection = Pick<GlobalFilters,
   'media' | 'excludeInvalidDates' | 'excludeVirtualCopies' | 'includeSuspectedClockResets'
-  | 'fileFormats' | 'fileFormatsMatchNone'
+  | 'fileFormats' | 'fileFormatsMatchNone' | 'shootName'
 >;
+
+function sortedOptions(counts: Map<string, number>) {
+  return [...counts].map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+}
 
 export function deriveMediaCounts(
   rows: readonly MediaFacetRow[], filters: MediaSelection, keepVideoAggregate = false,
 ) {
   const selectedFormats = new Set(filters.fileFormats);
   const allVideosSelected = selectedFormats.delete(ALL_VIDEO_FORMATS);
+  const shootCounts = new Map<string, number>();
   const formatCounts = new Map<string, number>();
   const mediaCounts: Record<MediaFilter, number> = { photos: 0, videos: 0, all: 0 };
   const showClockResets = canFilterClockResets(filters);
@@ -33,19 +40,25 @@ export function deriveMediaCounts(
     const matchesCopyPolicy = !row.isVirtualCopy || !filters.excludeVirtualCopies;
     const matchesClockPolicy = !row.clockReset || !excludesClockResets;
 
+    const matchesShoot = !filters.shootName || filters.shootName === row.shootName;
     const matchesFormat = !filters.fileFormatsMatchNone && (
       filters.fileFormats.length === 0 || selectedFormats.has(row.format) ||
       (allVideosSelected && row.isVideo)
     );
 
-    // Count eligible alternatives without the draft format restriction.
+    // Each list omits its own selection but respects the other draft
+    // choices. Keep eligible alternatives even when their count is zero.
     if (matchesCopyPolicy && matchesClockPolicy) {
       const count = matchesMedia ? row.count : 0;
-      formatCounts.set(row.format, (formatCounts.get(row.format) ?? 0) + count);
-      if (row.isVideo) allVideoFormatCount += count;
+      formatCounts.set(row.format, (formatCounts.get(row.format) ?? 0) + (matchesShoot ? count : 0));
+      if (matchesShoot && row.isVideo) allVideoFormatCount += count;
+      if (row.shootName) {
+        const previous = shootCounts.get(row.shootName) ?? 0;
+        shootCounts.set(row.shootName, previous + (matchesFormat ? count : 0));
+      }
     }
 
-    if (!matchesFormat) continue;
+    if (!matchesFormat || !matchesShoot) continue;
     if (matchesCopyPolicy && matchesClockPolicy) mediaCounts[media] += row.count;
     if (matchesMedia && matchesClockPolicy && row.isVirtualCopy) virtualCopyCount += row.count;
     if (matchesMedia && matchesCopyPolicy && showClockResets && row.clockReset) {
@@ -56,7 +69,9 @@ export function deriveMediaCounts(
   mediaCounts.all = mediaCounts.photos + mediaCounts.videos;
   // Show this overlapping option only when editing an existing aggregate selection.
   if (allVideosSelected || keepVideoAggregate) formatCounts.set(ALL_VIDEO_FORMATS, allVideoFormatCount);
-  const fileFormats = [...formatCounts].map(([value, count]) => ({ value, count }))
-    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
-  return { fileFormats, mediaCounts, suspectedClockResetCount, virtualCopyCount };
+  return {
+    fileFormats: sortedOptions(formatCounts),
+    shoots: sortedOptions(shootCounts),
+    mediaCounts, suspectedClockResetCount, virtualCopyCount,
+  };
 }

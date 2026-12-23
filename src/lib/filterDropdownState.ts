@@ -18,6 +18,8 @@ export interface RadioSectionConfig {
   clearedValue?: string;
   options: FilterOptionItem[];
   alternativeToSectionIds?: string[];
+  optionPageSize?: number;
+  showOnlyAction?: boolean;
 }
 
 export interface CheckboxSectionConfig {
@@ -94,8 +96,8 @@ export type FilterDropdownValue = Record<string, SectionValue>;
 
 // Static counts omit the field itself, both halves of a gear picker and
 // alternative edit status. Other draft changes can make a zero match again.
-export function checkboxCountsCurrent(
-  section: CheckboxSectionConfig,
+export function sectionCountsCurrent(
+  section: Pick<CheckboxSectionConfig, 'id' | 'gear' | 'clearsRadioSectionIds'>,
   draft: FilterDropdownValue,
   applied: FilterDropdownValue,
 ) {
@@ -140,9 +142,13 @@ export function withMissingSelections(
   value: FilterDropdownValue
 ): FilterSectionConfig[] {
   return sections.map(sec => {
+    if (sec.kind !== 'checkbox' && sec.kind !== 'radio') return sec;
     const v = value[sec.id];
-    if (sec.kind !== 'checkbox' || v?.kind !== 'checkbox') return sec;
-    const missing = new Set([...v.selected, ...(v.excluded ?? [])]);
+    const selected = sec.kind === 'checkbox' && v?.kind === 'checkbox'
+      ? [...v.selected, ...(v.excluded ?? [])]
+      : sec.kind === 'radio' && v?.kind === 'radio' && v.value !== sec.defaultValue
+        ? [v.value] : [];
+    const missing = new Set(selected);
     if (missing.size === 0) return sec;
     for (const option of sec.options) missing.delete(option.value);
     if (missing.size === 0) return sec;
@@ -603,13 +609,23 @@ export function resolveSearchEnter(
   }
 
   const matches = new Map<CheckboxSectionConfig, FilterOptionItem[]>();
+  const matchedRadios: { sectionId: string; optionValue: string }[] = [];
   for (const sec of sections) {
-    if (sec.kind !== 'checkbox') continue;
-    const items = sec.options.filter(opt => !opt.disabled && matchesSearch(opt, searchQuery));
-    if (items.length) matches.set(sec, items);
+    if (sec.kind === 'checkbox') {
+      const items = sec.options.filter(opt => !opt.disabled && matchesSearch(opt, searchQuery));
+      if (items.length) matches.set(sec, items);
+    } else if (sec.kind === 'radio') {
+      for (const opt of sec.options) {
+        if (!opt.disabled && matchesSearch(opt, searchQuery)) {
+          matchedRadios.push({ sectionId: sec.id, optionValue: opt.value });
+        }
+      }
+    }
   }
 
   if (matches.size > 0) {
+    // A search can find both a file format and a folder with the same name.
+    if (matchedRadios.length > 0) return { applied: false, nextValue: currentDraft };
     const gear = [...matches.keys()].some(sec => sec.gear);
     const next = gear ? createDefaultDropdownValue(sections) : { ...currentDraft };
     const matchedBrands = new Set<string>();
@@ -628,16 +644,6 @@ export function resolveSearchEnter(
       clearAlternativeRadios(sections, next, sec.clearsRadioSectionIds);
     }
     return { applied: true, nextValue: next };
-  }
-
-  const matchedRadios: { sectionId: string; optionValue: string }[] = [];
-  for (const sec of sections) {
-    if (sec.kind !== 'radio') continue;
-    for (const opt of sec.options) {
-      if (!opt.disabled && matchesSearch(opt, searchQuery)) {
-        matchedRadios.push({ sectionId: sec.id, optionValue: opt.value });
-      }
-    }
   }
 
   if (matchedRadios.length === 1) {
