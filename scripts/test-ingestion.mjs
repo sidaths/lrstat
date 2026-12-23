@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { tableFromIPC } from 'apache-arrow';
-import { readParquet } from 'parquet-wasm/node';
+import { tableFromIPC, tableToIPC } from 'apache-arrow';
+import { readParquet, Table, writeParquet } from 'parquet-wasm/node';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import * as SQLite from '@journeyapps/wa-sqlite';
@@ -239,17 +239,96 @@ async function download(page, name) {
   return readFile(await file.path());
 }
 
-async function checkCatalog(page) {
+async function checkCatalog(page, { source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true } = {}) {
   await page.getByText('1948–2024', { exact: true }).waitFor();
   const kpi = label => page.locator('.kpi-card').filter({ hasText: label }).locator('.kpi-value').innerText();
   assert.equal(await kpi('Total Shots'), '3');
   assert.equal(await kpi('Picked'), '1');
   assert.equal(await kpi('Median ISO'), '250');
-  await page.getByRole('button', { name: '8 items' }).click();
+  const coverage = page.getByRole('region', { name: 'Data completeness' });
+  const tile = (panel, name) => panel.locator('.catalog-info-item')
+    .filter({ has: page.getByText(name, { exact: true }) });
+  const valueFor = (panel, name) => tile(panel, name).locator('.catalog-info-value');
+  const detailFor = (panel, name) => tile(panel, name).locator('.catalog-info-sub');
+  await coverage.scrollIntoViewIfNeeded();
+  await coverage.getByText('3 selected photos · Tiny.lrcat', { exact: true }).waitFor();
+  for (const [name, share, detail] of [
+    ['Capture day and time', '66.7%', '2 timed · 3 dated'],
+    ['Camera model', '66.7%', '2 known · 1 missing'],
+    ['Lens', '33.3%', '1 known · 2 missing'],
+    ['Focal length', '66.7%', '2 known · 1 missing'],
+    ['35 mm equivalent', '33.3%', '1 known · 2 missing'],
+    ['Aperture', '66.7%', '2 known · 1 missing'],
+    ['Shutter speed', '66.7%', '2 known · 1 missing'],
+    ['GPS coordinates', '66.7%', '2 known · 1 missing'],
+    ['Exposure compensation', hasXmp ? '66.7%' : '0%', hasXmp ? '2 known · 1 missing' : '0 known · 3 missing'],
+    ['Estimated edit time', hasHistory ? '33.3%' : '0%', `${hasHistory ? '1 photo' : '0 photos'} · ≤2 min gaps`],
+    ['Recorded source size', '100%', '2 of 2 files · 9.01 PB'],
+  ]) {
+    await valueFor(coverage, name).getByText(share, { exact: true }).waitFor();
+    await detailFor(coverage, name).getByText(detail, { exact: true }).waitFor();
+  }
+  if (source === 'Lightroom import' && hasHistory && hasXmp && scanAt === undefined) {
+    const gps = tile(coverage, 'GPS coordinates');
+    const link = gps.getByRole('link', { name: 'GPS coordinates' });
+    await link.hover();
+    assert.equal(await link.evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+    // The value and subtext lie inside the tile's click target.
+    const bounds = await gps.boundingBox();
+    await gps.click({ position: { x: 20, y: bounds.height - 10 } });
+    await page.waitForURL('**/#/travel');
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  }
+  await coverage.getByRole('button', { name: 'Catalog Info' }).click();
   const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await info.getByText('Tiny.lrcat', { exact: true }).waitFor();
-  await info.getByText('test-schema', { exact: true }).waitFor();
-  await info.getByText('5 photos · 3 videos').waitFor();
+  await info.getByText('Database version test-schema', { exact: true }).waitFor();
+  await info.getByText('5 photos · 3 videos', { exact: true }).waitFor();
+  const scanDate = valueFor(info, 'Catalog Scan Date').locator('time');
+  await scanDate.waitFor();
+  const recordedScanAt = await scanDate.getAttribute('datetime');
+  assert.ok(Number.isFinite(Date.parse(recordedScanAt)));
+  if (scanAt !== undefined) assert.equal(recordedScanAt, scanAt);
+  await detailFor(info, 'Catalog Scan Date').getByText(source, { exact: true }).waitFor();
+  await detailFor(info, 'Scan Time').getByText(/^[\d,]+ items\/s$/).waitFor();
+  await valueFor(info, 'Included Locations').getByText('2', { exact: true }).waitFor();
+  await info.getByText('50.0% filled by LRStat · 6 unnamed', { exact: true }).waitFor();
+  await info.getByText(hasXmp ? '25.0% of items · 50.0% with altitude' : '25.0% of items · 0% with altitude',
+    { exact: true }).waitFor();
+  // Two distinct measured files, including the fixture's 64-bit byte count.
+  await valueFor(info, 'Recorded Source Size').getByText('9.01 PB', { exact: true }).waitFor();
+  await info.getByText('Median 4.50 PB per file', { exact: true }).waitFor();
+  await info.getByText(/^[\d,.]+ MB\/s scan rate$/).waitFor();
+  await valueFor(info, 'Item Stats').getByText('48 megapixels', { exact: true }).waitFor();
+  await detailFor(info, 'Item Stats').getByText('12.5s of video', { exact: true }).waitFor();
+  await valueFor(info, 'Editing Time').getByText(hasHistory ? '1m 30s' : 'Unavailable', { exact: true }).waitFor();
+  if (hasHistory) {
+    await detailFor(info, 'Editing Time').getByText('8 actions in Develop', { exact: true }).waitFor();
+    assert.match(await valueFor(info, 'Editing Time').getAttribute('title'), /2-minute maximum gap/);
+  }
+  assert.deepEqual(await info.locator('.catalog-info-label').allTextContents(), [
+    'Catalog File', 'Catalog Scan Date', 'Catalog Size', 'Snapshot Size', 'Items', 'Recorded Source Size',
+    'Scan Time', 'File-reader Bytes', 'With GPS', 'Included Locations', 'Item Stats', 'Editing Time',
+  ]);
+  assert.equal(await info.locator('details').count(), 0);
+
+  if (source === 'Lightroom import' && hasHistory && hasXmp) {
+    const desktop = page.viewportSize();
+    for (const viewport of [desktop, { width: 590, height: 720 }, { width: 320, height: 640 }]) {
+      await page.setViewportSize(viewport);
+      assert.ok(await info.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+        `Catalog Info fits ${viewport.width}px`);
+      const wrapped = await info.locator('.catalog-info-sub').evaluateAll(subtitles => subtitles.flatMap(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return new Set(Array.from(range.getClientRects(), rect => rect.top)).size > 1 ? [el.textContent] : [];
+      }));
+      assert.deepEqual(wrapped, [], `Catalog Info subtexts at ${viewport.width}px`);
+    }
+    await info.getByRole('button', { name: 'Close', exact: true }).scrollIntoViewIfNeeded();
+    assert.ok(await info.getByRole('button', { name: 'Close', exact: true }).isVisible());
+    await page.setViewportSize(desktop);
+  }
   await info.getByRole('button', { name: 'Close', exact: true }).click();
   const bytes = await download(page, 'Download .lrstat snapshot');
   const csvRows = async () => {
@@ -281,6 +360,15 @@ async function checkCatalog(page) {
   await apply.click();
   await videos.getByText('1', { exact: true }).waitFor();
   await videos.getByText('2025', { exact: true }).waitFor();
+  await valueFor(coverage, 'Estimated edit time').getByText('Photos only', { exact: true }).waitFor();
+  await coverage.getByText('1 selected video · Tiny.lrcat', { exact: true }).waitFor();
+  await valueFor(coverage, 'GPS coordinates').getByText('0%', { exact: true }).waitFor();
+  await valueFor(coverage, 'Camera model').getByText('0%', { exact: true }).waitFor();
+  await valueFor(coverage, 'Shutter speed').getByText('0%', { exact: true }).waitFor();
+  await coverage.getByRole('button', { name: 'Catalog Info' }).click();
+  await valueFor(info, 'Included Locations').getByText('2', { exact: true }).waitFor();
+  await info.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await summary.filter({ hasText: '1 of 1 video (100%)' }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/overview?media=v');
 
@@ -318,6 +406,9 @@ async function checkCatalog(page) {
   await page.locator('.kpi-card').filter({ hasText: 'Total Items' }).getByText('7', { exact: true }).waitFor();
   await page.getByRole('button', { name: '8 items' }).waitFor();
   await summary.filter({ hasText: '7 of 7 items (100%)' }).waitFor();
+  if (hasHistory) {
+    await detailFor(coverage, 'Estimated edit time').getByText(/ of 4 photos · ≤2 min gaps$/).waitFor();
+  }
   assert.equal(new URL(page.url()).hash, '#/overview?media=all&resets=1');
   await reset.click();
 
@@ -341,7 +432,7 @@ async function checkCatalog(page) {
     '"2024","Fixture Camera",2,2,photos,,,',
   ]);
   await scale.getByRole('button', { name: '100%', exact: true }).click();
-  return bytes;
+  return { bytes, scanAt: recordedScanAt };
 }
 
 test('a read-only Lightroom catalog survives import, cache restore and snapshot transfer', async t => {
@@ -461,20 +552,20 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   }
 
   const page = await importFile(catalog);
-  const bytes = await checkCatalog(page);
+  const { bytes, scanAt } = await checkCatalog(page);
   checkSnapshot(bytes);
   await page.reload();
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).waitFor();
   assert.equal(await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).isChecked(), false);
   await page.getByRole('link', { name: 'Overview' }).click();
-  assert.deepEqual(await checkCatalog(page), bytes);
+  assert.deepEqual((await checkCatalog(page, { source: 'Loaded from browser cache', scanAt })).bytes, bytes);
   await page.close();
 
   // A fresh browser context cannot reuse Chrome's cached snapshot.
   const snapshot = join(dir, 'Transferred.lrstat');
   await writeFile(snapshot, bytes);
   const fresh = await importFile(snapshot);
-  assert.deepEqual(await checkCatalog(fresh), bytes);
+  assert.deepEqual((await checkCatalog(fresh, { source: 'Snapshot file', scanAt })).bytes, bytes);
   await fresh.getByRole('link', { name: 'Gear & Optics' }).click();
   const modes = fresh.getByRole('group', { name: 'Exposure compensation view' });
   await fresh.getByText('Share within each capture year · 2 of 3 entries with both readings').waitFor();
@@ -506,8 +597,43 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '0 / 1']);
   assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1 / 2']);
   await fresh.close();
+  const modernRows = tableFromIPC(readParquet(bytes).intoIPCStream());
+  const oldRows = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
+    !name.startsWith('xmp_') && !name.startsWith('develop_history_') &&
+    !['location_source', 'source_file_id', 'file_size_bytes', 'activity_hours', 'last_export_time',
+      'develop_tool_hours', 'width', 'height', 'video_duration'].includes(name)
+  ));
+  const oldPath = join(dir, 'Older.lrstat');
+  await writeFile(oldPath, writeParquet(Table.fromIPCStream(tableToIPC(oldRows, 'stream'))));
+  const older = await importFile(oldPath);
+  const olderCoverage = older.getByRole('region', { name: 'Data completeness' });
+  await olderCoverage.scrollIntoViewIfNeeded();
+  const noCoverage = olderCoverage.locator('.catalog-info-value').getByText('Unavailable', { exact: true });
+  await noCoverage.nth(2).waitFor();
+  assert.equal(await noCoverage.count(), 3, 'legacy exposure, timing and source sizes are unavailable');
+  await olderCoverage.locator('.catalog-info-item').filter({ has: older.getByRole('link', {
+    name: '35 mm equivalent', exact: true,
+  }) }).getByText('33.3%', { exact: true }).waitFor();
+  await olderCoverage.getByRole('button', { name: 'Catalog Info' }).click();
+  const olderInfo = older.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await olderInfo.getByText('Location sources unavailable', { exact: true }).waitFor();
+  await olderInfo.getByText('Altitude unavailable', { exact: false }).waitFor();
+  const olderScanDate = olderInfo.locator('.catalog-info-item').filter({ hasText: 'Catalog Scan Date' });
+  await olderScanDate.getByText('Unavailable', { exact: true }).waitFor();
+  await olderScanDate.getByText('Snapshot file', { exact: true }).waitFor();
+  await olderInfo.locator('.catalog-info-item').filter({ hasText: 'Recorded Source Size' })
+    .getByText('Unavailable', { exact: true }).waitFor();
+  const olderStats = olderInfo.locator('.catalog-info-item').filter({ hasText: 'Item Stats' });
+  await olderStats.getByText('48 megapixels', { exact: true }).waitFor();
+  await olderStats.getByText('Video duration unavailable', { exact: true }).waitFor();
+  await olderInfo.locator('.catalog-info-item').filter({ hasText: 'Editing Time' })
+    .getByText('Unavailable', { exact: true }).waitFor();
+  assert.equal(await olderInfo.getByText(/MB\/s scan rate/).count(), 0);
+  await olderInfo.getByRole('button', { name: 'Close dialog' }).click();
+  await older.close();
+
   const recovered = await importFile(catalog, true);
-  checkSnapshot(await checkCatalog(recovered));
+  checkSnapshot((await checkCatalog(recovered)).bytes);
   await recovered.close();
 
   const legacyDir = join(dir, 'legacy');
@@ -518,7 +644,8 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     DROP TABLE Adobe_AdditionalMetadata;
   `);
   const legacy = await importFile(legacyCatalog);
-  checkSnapshot(await checkCatalog(legacy), { hasHistory: false, hasXmp: false });
+  const missingLegacyFields = { hasHistory: false, hasXmp: false };
+  checkSnapshot((await checkCatalog(legacy, missingLegacyFields)).bytes, missingLegacyFields);
   await legacy.close();
 
   const noXmpColumnCatalog = join(dir, 'NoXmpColumn.lrcat');

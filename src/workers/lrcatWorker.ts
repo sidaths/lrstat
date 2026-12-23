@@ -16,7 +16,7 @@ import { createDevelopHistoryAccumulator } from './developHistory';
 import { createXmpQueue } from './xmpQueue';
 import type { NormalizedPhotoRow } from './photoSchema';
 import { createXmpReader, XMP_TABLE } from './xmpReader';
-import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
+import { LOOKUP_QUERIES, normalizeCatalogRow, parseVideoDuration, type CatalogLookups } from './lrcatSql';
 import type { IngestProgress } from '../types/photo';
 
 type SQLiteApi = ReturnType<typeof SQLite.Factory>;
@@ -264,10 +264,9 @@ async function loadCatalogLookups(
   const videoDurationsByImage = new Map<number, number>();
   if (await tableExists(sqlite3, db, 'AgVideoInfo')) {
     const vidRows = await queryRows(sqlite3, db, LOOKUP_QUERIES.videoDurations);
-    for (const r of vidRows) {
-      if (r[1] !== null && r[1] !== undefined) {
-        videoDurationsByImage.set(Number(r[0]), Number(r[1]));
-      }
+    for (const [image, duration] of vidRows) {
+      const seconds = parseVideoDuration(duration);
+      if (seconds !== null) videoDurationsByImage.set(Number(image), seconds);
     }
   }
 

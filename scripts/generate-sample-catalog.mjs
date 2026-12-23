@@ -10,6 +10,7 @@ import {
   formatShutterLabel,
 } from '../src/lib/exifFormat';
 import { openAnalyticsCatalog, openSnapshot } from '../src/lib/nodeAnalytics';
+import { formatBytes } from '../src/lib/snapshotMeta';
 import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../src/lib/showcaseQueries';
 import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
 import { createDevelopHistoryAccumulator, emptyDevelopHistory } from '../src/workers/developHistory';
@@ -560,7 +561,7 @@ async function main() {
   fs.writeFileSync(OUTPUT_LRSTAT, pqBytes);
   fs.writeFileSync(OUTPUT_SHOWCASE_TS, tsContent, 'utf8');
   console.log(
-    `Generated ${OUTPUT_LRSTAT} (${(pqBytes.byteLength / 1024).toFixed(1)} KB, ${rows.length} rows) and ${OUTPUT_SHOWCASE_TS}`
+    `Generated ${OUTPUT_LRSTAT} (${formatBytes(pqBytes.byteLength)}, ${rows.length} rows) and ${OUTPUT_SHOWCASE_TS}`
   );
 }
 

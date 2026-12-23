@@ -7,11 +7,13 @@ import type { StoredSnapshot } from './snapshotStore';
 export interface Catalog extends StoredSnapshot {
   id: string;
   sample: boolean;
+  source: CatalogSource['kind'] | 'googleDrive';
+  scanAt?: string;
 }
 
 type Report = (progress: IngestProgress) => void;
 export type CatalogFile =
-  | { kind: 'snapshot'; file: File }
+  | { kind: 'snapshot'; file: File; origin?: 'googleDrive' }
   | { kind: 'lightroom'; file: File; enableOfflineGps: boolean };
 
 export type CatalogSource =
@@ -73,7 +75,9 @@ async function fromLightroom(
     await engine.applyCleanupRules(workspace.cleanupRules, decisions, undefined, workspace.lensSpecs);
   }
   const metadata = { ...embedded, totalRows, photoCount, videoCount, parquetBytes: bytes.byteLength };
-  return { bytes, metadata, id, sample: false };
+  return {
+    bytes, metadata, id, sample: false, source: 'lightroom', scanAt: embedded.ingestedAt,
+  };
 }
 
 async function readSnapshot(source: Exclude<CatalogSource, { kind: 'lightroom' }>) {
@@ -115,5 +119,10 @@ export async function prepareCatalog(
     schemaVersion: 2, sourceFileName: name, ingestedAt: new Date().toISOString(),
     ...restore?.cached.metadata, ...embeddedMetadata, ...counts, parquetBytes: bytes.byteLength,
   };
-  return { bytes, metadata, id, sample: source.kind === 'sample' };
+  return {
+    bytes, metadata, id, sample: source.kind === 'sample',
+    source: source.kind === 'snapshot' ? source.origin ?? 'snapshot' : source.kind,
+    // Old snapshots without embedded metadata have no recorded scan date.
+    scanAt: embeddedMetadata?.ingestedAt,
+  };
 }

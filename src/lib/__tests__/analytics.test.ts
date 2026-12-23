@@ -197,6 +197,9 @@ describe('analytics on a small catalog', () => {
       camerasCount: 2, lensesCount: 2, cameraBrandsCount: 2, lensBrandsCount: 2,
       countriesCount: 0, citiesCount: 0, shootingDays: 11, datedCount: 11,
       medianIso: 350, isoCount: 10, editedCount: 0, editedPct: 0, minYear: 2022, maxYear: 2024,
+      clockCount: 11, gpsCount: 0, exposureBiasCount: 0, stillCount: 11, timedEditCount: 0,
+      cameraModelCount: 11, lensLabelCount: 11, focalLengthCount: 10, focalLength35mmCount: 10,
+      apertureCount: 10, shutterCount: 10,
     });
     const rows = await engine.queryExplorer(annual, defaults);
     expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([

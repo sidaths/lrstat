@@ -379,8 +379,8 @@ export interface SnapshotMetadata {
   videoCount: number;
   withGpsCount: number;
   withoutGpsCount: number;
-  lightroomLocationCount: number;
-  offlineGpsFilled: number;
+  lightroomLocationCount?: number;
+  offlineGpsFilled?: number;
   parquetBytes: number;
   catalogDbVersion?: string;
 }

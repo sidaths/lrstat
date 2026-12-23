@@ -501,7 +501,8 @@ SELECT
   p.id, p.camera_raw, p.camera_sn, p.lens_raw,
   p.focal_length, p.focal_length_bucket, p.aperture, p.aperture_bucket,
   p.shutter_seconds, p.iso, p.iso_bucket,
-  p.lat, p.lon, p.country_raw, p.state, p.location_source,
+  p.lat, p.lon, p.country_raw, p.state,
+  ${raw && !raw.has('location_source') ? 'NULL::VARCHAR' : 'p.location_source'} AS location_source,
   -- A placeholder city should count as missing in cards, charts and GPS cells.
   CASE WHEN regexp_full_match(p.city, '${missingPlace}', 'i') THEN '' ELSE COALESCE(TRIM(p.city), '') END AS city,
   p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,

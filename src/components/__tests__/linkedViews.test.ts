@@ -33,6 +33,7 @@ it('restores each Culling measurement independently', () => {
 it('shows the requested chart modes on first render', () => {
   const overview = renderToStaticMarkup(createElement(OverviewDashboard, {
     ...shared, yearCameraMode: 'stacked_bar_100', onChangeYearCameraMode: () => {},
+    onOpenCatalogInfo: () => {}, tabHref: tab => '#/' + tab,
   }));
   const develop = renderToStaticMarkup(createElement(DevelopDashboard, {
     ...shared, timelineMode: 'stacked_bar', onChangeTimelineMode: () => {},

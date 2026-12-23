@@ -15,10 +15,33 @@ clear which entries it describes.
 | How many shots are in the default view? | Dated original photos | 3,415 |
 | How many matching photo entries are copies? | Dated virtual photos divided by all dated photo entries | 53 / 3,468 (1.5%) |
 
-- The header and catalog information describe the whole snapshot. Filter
-  changes leave those numbers alone. GPS presence and the source of location
-  names are separate attributes. The percentage labelled “without GPS” uses
-  entries without coordinates divided by all catalog entries.
+- Catalog Info describes the whole snapshot. Its altitude percentage uses
+  entries with coordinates as the denominator. Included Locations combines
+  names supplied by Lightroom and LRStat. Its percentage is the share of
+  named entries filled by LRStat. Scan rates divide all entries or the
+  catalog reader's bytes by the scan duration before snapshot compression.
+  Catalog Scan Date comes from the Lightroom scan timestamp embedded in the
+  snapshot. Its subtext identifies how the snapshot was opened for this session.
+  A legacy snapshot without that timestamp displays an unavailable scan date.
+  Recorded Source Size totals the known file sizes with one reading per
+  distinct source file. It shows the median of those same readings.
+  Item Stats sums photo dimensions before Develop cropping, including
+  virtual copies and undated photos. It uses stored megapixels if dimensions
+  are missing. The video total sums recorded positive durations.
+  Editing Time sums the available edit intervals at the
+  two-minute cutoff and counts recognized tool actions outside likely
+  batches for all photo entries. An action can be counted even when there
+  is too little timing evidence to estimate an interval.
+- Data completeness on Overview shows the selected population once and uses it
+  for the coverage percentages unless a tile gives a different denominator.
+  Camera and lens coverage use the names after cleanup. Focal length, 35 mm equivalent,
+  aperture and shutter speed each count selected entries with a positive
+  finite value. The 35 mm equivalent can come from the catalog or a crop-factor
+  calculation. Estimated edit time coverage counts stills with a qualifying
+  interval at the 120-second cutoff and gives the photo denominator when
+  the selection also contains videos. Recorded size uses distinct identified
+  source files as its denominator and loads when the panel is visible. Missing
+  columns in an older snapshot appear as unavailable.
 - The filter preview counts the proposed selection. After Apply, its total
   should agree with Overview, Culling, Develop and Travel for the same filters.
   The default view uses validated capture dates, excludes copies and
@@ -108,6 +131,8 @@ keywords or export months, so avoid adding overlapping groups. Culling
 shows coverage by distinct source file. Explorer's measured counts refer
 to entries or memberships with known sizes. An entirely unmeasured group
 has a missing total. Tables and CSV use decimal MB (1,000,000 bytes).
+Catalog, snapshot and transfer sizes use the same decimal scale throughout
+the app, from kB (1,000 bytes) to GB (1,000,000,000 bytes) and above.
 
 **Last Export by Month** counts each item with a recorded last export
 once, including virtual copies when selected. Explorer offers the month

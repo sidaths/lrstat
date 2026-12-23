@@ -57,6 +57,24 @@ export const LOOKUP_QUERIES = {
   videoDurations: 'SELECT image, duration FROM AgVideoInfo',
 } as const;
 
+export function parseVideoDuration(value: unknown): number | null {
+  let seconds: number;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    // Lightroom's media time uses a 64-bit hexadecimal value and timescale,
+    // even when both fields happen to contain only digits.
+    const ratio = /^([\da-f]{16})\/([\da-f]{16})$/i.exec(text);
+    if (ratio) {
+      seconds = Number.parseInt(ratio[1], 16) / Number.parseInt(ratio[2], 16);
+    } else if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
+      seconds = Number(text);
+    } else return null;
+  } else if (typeof value === 'number' || typeof value === 'bigint') {
+    seconds = Number(value);
+  } else return null;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
 function asNum(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);

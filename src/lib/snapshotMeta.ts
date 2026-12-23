@@ -25,15 +25,33 @@ export function buildLrstatDownloadFilename(
   return `${base}-${yyyy}-${mm}-${dd}.lrstat`;
 }
 
+// Keep displayed sizes on the same decimal scale as Explorer's MB metrics.
+const SIZE_UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
+const PIXEL_UNITS = ['megapixel', 'gigapixel', 'terapixel', 'petapixel'];
+
+export function formatPixelCount(megapixels: number): string {
+  if (!Number.isFinite(megapixels) || megapixels < 0) return '—';
+  // Round before choosing the unit so 999.9 gigapixels becomes 1 terapixel.
+  let value = Number(megapixels.toPrecision(3));
+  let unit = 0;
+  while (value >= 1000 && unit < PIXEL_UNITS.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  const count = value.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  return `${count} ${PIXEL_UNITS[unit]}${value === 1 ? '' : 's'}`;
+}
+
 export function formatBytes(bytes: number | undefined): string {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  const gb = mb / 1024;
-  return `${gb.toFixed(2)} GB`;
+  let unit = 0;
+  let size = bytes;
+  while (size >= 1000 && unit < SIZE_UNITS.length - 1) {
+    size /= 1000;
+    unit++;
+  }
+  const decimals = unit === 0 ? 0 : unit <= 2 ? 1 : 2;
+  return `${size.toFixed(decimals)} ${SIZE_UNITS[unit]}`;
 }
 
 /**
@@ -58,13 +76,15 @@ export function formatPercentSigFigs(
   const pct = (part / total) * 100;
   if (pct === 0) return '0%';
   const rounded = Number(pct.toPrecision(sigFigs));
+  // Reserve 100% for complete coverage, even with just one missing item.
+  if (part < total && rounded === 100) return `>${100 - 10 ** (2 - sigFigs)}%`;
   const exp = Math.floor(Math.log10(rounded));
   const decimals = Math.max(0, sigFigs - 1 - exp);
   return `${rounded.toFixed(decimals)}%`;
 }
 
 /**
- * Formats average bytes per catalog item (e.g. `60.4 KB / item`).
+ * Formats average bytes per catalog item (e.g. `61.8 kB / item`).
  */
 export function formatBytesPerItem(
   totalBytes: number | undefined,

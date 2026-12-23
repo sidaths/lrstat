@@ -8,7 +8,7 @@ import { preloadTestCountryLookup } from '../../lib/__tests__/atlasFixture';
 
 describe('FileSliceVfs', () => {
   it('reads 64-bit offsets across cache blocks through the SQLite facade', () => {
-    const VIRTUAL_SIZE = 12 * 1024 * 1024 * 1024; // 12 GB virtual size
+    const VIRTUAL_SIZE = 12 * 1024 * 1024 * 1024; // 12 GiB virtual size
     const TEST_OFFSET = 11 * 1024 * 1024 * 1024 + 12280;
     const payload = new TextEncoder().encode('LRSTAT_64BIT_OK');
 

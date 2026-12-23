@@ -10,8 +10,8 @@ export interface FileLike {
   slice(start?: number, end?: number): Blob;
 }
 
-const DEFAULT_BLOCK_SIZE = 64 * 1024; // 64 KB aligned blocks
-const DEFAULT_MAX_CACHE_BLOCKS = 512; // 32 MB LRU cache
+const DEFAULT_BLOCK_SIZE = 64 * 1024; // 64 KiB aligned blocks
+const DEFAULT_MAX_CACHE_BLOCKS = 512; // 32 MiB LRU cache
 
 /**
  * Read-only SQLite VFS backed by File.slice() + FileReaderSync inside a Web Worker.

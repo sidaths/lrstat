@@ -1,18 +1,50 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, Info, Trash2, X } from 'lucide-react';
 import {
   formatBytes,
   formatBytesPerItem,
   formatDurationMs,
+  formatEditDuration,
   formatPercentSigFigs,
+  formatPixelCount,
   formatProcessedTimestamp,
 } from '../lib/snapshotMeta';
 import type { SnapshotMetadata } from '../types/photo';
+import type { Catalog } from '../lib/catalogSources';
+import { duckdbEngine, type CatalogDiagnostics } from '../lib/duckdbEngine';
+
+const SOURCE_NAMES: Record<Catalog['source'], string> = {
+  lightroom: 'Lightroom import',
+  snapshot: 'Snapshot file',
+  restore: 'Loaded from browser cache',
+  sample: 'Sample catalog',
+  googleDrive: 'Google Drive',
+};
+
+function InfoItem({ label, value, valueTitle, children }: {
+  label: string; value: ReactNode; valueTitle?: string; children?: ReactNode;
+}) {
+  return (
+    <div className="catalog-info-item">
+      <dt className="catalog-info-label">{label}</dt>
+      <dd className="catalog-info-value" title={valueTitle}>{value}</dd>
+      {children && <dd className="catalog-info-sub">{children}</dd>}
+    </div>
+  );
+}
+
+function scanRate(amount: number | undefined, ms: number | undefined): number | null {
+  if (amount === undefined || !Number.isFinite(amount) || amount < 0 ||
+      ms === undefined || !Number.isFinite(ms) || ms <= 0) return null;
+  const rate = amount / (ms / 1000);
+  return Number.isFinite(rate) ? rate : null;
+}
 
 interface CatalogInfoDialogProps {
   open: boolean;
   onClose: () => void;
   metadata: SnapshotMetadata | null;
+  catalog?: Pick<Catalog, 'source' | 'scanAt'>;
   isSampleCatalog?: boolean;
   onDownloadParquet: () => void;
   clearing: boolean;
@@ -23,12 +55,31 @@ export function CatalogInfoDialog({
   open,
   onClose,
   metadata,
+  catalog,
   isSampleCatalog = false,
   onDownloadParquet,
   clearing,
   onClearSnapshot,
 }: CatalogInfoDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [details, setDetails] = useState<{
+    metadata: SnapshotMetadata;
+    diagnostics: CatalogDiagnostics | null;
+  } | null>(null);
+  const [detailsError, setDetailsError] = useState<SnapshotMetadata | null>(null);
+
+  useEffect(() => {
+    if (!open || !metadata || details?.metadata === metadata) return;
+    let cancelled = false;
+    duckdbEngine.queryCatalogDiagnostics()
+      .then(diagnostics => {
+        if (!cancelled) setDetails({ metadata, diagnostics });
+      })
+      .catch(() => {
+        if (!cancelled) setDetailsError(metadata);
+      });
+    return () => { cancelled = true; };
+  }, [details, metadata, open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -73,34 +124,47 @@ export function CatalogInfoDialog({
     };
   }, []);
 
-  const readPct =
-    metadata?.sourceFileSizeBytes && metadata.bytesReadFromDisk !== undefined
-      ? `${((metadata.bytesReadFromDisk / metadata.sourceFileSizeBytes) * 100).toFixed(1)}% of file`
-      : null;
-
+  const scanAt = formatProcessedTimestamp(catalog?.scanAt);
+  const loaded = details?.metadata === metadata ? details : null;
+  const diagnostics = loaded?.diagnostics;
+  const detailsStatus = loaded || (metadata && detailsError === metadata)
+    ? 'Unavailable'
+    : 'Loading…';
+  const photoVideoCount = metadata
+    ? `${metadata.photoCount.toLocaleString()} photos · ${metadata.videoCount.toLocaleString()} videos`
+    : '';
   const catalogPerItem = formatBytesPerItem(metadata?.sourceFileSizeBytes, metadata?.totalRows);
-  const snapshotPct = formatPercentSigFigs(
-    metadata?.parquetBytes,
-    metadata?.sourceFileSizeBytes,
-    2
-  );
-
-  const pct = (n: number) =>
-    metadata && metadata.totalRows > 0
-      ? ((n / metadata.totalRows) * 100).toFixed(1)
-      : '0.0';
-
-  const noLocationCount = metadata
-    ? Math.max(
-        0,
-        metadata.totalRows - metadata.lightroomLocationCount - metadata.offlineGpsFilled
-      )
-    : 0;
+  const snapshotPct = formatPercentSigFigs(metadata?.parquetBytes, metadata?.sourceFileSizeBytes);
+  const gpsPct = formatPercentSigFigs(metadata?.withGpsCount, metadata?.totalRows, 3);
+  const altitudePct = formatPercentSigFigs(diagnostics?.altitudeCount ?? undefined, metadata?.withGpsCount, 3);
+  const gpsDetail = [
+    gpsPct && `${gpsPct} of items`,
+    metadata?.withGpsCount && (altitudePct ? `${altitudePct} with altitude` :
+      detailsStatus === 'Loading…' ? 'Loading altitude…' : 'Altitude unavailable'),
+  ].filter(Boolean).join(' · ');
+  const lightroomCount = metadata?.lightroomLocationCount;
+  const lrstatCount = metadata?.offlineGpsFilled;
+  const locationSources = lightroomCount !== undefined && Number.isInteger(lightroomCount) && lightroomCount >= 0 &&
+    lrstatCount !== undefined && Number.isInteger(lrstatCount) && lrstatCount >= 0 &&
+    metadata && lightroomCount + lrstatCount <= metadata.totalRows
+    ? { lrstatCount, total: lightroomCount + lrstatCount }
+    : null;
+  const lrstatPct = formatPercentSigFigs(locationSources?.lrstatCount, locationSources?.total, 3);
+  const readMegabytes = metadata?.bytesReadFromDisk === undefined
+    ? undefined
+    : metadata.bytesReadFromDisk / 1_000_000;
+  const itemsPerSecond = scanRate(metadata?.totalRows, metadata?.scanDurationMs);
+  const megabytesPerSecond = scanRate(readMegabytes, metadata?.scanDurationMs);
+  const videoDetail = metadata?.videoCount && diagnostics?.videoSeconds != null
+    ? `${formatEditDuration(diagnostics.videoSeconds)} of video`
+    : metadata?.videoCount && detailsStatus === 'Unavailable' ? 'Video duration unavailable' : null;
+  const editSeconds = diagnostics?.editSeconds;
+  const toolActions = diagnostics?.toolActions;
 
   return (
     <dialog
       ref={dialogRef}
-      className="import-dialog"
+      className="import-dialog catalog-info-dialog"
       aria-labelledby="catalog-info-title"
       {...({ closedby: 'any' } as Record<string, string>)}
       onClose={() => {
@@ -124,87 +188,74 @@ export function CatalogInfoDialog({
         </div>
 
         {metadata ? (
-          <dl className="catalog-info-grid">
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Catalog File</dt>
-              <dd className="catalog-info-value">{metadata.sourceFileName}</dd>
-            </div>
+          <>
+            <dl className="catalog-info-grid">
+              <InfoItem label="Catalog File" value={metadata.sourceFileName}>
+                {metadata.catalogDbVersion && `Database version ${metadata.catalogDbVersion}`}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Lightroom DB Version</dt>
-              <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
-            </div>
+              <InfoItem label="Catalog Scan Date" value={scanAt === '—' ? 'Unavailable' : (
+                <time dateTime={catalog?.scanAt}>{scanAt}</time>
+              )}>
+                {catalog && SOURCE_NAMES[catalog.source]}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Processed</dt>
-              <dd className="catalog-info-value">
-                {formatProcessedTimestamp(metadata.ingestedAt)}
-              </dd>
-            </div>
+              <InfoItem label="Catalog Size" value={formatBytes(metadata.sourceFileSizeBytes)}>
+                {catalogPerItem}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Scan Time</dt>
-              <dd className="catalog-info-value">{formatDurationMs(metadata.scanDurationMs)}</dd>
-            </div>
+              <InfoItem label="Snapshot Size" value={formatBytes(metadata.parquetBytes)}>
+                {snapshotPct && `${snapshotPct} of catalog`}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Catalog Size</dt>
-              <dd className="catalog-info-value">
-                {formatBytes(metadata.sourceFileSizeBytes)}
-              </dd>
-              {catalogPerItem && <dd className="catalog-info-sub">{catalogPerItem}</dd>}
-            </div>
+              <InfoItem label="Items" value={metadata.totalRows.toLocaleString()}>
+                {photoVideoCount}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Disk Read</dt>
-              <dd className="catalog-info-value">{formatBytes(metadata.bytesReadFromDisk)}</dd>
-              {readPct && <dd className="catalog-info-sub">{readPct}</dd>}
-            </div>
+              <InfoItem label="Recorded Source Size" value={diagnostics?.recordedSourceBytes == null
+                ? detailsStatus
+                : formatBytes(diagnostics.recordedSourceBytes)}>
+                {diagnostics?.medianSourceBytes != null && `Median ${formatBytes(diagnostics.medianSourceBytes)} per file`}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Snapshot Size</dt>
-              <dd className="catalog-info-value">{formatBytes(metadata.parquetBytes)}</dd>
-              {snapshotPct && <dd className="catalog-info-sub">{snapshotPct} of catalog</dd>}
-            </div>
+              <InfoItem label="Scan Time" value={formatDurationMs(metadata.scanDurationMs)}>
+                {itemsPerSecond !== null &&
+                  `${itemsPerSecond.toLocaleString(undefined, { maximumFractionDigits: 0 })} items/s`}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Items</dt>
-              <dd className="catalog-info-value">{metadata.totalRows.toLocaleString()}</dd>
-              <dd className="catalog-info-sub">
-                {metadata.photoCount.toLocaleString()} photos · {metadata.videoCount.toLocaleString()} videos
-              </dd>
-            </div>
+              <InfoItem label="File-reader Bytes" value={formatBytes(metadata.bytesReadFromDisk)}>
+                {megabytesPerSecond !== null &&
+                  `${megabytesPerSecond.toLocaleString(undefined, { maximumSignificantDigits: 3 })} MB/s scan rate`}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">With GPS</dt>
-              <dd className="catalog-info-value">{metadata.withGpsCount.toLocaleString()}</dd>
-              <dd className="catalog-info-sub">{pct(metadata.withGpsCount)}% of items</dd>
-            </div>
+              <InfoItem label="With GPS" value={metadata.withGpsCount.toLocaleString()}>
+                {gpsDetail}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Without GPS</dt>
-              <dd className="catalog-info-value">{metadata.withoutGpsCount.toLocaleString()}</dd>
-              <dd className="catalog-info-sub">{pct(metadata.withoutGpsCount)}% of items</dd>
-            </div>
+              <InfoItem label="Included Locations" value={locationSources?.total.toLocaleString() ?? 'Unavailable'}>
+                {locationSources === null ? 'Location sources unavailable'
+                  : <>{lrstatPct ? `${lrstatPct} filled by LRStat` : 'No named locations'}
+                    {' · '}{(metadata.totalRows - locationSources.total).toLocaleString()} unnamed</>}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Included Locations</dt>
-              <dd className="catalog-info-value">
-                {metadata.lightroomLocationCount.toLocaleString()}
-              </dd>
-              <dd className="catalog-info-sub">
-                {pct(metadata.lightroomLocationCount)}% from Lightroom
-              </dd>
-            </div>
+              <InfoItem label="Item Stats" value={diagnostics?.totalMegapixels == null
+                ? detailsStatus
+                : formatPixelCount(diagnostics.totalMegapixels)}>
+                {videoDetail}
+              </InfoItem>
 
-            <div className="catalog-info-item">
-              <dt className="catalog-info-label">Filled by LRStat</dt>
-              <dd className="catalog-info-value">{metadata.offlineGpsFilled.toLocaleString()}</dd>
-              <dd className="catalog-info-sub">
-                {pct(metadata.offlineGpsFilled)}% via offline GPS · {noLocationCount.toLocaleString()} unnamed
-              </dd>
-            </div>
-          </dl>
+              <InfoItem
+                label="Editing Time"
+                value={editSeconds == null ? detailsStatus : formatEditDuration(editSeconds)}
+                valueTitle={editSeconds == null ? undefined : 'Estimated from Develop history with a 2-minute maximum gap'}
+              >
+                {toolActions != null && `${toolActions.toLocaleString()} ${toolActions === 1 ? 'action' : 'actions'} in Develop`}
+              </InfoItem>
+            </dl>
+            <p className="card-subtitle catalog-provenance">
+              The .lrstat download contains the full catalog snapshot and can include file paths.
+            </p>
+          </>
         ) : (
           <p className="card-subtitle">No catalog loaded.</p>
         )}

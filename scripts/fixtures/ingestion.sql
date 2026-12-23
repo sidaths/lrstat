@@ -87,7 +87,8 @@ CREATE TABLE AgLibraryKeywordImage (image, tag);
 CREATE TABLE AgVideoInfo (image, duration);
 INSERT INTO AgLibraryKeyword VALUES (81, 'Landscape'), (82, 'Travel');
 INSERT INTO AgLibraryKeywordImage VALUES (11, 81), (4294967307, 82);
-INSERT INTO AgVideoInfo VALUES (51, 12.5);
+-- Fixed-width hexadecimal time and timescale. Both strings look decimal.
+INSERT INTO AgVideoInfo VALUES (51, '0000000000000019/0000000000000002');
 
 -- Deliberately insert out of time order. Unrelated activity interrupts
 -- the same-photo sequence even when it comes from a video. The last photo

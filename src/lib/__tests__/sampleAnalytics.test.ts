@@ -59,6 +59,9 @@ describe('bundled sample snapshot', () => {
       camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 8,
       countriesCount: 22, citiesCount: 26, shootingDays: 1913, datedCount: 3415,
       medianIso: 400, isoCount: 3415, editedCount: 1938, editedPct: 56.7, minYear: 2019, maxYear: 2026,
+      clockCount: 3415, gpsCount: 3008, exposureBiasCount: 2887, stillCount: 3415, timedEditCount: 1665,
+      cameraModelCount: 3415, lensLabelCount: 3415, focalLengthCount: 3415, focalLength35mmCount: 3415,
+      apertureCount: 3415, shutterCount: 3415,
     });
   });
 

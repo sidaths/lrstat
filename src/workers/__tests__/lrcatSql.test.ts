@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { normalizeCatalogRow, type CatalogLookups } from '../lrcatSql';
+import { normalizeCatalogRow, parseVideoDuration, type CatalogLookups } from '../lrcatSql';
 import { catalogRow } from './catalogRow';
 
 const lookups: CatalogLookups = {
@@ -8,6 +8,25 @@ const lookups: CatalogLookups = {
   folders: new Map(), rootFolders: new Map(), keywordsByImage: new Map(), collectionsByImage: new Map(),
   faceCountsByImage: new Map(), videoDurationsByImage: new Map(),
 };
+
+it.each([
+  [12.5, 12.5],
+  [12n, 12],
+  [' 12.5 ', 12.5],
+  ['1.25e1', 12.5],
+  ['0000000000000019/0000000000000002', 12.5],
+  ['000000000000001e/000000000000000C', 2.5],
+])('decodes video duration %s in seconds', (stored, seconds) => {
+  expect(parseVideoDuration(stored)).toBe(seconds);
+});
+
+it.each([
+  null, '', ' ', 'Infinity', NaN, Infinity, 0, -1, '-12.5', '0x19', '19/2',
+  '0000000000000019/0000000000000000', '0000000000000000/0000000000000002',
+  '000000000000001g/0000000000000002', '0000000000000019/0000000000000002/1',
+])('leaves invalid video duration %s unknown', stored => {
+  expect(parseVideoDuration(stored)).toBeNull();
+});
 
 it.each(['BC', 'DA', 'AD', 'CB'])('swaps axes for %s and preserves pixel area', orientation => {
   const row = catalogRow({

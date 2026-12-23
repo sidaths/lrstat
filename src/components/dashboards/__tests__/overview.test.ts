@@ -16,14 +16,20 @@ function renderOverview(media: MediaFilter) {
       totalRows: 10, photoCount: 8, videoCount: 2,
       withGpsCount: 7, withoutGpsCount: 3, lightroomLocationCount: 5, offlineGpsFilled: 2,
     },
+    onOpenCatalogInfo: () => {},
+    tabHref: tab => '#/' + tab,
     onCrossFilter: () => {},
     onOpenInExplorer: () => {},
   }));
 }
 
 describe('Overview population labels', () => {
-  it('pairs the catalog count without GPS with its own share, even in a filtered view', () => {
-    expect(renderOverview('videos')).toContain('3 without (30.0%)');
+  it('shows the source and access to catalog diagnostics while selection coverage loads', () => {
+    const html = renderOverview('videos');
+    expect(html).toContain('Data completeness');
+    expect(html).toContain('example.lrcat');
+    expect(html).toContain('Catalog Info');
+    expect(html).toContain('Loading selection coverage');
   });
 
   it.each<[MediaFilter, string]>([

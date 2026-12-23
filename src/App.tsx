@@ -401,6 +401,8 @@ export function App() {
                 key={revision}
                 {...dashboard}
                 metadata={metadata}
+                onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
+                tabHref={tabHref}
               />
             )}
             {activeTab !== 'overview' && (
@@ -539,7 +541,7 @@ export function App() {
           onLoadSnapshotFile={async (file, connection) => {
             try {
               await session.importFile({
-                kind: 'snapshot', file,
+                kind: 'snapshot', file, origin: 'googleDrive',
                 progress: (progress) => { if (!connection.signal.aborted) setIngestProgress(progress); },
               }, connection);
             } finally {
@@ -555,6 +557,7 @@ export function App() {
         clearing={operation === 'clear'}
         onClose={() => setCatalogInfoOpen(false)}
         metadata={metadata}
+        catalog={catalog ?? undefined}
         isSampleCatalog={isSampleCatalog}
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}

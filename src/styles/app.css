@@ -4221,30 +4221,116 @@ html:has(.filter-pin[aria-pressed='true']) {
   border-color: var(--border-subtle);
 }
 
+.catalog-info-dialog .dialog-body {
+  padding: clamp(14px, 4vw, 22px);
+}
+
 .catalog-info-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 10px;
   margin: 0;
+}
+
+.completeness-results {
+  container-type: inline-size;
+}
+
+.completeness-panel .card-subtitle {
+  overflow-wrap: anywhere;
 }
 
 .catalog-summary-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin: 0;
 }
 
-@media (max-width: 1000px) {
-  .catalog-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+@container (min-width: 318px) {
+  .catalog-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 600px) {
-  .catalog-info-grid,
-  .catalog-summary-grid {
-    grid-template-columns: minmax(0, 1fr);
+@container (min-width: 590px) {
+  .catalog-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container (min-width: 815px) {
+  .catalog-summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@container (min-width: 1250px) {
+  .catalog-summary-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+.catalog-provenance {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.catalog-info-grid .catalog-info-sub {
+  overflow-wrap: anywhere;
+}
+
+.completeness-item {
+  position: relative;
+}
+
+.completeness-item .catalog-info-value {
+  font-size: 16px;
+}
+
+.completeness-item .catalog-info-sub {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.coverage-link {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 4px;
+  inline-size: 100%;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  text-decoration: none;
+  text-align: start;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.coverage-link svg {
+  flex: none;
+}
+
+.coverage-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+}
+
+.coverage-link:focus-visible {
+  outline: none;
+}
+
+.coverage-link:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .catalog-info-item.completeness-item:hover {
+    border-color: var(--border-strong);
+  }
+
+  .completeness-item:hover .coverage-link {
+    color: var(--text-primary);
   }
 }
 

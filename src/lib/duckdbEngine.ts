@@ -37,7 +37,7 @@ import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
 import {
-  DEVELOP_HISTORY_AVAILABLE_SQL, buildDevelopActivityQuery, collectDevelopActivity,
+  DEVELOP_HISTORY_AVAILABLE_SQL, STANDARD_EDIT_GAP_SECONDS, buildDevelopActivityQuery, collectDevelopActivity,
   type DevelopActivity, type DevelopActivityRow,
 } from './developActivity';
 import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
@@ -91,7 +91,18 @@ export interface SummaryKpis {
   shootingDays: number;
   datedCount: number;
   medianIso: number | null;
+  cameraModelCount: number;
+  lensLabelCount: number;
+  focalLengthCount: number;
+  focalLength35mmCount: number;
+  apertureCount: number;
+  shutterCount: number;
   isoCount: number;
+  clockCount: number;
+  gpsCount: number;
+  exposureBiasCount: number | null;
+  stillCount: number;
+  timedEditCount: number | null;
   editedCount: number;
   editedPct: number;
   minYear: number | null;
@@ -111,12 +122,48 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
   shootingDays: 0,
   datedCount: 0,
   medianIso: null,
+  cameraModelCount: 0,
+  lensLabelCount: 0,
+  focalLengthCount: 0,
+  focalLength35mmCount: 0,
+  apertureCount: 0,
+  shutterCount: 0,
   isoCount: 0,
+  clockCount: 0,
+  gpsCount: 0,
+  exposureBiasCount: null,
+  stillCount: 0,
+  timedEditCount: null,
   editedCount: 0,
   editedPct: 0,
   minYear: null,
   maxYear: null,
 };
+
+export interface SourceSizeCoverage {
+  knownFiles: number;
+  measuredFiles: number;
+  bytes: number | null;
+}
+
+export interface CatalogDiagnostics {
+  altitudeCount: number | null;
+  totalMegapixels: number | null;
+  videoSeconds: number | null;
+  editSeconds: number | null;
+  toolActions: number | null;
+  recordedSourceBytes: number | null;
+  medianSourceBytes: number | null;
+}
+
+function sourceFileSizesSql(where = ''): string {
+  return `
+    SELECT MAX(file_size_bytes) AS bytes
+    FROM (SELECT source_file_id, file_size_bytes FROM photos_clean ${where}) AS selected
+    WHERE source_file_id > 0
+    GROUP BY source_file_id
+  `;
+}
 
 export interface GearKpis {
   totalShots: number;
@@ -512,6 +559,7 @@ export class DuckDbEngine {
 
   private initPromise: Promise<void> | null = null;
   private hasData = false;
+  private rawColumns = new Set<string>();
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
   private needs = buildCleanupNeeds();
@@ -651,6 +699,7 @@ export class DuckDbEngine {
       this.clear();
       this.session = candidate.session;
       this.hasData = candidate.hasData;
+      this.rawColumns = candidate.rawColumns;
       this.brandIndex = candidate.brandIndex;
       this.needs = candidate.needs;
       this.lensLookup = candidate.lensLookup;
@@ -694,8 +743,8 @@ export class DuckDbEngine {
     videoCount: number;
     withGpsCount: number;
     withoutGpsCount: number;
-    lightroomLocationCount: number;
-    offlineGpsFilled: number;
+    lightroomLocationCount?: number;
+    offlineGpsFilled?: number;
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     return perfMonitor.measureAsync('duckdb', 'duckdb:loadFromParquet', async () => {
@@ -750,6 +799,7 @@ export class DuckDbEngine {
           without_gps_count: number;
           lightroom_location_count: number;
           offline_gps_filled: number;
+          location_source_count: number;
         }>(
           `
         SELECT
@@ -759,8 +809,12 @@ export class DuckDbEngine {
           COUNT(*) FILTER (WHERE ${buildGpsPresenceSql()}) AS with_gps_count,
           COUNT(*) FILTER (WHERE NOT ${buildGpsPresenceSql()}) AS without_gps_count,
           SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
-          COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled
-        FROM photos_raw
+          COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled,
+          COUNT(*) FILTER (WHERE location_source IN ('lightroom', 'none') OR ${OFFLINE_GPS_SQL})
+            AS location_source_count
+        FROM ${this.rawColumns.has('location_source')
+          ? 'photos_raw'
+          : '(SELECT *, NULL::VARCHAR AS location_source FROM photos_raw)'}
       `,
           'parquet:countRaw'
         )
@@ -774,7 +828,9 @@ export class DuckDbEngine {
         without_gps_count: 0,
         lightroom_location_count: 0,
         offline_gps_filled: 0,
+        location_source_count: 0,
       };
+      const hasLocationBreakdown = Number(c.location_source_count) === Number(c.total_rows);
       onProgress?.('finalizing', 100, 'Ready');
       return {
         totalRows: Number(c.total_rows ?? 0),
@@ -782,8 +838,12 @@ export class DuckDbEngine {
         videoCount: Number(c.video_count ?? 0),
         withGpsCount: Number(c.with_gps_count ?? 0),
         withoutGpsCount: Number(c.without_gps_count ?? 0),
-        lightroomLocationCount: Number(c.lightroom_location_count ?? 0),
-        offlineGpsFilled: Number(c.offline_gps_filled ?? 0),
+        lightroomLocationCount: hasLocationBreakdown
+          ? Number(c.lightroom_location_count ?? 0)
+          : embeddedMetadata?.lightroomLocationCount,
+        offlineGpsFilled: hasLocationBreakdown
+          ? Number(c.offline_gps_filled ?? 0)
+          : embeddedMetadata?.offlineGpsFilled,
         embeddedMetadata,
       };
     });
@@ -795,6 +855,7 @@ export class DuckDbEngine {
     this.lastFacets.clear();
     this.session = null;
     this.hasData = false;
+    this.rawColumns = new Set();
     this.brandIndex = indexGearBrands([]);
     this.needs = buildCleanupNeeds();
     this.lensLookup = undefined;
@@ -836,7 +897,7 @@ export class DuckDbEngine {
   ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
-      const { cameras, lenses } = await this.materializeCleanup(rules, decisions, overrides);
+      const { cameras, lenses, rawColumns } = await this.materializeCleanup(rules, decisions, overrides);
       const { identities, lensSpecsByKey } = lenses;
       // Both lookups already cover the full snapshot, including undated
       // items and copies excluded from facets. Reuse them instead of two
@@ -857,6 +918,7 @@ export class DuckDbEngine {
       this.brandIndex = brands;
       this.needs = needs;
       this.lensLookup = lenses;
+      this.rawColumns = rawColumns;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
@@ -935,7 +997,7 @@ export class DuckDbEngine {
         : await this.buildLensLookup(conn, rules, decisions, overrides, cameraMountsByRaw, lensDb, signature);
 
       await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, rawColumns, decisions }));
-      return { cameras, lenses };
+      return { cameras, lenses, rawColumns };
     });
   }
 
@@ -1010,6 +1072,64 @@ export class DuckDbEngine {
     }
   }
 
+  async querySourceSizeCoverage(filters?: GlobalFilters): Promise<SourceSizeCoverage | null> {
+    if (!this.hasData || !this.rawColumns.has('source_file_id') || !this.rawColumns.has('file_size_bytes')) {
+      return null;
+    }
+    const [row] = await this.runRows<{ known_files: number; measured_files: number; bytes: number | null }>(`
+      WITH files AS (${sourceFileSizesSql(filters ? buildWhereClause(filters) : '')})
+      -- Use a display value after summing the exact integer sizes.
+      SELECT COUNT(*) AS known_files, COUNT(bytes) AS measured_files, SUM(bytes)::DOUBLE AS bytes
+      FROM files
+    `, 'sourceSizeCoverage');
+    return {
+      knownFiles: Number(row.known_files),
+      measuredFiles: Number(row.measured_files),
+      bytes: row.bytes === null ? null : Number(row.bytes),
+    };
+  }
+
+  async queryCatalogDiagnostics(): Promise<CatalogDiagnostics | null> {
+    if (!this.hasData) return null;
+    // Count all entries as in Items, including virtual copies and undated photos.
+    // Use the original dimensions before rounding the catalog total to MP.
+    const columns = this.rawColumns;
+    const megapixels = columns.has('width') && columns.has('height')
+      ? 'CASE WHEN width > 0 AND height > 0 THEN width::DOUBLE * height / 1000000 ELSE megapixels END'
+      : 'megapixels';
+    const history = (column: string) => columns.has('develop_history_steps') && columns.has(column)
+      ? `CASE WHEN NOT is_video AND develop_history_steps IS NOT NULL THEN ${column} END` : 'NULL::DOUBLE';
+    const [items] = await this.runRows<Omit<CatalogDiagnostics, 'recordedSourceBytes' | 'medianSourceBytes'>>(`
+      WITH entries AS (
+        SELECT ${columns.has('xmp_gps_altitude')
+          ? `(${buildGpsPresenceSql()}) AND isfinite(xmp_gps_altitude)` : 'NULL'} AS has_altitude,
+          CASE WHEN NOT is_video THEN ${megapixels} END AS mp,
+          ${columns.has('video_duration') ? 'CASE WHEN is_video THEN video_duration END' : 'NULL::DOUBLE'} AS duration,
+          ${history(`develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}`)} AS edit_time,
+          ${history('develop_history_tool_steps')} AS actions
+        FROM photos_raw
+      )
+      SELECT ${columns.has('xmp_gps_altitude') ? 'COUNT(*) FILTER (WHERE has_altitude)' : 'NULL'} AS "altitudeCount",
+        SUM(mp) FILTER (WHERE isfinite(mp) AND mp > 0) AS "totalMegapixels",
+        SUM(duration) FILTER (WHERE isfinite(duration) AND duration > 0) AS "videoSeconds",
+        SUM(edit_time) FILTER (WHERE isfinite(edit_time) AND edit_time >= 0) AS "editSeconds",
+        (SUM(actions) FILTER (WHERE actions >= 0))::BIGINT AS "toolActions"
+      FROM entries
+    `, 'catalogItems');
+    const hasFileSizes = this.rawColumns.has('source_file_id') && this.rawColumns.has('file_size_bytes');
+    const [sizes] = hasFileSizes ? await this.runRows<{
+      total_bytes: number | null; median_bytes: number | null;
+    }>(`
+      SELECT SUM(bytes)::DOUBLE AS total_bytes, MEDIAN(bytes::DOUBLE) AS median_bytes
+      FROM (${sourceFileSizesSql()}) AS files
+    `, 'catalogRecordedSize') : [];
+    return {
+      ...items,
+      recordedSourceBytes: sizes?.total_bytes == null ? null : Number(sizes.total_bytes),
+      medianSourceBytes: sizes?.median_bytes == null ? null : Number(sizes.median_bytes),
+    };
+  }
+
   async querySummaryKpis(filters: GlobalFilters): Promise<SummaryKpis> {
     if (!this.hasData) return { ...EMPTY_SUMMARY_KPIS };
     const whereSql = buildWhereClause(filters);
@@ -1026,7 +1146,18 @@ export class DuckDbEngine {
       shooting_days: number;
       dated_count: number;
       median_iso: number | null;
+      camera_model_count: number;
+      lens_label_count: number;
+      focal_length_count: number;
+      focal_length_35mm_count: number;
+      aperture_count: number;
+      shutter_count: number;
       iso_count: number;
+      clock_count: number;
+      gps_count: number;
+      exposure_bias_count: number | null;
+      still_count: number;
+      timed_edit_count: number | null;
       edited_count: number;
       edited_pct: number;
       min_year: number | null;
@@ -1045,7 +1176,19 @@ export class DuckDbEngine {
         ${metricSql('distinct_days')} AS shooting_days,
         COUNT(capture_date) AS dated_count,
         ${METRIC_DEFINITIONS.median_iso.aggregateSql} AS median_iso,
+        COUNT(NULLIF(camera, 'Unknown')) AS camera_model_count,
+        COUNT(NULLIF(lens_model, 'Unknown')) AS lens_label_count,
+        COUNT(focal_length) FILTER (WHERE focal_length > 0 AND isfinite(focal_length)) AS focal_length_count,
+        COUNT(focal_length_35mm) FILTER (WHERE focal_length_35mm > 0 AND isfinite(focal_length_35mm)) AS focal_length_35mm_count,
+        COUNT(aperture) FILTER (WHERE aperture > 0 AND isfinite(aperture)) AS aperture_count,
+        COUNT(shutter_seconds) FILTER (WHERE shutter_seconds > 0 AND isfinite(shutter_seconds)) AS shutter_count,
         COUNT(iso) AS iso_count,
+        COUNT(capture_seconds) AS clock_count,
+        COUNT(*) FILTER (WHERE has_gps) AS gps_count,
+        ${this.rawColumns.has('xmp_exposure_bias_ev') ? 'COUNT(exposure_bias_ev)' : 'NULL'} AS exposure_bias_count,
+        COUNT(*) FILTER (WHERE NOT is_video) AS still_count,
+        ${this.rawColumns.has('develop_history_steps') && this.rawColumns.has('develop_history_seconds_120')
+          ? 'COUNT(develop_history_seconds_120) FILTER (WHERE NOT is_video)' : 'NULL'} AS timed_edit_count,
         COUNT(*) FILTER (WHERE is_edited) AS edited_count,
         ROUND(100.0 * edited_count / NULLIF(total_shots, 0), 1) AS edited_pct,
         MIN(CASE WHEN date_valid THEN year END) AS min_year,
@@ -1070,7 +1213,18 @@ export class DuckDbEngine {
       shootingDays: Number(r?.shooting_days ?? 0),
       datedCount: Number(r?.dated_count ?? 0),
       medianIso: r?.median_iso !== null && r?.median_iso !== undefined ? Math.round(Number(r.median_iso)) : null,
+      cameraModelCount: Number(r?.camera_model_count ?? 0),
+      lensLabelCount: Number(r?.lens_label_count ?? 0),
+      focalLengthCount: Number(r?.focal_length_count ?? 0),
+      focalLength35mmCount: Number(r?.focal_length_35mm_count ?? 0),
+      apertureCount: Number(r?.aperture_count ?? 0),
+      shutterCount: Number(r?.shutter_count ?? 0),
       isoCount: Number(r?.iso_count ?? 0),
+      clockCount: Number(r?.clock_count ?? 0),
+      gpsCount: Number(r?.gps_count ?? 0),
+      exposureBiasCount: r?.exposure_bias_count == null ? null : Number(r.exposure_bias_count),
+      stillCount: Number(r?.still_count ?? 0),
+      timedEditCount: r?.timed_edit_count == null ? null : Number(r.timed_edit_count),
       editedCount: Number(r?.edited_count ?? 0),
       editedPct: Number(r?.edited_pct ?? 0),
       minYear: r?.min_year !== null && r?.min_year !== undefined ? Number(r.min_year) : null,
