@@ -491,6 +491,11 @@ The generated remainder always comes last, even when a real series
 is named Other. Changing the breakdown starts with its own default.
 Links and saved cards retain the override independently in each view.
 
+Hovering a bar or line highlights its series in the tooltip in chart order.
+When the highlighted row falls outside the visible list, the tooltip scrolls
+to it. The category heading and any stack total stay outside the scrolling
+list, which you can then scroll manually.
+
 Gear ranks known camera and lens names independently. Each top card shows
 the winner's share of all matching entries, including entries with missing
 names. Its stacked charts retain every known primary value up to the

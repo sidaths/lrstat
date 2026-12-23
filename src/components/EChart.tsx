@@ -216,6 +216,24 @@ export function EChartCard({
     endMountSpan?.();
     chartReadyRef.current?.(chart);
 
+    // ECharts replaces the axis tooltip HTML when the category or highlight
+    // changes. Reveal the active row once per new list, leaving manual scroll
+    // alone while that list stays open.
+    const tooltipObserver = new MutationObserver(records => {
+      if (!records.some(({ target }) =>
+        target instanceof HTMLElement && target.classList.contains('chart-axis-tooltip')
+      )) return;
+      const region = el.querySelector<HTMLElement>('.chart-axis-tooltip > [data-tooltip-series]');
+      const row = region?.querySelector('[data-active-series]')?.parentElement;
+      if (!region || !row || region.clientHeight >= region.scrollHeight) return;
+      const top = row.offsetTop;
+      const height = row.offsetHeight;
+      if (top < region.scrollTop || top + height > region.scrollTop + region.clientHeight) {
+        region.scrollTop = top - (region.clientHeight - height) / 2;
+      }
+    });
+    tooltipObserver.observe(el, { childList: true, subtree: true });
+
     const cancelPendingMedianClear = () => {
       if (clearMedianRafRef.current !== null) {
         cancelAnimationFrame(clearMedianRafRef.current);
@@ -305,7 +323,7 @@ export function EChartCard({
       if (el.matches(':focus-visible')) inspect(0);
     };
     const keyDown = (event: KeyboardEvent) => {
-      if (!medianStatusRef.current || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.target !== el || !medianStatusRef.current || event.altKey || event.metaKey || event.ctrlKey) return;
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
       event.preventDefault();
       inspect(event.key === 'ArrowDown' ? 1 : -1);
@@ -324,6 +342,7 @@ export function EChartCard({
     // readable until the next tap, including taps on the empty plot.
     let touch = false;
     const pointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.chart-axis-tooltip')) return;
       touch = event.pointerType === 'touch' &&
         (!!medianStatusRef.current || hasInteractiveSeriesLegend(optionRef.current));
       if (touch) applyActiveMedianSeries(null);
@@ -523,6 +542,7 @@ export function EChartCard({
       activeMedianSeriesRef.current = null;
       lastMedianSeriesRef.current = null;
       ro.disconnect();
+      tooltipObserver.disconnect();
       appliedOptionRef.current = null;
       chartReadyRef.current?.(null);
       // ZRender 6.1 can queue another frame even for small heatmaps. Disposal

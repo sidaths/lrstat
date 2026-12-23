@@ -276,7 +276,8 @@ export function registerChartVisualTests(openApp) {
   });
 
   for (const [kind, count, touch] of [
-    ['stacked_bar', 3, false], ['line', 3, false], ['stacked_bar', 3, true], ['bar', 20, false],
+    ['stacked_bar', 3, false], ['line', 3, false], ['stacked_bar', 3, true],
+    ['bar', 20, false], ['line', 20, false], ['stacked_bar', 20, true],
   ]) {
     const action = touch ? 'tap' : 'move';
     test(`chart visuals · one ${action} updates the ${kind} tooltip across ${count} series`, async t => {
@@ -285,13 +286,22 @@ export function registerChartVisualTests(openApp) {
       const plot = page.locator('.chart-host');
       const pager = page.getByRole('button', { name: 'Next legend page' });
       await painted(plot);
-      if (count === 20) {
-        await pager.waitFor();
-        while (await pager.isEnabled()) await pager.click();
-      }
       const tip = plot.locator('.chart-axis-tooltip');
-      const indices = count === 20 ? [count - 1] : [0, 2, 1];
+      // Move left across grouped bars so the enterable tooltip beside
+      // the pointer doesn't cover the next bar we're trying to inspect.
+      const indices = count === 20 ? [10, 0, count - 1] : [0, 2, 1];
+      if (count === 20) {
+        await page.evaluate(() => {
+          document.body.style.paddingBlock = '400px 800px';
+          window.scrollTo(0, 280);
+        });
+      }
+      const startY = await page.evaluate(() => window.scrollY);
       for (const i of indices) {
+        if (count === 20 && i === count - 1) {
+          await pager.waitFor();
+          while (await pager.isEnabled()) await pager.click();
+        }
         const expected = 'Camera ' + (i + 1);
         const [x, y] = await plot.evaluate((host, index) => {
           const { left, top } = host.getBoundingClientRect();
@@ -307,20 +317,43 @@ export function registerChartVisualTests(openApp) {
         const row = tip.locator('[data-active-series]').filter({ hasText: expected }).locator('..');
         await row.waitFor({ timeout: 2000 });
         assert.deepEqual(await row.locator(':scope > span').allTextContents(), [expected, String(50 - i)]);
-        const selected = await page.evaluate(() => window.chart.getOption().legend
-          .flatMap(l => l.data).find(d => d.itemStyle?.opacity === 1)?.name);
-        assert.equal(selected, expected);
+        // An off-page series still has a tooltip but no visible legend key.
+        const legend = await page.evaluate(() => window.chart.getOption().legend
+          .flatMap(l => l.data).map(d => ({ name: d.name, active: d.itemStyle?.opacity === 1 })));
+        assert.deepEqual(legend.filter(d => d.active).map(d => d.name),
+          legend.some(d => d.name === expected) ? [expected] : []);
         const bounds = await tip.boundingBox();
         const active = await row.boundingBox();
         assert.ok(active.y >= bounds.y && active.y + active.height <= bounds.y + bounds.height);
         if (count === 20) {
           assert.equal(await tip.evaluate(el => getComputedStyle(el).pointerEvents), 'auto');
           const list = tip.getByRole('region', { name: 'Series values' });
+          assert.deepEqual(await list.locator(':scope > div > span:first-child').allTextContents(),
+            Array.from({ length: count }, (_, index) => 'Camera ' + (index + 1)));
+          const visible = await list.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            const row = el.querySelector('[data-active-series]').parentElement.getBoundingClientRect();
+            return { top: row.top - rect.top, bottom: rect.bottom - row.bottom, scroll: el.scrollTop };
+          });
+          assert.ok(visible.top >= -1 && visible.bottom >= -1, JSON.stringify(visible));
+          if (i === 10) assert.ok(visible.top > 0 && visible.bottom > 0 && visible.scroll > 0);
+          if (i === 0) assert.equal(visible.scroll, 0);
+          assert.equal(await page.evaluate(() => window.scrollY), startY);
+          if (kind === 'stacked_bar') {
+            assert.equal(await tip.getByText('Total', { exact: true }).count(), 1);
+            assert.equal(await list.getByText('Total', { exact: true }).count(), 0);
+            assert.equal(await tip.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true);
+          }
+          if (i !== count - 1 || touch) continue;
+          // Scrolling away from the last row must remain possible after reveal.
           await list.hover();
-          await page.mouse.wheel(0, 300);
-          await page.waitForFunction(el => el.scrollTop > 0, await list.elementHandle(), { timeout: 2000 });
+          await page.mouse.wheel(0, -120);
+          await page.waitForFunction(({ el, before }) => el.scrollTop < before,
+            { el: await list.elementHandle(), before: visible.scroll }, { timeout: 2000 });
           await list.press('Home');
           await page.waitForFunction(el => el.scrollTop === 0, await list.elementHandle(), { timeout: 2000 });
+          await list.press('ArrowDown');
+          await page.waitForFunction(el => el.scrollTop > 0, await list.elementHandle(), { timeout: 2000 });
         }
       }
     });

@@ -1129,13 +1129,8 @@ function createAxisTooltipFormatter(
       entries.sort((a, b) => b.rawVal - a.rawVal);
     }
 
-    const active = opts.activeSeriesName && entries.length > 1
-      ? entries.findIndex(entry => entry.seriesName === opts.activeSeriesName) : -1;
-    const hasActive = active >= 0;
-    // A long list may exceed the plot height. Bring the inspected row
-    // into view while preserving the relative order of the other rows.
-    const longList = entries.length > TOOLTIP_VISIBLE_ROWS;
-    if (longList && active > 0) entries.unshift(...entries.splice(active, 1));
+    const hasActive = opts.activeSeriesName != null && entries.length > 1 &&
+      entries.some(entry => entry.seriesName === opts.activeSeriesName);
 
     let rawSum = 0;
     const rows = entries
@@ -1167,12 +1162,9 @@ function createAxisTooltipFormatter(
         );
       });
 
-    // Keep the heading, inspected value and totals outside the scrolling
-    // region. The region is recreated for each category, resetting scroll.
-    const pinned = longList && hasActive ? rows.shift()! : '';
-    const rowsHtml = longList
-      ? pinned + '<div role="region" tabindex="0" aria-label="Series values" ' +
-        'style="max-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">' +
+    const rowsHtml = entries.length > TOOLTIP_VISIBLE_ROWS
+      ? '<div data-tooltip-series role="region" tabindex="0" aria-label="Series values" ' +
+        'style="position: relative; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">' +
         rows.join('') + '</div>'
       : rows.join('');
     const title = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>`;
@@ -2466,6 +2458,7 @@ export function buildSeriesOption(
     seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1;
+  const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS;
 
   const option: EChartsOption = {
     color: tc.palette,
@@ -2484,7 +2477,7 @@ export function buildSeriesOption(
       textStyle: { color: tc.text },
       confine: useCustomTooltip || markers.length ? true : undefined,
       className: 'chart-axis-tooltip',
-      enterable: seriesNames.length > TOOLTIP_VISIBLE_ROWS,
+      enterable: mayScrollTooltip,
       // A tap can leave the tooltip open. Keep the vertical median's
       // badge readable above the plot even on a narrow carousel card.
       position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
@@ -2494,6 +2487,7 @@ export function buildSeriesOption(
       } : undefined,
       extraCssText: useCustomTooltip
         ? `${tc.tooltipShadow} max-height: min(360px, 90%); overflow-y: auto; overscroll-behavior: contain;`
+          + (mayScrollTooltip ? ' display: flex; flex-direction: column;' : '')
         : tc.tooltipShadow,
       formatter: undefined,
     },

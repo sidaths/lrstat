@@ -2112,6 +2112,28 @@ describe('chartOptions theming', () => {
     expect(option.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
   });
 
+  it.each(['stacked_bar', 'line'] as const)('keeps the highlighted %s row in the series list in chart order', chartType => {
+    const names = Array.from({ length: 12 }, (_, index) => `Camera ${index + 1}`);
+    const rows = names.map((series_val, index) => ({
+      x_val: '2024', series_val, metric_val: index + 1, row_count: index + 1,
+    }));
+    const option = buildSeriesOption({
+      chartType, metric: 'count', xDim: 'year', breakdownDim: 'camera', seriesOrder: 'dim_asc',
+    }, rows, 'light');
+    const { formatter } = buildActiveTooltipPatch(option, 'Camera 10')!.tooltip as {
+      formatter: (params: unknown) => string;
+    };
+    const html = formatter(rows.map(row => ({
+      axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val,
+    })).reverse());
+    expect(html.match(/Camera \d+/g)).toEqual(names);
+    expect(html).toContain('>2024</div><div data-tooltip-series role="region" tabindex="0" aria-label="Series values"');
+    expect(html.indexOf('<div data-tooltip-series')).toBeLessThan(html.indexOf('<span data-active-series>Camera 10'));
+    if (chartType === 'stacked_bar') {
+      expect(html).toMatch(/<\/span><\/div><\/div><div [^>]*><span>Total<\/span>/);
+    }
+  });
+
   it('highlights the active series row in multi-series axis tooltips across themes', () => {
     const sampleParams = [
       { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Sony A7 IV', marker: '', value: 60 },
