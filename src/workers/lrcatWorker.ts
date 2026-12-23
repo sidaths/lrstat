@@ -116,6 +116,7 @@ async function getCatalogColumns(
     hasGrayscale: devNames.has('grayscale'),
     hasIsHdrEditMode: devNames.has('ishdreditmode'),
     hasMasks: devNames.has('hasmasks'),
+    hasMaskTypeStatus: devNames.has('masktypestatus'),
     hasAIMasks: devNames.has('hasaimasks'),
     hasLensBlur: devNames.has('haslensblur'),
     hasPointColor: devNames.has('haspointcolor'),

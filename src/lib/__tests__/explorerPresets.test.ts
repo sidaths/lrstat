@@ -30,7 +30,7 @@ function seededRng(seed: number): () => number {
 
 describe('explorerPresets', () => {
   it('defines unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(58);
+    expect(EXPLORER_PRESETS).toHaveLength(59);
     expect(PRESETS_PER_PAGE).toBe(10);
     expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(6);
 

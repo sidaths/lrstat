@@ -86,6 +86,18 @@ function asStr(v: unknown): string {
   return String(v).trim();
 }
 
+function packMaskTypeStatus(value: unknown): number | null {
+  if (typeof value !== 'string' || value.length !== 14) return null;
+  let bits = 0;
+  // The leftmost status character represents bit 0. Keep every position,
+  // including positions without a known Lightroom mask type.
+  for (let index = 0; index < value.length; index++) {
+    if (value[index] === '1') bits |= 1 << index;
+    else if (value[index] !== '0') return null;
+  }
+  return bits;
+}
+
 const QUARTER_TURN_ORIENTATIONS = new Set(['BC', 'DA', 'AD', 'CB']);
 const MAX_INT64 = (1n << 63n) - 1n;
 
@@ -303,6 +315,7 @@ export function normalizeCatalogRow(
     is_bw: isBw,
     is_hdr: isHdr,
     has_masks: hasMasks,
+    mask_type_bits: packMaskTypeStatus(row[col.maskTypeStatus]),
     has_ai_masks: hasAiMasks,
     has_point_color: hasPointColor,
     has_lens_blur: hasLensBlur,

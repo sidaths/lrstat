@@ -24,6 +24,7 @@ type PhotoValues = {
   id: number;
   int: number;
   nullableInt: number | null;
+  nullableInt16: number | null;
   nullableInt64: bigint | null;
   nullableFloat: number | null;
   text: string;
@@ -90,6 +91,7 @@ export const photoSchema = {
   is_bw: 'flag',
   is_hdr: 'flag',
   has_masks: 'flag',
+  mask_type_bits: 'nullableInt16',
   has_ai_masks: 'flag',
   has_point_color: 'flag',
   has_lens_blur: 'flag',

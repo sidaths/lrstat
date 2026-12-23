@@ -84,13 +84,14 @@ async function createCatalog(path, extraSql = '') {
   await writeFile(path, new Uint8Array(data, 0, size), { mode: 0o444 });
 }
 
-function checkSnapshot(bytes, { hasHistory = true, hasXmp = true } = {}) {
+function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes = true } = {}) {
   // Decode the download independently of the DuckDB connection used for
   // import. Counts alone would miss dropped, duplicated or truncated IDs.
   const table = tableFromIPC(readParquet(bytes).intoIPCStream());
   assert.equal(table.getChild('file_size_bytes').type.toString(), 'Int64');
   assert.equal(table.getChild('source_file_id').type.toString(), 'Int64');
-  for (const name of ['importHash', 'sha256', 'lastPublishTimestamp']) {
+  assert.equal(table.getChild('mask_type_bits').type.toString(), 'Int16');
+  for (const name of ['importHash', 'sha256', 'lastPublishTimestamp', 'maskTypeStatus']) {
     assert.equal(table.getChild(name), null);
   }
   const rows = Array.from(table);
@@ -104,6 +105,13 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true } = {}) {
     [53, 1970, 0, false, true],
     [55, 1904, 0, false, true],
     [4294967307, 2024, 0, false, false],
+  ]);
+  assert.deepEqual(rows.map(row => row.mask_type_bits), hasMaskTypes
+    ? [3, 8193, null, null, 0, null, null, 4096]
+    : rows.map(() => null));
+  assert.deepEqual(rows.map(row => [row.has_masks, row.has_ai_masks]), [
+    [false, false], [true, false], [true, false], [true, false],
+    [false, false], [false, false], [false, false], [true, true],
   ]);
   const xmpColumns = [
     'xmp_status', 'xmp_exposure_bias_ev', 'xmp_exposure_program', 'xmp_metering_mode',
@@ -239,7 +247,9 @@ async function download(page, name) {
   return readFile(await file.path());
 }
 
-async function checkCatalog(page, { source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true } = {}) {
+async function checkCatalog(page, {
+  source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true, hasMaskTypes = true,
+} = {}) {
   await page.getByText('1948–2024', { exact: true }).waitFor();
   const kpi = label => page.locator('.kpi-card').filter({ hasText: label }).locator('.kpi-value').innerText();
   assert.equal(await kpi('Total Shots'), '3');
@@ -415,6 +425,25 @@ async function checkCatalog(page, { source = 'Lightroom import', scanAt, hasHist
   // Include the scan, which has no camera. The copy, videos and invalid
   // capture stay outside the default population.
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
+  if (hasMaskTypes) {
+    await selectPreset(page, 'Saved Mask Types');
+    await page.getByText(/Each item counts once per saved type/).waitFor();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...['Objects', 'Sky', 'Subject', 'Unknown'].map(label => `"${label}","Total",1,1,mask type assignments,,,`),
+    ]);
+    await bar.getByRole('button', { name: 'Edits: All edits', exact: true }).click();
+    const edits = page.getByRole('dialog', { name: 'Edits filter' });
+    await edits.getByRole('checkbox', { name: 'Sky Mask 1', exact: true }).check();
+    await edits.getByText('1 matching', { exact: true }).waitFor();
+    await edits.getByRole('button', { name: 'Apply', exact: true }).click();
+    await bar.getByRole('button', { name: 'Edits: Sky Mask', exact: true }).waitFor();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...['Sky', 'Subject'].map(label => `"${label}","Total",1,1,mask type assignments,,,`),
+    ]);
+    await reset.click();
+  }
   await selectPreset(page, 'Camera Models / Year (100%)');
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
   // Each year contains one model. CSV follows the visible stack scale
@@ -601,7 +630,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const oldRows = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
     !name.startsWith('xmp_') && !name.startsWith('develop_history_') &&
     !['location_source', 'source_file_id', 'file_size_bytes', 'activity_hours', 'last_export_time',
-      'develop_tool_hours', 'width', 'height', 'video_duration'].includes(name)
+      'develop_tool_hours', 'width', 'height', 'video_duration', 'mask_type_bits'].includes(name)
   ));
   const oldPath = join(dir, 'Older.lrstat');
   await writeFile(oldPath, writeParquet(Table.fromIPCStream(tableToIPC(oldRows, 'stream'))));
@@ -651,10 +680,11 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const legacyCatalog = join(legacyDir, 'Tiny.lrcat');
   await createCatalog(legacyCatalog, `
     ALTER TABLE Adobe_libraryImageDevelopHistoryStep DROP COLUMN name;
+    ALTER TABLE Adobe_imageDevelopSettings DROP COLUMN maskTypeStatus;
     DROP TABLE Adobe_AdditionalMetadata;
   `);
   const legacy = await importFile(legacyCatalog);
-  const missingLegacyFields = { hasHistory: false, hasXmp: false };
+  const missingLegacyFields = { hasHistory: false, hasXmp: false, hasMaskTypes: false };
   checkSnapshot((await checkCatalog(legacy, missingLegacyFields)).bytes, missingLegacyFields);
   await legacy.close();
 

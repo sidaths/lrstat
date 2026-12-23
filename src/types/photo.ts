@@ -1,4 +1,5 @@
 import type { LensSpecOverride } from '../lib/lensSpecOverrides';
+import type { SavedMaskKey } from '../lib/savedMaskTypes';
 
 // The sample and existing snapshots record inference without the method.
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
@@ -63,6 +64,8 @@ export type EditFeatureKey =
   | 'cropped'
   | 'masks'
   | 'ai_masks'
+  | SavedMaskKey
+  | 'mask_unknown'
   | 'bw'
   | 'hdr_edit'
   | 'hdr_merge'
@@ -220,6 +223,7 @@ export type DimensionKey =
   | 'edit_state'
   | 'develop_tool'
   | 'develop_tool_actions'
+  | 'saved_mask_type'
   | 'merge_type'
   | 'retouch_type'
   | 'enhance_type'

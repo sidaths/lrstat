@@ -113,6 +113,25 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
     config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', breakdownDim: 'develop_tool', metric: 'develop_actions' },
   },
   {
+    label: 'Saved Mask Types',
+    config: dashboardViews([
+      {
+        label: 'By Type',
+        config: {
+          ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'saved_mask_type', breakdownDim: 'none',
+          topMode: 'all', sortOrder: 'metric_desc', hideUnknown: false,
+        },
+      },
+      {
+        label: 'By Capture Year',
+        config: {
+          ...DEFAULT_EXPLORER_CONFIG, chartType: 'heatmap', yDim: 'saved_mask_type', breakdownDim: 'none',
+          hideUnknown: false,
+        },
+      },
+    ]),
+  },
+  {
     label: 'Lenses / Year',
     config: {
       chartType: 'stacked_bar',

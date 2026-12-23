@@ -204,6 +204,11 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'edit_status', label: 'Edit Status', keywords: ['edited', 'unedited'] },
       { value: 'edit_state', label: 'Develop State', keywords: ['adjusted', 'reset', 'untouched'] },
       {
+        value: 'saved_mask_type', label: 'Saved Mask Type',
+        keywords: ['masks', 'ai', 'people', 'subject', 'objects', 'sky', 'landscape', 'background', 'brush', 'gradient', 'range'],
+        description: 'Mask types recorded in the saved edit. Each item counts once per type.',
+      },
+      {
         value: 'develop_tool_actions', label: 'Develop Tool Actions', keywords: ['history', 'intensity', 'edits'],
         description: 'Recognized Develop tool actions outside likely batches, per photo with a history summary',
       },
@@ -371,7 +376,7 @@ const NAME_DIMENSIONS = new Set<DimensionKey>([
   'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'file_extension', 'color_label',
   'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
   'crop_status', 'keyword', 'collection', 'has_profile_corrections', 'has_ca_removal',
-  'has_faces', 'is_virtual_copy', 'develop_tool',
+  'has_faces', 'is_virtual_copy', 'develop_tool', 'saved_mask_type',
 ]);
 
 export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {

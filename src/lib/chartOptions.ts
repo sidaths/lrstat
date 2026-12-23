@@ -877,6 +877,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   edit_state: ['develop state', 'develop states'],
   develop_tool: ['Develop tool', 'Develop tools'],
   develop_tool_actions: ['tool-action band', 'tool-action bands'],
+  saved_mask_type: ['mask category', 'mask categories'],
   merge_type: ['photo merge', 'photo merges'],
   retouch_type: ['retouch tool', 'retouch tools'],
   enhance_type: ['AI enhance mode', 'AI enhance modes'],

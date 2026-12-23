@@ -22,8 +22,9 @@ const expected = {
   focalLength: 35, aperture: 4, shutterSpeed: -1, isoSpeedRating: 100,
   flashFired: 0, hasGPS: 1, gpsLatitude: 48.86, gpsLongitude: 2.35,
   countryRef: 41, isoCountryCodeRef: null, stateRef: null, cityRef: null, locationRef: null,
-  hasDevelopAdjustmentsEx: 1, grayscale: null, isHdrEditMode: null, hasMasks: null,
-  hasAIMasks: null, croppedWidth: null, croppedHeight: null, hasLensBlur: null,
+  hasDevelopAdjustmentsEx: 1, grayscale: null, isHdrEditMode: null, hasMasks: 0,
+  maskTypeStatus: '11000000000000', hasAIMasks: 0,
+  croppedWidth: null, croppedHeight: null, hasLensBlur: null,
   hasPointColor: null, hasRetouch: null, profileCorrections: null,
   removeChromaticAberration: null, processVersion: null, whiteBalance: null, aiEditStatus: null,
   isHDR: 1, isPano: null, hasEnhance: '001', baseName: 'IMG11-Edit', focalLength35mm: 52.5,
@@ -34,7 +35,7 @@ const expected = {
 
 const available: CatalogColumnAvailability = {
   hasTable: true, hasDevelopAdjustmentsEx: true, hasGrayscale: false,
-  hasIsHdrEditMode: false, hasMasks: false, hasAIMasks: false, hasLensBlur: false,
+  hasIsHdrEditMode: false, hasMasks: true, hasMaskTypeStatus: true, hasAIMasks: true, hasLensBlur: false,
   hasPointColor: false, hasRetouch: false, hasProfileCorrections: false,
   hasRemoveChromaticAberration: false, hasProcessVersion: false, hasWhiteBalance: false,
   hasAiEditStatus: false, hasCroppedWidth: false, hasCroppedHeight: false,
@@ -65,6 +66,21 @@ async function query(columns: CatalogColumnAvailability, setup = '') {
 
 it('returns a stable column order with sparse Develop and DNG tables', async () => {
   expect(await query(available)).toEqual(Object.values(expected));
+});
+
+it('keeps the mask type slot when the column is absent', async () => {
+  const row = await query({ ...available, hasMaskTypeStatus: false }, `
+    ALTER TABLE Adobe_imageDevelopSettings DROP COLUMN maskTypeStatus;
+  `);
+  expect(row).toEqual(Object.values({ ...expected, maskTypeStatus: null }));
+});
+
+it.each(["X'3131303030303030303030303030'", "printf('%05000d', 0)",
+  "'11000000000000' || char(0) || '0000000000000'"])('bounds the mask type projection for %s', async value => {
+  const row = await query(available, `
+    UPDATE Adobe_imageDevelopSettings SET maskTypeStatus = ${value} WHERE id_local = 91;
+  `);
+  expect(row).toEqual(Object.values({ ...expected, maskTypeStatus: null }));
 });
 
 it('projects only the unambiguous packet key, preserving 64-bit row IDs', async () => {
@@ -98,7 +114,8 @@ it('keeps NULL slots when optional tables and native focal length are absent', a
     ALTER TABLE AgHarvestedExifMetadata DROP COLUMN focalLengthIn35mmFilm;
   `);
   expect(row).toEqual(Object.values({
-    ...expected, hasDevelopAdjustmentsEx: null, isHDR: null, hasEnhance: null, focalLength35mm: null,
+    ...expected, hasDevelopAdjustmentsEx: null, hasMasks: null, hasAIMasks: null,
+    maskTypeStatus: null, isHDR: null, hasEnhance: null, focalLength35mm: null,
     orientation: null, extension: null, importHash: null, assetFileSize: null, lastExportTime: null,
   }));
 });

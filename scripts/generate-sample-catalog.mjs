@@ -484,6 +484,7 @@ async function main() {
         is_bw: isBw,
         is_hdr: isEdited && rand() < 0.14,
         has_masks: hasMasks,
+        mask_type_bits: null,
         has_ai_masks: hasAiMasks,
         has_point_color: hasPointColor,
         has_lens_blur: isEdited && year >= 2023 && rand() < 0.06,

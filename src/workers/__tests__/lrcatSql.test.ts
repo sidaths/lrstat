@@ -46,6 +46,23 @@ it.each(['AB', 'CD', 'BA', 'DC', 'unknown', null])('keeps the axes for %s', orie
   });
 });
 
+it.each([
+  ['11000000000000', 3],
+  ['00000000000001', 8192],
+  ['11111111111111', 16383],
+  ['00000000000000', 0],
+  ['11000000000002', null],
+  ['1100000000000', null],
+  ['11000000000000\n', null],
+  [11000000000000, null],
+  [null, null],
+])('packs valid saved mask status %s and keeps the raw mask flags', (maskTypeStatus, expected) => {
+  const row = catalogRow({ id_local: 1, maskTypeStatus, hasMasks: 0, hasAIMasks: 1 });
+  expect(normalizeCatalogRow(row, lookups, false)).toMatchObject({
+    mask_type_bits: expected, has_masks: false, has_ai_masks: true,
+  });
+});
+
 it.each(['bad:18', '0::18', '0:x:', '0:x:-18', '0:x:1.8', '0:x:1e8', '0:x:18a',
   '0:x:0', '0:x:9223372036854775808', null])('rejects an invalid recorded size in %s', importHash => {
   const row = catalogRow({ id_local: 1, importHash });

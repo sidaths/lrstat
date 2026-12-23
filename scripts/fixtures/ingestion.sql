@@ -75,10 +75,27 @@ CREATE TABLE AgHarvestedIptcMetadata (image, countryRef, isoCountryCodeRef, stat
 INSERT INTO AgInternedIptcCountry VALUES (41, 'France');
 INSERT INTO AgHarvestedIptcMetadata (image, countryRef) VALUES (11, 41);
 
-CREATE TABLE Adobe_imageDevelopSettings (id_local, hasDevelopAdjustmentsEx);
+CREATE TABLE Adobe_imageDevelopSettings (
+  id_local INTEGER PRIMARY KEY, hasDevelopAdjustmentsEx, hasMasks, hasAIMasks, maskTypeStatus
+);
 CREATE TABLE AgHarvestedDNGMetadata (image, isHDR);
 CREATE TABLE AgDevelopAdditionalMetadata (image, hasEnhance);
-INSERT INTO Adobe_imageDevelopSettings VALUES (91, 1);
+-- Original and virtual copy have separate settings. Also cover the broad
+-- flag without a type, a type without the flag, and unsupported status text.
+INSERT INTO Adobe_imageDevelopSettings VALUES
+  (91, 1, 0, 0, '11000000000000'),
+  (92, NULL, 1, 0, '10000000000001'),
+  (93, NULL, 1, 0, NULL),
+  (94, NULL, 1, 0, '10000000000002'),
+  (95, NULL, 0, 0, '00000000000000'),
+  (96, NULL, 0, 0, '10000000000000' || char(0) || '0000000000000'),
+  (97, NULL, 1, 1, '00000000000010');
+UPDATE Adobe_images SET developSettingsIDCache = 92 WHERE id_local = 13;
+UPDATE Adobe_images SET developSettingsIDCache = 93 WHERE id_local = 29;
+UPDATE Adobe_images SET developSettingsIDCache = 94 WHERE id_local = 43;
+UPDATE Adobe_images SET developSettingsIDCache = 95 WHERE id_local = 51;
+UPDATE Adobe_images SET developSettingsIDCache = 96 WHERE id_local = 53;
+UPDATE Adobe_images SET developSettingsIDCache = 97 WHERE id_local = 4294967307;
 INSERT INTO AgHarvestedDNGMetadata VALUES (11, 1);
 INSERT INTO AgDevelopAdditionalMetadata VALUES (11, '001');
 

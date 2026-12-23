@@ -39,6 +39,15 @@ timing anchors. A photo with an empty history has zero recorded steps, while a
 video or a catalog missing a required history column has null fields. The
 download contains the summaries and no private label or state payload.
 
+The saved mask check reads only the optional 14-character binary status
+from the already joined settings row. Store its leftmost character in
+bit zero of a nullable 16-bit integer. Preserve unmapped bits and treat
+missing, malformed and oversized values as unknown. An explicit string
+of zeros is valid. The SQLite fixture checks mask status without a
+general flag, legacy flags without status, and independent virtual copy
+settings. The browser checks the preset, overlapping mask types, a
+single-type filter, cache restore and a transferred Parquet snapshot.
+
 The fixture generates XMP with a four-byte expanded length followed by
 zlib-compressed XML. Independent metadata rowids include a pair with
 identical low 32 bits. The test checks that packets attach by image ID,

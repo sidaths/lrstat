@@ -22,6 +22,7 @@ export interface CatalogColumnAvailability {
   hasGrayscale: boolean;
   hasIsHdrEditMode: boolean;
   hasMasks: boolean;
+  hasMaskTypeStatus: boolean;
   hasAIMasks: boolean;
   hasLensBlur: boolean;
   hasPointColor: boolean;
@@ -86,6 +87,13 @@ const projection = {
   grayscale: c => c.hasTable && c.hasGrayscale && 'd.grayscale',
   isHdrEditMode: c => c.hasTable && c.hasIsHdrEditMode && 'd.isHdrEditMode',
   hasMasks: c => c.hasTable && c.hasMasks && 'd.hasMasks',
+  // Only transfer short text candidates. Account for UTF-8 and UTF-16 SQLite
+  // catalogs, and reject NULs before SQLite's UTF-8 reader can truncate them.
+  maskTypeStatus: c => c.hasTable && c.hasMaskTypeStatus && `CASE
+    WHEN typeof(d.maskTypeStatus) = 'text'
+     AND octet_length(d.maskTypeStatus) IN (14, 28)
+     AND instr(d.maskTypeStatus, char(0)) = 0
+    THEN d.maskTypeStatus END`,
   hasAIMasks: c => c.hasTable && c.hasAIMasks && 'd.hasAIMasks',
   croppedWidth: c => c.hasTable && c.hasCroppedWidth && 'd.croppedWidth',
   croppedHeight: c => c.hasTable && c.hasCroppedHeight && 'd.croppedHeight',
@@ -122,7 +130,7 @@ export const columnIndex = Object.fromEntries(
  * - LEFT JOINs everywhere so videos, scans, and manual lenses are never dropped.
  * - Joins Adobe_imageDevelopSettings 1:1 via d.id_local = i.developSettingsIDCache.
  * - Joins AgHarvestedDNGMetadata (HDR/Pano merge) and AgDevelopAdditionalMetadata (Enhance).
- * - Never touches Adobe_imageDevelopSettings.text or Adobe_AdditionalMetadata.xmp overflow pages.
+ * - Does not project Adobe_imageDevelopSettings.text or Adobe_AdditionalMetadata.xmp.
  */
 export function buildMainPhotoQuery(cols: CatalogColumnAvailability): string {
   const fields = photoColumnNames.map(name => {

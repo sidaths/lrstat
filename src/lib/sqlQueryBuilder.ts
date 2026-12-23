@@ -21,6 +21,7 @@ import type {
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { buildActivityEventSource } from './activityEventQuery';
 import { DEVELOP_TOOL_LABELS } from './developToolLabels';
+import { AI_MASK_BITS, SAVED_MASK_TYPES, UNMAPPED_MASK_BITS } from './savedMaskTypes';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
@@ -49,6 +50,9 @@ import {
   LENS_SPEED_ORDER,
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
+
+const maskTypeTest = (bit: number) => `((mask_type_bits & ${bit}) <> 0)`;
+const unknownMaskType = `(has_masks AND (COALESCE(mask_type_bits, 0) = 0 OR ${maskTypeTest(UNMAPPED_MASK_BITS)}))`;
 
 export const EDIT_FEATURE_DEFS: readonly {
   key: EditFeatureKey;
@@ -80,6 +84,8 @@ export const EDIT_FEATURE_DEFS: readonly {
   { key: 'super_res', label: 'Super Resolution', column: 'is_super_res' },
   { key: 'raw_details', label: 'Raw Details', column: 'is_raw_details' },
   { key: 'external_edit', label: 'External Edit', column: 'is_external_edit' },
+  ...SAVED_MASK_TYPES.map(({ key, label, bit }) => ({ key, label: `${label} Mask`, column: maskTypeTest(bit) })),
+  { key: 'mask_unknown', label: 'Unknown Mask Type', column: unknownMaskType },
 ];
 
 const EDIT_FEATURE_COLUMN_MAP = new Map<EditFeatureKey, string>(
@@ -453,6 +459,9 @@ export function buildCleanupViewSql(
     : 'NULL::BIGINT';
   const lastExport = raw?.has('last_export_time') ? 'TRY_CAST(p.last_export_time AS DATE)' : 'NULL::DATE';
   const recordedExport = raw?.has('last_export_time') ? `${lastExport} IS NOT NULL` : 'NULL::BOOLEAN';
+  // The type field and general mask flags can each be present alone.
+  // Preserve both sources in photos_raw and combine their evidence here.
+  const maskBits = raw?.has('mask_type_bits') ? 'p.mask_type_bits' : 'NULL::SMALLINT';
   const developToolSteps = raw?.has('develop_history_steps') && raw.has('develop_history_tool_steps')
     ? 'CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.develop_history_tool_steps END'
     : 'NULL::INTEGER';
@@ -521,7 +530,10 @@ SELECT
   ${raw?.has('xmp_metering_mode') ? 'p.xmp_metering_mode' : 'NULL::INTEGER'} AS metering_mode,
   p.megapixels, p.orientation, p.crop_ratio,
   p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,
-  p.has_masks, p.has_ai_masks, p.has_point_color, p.has_lens_blur,
+  ${maskBits} AS mask_type_bits,
+  (p.has_masks OR p.has_ai_masks OR COALESCE(${maskBits}, 0) <> 0) AS has_masks,
+  (p.has_ai_masks OR (COALESCE(${maskBits}, 0) & ${AI_MASK_BITS}) <> 0) AS has_ai_masks,
+  p.has_point_color, p.has_lens_blur,
   p.has_profile_corrections, p.has_ca_removal, p.process_version, p.white_balance,
   p.has_retouch, p.has_heal, p.has_clone,
   p.has_content_aware_remove, p.has_generative_remove,
@@ -854,7 +866,7 @@ export interface DimensionSpec {
   selectExpr: string;
   orderExpr: string;
   unnestAlias?: string;
-  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits';
+  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits' | 'saved_mask_types';
   unknownFilterExpr?: string;
   populationFilterExpr?: string;
 }
@@ -1197,6 +1209,14 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
         orderExpr: alias,
         unknownFilterExpr: "NULLIF(activity_tool, '') IS NOT NULL",
       };
+    case 'saved_mask_type':
+      return {
+        selectExpr: 'saved_mask',
+        orderExpr: alias,
+        unnestAlias: 'saved_mask',
+        unnestColumn: 'saved_mask_types',
+        unknownFilterExpr: "saved_mask != 'Unknown'",
+      };
     case 'develop_tool_actions':
       return {
         selectExpr: `CASE
@@ -1331,6 +1351,16 @@ function buildFromWithUnnest(
   // source row again. Project each list in its own layer instead. Two
   // UNNESTs in one SELECT would zip keywords and collections by position.
   for (const [col, alias] of unnestCols.entries()) {
+    if (col === 'saved_mask_types') {
+      // Expand only for charts asking for types. Unmasked items must never
+      // turn into an Unknown membership when showing missing breakdowns.
+      const labels = SAVED_MASK_TYPES.map(({ label, bit }) =>
+        `CASE WHEN ${maskTypeTest(bit)} THEN ${sqlQuote(label)} END`);
+      labels.push(`CASE WHEN ${unknownMaskType} THEN 'Unknown' END`);
+      source = `(SELECT *, UNNEST(list_filter([${labels.join(', ')}], t -> t IS NOT NULL)) AS ${alias}
+        FROM ${source} WHERE has_masks)`;
+      continue;
+    }
     const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
     source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
   }

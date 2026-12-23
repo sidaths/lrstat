@@ -275,6 +275,30 @@ unobserved. Short idle periods can also be counted. The three thresholds
 show sensitivity to inactivity assumptions. They cannot supply statistical
 confidence intervals or strict bounds on human editing time.
 
+### Saved mask types
+
+The **Saved Mask Types** Explorer preset counts items by type or by
+capture year and type. These are the mask types recorded in the current
+Develop settings. A photo with two Sky masks and a Subject mask contributes
+once to Sky and once to Subject. Percentages use type assignments.
+Applying the Sky Mask filter selects that photo, so the Subject category
+still includes it. Multiple edit types in the Edits filter match any of
+the selections. **Unknown** includes only masked items with missing or
+unmapped type information. A photo can have known and unknown types.
+
+The [position mapping](../src/lib/savedMaskTypes.ts) was inferred by
+comparing the 14-character Lightroom status with saved corrections on
+database version 1504001. Positions 5, 12 and 14 remain unidentified.
+The overall Masks count includes any recorded mask type or general
+mask flag. AI Masks includes the AI flag or any recognized AI type.
+The raw flags remain separate in the snapshot. Older files without
+type information retain general flags and yield Unknown for masked items.
+
+The type indicator alone cannot establish whether each component was
+enabled, how many instances were applied or which sliders they affected.
+Grouping Develop actions or exports by Saved Mask Type describes the
+photo at scan time. Use Develop Tool for the historical operation.
+
 ### Develop dashboard history views
 
 **Recorded Develop Tool Use by Capture Year** ranks the six most frequent
@@ -627,7 +651,7 @@ the matching rows in that group. Four additional fields explain them.
 
 | Field | Meaning |
 | --- | --- |
-| `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments or pairs of these list values |
+| `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments, mask type assignments or pairs of these list values |
 | `eligible_count` | Rows with a measurement for a mean, median, megapixel sum or recorded size, including zero if all are missing |
 | `denominator_count` | Total used to compute a share or rate, before rounding |
 | `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
@@ -921,8 +945,9 @@ Export dimensions always describe the item's most recent recorded export.
 
 Activity queries expand only the relevant hourly lists and sum their
 counts. Top series, Other, percentage stacks and CSV use these same counts.
-Grouping by several keywords or collections can count the same action in
-several groups. The Tool picker lists the recorded tools across the catalog.
+Grouping by several keywords, collections or saved mask types can count
+the same action in several groups. The Tool picker lists the recorded
+tools across the catalog.
 When a single tool is selected on a Year or Year-Month timeline without
 a breakdown, a zero means other tools have recorded activity in that period.
 Periods with no dated Develop activity supply no observation.

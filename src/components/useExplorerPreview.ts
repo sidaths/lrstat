@@ -6,7 +6,18 @@ import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types
 import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
 
+function showsSavedMasks(config: ExplorerChartConfig) {
+  const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
+  return config.xDim === 'saved_mask_type' || second === 'saved_mask_type';
+}
+
 function measurementNote(config: ExplorerChartConfig): string | undefined {
+  if (showsSavedMasks(config)) {
+    if (config.metric === 'develop_actions' || config.metric === 'export_events') {
+      return 'Each event counts once per mask type saved at scan time';
+    }
+    return 'Each item counts once per saved type · Unidentified masks appear under Unknown';
+  }
   if (config.metric === 'export_events') return 'Includes repeat exports · Date filters use capture dates';
   if (config.metric === 'develop_actions') return 'Excludes likely batches · Date filters use capture dates';
   if (config.xDim === 'develop_tool_actions' || config.breakdownDim === 'develop_tool_actions') {
@@ -20,6 +31,7 @@ function measurementNote(config: ExplorerChartConfig): string | undefined {
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
+  if (empty && showsSavedMasks(config)) return 'No matching saved mask types for this selection.';
   if (empty && config.metric === 'export_events') return 'No dated exports recorded for this selection.';
   if (empty && config.metric === 'develop_actions') return 'No matching dated Develop actions for this selection.';
   if (config.metric === 'recorded_export_rate' && noValues && !empty) {
