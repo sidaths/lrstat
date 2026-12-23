@@ -88,6 +88,26 @@ const EDIT_ACTIONS_BY_FLAG: ExplorerViewConfig = {
   seriesOrder: 'dim_asc',
 };
 
+const SAVED_DEVELOP_BY_TOOL = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'saved_develop_tool', breakdownDim: 'none',
+  topN: 12, sortOrder: 'metric_desc', hideUnknown: true,
+} as const satisfies ExplorerViewConfig;
+
+export const SAVED_DEVELOP_TOOLS_CONFIG = dashboardViews([
+  { label: 'By Tool', config: SAVED_DEVELOP_BY_TOOL },
+  {
+    label: 'All Tools',
+    config: { ...SAVED_DEVELOP_BY_TOOL, chartType: 'table', hideUnknown: false },
+  },
+  {
+    label: 'By Capture Year',
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'heatmap', yDim: 'saved_develop_tool', breakdownDim: 'none',
+      hideUnknown: true,
+    },
+  },
+]);
+
 const EXPOSURE_THIRDS: ExplorerViewConfig = {
   ...DEFAULT_EXPLORER_CONFIG,
   chartType: 'bar',
@@ -111,6 +131,10 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Develop Tools by Edit Year',
     config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', breakdownDim: 'develop_tool', metric: 'develop_actions' },
+  },
+  {
+    label: 'Saved Develop Tools',
+    config: SAVED_DEVELOP_TOOLS_CONFIG,
   },
   {
     label: 'Saved Mask Types',

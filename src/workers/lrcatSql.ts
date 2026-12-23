@@ -18,6 +18,7 @@ import {
 import { lookupCountryMatch } from '../lib/geoLookup';
 import type { LocationSource } from '../types/photo';
 import { columnIndex as col } from './lrcatProjection';
+import { readSavedDevelopTools } from './developSettings';
 import { emptyXmp, type NormalizedPhotoRow } from './photoSchema';
 import { emptyDevelopHistory } from './developHistory';
 
@@ -265,6 +266,7 @@ export function normalizeCatalogRow(
   return {
     ...emptyDevelopHistory,
     ...emptyXmp,
+    ...readSavedDevelopTools(isVideo ? null : row[col.developSettingsText], row[col.processVersion], fileFormat),
     id,
     capture_time: parsedTime.captureTime,
     year: parsedTime.year,

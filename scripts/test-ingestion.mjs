@@ -84,14 +84,14 @@ async function createCatalog(path, extraSql = '') {
   await writeFile(path, new Uint8Array(data, 0, size), { mode: 0o444 });
 }
 
-function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes = true } = {}) {
+function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes = true, hasSavedTools = true } = {}) {
   // Decode the download independently of the DuckDB connection used for
   // import. Counts alone would miss dropped, duplicated or truncated IDs.
   const table = tableFromIPC(readParquet(bytes).intoIPCStream());
   assert.equal(table.getChild('file_size_bytes').type.toString(), 'Int64');
   assert.equal(table.getChild('source_file_id').type.toString(), 'Int64');
   assert.equal(table.getChild('mask_type_bits').type.toString(), 'Int16');
-  for (const name of ['importHash', 'sha256', 'lastPublishTimestamp', 'maskTypeStatus']) {
+  for (const name of ['importHash', 'sha256', 'lastPublishTimestamp', 'maskTypeStatus', 'text', 'developSettingsText']) {
     assert.equal(table.getChild(name), null);
   }
   const rows = Array.from(table);
@@ -109,6 +109,14 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes =
   assert.deepEqual(rows.map(row => row.mask_type_bits), hasMaskTypes
     ? [3, 8193, null, null, 0, null, null, 4096]
     : rows.map(() => null));
+  const savedTools = ['saved_develop_global_1', 'saved_develop_global_2', 'saved_develop_local'];
+  for (const name of savedTools) assert.equal(table.getChild(name).type.toString(), 'Int32');
+  const unread = [null, null, null];
+  assert.deepEqual(rows.map(row => savedTools.map(name => row[name])), hasSavedTools ? [
+    [513, 32, 128], [2048, 0, 4096], [0, 0, 0], unread, unread, unread, unread, unread,
+  ] : rows.map(() => unread));
+  assert.equal(JSON.stringify(rows, (_, value) => typeof value === 'bigint' ? String(value) : value)
+    .includes('FIXTURE-SAVED-SETTINGS-PRIVATE'), false);
   assert.deepEqual(rows.map(row => [row.has_masks, row.has_ai_masks]), [
     [false, false], [true, false], [true, false], [true, false],
     [false, false], [false, false], [false, false], [true, true],
@@ -248,7 +256,7 @@ async function download(page, name) {
 }
 
 async function checkCatalog(page, {
-  source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true, hasMaskTypes = true,
+  source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true, hasMaskTypes = true, hasSavedTools = true,
 } = {}) {
   await page.getByText('1948–2024', { exact: true }).waitFor();
   const kpi = label => page.locator('.kpi-card').filter({ hasText: label }).locator('.kpi-value').innerText();
@@ -444,6 +452,27 @@ async function checkCatalog(page, {
     ]);
     await reset.click();
   }
+  if (hasSavedTools) {
+    const knownLabels = ['Global Blue Hue', 'Global Exposure', 'Global Texture', 'Local Texture'];
+    await selectPreset(page, 'Saved Develop Tools');
+    await page.getByRole('tab', { name: 'All Tools', exact: true }).click();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...[...knownLabels, 'Unknown'].map(label => `"${label}","Total",1,1,saved tool assignments,,,`),
+    ]);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await bar.getByRole('button', { name: 'Edits: All edits', exact: true }).click();
+    const edits = page.getByRole('dialog', { name: 'Edits filter' });
+    await edits.getByRole('checkbox', { name: 'Global Exposure 1', exact: true }).check();
+    await edits.getByRole('button', { name: 'Apply', exact: true }).click();
+    await bar.getByRole('button', { name: 'Edits: Global Exposure', exact: true }).waitFor();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...knownLabels.map(label => `"${label}","Total",1,1,saved tool assignments,,,`),
+    ]);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await reset.click();
+  }
   await selectPreset(page, 'Camera Models / Year (100%)');
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
   // Each year contains one model. CSV follows the visible stack scale
@@ -609,6 +638,8 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await fresh.goBack();
   await modes.locator('button[aria-pressed="true"]').filter({ hasText: 'Metering' }).waitFor();
   await fresh.getByRole('link', { name: 'Develop & AI' }).click();
+  await fresh.getByRole('heading', { name: 'Saved Develop Tools', exact: true }).waitFor();
+  await fresh.getByText('2 of 3 still photos fully read', { exact: false }).waitFor();
   const tools = fresh.getByRole('group', { name: 'Tool use view' });
   const times = fresh.getByRole('group', { name: 'Edit time view' });
   await tools.getByRole('button', { name: 'Table' }).click();
@@ -628,7 +659,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await fresh.close();
   const modernRows = tableFromIPC(readParquet(bytes).intoIPCStream());
   const oldRows = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
-    !name.startsWith('xmp_') && !name.startsWith('develop_history_') &&
+    !name.startsWith('xmp_') && !name.startsWith('develop_history_') && !name.startsWith('saved_develop_') &&
     !['location_source', 'source_file_id', 'file_size_bytes', 'activity_hours', 'last_export_time',
       'develop_tool_hours', 'width', 'height', 'video_duration', 'mask_type_bits'].includes(name)
   ));
@@ -681,10 +712,11 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await createCatalog(legacyCatalog, `
     ALTER TABLE Adobe_libraryImageDevelopHistoryStep DROP COLUMN name;
     ALTER TABLE Adobe_imageDevelopSettings DROP COLUMN maskTypeStatus;
+    ALTER TABLE Adobe_imageDevelopSettings DROP COLUMN text;
     DROP TABLE Adobe_AdditionalMetadata;
   `);
   const legacy = await importFile(legacyCatalog);
-  const missingLegacyFields = { hasHistory: false, hasXmp: false, hasMaskTypes: false };
+  const missingLegacyFields = { hasHistory: false, hasXmp: false, hasMaskTypes: false, hasSavedTools: false };
   checkSnapshot((await checkCatalog(legacy, missingLegacyFields)).bytes, missingLegacyFields);
   await legacy.close();
 

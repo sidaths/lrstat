@@ -6,13 +6,19 @@ import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types
 import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
 
-function showsSavedMasks(config: ExplorerChartConfig) {
+function usesDimension(config: ExplorerChartConfig, dimension: ExplorerChartConfig['xDim']) {
   const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  return config.xDim === 'saved_mask_type' || second === 'saved_mask_type';
+  return config.xDim === dimension || second === dimension;
 }
 
 function measurementNote(config: ExplorerChartConfig): string | undefined {
-  if (showsSavedMasks(config)) {
+  if (usesDimension(config, 'saved_develop_tool')) {
+    if (config.metric === 'develop_actions' || config.metric === 'export_events') {
+      return 'Each event counts once per tool active in the photo’s settings at scan time';
+    }
+    return 'Each photo counts once per tool active at scan time · Incomplete settings appear under Unknown when shown';
+  }
+  if (usesDimension(config, 'saved_mask_type')) {
     if (config.metric === 'develop_actions' || config.metric === 'export_events') {
       return 'Each event counts once per mask type saved at scan time';
     }
@@ -31,7 +37,10 @@ function measurementNote(config: ExplorerChartConfig): string | undefined {
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
-  if (empty && showsSavedMasks(config)) return 'No matching saved mask types for this selection.';
+  if (empty && usesDimension(config, 'saved_develop_tool')) {
+    return 'No saved Develop tools for this selection. Reimport an older snapshot’s Lightroom catalog to add them.';
+  }
+  if (empty && usesDimension(config, 'saved_mask_type')) return 'No matching saved mask types for this selection.';
   if (empty && config.metric === 'export_events') return 'No dated exports recorded for this selection.';
   if (empty && config.metric === 'develop_actions') return 'No matching dated Develop actions for this selection.';
   if (config.metric === 'recorded_export_rate' && noValues && !empty) {
@@ -74,5 +83,5 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const summary = scatter ? scatterSummary(config, rows, media)
     : table ? `${pagination.total.toLocaleString()} rows`
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote + (note ? ` · ${note}` : '');
-  return { ...data, scatter, table, map, calendar, option, summary, emptyMessage };
+  return { ...data, scatter, table, map, calendar, option, summary, emptyMessage, measurementNote: note };
 }

@@ -32,8 +32,10 @@ import {
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
   OFFLINE_GPS_SQL,
+  SAVED_DEVELOP_COMPLETE_SQL,
   sqlQuote,
 } from './sqlQueryBuilder';
+import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
 import type { CalendarBreakdownRow, CalendarCapabilities, CalendarRow } from './activityCalendar';
 import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
 import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql } from './metrics';
@@ -437,6 +439,12 @@ export const EMPTY_CULLING_KPIS: CullingKpis = {
   totalIncludingVirtualCopies: 0,
 };
 
+export interface SavedDevelopCoverage {
+  stills: number;
+  complete: number;
+  partial: number;
+}
+
 export interface DevelopStats {
   total: number;
   adjusted: number;
@@ -463,6 +471,7 @@ export interface DevelopStats {
   externalEdit: number;
   profileCorrections: number;
   caRemoval: number;
+  savedDevelopCoverage: SavedDevelopCoverage | null;
 }
 
 export interface DevelopTimelineRow {
@@ -1440,7 +1449,7 @@ export class DuckDbEngine {
         fileFormatsMatchNone: false,
       });
 
-      const featureSelectSql = EDIT_FEATURE_DEFS.map(
+      const featureSelectSql = EDIT_FEATURE_DEFS.filter(d => !d.sourceColumn || this.rawColumns.has(d.sourceColumn)).map(
         (d) => `SUM(CASE WHEN (${editCond}) AND ${d.column} THEN 1 ELSE 0 END) AS feat_${d.key}`
       ).join(',\n        ');
 
@@ -2177,9 +2186,16 @@ export class DuckDbEngine {
         externalEdit: 0,
         profileCorrections: 0,
         caRemoval: 0,
+        savedDevelopCoverage: null,
       };
     }
     const whereSql = buildWhereClause(filters);
+    const hasSavedDevelop = SAVED_DEVELOP_COLUMNS.some(column => this.rawColumns.has(column));
+    const anySavedDevelop = SAVED_DEVELOP_COLUMNS.map(column => `${column} IS NOT NULL`).join(' OR ');
+    const savedDevelopCoverage = hasSavedDevelop ? `,
+        COUNT(*) FILTER (WHERE NOT is_video) AS saved_develop_stills,
+        COUNT(*) FILTER (WHERE ${SAVED_DEVELOP_COMPLETE_SQL}) AS saved_develop_complete,
+        COUNT(*) FILTER (WHERE (${anySavedDevelop}) AND NOT (${SAVED_DEVELOP_COMPLETE_SQL})) AS saved_develop_partial` : '';
     const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
@@ -2206,7 +2222,7 @@ export class DuckDbEngine {
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
         SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
-        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal
+        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal${savedDevelopCoverage}
       FROM photos_clean
       ${whereSql}
     `,
@@ -2240,6 +2256,11 @@ export class DuckDbEngine {
       externalEdit: num('external_edit'),
       profileCorrections: num('profile_corrections'),
       caRemoval: num('ca_removal'),
+      savedDevelopCoverage: hasSavedDevelop ? {
+        stills: num('saved_develop_stills'),
+        complete: num('saved_develop_complete'),
+        partial: num('saved_develop_partial'),
+      } : null,
     };
   }
 

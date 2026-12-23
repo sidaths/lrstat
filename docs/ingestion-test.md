@@ -48,6 +48,21 @@ general flag, legacy flags without status, and independent virtual copy
 settings. The browser checks the preset, overlapping mask types, a
 single-type filter, cache restore and a transferred Parquet snapshot.
 
+The saved tool check reads the current settings through the same cached
+settings row join for every still and includes virtual copies. SQLite
+checks the text type, bounds records to 512 KiB and rejects NULs before
+the reader converts them. The table parser limits nesting to 32 and
+interprets only known settings paths. Snapshot columns
+`saved_develop_global_1`, `saved_develop_global_2` and `saved_develop_local`
+store nullable signed 32-bit presence words. Zero marks readable settings
+without a recognized active tool in that word. NULL marks unavailable
+evidence. The fixture checks the original and virtual copy, a neutral
+scan, a malformed record, a bounded oversized record, a missing column,
+video exclusion, a nested profile and a disabled local adjustment. It
+downloads only the presence words, with no settings text, label suffix
+or adjustment magnitude. Explorer CSV and Edits filtering verify that
+assignments survive import, cache restore and snapshot transfer.
+
 The fixture generates XMP with a four-byte expanded length followed by
 zlib-compressed XML. Independent metadata rowids include a pair with
 identical low 32 bits. The test checks that packets attach by image ID,

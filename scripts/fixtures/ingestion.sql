@@ -96,6 +96,23 @@ UPDATE Adobe_images SET developSettingsIDCache = 94 WHERE id_local = 43;
 UPDATE Adobe_images SET developSettingsIDCache = 95 WHERE id_local = 51;
 UPDATE Adobe_images SET developSettingsIDCache = 96 WHERE id_local = 53;
 UPDATE Adobe_images SET developSettingsIDCache = 97 WHERE id_local = 4294967307;
+ALTER TABLE Adobe_imageDevelopSettings ADD COLUMN text;
+UPDATE Adobe_imageDevelopSettings SET text = 's = { ProcessVersion = "15.4", Exposure2012 = 0.25,
+  Texture = 15, HueAdjustmentBlue = -40, Look = { Name = "FIXTURE-SAVED-SETTINGS-PRIVATE",
+    Parameters = { Dehaze = 66, LocalTexture = 24 } },
+  MaskGroupBasedCorrections = { { CorrectionActive = true, CorrectionAmount = 0.5,
+    CorrectionMasks = { { MaskValue = 1, MaskBlendMode = 0 } }, LocalTexture = 22 },
+    { CorrectionActive = false, CorrectionMasks = { { MaskValue = 1 } }, LocalDehaze = 55 } } }'
+  WHERE id_local = 91;
+UPDATE Adobe_imageDevelopSettings SET text = 's = { ProcessVersion = "15.4", Dehaze = -12,
+  MaskGroupBasedCorrections = { { CorrectionMasks = { { MaskValue = 1 } }, LocalSaturation = 31 } } }'
+  WHERE id_local = 92;
+UPDATE Adobe_imageDevelopSettings SET text = 's = { Texture = 0, Dehaze = 0 }' WHERE id_local = 93;
+UPDATE Adobe_imageDevelopSettings SET text = 's = { Texture = 500' WHERE id_local = 94;
+UPDATE Adobe_imageDevelopSettings SET text = 's = { Texture = 30 }' WHERE id_local = 95;
+UPDATE Adobe_imageDevelopSettings SET text = 's = { Texture = 1 }' || char(0) || 'truncated' WHERE id_local = 96;
+UPDATE Adobe_imageDevelopSettings SET text = 's = { Texture = 1, Data = "' || printf('%0530000d', 0) || '" }'
+  WHERE id_local = 97;
 INSERT INTO AgHarvestedDNGMetadata VALUES (11, 1);
 INSERT INTO AgDevelopAdditionalMetadata VALUES (11, '001');
 

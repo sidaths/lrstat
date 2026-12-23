@@ -166,8 +166,11 @@ export function ExplorerView({
   const scale = config.metric === 'count' || isActivityMetric(config.metric) ? stack : undefined;
   const {
     queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote,
-    scatter, table, map, calendar, option, summary, emptyMessage,
+    scatter, table, map, calendar, option, summary, emptyMessage, measurementNote,
   } = useExplorerPreview(config, filters, theme);
+  const chartHeight = config.chartType === 'heatmap' && config.yDim === 'saved_develop_tool'
+    ? Math.max(440, 90 + 17 * new Set(heatCells.map(cell => cell.y_val)).size)
+    : 440;
   const brands = duckdbEngine.gearBrands;
   const pointFilters = useMemo(() => explorerPointFilters(displayConfig, rows, filters, brands),
     [displayConfig, rows, filters, brands]);
@@ -292,14 +295,14 @@ export function ExplorerView({
     if (!patch) return undefined;
     return () => {
       // The selected row disappears as the chart and table reload.
-      tableToggle.current?.focus({ preventScroll: true });
+      (tableToggle.current ?? preview.current)?.focus({ preventScroll: true });
       onCrossFilter(patch);
     };
   }
 
   const renderDataTable = (inline: boolean) => {
     const content = !tableRows.length && !loading ? (
-      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No matching data</div>
+      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>{emptyMessage ?? 'No matching data'}</div>
     ) : scatter ? (
       <ScatterTable config={config} rows={tableRows} media={filters.media} label="Underlying data" loading={loading} />
     ) : (
@@ -311,7 +314,8 @@ export function ExplorerView({
       <PanelCard
         fullscreen={table ? fullscreen : undefined}
         title={`${autoTitle} — Underlying Data`}
-        subtitle={scatter ? summary : `${pagination.total.toLocaleString()} rows${limitNote}`}
+        subtitle={scatter ? summary
+          : [`${pagination.total.toLocaleString()} rows${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
         headerRight={
           <>
             {table && viewSwitch}
@@ -620,7 +624,7 @@ export function ExplorerView({
         </section>
       </aside>
 
-      <div className="explorer-preview" ref={preview}>
+      <div className="explorer-preview" ref={preview} tabIndex={-1}>
         {issue && !map && (multiple || fullscreen.isFullscreen ? (
           <PanelCard title={autoTitle} fullscreen={fullscreen} headerRight={viewSwitch}>
             <div className="error-banner" role="status">{issue}</div>
@@ -656,7 +660,7 @@ export function ExplorerView({
               },
             }}
             renderDataTable={showTable ? renderDataTable : undefined}
-            height={440}
+            height={chartHeight}
             className="col-12"
             loading={loading}
             emptyMessage={emptyMessage}

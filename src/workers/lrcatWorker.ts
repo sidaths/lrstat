@@ -117,6 +117,7 @@ async function getCatalogColumns(
     hasIsHdrEditMode: devNames.has('ishdreditmode'),
     hasMasks: devNames.has('hasmasks'),
     hasMaskTypeStatus: devNames.has('masktypestatus'),
+    hasDevelopSettingsText: devNames.has('text'),
     hasAIMasks: devNames.has('hasaimasks'),
     hasLensBlur: devNames.has('haslensblur'),
     hasPointColor: devNames.has('haspointcolor'),
@@ -421,6 +422,8 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
           raw[c] = sqlite3.column(stmt, c);
         }
         const rec = normalizeCatalogRow(raw, lookups, enableOfflineGps);
+        // Settings are transient, including while waiting for XMP decoding.
+        raw[columnIndex.developSettingsText] = null;
         if (history && !rec.is_video) Object.assign(rec, history.forPhoto(rec.id));
         if (xmp && queue) {
           const key = raw[columnIndex.xmpRowId];

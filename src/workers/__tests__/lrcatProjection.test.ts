@@ -31,6 +31,7 @@ const expected = {
   orientation: 'BC', rootFile: 21, extension: 'dng', importHash: '700000000:fixture.dng:97531',
   assetFileSize: 5000000123, lastExportTime: '2001-01-01T00:00:02.250Z',
   xmpRowId: null,
+  developSettingsText: null,
 };
 
 const available: CatalogColumnAvailability = {
@@ -74,6 +75,22 @@ it('keeps the mask type slot when the column is absent', async () => {
   `);
   expect(row).toEqual(Object.values({ ...expected, maskTypeStatus: null }));
 });
+
+it('projects the current settings transiently within the size limit', async () => {
+  const row = await query({ ...available, hasDevelopSettingsText: true }, `
+    UPDATE Adobe_imageDevelopSettings SET text = 's = { Texture = 7 }' WHERE id_local = 91;
+  `);
+  expect(row).toEqual(Object.values({ ...expected, developSettingsText: 's = { Texture = 7 }' }));
+});
+
+it.each(["X'733D7B7D'", "printf('%0530000d', 0)", "'s = {}' || char(0) || 'trailing'"])(
+  'excludes untrusted settings payload %s', async value => {
+    const row = await query({ ...available, hasDevelopSettingsText: true }, `
+      UPDATE Adobe_imageDevelopSettings SET text = ${value} WHERE id_local = 91;
+    `);
+    expect(row).toEqual(Object.values(expected));
+  }
+);
 
 it.each(["X'3131303030303030303030303030'", "printf('%05000d', 0)",
   "'11000000000000' || char(0) || '0000000000000'"])('bounds the mask type projection for %s', async value => {

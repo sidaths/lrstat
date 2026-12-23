@@ -9,6 +9,7 @@ import { countLabel, filteredShare } from './kpiText';
 import { DevelopActivityCards } from './DevelopActivityCards';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { dashboardViews } from '../../lib/chartViews';
+import { SAVED_DEVELOP_TOOLS_CONFIG } from '../../lib/explorerPresets';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
 import { hasScatterPoint, scatterCoverageNote } from '../../lib/scatter';
@@ -18,6 +19,7 @@ import {
   type DevelopStats,
   type DevelopTimelineRow,
   type ExplorerRow,
+  type SavedDevelopCoverage,
 } from '../../lib/duckdbEngine';
 import type { ExplorerChartConfig } from '../../types/photo';
 import type { DashboardProps } from './types';
@@ -48,6 +50,7 @@ const EMPTY_STATS: DevelopStats = {
   externalEdit: 0,
   profileCorrections: 0,
   caRemoval: 0,
+  savedDevelopCoverage: null,
 };
 
 const RETOUCH_EXPLORER_CONFIG: ExplorerChartConfig = {
@@ -119,6 +122,44 @@ interface CropComparisonCardProps extends Pick<DashboardProps, 'filters' | 'them
   active: number;
   onSelect: (index: number) => void;
   onLensClick: (lens: string) => void;
+}
+
+function SavedDevelopToolsCard({ filters, theme, onOpenInExplorer, coverage, loading: statsLoading }:
+  Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
+    coverage: SavedDevelopCoverage | null;
+    loading: boolean;
+  }) {
+  const config = SAVED_DEVELOP_TOOLS_CONFIG;
+  const { option, loading, issue, rows } = useExplorerPreview(config, filters, theme);
+  const title = 'Saved Develop Tools';
+  const hasCoverage = coverage && coverage.complete + coverage.partial > 0;
+  const message = filters.media === 'videos' ? 'Saved Develop tools cover still photos.'
+    : statsLoading ? 'Loading saved Develop tools…'
+    : !coverage ? 'Reimport the Lightroom catalog to add saved Develop tools to this snapshot.'
+    : coverage.stills === 0 ? 'No still photos match the current filters.'
+    : 'No saved Develop settings could be read for the matching photos.';
+  if (!hasCoverage) {
+    return (
+      <section className="card col-12" aria-label={title}>
+        <h3 className="card-title">{title}</h3>
+        <p className="card-subtitle" role="status">{message}</p>
+      </section>
+    );
+  }
+  const read = `${coverage.complete.toLocaleString()} of ${coverage.stills.toLocaleString()} still photos fully read`;
+  const partial = coverage.partial > 0 ? ` · ${coverage.partial.toLocaleString()} partially read` : '';
+  return (
+    <EChartCard
+      className="col-12"
+      title={title}
+      subtitle={`Most common active adjustments at scan time. Each photo counts once per tool. ${read}${partial}.`}
+      option={option}
+      height={360}
+      loading={loading || statsLoading}
+      emptyMessage={issue ?? (!loading && !rows.length ? 'No active saved tools for the matching photos.' : undefined)}
+      onOpenInExplorer={() => onOpenInExplorer(config)}
+    />
+  );
 }
 
 function CropComparisonCard({
@@ -401,6 +442,11 @@ export function DevelopDashboard({
       </section>
 
       <div className="dashboard-grid">
+        <SavedDevelopToolsCard
+          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer}
+          coverage={stats.savedDevelopCoverage} loading={loading}
+        />
+
         <EChartCard
           className="col-12"
           title="Develop & AI Feature Adoption by Year"

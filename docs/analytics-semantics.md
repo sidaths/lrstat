@@ -185,6 +185,47 @@ unrecognized codes and missing fields fall under Unknown. Turn off
 refers to the EXIF shooting program, distinct from the exposure mode
 or any adjustment in Develop.
 
+## Saved Develop tools
+
+The Edits dashboard and **Saved Develop Tools** Explorer preset count still
+photos by adjustments present in their current saved Develop settings at
+import. **By Tool** ranks the twelve most common assignments, **All Tools**
+shows every available category and **By Capture Year** uses the date the
+photo was taken. The preset and the Edits filter respect the selected
+population, including the virtual copy setting. Each photo contributes
+at most once to each tool. A photo with global Exposure and two enabled
+masks that use Local Texture contributes once to each of those tools.
+Percentages use tool assignments. Filtering to Global Exposure keeps
+every assignment on the matching photos.
+
+The [saved field mapping](../src/lib/savedDevelopTools.ts) distinguishes
+global and local controls, individual HSL colors, curves, grading,
+Point Color, and detail, optics and effects controls. Existing snapshot
+features such as Crop, Masks, Lens Blur, AI Denoise, retouch and lens
+profiles remain separately available in the Edits filter. Lightroom can
+set the existing Point Color feature flag when a swatch is present.
+Saved Global Point Color identifies evidence of a nonzero change.
+
+The [settings reader](../src/workers/developSettings.ts) inspects known
+fields in the root settings and enabled mask corrections. Inactive
+process families, nested profile parameters, disabled panels and local
+groups, zero amounts, and subtractive-only groups cannot supply tool
+assignments. A mask needs at least one enabled positive component in the
+observed mask representation. It can still require Lightroom to update
+the mask or load auxiliary data before rendering. The reader uses known
+factory defaults, such as the raw legacy curve and common raw sharpening
+values. Camera-specific defaults and custom import presets can differ.
+Adjustment presence describes the saved configuration and cannot establish
+the affected pixels, user intent, slider magnitude or edit sequence.
+
+Readable neutral settings contribute no tool membership. Missing, oversized
+and malformed settings contribute **Unknown** when it is shown. The
+dashboard reports how many selected stills have readable settings. An
+older snapshot without the fields needs a Lightroom reimport to obtain
+saved tools. Grouping Develop actions or exports by Saved Develop Tool
+groups their associated photos by the state at scan time. The **Develop Tool**
+history dimension describes recorded operations and uses the event time.
+
 ## Recorded Develop activity
 
 Fresh Lightroom imports summarize the history of each still image, including

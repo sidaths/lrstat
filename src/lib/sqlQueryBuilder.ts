@@ -22,6 +22,7 @@ import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { buildActivityEventSource } from './activityEventQuery';
 import { DEVELOP_TOOL_LABELS } from './developToolLabels';
 import { AI_MASK_BITS, SAVED_MASK_TYPES, UNMAPPED_MASK_BITS } from './savedMaskTypes';
+import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
@@ -53,11 +54,16 @@ import {
 
 const maskTypeTest = (bit: number) => `((mask_type_bits & ${bit}) <> 0)`;
 const unknownMaskType = `(has_masks AND (COALESCE(mask_type_bits, 0) = 0 OR ${maskTypeTest(UNMAPPED_MASK_BITS)}))`;
+const savedDevelopToolTest = ({ column, bit }: typeof SAVED_DEVELOP_TOOLS[number]) => `((${column} & ${bit}) <> 0)`;
+export const SAVED_DEVELOP_COMPLETE_SQL = SAVED_DEVELOP_COLUMNS.map(column => `${column} IS NOT NULL`).join(' AND ');
+const hasSavedDevelopTool = SAVED_DEVELOP_COLUMNS.map(column => `${column} <> 0`).join(' OR ');
+const knownSavedDevelopMembership = "saved_develop_tool != 'Unknown'";
 
 export const EDIT_FEATURE_DEFS: readonly {
   key: EditFeatureKey;
   label: string;
   column: string;
+  sourceColumn?: typeof SAVED_DEVELOP_COLUMNS[number];
 }[] = [
   { key: 'cropped', label: 'Cropped', column: 'is_cropped' },
   { key: 'masks', label: 'Masks', column: 'has_masks' },
@@ -86,6 +92,9 @@ export const EDIT_FEATURE_DEFS: readonly {
   { key: 'external_edit', label: 'External Edit', column: 'is_external_edit' },
   ...SAVED_MASK_TYPES.map(({ key, label, bit }) => ({ key, label: `${label} Mask`, column: maskTypeTest(bit) })),
   { key: 'mask_unknown', label: 'Unknown Mask Type', column: unknownMaskType },
+  ...SAVED_DEVELOP_TOOLS.map(tool => ({
+    key: tool.id, label: tool.label, column: savedDevelopToolTest(tool), sourceColumn: tool.column,
+  })),
 ];
 
 const EDIT_FEATURE_COLUMN_MAP = new Map<EditFeatureKey, string>(
@@ -462,6 +471,10 @@ export function buildCleanupViewSql(
   // The type field and general mask flags can each be present alone.
   // Preserve both sources in photos_raw and combine their evidence here.
   const maskBits = raw?.has('mask_type_bits') ? 'p.mask_type_bits' : 'NULL::SMALLINT';
+  const savedDevelop = SAVED_DEVELOP_COLUMNS.map(column => {
+    const value = raw?.has(column) ? `CASE WHEN NOT p.is_video THEN p.${column} END` : 'NULL::INTEGER';
+    return `${value} AS ${column}`;
+  });
   const developToolSteps = raw?.has('develop_history_steps') && raw.has('develop_history_tool_steps')
     ? 'CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.develop_history_tool_steps END'
     : 'NULL::INTEGER';
@@ -531,6 +544,7 @@ SELECT
   p.megapixels, p.orientation, p.crop_ratio,
   p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,
   ${maskBits} AS mask_type_bits,
+  ${savedDevelop.join(',\n  ')},
   (p.has_masks OR p.has_ai_masks OR COALESCE(${maskBits}, 0) <> 0) AS has_masks,
   (p.has_ai_masks OR (COALESCE(${maskBits}, 0) & ${AI_MASK_BITS}) <> 0) AS has_ai_masks,
   p.has_point_color, p.has_lens_blur,
@@ -866,7 +880,7 @@ export interface DimensionSpec {
   selectExpr: string;
   orderExpr: string;
   unnestAlias?: string;
-  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits' | 'saved_mask_types';
+  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits' | 'saved_mask_types' | 'saved_develop_tools';
   unknownFilterExpr?: string;
   populationFilterExpr?: string;
 }
@@ -1217,6 +1231,14 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
         unnestColumn: 'saved_mask_types',
         unknownFilterExpr: "saved_mask != 'Unknown'",
       };
+    case 'saved_develop_tool':
+      return {
+        selectExpr: 'saved_develop_tool',
+        orderExpr: alias,
+        unnestAlias: 'saved_develop_tool',
+        unnestColumn: 'saved_develop_tools',
+        unknownFilterExpr: knownSavedDevelopMembership,
+      };
     case 'develop_tool_actions':
       return {
         selectExpr: `CASE
@@ -1351,6 +1373,18 @@ function buildFromWithUnnest(
   // source row again. Project each list in its own layer instead. Two
   // UNNESTs in one SELECT would zip keywords and collections by position.
   for (const [col, alias] of unnestCols.entries()) {
+    if (col === 'saved_develop_tools') {
+      // Each recognized tool contributes one membership. Partial settings
+      // can supply both known tools and a missing-settings membership.
+      const showUnknown = !extraConditions.includes(knownSavedDevelopMembership);
+      const unknown = showUnknown ? ` OR NOT (${SAVED_DEVELOP_COMPLETE_SQL})` : '';
+      const labels = SAVED_DEVELOP_TOOLS.map(tool =>
+        `CASE WHEN ${savedDevelopToolTest(tool)} THEN ${sqlQuote(tool.label)} END`);
+      if (showUnknown) labels.push(`CASE WHEN NOT (${SAVED_DEVELOP_COMPLETE_SQL}) THEN 'Unknown' END`);
+      source = `(SELECT *, UNNEST(list_filter([${labels.join(', ')}], t -> t IS NOT NULL)) AS ${alias}
+        FROM ${source} WHERE NOT is_video AND (${hasSavedDevelopTool}${unknown}))`;
+      continue;
+    }
     if (col === 'saved_mask_types') {
       // Expand only for charts asking for types. Unmasked items must never
       // turn into an Unknown membership when showing missing breakdowns.

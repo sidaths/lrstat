@@ -1,4 +1,5 @@
 import { MAX_HISTORY_NAME_LENGTH } from './developHistory';
+import { MAX_DEVELOP_SETTINGS_BYTES } from './developSettings';
 
 export const DEVELOP_HISTORY_TABLE = 'Adobe_libraryImageDevelopHistoryStep';
 export const DEVELOP_HISTORY_COLUMNS = ['image', 'datecreated', 'id_local', 'name'];
@@ -23,6 +24,7 @@ export interface CatalogColumnAvailability {
   hasIsHdrEditMode: boolean;
   hasMasks: boolean;
   hasMaskTypeStatus: boolean;
+  hasDevelopSettingsText?: boolean;
   hasAIMasks: boolean;
   hasLensBlur: boolean;
   hasPointColor: boolean;
@@ -117,6 +119,13 @@ const projection = {
   assetFileSize: c => c.hasSourceFileId && c.hasAssetFileSize && 'asset.fileSize',
   lastExportTime: c => c.hasLastExportTimestamp && 'attributes.lastExportTime',
   xmpRowId: c => !!c.hasXmp && 'packet.packetId',
+  // Transfer only one size-checked still record at a time. octet_length can
+  // use the SQLite record header to reject large TEXT values before loading
+  // the string. A NUL would truncate wa-sqlite's UTF-8 string conversion.
+  developSettingsText: c => !!c.hasDevelopSettingsText && c.hasTable && `CASE
+    WHEN UPPER(TRIM(i.fileFormat)) IS NOT 'VIDEO' AND typeof(d.text) = 'text'
+     AND octet_length(d.text) BETWEEN 1 AND ${MAX_DEVELOP_SETTINGS_BYTES}
+    THEN CASE WHEN instr(d.text, char(0)) = 0 THEN d.text END END`,
 } satisfies Record<string, Expression>;
 
 type PhotoColumn = keyof typeof projection;
@@ -130,7 +139,7 @@ export const columnIndex = Object.fromEntries(
  * - LEFT JOINs everywhere so videos, scans, and manual lenses are never dropped.
  * - Joins Adobe_imageDevelopSettings 1:1 via d.id_local = i.developSettingsIDCache.
  * - Joins AgHarvestedDNGMetadata (HDR/Pano merge) and AgDevelopAdditionalMetadata (Enhance).
- * - Does not project Adobe_imageDevelopSettings.text or Adobe_AdditionalMetadata.xmp.
+ * - Transfers bounded settings transiently and excludes the full XMP payload.
  */
 export function buildMainPhotoQuery(cols: CatalogColumnAvailability): string {
   const fields = photoColumnNames.map(name => {

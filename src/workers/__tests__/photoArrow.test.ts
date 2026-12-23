@@ -54,6 +54,9 @@ it('round-trips every normalized field including missing values and lists', () =
     ...rows[0], id: 2 ** 32 + 1, location_source: 'gps_coastal', edit_state: 'Reset',
     has_gps: true, lat: -24.31, lon: 147.34, crop_ratio: 0.75,
     mask_type_bits: 8193,
+    saved_develop_global_1: 514,
+    saved_develop_global_2: 24,
+    saved_develop_local: 256,
     keywords: ['Landscape', '山'], collections: ['Iceland', 'Winter'],
     file_extension: 'DNG', file_size_bytes: 9007199254740993n,
     source_file_id: 9223372036854775807n, last_export_time: '2025-02-03T04:05:06.789Z',
@@ -103,7 +106,8 @@ it('matches the bundled snapshot column order and types', async () => {
   // The bundled sample predates saved mask types. Check the new column
   // separately while keeping the comparison for all other fields.
   expect(String(encoded.getChild('mask_type_bits')?.type)).toBe('Int16');
-  expect(encoded.schema.fields.filter(f => f.name !== 'mask_type_bits').map(f => [f.name, String(f.type)])).toEqual(
+  const optional = ['mask_type_bits', 'saved_develop_global_1', 'saved_develop_global_2', 'saved_develop_local'];
+  expect(encoded.schema.fields.filter(f => !optional.includes(f.name)).map(f => [f.name, String(f.type)])).toEqual(
     sample.schema.fields.map(f => [f.name, String(f.type)])
   );
 });

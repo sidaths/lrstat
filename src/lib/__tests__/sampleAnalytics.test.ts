@@ -330,6 +330,13 @@ describe('bundled sample snapshot', () => {
     });
   });
 
+  it('keeps a pre-inventory snapshot readable and reports saved tools as unknown', async () => {
+    expect((await engine.queryDevelopStats(defaults)).savedDevelopCoverage).toBeNull();
+    const cells = await engine.queryHeatmap('year', 'saved_develop_tool', 'count', defaults, false);
+    expect(new Set(cells.map(cell => cell.y_val))).toEqual(new Set(['Unknown']));
+    expect(cells.reduce((sum, cell) => sum + cell.row_count, 0)).toBe(3415);
+  });
+
   it('keeps Lens Blur available as an edit filter for Develop', async () => {
     const blurred = countMatching(defaults, 'has_lens_blur');
     expect(blurred).toBeGreaterThan(0);

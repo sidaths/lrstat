@@ -3,6 +3,9 @@ import { createDateFilters, formatIsoYear, isDateFilterYear } from './dateFilter
 import type { ExplorerRow } from './duckdbEngine';
 import { coveredByBrand, type GearBrands } from './gearBrands';
 import { isActivityMetric, METRIC_DEFINITIONS } from './metrics';
+import { SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
+
+const savedToolsByLabel = new Map(SAVED_DEVELOP_TOOLS.map(({ id, label }) => [label, id] as const));
 
 function narrowToYear(filters: GlobalFilters, label: string): Partial<GlobalFilters> | undefined {
   const year = Number(label);
@@ -23,13 +26,15 @@ export function explorerPointFilters(
   config: ExplorerChartConfig, rows: readonly ExplorerRow[], filters: GlobalFilters, brands: GearBrands,
 ): ReadonlyMap<string, Partial<GlobalFilters>> | undefined {
   const { chartType, xDim, breakdownDim, metric } = config;
+  const savedTools = xDim === 'saved_develop_tool';
   // A segment can encode a different population from the whole category.
   // A cumulative bar also includes preceding categories.
-  if ((chartType !== 'bar' && chartType !== 'hbar') || breakdownDim !== 'none'
+  if ((chartType !== 'bar' && chartType !== 'hbar' && !(savedTools && chartType === 'table')) || breakdownDim !== 'none'
     // A global year filter would narrow capture dates, not activity dates.
     || (xDim === 'year' && isActivityMetric(metric))
     || METRIC_DEFINITIONS[metric]?.kind === 'running'
-    || (xDim !== 'camera' && xDim !== 'lens' && xDim !== 'year')) return undefined;
+    || (xDim !== 'camera' && xDim !== 'lens' && xDim !== 'year' && !savedTools)) return undefined;
+  if (savedTools && (filters.onlyEdited || filters.editStatus !== 'all' || filters.editFeaturesMatchNone)) return undefined;
 
   const gear = xDim === 'lens' ? 'lenses' : 'cameras';
   const selectedModels = filters[gear];
@@ -41,6 +46,14 @@ export function explorerPointFilters(
     if (xDim === 'year') {
       const patch = narrowToYear(filters, name);
       if (patch) actions.set(name, patch);
+    } else if (xDim === 'saved_develop_tool') {
+      const tool = savedToolsByLabel.get(name);
+      // An overlapping tool outside the union would broaden the selection
+      // when replacing the applied filter. Narrow only to included tools.
+      if (tool && (filters.editFeatures.length === 0 ||
+        (filters.editFeatures.length > 1 && filters.editFeatures.includes(tool)))) {
+        actions.set(name, { editFeatures: [tool], editFeaturesMatchNone: false });
+      }
     } else {
       if (selectedModels.length === 1 && selectedModels[0] === name && selectedBrands.size === 0) continue;
       // Models and brands in a facet form a union. Replacing it with a

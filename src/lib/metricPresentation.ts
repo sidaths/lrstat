@@ -12,12 +12,14 @@ type Counts = Partial<PopulationCounts>;
 // These dimensions expand a list per photo. Two list dimensions form
 // every pair within that photo, independently of axis order.
 const maskAssignments = 'mask type assignments';
+const savedToolAssignments = 'saved tool assignments';
 const memberships = [
   ['keyword', 'keyword', 'keyword assignments'],
   ['collection', 'collection', 'collection memberships'],
   ['lens_focal_coverage', 'focal band', 'focal band memberships'],
   ['lens_trait', 'lens trait', 'lens trait assignments'],
   ['saved_mask_type', 'mask type', maskAssignments],
+  ['saved_develop_tool', 'saved tool', savedToolAssignments],
 ] as const;
 
 export function membershipUnit(config: Omit<Context, 'metric'>) {
@@ -94,6 +96,8 @@ export function countLabel(config: Context, media: MediaFilter) {
   // shares, stacked breakdowns, tooltips and CSV where totals can overlap.
   if (unit === maskAssignments && (config.chartType === 'heatmap' ||
       !config.breakdownDim || config.breakdownDim === 'none')) return COUNT_LABELS[media];
+  if (unit === savedToolAssignments && (config.chartType === 'heatmap' ||
+      !config.breakdownDim || config.breakdownDim === 'none')) return COUNT_LABELS.photos;
   return unit ? capitalize(unit) : COUNT_LABELS[media];
 }
 

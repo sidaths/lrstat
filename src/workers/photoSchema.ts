@@ -141,6 +141,9 @@ export const photoSchema = {
   xmp_gps_altitude_ref: 'nullableInt',
   activity_hours: 'nullableActivityHours',
   develop_tool_hours: 'nullableDevelopToolHours',
+  saved_develop_global_1: 'nullableInt',
+  saved_develop_global_2: 'nullableInt',
+  saved_develop_local: 'nullableInt',
 } as const satisfies Record<string, keyof PhotoValues>;
 
 export type NormalizedPhotoRow = {

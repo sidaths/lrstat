@@ -62,3 +62,13 @@ it('intersects exact dates and preserves the full precision of either bound', ()
   expect(points([row('2024')], { years: [2022, 2024] }, chart)?.get('2024'))
     .toMatchObject({ yearFrom: 2024, yearTo: 2024, years: [] });
 });
+
+it('narrows saved Develop tools without broadening an existing edit filter', () => {
+  const chart = { xDim: 'saved_develop_tool', chartType: 'table' } as const;
+  const rows = [row('Global Exposure'), row('Local Texture'), row('Unknown')];
+  expect([...points(rows, {}, chart)!].map(([name]) => name)).toEqual(['Global Exposure', 'Local Texture']);
+  expect([...points(rows, { editFeatures: ['global_exposure', 'cropped'] }, chart)!]).toEqual([
+    ['Global Exposure', { editFeatures: ['global_exposure'], editFeaturesMatchNone: false }],
+  ]);
+  expect(points(rows, { editStatus: 'edited' }, chart)).toBeUndefined();
+});
