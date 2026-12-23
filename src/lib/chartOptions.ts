@@ -24,6 +24,7 @@ import {
   SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
+import { UNKNOWN_VIDEO_FORMAT } from './sqlQueryBuilder';
 import { metricIssue } from './explorerRules';
 import { dimensionLabel } from './explorerOptions';
 import {
@@ -2301,7 +2302,7 @@ export function buildSeriesOption(
     const naturalRank = naturalSeriesRank(config.breakdownDim);
     // Reserved missing values use Unknown even for upper-case file formats.
     const isUnknown = (name: string) => name === 'Unknown' ||
-      (config.breakdownDim === 'file_format' && name === 'UNKNOWN');
+      (config.breakdownDim === 'file_format' && (name === 'UNKNOWN' || name === UNKNOWN_VIDEO_FORMAT));
     const direction = seriesOrder === 'dim_desc' ? -1 : 1;
     seriesNames.sort((a, b) => {
       const aRank = naturalRank?.(a) ?? UNRANKED_SERIES;

@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { explorerCsv } from '../explorerCsv';
-import { createDefaultFilters } from '../sqlQueryBuilder';
+import { createDefaultFilters, UNKNOWN_VIDEO_FORMAT } from '../sqlQueryBuilder';
+import { filterKey, parseUrlState, readSelectionFilters } from '../urlState';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
@@ -31,6 +32,82 @@ function catalog() {
 }
 
 const filters = { ...createDefaultFilters(), excludeVirtualCopies: false };
+
+describe('video file formats', () => {
+  const formats = { ...storage, xDim: 'file_format', metric: 'count' } as const;
+  const allMedia = { ...createDefaultFilters(), media: 'all' } as const;
+
+  function videoCatalog() {
+    const [photo] = createAnalyticsCatalog();
+    const video = { ...photo, is_video: true, file_format: 'VIDEO' };
+    const encoder = createPhotoArrowAccumulator();
+    encoder.append({ ...photo, file_extension: 'CR3' });
+    encoder.append({ ...video, id: 2, file_extension: ' mp4 ' });
+    encoder.append({ ...video, id: 3, file_extension: 'MP4', is_virtual_copy: true });
+    encoder.append({ ...video, id: 4, file_format: 'AVI', file_extension: 'MOV' });
+    encoder.append({ ...video, id: 5, file_format: ' Unknown ', file_extension: ' video ' });
+    encoder.append({ ...video, id: 6, file_format: ' mp4 ', file_extension: 'UNKNOWN' });
+    return encoder.finish();
+  }
+
+  it('uses video extensions for both facets and charts while keeping photo categories', async () => {
+    const { engine, close } = await openAnalyticsCatalog(videoCatalog());
+    try {
+      const { fileFormats } = await engine.queryFilterOptions(allMedia);
+      expect(fileFormats).toHaveLength(4);
+      expect(fileFormats).toEqual(expect.arrayContaining([
+        { value: 'MP4', count: 2 }, { value: 'MOV', count: 1 },
+        { value: 'RAW', count: 1 }, { value: UNKNOWN_VIDEO_FORMAT, count: 1 },
+      ]));
+      const rows = await engine.queryExplorer(formats, allMedia);
+      expect(rows).toHaveLength(4);
+      const known = await engine.queryExplorer({ ...formats, hideUnknown: true }, allMedia);
+      expect(known.map(row => row.x_val)).toEqual(['MOV', 'MP4', 'RAW']);
+      for (const { x_val: label, row_count: count } of rows) {
+        const filtered = { ...allMedia, fileFormats: [label] };
+        expect(fileFormats).toContainEqual({ value: label, count });
+        expect(await engine.queryFilterCount(filtered)).toBe(count);
+        expect((await engine.queryFilterOptions(filtered)).mediaCounts.all).toBe(count);
+      }
+      expect(await engine.queryFilterCount({ ...allMedia, fileFormats: ['CR3'] })).toBe(0);
+      expect(await engine.queryFilterCount({ ...allMedia, fileFormats: ['MP4', 'MOV'] })).toBe(3);
+      expect(await engine.queryFilterCount({
+        ...allMedia, fileFormats: ['MP4'], excludeVirtualCopies: false,
+      })).toBe(3);
+
+      const legacy = parseUrlState('#/overview?file=VIDEO&media=p,v').state.filters;
+      expect(await engine.queryFilterCount(legacy)).toBe(4);
+      expect(await engine.queryFilterOptions(legacy)).toMatchObject({
+        mediaCounts: { photos: 0, videos: 4, all: 4 },
+        fileFormats: expect.arrayContaining([{ value: 'VIDEO', count: 4 }]),
+      });
+      const savedKey = 'file=MP4,RAW,VIDEO&media=p,v';
+      const combined = readSelectionFilters(savedKey)!;
+      expect(combined.fileFormats).toEqual(['MP4', 'RAW', 'VIDEO']);
+      expect(filterKey(combined)).toBe(savedKey);
+      expect(await engine.queryFilterCount(combined)).toBe(5);
+      expect((await engine.queryFilterOptions(combined)).mediaCounts).toEqual({ photos: 1, videos: 4, all: 5 });
+    } finally {
+      close();
+    }
+  });
+
+  it('opens snapshots without an extension column and retains exact and legacy selections', async () => {
+    const table = tableFromIPC(videoCatalog());
+    const names = table.schema.fields.map(field => field.name).filter(name => name !== 'file_extension');
+    const { engine, close } = await openAnalyticsCatalog(tableToIPC(table.select(names), 'stream'));
+    try {
+      expect((await engine.queryFilterOptions(allMedia)).fileFormats).toEqual([
+        { value: UNKNOWN_VIDEO_FORMAT, count: 2 }, { value: 'AVI', count: 1 },
+        { value: 'MP4', count: 1 }, { value: 'RAW', count: 1 },
+      ]);
+      expect(await engine.queryFilterCount({ ...allMedia, fileFormats: [UNKNOWN_VIDEO_FORMAT] })).toBe(2);
+      expect(await engine.queryFilterCount({ ...allMedia, fileFormats: ['VIDEO'] })).toBe(4);
+    } finally {
+      close();
+    }
+  });
+});
 
 describe('recorded file sizes and last exports', () => {
   let engine: DuckDbEngine;

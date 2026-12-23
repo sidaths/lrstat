@@ -117,8 +117,15 @@ unrecognized codes. Orientation and aspect ratio describe the displayed
 original before cropping. Rotation preserves pixel area and crop retention.
 
 **File Extension** groups by the uppercase source extension, such as ARW
-or NEF. **File Format** still uses Lightroom's broader categories such as
-RAW. Culling's **Recorded Size by Extension** includes unknown extensions.
+or NEF. **File Format** keeps Lightroom's broader photo categories such as
+RAW. For videos, Media and the charts use the recorded extension, such as
+MP4, MOV or MTS. These identify containers. LRStat does not read codecs.
+An older snapshot may already have a specific video format. Where neither
+field identifies the container, **Video (extension unavailable)** keeps
+those entries selectable. Reimport the catalog to add extensions to older
+snapshots. Saved `file=VIDEO` selections still include every video format.
+
+Culling's **Recorded Size by Extension** includes unknown extensions.
 Use a positive byte count from the asset metadata when present, then the
 trailing byte count in the import hash. The snapshot omits the hash itself.
 The recorded size can be stale. LRStat does not inspect the files on disk

@@ -3309,6 +3309,22 @@ test('a Media draft exposes formats that the applied video counts would hide', a
   assert.equal(hash(page), url);
 });
 
+test('a saved VIDEO selection can be narrowed to a recorded video extension', async t => {
+  const page = await start(t, '#/overview?sample=1&media=p,v&file=VIDEO');
+  await total(page, '132');
+  await button(page, 'Media: Photos + Videos · All video formats').click();
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const legacy = picker.getByRole('checkbox', { name: 'All video formats 132', exact: true });
+  await legacy.uncheck();
+  await picker.getByText('3,547 matching', { exact: true }).waitFor();
+  assert.equal(await legacy.isChecked(), false);
+  await picker.getByRole('checkbox', { name: 'MP4 132', exact: true }).check();
+  await button(picker, 'Apply').click();
+  await button(page, 'Media: Photos + Videos · MP4').waitFor();
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('file'), 'MP4');
+  await total(page, '132');
+});
+
 test('lens search includes zero counts and restores the preceding disclosure state', async t => {
   const page = await start(t, canonSample);
   await total(page, '683');

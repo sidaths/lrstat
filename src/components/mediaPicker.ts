@@ -4,12 +4,16 @@ import {
 } from '../lib/filterDropdownState';
 import type { FilterOptions } from '../lib/duckdbEngine';
 import { deriveMediaCounts } from '../lib/mediaFacets';
-import { canFilterClockResets } from '../lib/sqlQueryBuilder';
+import { ALL_VIDEO_FORMATS, canFilterClockResets } from '../lib/sqlQueryBuilder';
 import type { GlobalFilters, MediaFilter } from '../types/photo';
 
 const mediaLabels: Record<MediaFilter, string> = {
   photos: 'Photos only', all: 'Photos + Videos', videos: 'Videos only',
 };
+
+function formatLabel(value: string) {
+  return value === ALL_VIDEO_FORMATS ? 'All video formats' : value;
+}
 
 function mediaSummary(filters: GlobalFilters) {
   const parts = [];
@@ -17,7 +21,7 @@ function mediaSummary(filters: GlobalFilters) {
   if (!filters.excludeVirtualCopies) parts.push('Virtual copies');
   if (filters.includeSuspectedClockResets) parts.push('Clock resets');
   if (filters.fileFormatsMatchNone) parts.push('No formats (0)');
-  else if (filters.fileFormats.length === 1) parts.push(filters.fileFormats[0]);
+  else if (filters.fileFormats.length === 1) parts.push(formatLabel(filters.fileFormats[0]));
   else if (filters.fileFormats.length > 1) parts.push(`${filters.fileFormats.length} formats`);
   return parts.join(' · ') || mediaLabels.photos;
 }
@@ -69,7 +73,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
       id: 'formats', kind: 'checkbox', label: 'File Formats',
       unrestricted: { label: 'All file formats' },
       options: counts.fileFormats.map(({ value, count }) => ({
-        value, label: value, count: countsReady ? count : undefined,
+        value, label: formatLabel(value), count: countsReady ? count : undefined,
       })),
     });
     return sections;
@@ -77,7 +81,9 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
 
   function deriveDraft(draft: FilterDropdownValue) {
     const next = apply(draft);
-    const counts = deriveMediaCounts(options.mediaFacetRows, next);
+    // A legacy "All video formats" choice remains available until Apply,
+    // even if the draft has just unchecked it.
+    const counts = deriveMediaCounts(options.mediaFacetRows, next, filters.fileFormats.includes(ALL_VIDEO_FORMATS));
     return {
       // Changing a checkbox can remove the only row for a selected format.
       sections: withMissingSelections(sectionsFor(next, counts), draft),

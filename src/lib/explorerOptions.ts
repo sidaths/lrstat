@@ -188,7 +188,7 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     id: 'culling',
     label: 'Culling & File',
     options: [
-      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg'] },
+      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg', 'video', 'mp4', 'mov'] },
       { value: 'file_extension', label: 'File Extension', keywords: ['raw', 'arw', 'nef', 'cr2', 'cr3', 'dng', 'mp4'] },
       {
         value: 'is_virtual_copy', label: 'Copy Status',

@@ -28,7 +28,8 @@ const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
   metric: 'count',
   topN: 10,
   sortOrder: 'metric_desc',
-  hideUnknown: true,
+  // Include videos in snapshots that predate the extension column.
+  hideUnknown: false,
 };
 
 const STORAGE_CONFIG: ExplorerChartConfig = {

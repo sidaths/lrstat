@@ -106,6 +106,9 @@ export function sqlQuote(value: string): string {
 }
 
 export const OFFLINE_GPS_SQL = `location_source IN (${OFFLINE_GPS_SOURCES.map(sqlQuote).join(', ')})`;
+// Existing file=VIDEO links select the aggregate, independently of extension.
+export const ALL_VIDEO_FORMATS = 'VIDEO';
+export const UNKNOWN_VIDEO_FORMAT = 'Video (extension unavailable)';
 
 export function createDefaultFilters(): GlobalFilters {
   return {
@@ -606,7 +609,13 @@ LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
 LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw = COALESCE(p.camera_raw, '')
   )
 SELECT
-  *,
+  * REPLACE (CASE
+    WHEN is_video IS NOT TRUE THEN file_format
+    WHEN UPPER(file_extension) NOT IN (${sqlQuote(ALL_VIDEO_FORMATS)}, 'UNKNOWN') THEN UPPER(file_extension)
+    -- Older sample snapshots stored the container in the format column.
+    WHEN UPPER(TRIM(file_format)) NOT IN ('', ${sqlQuote(ALL_VIDEO_FORMATS)}, 'UNKNOWN') THEN UPPER(TRIM(file_format))
+    ELSE ${sqlQuote(UNKNOWN_VIDEO_FORMAT)}
+  END AS file_format),
   ${buildFocalLengthBucketSql('focal_length_35mm')} AS focal_length_35mm_bucket,
   ${buildApertureBucketSql('aperture_35mm')} AS aperture_35mm_bucket,
   ${buildSensorFormatSql('sensor_crop_factor')} AS sensor_format
@@ -759,7 +768,11 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
   }
   if (filters.fileFormats.length > 0) {
-    clauses.push(`file_format IN (${filters.fileFormats.map(sqlQuote).join(', ')})`);
+    const formats = filters.fileFormats.filter(format => format !== ALL_VIDEO_FORMATS);
+    const matches = [];
+    if (formats.length > 0) matches.push(`file_format IN (${formats.map(sqlQuote).join(', ')})`);
+    if (formats.length !== filters.fileFormats.length) matches.push('is_video = TRUE');
+    clauses.push(`(${matches.join(' OR ')})`);
   }
   if (filters.minRating > 0) {
     clauses.push(`rating >= ${Math.trunc(filters.minRating)}`);
@@ -1179,7 +1192,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
       return {
         selectExpr: 'file_format',
         orderExpr: `${alias}`,
-        unknownFilterExpr: "file_format != 'UNKNOWN'",
+        unknownFilterExpr: `file_format NOT IN ('UNKNOWN', ${sqlQuote(UNKNOWN_VIDEO_FORMAT)})`,
       };
     case 'file_extension':
       return {

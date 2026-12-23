@@ -2081,7 +2081,7 @@ describe('chartOptions theming', () => {
     expect(extractLegendNames(buildSeriesOption(config, rows, 'light'))).toEqual([...labels].reverse());
   });
 
-  it.each(['UNKNOWN', 'Unknown'])('keeps file format %s after names and before the generated remainder', missing => {
+  it.each(['UNKNOWN', 'Unknown', 'Video (extension unavailable)'])('keeps file format %s after names and before the generated remainder', missing => {
     const rows: ExplorerRow[] = [
       { x_val: '2025', series_val: missing, metric_val: 10, row_count: 10 },
       { x_val: '2025', series_val: 'Other', series_is_remainder: true, metric_val: 9, row_count: 9 },

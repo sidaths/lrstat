@@ -4,7 +4,7 @@ import { catalogRow } from '../../workers/__tests__/catalogRow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { deriveMediaCounts } from '../mediaFacets';
-import { createDefaultFilters } from '../sqlQueryBuilder';
+import { createDefaultFilters, UNKNOWN_VIDEO_FORMAT } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 
 const defaults = createDefaultFilters();
@@ -136,6 +136,7 @@ it('updates media and checkbox counts from one distribution when both opt-ins ov
     expect(counts.fileFormats).toEqual(expect.arrayContaining([
       { value: 'RAW', count: 0 },
       { value: 'VIDEO', count: matching },
+      { value: UNKNOWN_VIDEO_FORMAT, count: matching },
     ]));
     expect(await engine.queryFilterCount(filters)).toBe(matching);
   }
@@ -148,7 +149,10 @@ it('updates media and checkbox counts from one distribution when both opt-ins ov
   });
   const none = deriveMediaCounts(mediaFacetRows, { ...selected, fileFormatsMatchNone: true });
   expect(none.mediaCounts).toEqual({ photos: 0, videos: 0, all: 0 });
-  expect(none.fileFormats[0]).toEqual({ value: 'VIDEO', count: 3 });
+  expect(none.fileFormats).toEqual(expect.arrayContaining([
+    { value: 'VIDEO', count: 3 },
+    { value: UNKNOWN_VIDEO_FORMAT, count: 3 },
+  ]));
 });
 
 it('preserves the invalid-date policy when deriving draft counts', async () => {
