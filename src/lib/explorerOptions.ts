@@ -136,6 +136,12 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'shutter_bucket', label: 'Shutter Speed Bucket', keywords: ['exposure', 'seconds'] },
       { value: 'iso_bucket', label: 'ISO Bucket', keywords: ['sensitivity', 'gain'] },
+      {
+        value: 'exposure_compensation', label: 'Exposure Compensation', keywords: ['bias', 'ev', 'stops', 'xmp'],
+        description: 'Negative, zero or positive compensation at capture',
+      },
+      { value: 'exposure_program', label: 'Exposure Program', keywords: ['manual', 'priority', 'mode', 'xmp'] },
+      { value: 'metering_mode', label: 'Metering Mode', keywords: ['spot', 'pattern', 'average', 'xmp'] },
     ],
   },
   {
@@ -292,7 +298,7 @@ const METRIC_ORDER: SelectOptionGroup<SortOrder> = {
 // follow their underlying values, and some categories have a fixed order.
 const NAME_DIMENSIONS = new Set<DimensionKey>([
   'camera', 'camera_brand', 'camera_type', 'camera_mount', 'lens', 'lens_brand', 'lens_trait',
-  'lens_brand_source', 'focal_length_35mm_source',
+  'lens_brand_source', 'focal_length_35mm_source', 'exposure_program', 'metering_mode',
   'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'file_extension', 'color_label',
   'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
   'crop_status', 'keyword', 'collection', 'has_profile_corrections', 'has_ca_removal',

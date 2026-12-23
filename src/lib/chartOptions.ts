@@ -8,6 +8,7 @@ import {
 import type { ExplorerRow, GpsPointRow, HeatmapCell } from './duckdbEngine';
 import {
   APERTURE_BUCKET_LIMITS,
+  COMPENSATION_ORDER,
   APERTURE_BUCKET_ORDER,
   bucketAperture,
   bucketFocalLength,
@@ -836,6 +837,9 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   aperture_35mm_bucket: ['aperture (35mm) bucket', 'aperture (35mm) buckets'],
   shutter_bucket: ['shutter speed bucket', 'shutter speed buckets'],
   iso_bucket: ['ISO bucket', 'ISO buckets'],
+  exposure_compensation: ['compensation group', 'compensation groups'],
+  exposure_program: ['exposure program', 'exposure programs'],
+  metering_mode: ['metering mode', 'metering modes'],
   country: ['country', 'countries'],
   state: ['state / region', 'states / regions'],
   city: ['city', 'cities'],
@@ -2087,6 +2091,7 @@ const DEFAULT_BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly strin
   aperture_bucket: APERTURE_BUCKET_ORDER,
   aperture_35mm_bucket: APERTURE_BUCKET_ORDER,
   iso_bucket: ISO_BUCKET_ORDER,
+  exposure_compensation: COMPENSATION_ORDER,
   shutter_bucket: SHUTTER_BUCKET_ORDER,
   lens_speed_class: LENS_SPEED_ORDER,
   lens_focal_class: LENS_FOCAL_CLASS_ORDER,

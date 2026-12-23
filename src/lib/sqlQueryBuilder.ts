@@ -31,6 +31,9 @@ import {
   CAPTURE_CLOCK_SENTINEL_DATE,
   CAPTURE_MAX_YEAR,
   CAPTURE_TIME_PATTERN,
+  COMPENSATION_ORDER,
+  EXPOSURE_PROGRAMS,
+  METERING_MODES,
   FOCAL_LENGTH_BUCKET_ORDER,
   ISO_BUCKET_ORDER,
   SENSOR_FORMAT_ORDER,
@@ -495,6 +498,9 @@ SELECT
   ${sourceFile} AS source_file_id,
   ${fileSize} AS file_size_bytes,
   ${lastExport} AS last_export_date,
+  ${raw?.has('xmp_exposure_bias_ev') ? 'p.xmp_exposure_bias_ev' : 'NULL::DOUBLE'} AS exposure_bias_ev,
+  ${raw?.has('xmp_exposure_program') ? 'p.xmp_exposure_program' : 'NULL::INTEGER'} AS exposure_program,
+  ${raw?.has('xmp_metering_mode') ? 'p.xmp_metering_mode' : 'NULL::INTEGER'} AS metering_mode,
   p.megapixels, p.orientation, p.crop_ratio,
   p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,
   p.has_masks, p.has_ai_masks, p.has_point_color, p.has_lens_blur,
@@ -1034,6 +1040,18 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: buildBucketSortCase(alias, SHUTTER_BUCKET_ORDER),
         unknownFilterExpr: "shutter_bucket != 'Unknown'",
       };
+    case 'exposure_compensation':
+      return {
+        selectExpr: `CASE WHEN exposure_bias_ev < 0 THEN '${COMPENSATION_ORDER[0]}'
+          WHEN exposure_bias_ev = 0 THEN '${COMPENSATION_ORDER[1]}'
+          WHEN exposure_bias_ev > 0 THEN '${COMPENSATION_ORDER[2]}' ELSE 'Unknown' END`,
+        orderExpr: buildBucketSortCase(alias, COMPENSATION_ORDER),
+        unknownFilterExpr: 'exposure_bias_ev IS NOT NULL',
+      };
+    case 'exposure_program':
+      return sourceDimension(dim, alias, EXPOSURE_PROGRAMS);
+    case 'metering_mode':
+      return sourceDimension(dim, alias, METERING_MODES);
     case 'iso_bucket':
       return {
         selectExpr: 'iso_bucket',

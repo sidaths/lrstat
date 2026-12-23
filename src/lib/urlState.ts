@@ -34,6 +34,7 @@ const dashboardViews = {
   activity: ['overview', 'photos', 'days'],
   lenses: ['gear', 'camera', 'focal', 'year'],
   focal: ['gear', 'total', 'type', 'pick'],
+  compensation: ['gear', 'year', 'program', 'metering'],
   countries: ['travel', 'photos', 'days', 'all'],
   gps: ['travel', 'gps', 'source'],
   tags: ['culling', 'year', 'flag'],

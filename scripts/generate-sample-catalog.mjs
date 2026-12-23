@@ -233,6 +233,42 @@ const COLOR_LABELS = [
   { val: 'Purple', weight: 3 },
 ];
 
+const EXPOSURE_PROGRAMS = [
+  { code: 3, weight: 60 }, // Aperture priority
+  { code: 1, weight: 20 }, // Manual
+  { code: 2, weight: 12 }, // Normal program
+  { code: 4, weight: 8 },  // Shutter priority
+];
+
+const METERING_MODES = [
+  { code: 5, weight: 68 }, // Pattern
+  { code: 2, weight: 20 }, // Center-weighted average
+  { code: 3, weight: 9 },  // Spot
+  { code: 6, weight: 3 },  // Partial
+];
+
+function generateCaptureSettings(row, rand) {
+  if (row.is_video || rand() < 0.12) return emptyXmp;
+
+  // Gradually shift the sample's bias toward underexposure across the years.
+  const yearOffset = row.year - YEAR_COUNTS[0].year;
+  const negativeShare = 0.14 + yearOffset * 0.025;
+  const positiveShare = 0.23 - yearOffset * 0.012;
+  const roll = rand();
+  const magnitude = (1 + Math.floor(rand() * 3)) / 3;
+  let bias = 0;
+  if (roll < negativeShare) bias = -magnitude;
+  else if (roll < negativeShare + positiveShare) bias = magnitude;
+
+  return {
+    ...emptyXmp,
+    xmp_status: 'complete',
+    xmp_exposure_bias_ev: rand() < 0.03 ? null : bias,
+    xmp_exposure_program: rand() < 0.03 ? null : pickWeighted(rand, EXPOSURE_PROGRAMS).code,
+    xmp_metering_mode: rand() < 0.03 ? null : pickWeighted(rand, METERING_MODES).code,
+  };
+}
+
 function generateDevelopHistory(rows) {
   const history = createDevelopHistoryAccumulator();
   for (const row of rows) {
@@ -464,9 +500,17 @@ async function main() {
 
   const encoder = createPhotoArrowAccumulator();
   const history = generateDevelopHistory(rows);
+  const captureRandom = mulberry32(20261223);
+  const captureBySource = new Map();
   for (const row of rows) {
     const fields = row.is_video ? emptyDevelopHistory : history.forPhoto(row.id);
-    encoder.append({ ...row, ...fields, ...emptyXmp });
+    // Virtual copies reuse the source file's recorded capture settings.
+    let capture = captureBySource.get(row.source_file_id);
+    if (!capture) {
+      capture = generateCaptureSettings(row, captureRandom);
+      captureBySource.set(row.source_file_id, capture);
+    }
+    encoder.append({ ...row, ...fields, ...capture });
   }
   const ipcBytes = encoder.finish();
   const withGpsCount = rows.filter((r) => r.has_gps).length;

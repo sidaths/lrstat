@@ -122,7 +122,7 @@ file and export fields. Reimport the Lightroom catalog to refresh them.
 
 Fresh Lightroom imports read up to 4 KiB of the stored packet for each
 image, virtual copy or video. LRStat matches the packet by image ID.
-It retains at most 256 KiB of expanded XML at a time and accepts complete
+Each decoder retains up to 256 KiB of expanded XML per packet and accepts complete
 EXIF attributes and scalar child elements in top-level RDF descriptions
 of the same image. Nested settings are ignored. The snapshot records
 six nullable numbers and a status. It discards XML and unrelated fields.
@@ -146,7 +146,19 @@ invalid numbers remain null. No unique packet or no usable catalog table
 leaves all seven fields null.
 
 Older snapshots open unchanged. Reimport the source catalog to add these
-fields. This change adds data to snapshots without adding charts.
+fields. **Gear & Optics → Exposure Compensation at Capture** compares
+negative, zero and positive readings within a capture year, exposure
+program or metering mode. Each bar includes only rows with both a
+compensation reading and a usable grouping value. The subtitle reports
+their coverage across the filtered selection. Chart Explorer also offers
+these three exposure dimensions separately.
+
+Following [Adobe's EXIF definitions](https://developer.adobe.com/xmp/docs/xmp-namespaces/exif/),
+program 0 is labeled Undefined and meter 255 is Other metering. Meter 0,
+unrecognized codes and missing fields fall under Unknown. Turn off
+**Hide Unknown / Empty** in Explorer to include those rows. Program
+refers to the EXIF shooting program, distinct from the exposure mode
+or any adjustment in Develop.
 
 ## Recorded Develop activity
 

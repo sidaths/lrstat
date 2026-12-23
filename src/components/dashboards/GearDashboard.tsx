@@ -19,6 +19,7 @@ import { dashboardViews } from '../../lib/chartViews';
 import type { GearState } from '../../lib/urlState';
 import {
   CAMERA_MOUNTS_CONFIG,
+  COMPENSATION_VIEWS,
   FOCAL_LENGTH_VIEWS,
   formatGearMedianAperture,
   formatGearMedianFocal,
@@ -223,6 +224,15 @@ export function GearDashboard({
   const focalActive = viewSelections?.focal ?? 0;
   const focalConfig = useMemo(() => dashboardViews(FOCAL_LENGTH_VIEWS, focalActive), [focalActive]);
   const focalChart = useDashboardChart(focalConfig, filters, theme);
+
+  const compensationActive = viewSelections?.compensation ?? 0;
+  const compensationConfig = useMemo(
+    () => dashboardViews(COMPENSATION_VIEWS, compensationActive), [compensationActive]
+  );
+  const compensation = useDashboardChart(compensationConfig, filters, theme);
+  const measured = compensation.rows.reduce((sum, row) => sum + row.row_count, 0);
+  const grouping = compensationConfig.xDim === 'year' ? 'capture year'
+    : compensationConfig.xDim === 'exposure_program' ? 'exposure program' : 'metering mode';
 
   const media = filters.media;
   const mediaLabel = media === 'all' ? 'Items' : media === 'videos' ? 'Videos' : 'Photos';
@@ -566,6 +576,25 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ isoBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(ISO_CONFIG)}
+      />
+
+      <EChartCard
+        title="Exposure Compensation at Capture"
+        subtitle={loading || compensation.loading || compensation.issue || !measured
+          ? `Share within each ${grouping}`
+          : `Share within each ${grouping} · ${measured.toLocaleString()} of ${countLabel(kpis.totalShots, 'entry', 'entries')} with both readings`}
+        className="col-12"
+        height={330}
+        option={compensation.option}
+        loading={loading || compensation.loading}
+        emptyMessage={compensation.issue ?? (!compensation.loading && !measured
+          ? `No matching compensation and ${grouping} data. Reimport the .lrcat file to refresh an older snapshot.`
+          : undefined)}
+        headerRight={
+          <ChartViewSwitch config={compensationConfig} ariaLabel="Exposure compensation view"
+            onSelect={index => onSelectView?.('compensation', index)} />
+        }
+        onOpenInExplorer={() => onOpenInExplorer(compensationConfig)}
       />
 
       <EChartCard
