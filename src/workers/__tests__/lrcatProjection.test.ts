@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, expect, it } from 'vitest';
 import * as SQLite from 'wa-sqlite';
 import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
-import { buildMainPhotoQuery, type DevelopColumnAvailability } from '../lrcatProjection';
+import { buildMainPhotoQuery, type CatalogColumnAvailability } from '../lrcatProjection';
 
 const fixture = readFileSync('scripts/fixtures/ingestion.sql', 'utf8');
 let sqlite: ReturnType<typeof SQLite.Factory>;
@@ -17,7 +17,7 @@ beforeAll(async () => {
 // the worker should stream for image 11 in the browser ingestion fixture.
 const expected = {
   id_local: 11, captureTime: '2024-12-31T23:30:00-05:00', fileFormat: 'DNG',
-  rating: 0, pick: 1, colorLabels: null, fileWidth: null, fileHeight: null,
+  rating: 0, pick: 1, colorLabels: null, fileWidth: 6000, fileHeight: 4000,
   masterImage: null, folder: 72, cameraModelRef: 31, cameraSNRef: 32, lensRef: 33,
   focalLength: 35, aperture: 4, shutterSpeed: -1, isoSpeedRating: 100,
   flashFired: 0, hasGPS: 1, gpsLatitude: 48.86, gpsLongitude: 2.35,
@@ -27,9 +27,11 @@ const expected = {
   hasPointColor: null, hasRetouch: null, profileCorrections: null,
   removeChromaticAberration: null, processVersion: null, whiteBalance: null, aiEditStatus: null,
   isHDR: 1, isPano: null, hasEnhance: '001', baseName: 'IMG11-Edit', focalLength35mm: 52.5,
+  orientation: 'BC', rootFile: 21, extension: 'dng', importHash: '700000000:fixture.dng:97531',
+  assetFileSize: 5000000123, lastExportTime: '2001-01-01T00:00:02.250Z',
 };
 
-const available: DevelopColumnAvailability = {
+const available: CatalogColumnAvailability = {
   hasTable: true, hasDevelopAdjustmentsEx: true, hasGrayscale: false,
   hasIsHdrEditMode: false, hasMasks: false, hasAIMasks: false, hasLensBlur: false,
   hasPointColor: false, hasRetouch: false, hasProfileCorrections: false,
@@ -38,9 +40,11 @@ const available: DevelopColumnAvailability = {
   hasDngMetadataTable: true, hasDngIsHdr: true, hasDngIsPano: false,
   hasDevelopAdditionalTable: true, hasEnhanceCol: true,
   focalLength35mmCol: 'focalLengthIn35mmFilm',
+  hasOrientation: true, hasSourceFileId: true, hasFileFolder: true, hasBaseName: true,
+  hasFileExtension: true, hasImportHash: true, hasAssetFileSize: true, hasLastExportTimestamp: true,
 };
 
-async function query(columns: DevelopColumnAvailability, setup = '') {
+async function query(columns: CatalogColumnAvailability, setup = '') {
   const db = await sqlite.open_v2(':memory:');
   try {
     await sqlite.exec(db, fixture + setup);
@@ -66,14 +70,32 @@ it('keeps NULL slots when optional tables and native focal length are absent', a
   const row = await query({
     ...available, hasTable: false, hasDngMetadataTable: false,
     hasDevelopAdditionalTable: false, focalLength35mmCol: null,
+    hasOrientation: false, hasFileExtension: false, hasImportHash: false,
+    hasAssetFileSize: false, hasLastExportTimestamp: false,
   }, `
     DROP TABLE Adobe_imageDevelopSettings;
     DROP TABLE AgHarvestedDNGMetadata;
     DROP TABLE AgDevelopAdditionalMetadata;
+    DROP TABLE AgLibraryFileAssetMetadata;
+    ALTER TABLE AgLibraryImageAttributes DROP COLUMN lastExportTimestamp;
+    ALTER TABLE Adobe_images DROP COLUMN orientation;
+    ALTER TABLE AgLibraryFile DROP COLUMN extension;
+    ALTER TABLE AgLibraryFile DROP COLUMN importHash;
     ALTER TABLE AgHarvestedExifMetadata DROP COLUMN focalLengthIn35mmFilm;
   `);
   expect(row).toEqual(Object.values({
     ...expected, hasDevelopAdjustmentsEx: null, isHDR: null, hasEnhance: null, focalLength35mm: null,
+    orientation: null, extension: null, importHash: null, assetFileSize: null, lastExportTime: null,
+  }));
+});
+
+it('keeps entries when legacy catalogs are missing the root file link', async () => {
+  const row = await query({ ...available, hasSourceFileId: false }, `
+    ALTER TABLE Adobe_images DROP COLUMN rootFile;
+  `);
+  expect(row).toEqual(Object.values({
+    ...expected, rootFile: null, folder: null, baseName: null, extension: null,
+    importHash: null, assetFileSize: null,
   }));
 });
 

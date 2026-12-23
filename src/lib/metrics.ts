@@ -11,7 +11,7 @@ export type CullingRate = keyof typeof CULLING_RATES;
 type MetricDefinition = {
   label: string;
   compactLabel?: string;
-  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP';
+  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB';
   aggregateSql: string;
   decimalPlaces?: number;
 } & (
@@ -71,6 +71,16 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   total_megapixels: {
     label: 'Total Megapixels (MP)', kind: 'sum', unit: 'MP',
     inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
+  },
+  total_file_size_mb: {
+    label: 'Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    inputs: ['file_size_bytes', 'source_file_id'],
+    // Copies and repeated tag assignments can share a file, even within
+    // the Other series. Equal byte counts on different files still add up.
+    aggregateSql: `list_sum(list_transform(
+      list(DISTINCT (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL),
+      file_record -> file_record[2]
+    )) / 1000000.0`,
   },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),
@@ -155,7 +165,17 @@ export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder 
 }
 
 export function metricSuffix(metric: MetricKey): string {
+  if (metric === 'total_file_size_mb') return ' MB';
   return METRIC_DEFINITIONS[metric].unit === '%' ? '%' : '';
+}
+
+// Explorer exports decimal MB. Scale only the display on compact axes and cards.
+export function formatStorageMb(mb: number): string {
+  if (mb === 0) return '0';
+  if (mb < 1) return `${(mb * 1000).toLocaleString()} kB`;
+  const [amount, unit] = mb >= 1_000_000 ? [mb / 1_000_000, 'TB']
+    : mb >= 1000 ? [mb / 1000, 'GB'] : [mb, 'MB'];
+  return `${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit}`;
 }
 
 // Tables put units in column headings. CSV must keep the underlying numeric

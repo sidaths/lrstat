@@ -1,4 +1,4 @@
-export interface DevelopColumnAvailability {
+export interface CatalogColumnAvailability {
   hasTable: boolean;
   hasDevelopAdjustmentsEx: boolean;
   hasGrayscale: boolean;
@@ -21,12 +21,20 @@ export interface DevelopColumnAvailability {
   hasDevelopAdditionalTable: boolean;
   hasEnhanceCol: boolean;
   focalLength35mmCol?: 'focalLengthIn35mmFilm' | 'focalLength35mm' | null;
+  hasOrientation: boolean;
+  hasSourceFileId: boolean;
+  hasFileFolder: boolean;
+  hasBaseName: boolean;
+  hasFileExtension: boolean;
+  hasImportHash: boolean;
+  hasAssetFileSize: boolean;
+  hasLastExportTimestamp: boolean;
 }
 
 // wa-sqlite streams positional arrays. Define the output name, source and
 // availability together so missing columns occupy NULL slots and normalization
 // can index the reusable row buffer by name, without allocating per-photo maps.
-type Expression = string | ((c: DevelopColumnAvailability) => string | false);
+type Expression = string | ((c: CatalogColumnAvailability) => string | false);
 
 const projection = {
   id_local: 'i.id_local',
@@ -38,7 +46,7 @@ const projection = {
   fileWidth: 'i.fileWidth',
   fileHeight: 'i.fileHeight',
   masterImage: 'i.masterImage',
-  folder: 'f.folder',
+  folder: c => c.hasSourceFileId && c.hasFileFolder && 'f.folder',
   cameraModelRef: 'e.cameraModelRef',
   cameraSNRef: 'e.cameraSNRef',
   lensRef: 'e.lensRef',
@@ -73,8 +81,14 @@ const projection = {
   isHDR: c => c.hasDngMetadataTable && c.hasDngIsHdr && 'dng.isHDR',
   isPano: c => c.hasDngMetadataTable && c.hasDngIsPano && 'dng.isPano',
   hasEnhance: c => c.hasDevelopAdditionalTable && c.hasEnhanceCol && 'dam.hasEnhance',
-  baseName: 'f.baseName',
+  baseName: c => c.hasSourceFileId && c.hasBaseName && 'f.baseName',
   focalLength35mm: c => c.focalLength35mmCol ? `e.${c.focalLength35mmCol}` : false,
+  orientation: c => c.hasOrientation && 'i.orientation',
+  rootFile: c => c.hasSourceFileId && 'i.rootFile',
+  extension: c => c.hasSourceFileId && c.hasFileExtension && 'f.extension',
+  importHash: c => c.hasSourceFileId && c.hasImportHash && 'f.importHash',
+  assetFileSize: c => c.hasSourceFileId && c.hasAssetFileSize && 'asset.fileSize',
+  lastExportTime: c => c.hasLastExportTimestamp && 'attributes.lastExportTime',
 } satisfies Record<string, Expression>;
 
 type PhotoColumn = keyof typeof projection;
@@ -90,32 +104,59 @@ export const columnIndex = Object.fromEntries(
  * - Joins AgHarvestedDNGMetadata (HDR/Pano merge) and AgDevelopAdditionalMetadata (Enhance).
  * - Never touches Adobe_imageDevelopSettings.text or Adobe_AdditionalMetadata.xmp overflow pages.
  */
-export function buildMainPhotoQuery(devCols: DevelopColumnAvailability): string {
+export function buildMainPhotoQuery(cols: CatalogColumnAvailability): string {
   const fields = photoColumnNames.map(name => {
     const source = projection[name];
-    const expression = typeof source === 'string' ? source : source(devCols);
+    const expression = typeof source === 'string' ? source : source(cols);
     return `${expression || 'NULL'} AS ${name}`;
   });
 
-  const devJoin = devCols.hasTable
+  const devJoin = cols.hasTable
     ? 'LEFT JOIN Adobe_imageDevelopSettings d\n  ON d.id_local = i.developSettingsIDCache'
     : '';
-  const dngJoin = devCols.hasDngMetadataTable
+  const dngJoin = cols.hasDngMetadataTable
     ? 'LEFT JOIN AgHarvestedDNGMetadata dng\n  ON dng.image = i.id_local'
     : '';
-  const damJoin = devCols.hasDevelopAdditionalTable
+  const damJoin = cols.hasDevelopAdditionalTable
     ? 'LEFT JOIN AgDevelopAdditionalMetadata dam\n  ON dam.image = i.id_local'
     : '';
+  const fileJoin = cols.hasSourceFileId &&
+    (cols.hasFileFolder || cols.hasBaseName || cols.hasFileExtension || cols.hasImportHash)
+    ? 'LEFT JOIN AgLibraryFile f ON f.id_local = i.rootFile'
+    : '';
+  // Both optional tables can contain repeated keys. Reduce each to a single
+  // row, keeping the largest valid recorded size and the latest valid export.
+  // Exclude reals beyond the exact integer range and reject clamped text casts.
+  const assetJoin = cols.hasSourceFileId && cols.hasAssetFileSize ? `LEFT JOIN (
+  SELECT fileId, MAX(CAST(fileSize AS INTEGER)) AS fileSize
+  FROM AgLibraryFileAssetMetadata
+  WHERE CAST(fileSize AS INTEGER) > 0 AND (
+    typeof(fileSize) = 'integer'
+    OR (typeof(fileSize) = 'real' AND fileSize < 9007199254740992 AND fileSize = CAST(fileSize AS INTEGER))
+    OR (typeof(fileSize) = 'text' AND CAST(CAST(fileSize AS INTEGER) AS TEXT) = ltrim(fileSize, '0'))
+  )
+  GROUP BY fileId
+) asset ON asset.fileId = i.rootFile` : '';
+  // Lightroom stores seconds since 2001-01-01 UTC. strftime also rejects
+  // timestamps beyond the supported calendar range before MAX is applied.
+  const attributesJoin = cols.hasLastExportTimestamp ? `LEFT JOIN (
+  SELECT image, MAX(strftime('%Y-%m-%dT%H:%M:%fZ', lastExportTimestamp + 978307200, 'unixepoch')) AS lastExportTime
+  FROM AgLibraryImageAttributes
+  WHERE typeof(lastExportTimestamp) IN ('integer', 'real') AND lastExportTimestamp > 0
+  GROUP BY image
+) attributes ON attributes.image = i.id_local` : '';
 
   return `
 SELECT
   ${fields.join(',\n  ')}
 FROM Adobe_images i
-LEFT JOIN AgLibraryFile f ON f.id_local = i.rootFile
+${fileJoin}
 LEFT JOIN AgHarvestedExifMetadata e ON e.image = i.id_local
 LEFT JOIN AgHarvestedIptcMetadata iptc ON iptc.image = i.id_local
 ${devJoin}
 ${dngJoin}
 ${damJoin}
+${assetJoin}
+${attributesJoin}
 `.trim();
 }

@@ -222,6 +222,25 @@ test('Gear uses actual focal range for lens usage and an equivalent-focal pick r
   assert.equal(hashParams(page).get('e.m'), 'pick_rate');
 });
 
+test('Culling opens recorded file size and the latest export month in Explorer', async t => {
+  const page = await openSample(t, 'culling');
+  for (const [title, dimension, metric] of [
+    ['Recorded Size by Extension', 'file_extension', 'total_file_size_mb'],
+    ['Last Export by Month', 'last_export_month', 'count'],
+  ]) {
+    await waitForChart(page, title);
+    const owner = card(page, title);
+    // The chart and its coverage counts finish separate queries.
+    await owner.locator('.card-subtitle').filter({ hasText: /[\d,]+ of [\d,]+/ }).waitFor();
+    await button(owner, `Open ${title} in Chart Explorer`).click();
+    await page.waitForURL(url => url.hash.startsWith('#/explorer'));
+    assert.equal(hashParams(page).get('e.x'), dimension);
+    // Count is the default and is omitted from the canonical URL.
+    assert.equal(hashParams(page).get('e.m') ?? 'count', metric);
+    await page.goBack();
+  }
+});
+
 test('Culling keeps the keyword and collection view selections independent', async t => {
   const page = await openSample(t, 'culling');
   const keywords = card(page, 'Top Keywords');

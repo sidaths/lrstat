@@ -70,9 +70,15 @@ describe('FileSliceVfs', () => {
 });
 
 describe('lrcatSql normalization', () => {
+  const fileColumns = {
+    hasOrientation: true, hasSourceFileId: true, hasFileFolder: true, hasBaseName: true,
+    hasFileExtension: false, hasImportHash: false, hasAssetFileSize: false, hasLastExportTimestamp: false,
+  };
+
   it('builds resilient main query and normalizes a catalog row with offline GPS, merge, AI, and retouch flags', async () => {
     await preloadTestCountryLookup();
     const sql = buildMainPhotoQuery({
+      ...fileColumns,
       hasTable: true,
       hasDevelopAdjustmentsEx: true,
       hasGrayscale: true,
@@ -103,6 +109,7 @@ describe('lrcatSql normalization', () => {
     expect(sql).not.toContain('d.text');
 
     const sqlWith35 = buildMainPhotoQuery({
+      ...fileColumns,
       hasTable: false,
       hasDevelopAdjustmentsEx: false,
       hasGrayscale: false,

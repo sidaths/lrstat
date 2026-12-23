@@ -20,6 +20,7 @@ export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satis
 
 const cumulativeAxes = new Set<DimensionKey>([
   'year', 'year_month', 'month', 'day_of_week', 'hour', 'rating', 'crop_factor',
+  'last_export_month', 'last_export_date',
   'sensor_format', 'focal_length_bucket', 'focal_length_35mm_bucket', 'iso_bucket',
   'shutter_bucket', 'aperture_bucket', 'aperture_35mm_bucket',
 ]);
@@ -87,6 +88,8 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
 
 const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'year_month',
+  'last_export_month',
+  'last_export_date',
   'month',
   'day_of_week',
   'hour',

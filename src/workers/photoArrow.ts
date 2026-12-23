@@ -24,6 +24,7 @@ const builders = {
   id: () => makeBuilder({ type: new Int64() }),
   int,
   nullableInt: int,
+  nullableInt64: () => makeBuilder({ type: new Int64(), nullValues: [null] }),
   nullableFloat: () => makeBuilder({ type: new Float64(), nullValues: [null] }),
   text,
   nullableText: text,

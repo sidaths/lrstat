@@ -49,13 +49,13 @@ export function formatScatterValue(metric: MetricKey, value: number | null | und
   if (value == null || !Number.isFinite(value)) return 'Unavailable';
   const { decimalPlaces, unit } = METRIC_DEFINITIONS[metric];
   const number = value.toLocaleString(undefined, {
-    maximumFractionDigits: decimalPlaces ?? (unit === '%' ? 2 : 0),
+    maximumFractionDigits: decimalPlaces ?? (unit === '%' || unit === 'MB' ? 2 : 0),
     minimumFractionDigits: metric === 'crop_rate' || metric === 'avg_frame_retained_pct' ? 1 : 0,
   });
   switch (unit) {
     case '%': case '×': return `${number}${unit}`;
     case 'f/': return `f/${number}`;
-    case 'mm': case 'MP': return `${number} ${unit}`;
+    case 'mm': case 'MP': case 'MB': return `${number} ${unit}`;
     default: return number;
   }
 }

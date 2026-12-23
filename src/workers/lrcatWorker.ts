@@ -5,7 +5,7 @@ import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
 import { formatBytes } from '../lib/snapshotMeta';
 import { preloadCountryLookup } from '../lib/geoLookup';
-import { buildMainPhotoQuery, type DevelopColumnAvailability } from './lrcatProjection';
+import { buildMainPhotoQuery, type CatalogColumnAvailability } from './lrcatProjection';
 import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
 import type { IngestProgress } from '../types/photo';
 
@@ -69,71 +69,60 @@ async function tableExists(
   return rows.length > 0;
 }
 
-async function getDevelopColumns(
+async function getCatalogColumns(
   sqlite3: SQLite.SQLiteAPI,
   db: number
-): Promise<DevelopColumnAvailability> {
-  const hasTable = await tableExists(sqlite3, db, 'Adobe_imageDevelopSettings');
-  const hasDngMetadataTable = await tableExists(sqlite3, db, 'AgHarvestedDNGMetadata');
-  const hasDevelopAdditionalTable = await tableExists(
-    sqlite3,
-    db,
-    'AgDevelopAdditionalMetadata'
-  );
-  const hasExifTable = await tableExists(sqlite3, db, 'AgHarvestedExifMetadata');
-
-  const devNames = new Set<string>();
-  if (hasTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(Adobe_imageDevelopSettings)');
-    for (const r of cols) devNames.add(String(r[1]));
+): Promise<CatalogColumnAvailability> {
+  async function columnNames(table: string) {
+    const rows = await queryRows(sqlite3, db, `PRAGMA table_info(${table})`);
+    return new Set(rows.map(row => String(row[1]).toLowerCase()));
   }
+  const devNames = await columnNames('Adobe_imageDevelopSettings');
+  const dngNames = await columnNames('AgHarvestedDNGMetadata');
+  const damNames = await columnNames('AgDevelopAdditionalMetadata');
+  const exifNames = await columnNames('AgHarvestedExifMetadata');
+  const imageNames = await columnNames('Adobe_images');
+  const fileNames = await columnNames('AgLibraryFile');
+  const assetNames = await columnNames('AgLibraryFileAssetMetadata');
+  const attributeNames = await columnNames('AgLibraryImageAttributes');
 
-  const dngNames = new Set<string>();
-  if (hasDngMetadataTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgHarvestedDNGMetadata)');
-    for (const r of cols) dngNames.add(String(r[1]));
-  }
-
-  const damNames = new Set<string>();
-  if (hasDevelopAdditionalTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgDevelopAdditionalMetadata)');
-    for (const r of cols) damNames.add(String(r[1]));
-  }
-
-  const exifNames = new Set<string>();
-  if (hasExifTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgHarvestedExifMetadata)');
-    for (const r of cols) exifNames.add(String(r[1]));
-  }
-  const focalLength35mmCol = exifNames.has('focalLengthIn35mmFilm')
+  const focalLength35mmCol = exifNames.has('focallengthin35mmfilm')
     ? 'focalLengthIn35mmFilm'
-    : exifNames.has('focalLength35mm')
+    : exifNames.has('focallength35mm')
       ? 'focalLength35mm'
       : null;
 
   return {
-    hasTable,
-    hasDevelopAdjustmentsEx: devNames.has('hasDevelopAdjustmentsEx'),
+    hasTable: devNames.has('id_local') && imageNames.has('developsettingsidcache'),
+    hasDevelopAdjustmentsEx: devNames.has('hasdevelopadjustmentsex'),
     hasGrayscale: devNames.has('grayscale'),
-    hasIsHdrEditMode: devNames.has('isHdrEditMode'),
-    hasMasks: devNames.has('hasMasks'),
-    hasAIMasks: devNames.has('hasAIMasks'),
-    hasLensBlur: devNames.has('hasLensBlur'),
-    hasPointColor: devNames.has('hasPointColor'),
-    hasRetouch: devNames.has('hasRetouch'),
-    hasProfileCorrections: devNames.has('profileCorrections'),
-    hasRemoveChromaticAberration: devNames.has('removeChromaticAberration'),
-    hasProcessVersion: devNames.has('processVersion'),
-    hasWhiteBalance: devNames.has('whiteBalance'),
-    hasAiEditStatus: devNames.has('aiEditStatus'),
-    hasCroppedWidth: devNames.has('croppedWidth'),
-    hasCroppedHeight: devNames.has('croppedHeight'),
-    hasDngMetadataTable,
-    hasDngIsHdr: dngNames.has('isHDR'),
-    hasDngIsPano: dngNames.has('isPano'),
-    hasDevelopAdditionalTable,
-    hasEnhanceCol: damNames.has('hasEnhance'),
+    hasIsHdrEditMode: devNames.has('ishdreditmode'),
+    hasMasks: devNames.has('hasmasks'),
+    hasAIMasks: devNames.has('hasaimasks'),
+    hasLensBlur: devNames.has('haslensblur'),
+    hasPointColor: devNames.has('haspointcolor'),
+    hasRetouch: devNames.has('hasretouch'),
+    hasProfileCorrections: devNames.has('profilecorrections'),
+    hasRemoveChromaticAberration: devNames.has('removechromaticaberration'),
+    hasProcessVersion: devNames.has('processversion'),
+    hasWhiteBalance: devNames.has('whitebalance'),
+    hasAiEditStatus: devNames.has('aieditstatus'),
+    hasCroppedWidth: devNames.has('croppedwidth'),
+    hasCroppedHeight: devNames.has('croppedheight'),
+    hasDngMetadataTable: dngNames.has('image'),
+    hasDngIsHdr: dngNames.has('ishdr'),
+    hasDngIsPano: dngNames.has('ispano'),
+    hasDevelopAdditionalTable: damNames.has('image'),
+    hasEnhanceCol: damNames.has('hasenhance'),
     focalLength35mmCol,
+    hasOrientation: imageNames.has('orientation'),
+    hasSourceFileId: imageNames.has('rootfile'),
+    hasFileFolder: fileNames.has('id_local') && fileNames.has('folder'),
+    hasBaseName: fileNames.has('id_local') && fileNames.has('basename'),
+    hasFileExtension: fileNames.has('id_local') && fileNames.has('extension'),
+    hasImportHash: fileNames.has('id_local') && fileNames.has('importhash'),
+    hasAssetFileSize: assetNames.has('fileid') && assetNames.has('filesize'),
+    hasLastExportTimestamp: attributeNames.has('image') && attributeNames.has('lastexporttimestamp'),
   };
 }
 
@@ -293,8 +282,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     });
 
     const lookups = await loadCatalogLookups(sqlite3, db);
-    const devCols = await getDevelopColumns(sqlite3, db);
-    const mainSql = buildMainPhotoQuery(devCols);
+    const mainSql = buildMainPhotoQuery(await getCatalogColumns(sqlite3, db));
 
     if (enableOfflineGps) {
       postProgress({

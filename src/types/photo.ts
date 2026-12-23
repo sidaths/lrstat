@@ -168,6 +168,8 @@ export type ChartKind =
 export type DimensionKey =
   | 'year'
   | 'year_month'
+  | 'last_export_month'
+  | 'last_export_date'
   | 'month'
   | 'day_of_week'
   | 'hour'
@@ -201,6 +203,7 @@ export type DimensionKey =
   | 'shoot_name'
   | 'root_folder'
   | 'file_format'
+  | 'file_extension'
   | 'is_virtual_copy'
   | 'rating'
   | 'pick_label'
@@ -238,6 +241,7 @@ export type MetricKey =
   | 'avg_aperture_35mm'
   | 'avg_crop_factor'
   | 'distinct_days'
+  | 'total_file_size_mb'
   | 'total_megapixels';
 
 export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc' | 'frequency_desc' | 'frequency_asc';

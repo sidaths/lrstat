@@ -419,6 +419,7 @@ describe('analytics on a small catalog', () => {
       expect(await engine.queryCullingKpis(filters)).toEqual({
         totalShots: total, pickedCount, rated3PlusCount, rejectedCount,
         withFaces, withKeywords, inCollections,
+        sourceFiles: 0, sizedFiles: 0, lastExportDate: null,
         virtualCopies, totalIncludingVirtualCopies,
       });
     }

@@ -54,6 +54,10 @@ function snapshot(name, count, columns = {}) {
     assert.equal(values.length, count, key);
     rows = rows.setChild(key, vectorFromArray(values, rows.getChild(key).type));
   }
+  return snapshotFile(name, rows);
+}
+
+function snapshotFile(name, rows) {
   const ipc = tableToIPC(rows, 'stream');
   const buffer = Buffer.from(writeParquet(Table.fromIPCStream(ipc)));
   return { name, mimeType: 'application/octet-stream', buffer };
@@ -74,6 +78,16 @@ async function checkCatalog(page, file, count) {
   await page.getByRole('button', { name: 'Download .lrstat snapshot' }).click();
   assert.deepEqual(await readFile(await (await download).path()), file.buffer);
 }
+
+test('Culling explains how to refresh an older snapshot without recorded file metadata', async t => {
+  const page = await openApp(t);
+  const added = ['source_file_id', 'file_size_bytes', 'file_extension', 'last_export_time'];
+  const legacy = photos.slice(0, 100).select(photos.schema.fields.map(f => f.name).filter(name => !added.includes(name)));
+  await selectFile(page, snapshotFile('legacy.lrstat', legacy));
+  await page.getByRole('link', { name: 'Culling & Tags', exact: true }).click();
+  await page.locator('.dashboard-grid').getByText('Reimport the .lrcat').waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Recorded Size by Extension' }).count(), 0);
+});
 
 test('manual snapshot progress follows the file, engine and cache before reload', async t => {
   const page = await openApp(t);

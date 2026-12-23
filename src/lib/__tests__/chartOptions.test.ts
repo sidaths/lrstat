@@ -2082,6 +2082,16 @@ describe('chartOptions theming', () => {
       .toEqual([missing, 'X3F', 'RAW', 'Other']);
   });
 
+  it('scales recorded sizes on narrow horizontal axes without changing the MB values', () => {
+    const config = { chartType: 'hbar', metric: 'total_file_size_mb', xDim: 'file_extension' } as const;
+    const rows = [{ x_val: 'DNG', series_val: 'Total', metric_val: 210000, row_count: 3000 }];
+    const chart = buildSeriesOption(config, rows, 'light', 320);
+    expect(chart.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
+    const { formatter } = (chart.xAxis as { axisLabel: { formatter: (value: number) => string } }).axisLabel;
+    expect([0, 0.25, 300, 210000, 2000000].map(formatter)).toEqual(['0', '250 kB', '300 MB', '210 GB', '2 TB']);
+    expect(chart.series).toMatchObject([{ data: [210000] }]);
+  });
+
   it('hides overlapping count ticks only on horizontal value axes', () => {
     const rows: ExplorerRow[] = [
       { x_val: 'travel', series_val: '2025', metric_val: 300, row_count: 300 },

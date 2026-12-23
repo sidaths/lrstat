@@ -85,6 +85,39 @@ clear which entries it describes.
   The snapshot retains that flag and the file format. Neither identifies
   the editing application, so the percentage cannot measure Photoshop use.
 
+## Orientation, source files and exports
+
+Lightroom stores the original pixel dimensions before applying orientation.
+On import, swap width and height for quarter turns (`BC`, `DA`) and their
+mirrored equivalents (`AD`, `CB`). Keep the stored axes for missing or
+unrecognized codes. Orientation and aspect ratio describe the displayed
+original before cropping. Rotation preserves pixel area and crop retention.
+
+**File Extension** groups by the uppercase source extension, such as ARW
+or NEF. **File Format** still uses Lightroom's broader categories such as
+RAW. Culling's **Recorded Size by Extension** includes unknown extensions.
+Use a positive byte count from the asset metadata when present, then the
+trailing byte count in the import hash. The snapshot omits the hash itself.
+The recorded size can be stale. LRStat does not inspect the files on disk
+or measure how much space deleting catalog entries would free.
+
+**Recorded File Size (MB)** sums known sizes once per source file within
+each group after filtering. A virtual copy contributes its source even
+if the original is filtered out. The same file can belong to several
+keywords or export months, so avoid adding overlapping groups. Culling
+shows coverage by distinct source file. Explorer's measured counts refer
+to entries or memberships with known sizes. An entirely unmeasured group
+has a missing total. Tables and CSV use decimal MB (1,000,000 bytes).
+
+**Last Export by Month** counts each item with a recorded last export
+once, including virtual copies when selected. Explorer offers the month
+and date in UTC. These describe the latest catalog timestamp per item,
+so repeated exports do not increase the count. A missing timestamp leaves
+export history unknown. Date filters still apply to capture dates.
+
+Older snapshots open with their original orientation values and missing
+file and export fields. Reimport the Lightroom catalog to refresh them.
+
 ## Filter options
 
 Each facet shows counts with its own selection removed and the other filters
@@ -410,7 +443,7 @@ the matching rows in that group. Four additional fields explain them.
 | Field | Meaning |
 | --- | --- |
 | `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments or pairs of these list values |
-| `eligible_count` | Non-null readings for a mean, median or megapixel sum, including zero if all are missing |
+| `eligible_count` | Rows with a measurement for a mean, median, megapixel sum or recorded size, including zero if all are missing |
 | `denominator_count` | Total used to compute a share or rate, before rounding |
 | `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
 

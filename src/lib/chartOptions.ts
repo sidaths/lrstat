@@ -31,7 +31,7 @@ import {
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
 import { membershipUnit, populationDetail, stackShareRows } from './metricPresentation';
-import { countPercentage, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { countPercentage, formatStorageMb, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
@@ -809,6 +809,8 @@ export function applyResponsiveHeatmapGrid(
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   year: ['year', 'years'],
   year_month: ['month', 'months'],
+  last_export_month: ['export month', 'export months'],
+  last_export_date: ['export date', 'export dates'],
   month: ['month', 'months'],
   day_of_week: ['day of week', 'days of week'],
   hour: ['hour', 'hours'],
@@ -842,6 +844,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   shoot_name: ['shoot / trip folder', 'shoot / trip folders'],
   root_folder: ['root folder', 'root folders'],
   file_format: ['file format', 'file formats'],
+  file_extension: ['file extension', 'file extensions'],
   is_virtual_copy: ['copy status', 'copy statuses'],
   rating: ['star rating', 'star ratings'],
   pick_label: ['pick flag', 'pick flags'],
@@ -2106,7 +2109,8 @@ const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivi
 
 export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
   if (!dimension || dimension === 'none') return 'frequency';
-  return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'year_month' || dimension === 'hour'
+  return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'year_month' ||
+    dimension === 'last_export_month' || dimension === 'last_export_date' || dimension === 'hour'
     ? 'dim_asc' : 'frequency';
 }
 
@@ -2119,7 +2123,11 @@ function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((name: str
   };
   if (dimension === 'year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
   if (dimension === 'hour') return name => Number(HOUR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
-  if (dimension === 'year_month') return name => {
+  if (dimension === 'last_export_date') return name => {
+    const timestamp = Date.parse(name);
+    return Number.isFinite(timestamp) ? timestamp : UNRANKED_SERIES;
+  };
+  if (dimension === 'year_month' || dimension === 'last_export_month') return name => {
     const match = YEAR_MONTH_CATEGORY_RE.exec(name);
     return match ? Number(match[1]) * 12 + Number(match[2]) : UNRANKED_SERIES;
   };
@@ -2422,8 +2430,8 @@ export function buildSeriesOption(
     max: isStacked100 ? 100 : undefined,
     axisLabel: {
       color: tc.text,
-      formatter: ySuffix ? `{value}${ySuffix}` : undefined,
-      hideOverlap: isHorizontal && (isStacked100 || kind === 'count' || kind === 'rate'),
+      formatter: unit === 'MB' ? formatStorageMb : ySuffix ? `{value}${ySuffix}` : undefined,
+      hideOverlap: isHorizontal && (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB'),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
@@ -2487,8 +2495,10 @@ export function buildSeriesOption(
     legend:
       seriesNames.length > 1 ? buildLegendOption(seriesNames, tc, containerWidth) : undefined,
     grid: {
-      left: isHorizontal ? 140 : 52,
-      right: 18,
+      left: isHorizontal && config.xDim === 'file_extension'
+        ? computeHeatmapLeftLayout(orderedCategories, containerWidth).left
+        : isHorizontal ? 140 : 52,
+      right: isHorizontal && unit === 'MB' ? 32 : 18,
       top: markers.length ? 30 : 18,
       bottom: gridBottom,
     },

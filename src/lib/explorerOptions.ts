@@ -76,6 +76,14 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'month', label: 'Month of Year', keywords: ['seasonal', 'calendar'] },
       { value: 'day_of_week', label: 'Day of Week', keywords: ['weekday', 'weekend'] },
       { value: 'hour', label: 'Hour of Day', keywords: ['time', 'cadence', '24h'] },
+      {
+        value: 'last_export_month', label: 'Last Export Month (UTC)', keywords: ['monthly', 'output'],
+        description: 'Year and month of the latest export recorded for each item',
+      },
+      {
+        value: 'last_export_date', label: 'Last Export Date (UTC)', keywords: ['day', 'output'],
+        description: 'Day of the latest export recorded for each item',
+      },
     ],
   },
   {
@@ -147,7 +155,8 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     id: 'culling',
     label: 'Culling & File',
     options: [
-      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg', 'cr3'] },
+      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg'] },
+      { value: 'file_extension', label: 'File Extension', keywords: ['raw', 'arw', 'nef', 'cr2', 'cr3', 'dng', 'mp4'] },
       {
         value: 'is_virtual_copy', label: 'Copy Status',
         keywords: ['original', 'virtual copy', 'duplicate'],
@@ -232,6 +241,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
       metricOption('cumulative', ['running total', 'growth']),
       metricOption('distinct_days', ['active days', 'calendar']),
       metricOption('total_megapixels', ['resolution', 'pixels']),
+      {
+        ...metricOption('total_file_size_mb', ['storage', 'bytes', 'disk', 'total']),
+        description: 'Sum of known catalog sizes, counting each source file once per group',
+      },
     ],
   },
   {
@@ -280,7 +293,7 @@ const METRIC_ORDER: SelectOptionGroup<SortOrder> = {
 const NAME_DIMENSIONS = new Set<DimensionKey>([
   'camera', 'camera_brand', 'camera_type', 'camera_mount', 'lens', 'lens_brand', 'lens_trait',
   'lens_brand_source', 'focal_length_35mm_source',
-  'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'color_label',
+  'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'file_extension', 'color_label',
   'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
   'crop_status', 'keyword', 'collection', 'has_profile_corrections', 'has_ca_removal',
   'has_faces', 'is_virtual_copy',
@@ -292,7 +305,8 @@ export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
 
 function dimensionLabels(dimension: DimensionKey | 'none') {
   if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
-  if (dimension === 'year' || dimension === 'year_month') return ['Oldest first', 'Newest first'];
+  if (dimension === 'year' || dimension === 'year_month' ||
+      dimension === 'last_export_month' || dimension === 'last_export_date') return ['Oldest first', 'Newest first'];
   return ['Ascending', 'Descending'];
 }
 

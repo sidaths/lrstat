@@ -353,6 +353,9 @@ function copyCountSql(filters: GlobalFilters): string {
 
 interface CullingKpis {
   totalShots: number;
+  sourceFiles: number;
+  sizedFiles: number;
+  lastExportDate: string | null;
   pickedCount: number;
   rejectedCount: number;
   rated3PlusCount: number;
@@ -365,6 +368,9 @@ interface CullingKpis {
 
 export const EMPTY_CULLING_KPIS: CullingKpis = {
   totalShots: 0,
+  sourceFiles: 0,
+  sizedFiles: 0,
+  lastExportDate: null,
   pickedCount: 0,
   rejectedCount: 0,
   rated3PlusCount: 0,
@@ -894,9 +900,8 @@ export class DuckDbEngine {
         this.getLensDb(),
       ]);
 
-      const hasNativeFocal35 = schemaRows.some(
-        (r) => r.column_name === 'focal_length_35mm_raw'
-      );
+      const rawColumns = new Set(schemaRows.map(row => row.column_name));
+      const hasNativeFocal35 = rawColumns.has('focal_length_35mm_raw');
 
       await conn.query(
         `CREATE OR REPLACE TABLE camera_metadata (
@@ -925,7 +930,7 @@ export class DuckDbEngine {
         ? this.lensLookup
         : await this.buildLensLookup(conn, rules, decisions, overrides, cameraMountsByRaw, lensDb, signature);
 
-      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
+      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, rawColumns, decisions }));
       return { cameras, lenses };
     });
   }
@@ -1887,9 +1892,12 @@ export class DuckDbEngine {
 
   async queryCullingKpis(filters: GlobalFilters): Promise<CullingKpis> {
     if (!this.hasData) return { ...EMPTY_CULLING_KPIS };
-    const [row] = await this.runRows<Record<string, number>>(`
+    const [row] = await this.runRows<Record<string, number | string | null>>(`
       SELECT
         COUNT(*) AS total,
+        COUNT(DISTINCT source_file_id) AS source_files,
+        COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL) AS sized_files,
+        MAX(last_export_date)::VARCHAR AS last_export_date,
         ${CULLING_RATES.pick_rate.countSql} AS picked_count,
         COUNT(*) FILTER (WHERE pick = -1) AS rejected_count,
         ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
@@ -1904,6 +1912,9 @@ export class DuckDbEngine {
     const virtualCopies = Number(row.virtual_copies);
     return {
       totalShots,
+      sourceFiles: Number(row.source_files),
+      sizedFiles: Number(row.sized_files),
+      lastExportDate: row.last_export_date == null ? null : String(row.last_export_date),
       pickedCount: Number(row.picked_count),
       rejectedCount: Number(row.rejected_count),
       rated3PlusCount: Number(row.rated_3_plus_count),

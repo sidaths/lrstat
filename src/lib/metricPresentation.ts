@@ -76,7 +76,9 @@ function capitalize(value: string) {
 
 export function countLabel(config: Context, media: MediaFilter) {
   const kind = METRIC_DEFINITIONS[config.metric]?.kind;
-  if (kind === 'measurement' || kind === 'sum') return `${capitalize(countUnit(config, media))} measured`;
+  if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
+    return `${capitalize(countUnit(config, media))} measured`;
+  }
   const unit = membershipUnit(config);
   return unit ? capitalize(unit) : COUNT_LABELS[media];
 }

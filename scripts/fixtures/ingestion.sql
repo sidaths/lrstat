@@ -6,9 +6,10 @@ INSERT INTO Adobe_variablesTable VALUES ('Adobe_DBVersion', 'test-schema');
 CREATE TABLE Adobe_images (
   id_local INTEGER PRIMARY KEY, captureTime TEXT, fileFormat TEXT,
   rating INTEGER, pick INTEGER, masterImage INTEGER, rootFile INTEGER,
-  developSettingsIDCache INTEGER, colorLabels TEXT, fileWidth INTEGER, fileHeight INTEGER
+  developSettingsIDCache INTEGER, colorLabels TEXT, fileWidth INTEGER, fileHeight INTEGER,
+  orientation TEXT
 );
--- The scan and videos have no linked file or EXIF. The last photo has
+-- The scan and videos have no EXIF. The last photo has
 -- a missing lens and the same low 32 bits as image 11.
 INSERT INTO Adobe_images
   (id_local, captureTime, fileFormat, rating, pick, masterImage, rootFile, developSettingsIDCache)
@@ -20,14 +21,32 @@ VALUES
   (51, '2025-01-01T12:15',          'VIDEO',0,  0, NULL, NULL, NULL),
   (53, '1970-01-01T00:00',          'VIDEO',0,  0, NULL, NULL, NULL),
   (55, '1904-01-01T00:00',          'VIDEO',0,  0, NULL, NULL, NULL),
-  (4294967307, '2024-02-29T00:00',  'RAW',  4,  0, NULL, 22,   NULL);
+  (4294967307, '2024-02-29T00:00',  'RAW',  4,  0, NULL, 4294967317, NULL);
+UPDATE Adobe_images SET fileWidth = 6000, fileHeight = 4000, orientation = 'BC' WHERE id_local = 11;
+UPDATE Adobe_images SET fileWidth = 4000, fileHeight = 6000, orientation = 'AD' WHERE id_local = 13;
+UPDATE Adobe_images SET rootFile = 23 WHERE id_local = 51;
+UPDATE Adobe_images SET rootFile = 9223372036854775807 WHERE id_local = 53;
 
 CREATE TABLE AgLibraryRootFolder (id_local, name);
 CREATE TABLE AgLibraryFolder (id_local, pathFromRoot, rootFolder);
-CREATE TABLE AgLibraryFile (id_local, folder, baseName);
+CREATE TABLE AgLibraryFile (id_local INTEGER PRIMARY KEY, folder, baseName, extension, importHash);
 INSERT INTO AgLibraryRootFolder VALUES (71, 'Archive');
 INSERT INTO AgLibraryFolder VALUES (72, 'Day trip', 71);
-INSERT INTO AgLibraryFile VALUES (21, 72, 'IMG11-Edit'), (22, 72, 'IMG22');
+INSERT INTO AgLibraryFile VALUES
+  (21, 72, 'IMG11-Edit', 'dng', '700000000:fixture.dng:97531'),
+  (4294967317, 72, 'IMG22', 'cr3', '700000000:fixture.cr3:9007199254740993'),
+  (23, NULL, 'VID23', ' .mov ', '700000000:fixture.mov:123abc');
+
+CREATE TABLE AgLibraryFileAssetMetadata (fileId INTEGER, fileSize, sha256);
+INSERT INTO AgLibraryFileAssetMetadata VALUES
+  (21, 5000000123, 'test-value'), (21, 8, NULL), (21, 10.25, NULL),
+  (4294967317, -1, NULL), (4294967317, '9223372036854775808', NULL),
+  (23, 0, NULL);
+CREATE TABLE AgLibraryImageAttributes (image INTEGER, lastExportTimestamp, lastPublishTimestamp);
+INSERT INTO AgLibraryImageAttributes VALUES
+  (11, 1.125, 99), (11, 2.25, 100), (11, 999999999999, 101),
+  (13, 0, 102), (51, 'bad value', 103), (55, -1, 104),
+  (4294967307, 86400.75, NULL);
 
 CREATE TABLE AgInternedExifCameraModel (id_local, value);
 CREATE TABLE AgInternedExifCameraSN (id_local, value);

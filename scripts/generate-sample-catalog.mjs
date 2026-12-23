@@ -249,6 +249,9 @@ async function main() {
   }
 
   const rand = mulberry32(20261213);
+  // Keep the established sequence of shots stable when adding metadata.
+  const fileRandom = mulberry32(20261222);
+  const lastOriginal = new Map();
   const rows = [];
   let nextId = 1;
 
@@ -339,8 +342,14 @@ async function main() {
       }
       const collections = highRating && rand() < 0.55 ? [COLLECTION_POOL[Math.floor(rand() * COLLECTION_POOL.length)]] : [];
 
+      const id = nextId++;
+      const original = isVirtualCopy ? lastOriginal.get(cam.camera_raw) : undefined;
+      const bytesPerPixel = cam.fileFormat === 'HEIC' ? 0.3 : 1.1;
+      const sizeEstimate = isVideo ? 250_000_000 : w * h * bytesPerPixel;
+      const fileSize = fileRandom() < 0.08 ? null : BigInt(Math.round(sizeEstimate * (0.8 + 0.4 * fileRandom())));
+      const exported = !isVideo && (pick === 1 || (isEdited && fileRandom() < 0.15));
       const row = {
-        id: nextId++,
+        id,
         capture_time: captureTime,
         year,
         month,
@@ -375,6 +384,12 @@ async function main() {
         pick,
         color_label: colorLabel,
         file_format: isVideo ? 'MP4' : cam.fileFormat,
+        file_extension: isVideo ? 'MP4' : cam.fileFormat,
+        source_file_id: original ? original.source_file_id : BigInt(id),
+        file_size_bytes: original ? original.file_size_bytes : fileSize,
+        last_export_time: exported
+          ? new Date(Date.parse(captureTime + 'Z') + Math.floor(fileRandom() * 14 * 86400000)).toISOString()
+          : null,
         is_virtual_copy: isVirtualCopy,
         is_video: isVideo,
         video_duration: isVideo ? Number((5 + rand() * 45).toFixed(1)) : null,
@@ -415,6 +430,7 @@ async function main() {
         keywords,
         collections,
       };
+      if (!isVideo && !isVirtualCopy) lastOriginal.set(cam.camera_raw, row);
       rows.push(row);
     }
   }

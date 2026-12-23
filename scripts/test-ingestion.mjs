@@ -33,7 +33,13 @@ async function createCatalog(path) {
 function checkSnapshot(bytes) {
   // Decode the download independently of the DuckDB connection used for
   // import. Counts alone would miss dropped, duplicated or truncated IDs.
-  const rows = Array.from(tableFromIPC(readParquet(bytes).intoIPCStream()));
+  const table = tableFromIPC(readParquet(bytes).intoIPCStream());
+  assert.equal(table.getChild('file_size_bytes').type.toString(), 'Int64');
+  assert.equal(table.getChild('source_file_id').type.toString(), 'Int64');
+  for (const name of ['importHash', 'sha256', 'lastPublishTimestamp']) {
+    assert.equal(table.getChild(name), null);
+  }
+  const rows = Array.from(table);
   rows.sort((a, b) => Number(a.id) - Number(b.id));
   assert.deepEqual(rows.map(r => [Number(r.id), r.year, r.hour, r.is_virtual_copy, r.is_video]), [
     [11, 2024, 23, false, false],
@@ -58,6 +64,20 @@ function checkSnapshot(bytes) {
   assert.equal(video.video_duration, 12.5);
   assert.equal(reset1970.capture_time, '1970-01-01T00:00');
   assert.equal(reset1904.capture_time, '1904-01-01T00:00');
+  assert.deepEqual(rows.map(r => [r.file_extension, r.file_size_bytes, r.source_file_id, r.last_export_time]), [
+    ['DNG', 5000000123n, 21n, '2001-01-01T00:00:02.250Z'],
+    ['DNG', 5000000123n, 21n, null],
+    [null, null, null, null],
+    [null, null, null, null],
+    ['MOV', null, 23n, null],
+    [null, null, 9223372036854775807n, null],
+    [null, null, null, null],
+    ['CR3', 9007199254740993n, 4294967317n, '2001-01-02T00:00:00.750Z'],
+  ]);
+  assert.deepEqual([photo.orientation, photo.width, photo.height, photo.aspect_ratio, photo.megapixels],
+    ['Portrait', 4000, 6000, 0.667, 24]);
+  assert.deepEqual([copy.orientation, copy.width, copy.height, copy.aspect_ratio, copy.megapixels],
+    ['Landscape', 6000, 4000, 1.5, 24]);
 }
 
 async function download(page, name) {

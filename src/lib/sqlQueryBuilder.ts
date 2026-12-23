@@ -434,9 +434,18 @@ export function buildCountryInputsSql(rules: CleanupRules): string {
  */
 export function buildCleanupViewSql(
   rules: CleanupRules,
-  options?: { hasNativeFocal35?: boolean; decisions?: readonly LensDecision[] }
+  options?: { hasNativeFocal35?: boolean; rawColumns?: ReadonlySet<string>; decisions?: readonly LensDecision[] }
 ): string {
   const choices = options?.decisions?.filter(d => d.enabled) ?? [];
+  // Older snapshots predate recorded source files and exports. Keep a
+  // missing measurement distinct from a genuine zero throughout analytics.
+  const raw = options?.rawColumns;
+  const fileExtension = raw?.has('file_extension') ? "NULLIF(TRIM(p.file_extension), '')" : 'NULL::VARCHAR';
+  const sourceFile = raw?.has('source_file_id') ? 'p.source_file_id' : 'NULL::BIGINT';
+  const fileSize = raw?.has('source_file_id') && raw.has('file_size_bytes')
+    ? 'CASE WHEN p.source_file_id > 0 AND p.file_size_bytes > 0 THEN p.file_size_bytes END'
+    : 'NULL::BIGINT';
+  const lastExport = raw?.has('last_export_time') ? 'TRY_CAST(p.last_export_time AS DATE)' : 'NULL::DATE';
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   // As in canRenameCountry, never alias a missing spelling or a pattern
   // result stripped to Unknown. A deliberate replacement label survives.
@@ -482,6 +491,10 @@ SELECT
   -- A placeholder city should count as missing in cards, charts and GPS cells.
   CASE WHEN regexp_full_match(p.city, '${missingPlace}', 'i') THEN '' ELSE COALESCE(TRIM(p.city), '') END AS city,
   p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,
+  ${fileExtension} AS file_extension,
+  ${sourceFile} AS source_file_id,
+  ${fileSize} AS file_size_bytes,
+  ${lastExport} AS last_export_date,
   p.megapixels, p.orientation, p.crop_ratio,
   p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,
   p.has_masks, p.has_ai_masks, p.has_point_color, p.has_lens_blur,
@@ -868,6 +881,13 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: 'capture_date IS NOT NULL',
       };
+    case 'last_export_month':
+    case 'last_export_date':
+      return {
+        selectExpr: `COALESCE(strftime(last_export_date, '${dim === 'last_export_date' ? '%Y-%m-%d' : '%Y-%m'}'), 'Unknown')`,
+        orderExpr: alias,
+        unknownFilterExpr: 'last_export_date IS NOT NULL',
+      };
     case 'month':
       return {
         selectExpr:
@@ -1072,6 +1092,12 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: 'file_format',
         orderExpr: `${alias}`,
         unknownFilterExpr: "file_format != 'UNKNOWN'",
+      };
+    case 'file_extension':
+      return {
+        selectExpr: "COALESCE(file_extension, 'Unknown')",
+        orderExpr: alias,
+        unknownFilterExpr: 'file_extension IS NOT NULL',
       };
     case 'is_virtual_copy':
       return flagDimension(dim, alias, 'Virtual Copy', 'Original');
@@ -1344,7 +1370,8 @@ function measurementMedianSql(
 // Keep COUNT(*) separately so an entirely unmeasured group is still visible.
 function eligibleCountSql(metric: MetricKey): string {
   const { kind, inputs } = METRIC_DEFINITIONS[metric];
-  return kind === 'measurement' || kind === 'sum' ? `, COUNT(${inputs[0]}) AS eligible_count` : '';
+  return kind === 'measurement' || kind === 'sum' || metric === 'total_file_size_mb'
+    ? `, COUNT(${inputs[0]}) AS eligible_count` : '';
 }
 
 // Reuse the denominator from the percentage expression, including the

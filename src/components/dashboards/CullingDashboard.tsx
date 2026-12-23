@@ -8,7 +8,7 @@ import { CullingRateSwitch } from '../CullingRateSwitch';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
-import { CULLING_RATES, type CullingRate } from '../../lib/metrics';
+import { CULLING_RATES, formatStorageMb, type CullingRate } from '../../lib/metrics';
 import {
   duckdbEngine,
   type ExplorerRow,
@@ -29,6 +29,16 @@ const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
   topN: 10,
   sortOrder: 'metric_desc',
   hideUnknown: true,
+};
+
+const STORAGE_CONFIG: ExplorerChartConfig = {
+  chartType: 'hbar', xDim: 'file_extension', yDim: 'month', breakdownDim: 'none',
+  metric: 'total_file_size_mb', topMode: 'all', topN: 10, sortOrder: 'metric_desc', hideUnknown: false,
+};
+
+const EXPORT_CONFIG: ExplorerChartConfig = {
+  chartType: 'bar', xDim: 'last_export_month', yDim: 'month', breakdownDim: 'none',
+  metric: 'count', topN: 10, sortOrder: 'dim_asc', hideUnknown: true,
 };
 
 const ORIENTATION_CONFIG: ExplorerChartConfig = {
@@ -125,6 +135,60 @@ function CullingTagChart({
       onPointClick={({ name }) => onCrossFilter({ [dimension]: filters[dimension] === name ? null : name })}
       onOpenInExplorer={() => onOpenInExplorer(config)}
     />
+  );
+}
+
+function CullingFileCharts({
+  filters, theme, onOpenInExplorer, kpis, loading,
+}: Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
+  kpis: typeof EMPTY_CULLING_KPIS;
+  loading: boolean;
+}) {
+  const storage = useDashboardChart(STORAGE_CONFIG, filters, theme);
+  const exports = useDashboardChart(EXPORT_CONFIG, filters, theme);
+  const { totalShots, sizedFiles, sourceFiles, lastExportDate } = kpis;
+  const storageLoading = storage.loading || loading;
+  const exportLoading = exports.loading || loading;
+  if (!storageLoading && !exportLoading && !storage.issue && !exports.issue &&
+      totalShots > 0 && !sourceFiles && !lastExportDate) {
+    return (
+      <aside className="card col-12">
+        This selection has no recorded file sizes or export dates.
+        Reimport the .lrcat file to refresh an older snapshot.
+      </aside>
+    );
+  }
+  // One extension per source makes these groups disjoint. Include files
+  // with an unknown extension in the total as well.
+  const megabytes = storage.rows.reduce((sum, row) => sum + (row.metric_val ?? 0), 0);
+  const exported = exports.rows.reduce((sum, row) => sum + row.row_count, 0);
+  const sizeCoverage = `Sizes for ${sizedFiles.toLocaleString()} of ${sourceFiles.toLocaleString()} ${sourceFiles === 1 ? 'file' : 'files'}`;
+  const media = MEDIA_NOUNS[filters.media].toLowerCase();
+  const exportCoverage = `${exported.toLocaleString()} of ${totalShots.toLocaleString()} ${totalShots === 1 ? media.slice(0, -1) : media}`;
+  return (
+    <>
+      <EChartCard
+        className="col-6"
+        title="Recorded Size by Extension"
+        subtitle={storageLoading || storage.issue || !sizedFiles ? 'Source files counted once' : `${formatStorageMb(megabytes)} · ${sizeCoverage}`}
+        height={320}
+        loading={storageLoading}
+        emptyMessage={storage.issue ?? (!storageLoading && !sizedFiles ? 'No recorded file sizes' : undefined)}
+        option={storage.option}
+        onOpenInExplorer={() => onOpenInExplorer(STORAGE_CONFIG)}
+      />
+      <EChartCard
+        className="col-6"
+        title="Last Export by Month"
+        subtitle={exportLoading || exports.issue || !lastExportDate ? 'Latest recorded export per item · UTC' :
+          `${exportCoverage} · Latest ${lastExportDate} UTC`}
+        height={320}
+        loading={exportLoading}
+        emptyMessage={exports.issue ?? (!exportLoading && !exported ? 'No recorded export dates' : undefined)}
+        option={exports.option}
+        onOpenInExplorer={() => onOpenInExplorer(EXPORT_CONFIG)}
+      />
+    </>
   );
 }
 
@@ -324,6 +388,9 @@ export function CullingDashboard({
         <CullingTagChart
           dimension="collection" filters={filters} theme={theme} onCrossFilter={onCrossFilter}
           onOpenInExplorer={onOpenInExplorer} viewSelections={viewSelections} onSelectView={onSelectView}
+        />
+        <CullingFileCharts
+          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} kpis={kpis} loading={loading}
         />
       </div>
     </>

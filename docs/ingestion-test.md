@@ -15,6 +15,18 @@ both video clock resets. The importer uses signed 64-bit Arrow IDs and
 rejects keys outside JavaScript's safe integer range because its lookup
 maps use numeric keys.
 
+The download also verifies display dimensions after a quarter turn and
+its mirrored equivalent. Megapixels and crop area retain their original
+measurements. File extensions are uppercase. File sizes and source file
+IDs use signed 64-bit integers. The original and virtual copy share one
+source file ID. A positive direct asset size takes precedence over the
+validated byte count in Lightroom's import record. The latest positive
+export timestamp for each image becomes ISO UTC text. Missing or invalid
+values stay null, and duplicate metadata records keep one row per image.
+The snapshot keeps the processed fields and excludes import hashes,
+asset digests and publish timestamps. The projection tests cover earlier
+catalogs without these optional columns or tables.
+
 The same checks run on the initial import, after a browser cache reload
 and after opening the renamed snapshot in a fresh browser context.
 

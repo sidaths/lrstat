@@ -1,0 +1,45 @@
+import { expect, it } from 'vitest';
+import { normalizeCatalogRow, type CatalogLookups } from '../lrcatSql';
+import { catalogRow } from './catalogRow';
+
+const lookups: CatalogLookups = {
+  cameras: new Map(), cameraSNs: new Map(), lenses: new Map(), countries: new Map(),
+  isoCountryCodes: new Map(), states: new Map(), cities: new Map(), subLocations: new Map(),
+  folders: new Map(), rootFolders: new Map(), keywordsByImage: new Map(), collectionsByImage: new Map(),
+  faceCountsByImage: new Map(), videoDurationsByImage: new Map(),
+};
+
+it.each(['BC', 'DA', 'AD', 'CB'])('swaps axes for %s and preserves pixel area', orientation => {
+  const row = catalogRow({
+    id_local: 1, orientation, fileWidth: 6000, fileHeight: 4000,
+    croppedWidth: 3000, croppedHeight: 4000,
+  });
+  expect(normalizeCatalogRow(row, lookups, false)).toMatchObject({
+    width: 4000, height: 6000, aspect_ratio: 0.667, orientation: 'Portrait',
+    megapixels: 24, crop_ratio: 0.5,
+  });
+});
+
+it.each(['AB', 'CD', 'BA', 'DC', 'unknown', null])('keeps the axes for %s', orientation => {
+  const row = catalogRow({ id_local: 1, orientation, fileWidth: 6000, fileHeight: 4000 });
+  expect(normalizeCatalogRow(row, lookups, false)).toMatchObject({
+    width: 6000, height: 4000, aspect_ratio: 1.5, orientation: 'Landscape',
+  });
+});
+
+it.each(['bad:18', '0::18', '0:x:', '0:x:-18', '0:x:1.8', '0:x:1e8', '0:x:18a',
+  '0:x:0', '0:x:9223372036854775808', null])('rejects an invalid recorded size in %s', importHash => {
+  const row = catalogRow({ id_local: 1, importHash });
+  expect(normalizeCatalogRow(row, lookups, false).file_size_bytes).toBeNull();
+});
+
+it('falls back to the exact final hash field when the direct asset size is unavailable', () => {
+  const row = catalogRow({
+    id_local: 1, assetFileSize: 0, importHash: '1.5:a:b.dng:9223372036854775807',
+    rootFile: 9223372036854775807n, extension: ' .dNg ',
+  });
+  expect(normalizeCatalogRow(row, lookups, false)).toMatchObject({
+    file_size_bytes: 9223372036854775807n, source_file_id: 9223372036854775807n,
+    file_extension: 'DNG', last_export_time: null,
+  });
+});

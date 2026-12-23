@@ -6,6 +6,7 @@ type PhotoValues = {
   id: number;
   int: number;
   nullableInt: number | null;
+  nullableInt64: bigint | null;
   nullableFloat: number | null;
   text: string;
   nullableText: string | null;
@@ -92,6 +93,10 @@ export const photoSchema = {
   shoot_name: 'text',
   keywords: 'labels',
   collections: 'labels',
+  file_extension: 'nullableText',
+  file_size_bytes: 'nullableInt64',
+  source_file_id: 'nullableInt64',
+  last_export_time: 'nullableText',
 } as const satisfies Record<string, keyof PhotoValues>;
 
 export type NormalizedPhotoRow = {
