@@ -45,6 +45,30 @@ const builders = {
     })),
     nullValues: [null],
   }),
+  nullableActivityHours: () => makeBuilder({
+    type: new List(Field.new({
+      name: 'item',
+      type: new Struct([
+        Field.new({ name: 'epoch_hour', type: new Int32(), nullable: false }),
+        Field.new({ name: 'develop_actions', type: new Int32(), nullable: false }),
+        Field.new({ name: 'export_events', type: new Int32(), nullable: false }),
+      ]),
+      nullable: false,
+    })),
+    nullValues: [null],
+  }),
+  nullableDevelopToolHours: () => makeBuilder({
+    type: new List(Field.new({
+      name: 'item',
+      type: new Struct([
+        Field.new({ name: 'epoch_hour', type: new Int32(), nullable: false }),
+        Field.new({ name: 'tool', type: new Utf8(), nullable: false }),
+        Field.new({ name: 'actions', type: new Int32(), nullable: false }),
+      ]),
+      nullable: false,
+    })),
+    nullValues: [null],
+  }),
 };
 
 export function createPhotoArrowAccumulator() {

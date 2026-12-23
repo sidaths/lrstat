@@ -123,6 +123,32 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true } = {}) {
     ['partial', 0.5, null, 2, null, null, null],
   ] : rows.map(() => absent));
   const [photo, copy, scan, , video, reset1970, reset1904, manual] = rows;
+  const activity = row => row.activity_hours === null
+    ? null : Array.from(row.activity_hours, entry => entry.toJSON());
+  assert.deepEqual(rows.map(activity), hasHistory ? [
+    [{ epoch_hour: 271752, develop_actions: 5, export_events: 0 }],
+    [
+      { epoch_hour: 271752, develop_actions: 0, export_events: 2 },
+      { epoch_hour: 271753, develop_actions: 0, export_events: 1 },
+    ],
+    [], [], null, null, null,
+    [{ epoch_hour: 271752, develop_actions: 2, export_events: 0 }],
+  ] : rows.map(() => null));
+  const tools = row => row.develop_tool_hours === null
+    ? null : Array.from(row.develop_tool_hours, entry => entry.toJSON());
+  assert.deepEqual(rows.map(tools), hasHistory ? [
+    [
+      { epoch_hour: 271752, tool: 'crop', actions: 1 },
+      { epoch_hour: 271752, tool: 'exposure', actions: 2 },
+      { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
+      { epoch_hour: 271752, tool: 'masking', actions: 1 },
+    ],
+    [], [], [], null, null, null,
+    [
+      { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
+      { epoch_hour: 271752, tool: 'local_temperature', actions: 1 },
+    ],
+  ] : rows.map(() => null));
   const history = row => Object.fromEntries(Object.entries(row.toJSON())
     .filter(([name]) => name.startsWith('develop_history_'))
     .map(([name, value]) => [

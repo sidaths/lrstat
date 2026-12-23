@@ -164,8 +164,8 @@ or any adjustment in Develop.
 
 Fresh Lightroom imports summarize the history of each still image, including
 virtual copies, before any dashboard filters apply. The snapshot stores
-counts and elapsed seconds. Action labels, preset names, individual event
-times and the Develop settings text stay out of the summary. The existing
+counts, occupied UTC hours and estimated elapsed seconds. Action labels,
+preset names, exact event times and the Develop settings text stay out of the summary. The existing
 Develop adjustment flags still describe the current state of the photo.
 A recorded action can have been undone or reset since it occurred.
 
@@ -187,6 +187,28 @@ open without these columns. Reimport the source catalog to collect them.
 | `sessions` | Runs of eligible tool activity at the 120-second threshold, including isolated actions |
 | `intervals` | Positive gaps contributing to the 120-second estimate |
 | `seconds_60`, `seconds_120`, `seconds_300` | Sums of eligible gaps using each threshold independently |
+
+The separate `activity_hours` list groups each still's dated tool actions
+outside detected batches and its recorded exports by UTC hour. Each occupied
+hour holds `epoch_hour` (hours since 1970-01-01 UTC), `develop_actions` and
+`export_events`. The importer uses the same ordered history scan and discards
+the precise times. An empty list means no eligible events were found.
+Videos and catalogs without readable history have null lists. Older snapshots
+may have tool totals without this column.
+
+The `develop_tool_hours` list breaks down those dated Develop
+actions by recognized tool. A row holds `epoch_hour`, `tool` and `actions`
+for one occupied photo, hour and tool combination. The counts sum to
+`develop_actions` for that hour. Tools are stored alphabetically within
+each hour. An empty list indicates no eligible actions. Missing history
+and videos use null. The same pass over the history supplies both lists.
+
+An export label is the English word “Export” followed by a space, a colon
+or the end of the label, ignoring case and surrounding whitespace. Count
+each matching row on each photo. One export of a hundred photos can add a
+hundred events. Localized or removed history can leave gaps. Undated actions
+can contribute to the lifetime totals but cannot be assigned to an hour.
+The separate last export attribute still counts each item at most once.
 
 The [action rules](../src/workers/developHistory.ts) distinguish global
 sliders, local adjustments and tool families. For example, `exposure` and
@@ -223,7 +245,7 @@ including photos with a summary of zero steps. A photo can count under
 multiple tools. The batch toggle includes a photo if the tool appears in a
 likely batch or outside a detected batch. The photo still counts once for
 that tool. Capture years identify when those photos were taken. Edit
-timestamps are unavailable in snapshots. Photos without a valid capture
+hours are available separately for calendar activity. Photos without a valid capture
 year stay out of the trend and count towards summary coverage if selected.
 
 **Estimated Edit Time** sums eligible gaps at the three cutoffs for the

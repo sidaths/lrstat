@@ -271,24 +271,39 @@ function generateCaptureSettings(row, rand) {
 
 function generateDevelopHistory(rows) {
   const history = createDevelopHistoryAccumulator();
+  const events = [];
+  const epoch = Date.UTC(2001, 0, 1);
   for (const row of rows) {
-    if (row.is_video || row.id % 19 === 0) continue;
-    const start = row.id * 1000;
-    history.append(row.id, start, 'Import');
+    if (row.is_video) continue;
+    // This synthetic catalog uses UTC throughout. Keep its activity close
+    // to each capture, with some repeat exports before the last one.
+    const captured = (Date.parse(row.capture_time + 'Z') - epoch) / 1000;
+    const exported = row.last_export_time ? (Date.parse(row.last_export_time) - epoch) / 1000 : null;
+    const add = (time, name) => events.push({ image: row.id, time, name });
+    if (exported !== null) {
+      if (row.id % 3 === 0 && exported - captured >= 172800) add(exported - 86400, 'Export');
+      add(exported, 'Export');
+    }
+    if (row.id % 19 === 0) continue;
+    const start = captured + (exported === null ? (row.id % 48) * 3600 : (exported - captured) / 3);
+    add(start, 'Import');
     if (!row.is_edited) continue;
-    history.append(row.id, start + 120, 'Exposure');
-    history.append(row.id, start + 121 + row.id % 140, 'Contrast');
-    if (row.is_cropped) history.append(row.id, start + 283, 'Crop Rectangle');
-    if (row.has_masks) history.append(row.id, start + 422, 'Update Exposure Adjustment');
-    if (row.has_heal) history.append(row.id, start + 430, 'Add Heal');
-    if (row.id % 5 === 0) history.append(row.id, start + 439, 'Auto Settings');
+    add(start + 120, 'Exposure');
+    add(start + 121 + row.id % 140, 'Contrast');
+    if (row.is_cropped) add(start + 283, 'Crop Rectangle');
+    if (row.has_masks) add(start + 422, 'Update Exposure Adjustment');
+    if (row.has_heal) add(start + 430, 'Add Heal');
+    if (row.id % 5 === 0) add(start + 439, 'Auto Settings');
   }
+  events.sort((a, b) => a.time - b.time);
+  for (const { image, time, name } of events) history.append(image, time, name);
   // A later synthetic sync run applies two recorded actions in groups. It
   // leaves the existing sample population and seeded random draws intact.
+  const syncTime = events.at(-1).time + 60;
   for (let start = 0; start < rows.length; start += 50) {
     const group = rows.slice(start, start + 50).filter(row => !row.is_video && row.id % 5 === 0);
-    for (const row of group) history.append(row.id, 10_000_000 + start, 'Paste Settings');
-    for (const row of group) history.append(row.id, 10_000_001 + start, 'Sharpening Amount');
+    for (const row of group) history.append(row.id, syncTime + start, 'Paste Settings');
+    for (const row of group) history.append(row.id, syncTime + start + 1, 'Sharpening Amount');
   }
   history.finish();
   return history;

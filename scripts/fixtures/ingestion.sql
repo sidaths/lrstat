@@ -119,4 +119,7 @@ INSERT INTO Adobe_libraryImageDevelopHistoryStep VALUES
   (20, 51, 610, 'Sharpening Amount', NULL),
   (21, 4294967307, 900, 'Update Exposure Adjustment', NULL),
   (22, 4294967307, 900, 'Update Color Temperature Adjustment', NULL),
-  (23, 999, 115, 'Exposure', NULL);
+  (23, 999, 115, 'Exposure', NULL),
+  (24, 13, 3500, 'Export: Fixture Confidential Preset', NULL),
+  (25, 13, 3599.5, 'Export', NULL),
+  (26, 13, 3600, 'Export', NULL);

@@ -37,6 +37,13 @@ it('retains per-photo counts and threshold sensitivity from consecutive tool act
     develop_history_seconds_60: 10,
     develop_history_seconds_120: 90,
     develop_history_seconds_300: 300,
+    activity_hours: [{ epoch_hour: 271752, develop_actions: 5, export_events: 0 }],
+    develop_tool_hours: [
+      { epoch_hour: 271752, tool: 'crop', actions: 1 },
+      { epoch_hour: 271752, tool: 'exposure', actions: 2 },
+      { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
+      { epoch_hour: 271752, tool: 'masking', actions: 1 },
+    ],
     develop_history_tool_counts: [
       { tool: 'crop', individual_count: 1, batch_count: 0 },
       { tool: 'exposure', individual_count: 2, batch_count: 0 },
@@ -47,6 +54,8 @@ it('retains per-photo counts and threshold sensitivity from consecutive tool act
   expect(read(1)).toMatchObject({
     develop_history_tool_steps: 1,
     develop_history_undated_steps: 1,
+    activity_hours: [],
+    develop_tool_hours: [],
     develop_history_sessions: null,
     develop_history_intervals: 0,
     develop_history_seconds_120: null,
@@ -55,7 +64,73 @@ it('retains per-photo counts and threshold sensitivity from consecutive tool act
     develop_history_steps: 0,
     develop_history_sessions: null,
     develop_history_tool_counts: [],
+    activity_hours: [],
+    develop_tool_hours: [],
   });
+});
+
+it('counts occupied UTC hours per still, including repeat exports without retaining labels', () => {
+  const read = summarize([
+    [1, null, 'Export: no timestamp'],
+    [1, 0, 'Exposure'],
+    [2, 10, 'Export'],
+    [1, 3599.9, ' EXPORT: Personal destination '],
+    [2, 3599.9, 'Import'],
+    [1, 3599.99, 'Export (2 files)'],
+    [1, 3600, 'Export'],
+    [1, 3601, 'Preset: Some settings'],
+    [1, 3602, 'Exported settings'],
+    [1, 86399, 'Mask 1: Exposure'],
+    [1, 86400, 'Contrast'],
+  ]);
+  expect(read(1).activity_hours).toEqual([
+    { epoch_hour: 271752, develop_actions: 1, export_events: 2 },
+    { epoch_hour: 271753, develop_actions: 0, export_events: 1 },
+    { epoch_hour: 271775, develop_actions: 1, export_events: 0 },
+    { epoch_hour: 271776, develop_actions: 1, export_events: 0 },
+  ]);
+  expect(read(2).activity_hours).toEqual([{ epoch_hour: 271752, develop_actions: 0, export_events: 1 }]);
+  expect(read(1).develop_tool_hours).toEqual([
+    { epoch_hour: 271752, tool: 'exposure', actions: 1 },
+    { epoch_hour: 271775, tool: 'local_exposure', actions: 1 },
+    { epoch_hour: 271776, tool: 'contrast', actions: 1 },
+  ]);
+  expect(read(2).develop_tool_hours).toEqual([]);
+  expect(read(1)).toMatchObject({
+    develop_history_unknown_steps: 1, develop_history_undated_steps: 1,
+    develop_history_tool_steps: 3, develop_history_settings_steps: 1,
+  });
+  expect(JSON.stringify(read(1))).not.toContain('Personal destination');
+});
+
+it('groups tool counts by photo and UTC hour independently of edit order', () => {
+  const read = summarize([
+    [1, 3580, 'Exposure'], [2, 3581, 'Exposure'], [1, 3582, 'Contrast'],
+    [1, 3599, 'Exposure'], [1, 3600, 'Exposure'], [1, 3600, 'Contrast'],
+    [1, 3601, 'Preset: private'], [1, 3602, 'unknown'], [1, 3603, 'Export'],
+  ]);
+  expect(read(1).develop_tool_hours).toEqual([
+    { epoch_hour: 271752, tool: 'contrast', actions: 1 },
+    { epoch_hour: 271752, tool: 'exposure', actions: 2 },
+    { epoch_hour: 271753, tool: 'contrast', actions: 1 },
+    { epoch_hour: 271753, tool: 'exposure', actions: 1 },
+  ]);
+  expect(read(2).develop_tool_hours).toEqual([{ epoch_hour: 271752, tool: 'exposure', actions: 1 }]);
+});
+
+it('keeps multi-photo exports and excludes batch tool changes across an hour boundary', () => {
+  const a = createDevelopHistoryAccumulator();
+  for (let id = 1; id <= 5; id++) a.append(id, 3599.5 + id / 5, 'Tint');
+  for (let id = 1; id <= 5; id++) a.append(id, 3601, 'Export');
+  a.finish();
+  for (let id = 1; id <= 5; id++) {
+    expect(a.forPhoto(id)).toMatchObject({
+      develop_history_batch_steps: 1,
+      develop_history_tool_steps: 0,
+      activity_hours: [{ epoch_hour: 271753, develop_actions: 0, export_events: 1 }],
+      develop_tool_hours: [],
+    });
+  }
 });
 
 it('keeps recorded local sliders distinct from global sliders and masks', () => {

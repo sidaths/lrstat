@@ -31,8 +31,11 @@ The Develop history fixture includes out-of-order rows, simultaneous tool
 actions, private label suffixes, an invalid timestamp, known local sliders
 and a batch spanning four photos and a video. The test verifies the
 per-photo tool counts and 60-, 120- and 300-second estimates after Parquet
-encoding. Known batch actions and settings operations do not supply timing
-anchors. A photo with an empty history has zero recorded steps, while a
+encoding. Repeat exports on a virtual copy span an exact UTC hour boundary.
+The test checks per-hour totals and counts by tool, excluding videos,
+undated actions and likely batch adjustments. Tools in the same hour
+are sorted by their stable names. Batch actions and settings do not supply
+timing anchors. A photo with an empty history has zero recorded steps, while a
 video or a catalog missing a required history column has null fields. The
 download contains the summaries and no private label or state payload.
 

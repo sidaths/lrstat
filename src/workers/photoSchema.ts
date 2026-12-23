@@ -6,6 +6,18 @@ export interface DevelopHistoryToolCount {
   batch_count: number;
 }
 
+export interface ActivityHour {
+  epoch_hour: number;
+  develop_actions: number;
+  export_events: number;
+}
+
+export interface DevelopToolHour {
+  epoch_hour: number;
+  tool: string;
+  actions: number;
+}
+
 // The normalized row represents an image ID as an exact JS number.
 // The Arrow encoder widens it to a signed 64-bit integer on the wire.
 type PhotoValues = {
@@ -21,6 +33,8 @@ type PhotoValues = {
   flag: boolean;
   labels: string[];
   nullableToolCounts: DevelopHistoryToolCount[] | null;
+  nullableActivityHours: ActivityHour[] | null;
+  nullableDevelopToolHours: DevelopToolHour[] | null;
 };
 
 // Keep snapshot order independent of the Lightroom SELECT list. One source
@@ -123,13 +137,16 @@ export const photoSchema = {
   xmp_focal_length_35mm: 'nullableFloat',
   xmp_gps_altitude: 'nullableFloat',
   xmp_gps_altitude_ref: 'nullableInt',
+  activity_hours: 'nullableActivityHours',
+  develop_tool_hours: 'nullableDevelopToolHours',
 } as const satisfies Record<string, keyof PhotoValues>;
 
 export type NormalizedPhotoRow = {
   -readonly [Key in keyof typeof photoSchema]: PhotoValues[(typeof photoSchema)[Key]];
 };
 
-export type DevelopHistoryFields = Pick<NormalizedPhotoRow, `develop_history_${string}` & keyof NormalizedPhotoRow>;
+export type DevelopHistoryFields = Pick<NormalizedPhotoRow,
+  (`develop_history_${string}` | 'activity_hours' | 'develop_tool_hours') & keyof NormalizedPhotoRow>;
 
 export const emptyXmp = {
   xmp_status: null,

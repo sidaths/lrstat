@@ -1,4 +1,4 @@
-import type { DevelopHistoryFields, DevelopHistoryToolCount } from './photoSchema';
+import type { ActivityHour, DevelopHistoryFields, DevelopHistoryToolCount, DevelopToolHour } from './photoSchema';
 
 export const MAX_HISTORY_NAME_LENGTH = 256;
 
@@ -15,6 +15,8 @@ export const emptyDevelopHistory: DevelopHistoryFields = {
   develop_history_seconds_120: null,
   develop_history_seconds_300: null,
   develop_history_tool_counts: null,
+  activity_hours: null,
+  develop_tool_hours: null,
 };
 
 const coveredEmptyHistory: DevelopHistoryFields = {
@@ -27,6 +29,8 @@ const coveredEmptyHistory: DevelopHistoryFields = {
   develop_history_settings_steps: 0,
   develop_history_intervals: 0,
   develop_history_tool_counts: [],
+  activity_hours: [],
+  develop_tool_hours: [],
 };
 
 // Built-in English action labels only. The map's values are the only strings
@@ -198,7 +202,7 @@ const localAdjustment = /^update (.+) adjustment$/;
 
 function classifyName(raw: string): string {
   const name = raw.trim().toLowerCase();
-  if (workflowEvent.test(name)) return 'other';
+  if (workflowEvent.test(name)) return name.startsWith('export') ? 'export' : 'other';
 
   const local = maskPrefix.test(name);
   const action = local ? name.replace(maskPrefix, '') : name;
@@ -223,6 +227,8 @@ interface PhotoSummary {
   seconds120: number | null;
   seconds300: number | null;
   toolCounts?: DevelopHistoryToolCount[];
+  activityHours?: ActivityHour[];
+  toolHours?: DevelopToolHour[];
 }
 
 interface Event {
@@ -241,10 +247,45 @@ interface Moment {
 
 const BATCH_RADIUS = 1;
 const BATCH_ITEMS = 5;
-const MAX_HISTORY_DATE = 253402300800 - 978307200; // 10000-01-01, relative to 2001-01-01
+const LIGHTROOM_EPOCH_SECONDS = 978307200; // 2001-01-01 UTC
+const MAX_HISTORY_DATE = 253402300800 - LIGHTROOM_EPOCH_SECONDS; // 10000-01-01
 
 function isTool(category: string): boolean {
-  return category !== 'unknown' && category !== 'other' && category !== 'settings';
+  return category !== 'unknown' && category !== 'other' && category !== 'settings' && category !== 'export';
+}
+
+// Rows settle in chronological order, even across a batch-window boundary.
+// Only the last occupied hour for this photo can receive another count.
+function countActivity(summary: PhotoSummary, date: number, category: string) {
+  const epochHour = Math.floor(date / 3600) + LIGHTROOM_EPOCH_SECONDS / 3600;
+  const hours = summary.activityHours;
+  let hour = hours?.[hours.length - 1];
+  if (!hour || hour.epoch_hour !== epochHour) {
+    hour = { epoch_hour: epochHour, develop_actions: 0, export_events: 0 };
+    // Avoid spare array capacity for the many photos active in just one hour.
+    if (hours) hours.push(hour);
+    else summary.activityHours = [hour];
+  }
+  if (category === 'export') {
+    hour.export_events++;
+    return;
+  }
+
+  hour.develop_actions++;
+  // Only inspect this hour's recognized tool categories. Do not retain a
+  // second list of edit events, even for a long session on the same photo.
+  const tools = summary.toolHours;
+  if (tools) {
+    for (let i = tools.length - 1; i >= 0 && tools[i].epoch_hour === epochHour; i--) {
+      if (tools[i].tool === category) {
+        tools[i].actions++;
+        return;
+      }
+    }
+  }
+  const entry = { epoch_hour: epochHour, tool: category, actions: 1 };
+  if (tools) tools.push(entry);
+  else summary.toolHours = [entry];
 }
 
 function countTool(summary: PhotoSummary, tool: string, batch: boolean) {
@@ -332,6 +373,9 @@ export function createDevelopHistoryAccumulator() {
       (batchWindow.get(event.batchKey)?.size ?? 0) >= BATCH_ITEMS;
     if (event.summary) accountAction(event.summary, event.category, batch);
     const anchor = isTool(event.category) && !batch ? event.summary : undefined;
+    if (event.summary && (anchor || event.category === 'export')) {
+      countActivity(event.summary, event.date, event.category);
+    }
 
     if (moment?.date !== event.date) {
       settleMoment();
@@ -389,6 +433,9 @@ export function createDevelopHistoryAccumulator() {
       if (!summary) return coveredEmptyHistory;
       const toolCounts = summary.toolCounts ?? [];
       toolCounts.sort((a, b) => a.tool < b.tool ? -1 : Number(a.tool > b.tool));
+      // Do not reveal the order in which tools were first used within an hour.
+      summary.toolHours?.sort((a, b) => a.epoch_hour - b.epoch_hour ||
+        (a.tool < b.tool ? -1 : Number(a.tool > b.tool)));
       return {
         develop_history_steps: summary.steps,
         develop_history_unknown_steps: summary.unknown,
@@ -402,6 +449,8 @@ export function createDevelopHistoryAccumulator() {
         develop_history_seconds_120: summary.seconds120,
         develop_history_seconds_300: summary.seconds300,
         develop_history_tool_counts: toolCounts,
+        activity_hours: summary.activityHours ?? coveredEmptyHistory.activity_hours,
+        develop_tool_hours: summary.toolHours ?? coveredEmptyHistory.develop_tool_hours,
       };
     },
   };
