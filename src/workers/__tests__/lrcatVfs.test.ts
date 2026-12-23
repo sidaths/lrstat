@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import * as VFS from 'wa-sqlite/src/VFS.js';
+import * as VFS from '@journeyapps/wa-sqlite/src/VFS.js';
 import { FileSliceVfs, type FileLike, type SyncFileSliceReader } from '../lrcatVfs';
 import { buildMainPhotoQuery } from '../lrcatProjection';
 import { normalizeCatalogRow, type CatalogLookups } from '../lrcatSql';
@@ -7,9 +7,9 @@ import { catalogRow } from './catalogRow';
 import { preloadTestCountryLookup } from '../../lib/__tests__/atlasFixture';
 
 describe('FileSliceVfs', () => {
-  it('supports 64-bit offsets past 4 GB and blocks sidecar/journal opens', () => {
+  it('reads 64-bit offsets across cache blocks through the SQLite facade', () => {
     const VIRTUAL_SIZE = 12 * 1024 * 1024 * 1024; // 12 GB virtual size
-    const TEST_OFFSET = 9 * 1024 * 1024 * 1024 + 12345; // > 4 GB offset
+    const TEST_OFFSET = 11 * 1024 * 1024 * 1024 + 12280;
     const payload = new TextEncoder().encode('LRSTAT_64BIT_OK');
 
     const mockFile: FileLike = {
@@ -38,34 +38,57 @@ describe('FileSliceVfs', () => {
       },
     };
 
-    const vfs = new FileSliceVfs(mockFile, mockReader, 'catalog.lrcat', 4096, 8);
-
-    // Rejects -wal / -shm / -journal in xAccess and xOpen
-    const accessRes = new DataView(new ArrayBuffer(4));
-    vfs.xAccess('catalog.lrcat-wal', 0, accessRes);
-    expect(accessRes.getInt32(0, true)).toBe(0);
-    vfs.xAccess('catalog.lrcat', 0, accessRes);
-    expect(accessRes.getInt32(0, true)).toBe(1);
-
+    const module = { HEAPU8: new Uint8Array(32) };
+    const vfs = new FileSliceVfs(module, mockFile, mockReader, 'catalog.lrcat', 4096, 8);
     const outFlags = new DataView(new ArrayBuffer(4));
-    expect(vfs.xOpen('catalog.lrcat-journal', 1, 0, outFlags)).toBe(VFS.SQLITE_CANTOPEN);
-    expect(vfs.xOpen('catalog.lrcat', 2, 0, outFlags)).toBe(VFS.SQLITE_OK);
+    expect(vfs.jOpen('catalog.lrcat', 2, VFS.SQLITE_OPEN_READONLY, outFlags)).toBe(VFS.SQLITE_OK);
 
-    // Reports full 64-bit file size
     const size64 = new DataView(new ArrayBuffer(8));
-    vfs.xFileSize(2, size64);
+    vfs.jFileSize(2, size64);
     expect(size64.getBigInt64(0, true)).toBe(BigInt(VIRTUAL_SIZE));
 
-    // Reads across >4 GB boundary accurately
-    const readBuf = new Uint8Array(payload.length);
-    expect(vfs.xRead(2, readBuf, TEST_OFFSET)).toBe(VFS.SQLITE_OK);
-    expect(new TextDecoder().decode(readBuf)).toBe('LRSTAT_64BIT_OK');
+    // SQLite passes the offset as two 32-bit words. Its low word is signed.
+    const highWord = Math.floor(TEST_OFFSET / 2 ** 32);
+    const lowWord = TEST_OFFSET | 0;
+    expect(vfs.xRead(2, 0, payload.length, lowWord, highWord)).toBe(VFS.SQLITE_OK);
+    expect(module.HEAPU8.subarray(0, payload.length)).toEqual(payload);
+    expect(vfs.getStats().cachedBlocks).toBe(2);
 
-    // Second read hits LRU cache (no extra disk reads)
     const before = vfs.getStats().bytesReadFromDisk;
-    const readBuf2 = new Uint8Array(payload.length);
-    expect(vfs.xRead(2, readBuf2, TEST_OFFSET)).toBe(VFS.SQLITE_OK);
+    expect(vfs.xRead(2, 0, payload.length, lowWord, highWord)).toBe(VFS.SQLITE_OK);
     expect(vfs.getStats().bytesReadFromDisk).toBe(before);
+  });
+
+  it('exposes a single immutable read-only file and zero-fills short reads', () => {
+    const file = new Blob([Uint8Array.of(1, 2, 3)]);
+    const vfs = new FileSliceVfs({}, file, { readAsArrayBuffer: () => Uint8Array.of(1, 2, 3).buffer });
+    const out = new DataView(new ArrayBuffer(4));
+
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      const name = `catalog.lrcat${suffix}`;
+      expect(vfs.jAccess(name, VFS.SQLITE_ACCESS_EXISTS, out)).toBe(VFS.SQLITE_OK);
+      expect(out.getInt32(0, true)).toBe(0);
+      expect(vfs.jOpen(name, 1, VFS.SQLITE_OPEN_READONLY, out)).toBe(VFS.SQLITE_CANTOPEN);
+    }
+    expect(vfs.jOpen(null, 1, VFS.SQLITE_OPEN_READONLY, out)).toBe(VFS.SQLITE_CANTOPEN);
+    expect(vfs.jOpen('catalog.lrcat', 1, VFS.SQLITE_OPEN_READWRITE, out)).toBe(VFS.SQLITE_CANTOPEN);
+    expect(vfs.jOpen('other.lrcat', 1, VFS.SQLITE_OPEN_READONLY, out)).toBe(VFS.SQLITE_CANTOPEN);
+    expect(vfs.jAccess('catalog.lrcat', VFS.SQLITE_ACCESS_READWRITE, out)).toBe(VFS.SQLITE_OK);
+    expect(out.getInt32(0, true)).toBe(0);
+    expect(vfs.jAccess('catalog.lrcat', VFS.SQLITE_ACCESS_EXISTS, out)).toBe(VFS.SQLITE_OK);
+    expect(out.getInt32(0, true)).toBe(1);
+    expect(vfs.jOpen('/catalog.lrcat', 1, VFS.SQLITE_OPEN_READONLY, out)).toBe(VFS.SQLITE_OK);
+    expect(out.getInt32(0, true)).toBe(VFS.SQLITE_OPEN_READONLY);
+    expect(vfs.jDeviceCharacteristics(1)).toBe(VFS.SQLITE_IOCAP_IMMUTABLE);
+    expect(vfs.jWrite()).toBe(VFS.SQLITE_READONLY);
+    expect(vfs.jTruncate()).toBe(VFS.SQLITE_READONLY);
+    expect(vfs.jDelete()).toBe(VFS.SQLITE_READONLY);
+
+    const readBuf = new Uint8Array(4).fill(255);
+    expect(vfs.jRead(1, readBuf, 1)).toBe(VFS.SQLITE_IOERR_SHORT_READ);
+    expect(readBuf).toEqual(Uint8Array.of(2, 3, 0, 0));
+    expect(vfs.jClose(1)).toBe(VFS.SQLITE_OK);
+    expect(vfs.jRead(1, readBuf, 0)).toBe(VFS.SQLITE_IOERR);
   });
 });
 

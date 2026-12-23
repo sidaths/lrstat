@@ -1,15 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { beforeAll, expect, it } from 'vitest';
-import * as SQLite from 'wa-sqlite';
-import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
+import * as SQLite from '@journeyapps/wa-sqlite';
+import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
 import { buildMainPhotoQuery, type CatalogColumnAvailability } from '../lrcatProjection';
 
 const fixture = readFileSync('scripts/fixtures/ingestion.sql', 'utf8');
 let sqlite: ReturnType<typeof SQLite.Factory>;
 
 beforeAll(async () => {
-  const wasm = createRequire(import.meta.url).resolve('wa-sqlite/dist/wa-sqlite.wasm');
+  const wasm = createRequire(import.meta.url).resolve('@journeyapps/wa-sqlite/dist/wa-sqlite.wasm');
   sqlite = SQLite.Factory(await SQLiteESMFactory({ wasmBinary: readFileSync(wasm) }));
 });
 
@@ -29,6 +29,7 @@ const expected = {
   isHDR: 1, isPano: null, hasEnhance: '001', baseName: 'IMG11-Edit', focalLength35mm: 52.5,
   orientation: 'BC', rootFile: 21, extension: 'dng', importHash: '700000000:fixture.dng:97531',
   assetFileSize: 5000000123, lastExportTime: '2001-01-01T00:00:02.250Z',
+  xmpRowId: null,
 };
 
 const available: CatalogColumnAvailability = {
@@ -64,6 +65,19 @@ async function query(columns: CatalogColumnAvailability, setup = '') {
 
 it('returns a stable column order with sparse Develop and DNG tables', async () => {
   expect(await query(available)).toEqual(Object.values(expected));
+});
+
+it('projects only the unambiguous packet key, preserving 64-bit row IDs', async () => {
+  const columns = { ...available, hasXmp: true };
+  const setup = `
+    DROP TABLE IF EXISTS Adobe_AdditionalMetadata;
+    CREATE TABLE Adobe_AdditionalMetadata (image INTEGER, xmp BLOB);
+    INSERT INTO Adobe_AdditionalMetadata (rowid, image, xmp) VALUES (9007199254740993, 11, NULL);
+  `;
+  expect(await query(columns, setup)).toEqual(Object.values({ ...expected, xmpRowId: 9007199254740993n }));
+  expect(await query(columns, setup + 'INSERT INTO Adobe_AdditionalMetadata VALUES (11, NULL);'))
+    .toEqual(Object.values(expected));
+  expect(buildMainPhotoQuery(columns)).not.toMatch(/\bxmp\b/i);
 });
 
 it('keeps NULL slots when optional tables and native focal length are absent', async () => {

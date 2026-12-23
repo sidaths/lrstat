@@ -47,6 +47,7 @@ export interface CatalogColumnAvailability {
   hasImportHash: boolean;
   hasAssetFileSize: boolean;
   hasLastExportTimestamp: boolean;
+  hasXmp?: boolean;
 }
 
 // wa-sqlite streams positional arrays. Define the output name, source and
@@ -107,6 +108,7 @@ const projection = {
   importHash: c => c.hasSourceFileId && c.hasImportHash && 'f.importHash',
   assetFileSize: c => c.hasSourceFileId && c.hasAssetFileSize && 'asset.fileSize',
   lastExportTime: c => c.hasLastExportTimestamp && 'attributes.lastExportTime',
+  xmpRowId: c => !!c.hasXmp && 'packet.packetId',
 } satisfies Record<string, Expression>;
 
 type PhotoColumn = keyof typeof projection;
@@ -163,6 +165,14 @@ export function buildMainPhotoQuery(cols: CatalogColumnAvailability): string {
   WHERE typeof(lastExportTimestamp) IN ('integer', 'real') AND lastExportTimestamp > 0
   GROUP BY image
 ) attributes ON attributes.image = i.id_local` : '';
+  // Only join the row key. SQLite can use Lightroom's covering image index
+  // without visiting the packet. Multiple packets make attribution ambiguous.
+  const packetJoin = cols.hasXmp ? `LEFT JOIN (
+  SELECT image, MIN(_rowid_) AS packetId
+  FROM Adobe_AdditionalMetadata
+  WHERE typeof(image) = 'integer'
+  GROUP BY image HAVING COUNT(*) = 1
+) packet ON packet.image = i.id_local` : '';
 
   return `
 SELECT
@@ -176,5 +186,6 @@ ${dngJoin}
 ${damJoin}
 ${assetJoin}
 ${attributesJoin}
+${packetJoin}
 `.trim();
 }

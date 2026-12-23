@@ -116,6 +116,13 @@ export const photoSchema = {
   develop_history_seconds_120: 'nullableFloat',
   develop_history_seconds_300: 'nullableFloat',
   develop_history_tool_counts: 'nullableToolCounts',
+  xmp_status: 'nullableText',
+  xmp_exposure_bias_ev: 'nullableFloat',
+  xmp_exposure_program: 'nullableInt',
+  xmp_metering_mode: 'nullableInt',
+  xmp_focal_length_35mm: 'nullableFloat',
+  xmp_gps_altitude: 'nullableFloat',
+  xmp_gps_altitude_ref: 'nullableInt',
 } as const satisfies Record<string, keyof PhotoValues>;
 
 export type NormalizedPhotoRow = {
@@ -123,3 +130,13 @@ export type NormalizedPhotoRow = {
 };
 
 export type DevelopHistoryFields = Pick<NormalizedPhotoRow, `develop_history_${string}` & keyof NormalizedPhotoRow>;
+
+export const emptyXmp = {
+  xmp_status: null,
+  xmp_exposure_bias_ev: null,
+  xmp_exposure_program: null,
+  xmp_metering_mode: null,
+  xmp_focal_length_35mm: null,
+  xmp_gps_altitude: null,
+  xmp_gps_altitude_ref: null,
+} satisfies Pick<NormalizedPhotoRow, `xmp_${string}` & keyof NormalizedPhotoRow>;

@@ -1,20 +1,24 @@
-import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
-import sqliteWasmUrl from 'wa-sqlite/dist/wa-sqlite.wasm?url';
-import * as SQLite from 'wa-sqlite/src/sqlite-api.js';
+import * as SQLite from '@journeyapps/wa-sqlite';
+import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
+import sqliteWasmUrl from '@journeyapps/wa-sqlite/dist/wa-sqlite.wasm?url';
 import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
 import { formatBytes } from '../lib/snapshotMeta';
 import { preloadCountryLookup } from '../lib/geoLookup';
 import {
   buildMainPhotoQuery,
+  columnIndex,
   DEVELOP_HISTORY_COLUMNS,
   DEVELOP_HISTORY_SQL,
   DEVELOP_HISTORY_TABLE,
   type CatalogColumnAvailability,
 } from './lrcatProjection';
 import { createDevelopHistoryAccumulator } from './developHistory';
+import { createXmpReader, XMP_TABLE } from './xmpReader';
 import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
 import type { IngestProgress } from '../types/photo';
+
+type SQLiteApi = ReturnType<typeof SQLite.Factory>;
 
 export interface IngestWorkerRequest {
   type: 'ingest';
@@ -45,7 +49,7 @@ function postProgress(progress: IngestProgress): void {
 }
 
 async function queryRows(
-  sqlite3: SQLite.SQLiteAPI,
+  sqlite3: SQLiteApi,
   db: number,
   sql: string
 ): Promise<unknown[][]> {
@@ -64,7 +68,7 @@ async function queryRows(
 }
 
 async function tableExists(
-  sqlite3: SQLite.SQLiteAPI,
+  sqlite3: SQLiteApi,
   db: number,
   tableName: string
 ): Promise<boolean> {
@@ -76,13 +80,13 @@ async function tableExists(
   return rows.length > 0;
 }
 
-async function columnNames(sqlite3: SQLite.SQLiteAPI, db: number, table: string) {
+async function columnNames(sqlite3: SQLiteApi, db: number, table: string) {
   const rows = await queryRows(sqlite3, db, `PRAGMA table_info(${table})`);
   return new Set(rows.map(row => String(row[1]).toLowerCase()));
 }
 
 async function getCatalogColumns(
-  sqlite3: SQLite.SQLiteAPI,
+  sqlite3: SQLiteApi,
   db: number
 ): Promise<CatalogColumnAvailability> {
   const devNames = await columnNames(sqlite3, db, 'Adobe_imageDevelopSettings');
@@ -93,6 +97,11 @@ async function getCatalogColumns(
   const fileNames = await columnNames(sqlite3, db, 'AgLibraryFile');
   const assetNames = await columnNames(sqlite3, db, 'AgLibraryFileAssetMetadata');
   const attributeNames = await columnNames(sqlite3, db, 'AgLibraryImageAttributes');
+  const xmpNames = await columnNames(sqlite3, db, XMP_TABLE);
+  // Incremental I/O requires an ordinary rowid table and an unshadowed key.
+  const hasXmp = xmpNames.has('image') && xmpNames.has('xmp') && !xmpNames.has('_rowid_') &&
+    (await queryRows(sqlite3, db, `SELECT 1 FROM pragma_table_list
+      WHERE schema = 'main' AND name = '${XMP_TABLE}' COLLATE NOCASE AND type = 'table' AND wr = 0`)).length > 0;
 
   const focalLength35mmCol = exifNames.has('focallengthin35mmfilm')
     ? 'focalLengthIn35mmFilm'
@@ -131,10 +140,11 @@ async function getCatalogColumns(
     hasImportHash: fileNames.has('id_local') && fileNames.has('importhash'),
     hasAssetFileSize: assetNames.has('fileid') && assetNames.has('filesize'),
     hasLastExportTimestamp: attributeNames.has('image') && attributeNames.has('lastexporttimestamp'),
+    hasXmp,
   };
 }
 
-async function loadDevelopHistory(sqlite3: SQLite.SQLiteAPI, db: number, totalRows: number) {
+async function loadDevelopHistory(sqlite3: SQLiteApi, db: number, totalRows: number) {
   if (!await tableExists(sqlite3, db, DEVELOP_HISTORY_TABLE)) return null;
   const columns = await columnNames(sqlite3, db, DEVELOP_HISTORY_TABLE);
   if (!DEVELOP_HISTORY_COLUMNS.every(column => columns.has(column))) return null;
@@ -180,7 +190,7 @@ function toStringMap(rows: unknown[][]): Map<number, string> {
 }
 
 async function loadCatalogLookups(
-  sqlite3: SQLite.SQLiteAPI,
+  sqlite3: SQLiteApi,
   db: number
 ): Promise<CatalogLookups> {
   const cameras = await queryRows(sqlite3, db, LOOKUP_QUERIES.cameras);
@@ -293,10 +303,11 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
 
   const reader = new FileReaderSync();
   const catalogName = 'catalog.lrcat';
-  const vfs = new FileSliceVfs(file, reader, catalogName);
+  const vfs = new FileSliceVfs(module, file, reader, catalogName);
   sqlite3.vfs_register(vfs, true);
 
   let db: number | null = null;
+  let xmp: ReturnType<typeof createXmpReader> | undefined;
   try {
     db = await sqlite3.open_v2(catalogName, SQLite.SQLITE_OPEN_READONLY, vfs.name);
     await sqlite3.exec(db, 'PRAGMA temp_store = MEMORY;');
@@ -325,7 +336,9 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     });
 
     const lookups = await loadCatalogLookups(sqlite3, db);
-    const mainSql = buildMainPhotoQuery(await getCatalogColumns(sqlite3, db));
+    const catalogColumns = await getCatalogColumns(sqlite3, db);
+    const mainSql = buildMainPhotoQuery(catalogColumns);
+    if (catalogColumns.hasXmp) xmp = createXmpReader(module, db);
     let history = await loadDevelopHistory(sqlite3, db, totalRows);
 
     if (enableOfflineGps) {
@@ -341,7 +354,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     postProgress({
       stage: 'querying_photos',
       percent: 32,
-      message: 'Streaming metadata from Lightroom catalog B-tree pages...',
+      message: xmp ? 'Reading photo metadata and XMP settings...' : 'Reading photo metadata...',
       rowsProcessed: 0,
       totalRows,
     });
@@ -362,6 +375,10 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
           raw[c] = sqlite3.column(stmt, c);
         }
         const rec = normalizeCatalogRow(raw, lookups, enableOfflineGps);
+        const packetId = raw[columnIndex.xmpRowId];
+        if (xmp && (typeof packetId === 'number' || typeof packetId === 'bigint')) {
+          Object.assign(rec, await xmp.read(packetId));
+        }
         if (history && !rec.is_video) Object.assign(rec, history.forPhoto(rec.id));
         arrowAcc.append(rec);
         idx++;
@@ -371,7 +388,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
         if (rec.location_source === 'lightroom') lightroomLocationCount++;
         else if (rec.location_source !== 'none') offlineGpsFilled++;
 
-        if (idx % 10000 === 0) {
+        if (idx % 2000 === 0) {
           const pct = Math.min(82, 32 + Math.round((idx / Math.max(1, totalRows)) * 50));
           postProgress({
             stage: 'normalizing',
@@ -422,6 +439,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       [transferBuf]
     );
   } finally {
+    xmp?.dispose();
     if (db !== null) {
       try {
         await sqlite3.close(db);

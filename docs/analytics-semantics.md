@@ -118,6 +118,36 @@ export history unknown. Date filters still apply to capture dates.
 Older snapshots open with their original orientation values and missing
 file and export fields. Reimport the Lightroom catalog to refresh them.
 
+## Capture settings from XMP
+
+Fresh Lightroom imports read up to 4 KiB of the stored packet for each
+image, virtual copy or video. LRStat matches the packet by image ID.
+It retains at most 256 KiB of expanded XML at a time and accepts complete
+EXIF attributes and scalar child elements in top-level RDF descriptions
+of the same image. Nested settings are ignored. The snapshot records
+six nullable numbers and a status. It discards XML and unrelated fields.
+
+| Snapshot field | Interpretation |
+| --- | --- |
+| `xmp_exposure_bias_ev` | Camera exposure compensation in stops. Zero is a reading. Develop exposure adjustments are separate. |
+| `xmp_exposure_program` | Raw unsigned EXIF exposure program code. Unrecognized codes carry no inferred mode. |
+| `xmp_metering_mode` | EXIF metering mode code. |
+| `xmp_focal_length_35mm` | Recorded 35 mm equivalent in mm. Existing charts still use harvested EXIF and the camera crop factor. |
+| `xmp_gps_altitude` | Unsigned altitude magnitude in metres. |
+| `xmp_gps_altitude_ref` | Reference code 0 for above sea level or 1 for below. A missing reference leaves the sign unknown. |
+
+`xmp_status` is `complete` for a complete supported packet with verified
+frame length and checksum, or `partial` when a read limit interrupted it.
+A reading from a partial packet has no checksum guarantee. A null field
+in a partial packet could still occur later. `invalid` indicates malformed
+data and `unsupported` covers unrecognized formats, unsupported property
+layouts and browsers without the required decompressor. Individual
+invalid numbers remain null. No unique packet or no usable catalog table
+leaves all seven fields null.
+
+Older snapshots open unchanged. Reimport the source catalog to add these
+fields. This change adds data to snapshots without adding charts.
+
 ## Recorded Develop activity
 
 Fresh Lightroom imports summarize the history of each still image, including

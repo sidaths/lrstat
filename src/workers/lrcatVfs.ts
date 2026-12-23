@@ -1,4 +1,5 @@
-import * as VFS from 'wa-sqlite/src/VFS.js';
+import * as VFS from '@journeyapps/wa-sqlite/src/VFS.js';
+import { FacadeVFS } from '@journeyapps/wa-sqlite/src/FacadeVFS.js';
 
 export interface SyncFileSliceReader {
   readAsArrayBuffer(blob: Blob): ArrayBuffer;
@@ -17,9 +18,8 @@ const DEFAULT_MAX_CACHE_BLOCKS = 512; // 32 MB LRU cache
  * Uses full 64-bit JS Number offsets (up to Number.MAX_SAFE_INTEGER) so multi-GB
  * Lightroom catalogs (e.g. 11.4 GB) can be queried without loading the file into RAM.
  */
-export class FileSliceVfs extends VFS.Base {
-  readonly name = 'file-slice';
-  override mxPathName = 512;
+export class FileSliceVfs extends FacadeVFS {
+  override mxPathname = 512;
 
   private readonly file: FileLike;
   private readonly reader: SyncFileSliceReader;
@@ -31,13 +31,14 @@ export class FileSliceVfs extends VFS.Base {
   private bytesReadFromDisk = 0;
 
   constructor(
+    module: object,
     file: FileLike,
     reader: SyncFileSliceReader,
     catalogFilename = 'catalog.lrcat',
     blockSize = DEFAULT_BLOCK_SIZE,
     maxCacheBlocks = DEFAULT_MAX_CACHE_BLOCKS
   ) {
-    super();
+    super('file-slice', module);
     this.file = file;
     this.reader = reader;
     this.catalogFilename = catalogFilename;
@@ -59,31 +60,22 @@ export class FileSliceVfs extends VFS.Base {
     return stripped.startsWith('/') ? stripped.slice(1) : stripped;
   }
 
-  private isSidecarOrJournal(name: string): boolean {
-    return (
-      name.endsWith('-wal') ||
-      name.endsWith('-shm') ||
-      name.endsWith('-journal')
-    );
-  }
-
-  override xAccess(name: string, _flags: number, pResOut: DataView): number {
-    const normalized = this.normalizeName(name);
-    const exists =
-      !this.isSidecarOrJournal(normalized) &&
-      (normalized === this.catalogFilename || normalized.endsWith('.lrcat'));
+  override jAccess(name: string, flags: number, pResOut: DataView): number {
+    const exists = this.normalizeName(name) === this.catalogFilename &&
+      flags !== VFS.SQLITE_ACCESS_READWRITE;
     pResOut.setInt32(0, exists ? 1 : 0, true);
     return VFS.SQLITE_OK;
   }
 
-  override xOpen(
+  override jOpen(
     name: string | null,
     fileId: number,
-    _flags: number,
+    flags: number,
     pOutFlags: DataView
   ): number {
-    const normalized = this.normalizeName(name);
-    if (!normalized || this.isSidecarOrJournal(normalized)) {
+    if (this.normalizeName(name) !== this.catalogFilename ||
+        !(flags & VFS.SQLITE_OPEN_READONLY) ||
+        (flags & (VFS.SQLITE_OPEN_READWRITE | VFS.SQLITE_OPEN_CREATE | VFS.SQLITE_OPEN_DELETEONCLOSE))) {
       return VFS.SQLITE_CANTOPEN;
     }
     this.openFiles.add(fileId);
@@ -91,46 +83,46 @@ export class FileSliceVfs extends VFS.Base {
     return VFS.SQLITE_OK;
   }
 
-  override xClose(fileId: number): number {
+  override jClose(fileId: number): number {
     this.openFiles.delete(fileId);
     return VFS.SQLITE_OK;
   }
 
-  override xFileSize(_fileId: number, pSize64: DataView): number {
+  override jFileSize(_fileId: number, pSize64: DataView): number {
     pSize64.setBigInt64(0, BigInt(this.file.size), true);
     return VFS.SQLITE_OK;
   }
 
-  override xSectorSize(_fileId: number): number {
+  override jSectorSize(_fileId: number): number {
     return 4096;
   }
 
-  override xDeviceCharacteristics(_fileId: number): number {
+  override jDeviceCharacteristics(_fileId: number): number {
     return VFS.SQLITE_IOCAP_IMMUTABLE;
   }
 
-  override xLock(_fileId: number, _flags: number): number {
+  override jLock(_fileId: number, _flags: number): number {
     return VFS.SQLITE_OK;
   }
 
-  override xUnlock(_fileId: number, _flags: number): number {
+  override jUnlock(_fileId: number, _flags: number): number {
     return VFS.SQLITE_OK;
   }
 
-  override xCheckReservedLock(_fileId: number, pResOut: DataView): number {
+  override jCheckReservedLock(_fileId: number, pResOut: DataView): number {
     pResOut.setInt32(0, 0, true);
     return VFS.SQLITE_OK;
   }
 
-  override xWrite(): number {
+  override jWrite(): number {
     return VFS.SQLITE_READONLY;
   }
 
-  override xTruncate(): number {
+  override jTruncate(): number {
     return VFS.SQLITE_READONLY;
   }
 
-  override xDelete(): number {
+  override jDelete(): number {
     return VFS.SQLITE_READONLY;
   }
 
@@ -160,7 +152,7 @@ export class FileSliceVfs extends VFS.Base {
     return bytes;
   }
 
-  override xRead(fileId: number, pData: Uint8Array, iOffset: number): number {
+  override jRead(fileId: number, pData: Uint8Array, iOffset: number): number {
     if (!this.openFiles.has(fileId)) {
       return VFS.SQLITE_IOERR;
     }

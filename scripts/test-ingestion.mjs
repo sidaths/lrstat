@@ -5,33 +5,86 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { deflateSync } from 'node:zlib';
 import { tableFromIPC } from 'apache-arrow';
 import { readParquet } from 'parquet-wasm/node';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
-import * as SQLite from 'wa-sqlite';
-import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
-import { MemoryVFS } from 'wa-sqlite/src/examples/MemoryVFS.js';
+import * as SQLite from '@journeyapps/wa-sqlite';
+import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
+import { MemoryVFS } from '@journeyapps/wa-sqlite/src/examples/MemoryVFS.js';
+
+function xmpBlob(attributes, { body = '', level } = {}) {
+  const xml = Buffer.from(`<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+      xmlns:fixture="urn:lrstat:fixture" ${attributes}>${body}</rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>`);
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(xml.length);
+  return Buffer.concat([header, deflateSync(xml, { level })]);
+}
+
+function xmpFixtureSql() {
+  const complete = xmpBlob(`exif:ExposureBiasValue="-3/4" exif:ExposureProgram="3"
+    exif:MeteringMode="5" exif:FocalLengthIn35mmFilm="54" exif:GPSAltitude="125/4"
+    exif:GPSAltitudeRef="1" fixture:Note="FIXTURE-XMP-PRIVATE-NOTE"`);
+  const copy = xmpBlob(`exif:ExposureBiasValue="0/1" exif:ExposureProgram="1"
+    exif:FocalLengthIn35mmFilm="60" exif:GPSAltitude="0/1"`);
+  const corrupt = Buffer.from(complete);
+  corrupt[corrupt.length - 1] ^= 1; // Alter the zlib checksum.
+  const unsupported = xmpBlob('', { body: '<exif:ExposureProgram rdf:resource="urn:fixture:program"/>' });
+  const video = xmpBlob('exif:GPSAltitudeRef="0"', {
+    body: `<exif:GPSAltitude>355/4</exif:GPSAltitude>
+    <fixture:SavedSettings><rdf:Description exif:ExposureProgram="8"
+      fixture:Note="FIXTURE-XMP-PRIVATE-SETTINGS"/></fixture:SavedSettings>`,
+  });
+  const invalidLength = Buffer.from(complete);
+  invalidLength.writeUInt32BE(1); // The declared expanded length disagrees with the stream.
+  // Stored deflate blocks put the last EXIF attributes beyond the first 4 KiB
+  // of compressed data. The early attributes are still fully quoted there.
+  const partial = xmpBlob(`exif:ExposureBiasValue="1/2" exif:MeteringMode="2"
+    fixture:Padding="${'x'.repeat(8 * 1024)}" exif:FocalLengthIn35mmFilm="75"
+    exif:GPSAltitude="375/2" exif:GPSAltitudeRef="0"`, { level: 0 });
+  assert.ok(partial.length > 4 * 1024);
+
+  // Two XMP rowids share their low 32 bits, and rowid 11 belongs to image 43.
+  const records = [
+    [7, 11, complete],
+    [201, 13, copy],
+    [303, 29, corrupt],
+    [11, 43, unsupported],
+    [505, 51, video],
+    [506, 53, invalidLength],
+    [4294967303, 4294967307, partial],
+    [700, 999, complete], // Additional metadata without a matching photo.
+  ];
+  const values = records.map(([rowid, image, blob]) => `(${rowid}, ${image}, X'${blob.toString('hex')}')`);
+  return `INSERT INTO Adobe_AdditionalMetadata (id_local, image, xmp) VALUES ${values.join(', ')};`;
+}
 
 // Generate a real database without a local SQLite CLI or an opaque binary
 // fixture. Chrome gets a read-only file on disk, never this writable VFS.
 async function createCatalog(path, extraSql = '') {
-  const wasm = new URL(import.meta.resolve('wa-sqlite/dist/wa-sqlite.wasm'));
-  const sqlite = SQLite.Factory(await SQLiteESMFactory({ wasmBinary: await readFile(wasm) }));
-  const vfs = new MemoryVFS();
+  const wasm = new URL(import.meta.resolve('@journeyapps/wa-sqlite/dist/wa-sqlite.wasm'));
+  const module = await SQLiteESMFactory({ wasmBinary: await readFile(wasm) });
+  const sqlite = SQLite.Factory(module);
+  const vfs = await MemoryVFS.create('ingestion-fixture', module);
   sqlite.vfs_register(vfs, true);
   const db = await sqlite.open_v2('fixture');
   try {
     await sqlite.exec(db, await readFile(new URL('./fixtures/ingestion.sql', import.meta.url), 'utf8'));
+    await sqlite.exec(db, xmpFixtureSql());
     if (extraSql) await sqlite.exec(db, extraSql);
   } finally {
     await sqlite.close(db);
   }
-  const { data, size } = vfs.mapNameToFile.get('fixture');
+  const { data, size } = vfs.mapNameToFile.get('/fixture');
   await writeFile(path, new Uint8Array(data, 0, size), { mode: 0o444 });
 }
 
-function checkSnapshot(bytes, hasHistory = true) {
+function checkSnapshot(bytes, { hasHistory = true, hasXmp = true } = {}) {
   // Decode the download independently of the DuckDB connection used for
   // import. Counts alone would miss dropped, duplicated or truncated IDs.
   const table = tableFromIPC(readParquet(bytes).intoIPCStream());
@@ -52,6 +105,23 @@ function checkSnapshot(bytes, hasHistory = true) {
     [55, 1904, 0, false, true],
     [4294967307, 2024, 0, false, false],
   ]);
+  const xmpColumns = [
+    'xmp_status', 'xmp_exposure_bias_ev', 'xmp_exposure_program', 'xmp_metering_mode',
+    'xmp_focal_length_35mm', 'xmp_gps_altitude', 'xmp_gps_altitude_ref',
+  ];
+  assert.deepEqual(table.schema.fields.map(field => field.name).filter(name => /xmp/i.test(name)).sort(),
+    [...xmpColumns].sort());
+  const absent = xmpColumns.map(() => null);
+  assert.deepEqual(rows.map(row => xmpColumns.map(name => row[name])), hasXmp ? [
+    ['complete', -0.75, 3, 5, 54, 31.25, 1],
+    ['complete', 0, 1, null, 60, 0, null],
+    ['invalid', null, null, null, null, null, null],
+    ['unsupported', null, null, null, null, null, null],
+    ['complete', null, null, null, null, 88.75, 0],
+    ['invalid', null, null, null, null, null, null],
+    absent,
+    ['partial', 0.5, null, 2, null, null, null],
+  ] : rows.map(() => absent));
   const [photo, copy, scan, , video, reset1970, reset1904, manual] = rows;
   const history = row => Object.fromEntries(Object.entries(row.toJSON())
     .filter(([name]) => name.startsWith('develop_history_'))
@@ -105,9 +175,11 @@ function checkSnapshot(bytes, hasHistory = true) {
   }
   const serialized = JSON.stringify(rows, (_, value) => typeof value === 'bigint' ? String(value) : value);
   assert.doesNotMatch(serialized, /Fixture Confidential Preset|Fixture Private Note|FIXTURE-HISTORY-STATE-SECRET/);
+  assert.doesNotMatch(serialized, /FIXTURE-XMP-PRIVATE-|<rdf:Description/);
   assert.deepEqual([photo.camera_raw, photo.camera_sn, photo.lens_raw],
     ['Fixture Camera', 'Test Body', 'Fixture Lens']);
   assert.deepEqual([photo.aperture, photo.shutter_seconds, photo.focal_length_35mm_raw], [4, 2, 52.5]);
+  assert.equal(copy.focal_length_35mm_raw, null);
   assert.deepEqual([photo.is_edited, photo.is_hdr_merge, photo.is_ai_denoise], [true, true, true]);
   assert.deepEqual([photo.country_raw, photo.location_source], ['France', 'lightroom']);
   assert.deepEqual([manual.country_raw, manual.location_source], ['United Kingdom', 'gps_polygon']);
@@ -350,10 +422,19 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const legacyDir = join(dir, 'legacy');
   await mkdir(legacyDir);
   const legacyCatalog = join(legacyDir, 'Tiny.lrcat');
-  await createCatalog(legacyCatalog, 'ALTER TABLE Adobe_libraryImageDevelopHistoryStep DROP COLUMN name');
+  await createCatalog(legacyCatalog, `
+    ALTER TABLE Adobe_libraryImageDevelopHistoryStep DROP COLUMN name;
+    DROP TABLE Adobe_AdditionalMetadata;
+  `);
   const legacy = await importFile(legacyCatalog);
-  checkSnapshot(await checkCatalog(legacy), false);
+  checkSnapshot(await checkCatalog(legacy), { hasHistory: false, hasXmp: false });
   await legacy.close();
+
+  const noXmpColumnCatalog = join(dir, 'NoXmpColumn.lrcat');
+  await createCatalog(noXmpColumnCatalog, 'ALTER TABLE Adobe_AdditionalMetadata DROP COLUMN xmp');
+  const noXmpColumn = await importFile(noXmpColumnCatalog);
+  checkSnapshot(await download(noXmpColumn, 'Download .lrstat snapshot'), { hasXmp: false });
+  await noXmpColumn.close();
   assert.equal(await hash(), before);
   assert.deepEqual(errors, []);
 });

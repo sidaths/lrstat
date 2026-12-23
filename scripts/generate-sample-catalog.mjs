@@ -13,6 +13,7 @@ import { openAnalyticsCatalog, openSnapshot } from '../src/lib/nodeAnalytics';
 import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../src/lib/showcaseQueries';
 import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
 import { createDevelopHistoryAccumulator, emptyDevelopHistory } from '../src/workers/developHistory';
+import { emptyXmp } from '../src/workers/photoSchema';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -465,7 +466,7 @@ async function main() {
   const history = generateDevelopHistory(rows);
   for (const row of rows) {
     const fields = row.is_video ? emptyDevelopHistory : history.forPhoto(row.id);
-    encoder.append({ ...row, ...fields });
+    encoder.append({ ...row, ...fields, ...emptyXmp });
   }
   const ipcBytes = encoder.finish();
   const withGpsCount = rows.filter((r) => r.has_gps).length;

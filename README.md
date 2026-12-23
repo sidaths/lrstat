@@ -8,7 +8,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 
 ## Key Features
 
-- **Direct Multi-GB `.lrcat` Ingestion (Read-Only):** Reads SQLite catalog files locally inside a Web Worker using `wa-sqlite` and a custom `File.slice()` virtual filesystem (`FileSliceVfs` with a 64 KB LRU page cache). Streams only the required metadata B-tree pages while skipping heavy `.text` and `.xmp` overflow pages—tested against an 11.4 GB / 184,705-item catalog.
+- **Read-only Lightroom import.** A local worker reads SQLite pages through `File.slice()` with a 32 MiB cache of 64 KiB blocks. It skips Develop state text and reads up to 4 KiB per XMP packet for [six capture and altitude fields](docs/analytics-semantics.md#capture-settings-from-xmp). The snapshot keeps the readings and their status. Raw XMP stays in the source catalog.
 - **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (~3.5 MB for ~185k items) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
 - **Browser cache:** IndexedDB tracks the [active snapshot](docs/snapshot-storage.md). Its bytes live in the Origin Private File System (OPFS) when available or in IndexedDB. Reopen your saved `.lrstat` or source catalog once when switching from the previous cache layout.
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
@@ -31,7 +31,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 
 ```text
 Lightroom Classic (.lrcat)
-  │  Read-only File.slice() B-tree reads (wa-sqlite Web Worker, 64 KB LRU cache)
+  │  Read-only File.slice() reads (@journeyapps/wa-sqlite worker, 64 KiB blocks)
   ▼
 Columnar Apache Arrow IPC stream
   │  APEX decoding, date validation, bucketing, offline Natural Earth geocoding
@@ -365,7 +365,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 ## Tech Stack
 
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
-- **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
+- **Client-Side Data Engine:** `@journeyapps/wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
 - **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
 - **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The welcome country and cluster maps share a smaller 1:110 million atlas.
 - **Testing:** Vitest

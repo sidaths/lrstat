@@ -45,7 +45,7 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    exclude: ['wa-sqlite', '@duckdb/duckdb-wasm'],
+    exclude: ['@journeyapps/wa-sqlite', '@duckdb/duckdb-wasm'],
   },
   test: {
     environment: 'node',

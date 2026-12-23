@@ -36,6 +36,19 @@ anchors. A photo with an empty history has zero recorded steps, while a
 video or a catalog missing a required history column has null fields. The
 download contains the summaries and no private label or state payload.
 
+The fixture generates XMP with a four-byte expanded length followed by
+zlib-compressed XML. Independent metadata rowids include a pair with
+identical low 32 bits. The test checks that packets attach by image ID,
+including distinct values for the original, virtual copy and a video.
+A packet larger than 4 KiB preserves early exposure and metering
+readings with partial status. Focal length and altitude after the
+read boundary stay null. The fixture also covers a bad checksum, an
+incorrect expanded length, an EXIF element, an unsupported RDF resource, an
+absent packet and catalogs without the table or column. The downloaded
+Parquet contains only the XMP status and the six nullable numeric
+readings. Private attributes, nested settings and raw XML stay out of
+the snapshot. XMP focal length leaves the harvested 35 mm field intact.
+
 The same checks run on the initial import, after a browser cache reload
 and after opening the renamed snapshot in a fresh browser context.
 

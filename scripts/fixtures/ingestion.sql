@@ -62,6 +62,10 @@ INSERT INTO AgHarvestedExifMetadata VALUES
   (11,         31, 32, 33,   35, 4, -1, 100, 0, 1, 48.86, 2.35, 52.5),
   (4294967307, 31, 32, NULL, 50, 2,  8, 400, 1, 1, 51.50, -0.1, NULL);
 
+-- The synthetic XMP packets are generated in test-ingestion.mjs. The
+-- image foreign key and the BLOB rowid are deliberately different.
+CREATE TABLE Adobe_AdditionalMetadata (id_local INTEGER PRIMARY KEY, image INTEGER UNIQUE, xmp BLOB);
+
 CREATE TABLE AgInternedIptcCountry (id_local, value);
 CREATE TABLE AgInternedIptcIsoCountryCode (id_local, value);
 CREATE TABLE AgInternedIptcState (id_local, value);

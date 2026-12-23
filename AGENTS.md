@@ -7,8 +7,8 @@
 ## Architecture Overview
 LRStat runs 100% client-side in the browser (deployed as a static app on Firebase Hosting):
 1. **Client-Side Catalog Ingestion (`src/workers/`)**
-   - Uses `wa-sqlite` with a custom read-only `FileSliceVfs` (`File.slice()` + `FileReaderSync` + 64 KB aligned LRU block cache) inside a Web Worker.
-   - Reads only the needed metadata B-tree pages (~130–180 MB) from multi-GB `.lrcat` catalogs (tested on 11.4 GB / 184,705 rows) using 64-bit offsets without loading the file into RAM.
+   - Uses synchronous `@journeyapps/wa-sqlite` with a custom read-only `FileSliceVfs` (`File.slice()` + `FileReaderSync`, 32 MiB LRU with 64 KiB blocks) inside a Web Worker.
+   - Uses 64-bit offsets for metadata pages and incremental XMP reads without loading a multi-GB catalog into RAM.
    - Decodes Lightroom APEX values, validates dates, computes buckets, optionally fills missing countries offline via Natural Earth 10m polygon lookup (`world-atlas/countries-10m.json`, country lookup index built only in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) nearest-polygon coastal snap fallback when strict containment misses (covering coastal cliffs, lagoons, small unmapped atolls like the Maldives, and territorial-water/coastal-approach shots while keeping international waters `Unknown`), and streams columnar Arrow IPC back to the main thread.
 2. **In-Browser Analytics & Compact Snapshots (`src/lib/duckdbEngine.ts`)**
    - `@duckdb/duckdb-wasm` ingests the Arrow IPC stream, exports a ZSTD-compressed `.parquet` snapshot (~5–15 MB) that can be cached in OPFS/IndexedDB or downloaded locally.
@@ -22,7 +22,7 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
 ## Lightroom Classic `.lrcat` Schema Invariants
 - Always open `.lrcat` read-only (`FileSliceVfs` rejects `-wal`/`-shm`/`-journal` so SQLite operates in standalone read-only mode).
 - Join `Adobe_imageDevelopSettings` 1:1 with `Adobe_images` using `d.id_local = i.developSettingsIDCache` (`developSettingsIDCache` holds the `Adobe_imageDevelopSettings.id_local` key, not `digest`). Also join `AgHarvestedDNGMetadata` (HDR/Pano merge flags) and `AgDevelopAdditionalMetadata` (`hasEnhance`).
-- **Never select `Adobe_imageDevelopSettings.text`** or `Adobe_AdditionalMetadata.xmp` during bulk ingestion; they live in hundreds of megabytes of overflow pages.
+- Keep `Adobe_imageDevelopSettings.text` and `Adobe_AdditionalMetadata.xmp` out of the bulk SELECT. Join the XMP row ID by image and use `xmpReader.ts` for bounded incremental BLOB reads. SQL `substr` can fetch the entire packet. Exercise the 64-bit row ID and prefix limit tests on SQLite upgrades.
 - Use `LEFT JOIN` for `AgLibraryFile`, `AgHarvestedExifMetadata`, `AgInternedExifCameraModel`, `AgInternedExifLens`, and `AgHarvestedIptcMetadata` so videos, scans, and manual lenses are preserved.
 - Decode Lightroom APEX `aperture` (`2^(Av/2)`) and `shutterSpeed` (`2^(-Tv)` seconds, supporting negative `Tv` for long exposures > 1s).
 
