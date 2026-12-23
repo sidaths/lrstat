@@ -27,6 +27,15 @@ The snapshot keeps the processed fields and excludes import hashes,
 asset digests and publish timestamps. The projection tests cover earlier
 catalogs without these optional columns or tables.
 
+The Develop history fixture includes out-of-order rows, simultaneous tool
+actions, private label suffixes, an invalid timestamp, known local sliders
+and a batch spanning four photos and a video. The test verifies the
+per-photo tool counts and 60-, 120- and 300-second estimates after Parquet
+encoding. Known batch actions and settings operations do not supply timing
+anchors. A photo with an empty history has zero recorded steps, while a
+video or a catalog missing a required history column has null fields. The
+download contains the summaries and no private label or state payload.
+
 The same checks run on the initial import, after a browser cache reload
 and after opening the renamed snapshot in a fresh browser context.
 

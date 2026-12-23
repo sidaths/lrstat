@@ -1,3 +1,21 @@
+import { MAX_HISTORY_NAME_LENGTH } from './developHistory';
+
+export const DEVELOP_HISTORY_TABLE = 'Adobe_libraryImageDevelopHistoryStep';
+export const DEVELOP_HISTORY_COLUMNS = ['image', 'datecreated', 'id_local', 'name'];
+
+// A single chronological scan of narrow scalar fields. Do not project the
+// Develop state text or other payloads, and bound the name crossing the WASM
+// boundary. The extra character lets the classifier reject truncated names.
+export const DEVELOP_HISTORY_SQL = `
+SELECT i.id_local,
+       CASE WHEN typeof(h.dateCreated) IN ('integer', 'real') THEN CAST(h.dateCreated AS REAL) END AS eventDate,
+       CASE WHEN typeof(h.name) = 'text' THEN substr(h.name, 1, ${MAX_HISTORY_NAME_LENGTH + 1}) END,
+       COALESCE(UPPER(TRIM(i.fileFormat)) = 'VIDEO', 0)
+FROM ${DEVELOP_HISTORY_TABLE} h NOT INDEXED
+CROSS JOIN Adobe_images i ON i.id_local = h.image
+ORDER BY eventDate, h.id_local
+`;
+
 export interface CatalogColumnAvailability {
   hasTable: boolean;
   hasDevelopAdjustmentsEx: boolean;

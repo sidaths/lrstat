@@ -1,5 +1,11 @@
 import type { LocationSource } from '../types/photo';
 
+export interface DevelopHistoryToolCount {
+  tool: string;
+  individual_count: number;
+  batch_count: number;
+}
+
 // The normalized row represents an image ID as an exact JS number.
 // The Arrow encoder widens it to a signed 64-bit integer on the wire.
 type PhotoValues = {
@@ -14,6 +20,7 @@ type PhotoValues = {
   editState: 'Adjusted' | 'Reset' | 'Untouched';
   flag: boolean;
   labels: string[];
+  nullableToolCounts: DevelopHistoryToolCount[] | null;
 };
 
 // Keep snapshot order independent of the Lightroom SELECT list. One source
@@ -97,8 +104,22 @@ export const photoSchema = {
   file_size_bytes: 'nullableInt64',
   source_file_id: 'nullableInt64',
   last_export_time: 'nullableText',
+  develop_history_steps: 'nullableInt',
+  develop_history_unknown_steps: 'nullableInt',
+  develop_history_undated_steps: 'nullableInt',
+  develop_history_tool_steps: 'nullableInt',
+  develop_history_batch_steps: 'nullableInt',
+  develop_history_settings_steps: 'nullableInt',
+  develop_history_sessions: 'nullableInt',
+  develop_history_intervals: 'nullableInt',
+  develop_history_seconds_60: 'nullableFloat',
+  develop_history_seconds_120: 'nullableFloat',
+  develop_history_seconds_300: 'nullableFloat',
+  develop_history_tool_counts: 'nullableToolCounts',
 } as const satisfies Record<string, keyof PhotoValues>;
 
 export type NormalizedPhotoRow = {
   -readonly [Key in keyof typeof photoSchema]: PhotoValues[(typeof photoSchema)[Key]];
 };
+
+export type DevelopHistoryFields = Pick<NormalizedPhotoRow, `develop_history_${string}` & keyof NormalizedPhotoRow>;

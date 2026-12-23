@@ -84,3 +84,35 @@ CREATE TABLE AgVideoInfo (image, duration);
 INSERT INTO AgLibraryKeyword VALUES (81, 'Landscape'), (82, 'Travel');
 INSERT INTO AgLibraryKeywordImage VALUES (11, 81), (4294967307, 82);
 INSERT INTO AgVideoInfo VALUES (51, 12.5);
+
+-- Deliberately insert out of time order. Unrelated activity interrupts
+-- the same-photo sequence even when it comes from a video. The last photo
+-- and photo 11 have distinct histories despite their matching low bits.
+CREATE TABLE Adobe_libraryImageDevelopHistoryStep (
+  id_local INTEGER PRIMARY KEY, image INTEGER, dateCreated, name TEXT, text BLOB
+);
+CREATE INDEX fixture_history_by_image_date ON Adobe_libraryImageDevelopHistoryStep(image, dateCreated);
+INSERT INTO Adobe_libraryImageDevelopHistoryStep VALUES
+  (1, 11, 100, 'Import', NULL),
+  (2, 11, 490, 'Add Subject', NULL),
+  (3, 11, 200, 'Exposure', NULL),
+  (4, 11, 'bad date', 'Tint', NULL),
+  (5, 11, 505, 'Preset: Fixture Confidential Preset', NULL),
+  (6, 11, 120, 'Crop Rectangle', NULL),
+  (7, 11, 110, 'Exposure', 'FIXTURE-HISTORY-STATE-SECRET'),
+  (8, 11, 280, 'Mask 1: Exposure', NULL),
+  (9, 11, 590, 'Fixture Private Note: Crop', NULL),
+  (10, 11, 600, 'Paste Settings', NULL),
+  (11, 11, 610, 'Sharpening Amount', NULL),
+  (12, 51, 150, 'Export', NULL),
+  (13, 13, 599, 'Paste Settings', NULL),
+  (14, 29, 600, 'Paste Settings', NULL),
+  (15, 4294967307, 600, 'Paste Settings', NULL),
+  (16, 51, 601, 'Paste Settings', NULL),
+  (17, 13, 610, 'Sharpening Amount', NULL),
+  (18, 29, 610, 'Sharpening Amount', NULL),
+  (19, 4294967307, 610, 'Sharpening Amount', NULL),
+  (20, 51, 610, 'Sharpening Amount', NULL),
+  (21, 4294967307, 900, 'Update Exposure Adjustment', NULL),
+  (22, 4294967307, 900, 'Update Color Temperature Adjustment', NULL),
+  (23, 999, 115, 'Exposure', NULL);

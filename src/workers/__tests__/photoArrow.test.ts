@@ -56,7 +56,10 @@ it('round-trips every normalized field including missing values and lists', () =
     keywords: ['Landscape', '山'], collections: ['Iceland', 'Winter'],
     file_extension: 'DNG', file_size_bytes: 9007199254740993n,
     source_file_id: 9223372036854775807n, last_export_time: '2025-02-03T04:05:06.789Z',
+    develop_history_tool_steps: 9,
+    develop_history_tool_counts: [{ tool: 'exposure', individual_count: 9, batch_count: 2 }],
   });
+  rows[0].develop_history_tool_counts = [];
   const encoder = createPhotoArrowAccumulator();
   for (const row of rows) encoder.append(row);
   const table = tableFromIPC(encoder.finish());
@@ -68,6 +71,9 @@ it('round-trips every normalized field including missing values and lists', () =
       id: Number(actual.id),
       keywords: Array.from(actual.keywords),
       collections: Array.from(actual.collections),
+      develop_history_tool_counts: actual.develop_history_tool_counts === null
+        ? null
+        : Array.from(actual.develop_history_tool_counts, (count: { toJSON(): unknown }) => count.toJSON()),
     }).toStrictEqual(row);
   });
 });

@@ -19,6 +19,7 @@ import { lookupCountryMatch } from '../lib/geoLookup';
 import type { LocationSource } from '../types/photo';
 import { columnIndex as col } from './lrcatProjection';
 import type { NormalizedPhotoRow } from './photoSchema';
+import { emptyDevelopHistory } from './developHistory';
 
 export interface CatalogLookups {
   cameras: Map<number, string>;
@@ -232,6 +233,7 @@ export function normalizeCatalogRow(
   const faceCount = lookups.faceCountsByImage.get(id) ?? 0;
 
   return {
+    ...emptyDevelopHistory,
     id,
     capture_time: parsedTime.captureTime,
     year: parsedTime.year,

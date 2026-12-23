@@ -9,6 +9,7 @@ import {
   List,
   RecordBatch,
   RecordBatchStreamWriter,
+  Struct,
   Utf8,
   makeBuilder,
 } from 'apache-arrow';
@@ -32,6 +33,18 @@ const builders = {
   editState: text,
   flag: () => makeBuilder({ type: new Bool() }),
   labels: () => makeBuilder({ type: new List(Field.new({ name: 'item', type: new Utf8() })) }),
+  nullableToolCounts: () => makeBuilder({
+    type: new List(Field.new({
+      name: 'item',
+      type: new Struct([
+        Field.new({ name: 'tool', type: new Utf8(), nullable: false }),
+        Field.new({ name: 'individual_count', type: new Int32(), nullable: false }),
+        Field.new({ name: 'batch_count', type: new Int32(), nullable: false }),
+      ]),
+      nullable: false,
+    })),
+    nullValues: [null],
+  }),
 };
 
 export function createPhotoArrowAccumulator() {

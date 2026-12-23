@@ -118,6 +118,60 @@ export history unknown. Date filters still apply to capture dates.
 Older snapshots open with their original orientation values and missing
 file and export fields. Reimport the Lightroom catalog to refresh them.
 
+## Recorded Develop activity
+
+Fresh Lightroom imports summarize the history of each still image, including
+virtual copies, before any dashboard filters apply. The snapshot stores
+counts and elapsed seconds. Action labels, preset names, individual event
+times and the Develop settings text stay out of the summary. The existing
+Develop adjustment flags still describe the current state of the photo.
+A recorded action can have been undone or reset since it occurred.
+
+All field names below start with `develop_history_`. Videos and catalogs
+without the required history columns have null summaries. A still with a
+readable history table but no recorded rows has zero counts and an empty
+tool list. Its session count and durations are unavailable. Earlier snapshots
+open without these columns. Reimport the source catalog to collect them.
+
+| Field suffix | Interpretation |
+| --- | --- |
+| `steps` | All recorded rows for the photo, including workflow events such as import and export |
+| `unknown_steps` | Rows that the English action rules cannot classify |
+| `undated_steps` | Rows without a usable timestamp, which can overlap the other counts |
+| `tool_steps` | Recognized tool actions outside detected batches |
+| `settings_steps` | Settings operations such as presets, sync and paste outside detected batches |
+| `batch_steps` | Likely batch actions across tools and settings operations |
+| `tool_counts` | One entry per recognized tool with `tool`, `individual_count` and `batch_count` |
+| `sessions` | Runs of eligible tool activity at the 120-second threshold, including isolated actions |
+| `intervals` | Positive gaps contributing to the 120-second estimate |
+| `seconds_60`, `seconds_120`, `seconds_300` | Sums of eligible gaps using each threshold independently |
+
+The [action rules](../src/workers/developHistory.ts) distinguish global
+sliders, local adjustments and tool families. For example, `exposure` and
+`local_exposure` count different actions. A photo with five Exposure entries
+contributes five actions but only one photo with that tool. The counts cannot
+establish the direction of the change or its final value.
+
+An action is a likely batch when at least five distinct catalog items have
+the exact same label within one second either side of its timestamp, including
+the item itself. Apply this test before grouping labels by tool. Timing cannot
+identify every batch. An undated tool action still counts outside detected
+batches but contributes no timing information.
+
+Use a timestamp for timing only when all rows at that instant are eligible
+tool actions on the same still. Link consecutive eligible timestamps for that
+photo in the catalog-wide timeline. Activity on another item, a settings
+operation, an unknown label or another ineligible timestamp breaks the run.
+Take the entire gap when it fits the threshold and skip longer gaps. For
+example, gaps of 10, 80 and 210 seconds on one photo give estimates of
+10, 90 and 300 seconds. At 120 seconds there are two intervals and two runs.
+
+Leave a duration null if no gap qualifies. Time spent deciding what to do
+before the first action, after the last one, or in another application is
+unobserved. Short idle periods can also be counted. The three thresholds
+show sensitivity to inactivity assumptions. They cannot supply statistical
+confidence intervals or strict bounds on human editing time.
+
 ## Filter options
 
 Each facet shows counts with its own selection removed and the other filters

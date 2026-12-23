@@ -12,6 +12,7 @@ import {
 import { openAnalyticsCatalog, openSnapshot } from '../src/lib/nodeAnalytics';
 import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../src/lib/showcaseQueries';
 import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
+import { createDevelopHistoryAccumulator, emptyDevelopHistory } from '../src/workers/developHistory';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -231,6 +232,31 @@ const COLOR_LABELS = [
   { val: 'Purple', weight: 3 },
 ];
 
+function generateDevelopHistory(rows) {
+  const history = createDevelopHistoryAccumulator();
+  for (const row of rows) {
+    if (row.is_video || row.id % 19 === 0) continue;
+    const start = row.id * 1000;
+    history.append(row.id, start, 'Import');
+    if (!row.is_edited) continue;
+    history.append(row.id, start + 120, 'Exposure');
+    history.append(row.id, start + 121 + row.id % 140, 'Contrast');
+    if (row.is_cropped) history.append(row.id, start + 283, 'Crop Rectangle');
+    if (row.has_masks) history.append(row.id, start + 422, 'Update Exposure Adjustment');
+    if (row.has_heal) history.append(row.id, start + 430, 'Add Heal');
+    if (row.id % 5 === 0) history.append(row.id, start + 439, 'Auto Settings');
+  }
+  // A later synthetic sync run applies two recorded actions in groups. It
+  // leaves the existing sample population and seeded random draws intact.
+  for (let start = 0; start < rows.length; start += 50) {
+    const group = rows.slice(start, start + 50).filter(row => !row.is_video && row.id % 5 === 0);
+    for (const row of group) history.append(row.id, 10_000_000 + start, 'Paste Settings');
+    for (const row of group) history.append(row.id, 10_000_001 + start, 'Sharpening Amount');
+  }
+  history.finish();
+  return history;
+}
+
 async function main() {
   // Keep the published sample intact when only the welcome questions change.
   const check = process.argv.includes('--check-showcase');
@@ -436,7 +462,11 @@ async function main() {
   }
 
   const encoder = createPhotoArrowAccumulator();
-  for (const row of rows) encoder.append(row);
+  const history = generateDevelopHistory(rows);
+  for (const row of rows) {
+    const fields = row.is_video ? emptyDevelopHistory : history.forPhoto(row.id);
+    encoder.append({ ...row, ...fields });
+  }
   const ipcBytes = encoder.finish();
   const withGpsCount = rows.filter((r) => r.has_gps).length;
   const withoutGpsCount = rows.length - withGpsCount;

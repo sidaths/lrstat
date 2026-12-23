@@ -1,0 +1,408 @@
+import type { DevelopHistoryFields, DevelopHistoryToolCount } from './photoSchema';
+
+export const MAX_HISTORY_NAME_LENGTH = 256;
+
+export const emptyDevelopHistory: DevelopHistoryFields = {
+  develop_history_steps: null,
+  develop_history_unknown_steps: null,
+  develop_history_undated_steps: null,
+  develop_history_tool_steps: null,
+  develop_history_batch_steps: null,
+  develop_history_settings_steps: null,
+  develop_history_sessions: null,
+  develop_history_intervals: null,
+  develop_history_seconds_60: null,
+  develop_history_seconds_120: null,
+  develop_history_seconds_300: null,
+  develop_history_tool_counts: null,
+};
+
+const coveredEmptyHistory: DevelopHistoryFields = {
+  ...emptyDevelopHistory,
+  develop_history_steps: 0,
+  develop_history_unknown_steps: 0,
+  develop_history_undated_steps: 0,
+  develop_history_tool_steps: 0,
+  develop_history_batch_steps: 0,
+  develop_history_settings_steps: 0,
+  develop_history_intervals: 0,
+  develop_history_tool_counts: [],
+};
+
+// Built-in English action labels only. The map's values are the only strings
+// that can be saved as tools. Keep synonyms together for stable snapshot keys.
+const toolLabels = new Map(Object.entries({
+  'white balance': 'white_balance',
+  'white balance: custom': 'white_balance',
+  'white balance: as shot': 'white_balance',
+  'white balance: daylight': 'white_balance',
+  'white balance: auto': 'white_balance',
+  'white balance: cloudy': 'white_balance',
+  'white balance: shade': 'white_balance',
+  'white balance: tungsten': 'white_balance',
+  'white balance: fluorescent': 'white_balance',
+  'white balance: flash': 'white_balance',
+  temperature: 'temperature',
+  tint: 'tint',
+  exposure: 'exposure',
+  contrast: 'contrast',
+  highlights: 'highlights',
+  shadows: 'shadows',
+  whites: 'whites',
+  blacks: 'blacks',
+  'black clipping': 'black_clipping',
+  'white clipping': 'white_clipping',
+  'fill light': 'fill_light',
+  'highlight recovery': 'highlight_recovery',
+  texture: 'texture',
+  clarity: 'clarity',
+  dehaze: 'dehaze',
+  'dehaze amount': 'dehaze',
+  vibrance: 'vibrance',
+  saturation: 'saturation',
+  hue: 'hue',
+  luminance: 'luminance',
+  'parametric curve': 'tone_curve',
+  'point curve': 'tone_curve',
+  'tone curve': 'tone_curve',
+  'point color': 'point_color',
+  'color grading': 'color_grading',
+  'split toning': 'color_grading',
+  'crop rectangle': 'crop',
+  'crop angle': 'crop',
+  'crop aspect ratio': 'crop',
+  crop: 'crop',
+  straighten: 'crop',
+  'crop & straighten': 'crop',
+  'constrain crop': 'crop',
+  'reset crop': 'crop',
+  sharpness: 'sharpening',
+  sharpening: 'sharpening',
+  'sharpening amount': 'sharpening',
+  'sharpening detail': 'sharpening',
+  'sharpening mask': 'sharpening',
+  'sharpening masking': 'sharpening',
+  'sharpening radius': 'sharpening',
+  'sharpen radius': 'sharpening',
+  'edge masking': 'sharpening',
+  'color noise reduction': 'noise_reduction',
+  'color noise reduction detail': 'noise_reduction',
+  'color noise reduction smoothness': 'noise_reduction',
+  'luminance noise reduction': 'noise_reduction',
+  'luminance noise reduction contrast': 'noise_reduction',
+  'luminance noise reduction detail': 'noise_reduction',
+  'luminance smoothing': 'noise_reduction',
+  'noise reduction': 'noise_reduction',
+  'remove chromatic aberration': 'chromatic_aberration',
+  defringe: 'chromatic_aberration',
+  'lens blur': 'lens_blur',
+  'lens blur amount': 'lens_blur',
+  'focus range': 'lens_blur',
+  'grain amount': 'grain',
+  'grain size': 'grain',
+  'grain roughness': 'grain',
+  'post-crop vignette amount': 'vignette',
+  'post-crop vignette midpoint': 'vignette',
+  'post-crop vignette roundness': 'vignette',
+  'post-crop vignette feather': 'vignette',
+  'post-crop vignette highlights': 'vignette',
+  'perspective vertical': 'transform',
+  'vertical perspective': 'transform',
+  'perspective horizontal': 'transform',
+  'horizontal perspective': 'transform',
+  'perspective rotate': 'transform',
+  'perspective scale': 'transform',
+  'perspective aspect': 'transform',
+  'perspective x offset': 'transform',
+  'perspective y offset': 'transform',
+  upright: 'transform',
+  'upright mode': 'transform',
+  'upright perspective': 'transform',
+  'distortion scale': 'lens_distortion',
+  'red eye': 'red_eye',
+  'red eye correction': 'red_eye',
+  'remove spot': 'retouch',
+  'new remove spot': 'retouch',
+  'add spot': 'retouch',
+  'update spot': 'retouch',
+  'delete spot': 'retouch',
+  'spot removal': 'retouch',
+  'add spot removal': 'retouch',
+  'update spot removal': 'retouch',
+  'delete spot removal': 'retouch',
+  'add heal': 'retouch',
+  'update heal': 'retouch',
+  'delete heal': 'retouch',
+  'update heal feather': 'retouch',
+  'add clone': 'retouch',
+  'update clone': 'retouch',
+  'delete clone': 'retouch',
+  'generative remove': 'retouch',
+  'content-aware remove': 'retouch',
+  retouch: 'retouch',
+  'local adjustments': 'masking',
+  'adjustment brush': 'masking',
+  'graduated filter': 'masking',
+  'radial filter': 'masking',
+  'linear gradient': 'masking',
+  'radial gradient': 'masking',
+  'range mask type: luminance': 'masking',
+  'range mask type: color': 'masking',
+  'range mask type: depth': 'masking',
+  masking: 'masking',
+}));
+
+const localSliders = new Map(Object.entries({
+  temperature: 'local_temperature',
+  'color temperature': 'local_temperature',
+  tint: 'local_tint',
+  'color tint': 'local_tint',
+  exposure: 'local_exposure',
+  contrast: 'local_contrast',
+  highlights: 'local_highlights',
+  shadows: 'local_shadows',
+  whites: 'local_whites',
+  blacks: 'local_blacks',
+  texture: 'local_texture',
+  clarity: 'local_clarity',
+  dehaze: 'local_dehaze',
+  saturation: 'local_saturation',
+  hue: 'local_hue',
+  sharpness: 'local_sharpening',
+  sharpening: 'local_sharpening',
+  'noise reduction': 'local_noise_reduction',
+  'color noise reduction': 'local_noise_reduction',
+  moire: 'local_moire',
+  'moiré': 'local_moire',
+  defringe: 'local_defringe',
+}));
+
+const settingsLabels = new Set([
+  'auto settings', 'auto tone', 'paste settings', 'synchronize settings', 'sync settings',
+  'reset settings', 'adobe default', 'enable lens profile', 'disable lens profile',
+  'synchronize local adjustments', 'camera raw settings', 'multiple settings',
+  'enable hdr edit mode', 'disable hdr edit mode',
+]);
+const settingsPrefix = /^(?:preset|camera profile|synchronize camera profile|lens profile setup):/;
+const maskPrefix = /^mask [0-9]{1,6}(?: inverted)?: /;
+const maskAction = /^(?:add|update|delete|create|subtract|duplicate|rename|invert|intersect|reset|move|refine|toggle) (.+?)(?: [0-9]{1,6})?$/;
+const maskTargets = new Set([
+  'mask', 'subject', 'people', 'sky', 'background', 'landscape', 'object',
+  'brush', 'brush stroke', 'linear gradient', 'radial gradient', 'graduated filter',
+  'radial filter', 'color range', 'luminance range', 'depth range',
+  'luminance range mask', 'color range mask', 'depth range mask',
+]);
+const namedMask = /^mask [0-9]{1,6}$/;
+const workflowEvent = /^(?:import(?:$|[/ :])|export(?:$|[ :])|publish(?:$|[ :])|(?:edit(?:ed)?|open) in |(?:create )?virtual copy$|from |update ai settings(?:$|[ :])|update to (?:current |latest )?process(?: version)?(?: [0-9.]+| \([0-9]{4}\))?$|process(?: version)?$)/;
+const localAdjustment = /^update (.+) adjustment$/;
+
+function classifyName(raw: string): string {
+  const name = raw.trim().toLowerCase();
+  if (workflowEvent.test(name)) return 'other';
+
+  const local = maskPrefix.test(name);
+  const action = local ? name.replace(maskPrefix, '') : name;
+  if (settingsLabels.has(action) || settingsPrefix.test(action)) return 'settings';
+  const adjustment = localAdjustment.exec(action);
+  if (adjustment) return localSliders.get(adjustment[1]) ?? 'unknown';
+  if (namedMask.test(action) || maskTargets.has(maskAction.exec(action)?.[1] ?? '')) return 'masking';
+  const tool = toolLabels.get(action);
+  return local ? (localSliders.get(action) ?? (tool ? 'masking' : 'unknown')) : (tool ?? 'unknown');
+}
+
+interface PhotoSummary {
+  steps: number;
+  unknown: number;
+  undated: number;
+  tools: number;
+  batches: number;
+  settings: number;
+  sessions: number;
+  intervals: number;
+  seconds60: number | null;
+  seconds120: number | null;
+  seconds300: number | null;
+  toolCounts?: DevelopHistoryToolCount[];
+}
+
+interface Event {
+  image: number;
+  date: number;
+  category: string;
+  batchKey: string | null;
+  summary: PhotoSummary | undefined;
+}
+
+interface Moment {
+  date: number;
+  image: number;
+  summary: PhotoSummary | undefined;
+}
+
+const BATCH_RADIUS = 1;
+const BATCH_ITEMS = 5;
+const MAX_HISTORY_DATE = 253402300800 - 978307200; // 10000-01-01, relative to 2001-01-01
+
+function isTool(category: string): boolean {
+  return category !== 'unknown' && category !== 'other' && category !== 'settings';
+}
+
+function countTool(summary: PhotoSummary, tool: string, batch: boolean) {
+  const entries = summary.toolCounts ??= [];
+  // The fixed allowlist bounds the search. Most photos have a few tools,
+  // so a short array is cheaper than a map per edited photo.
+  let counts = entries.find(entry => entry.tool === tool);
+  if (!counts) {
+    counts = { tool, individual_count: 0, batch_count: 0 };
+    entries.push(counts);
+  }
+  if (batch) counts.batch_count++;
+  else counts.individual_count++;
+}
+
+/** Stream valid dates in ascending order, with undated rows allowed anywhere. */
+export function createDevelopHistoryAccumulator() {
+  const summaries = new Map<number, PhotoSummary>();
+  // Keep only the batch window plus a small consumed prefix. Each raw label
+  // leaves the maps and buffer as the window advances.
+  const queue: (Event | undefined)[] = [];
+  const batchWindow = new Map<string, Map<number, number>>();
+  let left = 0;
+  let center = 0;
+  let lastMoment: Moment | undefined;
+  let moment: Moment | undefined;
+
+  function summaryFor(image: number) {
+    let summary = summaries.get(image);
+    if (!summary) {
+      summary = {
+        steps: 0, unknown: 0, undated: 0, tools: 0, batches: 0, settings: 0,
+        sessions: 0, intervals: 0, seconds60: null, seconds120: null, seconds300: null,
+      };
+      summaries.set(image, summary);
+    }
+    return summary;
+  }
+
+  function changeWindow(event: Event, change: 1 | -1) {
+    if (event.batchKey === null) return;
+    const items = batchWindow.get(event.batchKey) ?? new Map<number, number>();
+    const count = (items.get(event.image) ?? 0) + change;
+    if (count > 0) items.set(event.image, count);
+    else items.delete(event.image);
+    if (items.size > 0) batchWindow.set(event.batchKey, items);
+    else batchWindow.delete(event.batchKey);
+  }
+
+  function accountAction(summary: PhotoSummary, category: string, batch: boolean) {
+    if (batch) summary.batches++;
+    if (isTool(category)) {
+      countTool(summary, category, batch);
+      if (!batch) summary.tools++;
+    } else if (category === 'settings' && !batch) {
+      summary.settings++;
+    }
+  }
+
+  function settleMoment() {
+    const summary = moment?.summary;
+    if (moment && summary) {
+      const gap = lastMoment?.summary && lastMoment.image === moment.image
+        ? moment.date - lastMoment.date
+        : Infinity;
+      if (gap <= 60) summary.seconds60 = (summary.seconds60 ?? 0) + gap;
+      if (gap <= 120) {
+        summary.seconds120 = (summary.seconds120 ?? 0) + gap;
+        summary.intervals++;
+      } else {
+        summary.sessions++;
+      }
+      if (gap <= 300) summary.seconds300 = (summary.seconds300 ?? 0) + gap;
+    }
+    lastMoment = moment;
+  }
+
+  function settleRow() {
+    const event = queue[center++]!;
+    while (event.date - queue[left]!.date > BATCH_RADIUS) {
+      changeWindow(queue[left]!, -1);
+      queue[left++] = undefined;
+    }
+    const batch = event.batchKey !== null &&
+      (batchWindow.get(event.batchKey)?.size ?? 0) >= BATCH_ITEMS;
+    if (event.summary) accountAction(event.summary, event.category, batch);
+    const anchor = isTool(event.category) && !batch ? event.summary : undefined;
+
+    if (moment?.date !== event.date) {
+      settleMoment();
+      moment = { date: event.date, image: event.image, summary: anchor };
+    } else if (!anchor || moment.image !== event.image) {
+      // Equal timestamps have no reliable internal order. Use a moment as
+      // an anchor only if every recorded event identifies the same photo's
+      // individual tool activity.
+      moment.summary = undefined;
+    }
+  }
+
+  return {
+    append(image: number, rawDate: unknown, rawName: unknown, isVideo = false) {
+      if (!Number.isSafeInteger(image)) return;
+      const name = typeof rawName === 'string' && rawName.length <= MAX_HISTORY_NAME_LENGTH
+        ? rawName
+        : '';
+      const category = classifyName(name);
+      const summary = isVideo ? undefined : summaryFor(image);
+      if (summary) {
+        summary.steps++;
+        if (category === 'unknown') summary.unknown++;
+      }
+      if (typeof rawDate !== 'number' || !Number.isFinite(rawDate) || rawDate < 0 || rawDate >= MAX_HISTORY_DATE) {
+        if (summary) {
+          summary.undated++;
+          accountAction(summary, category, false);
+        }
+        return;
+      }
+
+      while (center < queue.length && rawDate - queue[center]!.date > BATCH_RADIUS) settleRow();
+      if (left >= 4096 && left >= queue.length / 2) {
+        queue.splice(0, left);
+        center -= left;
+        left = 0;
+      }
+
+      const batchKey = category === 'settings' || isTool(category) ? name : null;
+      const event = { image, date: rawDate, category, batchKey, summary };
+      queue.push(event);
+      changeWindow(event, 1);
+    },
+
+    finish() {
+      while (center < queue.length) settleRow();
+      settleMoment();
+      queue.length = 0;
+      batchWindow.clear();
+    },
+
+    forPhoto(image: number): DevelopHistoryFields {
+      const summary = summaries.get(image);
+      if (!summary) return coveredEmptyHistory;
+      const toolCounts = summary.toolCounts ?? [];
+      toolCounts.sort((a, b) => a.tool < b.tool ? -1 : Number(a.tool > b.tool));
+      return {
+        develop_history_steps: summary.steps,
+        develop_history_unknown_steps: summary.unknown,
+        develop_history_undated_steps: summary.undated,
+        develop_history_tool_steps: summary.tools,
+        develop_history_batch_steps: summary.batches,
+        develop_history_settings_steps: summary.settings,
+        develop_history_sessions: summary.sessions || null,
+        develop_history_intervals: summary.intervals,
+        develop_history_seconds_60: summary.seconds60,
+        develop_history_seconds_120: summary.seconds120,
+        develop_history_seconds_300: summary.seconds300,
+        develop_history_tool_counts: toolCounts,
+      };
+    },
+  };
+}

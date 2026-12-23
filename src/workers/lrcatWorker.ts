@@ -5,7 +5,14 @@ import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
 import { formatBytes } from '../lib/snapshotMeta';
 import { preloadCountryLookup } from '../lib/geoLookup';
-import { buildMainPhotoQuery, type CatalogColumnAvailability } from './lrcatProjection';
+import {
+  buildMainPhotoQuery,
+  DEVELOP_HISTORY_COLUMNS,
+  DEVELOP_HISTORY_SQL,
+  DEVELOP_HISTORY_TABLE,
+  type CatalogColumnAvailability,
+} from './lrcatProjection';
+import { createDevelopHistoryAccumulator } from './developHistory';
 import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
 import type { IngestProgress } from '../types/photo';
 
@@ -64,27 +71,28 @@ async function tableExists(
   const rows = await queryRows(
     sqlite3,
     db,
-    `SELECT 1 FROM sqlite_master WHERE type='table' AND name='${tableName}' LIMIT 1`
+    `SELECT 1 FROM sqlite_master WHERE type='table' AND name='${tableName}' COLLATE NOCASE LIMIT 1`
   );
   return rows.length > 0;
+}
+
+async function columnNames(sqlite3: SQLite.SQLiteAPI, db: number, table: string) {
+  const rows = await queryRows(sqlite3, db, `PRAGMA table_info(${table})`);
+  return new Set(rows.map(row => String(row[1]).toLowerCase()));
 }
 
 async function getCatalogColumns(
   sqlite3: SQLite.SQLiteAPI,
   db: number
 ): Promise<CatalogColumnAvailability> {
-  async function columnNames(table: string) {
-    const rows = await queryRows(sqlite3, db, `PRAGMA table_info(${table})`);
-    return new Set(rows.map(row => String(row[1]).toLowerCase()));
-  }
-  const devNames = await columnNames('Adobe_imageDevelopSettings');
-  const dngNames = await columnNames('AgHarvestedDNGMetadata');
-  const damNames = await columnNames('AgDevelopAdditionalMetadata');
-  const exifNames = await columnNames('AgHarvestedExifMetadata');
-  const imageNames = await columnNames('Adobe_images');
-  const fileNames = await columnNames('AgLibraryFile');
-  const assetNames = await columnNames('AgLibraryFileAssetMetadata');
-  const attributeNames = await columnNames('AgLibraryImageAttributes');
+  const devNames = await columnNames(sqlite3, db, 'Adobe_imageDevelopSettings');
+  const dngNames = await columnNames(sqlite3, db, 'AgHarvestedDNGMetadata');
+  const damNames = await columnNames(sqlite3, db, 'AgDevelopAdditionalMetadata');
+  const exifNames = await columnNames(sqlite3, db, 'AgHarvestedExifMetadata');
+  const imageNames = await columnNames(sqlite3, db, 'Adobe_images');
+  const fileNames = await columnNames(sqlite3, db, 'AgLibraryFile');
+  const assetNames = await columnNames(sqlite3, db, 'AgLibraryFileAssetMetadata');
+  const attributeNames = await columnNames(sqlite3, db, 'AgLibraryImageAttributes');
 
   const focalLength35mmCol = exifNames.has('focallengthin35mmfilm')
     ? 'focalLengthIn35mmFilm'
@@ -124,6 +132,41 @@ async function getCatalogColumns(
     hasAssetFileSize: assetNames.has('fileid') && assetNames.has('filesize'),
     hasLastExportTimestamp: attributeNames.has('image') && attributeNames.has('lastexporttimestamp'),
   };
+}
+
+async function loadDevelopHistory(sqlite3: SQLite.SQLiteAPI, db: number, totalRows: number) {
+  if (!await tableExists(sqlite3, db, DEVELOP_HISTORY_TABLE)) return null;
+  const columns = await columnNames(sqlite3, db, DEVELOP_HISTORY_TABLE);
+  if (!DEVELOP_HISTORY_COLUMNS.every(column => columns.has(column))) return null;
+
+  postProgress({
+    stage: 'reading_lookups',
+    percent: 23,
+    message: 'Summarizing recorded Develop activity...',
+    totalRows,
+  });
+  const history = createDevelopHistoryAccumulator();
+  let steps = 0;
+  for await (const stmt of sqlite3.statements(db, DEVELOP_HISTORY_SQL)) {
+    while ((await sqlite3.step(stmt)) === SQLite.SQLITE_ROW) {
+      history.append(
+        Number(sqlite3.column(stmt, 0)),
+        sqlite3.column(stmt, 1),
+        sqlite3.column(stmt, 2),
+        sqlite3.column(stmt, 3) === 1
+      );
+      if (++steps % 50000 === 0) {
+        postProgress({
+          stage: 'reading_lookups',
+          percent: 23,
+          message: `Summarized ${steps.toLocaleString()} recorded Develop steps...`,
+          totalRows,
+        });
+      }
+    }
+  }
+  history.finish();
+  return history;
 }
 
 function toStringMap(rows: unknown[][]): Map<number, string> {
@@ -283,6 +326,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
 
     const lookups = await loadCatalogLookups(sqlite3, db);
     const mainSql = buildMainPhotoQuery(await getCatalogColumns(sqlite3, db));
+    let history = await loadDevelopHistory(sqlite3, db, totalRows);
 
     if (enableOfflineGps) {
       postProgress({
@@ -318,6 +362,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
           raw[c] = sqlite3.column(stmt, c);
         }
         const rec = normalizeCatalogRow(raw, lookups, enableOfflineGps);
+        if (history && !rec.is_video) Object.assign(rec, history.forPhoto(rec.id));
         arrowAcc.append(rec);
         idx++;
         if (rec.is_video) videoCount++;
@@ -339,6 +384,9 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       }
     }
 
+    // Arrow owns the normalized values now. Release the lookup before
+    // allocating the final transferable IPC buffer.
+    history = null;
     postProgress({
       stage: 'building_parquet',
       percent: 88,

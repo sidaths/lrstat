@@ -1,7 +1,7 @@
 import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +15,7 @@ import { MemoryVFS } from 'wa-sqlite/src/examples/MemoryVFS.js';
 
 // Generate a real database without a local SQLite CLI or an opaque binary
 // fixture. Chrome gets a read-only file on disk, never this writable VFS.
-async function createCatalog(path) {
+async function createCatalog(path, extraSql = '') {
   const wasm = new URL(import.meta.resolve('wa-sqlite/dist/wa-sqlite.wasm'));
   const sqlite = SQLite.Factory(await SQLiteESMFactory({ wasmBinary: await readFile(wasm) }));
   const vfs = new MemoryVFS();
@@ -23,6 +23,7 @@ async function createCatalog(path) {
   const db = await sqlite.open_v2('fixture');
   try {
     await sqlite.exec(db, await readFile(new URL('./fixtures/ingestion.sql', import.meta.url), 'utf8'));
+    if (extraSql) await sqlite.exec(db, extraSql);
   } finally {
     await sqlite.close(db);
   }
@@ -30,7 +31,7 @@ async function createCatalog(path) {
   await writeFile(path, new Uint8Array(data, 0, size), { mode: 0o444 });
 }
 
-function checkSnapshot(bytes) {
+function checkSnapshot(bytes, hasHistory = true) {
   // Decode the download independently of the DuckDB connection used for
   // import. Counts alone would miss dropped, duplicated or truncated IDs.
   const table = tableFromIPC(readParquet(bytes).intoIPCStream());
@@ -52,6 +53,58 @@ function checkSnapshot(bytes) {
     [4294967307, 2024, 0, false, false],
   ]);
   const [photo, copy, scan, , video, reset1970, reset1904, manual] = rows;
+  const history = row => Object.fromEntries(Object.entries(row.toJSON())
+    .filter(([name]) => name.startsWith('develop_history_'))
+    .map(([name, value]) => [
+      name,
+      name === 'develop_history_tool_counts' && value !== null
+        ? Array.from(value, entry => entry.toJSON())
+        : value,
+    ]));
+  if (!hasHistory) {
+    assert.equal(Object.keys(history(photo)).length, 12);
+    assert.ok(rows.every(row => Object.values(history(row)).every(value => value === null)));
+  }
+  if (hasHistory) assert.deepEqual(history(photo), {
+    develop_history_steps: 11,
+    develop_history_unknown_steps: 1,
+    develop_history_undated_steps: 1,
+    develop_history_tool_steps: 6,
+    develop_history_batch_steps: 2,
+    develop_history_settings_steps: 1,
+    develop_history_sessions: 3,
+    develop_history_intervals: 2,
+    develop_history_seconds_60: 10,
+    develop_history_seconds_120: 90,
+    develop_history_seconds_300: 300,
+    develop_history_tool_counts: [
+      { tool: 'crop', individual_count: 1, batch_count: 0 },
+      { tool: 'exposure', individual_count: 2, batch_count: 0 },
+      { tool: 'local_exposure', individual_count: 1, batch_count: 0 },
+      { tool: 'masking', individual_count: 1, batch_count: 0 },
+      { tool: 'sharpening', individual_count: 0, batch_count: 1 },
+      { tool: 'tint', individual_count: 1, batch_count: 0 },
+    ],
+  });
+  if (hasHistory) {
+    assert.equal(copy.develop_history_batch_steps, 1);
+    assert.equal(copy.develop_history_settings_steps, 1);
+    assert.deepEqual(history(scan).develop_history_tool_counts, [
+      { tool: 'sharpening', individual_count: 0, batch_count: 1 },
+    ]);
+    assert.equal(rows[3].develop_history_steps, 0);
+    assert.deepEqual(history(rows[3]).develop_history_tool_counts, []);
+    assert.ok(Object.values(history(video)).every(value => value === null));
+    assert.equal(manual.develop_history_sessions, 1);
+    assert.equal(manual.develop_history_seconds_300, null);
+    assert.deepEqual(history(manual).develop_history_tool_counts, [
+      { tool: 'local_exposure', individual_count: 1, batch_count: 0 },
+      { tool: 'local_temperature', individual_count: 1, batch_count: 0 },
+      { tool: 'sharpening', individual_count: 0, batch_count: 1 },
+    ]);
+  }
+  const serialized = JSON.stringify(rows, (_, value) => typeof value === 'bigint' ? String(value) : value);
+  assert.doesNotMatch(serialized, /Fixture Confidential Preset|Fixture Private Note|FIXTURE-HISTORY-STATE-SECRET/);
   assert.deepEqual([photo.camera_raw, photo.camera_sn, photo.lens_raw],
     ['Fixture Camera', 'Test Body', 'Fixture Lens']);
   assert.deepEqual([photo.aperture, photo.shutter_seconds, photo.focal_length_35mm_raw], [4, 2, 52.5]);
@@ -292,6 +345,15 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await fresh.close();
   const recovered = await importFile(catalog, true);
   checkSnapshot(await checkCatalog(recovered));
+  await recovered.close();
+
+  const legacyDir = join(dir, 'legacy');
+  await mkdir(legacyDir);
+  const legacyCatalog = join(legacyDir, 'Tiny.lrcat');
+  await createCatalog(legacyCatalog, 'ALTER TABLE Adobe_libraryImageDevelopHistoryStep DROP COLUMN name');
+  const legacy = await importFile(legacyCatalog);
+  checkSnapshot(await checkCatalog(legacy), false);
+  await legacy.close();
   assert.equal(await hash(), before);
   assert.deepEqual(errors, []);
 });
