@@ -3004,7 +3004,7 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   }
   const specs = controls.getByRole('button', { name: 'Lens Specs: All specs' });
   await specs.locator('.sfd-field-label').tap();
-  await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+  await page.getByText('Primary Focal Class (35mm equiv.)', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await specs.waitFor();
 });
@@ -3113,7 +3113,7 @@ test('Exposure edits a chart selection using the existing link and focal-length 
   assert.equal(params().get('iso'), label);
   assert.equal(params().get('fl35'), '50–69 mm');
   assert.equal(await page.getByRole('button', { name: /^Remove ISO:/ }).count(), 0);
-  await page.getByRole('button', { name: /^Remove Focal \(35mm\):/ }).waitFor();
+  await button(page, 'Lens Specs: 50–69 mm equiv.').waitFor();
 
   const picker = page.getByRole('dialog', { name: 'Exposure filter' });
   const iso = exposureGroup(picker, 'ISO');
@@ -3905,8 +3905,7 @@ for (const width of [320, 1440]) {
 test('pinned filters open on hover and let the pointer reach the picker without losing the chart', async t => {
   const page = await start(t, '#/overview?sample=1&fl35=50%E2%80%9369+mm&pick=picked');
   const bar = page.getByRole('search', { name: 'Catalog filters' });
-  const chip = button(bar, 'Remove Focal (35mm): 50–69 mm filter');
-  await chip.waitFor();
+  await button(bar, 'Lens Specs: 50–69 mm equiv.').waitFor();
   const row = bar.locator('.filter-summary');
   const pin = button(bar, 'Pin filter summary');
   const naturalPinTop = (await pin.boundingBox()).y;
@@ -3933,10 +3932,10 @@ test('pinned filters open on hover and let the pointer reach the picker without 
   await show.waitFor();
   await rating.waitFor({ state: 'hidden' });
   await row.hover();
-  await chip.click();
+  await button(bar, 'Reset lens specs filter').click();
   await total(page, '3,415');
   assert.equal(hash(page), '#/overview?sample=1');
-  assert.equal(await cardTop(), before, 'removing the final chip keeps the chart in place');
+  assert.equal(await cardTop(), before, 'clearing the final filter keeps the chart in place');
   await row.hover();
   await rating.click();
   const picked = picker.getByRole('checkbox', { name: /^Picked/ });
@@ -4371,8 +4370,11 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   const media = button(bar, 'Media: Photos + Videos · Virtual copies · Clock resets');
   await media.waitFor();
   assert.match(await media.getAttribute('title'), /Photos \+ Videos · Virtual copies · Clock resets/);
-  await button(bar, 'Remove Exclude camera · ' + camera + ' filter').waitFor();
-  assert.equal(await bar.locator('.chip').count(), 1);
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await button(bar, 'Camera Models: All cameras · 1 excluded').press('Enter');
+  const gear = page.getByRole('dialog', { name: 'Camera Models filter' });
+  await button(gear, 'Undo exclusion of ' + camera + ' (unavailable)').waitFor();
+  await page.keyboard.press('Escape');
   await bar.getByText(/These camera exclusions have no effect/).waitFor();
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -4403,8 +4405,7 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await longTrigger.and(page.locator(':focus')).waitFor();
 
   await page.evaluate(() => { location.hash = '#/overview?sample=1&media=p,vc&invdate=1'; });
-  await button(bar, 'Remove Include invalid dates filter').waitFor();
-  const photosWithCopies = button(bar, 'Media: Photos only · Virtual copies');
+  const photosWithCopies = button(bar, 'Media: Photos only · Virtual copies · Invalid dates');
   await photosWithCopies.waitFor();
   assert.deepEqual(await labels(), ['media']);
   assert.equal(await button(bar, 'Reset all filters').getAttribute('aria-disabled'), 'false');
@@ -4412,9 +4413,16 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   const picker = page.getByRole('dialog', { name: 'Media filter' });
   await picker.getByRole('checkbox', { name: /^Include virtual copies/, checked: true }).uncheck();
   await button(picker, 'Apply').press('Enter');
+  const withInvalidDates = button(bar, 'Media: Invalid dates');
+  await withInvalidDates.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await labels(), ['media']);
+  assert.equal(hash(page), '#/overview?sample=1&invdate=1');
+  await withInvalidDates.press('Enter');
+  await picker.getByRole('checkbox', { name: /^Include invalid dates/, checked: true }).uncheck();
+  await button(picker, 'Apply').press('Enter');
   await button(bar, 'Show filters').and(page.locator(':focus')).waitFor();
   assert.deepEqual(await labels(), ['years', 'camera']);
-  assert.equal(hash(page), '#/overview?sample=1&invdate=1');
+  assert.equal(hash(page), '#/overview?sample=1');
 });
 
 test('a lens class and a covered band have different labels, totals and links', async t => {
@@ -4427,12 +4435,142 @@ test('a lens class and a covered band have different labels, totals and links', 
     assert.equal(await trigger.locator('.sfd-field-label').innerText(), 'Lens Specs');
     assert.equal(await trigger.locator('.sfd-trigger-label').innerText(), prefix + ' ' + band);
     await trigger.press('Enter');
-    await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+    await page.getByText('Primary Focal Class (35mm equiv.)', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await button(page, 'Reset lens specs filter').click();
     await total(page, '3,415');
     assert.doesNotMatch(hash(page), /lfocal=|lcov=/);
   }
+});
+
+test('Lens Specs edits 35mm ranges and clears an actual focal length independently', async t => {
+  const range = '50–69 mm';
+  const params = new URLSearchParams({ sample: '1', fl: range, fl35: range });
+  const page = await start(t, '#/overview?' + params);
+  const picker = page.getByRole('dialog', { name: 'Lens Specs filter' });
+  const ranges = picker.getByRole('group', { name: 'Primary Focal Class (35mm equiv.)' });
+  const actual = picker.getByRole('group', { name: 'Actual Focal Length' });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  await button(bar, 'Lens Specs: 50–69 mm equiv. · Actual 50–69 mm').click();
+  await countedCheckbox(ranges, range).waitFor();
+  assert.equal(await countedCheckbox(ranges, range).isChecked(), true);
+  await actual.getByRole('checkbox', { name: range, exact: true }).uncheck();
+  await countedCheckbox(ranges, '35–49 mm').check();
+  await button(picker, 'Apply').click();
+  await button(bar, 'Lens Specs: 2 equiv. ranges').waitFor();
+  const applied = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(applied.get('fl'), null);
+  assert.equal(applied.get('fl35'), '35–49 mm,50–69 mm');
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await button(bar, 'Lens Specs: 2 equiv. ranges').click();
+  await ranges.waitFor();
+  assert.equal(await actual.count(), 0);
+});
+
+for (const [name, heading, heatmap] of [
+  ['focal length chart', /by Focal Length \(35mm\)$/, false],
+  ['focal length heatmap', /^Focal Length \(35mm\) × Aperture Heatmap$/, true],
+]) {
+  test(`Gear ${name} applies its 35mm range in Lens Specs`, async t => {
+    const page = await start(t, '#/gear?sample=1');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1440, height: 920 });
+    const plot = page.locator('section.card')
+      .filter({ has: page.getByRole('heading', { name: heading }) })
+      .locator('.chart-host');
+    await plot.scrollIntoViewIfNeeded();
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    const host = await plot.elementHandle();
+    const hit = await page.waitForFunction(({ host, core: { echarts }, heatmap }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const option = chart?.getOption();
+      const data = option?.series?.[0]?.data;
+      if (!data?.length || host.style.opacity !== '1' || !chart.getZr().animation.isFinished()) return false;
+
+      let column, row, count;
+      if (heatmap) {
+        const cells = data.map(item => item.value ?? item);
+        [column, row, count] = cells.reduce((largest, cell) => cell[2] > largest[2] ? cell : largest);
+      } else {
+        count = Math.max(...data);
+        column = data.indexOf(count);
+        row = count / 2;
+      }
+      if (!(count > 0)) return false;
+      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [column, row]);
+      return {
+        x, y, count,
+        focalLength: option.xAxis[0].data[column],
+        aperture: heatmap ? option.yAxis[0].data[row] : null,
+      };
+    }, { host, core, heatmap });
+    const { x, y, count, focalLength, aperture } = await hit.jsonValue();
+    await hit.dispose();
+    await host.dispose();
+    await core.dispose();
+
+    await plot.click({ position: { x, y } });
+    const filters = urlHash => new URLSearchParams(urlHash.split('?')[1]);
+    await page.waitForURL(url => filters(url.hash).get('fl35') === focalLength);
+    assert.equal(filters(hash(page)).get('ap'), aperture);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const bar = page.getByRole('search', { name: 'Catalog filters' });
+    const countLabel = count.toLocaleString('en-US');
+    await bar.locator('.filter-summary-count').getByText(new RegExp(`^${countLabel} of `)).waitFor();
+    await button(bar, `Lens Specs: ${focalLength} equiv.`).click();
+    const lens = page.getByRole('dialog', { name: 'Lens Specs filter' });
+    await lens.getByRole('checkbox', {
+      name: `${focalLength} ${countLabel}`, exact: true, checked: true,
+    }).waitFor();
+    await button(lens, 'Cancel').click();
+
+    if (heatmap) {
+      const exposure = page.getByRole('dialog', { name: 'Exposure filter' });
+      await button(bar, `Exposure: ${aperture}`).click();
+      const selected = countedCheckbox(exposureGroup(exposure, 'Shot Aperture'), aperture);
+      await selected.waitFor();
+      assert.equal(await selected.isChecked(), true);
+      await button(exposure, 'Cancel').click();
+
+      await button(bar, 'Reset lens specs filter').click();
+      await page.waitForURL(url => !filters(url.hash).has('fl35'));
+      assert.equal(filters(hash(page)).get('ap'), aperture);
+    }
+  });
+}
+
+test('Edit style keeps legacy single selections editable and intersects styles', async t => {
+  const url = '#/overview?sample=1&feat=hdr_edit';
+  const page = await start(t, url);
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const picker = page.getByRole('dialog', { name: 'Edits filter' });
+  const style = picker.getByRole('group', { name: 'Edit style' });
+  const hdr = style.getByRole('checkbox', { name: /^HDR Edit/ });
+  const bw = style.getByRole('checkbox', { name: /^B&W/ });
+  const trigger = button(bar, 'Edits: HDR Edit');
+  await trigger.click();
+  assert.equal(await picker.getByRole('checkbox', { name: /^HDR Edit/ }).count(), 1);
+  assert.equal(await hdr.isChecked(), true);
+  await button(picker, 'Apply').click();
+  assert.equal(hash(page), url);
+
+  await trigger.click();
+  await countedCheckbox(style, 'B&W').waitFor();
+  const count = (await bw.locator('..').locator('.sfd-count').innerText()).trim();
+  await bw.check();
+  await picker.getByText(count + ' matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  const applied = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(applied.get('feat'), 'hdr_edit');
+  assert.equal(applied.get('bw'), '1');
+  await total(page, count);
+  assert.equal(await bar.locator('.chip').count(), 0);
+
+  await button(bar, 'Edits: HDR Edit · B&W').click();
+  await hdr.uncheck();
+  await button(picker, 'Apply').click();
+  await button(bar, 'Edits: B&W').waitFor();
+  assert.equal(hash(page), '#/overview?sample=1&bw=1');
 });
 
 test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {

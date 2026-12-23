@@ -488,13 +488,13 @@ describe('sqlQueryBuilder', () => {
     expect(nativeViewSql).toContain('COALESCE(');
 
     const filters = createDefaultFilters();
-    filters.focalLength35mmBucket = '25–34 mm';
+    filters.focalLength35mmBuckets = ['25–34 mm', '35–49 mm'];
     filters.focalLengthBucket = '15–24 mm';
     filters.sensorFormats = ['Full Frame', 'APS-C'];
     filters.cameraTypes = ['Mirrorless'];
     filters.cameraMounts = ['Sony E'];
     const where = buildWhereClause(filters);
-    expect(where).toContain("focal_length_35mm_bucket = '25–34 mm'");
+    expect(where).toContain("focal_length_35mm_bucket IN ('25–34 mm', '35–49 mm')");
     expect(where).toContain("focal_length_bucket = '15–24 mm'");
     expect(where).toContain("sensor_format IN ('Full Frame', 'APS-C')");
     expect(where).toContain("camera_type IN ('Mirrorless')");

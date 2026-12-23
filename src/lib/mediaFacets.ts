@@ -6,6 +6,7 @@ export interface MediaFacetRow {
   shootName: string;
   isVideo: boolean;
   isVirtualCopy: boolean;
+  dateValid: boolean;
   clockReset: boolean;
   count: number;
 }
@@ -29,16 +30,17 @@ export function deriveMediaCounts(
   const formatCounts = new Map<string, number>();
   const mediaCounts: Record<MediaFilter, number> = { photos: 0, videos: 0, all: 0 };
   const showClockResets = canFilterClockResets(filters);
-  const excludesClockResets = filters.excludeInvalidDates && !filters.includeSuspectedClockResets;
   let suspectedClockResetCount = 0;
   let virtualCopyCount = 0;
+  let invalidDateCount = 0;
   let allVideoFormatCount = 0;
 
   for (const row of rows) {
     const media = row.isVideo ? 'videos' : 'photos';
     const matchesMedia = filters.media === 'all' || filters.media === media;
     const matchesCopyPolicy = !row.isVirtualCopy || !filters.excludeVirtualCopies;
-    const matchesClockPolicy = !row.clockReset || !excludesClockResets;
+    const matchesValidDatePolicy = row.dateValid && (!row.clockReset || filters.includeSuspectedClockResets);
+    const matchesDatePolicy = !filters.excludeInvalidDates || matchesValidDatePolicy;
 
     const matchesShoot = !filters.shootName || filters.shootName === row.shootName;
     const matchesFormat = !filters.fileFormatsMatchNone && (
@@ -48,7 +50,7 @@ export function deriveMediaCounts(
 
     // Each list omits its own selection but respects the other draft
     // choices. Keep eligible alternatives even when their count is zero.
-    if (matchesCopyPolicy && matchesClockPolicy) {
+    if (matchesCopyPolicy && matchesDatePolicy) {
       const count = matchesMedia ? row.count : 0;
       formatCounts.set(row.format, (formatCounts.get(row.format) ?? 0) + (matchesShoot ? count : 0));
       if (matchesShoot && row.isVideo) allVideoFormatCount += count;
@@ -59,9 +61,10 @@ export function deriveMediaCounts(
     }
 
     if (!matchesFormat || !matchesShoot) continue;
-    if (matchesCopyPolicy && matchesClockPolicy) mediaCounts[media] += row.count;
-    if (matchesMedia && matchesClockPolicy && row.isVirtualCopy) virtualCopyCount += row.count;
-    if (matchesMedia && matchesCopyPolicy && showClockResets && row.clockReset) {
+    if (matchesCopyPolicy && matchesDatePolicy) mediaCounts[media] += row.count;
+    if (matchesMedia && matchesDatePolicy && row.isVirtualCopy) virtualCopyCount += row.count;
+    if (matchesMedia && matchesCopyPolicy && !matchesValidDatePolicy) invalidDateCount += row.count;
+    if (matchesMedia && matchesCopyPolicy && showClockResets && row.dateValid && row.clockReset) {
       suspectedClockResetCount += row.count;
     }
   }
@@ -72,6 +75,6 @@ export function deriveMediaCounts(
   return {
     fileFormats: sortedOptions(formatCounts),
     shoots: sortedOptions(shootCounts),
-    mediaCounts, suspectedClockResetCount, virtualCopyCount,
+    mediaCounts, suspectedClockResetCount, virtualCopyCount, invalidDateCount,
   };
 }

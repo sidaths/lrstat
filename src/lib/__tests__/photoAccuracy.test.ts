@@ -60,7 +60,7 @@ it('combines exposure ranges within fields and intersects fields with focal leng
       ...selected, shutterBuckets: ['>1/500–1/125s', 'Unknown'],
     })).toBe(3);
     expect(await engine.queryFilterCount({
-      ...selected, focalLength35mmBucket: '50–69 mm',
+      ...selected, focalLength35mmBuckets: ['50–69 mm'],
     })).toBe(4);
 
     for (const key of ['apertureBucketsMatchNone', 'isoBucketsMatchNone', 'shutterBucketsMatchNone'] as const) {

@@ -63,10 +63,10 @@ describe('analytics on a small catalog', () => {
     expect(selected.matching).toBe(0);
     expect(selected.matching).toBe(await engine.queryFilterCount(filters));
     expect(await engine.queryFilterCount({
-      ...filters, shutterBuckets: [], focalLength35mmBucket: '50–69 mm',
+      ...filters, shutterBuckets: [], focalLength35mmBuckets: ['50–69 mm'],
     })).toBe(1);
     expect(await engine.queryFilterCount({
-      ...filters, shutterBuckets: [], focalLength35mmBucket: '35–49 mm',
+      ...filters, shutterBuckets: [], focalLength35mmBuckets: ['35–49 mm'],
     })).toBe(0);
   });
 

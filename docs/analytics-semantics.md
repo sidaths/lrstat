@@ -387,6 +387,26 @@ aperture in Lens Specs. A Gear chart click narrows its field to one range.
 The original single-range links still work. Multiple selections use the
 standard comma-separated lists in `iso`, `ap` and `shutter`.
 
+**Lens Specs → Primary Focal Class (35mm equiv.)** uses the same per-shot
+ranges as Gear's focal length chart and heatmap. Each shot matches one
+range. Selecting several ranges includes any of them. `fl35` accepts
+both single values and comma-separated lists. The heatmap also selects
+the shot aperture in Exposure. The lens summary groups each lens by its
+shots' equivalent ranges before counting optical attributes, so a zoom
+can contribute to several ranges without counting a shot twice.
+
+Older links may restrict the actual focal length (`fl`) or the optical
+class of the lens (`lfocal`). Lens Specs shows those selections only when
+present. Clearing them leaves the 35mm-equivalent selection intact.
+[Focal Coverage](#optical-specifications) still describes the lens's range.
+
+**Edits → Edit style** offers **HDR Edit** and **B&W**. Checking
+both requires both styles. The style choices also apply alongside the
+selected status or edit types. HDR Merge remains a separate edit type.
+Single-style links open in Edit style. Older selections that combine
+styles and other types as alternatives stay together under **Edit Types
+(any match)** so restoring them preserves the original results.
+
 Checkbox groups offer **All** before a search. It removes one field's
 restriction, including rows with no recorded value. Unticking the last
 choice also restores All for that field. For example, removing Japan from
@@ -452,10 +472,10 @@ use the same shorthand.
 
 The timestamp rules apply separately. **Media** shows the number each
 checkbox would add or remove given the other draft choices. Group file
-formats by shoot, media type, copy status and clock-reset status once, then
-recompute the draft in memory. A flagged copy qualifies only when both
-boxes are checked and contributes once. Apply commits all Media choices
-together as one filter.
+formats by shoot, media type, copy status, date validity and clock-reset
+status once, then recompute the draft in memory. A flagged copy qualifies
+only if both the copy policy and the date policy admit it. It contributes
+once. Apply commits all Media choices together as one filter.
 
 **Shoots / Folders** uses the same shoot name as Travel. If a relative path
 ends in a date folder such as `2026-05-03`, LRStat uses its parent when
@@ -479,8 +499,10 @@ The filter summary shows one icon per applied filter, in picker order.
 Use ` / ` between filters in both the row and its tooltip. A middle dot
 separates criteria within a picker, so `ISO 250–400 · f/4.5–5.6 / Picked`
 counts as two filters and shares one Exposure icon for ISO and aperture.
-A chart-only criterion counts separately unless a picker already represents
-it, as with an excluded camera. Editing a draft does not change the summary.
+Selections from charts or links appear in their matching pickers.
+Camera Models and Lenses each show the number of exclusions. Reopen the
+picker to undo an individual exclusion. Editing a draft leaves the applied
+summary unchanged.
 
 Collapsing the desktop panel leaves the applied summary, counts and
 Reset all available. Hide the extra filter controls with the pickers, but
@@ -495,8 +517,7 @@ Keep the pickers above the summary at every width. Pin the summary by
 default so active filters stay visible while browsing charts. Unpinning
 lasts until the panel unmounts. On phones the pinned
 row shows the applied labels. Show filters opens the full grid directly
-below the floating row so the buttons stay under the pointer. Include
-the chips for filters applied from charts, since some have no picker.
+below the floating row so the buttons stay under the pointer.
 Reuse the same controls and reserve their space in the page to keep the
 current chart in place and preserve draft selections.
 
@@ -1211,11 +1232,16 @@ Lightroom timestamps and follow the global filters.
 Dated views omit flagged videos by default. In **Media**, choosing
 **Videos only** or **Photos + Videos** reveals an unchecked option to
 include them (`resets=1`). Keep it available even with zero matches.
-Applying **Photos only** clears this choice. Reset clears both Media
-checkboxes. Included videos contribute to their recorded years, days,
-midnight hour and medians. Unrelated invalid dates stay excluded.
-A link including invalid dates (`invdate=1`) already includes flagged
-videos, so the checkbox is hidden.
+Applying **Photos only** clears this choice. Included videos contribute to
+their recorded years, days, midnight hour and medians. Unrelated invalid
+dates stay excluded.
+
+**Include invalid dates** (`invdate=1`) admits entries with missing or
+invalid capture dates. It also includes flagged videos when the selected
+media type includes videos, so Media hides the separate clock-reset
+checkbox. A capture date filter still requires a matching date. Reset
+restores the default date and copy exclusions.
+
 Whole-catalog counts and snapshot exports always retain these rows.
 
 ### Shutter speeds
@@ -1346,10 +1372,11 @@ An existing card or link can still name this retired axis. Ask for a
 replacement in Explorer before querying it. Substituting Lens Trait
 would change which entries count and could count the same entry twice.
 
-**Class** assigns a lens to one band using the geometric mean of its
-focal endpoints. **Covers** includes every band touched by its range.
-A zoom can cover Wide even when its primary class is Standard. For the
-actual setting of an exposure, use the focal length from the photo.
+Explorer's **Primary Focal Class** and saved lens classes assign a lens to
+one band using the geometric mean of its focal endpoints. **Focal Coverage**
+includes every band touched by its range. A zoom can cover Wide even when
+its optical class is Standard. The [Lens Specs filter](#filter-options)
+uses the 35mm-equivalent focal length of each shot for its range choices.
 
 Converter specifications describe the combined optical system when supported.
 For a rear teleconverter, reference generation requires an identified bare

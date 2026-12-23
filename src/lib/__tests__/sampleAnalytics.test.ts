@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { ExplorerChartConfig } from '../../types/photo';
+import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DuckDbEngine } from '../duckdbEngine';
@@ -371,6 +371,20 @@ describe('bundled sample snapshot', () => {
     expect((await engine.queryFilterOptions(defaults)).editCounts.features.lens_blur).toBe(blurred);
     const stats = await engine.queryDevelopStats({ ...defaults, editFeatures: ['lens_blur'] });
     expect(stats.total).toBe(blurred);
+  });
+
+  it('counts Edit style intersections and restores older style alternatives', async () => {
+    const styles = { hdr_edit: 278, bw: 187, both: 28 };
+    expect((await engine.queryFilterOptions(defaults)).editCounts.styles).toEqual(styles);
+    expect(await engine.queryFilterCount({ ...defaults, onlyHdr: true, onlyBw: true })).toBe(styles.both);
+    expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['hdr_edit', 'bw'] }))
+      .toBe(styles.hdr_edit + styles.bw - styles.both);
+    const linked = await engine.queryFilterOptions({ ...defaults, editFeatures: ['bw'] });
+    expect(linked.editCounts.styles).toEqual(styles);
+    expect(linked.editCounts.all).toBe(styles.bw);
+    const withMasks: GlobalFilters = { ...defaults, editFeatures: ['masks'] };
+    const counts = (await engine.queryFilterOptions(withMasks)).editCounts.styles;
+    expect(counts.both).toBe(await engine.queryFilterCount({ ...withMasks, onlyHdr: true, onlyBw: true }));
   });
 
   it.each([

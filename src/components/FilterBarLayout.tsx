@@ -162,7 +162,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       const docked = entry.boundingClientRect.bottom < 0;
       if (this.state.pinned && docked !== !!this.state.docked) {
         // Reserve the original space until the panel returns inline. If
-        // an edit removes the last chip, closing must not move the chart.
+        // the grid changes height, closing it must not move the chart.
         const inlineHeight = docked ? this.controls.current?.getBoundingClientRect().height ?? 0 : 0;
         const editing = !docked && this.state.dockExpansion !== null && !!this.openPicker();
         this.setState(state => ({

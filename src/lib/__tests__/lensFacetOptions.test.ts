@@ -8,8 +8,35 @@ import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
 const facets = [
   'lensTypes', 'lensSpeedClasses', 'lensApertureTypes',
-  'lensFocalClasses', 'lensFocalCoverages', 'lensTraits',
+  'focalLength35mmBuckets', 'lensFocalClasses', 'lensFocalCoverages', 'lensTraits',
 ] as const;
+
+it('counts equivalent ranges per capture, including multiple ranges on one zoom', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  const [photo] = createAnalyticsCatalog();
+  [28, 50, 52, null, 101].forEach((equivalent, index) => encoder.append({
+    ...photo, id: index + 1, lens_raw: index === 4 ? '100mm f/2' : '24-85mm f/2.8-4',
+    focal_length_35mm_raw: equivalent, focal_length: equivalent === null ? null : 35,
+  }));
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const zooms = { ...createDefaultFilters(), lensTypes: ['Zoom'] };
+    const selected = { ...zooms, focalLength35mmBuckets: ['25–34 mm', '50–69 mm'] };
+    const options = await engine.queryFilterOptions(selected);
+    expect(options.focalLength35mmBuckets).toEqual([
+      { value: '25–34 mm', count: 1 }, { value: '50–69 mm', count: 2 },
+      { value: '100–150 mm', count: 0 }, { value: 'Unknown', count: 1 },
+    ]);
+    expect(await engine.queryFilterCount(selected)).toBe(3);
+    expect(options.lensTypes).toContainEqual({ value: 'Zoom', count: 3 });
+    expect(await engine.queryFilterCount({ ...zooms, focalLength35mmBuckets: ['Unknown'] })).toBe(1);
+    const none = { ...zooms, focalLength35mmBucketsMatchNone: true };
+    expect(await engine.queryFilterCount(none)).toBe(0);
+    expect((await engine.queryFilterOptions(none)).focalLength35mmBuckets).toEqual(options.focalLength35mmBuckets);
+  } finally {
+    close();
+  }
+});
 
 it('counts each optical facet with its own selection removed and refreshes the same filter after Cleanup', async () => {
   const encoder = createPhotoArrowAccumulator();

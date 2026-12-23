@@ -68,7 +68,7 @@ export const EDIT_FEATURE_DEFS: readonly {
   { key: 'cropped', label: 'Cropped', column: 'is_cropped' },
   { key: 'masks', label: 'Masks', column: 'has_masks' },
   { key: 'ai_masks', label: 'AI Masks', column: 'has_ai_masks' },
-  { key: 'bw', label: 'Black & White', column: 'is_bw' },
+  { key: 'bw', label: 'B&W', column: 'is_bw' },
   { key: 'hdr_edit', label: 'HDR Edit', column: 'is_hdr' },
   { key: 'hdr_merge', label: 'HDR Merge', column: 'is_hdr_merge' },
   { key: 'pano', label: 'Panorama', column: 'is_pano' },
@@ -153,7 +153,6 @@ export function createDefaultFilters(): GlobalFilters {
     gps: 'all',
     colorLabels: [],
     colorLabelsMatchNone: false,
-    onlyEdited: false,
     editStatus: 'all',
     editFeatures: [],
     editFeaturesMatchNone: false,
@@ -165,7 +164,8 @@ export function createDefaultFilters(): GlobalFilters {
     excludeVirtualCopies: true,
     locationBounds: null,
     focalLengthBucket: null,
-    focalLength35mmBucket: null,
+    focalLength35mmBuckets: [],
+    focalLength35mmBucketsMatchNone: false,
     apertureBuckets: [],
     apertureBucketsMatchNone: false,
     isoBuckets: [],
@@ -686,6 +686,7 @@ const LENS_SPEC_FACETS = [
   { key: 'lensTypes', none: 'lensTypesMatchNone', column: 'lens_type' },
   { key: 'lensSpeedClasses', none: 'lensSpeedClassesMatchNone', column: 'lens_speed_class' },
   { key: 'lensApertureTypes', none: 'lensApertureTypesMatchNone', column: 'lens_aperture_type' },
+  { key: 'focalLength35mmBuckets', none: 'focalLength35mmBucketsMatchNone', column: 'focal_length_35mm_bucket' },
   { key: 'lensFocalClasses', none: 'lensFocalClassesMatchNone', column: 'lens_focal_class' },
   { key: 'lensFocalCoverages', none: 'lensFocalCoveragesMatchNone', column: 'lens_focal_classes', many: true },
   { key: 'lensTraits', none: 'lensTraitsMatchNone', column: 'lens_traits', many: true },
@@ -794,7 +795,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.colorLabels.length > 0) {
     clauses.push(`color_label IN (${filters.colorLabels.map(sqlQuote).join(', ')})`);
   }
-  if (filters.onlyEdited || filters.editStatus === 'edited') {
+  if (filters.editStatus === 'edited') {
     clauses.push('is_edited = TRUE');
   } else if (filters.editStatus === 'unedited') {
     clauses.push('is_edited = FALSE');
@@ -822,9 +823,6 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
   if (filters.focalLengthBucket) {
     clauses.push(`focal_length_bucket = ${sqlQuote(filters.focalLengthBucket)}`);
-  }
-  if (filters.focalLength35mmBucket) {
-    clauses.push(`focal_length_35mm_bucket = ${sqlQuote(filters.focalLength35mmBucket)}`);
   }
   if (filters.apertureBuckets.length > 0) {
     clauses.push(`aperture_bucket IN (${filters.apertureBuckets.map(sqlQuote).join(', ')})`);
@@ -859,20 +857,21 @@ export function buildFacetCondition(
 
 export function buildLensFacetOptionsSql(filters: GlobalFilters, baseScope: string): string {
   const photoCondition = buildFacetCondition(filters, LENS_SPEC_DEFAULTS);
-  const columns = LENS_SPEC_FACETS.map(facet =>
-    `COALESCE(lm.${facet.column}, ${'many' in facet ? '[]::VARCHAR[]' : "'Unknown'"}) AS ${facet.column}`);
+  const columns = LENS_SPEC_FACETS.map(facet => facet.key === 'focalLength35mmBuckets'
+    ? facet.column
+    : `COALESCE(lm.${facet.column}, ${'many' in facet ? '[]::VARCHAR[]' : "'Unknown'"}) AS ${facet.column}`);
   const optionRows = LENS_SPEC_FACETS.map(facet => {
     const value = 'many' in facet ? `UNNEST(${facet.column})` : facet.column;
     const requirements = lensSpecClauses(filters, facet.key).join(' AND ') || 'TRUE';
     return `SELECT '${facet.key}' AS facet, ${value} AS value,
       CASE WHEN ${requirements} THEN photo_count ELSE 0 END AS count FROM lens_facets`;
   });
-  // Count base photos once. All optical attributes are constant per scoped
-  // lens identity, so selected lenses and array membership can be counted
-  // on the small grouped result before the option totals are assembled.
+  // The 35mm equivalent can vary from shot to shot on the same lens.
+  // Group by both keys before expanding the optical attributes, so each
+  // facet still omits only its own selection in a single catalog pass.
   return `WITH lens_facet_counts AS (
-    SELECT lens_map_id, COUNT(*) FILTER (WHERE ${photoCondition}) AS photo_count
-    FROM photos_clean WHERE ${baseScope} GROUP BY lens_map_id
+    SELECT lens_map_id, focal_length_35mm_bucket, COUNT(*) FILTER (WHERE ${photoCondition}) AS photo_count
+    FROM photos_clean WHERE ${baseScope} GROUP BY lens_map_id, focal_length_35mm_bucket
   ), lens_facets AS MATERIALIZED (
     SELECT photo_count, ${columns.join(', ')}
     FROM lens_facet_counts LEFT JOIN lens_map lm USING (lens_map_id)

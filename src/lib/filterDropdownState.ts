@@ -7,7 +7,6 @@ export interface FilterOptionItem {
   count?: number;
   keywords?: string[];
   brands?: string[];
-  disabled?: boolean;
 }
 
 export interface RadioSectionConfig {
@@ -15,7 +14,6 @@ export interface RadioSectionConfig {
   kind: 'radio';
   label: string;
   defaultValue: string;
-  clearedValue?: string;
   options: FilterOptionItem[];
   alternativeToSectionIds?: string[];
   optionPageSize?: number;
@@ -28,6 +26,8 @@ export interface CheckboxSectionConfig {
   label: string;
   options: FilterOptionItem[];
   clearsRadioSectionIds?: string[];
+  /** Require an explicit choice when the search also matches another section. */
+  singleSectionSearch?: boolean;
   gear?: 'brand' | 'model';
   modelBrands?: ModelBrands;
   /** Removing this restriction can also include entries with no recorded value. */
@@ -274,24 +274,10 @@ function clearAlternativeRadios(
     if (sec?.kind === 'radio') {
       next[radioId] = {
         kind: 'radio',
-        value: sec.clearedValue ?? sec.defaultValue,
+        value: sec.defaultValue,
       };
     }
   }
-}
-
-function dedupeInOrder(values: Iterable<string>, validOrder?: readonly FilterOptionItem[]): string[] {
-  const set = new Set(values);
-  if (!validOrder) return Array.from(set);
-  const ordered: string[] = [];
-  for (const opt of validOrder) {
-    if (set.has(opt.value)) {
-      ordered.push(opt.value);
-      set.delete(opt.value);
-    }
-  }
-  for (const rem of set) ordered.push(rem);
-  return ordered;
 }
 
 export function selectRadioOption(
@@ -379,11 +365,17 @@ export function bulkUpdateShown(
     if (nextSet.size === existing.length) return value;
   }
 
+  // Keep display order and append any missing values from a saved filter.
+  const selected: string[] = [];
+  for (const option of sec.options) {
+    if (nextSet.delete(option.value)) selected.push(option.value);
+  }
+  selected.push(...nextSet);
   next[sec.id] = {
     ...(prev?.kind === 'checkbox' ? prev : {}),
     kind: 'checkbox',
-    mode: nextSet.size ? 'custom' : 'all',
-    selected: dedupeInOrder(nextSet, sec.options),
+    mode: selected.length ? 'custom' : 'all',
+    selected,
   };
   // Absorb models in the draft immediately so unticking a brand in
   // this same interaction cannot bring individual selections back.
@@ -612,11 +604,11 @@ export function resolveSearchEnter(
   const matchedRadios: { sectionId: string; optionValue: string }[] = [];
   for (const sec of sections) {
     if (sec.kind === 'checkbox') {
-      const items = sec.options.filter(opt => !opt.disabled && matchesSearch(opt, searchQuery));
+      const items = sec.options.filter(opt => matchesSearch(opt, searchQuery));
       if (items.length) matches.set(sec, items);
     } else if (sec.kind === 'radio') {
       for (const opt of sec.options) {
-        if (!opt.disabled && matchesSearch(opt, searchQuery)) {
+        if (matchesSearch(opt, searchQuery)) {
           matchedRadios.push({ sectionId: sec.id, optionValue: opt.value });
         }
       }
@@ -626,7 +618,17 @@ export function resolveSearchEnter(
   if (matches.size > 0) {
     // A search can find both a file format and a folder with the same name.
     if (matchedRadios.length > 0) return { applied: false, nextValue: currentDraft };
-    const gear = [...matches.keys()].some(sec => sec.gear);
+    const matchingSections = [...matches.keys()];
+    const gear = matchingSections.some(sec => sec.gear);
+    if (matches.size > 1 && !gear) {
+      if (matchingSections.some(sec => sec.singleSectionSearch)) {
+        return { applied: false, nextValue: currentDraft };
+      }
+      // A legacy edit type or lens class can share a value with another
+      // facet. Let the user choose which restriction to apply.
+      const values = [...matches.values()].flatMap(items => items.map(item => item.value));
+      if (new Set(values).size !== values.length) return { applied: false, nextValue: currentDraft };
+    }
     const next = gear ? createDefaultDropdownValue(sections) : { ...currentDraft };
     const matchedBrands = new Set<string>();
     for (const [sec, items] of matches) {

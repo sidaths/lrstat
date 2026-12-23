@@ -149,6 +149,50 @@ test('saves and loads filters on a small phone and shares the list with Compare'
   assert.equal(await observerB.locator('option:checked').textContent(), allPhotos);
 });
 
+test('restoring all former chip filters activates only their six panels', async t => {
+  const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' });
+  t.after(() => page.context().close());
+  await page.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort());
+  const filterKey = new URLSearchParams({
+    'cam.exclude': 'Canon EOS 5D Mark IV', 'lens.exclude': 'FE 35mm F1.4 ZA',
+    fl35: '25–34 mm', fl: '50–69 mm', hdr: '1', bw: '1', invdate: '1',
+    kw: 'golden hour', col: 'Travel Highlights', shoot: '2023.02 London',
+  }).toString();
+  await page.addInitScript(key => {
+    localStorage.setItem('lrstat.workspace.v1', JSON.stringify({
+      savedSelections: [{ id: 'trip', name: 'Trip', filterKey: key }],
+    }));
+  }, filterKey);
+  await page.goto(`${origin}/#/overview?sample=1`);
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  await bar.getByRole('button', { name: 'Saved filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Saved filters' });
+  await dialog.getByLabel('Load saved filters').selectOption({ label: 'Trip' });
+  await dialog.getByRole('button', { name: 'Apply filters', exact: true }).click();
+  await bar.getByText('6 active filters', { exact: true }).waitFor();
+  const active = bar.locator('.sfd-box.is-active');
+  const labels = [
+    'Camera Models: All cameras · 1 excluded',
+    'Lens Specs: 25–34 mm equiv. · Actual 50–69 mm',
+    'Lenses: All lenses · 1 excluded',
+    'Ratings & Tags: Keyword: golden hour · Collection: Travel Highlights',
+    'Edits: HDR Edit · B&W',
+    'Media: Invalid dates · Shoot: 2023.02 London',
+  ];
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 860 });
+    await bar.getByRole('button', { name: width === 320 ? 'Show filters' : 'Hide filters' }).waitFor();
+    assert.equal(await active.count(), labels.length);
+    for (const name of labels) await active.getByRole('button', { name, exact: true }).waitFor();
+    assert.equal(await bar.locator('.filter-chips, .chip').count(), 0);
+    assert.equal(await bar.locator('.filter-summary-values > span').count(), labels.length);
+  }
+  await bar.getByRole('button', { name: 'Reset all filters' }).click();
+  await page.waitForURL('**/#/overview?sample=1');
+  assert.equal(await active.count(), 0);
+});
+
 test('Compare keeps the latest selections when an earlier query finishes late', async t => {
   const page = await browser.newPage({
     locale: 'en-US', reducedMotion: 'reduce', serviceWorkers: 'block',

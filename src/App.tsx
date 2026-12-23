@@ -213,6 +213,9 @@ export function App() {
       if ('lensApertureTypes' in patch) {
         next.lensApertureTypesMatchNone = false;
       }
+      if ('focalLength35mmBuckets' in patch) {
+        next.focalLength35mmBucketsMatchNone = false;
+      }
       if ('lensFocalClasses' in patch) {
         next.lensFocalClassesMatchNone = false;
       }
@@ -244,11 +247,6 @@ export function App() {
       }
       if ('colorLabels' in patch) {
         next.colorLabelsMatchNone = false;
-      }
-      if ('onlyEdited' in patch) {
-        next.editStatus = 'all';
-        next.editFeatures = [];
-        next.editFeaturesMatchNone = false;
       }
       return { filters: next };
     });

@@ -36,7 +36,7 @@ it('encodes punctuation inside list atoms and preserves personal labels exactly'
   expect(roundTrip(hash)).toEqual(state);
 });
 
-it('retains population switches, mixed gear, chips, selections and explicit none', () => {
+it('retains population switches, mixed gear, selections and explicit none', () => {
   const state = createNavigation();
   Object.assign(state.filters, {
     yearFrom: 1948, yearTo: 2025, cameras: ['X'], cameraBrands: ['Y'],
@@ -48,7 +48,7 @@ it('retains population switches, mixed gear, chips, selections and explicit none
     ratings: [3, 5], picks: ['picked', 'rejected'], gps: 'with_gps', colorLabels: ['Red'],
     editStatus: 'edited', editFeatures: ['bw', 'masks'], onlyHdr: true, onlyBw: true,
     includeOfflineGps: false, includeSuspectedClockResets: true, excludeVirtualCopies: false,
-    focalLengthBucket: '50 mm', focalLength35mmBucket: '75 mm', apertureBuckets: ['f/4'],
+    focalLengthBucket: '50 mm', focalLength35mmBuckets: ['75 mm'], apertureBuckets: ['f/4'],
     isoBuckets: ['100'], shutterBuckets: ['1/250'],
   });
   expect(roundTrip(formatHash(state)).filters).toEqual(state.filters);
@@ -106,6 +106,20 @@ it('normalizes equivalent media lists and rejects a copy flag without a media ty
     expect(parseUrlState('#/overview?' + key).warning).toBe(true);
     expect(readSelectionFilters(key)).toBeNull();
   }
+});
+
+it('keeps individual 35mm links and saves multiple ranges independently of lens and actual focal classes', () => {
+  const single = 'fl35=50%E2%80%9369+mm';
+  const { filters } = roundTrip('#/gear?' + single);
+  expect(filters.focalLength35mmBuckets).toEqual(['50–69 mm']);
+  expect(readSelectionFilters(single)).toEqual(filters);
+  const multiple = roundTrip('#/gear?lfocal=Wide&fl35=25%E2%80%9334+mm,50%E2%80%9369+mm&fl=Unknown');
+  expect(multiple.filters).toMatchObject({
+    lensFocalClasses: ['Wide'], focalLength35mmBuckets: ['25–34 mm', '50–69 mm'], focalLengthBucket: 'Unknown',
+  });
+  expect(readSelectionFilters(filterKey(multiple.filters))).toEqual(multiple.filters);
+  expect(filterKey({ ...filters, focalLength35mmBucketsMatchNone: true })).toBe('none=fl35');
+  expect(readSelectionFilters('none=fl35&' + single)).toBeNull();
 });
 
 it('restores legacy single-bucket links and round trips multiple exposure ranges', () => {

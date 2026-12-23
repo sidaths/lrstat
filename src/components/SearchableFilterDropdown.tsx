@@ -51,10 +51,9 @@ type DraftOptions = (draft: FilterDropdownValue) => {
   warning?: string;
 };
 
-export interface SearchableFilterDropdownProps {
+interface SearchableFilterDropdownProps {
   id: string;
   label: string;
-  headerLabel?: string;
   defaultSummary: string;
   summary: string;
   sections: FilterSectionConfig[];
@@ -62,11 +61,8 @@ export interface SearchableFilterDropdownProps {
   deriveDraft?: DraftOptions;
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
-  onReset?: () => void;
   getDraftCount?: (draft: FilterDropdownValue) => Promise<number>;
-  searchable?: boolean;
-  searchPlaceholder?: string;
-  popoverWidth?: number;
+  searchPlaceholder: string;
 }
 
 interface PopoverCoords {
@@ -144,7 +140,6 @@ function AllOption({ label, count, active, onSelect }: {
 export function SearchableFilterDropdown({
   id,
   label,
-  headerLabel,
   defaultSummary,
   summary,
   sections: suppliedSections,
@@ -152,11 +147,8 @@ export function SearchableFilterDropdown({
   deriveDraft,
   value,
   onApply,
-  onReset,
   getDraftCount,
-  searchable = true,
-  searchPlaceholder = 'Search...',
-  popoverWidth = 360,
+  searchPlaceholder,
 }: SearchableFilterDropdownProps) {
   const { fallbackFocus, controlLocation, countsReady } = useContext(FilterControlsContext);
   const isHidden = controlLocation === 'hidden';
@@ -256,17 +248,6 @@ export function SearchableFilterDropdown({
     [onApply, restoreTriggerFocus]
   );
 
-  const handleInlineReset = () => {
-    setOpen(false);
-    setSearchQuery('');
-    if (onReset) {
-      onReset();
-    } else {
-      onApply(createDefaultDropdownValue(sections));
-    }
-    restoreTriggerFocus();
-  };
-
   const updatePosition = useCallback(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -280,7 +261,7 @@ export function SearchableFilterDropdown({
     const rect = el.getBoundingClientRect();
     const margin = 8;
     const gap = 6;
-    const width = Math.min(popoverWidth, Math.max(240, vw - margin * 2));
+    const width = 360;
 
     let left = rect.left;
     if (left + width > vw - margin) {
@@ -311,7 +292,7 @@ export function SearchableFilterDropdown({
         placement: 'bottom',
       });
     }
-  }, [popoverWidth]);
+  }, []);
 
   useLayoutEffect(() => {
     if (!open || controlLocation === 'hidden') return;
@@ -355,14 +336,7 @@ export function SearchableFilterDropdown({
         popoverRef.current?.focus({ preventScroll: true });
         return;
       }
-      if (searchable && searchInputRef.current) {
-        searchInputRef.current.focus({ preventScroll: true });
-      } else {
-        const firstFocusable = popoverRef.current?.querySelector<HTMLElement>(
-          'input, select, button:not([disabled])'
-        );
-        firstFocusable?.focus({ preventScroll: true });
-      }
+      searchInputRef.current?.focus({ preventScroll: true });
     });
 
     const onOutsidePress = (e: MouseEvent) => {
@@ -418,7 +392,7 @@ export function SearchableFilterDropdown({
       document.removeEventListener('click', onOutsidePress, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open, searchable]);
+  }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open]);
 
   useEffect(() => {
     if (!open || !getDraftCount || draftError) return;
@@ -495,8 +469,8 @@ export function SearchableFilterDropdown({
       ),
       expanded,
     });
-    const shownEnabledValues = queryActive
-      ? filteredOptions.filter(o => !o.disabled).map(o => o.value) : [];
+    const shownValues = queryActive
+      ? filteredOptions.map(o => o.value) : [];
 
     // Undoing a zero-count selection or exclusion can remove the focused row.
     const restoreListFocus = (control: HTMLElement) => {
@@ -525,14 +499,14 @@ export function SearchableFilterDropdown({
               <ChevronDown size={14} aria-hidden="true" />
             </button>
           )}
-          {queryActive && shownEnabledValues.length > 0 && (
+          {queryActive && shownValues.length > 0 && (
             <div className="sfd-bulk-actions">
               <button
                 type="button"
                 className="sfd-link-btn"
                 onClick={() =>
                   setDraft((prev) =>
-                    bulkUpdateShown(sections, prev, sec.id, shownEnabledValues, 'select')
+                    bulkUpdateShown(sections, prev, sec.id, shownValues, 'select')
                   )
                 }
               >
@@ -546,7 +520,7 @@ export function SearchableFilterDropdown({
                 className="sfd-link-btn"
                 onClick={() =>
                   setDraft((prev) =>
-                    bulkUpdateShown(sections, prev, sec.id, shownEnabledValues, 'deselect')
+                    bulkUpdateShown(sections, prev, sec.id, shownValues, 'deselect')
                   )
                 }
               >
@@ -574,7 +548,7 @@ export function SearchableFilterDropdown({
               <label className="sfd-option">
                 <input
                   type="checkbox"
-                  disabled={opt.disabled || covered}
+                  disabled={covered}
                   checked={checked}
                   onChange={event => {
                     if (opt.count === 0 && checked) restoreListFocus(event.currentTarget);
@@ -589,7 +563,7 @@ export function SearchableFilterDropdown({
                   <span className="sfd-count">{opt.count.toLocaleString()}</span>
                 )}
               </label>
-              {sec.gear === 'model' && !opt.disabled && (
+              {sec.gear === 'model' && (
                 <button
                   type="button"
                   className="sfd-link-btn"
@@ -602,18 +576,16 @@ export function SearchableFilterDropdown({
                   {isExcluded ? 'Excluded ×' : 'Exclude'}
                 </button>
               )}
-              {!opt.disabled && (
-                <button
-                  type="button"
-                  className="sfd-only-btn"
-                  aria-label={`Select only ${opt.label}`}
-                  onClick={() =>
-                    setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
-                  }
-                >
-                  (only)
-                </button>
-              )}
+              <button
+                type="button"
+                className="sfd-only-btn"
+                aria-label={`Select only ${opt.label}`}
+                onClick={() =>
+                  setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
+                }
+              >
+                (only)
+              </button>
             </div>
           ))}
         </div>
@@ -650,12 +622,10 @@ export function SearchableFilterDropdown({
         title={isActive ? `${label}: ${summary} (default: ${defaultSummary})` : `${label}: ${summary}`}
         onClick={() => (open ? closeDiscard(false) : openPopover())}
       >
-        {headerLabel && (
-          <span className="sfd-field-label">
-            <GlobalFilterIcon id={id} />
-            {headerLabel}
-          </span>
-        )}
+        <span className="sfd-field-label">
+          <GlobalFilterIcon id={id} />
+          {label}
+        </span>
         <span className="sfd-trigger-label">{summary}</span>
       </button>
 
@@ -665,7 +635,7 @@ export function SearchableFilterDropdown({
           className="sfd-reset-btn"
           aria-label={`Reset ${label.toLowerCase()} filter`}
           title={`Reset ${label.toLowerCase()} filter`}
-          onClick={handleInlineReset}
+          onClick={() => commitAndClose(createDefaultDropdownValue(sections))}
         >
           <ResetArrowIcon />
         </button>
@@ -695,31 +665,29 @@ export function SearchableFilterDropdown({
                 className={`sfd-popover sfd-placement-${coords.placement}`}
                 style={popoverStyle}
               >
-            {searchable && (
-              <div className="sfd-search-wrap">
-                <Search size={14} className="sfd-search-icon" aria-hidden="true" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  className="sfd-search-input"
-                  value={searchQuery}
-                  onChange={(e) => changeSearch(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder={searchPlaceholder}
-                  aria-label={`Search ${label.toLowerCase()} options`}
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className="sfd-search-clear"
-                    aria-label="Clear search"
-                    onClick={clearSearch}
-                  >
-                    <X size={13} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="sfd-search-wrap">
+              <Search size={14} className="sfd-search-icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                className="sfd-search-input"
+                value={searchQuery}
+                onChange={(e) => changeSearch(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder={searchPlaceholder}
+                aria-label={`Search ${label.toLowerCase()} options`}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="sfd-search-clear"
+                  aria-label="Clear search"
+                  onClick={clearSearch}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
+            </div>
 
             <div ref={bodyRef} className="sfd-body">
               {gear && !queryActive && (
@@ -772,7 +740,6 @@ export function SearchableFilterDropdown({
                                   type="radio"
                                   name={`${popoverId}-${sec.id}`}
                                   value={opt.value}
-                                  disabled={opt.disabled}
                                   checked={selectedVal === opt.value}
                                   onChange={() =>
                                     setDraft((prev) =>
@@ -787,7 +754,7 @@ export function SearchableFilterDropdown({
                                   <span className="sfd-count">{opt.count.toLocaleString()}</span>
                                 )}
                               </label>
-                              {!opt.disabled && sec.showOnlyAction !== false && (
+                              {sec.showOnlyAction !== false && (
                                 <button
                                   type="button"
                                   className="sfd-only-btn"
@@ -1064,5 +1031,5 @@ export function SearchableFilterDropdown({
     </div>
   );
 
-  return headerLabel ? <div className="sfd-field">{boxElement}</div> : boxElement;
+  return <div className="sfd-field">{boxElement}</div>;
 }

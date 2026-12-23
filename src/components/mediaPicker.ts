@@ -20,7 +20,8 @@ function mediaSummary(filters: GlobalFilters) {
   const parts = [];
   if (filters.media !== 'photos' || !filters.excludeVirtualCopies) parts.push(mediaLabels[filters.media]);
   if (!filters.excludeVirtualCopies) parts.push('Virtual copies');
-  if (filters.includeSuspectedClockResets) parts.push('Clock resets');
+  if (!filters.excludeInvalidDates) parts.push('Invalid dates');
+  else if (filters.includeSuspectedClockResets) parts.push('Clock resets');
   if (filters.fileFormatsMatchNone) parts.push('No formats (0)');
   else if (filters.fileFormats.length === 1) parts.push(formatLabel(filters.fileFormats[0]));
   else if (filters.fileFormats.length > 1) parts.push(`${filters.fileFormats.length} formats`);
@@ -32,25 +33,30 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
   const value: FilterDropdownValue = {
     media: { kind: 'radio', value: filters.media },
     copies: { kind: 'toggle', checked: !filters.excludeVirtualCopies },
+    invalidDates: { kind: 'toggle', checked: !filters.excludeInvalidDates },
     clockResets: { kind: 'toggle', checked: filters.includeSuspectedClockResets },
     formats: checkboxValue(filters.fileFormats, filters.fileFormatsMatchNone),
     shoots: { kind: 'radio', value: filters.shootName ?? '' },
   };
 
-  function apply(draft: FilterDropdownValue): GlobalFilters {
-    const { media, copies, clockResets } = draft;
+  function readDraft(draft: FilterDropdownValue): GlobalFilters {
+    const { media, copies, invalidDates, clockResets } = draft;
     const { selected, matchNone } = resolveCheckbox(draft.formats);
-    const next: GlobalFilters = {
+    return {
       ...filters,
       media: media?.kind === 'radio' ? (media.value as MediaFilter) : 'photos',
       excludeVirtualCopies: !(copies?.kind === 'toggle' && copies.checked),
+      excludeInvalidDates: !(invalidDates?.kind === 'toggle' && invalidDates.checked),
       includeSuspectedClockResets: clockResets?.kind === 'toggle' && clockResets.checked,
       fileFormats: selected,
       fileFormatsMatchNone: matchNone,
       shootName: resolveCatalogRadio(draft.shoots),
     };
-    if (!canFilterClockResets(next)) next.includeSuspectedClockResets = false;
-    return next;
+  }
+
+  function apply(draft: FilterDropdownValue): GlobalFilters {
+    const next = readDraft(draft);
+    return canFilterClockResets(next) ? next : { ...next, includeSuspectedClockResets: false };
   }
 
   function sectionsFor(next: GlobalFilters, counts: ReturnType<typeof deriveMediaCounts>) {
@@ -64,6 +70,10 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
       {
         id: 'copies', kind: 'toggle', optionLabel: 'Include virtual copies', defaultChecked: false,
         count: countsReady ? counts.virtualCopyCount : undefined,
+      },
+      {
+        id: 'invalidDates', kind: 'toggle', optionLabel: 'Include invalid dates', defaultChecked: false,
+        count: countsReady ? counts.invalidDateCount : undefined,
       },
     ];
     if (canFilterClockResets(next)) {
@@ -87,7 +97,9 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
   }
 
   function deriveDraft(draft: FilterDropdownValue) {
-    const next = apply(draft);
+    // Until Apply, keep the previous clock choice available if the date
+    // policy changes back. Including invalid dates supersedes it.
+    const next = readDraft(draft);
     // A legacy "All video formats" choice remains available until Apply,
     // even if the draft has just unchecked it.
     const counts = deriveMediaCounts(options.mediaFacetRows, next, filters.fileFormats.includes(ALL_VIDEO_FORMATS));

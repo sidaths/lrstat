@@ -104,10 +104,11 @@ const lists = {
   ltype: 'lensTypes', lspeed: 'lensSpeedClasses', laptype: 'lensApertureTypes',
   lfocal: 'lensFocalClasses', lcov: 'lensFocalCoverages', ltrait: 'lensTraits',
   country: 'countries', color: 'colorLabels', file: 'fileFormats',
+  fl35: 'focalLength35mmBuckets',
   ap: 'apertureBuckets', iso: 'isoBuckets', shutter: 'shutterBuckets',
 } as const;
-const chips = {
-  fl35: 'focalLength35mmBucket', fl: 'focalLengthBucket',
+const singleValues = {
+  fl: 'focalLengthBucket',
   kw: 'keyword', col: 'collection', shoot: 'shootName',
 } as const;
 const matchNone = {
@@ -118,6 +119,7 @@ const matchNone = {
   lcov: 'lensFocalCoveragesMatchNone', ltrait: 'lensTraitsMatchNone',
   country: 'countriesMatchNone', file: 'fileFormatsMatchNone', r: 'ratingsMatchNone',
   pick: 'picksMatchNone', color: 'colorLabelsMatchNone', feat: 'editFeaturesMatchNone',
+  fl35: 'focalLength35mmBucketsMatchNone',
   ap: 'apertureBucketsMatchNone', iso: 'isoBucketsMatchNone', shutter: 'shutterBucketsMatchNone',
 } as const;
 const cleanupKeys = {
@@ -158,7 +160,7 @@ function writeFilters(q: Writer, f: GlobalFilters) {
     q.set('y', f.yearFrom === f.yearTo ? String(f.yearFrom) : (f.yearFrom ?? '') + '-' + (f.yearTo ?? ''));
   }
   for (const [key, field] of Object.entries(lists)) {
-    if ((key === 'ap' || key === 'iso' || key === 'shutter') && f[matchNone[key]]) continue;
+    if ((key === 'fl35' || key === 'ap' || key === 'iso' || key === 'shutter') && f[matchNone[key]]) continue;
     q.list(key, f[field]);
   }
   if (f.gps !== 'all') q.set('gps', f.gps === 'with_gps' ? 'yes' : 'no');
@@ -167,7 +169,7 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   if (f.minRating) q.set('r', f.minRating + '-');
   else q.list('r', f.ratings.map(String));
   q.list('pick', f.pick === 'all' ? f.picks : [f.pick]);
-  if (f.onlyEdited || f.editStatus === 'edited') q.set('edit', 'yes');
+  if (f.editStatus === 'edited') q.set('edit', 'yes');
   else if (f.editStatus === 'unedited') q.set('edit', 'no');
   q.list('feat', f.editFeatures);
   if (f.onlyHdr) q.set('hdr', '1');
@@ -183,7 +185,7 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   }
   if (!f.excludeInvalidDates) q.set('invdate', '1');
   if (f.includeSuspectedClockResets) q.set('resets', '1');
-  for (const [key, field] of Object.entries(chips)) q.set(key, f[field]);
+  for (const [key, field] of Object.entries(singleValues)) q.set(key, f[field]);
   q.list('none', Object.entries(matchNone).filter(([, field]) => f[field]).map(([key]) => key));
 }
 
@@ -489,7 +491,7 @@ function readFilters(q: Reader): GlobalFilters {
     f.includeSuspectedClockResets = false;
     q.warning = true;
   }
-  for (const [key, field] of Object.entries(chips)) f[field] = q.one(key);
+  for (const [key, field] of Object.entries(singleValues)) f[field] = q.one(key);
   return f;
 }
 

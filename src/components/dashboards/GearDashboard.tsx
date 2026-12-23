@@ -528,7 +528,7 @@ export function GearDashboard({
         headerRight={
           <ChartViewSwitch config={focalConfig} ariaLabel="Focal length view" onSelect={index => onSelectView?.('focal', index)} />
         }
-        onPointClick={(p) => onCrossFilter({ focalLength35mmBucket: p.name })}
+        onPointClick={(p) => onCrossFilter({ focalLength35mmBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(focalConfig)}
       />
 
@@ -614,7 +614,7 @@ export function GearDashboard({
             const fl = heatmap.focalLengths[Number(p.value[0])];
             const ap = heatmap.apertures[Number(p.value[1])];
             if (fl && ap) {
-              onCrossFilter({ focalLength35mmBucket: fl, apertureBuckets: [ap] });
+              onCrossFilter({ focalLength35mmBuckets: [fl], apertureBuckets: [ap] });
             }
           }
         }}

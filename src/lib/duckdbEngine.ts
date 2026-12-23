@@ -43,6 +43,7 @@ import { validDevelopTool } from './explorerRules';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
+import { singleFeatureStyle } from './editStyles';
 import {
   DEVELOP_HISTORY_AVAILABLE_SQL, STANDARD_EDIT_GAP_SECONDS, buildDevelopActivityQuery, collectDevelopActivity,
   type DevelopActivity, type DevelopActivityRow,
@@ -60,7 +61,7 @@ import {
   type CameraValue,
   type CameraRenamePreview,
 } from './cameraPreview';
-import { SENSOR_FORMAT_ORDER } from './exifFormat';
+import { FOCAL_LENGTH_BUCKET_ORDER, SENSOR_FORMAT_ORDER } from './exifFormat';
 import type { ExposureDistributionRow } from './exposureFacets';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
@@ -254,6 +255,7 @@ export interface FilterOptions {
   lensTypes: { value: string; count: number }[];
   lensSpeedClasses: { value: string; count: number }[];
   lensApertureTypes: { value: string; count: number }[];
+  focalLength35mmBuckets: { value: string; count: number }[];
   lensFocalClasses: { value: string; count: number }[];
   lensFocalCoverages: { value: string; count: number }[];
   lensTraits: { value: string; count: number }[];
@@ -268,6 +270,7 @@ export interface FilterOptions {
     offlineGps: number;
   };
   mediaFacetRows: readonly MediaFacetRow[];
+  invalidDateCount: number;
   mediaCounts: Record<MediaFilter, number>;
   /** Eligible items by media after catalogue-wide date, clock and copy exclusions. */
   mediaTotals: Record<MediaFilter, number>;
@@ -282,6 +285,7 @@ export interface FilterOptions {
     edited: number;
     unedited: number;
     features: Record<EditFeatureKey, number>;
+    styles: { hdr_edit: number; bw: number; both: number };
   };
 }
 
@@ -293,6 +297,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     totalCount: 0,
     suspectedClockResetCount: 0,
     virtualCopyCount: 0,
+    invalidDateCount: 0,
     years: [],
     minDate: null,
     maxDate: null,
@@ -306,6 +311,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     lensTypes: [],
     lensSpeedClasses: [],
     lensApertureTypes: [],
+    focalLength35mmBuckets: [],
     lensFocalClasses: [],
     lensFocalCoverages: [],
     lensTraits: [],
@@ -319,7 +325,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     mediaTotals: { photos: 0, videos: 0, all: 0 },
     ratingCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     pickCounts: { picked: 0, unflagged: 0, rejected: 0 },
-    editCounts: { all: 0, edited: 0, unedited: 0, features },
+    editCounts: { all: 0, edited: 0, unedited: 0, features, styles: { hdr_edit: 0, bw: 0, both: 0 } },
   };
 }
 
@@ -1458,15 +1464,20 @@ export class DuckDbEngine {
         colorLabels: [],
         colorLabelsMatchNone: false,
       });
+      const legacyStyle = singleFeatureStyle(filters);
       const editCond = buildFacetCondition(filters, {
-        onlyEdited: false,
         editStatus: 'all',
         editFeatures: [],
         editFeaturesMatchNone: false,
+        onlyHdr: filters.onlyHdr || legacyStyle === 'hdr_edit',
+        onlyBw: filters.onlyBw || legacyStyle === 'bw',
       });
-      // Keep rows that the Media draft can bring back. The date validity
-      // policy still applies to the whole distribution.
-      const mediaScope = filters.excludeInvalidDates ? 'date_valid = TRUE' : 'TRUE';
+      const styleCond = buildFacetCondition(filters, {
+        onlyHdr: false,
+        onlyBw: false,
+        editFeatures: legacyStyle ? [] : filters.editFeatures,
+      });
+      // Keep every row the Media draft can bring back.
       const mediaCond = buildFacetCondition(filters, {
         media: 'all',
         excludeInvalidDates: false,
@@ -1527,10 +1538,11 @@ export class DuckDbEngine {
         ),
         this.facetRows<MediaFacetRow>(
           `SELECT file_format AS format, shoot_name AS shootName, is_video AS isVideo,
-                  is_virtual_copy AS isVirtualCopy, suspected_clock_reset AS clockReset,
+                  is_virtual_copy AS isVirtualCopy, date_valid AS dateValid,
+                  suspected_clock_reset AS clockReset,
                   COUNT(*) FILTER (WHERE ${mediaCond}) AS count
-           FROM photos_clean WHERE ${mediaScope}
-           GROUP BY file_format, shoot_name, is_video, is_virtual_copy, suspected_clock_reset`,
+           FROM photos_clean
+           GROUP BY file_format, shoot_name, is_video, is_virtual_copy, date_valid, suspected_clock_reset`,
           'filterOpts:fileFormats'
         ),
         this.facetRows<{ value: string; count: number }>(
@@ -1558,6 +1570,9 @@ export class DuckDbEngine {
           SUM(CASE WHEN (${pickCond}) AND pick = -1 THEN 1 ELSE 0 END) AS pick_rejected,
           SUM(CASE WHEN (${editCond}) AND is_edited THEN 1 ELSE 0 END) AS edited_count,
           SUM(CASE WHEN (${editCond}) AND NOT is_edited THEN 1 ELSE 0 END) AS unedited_count,
+          COUNT(*) FILTER (WHERE (${styleCond}) AND is_hdr) AS style_hdr,
+          COUNT(*) FILTER (WHERE (${styleCond}) AND is_bw) AS style_bw,
+          COUNT(*) FILTER (WHERE (${styleCond}) AND is_hdr AND is_bw) AS style_both,
           ${featureSelectSql}
         FROM photos_clean
         WHERE ${baseScope}
@@ -1621,6 +1636,7 @@ export class DuckDbEngine {
         lensTypes: sortByCanonicalOrder(lensOptions('lensTypes'), LENS_TYPE_ORDER),
         lensSpeedClasses: sortByCanonicalOrder(lensOptions('lensSpeedClasses'), LENS_SPEED_ORDER),
         lensApertureTypes: sortByCanonicalOrder(lensOptions('lensApertureTypes'), LENS_APERTURE_TYPE_ORDER),
+        focalLength35mmBuckets: sortByCanonicalOrder(lensOptions('focalLength35mmBuckets'), FOCAL_LENGTH_BUCKET_ORDER),
         lensFocalClasses: sortByCanonicalOrder(lensOptions('lensFocalClasses'), LENS_FOCAL_CLASS_ORDER),
         lensFocalCoverages: sortByCanonicalOrder(lensOptions('lensFocalCoverages'), LENS_FOCAL_CLASS_ORDER),
         lensTraits: lensOptions('lensTraits'),
@@ -1657,6 +1673,7 @@ export class DuckDbEngine {
           edited: editedCount,
           unedited: uneditedCount,
           features,
+          styles: { hdr_edit: Number(s.style_hdr ?? 0), bw: Number(s.style_bw ?? 0), both: Number(s.style_both ?? 0) },
         },
       };
     });

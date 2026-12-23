@@ -1,5 +1,4 @@
 import { useCallback, useId, useMemo } from 'react';
-import { X } from 'lucide-react';
 import {
   formatActiveFilterMergeWarning,
   type FilterGain,
@@ -16,14 +15,12 @@ import {
   type FilterDropdownValue,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
-import { createDefaultFilters, EDIT_FEATURE_DEFS } from '../lib/sqlQueryBuilder';
+import { createDefaultFilters } from '../lib/sqlQueryBuilder';
 import {
   createDateFilters, formatDateFilter, formatIsoYear, yearSetFilter,
 } from '../lib/dateFilters';
 import { formatBoundsShort } from '../lib/gpsMapUtils';
 import type {
-  EditFeatureKey,
-  EditStatusFilter,
   GlobalFilters,
   GpsFilter,
   PickFilter,
@@ -31,6 +28,7 @@ import type {
 import { ExposureFilter, exposureSummary } from './ExposureFilter';
 import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
 import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
+import { editPicker } from './editPicker';
 import { mediaPicker } from './mediaPicker';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 
@@ -89,9 +87,8 @@ function gearPicker(
   if (brands.length) parts.push(brands.length === 1 ? brands[0] : `${brands.length} brands`);
   if (models.length) parts.push(models.length === 1 ? models[0] : `${models.length} ${noun}`);
   const defaultSummary = gear === 'camera' ? 'All cameras' : 'All lenses';
-  const included = parts.join(' + ') || defaultSummary;
-  const summary = matchNone ? `No ${noun} (0)`
-    : excluded.length ? `${included} · ${excluded.length} excluded` : included;
+  const included = matchNone ? `No ${noun} (0)` : parts.join(' + ') || defaultSummary;
+  const summary = excluded.length ? `${included} · ${excluded.length} excluded` : included;
   return { sections, value, summary, defaultSummary };
 }
 
@@ -172,7 +169,6 @@ export function GlobalFilterBar({
   onDismissCleanupMergeImpact,
 }: GlobalFilterBarProps) {
   const controlsId = useId();
-  const patch = (partial: Partial<GlobalFilters>) => onChange({ ...filters, ...partial });
 
   // 1. Dates
   const dateSections = useMemo<FilterSectionConfig[]>(
@@ -322,7 +318,7 @@ export function GlobalFilterBar({
     filters.sensorFormatsMatchNone,
   ]);
 
-  // 3. Lens Specs (Lens Type + Max Aperture + Aperture Type + Primary Focal Class + Focal Coverage + Special Traits)
+  // 3. Lens Specs
   const lensSpecsSections = useMemo<FilterSectionConfig[]>(
     () => [
       {
@@ -359,16 +355,28 @@ export function GlobalFilterBar({
         })),
       },
       {
-        id: 'lensFocalClasses',
+        id: 'focalLength35mmBuckets',
         kind: 'checkbox',
-        label: 'Primary Focal Class',
-        unrestricted: { label: 'All focal classes' },
-        options: options.lensFocalClasses.map((o) => ({
-          value: o.value,
-          label: o.value,
-          count: o.count,
-        })),
+        label: 'Primary Focal Class (35mm equiv.)',
+        unrestricted: { label: 'All 35mm-equivalent ranges' },
+        options: options.focalLength35mmBuckets.map(o => ({ ...o, label: o.value })),
       },
+      ...(filters.lensFocalClasses.length || filters.lensFocalClassesMatchNone ? [{
+        id: 'lensFocalClasses',
+        kind: 'checkbox' as const,
+        label: 'Saved Primary Lens Class',
+        unrestricted: { label: 'All lens classes' },
+        options: options.lensFocalClasses
+          .filter(o => filters.lensFocalClasses.includes(o.value))
+          .map(o => ({ ...o, label: o.value })),
+      }] : []),
+      ...(filters.focalLengthBucket ? [{
+        id: 'focalLengthBucket',
+        kind: 'toggle' as const,
+        label: 'Actual Focal Length',
+        optionLabel: filters.focalLengthBucket,
+        defaultChecked: false,
+      }] : []),
       {
         id: 'lensFocalCoverages',
         kind: 'checkbox',
@@ -393,6 +401,10 @@ export function GlobalFilterBar({
       },
     ],
     [
+      filters.focalLengthBucket,
+      filters.lensFocalClasses,
+      filters.lensFocalClassesMatchNone,
+      options.focalLength35mmBuckets,
       options.lensApertureTypes,
       options.lensFocalClasses,
       options.lensFocalCoverages,
@@ -407,11 +419,16 @@ export function GlobalFilterBar({
       lensTypes: checkboxValue(filters.lensTypes, filters.lensTypesMatchNone),
       lensSpeedClasses: checkboxValue(filters.lensSpeedClasses, filters.lensSpeedClassesMatchNone),
       lensApertureTypes: checkboxValue(filters.lensApertureTypes, filters.lensApertureTypesMatchNone),
+      focalLength35mmBuckets: checkboxValue(filters.focalLength35mmBuckets, filters.focalLength35mmBucketsMatchNone),
+      focalLengthBucket: { kind: 'toggle', checked: Boolean(filters.focalLengthBucket) },
       lensFocalClasses: checkboxValue(filters.lensFocalClasses, filters.lensFocalClassesMatchNone),
       lensFocalCoverages: checkboxValue(filters.lensFocalCoverages, filters.lensFocalCoveragesMatchNone),
       lensTraits: checkboxValue(filters.lensTraits, filters.lensTraitsMatchNone),
     };
   }, [
+    filters.focalLength35mmBuckets,
+    filters.focalLength35mmBucketsMatchNone,
+    filters.focalLengthBucket,
     filters.lensApertureTypes,
     filters.lensApertureTypesMatchNone,
     filters.lensFocalClasses,
@@ -430,6 +447,8 @@ export function GlobalFilterBar({
     const lt = resolveCheckbox(draft.lensTypes);
     const ls = resolveCheckbox(draft.lensSpeedClasses);
     const la = resolveCheckbox(draft.lensApertureTypes);
+    const equivalent = resolveCheckbox(draft.focalLength35mmBuckets);
+    const actual = draft.focalLengthBucket;
     const lf = resolveCheckbox(draft.lensFocalClasses);
     const lc = resolveCheckbox(draft.lensFocalCoverages);
     const tr = resolveCheckbox(draft.lensTraits);
@@ -441,6 +460,9 @@ export function GlobalFilterBar({
       lensSpeedClassesMatchNone: ls.matchNone,
       lensApertureTypes: la.selected,
       lensApertureTypesMatchNone: la.matchNone,
+      focalLength35mmBuckets: equivalent.selected,
+      focalLength35mmBucketsMatchNone: equivalent.matchNone,
+      focalLengthBucket: actual?.kind === 'toggle' && actual.checked ? filters.focalLengthBucket : null,
       lensFocalClasses: lf.selected,
       lensFocalClassesMatchNone: lf.matchNone,
       lensFocalCoverages: lc.selected,
@@ -455,6 +477,7 @@ export function GlobalFilterBar({
       filters.lensTypesMatchNone ||
       filters.lensSpeedClassesMatchNone ||
       filters.lensApertureTypesMatchNone ||
+      filters.focalLength35mmBucketsMatchNone ||
       filters.lensFocalClassesMatchNone ||
       filters.lensFocalCoveragesMatchNone ||
       filters.lensTraitsMatchNone
@@ -468,14 +491,20 @@ export function GlobalFilterBar({
     else if (filters.lensSpeedClasses.length > 1) parts.push(`${filters.lensSpeedClasses.length} speeds`);
     if (filters.lensApertureTypes.length === 1) parts.push(filters.lensApertureTypes[0]);
     else if (filters.lensApertureTypes.length > 1) parts.push(`${filters.lensApertureTypes.length} aperture types`);
+    if (filters.focalLength35mmBuckets.length === 1) parts.push(`${filters.focalLength35mmBuckets[0]} equiv.`);
+    else if (filters.focalLength35mmBuckets.length > 1) parts.push(`${filters.focalLength35mmBuckets.length} equiv. ranges`);
+    if (filters.focalLengthBucket) parts.push(`Actual ${filters.focalLengthBucket}`);
     if (filters.lensFocalClasses.length === 1) parts.push(`Class ${filters.lensFocalClasses[0]}`);
-    else if (filters.lensFocalClasses.length > 1) parts.push(`${filters.lensFocalClasses.length} classes`);
+    else if (filters.lensFocalClasses.length > 1) parts.push(`${filters.lensFocalClasses.length} lens classes`);
     if (filters.lensFocalCoverages.length === 1) parts.push(`Covers ${filters.lensFocalCoverages[0]}`);
     else if (filters.lensFocalCoverages.length > 1) parts.push(`Covers ${filters.lensFocalCoverages.length} bands`);
     if (filters.lensTraits.length === 1) parts.push(filters.lensTraits[0]);
     else if (filters.lensTraits.length > 1) parts.push(`${filters.lensTraits.length} traits`);
     return parts.length > 0 ? parts.join(' · ') : 'All specs';
   }, [
+    filters.focalLength35mmBuckets,
+    filters.focalLength35mmBucketsMatchNone,
+    filters.focalLengthBucket,
     filters.lensApertureTypes,
     filters.lensApertureTypesMatchNone,
     filters.lensFocalClasses,
@@ -816,135 +845,17 @@ export function GlobalFilterBar({
     filters.ratingsMatchNone,
   ]);
 
-  // 6. Edits (Alternative sections: Edit status radio OR specific edit types)
-  const editSections = useMemo<FilterSectionConfig[]>(
-    () => [
-      {
-        id: 'status',
-        kind: 'radio',
-        label: 'Edit Status',
-        defaultValue: 'all',
-        clearedValue: 'all',
-        alternativeToSectionIds: ['features'],
-        options: [
-          { value: 'all', label: 'All items', count: options.editCounts.all },
-          { value: 'edited', label: 'Edited', count: options.editCounts.edited },
-          {
-            value: 'unedited',
-            label: 'Not edited',
-            count: options.editCounts.unedited,
-            keywords: ['unedited', 'untouched'],
-          },
-        ],
-      },
-      {
-        id: 'features',
-        kind: 'checkbox',
-        label: 'Edit Types',
-        unrestricted: { label: 'All edit types' },
-        clearsRadioSectionIds: ['status'],
-        options: EDIT_FEATURE_DEFS.map((d) => ({
-          value: d.key,
-          label: d.label,
-          count: options.editCounts.features[d.key] ?? 0,
-        })),
-      },
-    ],
-    [options.editCounts, options.totalCount]
+  const edits = useMemo(
+    () => editPicker(filters, options.editCounts, countsStatus === 'ready'),
+    [filters, options.editCounts, countsStatus]
   );
-
-  const editValue = useMemo<FilterDropdownValue>(() => {
-    const statusVal: EditStatusFilter = filters.onlyEdited ? 'edited' : filters.editStatus;
-    return {
-      status: { kind: 'radio', value: statusVal },
-      features: checkboxValue(filters.editFeatures, filters.editFeaturesMatchNone),
-    };
-  }, [filters.editFeatures, filters.editFeaturesMatchNone, filters.editStatus, filters.onlyEdited]);
-
-  const applyEditDraft = (draft: FilterDropdownValue): GlobalFilters => {
-    const st = draft.status;
-    const editStatus: EditStatusFilter =
-      st?.kind === 'radio' ? (st.value as EditStatusFilter) : 'all';
-    const features = resolveCheckbox(draft.features);
-    return {
-      ...filters,
-      onlyEdited: false,
-      editStatus,
-      editFeatures: features.selected as EditFeatureKey[],
-      editFeaturesMatchNone: features.matchNone,
-    };
-  };
-
-  const editSummary = useMemo(() => {
-    if (filters.editFeaturesMatchNone) return 'No edit types (0)';
-    const parts: string[] = [];
-    if (filters.onlyEdited || filters.editStatus === 'edited') parts.push('Edited only');
-    else if (filters.editStatus === 'unedited') parts.push('Not edited');
-    if (filters.editFeatures.length === 1) {
-      const key = filters.editFeatures[0];
-      parts.push(EDIT_FEATURE_DEFS.find(d => d.key === key)?.label ?? key);
-    } else if (filters.editFeatures.length > 1) {
-      parts.push(`${filters.editFeatures.length} edit types`);
-    }
-    return parts.join(' · ') || 'All edits';
-  }, [filters.editFeatures, filters.editFeaturesMatchNone, filters.editStatus, filters.onlyEdited]);
 
   const media = useMemo(
     () => mediaPicker(filters, options, countsStatus === 'ready'),
     [filters, options, countsStatus]
   );
 
-  // Filters without a permanent picker and model exclusions.
-  const crossFilterChips: (FilterSelection & { clear: () => void; inPicker?: boolean })[] = [];
-  if (!filters.excludeInvalidDates) {
-    crossFilterChips.push({
-      icon: 'years', label: 'Include invalid dates',
-      clear: () => patch({ excludeInvalidDates: true }),
-    });
-  }
-  for (const name of filters.excludedCameras) {
-    crossFilterChips.push({
-      icon: 'camera', label: `Exclude camera · ${name}`,
-      inPicker: true,
-      clear: () => patch({ excludedCameras: filters.excludedCameras.filter(c => c !== name) }),
-    });
-  }
-  for (const name of filters.excludedLenses) {
-    crossFilterChips.push({
-      icon: 'lens', label: `Exclude lens · ${name}`,
-      inPicker: true,
-      clear: () => patch({ excludedLenses: filters.excludedLenses.filter(l => l !== name) }),
-    });
-  }
-  if (filters.focalLength35mmBucket) {
-    crossFilterChips.push({
-      icon: 'lens-specs', label: `Focal (35mm): ${filters.focalLength35mmBucket}`,
-      clear: () => patch({ focalLength35mmBucket: null }),
-    });
-  }
-  if (filters.focalLengthBucket) {
-    crossFilterChips.push({
-      icon: 'lens-specs', label: `Focal (Actual): ${filters.focalLengthBucket}`,
-      clear: () => patch({ focalLengthBucket: null }),
-    });
-  }
-  if (filters.onlyHdr) {
-    crossFilterChips.push({
-      icon: 'edits', label: 'HDR only',
-      inPicker: filters.editFeatures.length === 1 && filters.editFeatures[0] === 'hdr_edit',
-      clear: () => patch({ onlyHdr: false }),
-    });
-  }
-  if (filters.onlyBw) {
-    crossFilterChips.push({
-      icon: 'edits', label: 'B&W only',
-      inPicker: filters.editFeatures.length === 1 && filters.editFeatures[0] === 'bw',
-      clear: () => patch({ onlyBw: false }),
-    });
-  }
-
-  // Keep one icon and count per active picker. A label can itself contain
-  // several values, and some chips repeat an exclusion already in a picker.
+  // Keep one icon and count per active picker.
   const selections: FilterSelection[] = [];
   const addPicker = (
     icon: string, sections: FilterSectionConfig[], value: FilterDropdownValue, label: string
@@ -960,9 +871,8 @@ export function GlobalFilterBar({
   if (exposure) selections.push({ icon: 'exposure', label: exposure });
   addPicker('location', locationSections, locationValue, locationSummary);
   addPicker('rating', ratingSections, ratingValue, ratingSummary);
-  addPicker('edits', editSections, editValue, editSummary);
+  addPicker('edits', edits.sections, edits.value, edits.summary);
   addPicker('media', media.sections, media.value, media.summary);
-  selections.push(...crossFilterChips.filter(chip => !chip.inPicker));
 
   return (
     <FilterBarLayout
@@ -978,22 +888,6 @@ export function GlobalFilterBar({
       onOpenSelectionDialog={onOpenSelectionDialog}
       extras={
         <>
-          {crossFilterChips.length > 0 && (
-            <div className="filter-chips">
-              {crossFilterChips.map((chip) => (
-                <span key={chip.label} className="chip">
-                  <span>{chip.label}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${chip.label} filter`}
-                    onClick={chip.clear}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
           <MissingGearFilters gear="camera" filters={filters} onChange={onChange} />
           <MissingGearFilters gear="lens" filters={filters} onChange={onChange} />
           <CleanupMergeFilterWarning
@@ -1006,13 +900,11 @@ export function GlobalFilterBar({
       <SearchableFilterDropdown
         id="years"
         label="Dates"
-        headerLabel="Dates"
         defaultSummary="All dates"
         summary={dateSummary}
         sections={dateSections}
         value={dateValue}
         searchPlaceholder="Search year or decade..."
-        popoverWidth={360}
         onApply={(d) => onChange(applyDateDraft(d))}
         getDraftCount={(d) => duckdbEngine.queryFilterCount(applyDateDraft(d))}
       />
@@ -1020,7 +912,6 @@ export function GlobalFilterBar({
       <SearchableFilterDropdown
         id="camera-specs"
         label="Camera Specs"
-        headerLabel="Camera Specs"
         defaultSummary="All specs"
         summary={cameraSpecsSummary}
         sections={cameraSpecsSections}
@@ -1033,7 +924,6 @@ export function GlobalFilterBar({
       <SearchableFilterDropdown
         id="camera"
         label="Camera Models"
-        headerLabel="Camera Models"
         defaultSummary={camera.defaultSummary}
         summary={camera.summary}
         sections={camera.sections}
@@ -1046,7 +936,6 @@ export function GlobalFilterBar({
       <SearchableFilterDropdown
         id="lens-specs"
         label="Lens Specs"
-        headerLabel="Lens Specs"
         defaultSummary="All specs"
         summary={lensSpecsSummary}
         sections={lensSpecsSections}
@@ -1059,7 +948,6 @@ export function GlobalFilterBar({
       <SearchableFilterDropdown
         id="lens"
         label="Lenses"
-        headerLabel="Lenses"
         defaultSummary={lens.defaultSummary}
         summary={lens.summary}
         sections={lens.sections}
@@ -1074,7 +962,6 @@ export function GlobalFilterBar({
       <SearchableFilterDropdown
         id="location"
         label="Locations"
-        headerLabel="Locations"
         defaultSummary="All locations"
         summary={locationSummary}
         sections={locationSections}
@@ -1088,7 +975,6 @@ export function GlobalFilterBar({
         key={`rating-${revision}`}
         id="rating"
         label="Ratings & Tags"
-        headerLabel="Ratings & Tags"
         defaultSummary={RATING_DEFAULT_SUMMARY}
         summary={ratingSummary}
         sections={ratingSections}
@@ -1102,20 +988,19 @@ export function GlobalFilterBar({
       <SearchableFilterDropdown
         id="edits"
         label="Edits"
-        headerLabel="Edits"
         defaultSummary="All edits"
-        summary={editSummary}
-        sections={editSections}
-        value={editValue}
-        searchPlaceholder="Search edit status or type..."
-        onApply={(d) => onChange(applyEditDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyEditDraft(d))}
+        summary={edits.summary}
+        sections={edits.sections}
+        deriveDraft={draft => ({ sections: edits.sectionsFor(draft) })}
+        value={edits.value}
+        searchPlaceholder="Search edits..."
+        onApply={(d) => onChange(edits.apply(d))}
+        getDraftCount={(d) => duckdbEngine.queryFilterCount(edits.apply(d))}
       />
 
       <SearchableFilterDropdown
         id="media"
         label="Media"
-        headerLabel="Media"
         defaultSummary="Photos only"
         summary={media.summary}
         sections={media.sections}

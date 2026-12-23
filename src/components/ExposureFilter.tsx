@@ -91,7 +91,6 @@ export function ExposureFilter({ filters, summary, onChange }: {
     <SearchableFilterDropdown
       id="exposure"
       label="Exposure"
-      headerLabel="Exposure"
       summary={summary || defaultSummary}
       defaultSummary={defaultSummary}
       sections={baseSections}

@@ -34,7 +34,7 @@ export function explorerPointFilters(
     || (xDim === 'year' && isActivityMetric(metric))
     || METRIC_DEFINITIONS[metric]?.kind === 'running'
     || (xDim !== 'camera' && xDim !== 'lens' && xDim !== 'year' && !savedTools)) return undefined;
-  if (savedTools && (filters.onlyEdited || filters.editStatus !== 'all' || filters.editFeaturesMatchNone)) return undefined;
+  if (savedTools && (filters.editStatus !== 'all' || filters.editFeaturesMatchNone)) return undefined;
 
   const gear = xDim === 'lens' ? 'lenses' : 'cameras';
   const selectedModels = filters[gear];

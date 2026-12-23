@@ -28,7 +28,7 @@ export const SHOWCASE_QUERIES = {
   locations: showcaseQuery({ chartType: 'pie', xDim: 'location_source', sortOrder: 'metric_desc' }),
   picks: showcaseQuery(
     { chartType: 'hbar', xDim: 'lens', breakdownDim: 'none', metric: 'pick_rate', sortOrder: 'metric_desc' },
-    { cameras: ['Canon EOS 5D Mark IV'], focalLength35mmBucket: '50–69 mm' }
+    { cameras: ['Canon EOS 5D Mark IV'], focalLength35mmBuckets: ['50–69 mm'] }
   ),
   ratings: showcaseQuery(
     { chartType: 'treemap', xDim: 'rating', sortOrder: 'metric_desc' },

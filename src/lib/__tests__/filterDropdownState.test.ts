@@ -59,7 +59,6 @@ const ALTERNATIVE_SECTIONS: FilterSectionConfig[] = [
     kind: 'radio',
     label: 'Edit Status',
     defaultValue: 'all',
-    clearedValue: 'all',
     alternativeToSectionIds: ['features'],
     options: [
       { value: 'all', label: 'All photos', count: 1000 },
@@ -153,6 +152,16 @@ describe('checkbox rows with no matches', () => {
 });
 
 describe('filterDropdownState', () => {
+  it('leaves the draft intact when a legacy lens class and focal coverage share a search value', () => {
+    const band = 'Wide (24–<35mm)';
+    const sections: FilterSectionConfig[] = [
+      { id: 'class', kind: 'checkbox', label: 'Saved Primary Lens Class', options: [{ value: band, label: band }] },
+      { id: 'coverage', kind: 'checkbox', label: 'Focal Coverage', options: [{ value: band, label: band }] },
+    ];
+    const draft = { ...createDefaultDropdownValue(sections), class: checkboxValue([band], false) };
+    expect(resolveSearchEnter(sections, draft, 'Wide')).toEqual({ applied: false, nextValue: draft });
+  });
+
   it('treats models and brands as one inclusion rule without dropping exclusions', () => {
     const value = createDefaultDropdownValue(GEAR_SECTIONS);
     const byBrand = toggleCheckboxOption(GEAR_SECTIONS, value, 'brands', 'Sony');

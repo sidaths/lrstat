@@ -594,7 +594,6 @@ html:has(.filter-pin[aria-pressed='true']) {
 /* Collapsed desktop keeps the applied values in the summary. Catalog
    warnings still need to be visible even when their pickers are hidden. */
 .filter-controls[data-mode='collapsed'],
-.filter-controls[data-mode='collapsed'] ~ .filter-chips,
 .filter-bar-heading {
   display: none;
 }
@@ -867,44 +866,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   cursor: pointer;
-}
-
-.filter-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  border: 1px solid var(--accent-border);
-}
-
-.chip button {
-  background: none;
-  border: none;
-  padding: 0;
-  color: inherit;
-  display: inline-flex;
-}
-
-.filter-bar .chip {
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-}
-
-.filter-bar .chip button {
-  flex-shrink: 0;
 }
 
 /* Searchable Filter Dropdown */
@@ -1210,13 +1171,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   .filter-controls[data-mode='compact']:not(:has(.is-active)) >
     .sfd-field:not(:has([data-filter-id='years'], [data-filter-id='camera'])) {
     display: none;
-  }
-
-  .filter-bar .chip button {
-    align-items: center;
-    justify-content: center;
-    min-inline-size: 24px;
-    min-block-size: 24px;
   }
 }
 

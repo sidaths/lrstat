@@ -129,7 +129,6 @@ export interface GlobalFilters {
   gps: GpsFilter;
   colorLabels: string[];
   colorLabelsMatchNone: boolean;
-  onlyEdited: boolean;
   editStatus: EditStatusFilter;
   editFeatures: EditFeatureKey[];
   editFeaturesMatchNone: boolean;
@@ -141,7 +140,8 @@ export interface GlobalFilters {
   excludeVirtualCopies: boolean;
   locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
-  focalLength35mmBucket: string | null;
+  focalLength35mmBuckets: string[];
+  focalLength35mmBucketsMatchNone: boolean;
   apertureBuckets: string[];
   apertureBucketsMatchNone: boolean;
   isoBuckets: string[];

@@ -97,6 +97,13 @@ collection with ratings, flags and color labels. Search finds names beyond
 the first page. Selections from Travel and Culling appear in the same
 filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
 
+In **Lens Specs**, select one or more **Primary Focal Class (35mm equiv.)**
+ranges to match the settings used for each shot. Gear chart clicks select
+the same ranges. Undo model exclusions in **Camera Models** or **Lenses**.
+Under **Edits → Edit style**, select **HDR Edit** or **B&W**.
+Checking both requires both styles. **Media → Include invalid dates**
+includes missing capture dates and suspected video clock resets.
+
 Open **Saved filters** in the catalog filter bar to name and save the current
 filters. To reuse a set, choose it under **Load saved filters** and click
 **Apply filters**. On a phone, **Saved filters** is below the filter controls.
