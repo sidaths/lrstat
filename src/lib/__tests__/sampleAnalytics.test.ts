@@ -3,6 +3,7 @@ import type { ExplorerChartConfig } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DuckDbEngine } from '../duckdbEngine';
+import { SAVED_MASK_TYPES } from '../savedMaskTypes';
 import {
   SAMPLE_COUNTRY_ROWS,
   SAMPLE_DENOISE_ROWS,
@@ -330,11 +331,38 @@ describe('bundled sample snapshot', () => {
     });
   });
 
-  it('keeps a pre-inventory snapshot readable and reports saved tools as unknown', async () => {
-    expect((await engine.queryDevelopStats(defaults)).savedDevelopCoverage).toBeNull();
+  it('demonstrates saved global and local adjustments across capture years', async () => {
+    expect((await engine.queryDevelopStats(defaults)).savedDevelopCoverage).toEqual({
+      stills: 3415, complete: 3415, partial: 0,
+    });
     const cells = await engine.queryHeatmap('year', 'saved_develop_tool', 'count', defaults, false);
-    expect(new Set(cells.map(cell => cell.y_val))).toEqual(new Set(['Unknown']));
-    expect(cells.reduce((sum, cell) => sum + cell.row_count, 0)).toBe(3415);
+    const tools = cells.map(cell => cell.y_val);
+    expect(tools).toEqual(expect.arrayContaining([
+      'Global Exposure', 'Global Point Color', 'Global Orange Hue', 'Local Exposure', 'Local Texture', 'Local Point Color',
+    ]));
+    expect(tools).not.toContain('Unknown');
+    expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['local_texture'] })).toBe(
+      countRows(cells.filter(cell => cell.y_val === 'Local Texture')),
+    );
+    expect(countMatching(defaults, `
+      NOT is_edited AND (saved_develop_global_1 <> 0 OR saved_develop_global_2 <> 0)
+    `)).toBe(0);
+    expect(countMatching(defaults, 'NOT has_masks AND saved_develop_local <> 0')).toBe(0);
+    expect(await engine.queryHeatmap('year', 'saved_develop_tool', 'count', { ...defaults, media: 'videos' }, false))
+      .toEqual([]);
+  });
+
+  it('demonstrates saved mask types and unknown status on masked photos', async () => {
+    const cells = await engine.queryHeatmap('year', 'saved_mask_type', 'count', defaults, false);
+    const labels = [...SAVED_MASK_TYPES.map(type => type.label), 'Unknown'];
+    expect(new Set(cells.map(cell => cell.y_val))).toEqual(new Set(labels));
+    expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['mask_sky'] })).toBe(
+      countRows(cells.filter(cell => cell.y_val === 'Sky')),
+    );
+    expect(countMatching(defaults, 'NOT has_masks AND mask_type_bits <> 0')).toBe(0);
+    expect(countMatching(defaults, 'has_masks AND mask_type_bits IS NULL')).toBe(
+      countRows(cells.filter(cell => cell.y_val === 'Unknown')),
+    );
   });
 
   it('keeps Lens Blur available as an edit filter for Develop', async () => {

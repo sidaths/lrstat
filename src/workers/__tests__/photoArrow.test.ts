@@ -103,11 +103,7 @@ it('matches the bundled snapshot column order and types', async () => {
   const encoder = createPhotoArrowAccumulator();
   encoder.append(createAnalyticsCatalog()[0]);
   const encoded = tableFromIPC(encoder.finish());
-  // The bundled sample predates saved mask types. Check the new column
-  // separately while keeping the comparison for all other fields.
-  expect(String(encoded.getChild('mask_type_bits')?.type)).toBe('Int16');
-  const optional = ['mask_type_bits', 'saved_develop_global_1', 'saved_develop_global_2', 'saved_develop_local'];
-  expect(encoded.schema.fields.filter(f => !optional.includes(f.name)).map(f => [f.name, String(f.type)])).toEqual(
+  expect(encoded.schema.fields.map(f => [f.name, String(f.type)])).toEqual(
     sample.schema.fields.map(f => [f.name, String(f.type)])
   );
 });

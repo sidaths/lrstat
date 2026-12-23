@@ -10,6 +10,8 @@ import {
   formatShutterLabel,
 } from '../src/lib/exifFormat';
 import { openAnalyticsCatalog, openSnapshot } from '../src/lib/nodeAnalytics';
+import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from '../src/lib/savedDevelopTools';
+import { SAVED_MASK_TYPES } from '../src/lib/savedMaskTypes';
 import { formatBytes } from '../src/lib/snapshotMeta';
 import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../src/lib/showcaseQueries';
 import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
@@ -270,6 +272,67 @@ function generateCaptureSettings(row, rand) {
   };
 }
 
+const savedToolById = new Map(SAVED_DEVELOP_TOOLS.map(tool => [tool.id, tool]));
+const manualMaskTypes = SAVED_MASK_TYPES.filter(type => !type.ai);
+const aiMaskTypes = SAVED_MASK_TYPES.filter(type => type.ai);
+
+function generateSavedInventory(row, rand) {
+  const saved = Object.fromEntries(SAVED_DEVELOP_COLUMNS.map(column => [column, row.is_video ? null : 0]));
+  saved.mask_type_bits = row.is_video ? null : 0;
+  if (!row.is_edited) return saved;
+
+  function addTool(id, chance) {
+    if (rand() < chance) {
+      const { column, bit } = savedToolById.get(id);
+      saved[column] |= bit;
+    }
+  }
+
+  // The history includes basic tone controls for edited photos. The saved
+  // state also shows controls retained after presets and later adjustments.
+  addTool('global_exposure', 0.83);
+  addTool('global_contrast', 0.68);
+  addTool('global_highlights', 0.48);
+  addTool('global_shadows', 0.52);
+  addTool('global_clarity', 0.30);
+  addTool('global_texture', 0.34);
+  addTool('global_dehaze', 0.20);
+  addTool('global_sharpening', 0.24);
+  addTool('global_point_curve', 0.14);
+  addTool('global_color_grading', 0.11);
+  if (row.white_balance === 'Custom') addTool('global_white_balance', 1);
+  if (row.iso >= 1600) addTool('global_luminance_noise', 0.29);
+  if (row.is_bw) {
+    addTool('global_bw_mix', 0.35);
+  } else {
+    addTool('global_hue_orange', 0.11);
+    addTool('global_saturation_blue', 0.18);
+    addTool('global_luminance_green', 0.13);
+    if (row.has_point_color) addTool('global_point_color', 0.84);
+  }
+
+  if (row.has_masks) {
+    // Preserve the broad mask flags, including masked photos whose type
+    // status was unavailable. Some AI selections also use a manual mask.
+    const aiTypesInYear = aiMaskTypes.filter(({ key }) =>
+      (key !== 'mask_landscape' || row.year >= 2025) && (key !== 'mask_objects' || row.year >= 2023));
+    const choose = types => types[Math.floor(rand() * types.length)].bit;
+    if (rand() < 0.06) {
+      saved.mask_type_bits = null;
+    } else {
+      saved.mask_type_bits = row.has_ai_masks ? choose(aiTypesInYear) : choose(manualMaskTypes);
+      if (rand() < 0.21) saved.mask_type_bits |= choose(manualMaskTypes);
+    }
+    addTool('local_exposure', 0.86);
+    addTool('local_texture', 0.45);
+    addTool('local_clarity', 0.20);
+    addTool('local_dehaze', 0.16);
+    addTool('local_temperature', 0.12);
+    if (row.has_point_color && row.year >= 2024) addTool('local_point_color', 0.15);
+  }
+  return saved;
+}
+
 function generateDevelopHistory(rows) {
   const history = createDevelopHistoryAccumulator();
   const events = [];
@@ -484,10 +547,6 @@ async function main() {
         is_bw: isBw,
         is_hdr: isEdited && rand() < 0.14,
         has_masks: hasMasks,
-        mask_type_bits: null,
-        saved_develop_global_1: null,
-        saved_develop_global_2: null,
-        saved_develop_local: null,
         has_ai_masks: hasAiMasks,
         has_point_color: hasPointColor,
         has_lens_blur: isEdited && year >= 2023 && rand() < 0.06,
@@ -521,6 +580,7 @@ async function main() {
   const encoder = createPhotoArrowAccumulator();
   const history = generateDevelopHistory(rows);
   const captureRandom = mulberry32(20261223);
+  const inventoryRandom = mulberry32(20261224);
   const captureBySource = new Map();
   for (const row of rows) {
     const fields = row.is_video ? emptyDevelopHistory : history.forPhoto(row.id);
@@ -530,7 +590,7 @@ async function main() {
       capture = generateCaptureSettings(row, captureRandom);
       captureBySource.set(row.source_file_id, capture);
     }
-    encoder.append({ ...row, ...fields, ...capture });
+    encoder.append({ ...row, ...fields, ...capture, ...generateSavedInventory(row, inventoryRandom) });
   }
   const ipcBytes = encoder.finish();
   const withGpsCount = rows.filter((r) => r.has_gps).length;
