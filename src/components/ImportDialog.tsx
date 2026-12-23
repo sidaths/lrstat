@@ -3,7 +3,7 @@ import { Check, FileSpreadsheet, Loader2, ShieldCheck, Upload, X } from 'lucide-
 import type { IngestProgress } from '../types/photo';
 import type { CatalogFile } from '../lib/catalogSources';
 import { getImportProgressView, type ImportKind } from '../lib/importProgressSteps';
-import { formatBytes } from '../lib/snapshotMeta';
+import { formatBytes, formatEditDuration } from '../lib/snapshotMeta';
 import { BrandLogo } from './BrandLogo';
 
 interface ImportDialogProps {
@@ -207,6 +207,14 @@ export function ImportDialog({
                   <dd className="tabular">{itemCountFormat.format(stats.withGpsCount)}</dd>
                 </div>
               </dl>
+            )}
+
+            {isScanning && progress.editEstimate && (
+              <p className="import-edit-estimate">
+                Estimated editing so far · <strong>{formatEditDuration(progress.editEstimate.seconds)}</strong>
+                {' across '}{itemCountFormat.format(progress.editEstimate.photos)}
+                {progress.editEstimate.photos === 1 ? ' photo' : ' photos'}
+              </p>
             )}
 
             <ol className="boot-steps">

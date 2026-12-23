@@ -395,12 +395,14 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
         rowsProcessed: 25000,
         totalRows: 100000,
         scanElapsedMs: 10000,
+        editEstimate: { seconds: 3810, photos: 142 },
         scanStats: { photoCount: 23800, videoCount: 1200, withGpsCount: 9975 },
       };
       await page.evaluate(progress => window.reportScan(progress), sampleProgress);
       const meter = dialog.getByRole('progressbar', { name: 'Catalog scan progress' });
       await dialog.getByText('About 30 sec left to scan', { exact: true }).waitFor();
       assert.equal(await meter.getAttribute('value'), '25');
+      assert.equal(await dialog.locator('.import-edit-estimate').innerText(), 'Estimated editing so far · 1h 4m across 142 photos');
       assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Scanning photos and videos');
       assert.ok(await dialog.getByText('25,000 of 100,000 items scanned').isVisible());
       assert.deepEqual(await dialog.locator('.import-scan-stats dd').allTextContents(), ['23,800', '1,200', '9,975']);
@@ -460,6 +462,23 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   assert.match(csv.toString(), /"Pattern","Negative EV",100,1,photos/);
   await fresh.goBack();
   await modes.locator('button[aria-pressed="true"]').filter({ hasText: 'Metering' }).waitFor();
+  await fresh.getByRole('link', { name: 'Develop & AI' }).click();
+  const tools = fresh.getByRole('group', { name: 'Tool use view' });
+  const times = fresh.getByRole('group', { name: 'Edit time view' });
+  await tools.getByRole('button', { name: 'Table' }).click();
+  const toolTable = fresh.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' });
+  await toolTable.getByRole('columnheader', { name: 'Exposure', exact: true }).waitFor();
+  assert.equal(await toolTable.getByText('Sharpening').count(), 0);
+  await fresh.getByRole('checkbox', { name: 'Include likely batches' }).check();
+  await toolTable.getByRole('columnheader', { name: 'Sharpening' }).waitFor();
+  await times.getByRole('button', { name: 'By year' }).click();
+  await fresh.getByText(/at the 120 s cutoff.*Grouped by capture year/).waitFor();
+  await times.getByRole('button', { name: 'Table' }).click();
+  const cuts = fresh.getByRole('table', { name: 'Estimated Edit Time', exact: true });
+  assert.deepEqual(await cuts.locator('tbody tr').nth(1).locator('td').allTextContents(), ['1m 30s', '1m 30s', '1', '2']);
+  const years = fresh.getByRole('table', { name: 'Edit time by capture year', exact: true });
+  assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '0 / 1']);
+  assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1 / 2']);
   await fresh.close();
   const recovered = await importFile(catalog, true);
   checkSnapshot(await checkCatalog(recovered));

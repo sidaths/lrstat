@@ -4,6 +4,7 @@ import {
   formatBytes,
   formatBytesPerItem,
   formatDurationMs,
+  formatEditDuration,
   formatPercentSigFigs,
   formatProcessedTimestamp,
   parseEmbeddedSnapshotMetadata,
@@ -41,6 +42,15 @@ describe('snapshotMeta', () => {
     expect(formatDurationMs(42)).toBe('< 0.1s');
     expect(formatDurationMs(1420)).toBe('1.4s');
     expect(formatDurationMs(125_000)).toBe('2m 5s');
+  });
+
+  it('keeps seconds for short edits and rounds long totals to minutes', () => {
+    expect(formatEditDuration(null)).toBe('—');
+    expect(formatEditDuration(22.5)).toBe('22.5s');
+    expect(formatEditDuration(90)).toBe('1m 30s');
+    expect(formatEditDuration(3600)).toBe('1h 0m');
+    expect(formatEditDuration(3810)).toBe('1h 4m');
+    expect(formatEditDuration(7199)).toBe('2h 0m');
   });
 
   it('formats significant-digit percentages and per-item byte footprints', () => {

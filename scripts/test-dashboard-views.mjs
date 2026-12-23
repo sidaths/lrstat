@@ -222,6 +222,35 @@ test('Gear uses actual focal range for lens usage and an equivalent-focal pick r
   assert.equal(hashParams(page).get('e.m'), 'pick_rate');
 });
 
+test('the bundled sample shows capture settings and usable Develop controls on phones', async t => {
+  const page = await openSample(t, 'gear');
+  const title = 'Exposure Compensation at Capture';
+  const compensation = card(page, title);
+  for (const [mode, group] of [
+    ['Year', 'capture year'], ['Program', 'exposure program'], ['Metering', 'metering mode'],
+  ]) {
+    await viewButton(compensation, mode).click();
+    await compensation.locator('.card-subtitle').filter({
+      hasText: new RegExp(`within each ${group} · [1-9][0-9,]* of [1-9][0-9,]* entries with both readings`),
+    }).waitFor();
+    await waitForChart(page, title);
+  }
+
+  await page.getByRole('link', { name: 'Develop & AI' }).click();
+  const tools = card(page, 'Recorded Develop Tool Use by Capture Year');
+  const time = card(page, 'Estimated Edit Time');
+  await page.setViewportSize({ width: 320, height: 830 });
+  await tools.getByRole('checkbox', { name: 'Include likely batches' }).check();
+  await button(time, 'By year').click();
+  await time.getByText(/median per measured photo/).first().waitFor();
+  for (const owner of [tools, time]) {
+    await owner.locator('.chart-host canvas').first().waitFor();
+    assert.ok(await owner.evaluate(el =>
+      [el, ...el.querySelectorAll('.card-toolbar, .segmented')].every(node =>
+        node.scrollWidth <= node.clientWidth + 1)));
+  }
+});
+
 test('Culling opens recorded file size and the latest export month in Explorer', async t => {
   const page = await openSample(t, 'culling');
   for (const [title, dimension, metric] of [

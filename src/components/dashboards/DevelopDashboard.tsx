@@ -6,6 +6,7 @@ import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import { ScatterTable } from '../ScatterTable';
 import { useExplorerPreview } from '../useExplorerPreview';
 import { countLabel, filteredShare } from './kpiText';
+import { DevelopActivityCards } from './DevelopActivityCards';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { dashboardViews } from '../../lib/chartViews';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
@@ -403,7 +404,7 @@ export function DevelopDashboard({
         <EChartCard
           className="col-12"
           title="Develop & AI Feature Adoption by Year"
-          subtitle={`Annual count of ${mediaPlural} using each develop or AI feature. Click a year to filter.`}
+          subtitle={`Annual count of ${mediaPlural} using each develop or AI feature, grouped by capture year. Click a year to filter.`}
           option={timelineOption}
           height={340}
           loading={loading}
@@ -430,6 +431,8 @@ export function DevelopDashboard({
           }
           onPointClick={handleYearClick}
         />
+
+        <DevelopActivityCards filters={filters} theme={theme} />
 
         <EChartCard
           className="col-6"

@@ -384,6 +384,7 @@ export interface IngestProgress {
   rowsProcessed?: number;
   totalRows?: number;
   scanElapsedMs?: number;
+  editEstimate?: { seconds: number; photos: number };
   scanStats?: {
     photoCount: number;
     videoCount: number;

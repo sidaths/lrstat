@@ -93,6 +93,13 @@ export function formatDurationMs(ms: number | undefined): string {
   return `${mins}m ${secs}s`;
 }
 
+export function formatEditDuration(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds)) return '—';
+  if (seconds < 3600) return formatDurationMs(seconds * 1000);
+  const minutes = Math.round(seconds / 60);
+  return `${Math.floor(minutes / 60).toLocaleString()}h ${minutes % 60}m`;
+}
+
 export function formatProcessedTimestamp(iso: string | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);

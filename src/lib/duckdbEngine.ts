@@ -36,6 +36,10 @@ import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
+import {
+  DEVELOP_HISTORY_AVAILABLE_SQL, buildDevelopActivityQuery, collectDevelopActivity,
+  type DevelopActivity, type DevelopActivityRow,
+} from './developActivity';
 import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
 import type { ReviewField } from './cleanupReview';
 import { buildCleanupNeeds } from './cleanupNeeds';
@@ -2053,6 +2057,15 @@ export class DuckDbEngine {
       aiDenoise: Number(r.ai_denoise ?? 0),
       cropped: Number(r.cropped ?? 0),
     }));
+  }
+
+  async queryDevelopActivity(filters: GlobalFilters): Promise<DevelopActivity | null> {
+    if (!this.hasData) return null;
+    const [schema] = await this.runRows<{ available: boolean }>(DEVELOP_HISTORY_AVAILABLE_SQL, 'developHistory:schema');
+    if (!schema?.available) return null;
+    return collectDevelopActivity(await this.runRows<DevelopActivityRow>(
+      buildDevelopActivityQuery(filters), 'developHistory:activity',
+    ));
   }
 
 }

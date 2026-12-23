@@ -214,6 +214,29 @@ unobserved. Short idle periods can also be counted. The three thresholds
 show sensitivity to inactivity assumptions. They cannot supply statistical
 confidence intervals or strict bounds on human editing time.
 
+### Develop dashboard history views
+
+**Recorded Develop Tool Use by Capture Year** ranks the six most frequent
+recognized tools by distinct photos across the displayed capture years.
+Each rate uses matching photos with a readable history summary that year,
+including photos with a summary of zero steps. A photo can count under
+multiple tools. The batch toggle includes a photo if the tool appears in a
+likely batch or outside a detected batch. The photo still counts once for
+that tool. Capture years identify when those photos were taken. Edit
+timestamps are unavailable in snapshots. Photos without a valid capture
+year stay out of the trend and count towards summary coverage if selected.
+
+**Estimated Edit Time** sums eligible gaps at the three cutoffs for the
+matching stills, including those without a capture date when the filters
+allow them. The table gives the total, median among photos with an estimate,
+and coverage at each cutoff. Each cutoff can have a different population.
+**By year** groups photos by capture year and shows the median among those
+with an estimate at 120 seconds. Its coverage uses all matching stills in
+each year. Years with zero measured photos have no median.
+Photos without an eligible gap or without a readable summary have unknown
+edit time. All views respect media, virtual copies and the other filters.
+Videos are outside the Develop history population.
+
 ## Filter options
 
 Each facet shows counts with its own selection removed and the other filters

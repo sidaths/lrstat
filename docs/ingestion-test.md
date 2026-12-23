@@ -76,6 +76,9 @@ scan time and completed rows. It starts after two seconds and disappears
 after five seconds without an update. The percentage and estimate apply
 to the metadata scan. Preparing lookups, compressing and saving the
 snapshot report their own stages. Counts reuse the existing scan loop.
+For stills with a measured interval, the scan also sums the 120-second
+edit estimates. This includes virtual copies before dashboard filters
+apply. It needs two running totals and no further database reads.
 
 A second synthetic catalog has 1,039 rows with distinct and missing XMP
 packets. It exercises the decoder queue across batch boundaries and

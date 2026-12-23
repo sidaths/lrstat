@@ -1,0 +1,51 @@
+.develop-activity-card .table-wrap {
+  max-block-size: 300px;
+}
+
+.develop-activity-card tbody td,
+.develop-activity-card tbody th {
+  white-space: nowrap;
+}
+
+.develop-activity-card tbody th {
+  position: static;
+}
+
+.develop-activity-card caption {
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-align: start;
+}
+
+.develop-activity-card .card-subtitle strong {
+  color: var(--text-primary);
+}
+
+.develop-activity-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 28px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.develop-activity-checkbox input {
+  accent-color: var(--accent);
+}
+
+.develop-activity-card .card-header.has-toolbar {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.develop-activity-card .card-actions {
+  grid-column: 2;
+}
+
+.develop-activity-card .card-toolbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  justify-self: start;
+}

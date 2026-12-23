@@ -375,6 +375,8 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     const scanStartedAt = performance.now();
     let lastReport = scanStartedAt;
     let nextReportCheck = 256;
+    let timedPhotos = 0;
+    let editSeconds = 0;
 
     function append(rec: NormalizedPhotoRow) {
       arrowAcc.append(rec);
@@ -385,6 +387,12 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       if (rec.location_source === 'lightroom') lightroomLocationCount++;
       else if (rec.location_source !== 'none') offlineGpsFilled++;
 
+      // Use the existing per-photo estimate, including virtual copies in
+      // the scan. Dashboard filters apply only after publication.
+      if (rec.develop_history_seconds_120 !== null) {
+        timedPhotos++;
+        editSeconds += rec.develop_history_seconds_120;
+      }
       if (idx >= nextReportCheck) {
         nextReportCheck = idx + 256;
         const now = performance.now();
@@ -397,6 +405,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
             rowsProcessed: idx,
             totalRows,
             scanElapsedMs: now - scanStartedAt,
+            editEstimate: timedPhotos ? { photos: timedPhotos, seconds: editSeconds } : undefined,
             scanStats: { photoCount, videoCount, withGpsCount },
           });
         }
