@@ -20,10 +20,13 @@ LRStat runs 100% client-side in the browser (deployed as a static app on Firebas
    - `WorldMapView.tsx` draws local country maps and GPS clusters. Only Clusters requests external OpenFreeMap street detail. Keep the camera alive on network changes and mode switches. Use ECharts for renderer failures. Share colour and tooltip decisions through `buildCountryMapData`. See [map checks](docs/analytics-semantics.md#map-checks-before-changing-the-renderer-or-atlas) for the date-line, legend and export cases.
 
 ## Lightroom Classic `.lrcat` Schema Invariants
+
+See the [catalog guide](docs/lightroom-catalog.md) for the table map and worked example.
+
 - Always open `.lrcat` read-only (`FileSliceVfs` rejects `-wal`/`-shm`/`-journal` so SQLite operates in standalone read-only mode).
-- Join `Adobe_imageDevelopSettings` 1:1 with `Adobe_images` using `d.id_local = i.developSettingsIDCache` (`developSettingsIDCache` holds the `Adobe_imageDevelopSettings.id_local` key, not `digest`). Also join `AgHarvestedDNGMetadata` (HDR/Pano merge flags) and `AgDevelopAdditionalMetadata` (`hasEnhance`).
+- Resolve the current `Adobe_imageDevelopSettings` row for each `Adobe_images` item using `d.id_local = i.developSettingsIDCache`. Also join `AgHarvestedDNGMetadata` (HDR/Pano merge flags) and `AgDevelopAdditionalMetadata` (`hasEnhance`).
 - Read current `Adobe_imageDevelopSettings.text` only through the size-checked still projection. Derive saved tool bits from it in the ingestion worker and release the text before queueing the normalized row. Join the `Adobe_AdditionalMetadata` row ID by image and use `xmpReader.ts` for bounded incremental BLOB reads. SQL `substr` can fetch the entire packet. Exercise the 64-bit row ID and prefix limit tests on SQLite upgrades.
-- Use `LEFT JOIN` for `AgLibraryFile`, `AgHarvestedExifMetadata`, `AgInternedExifCameraModel`, `AgInternedExifLens`, and `AgHarvestedIptcMetadata` so videos, scans, and manual lenses are preserved.
+- Use `LEFT JOIN` for `AgLibraryFile`, `AgHarvestedExifMetadata` and `AgHarvestedIptcMetadata` so videos, scans and manual lenses are preserved. Resolve camera and lens references through the separate lookup maps in `lrcatSql.ts`.
 - Decode Lightroom APEX `aperture` (`2^(Av/2)`) and `shutterSpeed` (`2^(-Tv)` seconds, supporting negative `Tv` for long exposures > 1s).
 
 ## Camera Sensor Database & Extensibility

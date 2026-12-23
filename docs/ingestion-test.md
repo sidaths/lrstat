@@ -22,7 +22,8 @@ IDs use signed 64-bit integers. The original and virtual copy share one
 source file ID. A positive direct asset size takes precedence over the
 validated byte count in Lightroom's import record. The latest positive
 export timestamp for each image becomes ISO UTC text. Missing or invalid
-values stay null, and duplicate metadata records keep one row per image.
+values stay null. The importer reduces repeated asset and export records
+before joining them to images.
 The snapshot keeps the processed fields and excludes import hashes,
 asset digests and publish timestamps. The projection tests cover earlier
 catalogs without these optional columns or tables.

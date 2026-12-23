@@ -8,7 +8,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 
 ## Key Features
 
-- **Read-only Lightroom import.** A local worker reads SQLite pages through `File.slice()` with a 32 MiB cache of 64 KiB blocks. It reads ahead on sequential access, skips Develop state text and reads up to 4 KiB per XMP packet for [six capture and altitude fields](docs/analytics-semantics.md#capture-settings-from-xmp). The snapshot keeps the readings and their status. Up to three additional [local workers](docs/ingestion-test.md#progress-and-parallel-reads) decode the prefixes. The import dialog shows scan progress, a time estimate and live photo, video and GPS counts.
+- **Read-only Lightroom import.** A local worker reads SQLite pages through `File.slice()` with a 32 MiB cache of 64 KiB blocks. It reads ahead on sequential access, checks [current Develop settings](docs/lightroom-catalog.md#current-develop-settings) for active tools and summarizes history without retaining the settings text or individual steps. It reads up to 4 KiB per XMP packet for [six capture and altitude fields](docs/analytics-semantics.md#capture-settings-from-xmp). The snapshot keeps the readings and their status. Up to three additional [local workers](docs/ingestion-test.md#progress-and-parallel-reads) decode the prefixes. The import dialog shows scan progress, a time estimate and live photo, video and GPS counts.
 - **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (size varies with catalog content) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
 - **Browser cache:** IndexedDB tracks the [active snapshot](docs/snapshot-storage.md). Its bytes live in the Origin Private File System (OPFS) when available or in IndexedDB. Reopen your saved `.lrstat` or source catalog once when switching from the previous cache layout.
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
@@ -29,12 +29,16 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 
 ## How It Works
 
+See the [Lightroom catalog guide](docs/lightroom-catalog.md) for the SQLite
+tables, join keys and a worked example of an original and its virtual copy.
+
 ```text
 Lightroom Classic (.lrcat)
   │  Read-only File.slice() reads (@journeyapps/wa-sqlite worker, 64 KiB blocks)
+  │  Resolve lookups, decode APEX, validate dates, bucket values and infer countries offline
+  │  Summarize history and saved settings
   ▼
 Columnar Apache Arrow IPC stream
-  │  APEX decoding, date validation, bucketing, offline Natural Earth geocoding
   ▼
 In-Browser DuckDB-WASM
   ├─▶ photos_raw  ──▶ ZSTD Parquet export (.lrstat + embedded KV_METADATA) ──▶ OPFS / Download

@@ -80,6 +80,9 @@ when changing ranking, population counts or CSV columns.
 
 ## Adding a Lightroom field
 
+Use the [catalog table map](lightroom-catalog.md#table-map) to identify
+the source key and check how many rows can match each item.
+
 The database returns a positional row. The snapshot contains normalized
 fields, some computed from several columns and others from lookup tables.
 Keep the two representations explicit.
