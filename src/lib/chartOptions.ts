@@ -82,9 +82,8 @@ const HEATMAP_ADAPTIVE_GAMMA_MIN = 0.45;
 const HEATMAP_ADAPTIVE_GAMMA_MAX = 1.0;
 
 /**
- * Picks a distribution-adaptive power exponent gamma in [0.45, 1.0] from
- * positive 2D heatmap or world choropleth values so skewed data keeps peaks
- * vivid while even distributions remain linear.
+ * Pick gamma in [0.45, 1.0] from positive values so skewed data keeps
+ * peaks vivid while even distributions remain linear.
  */
 export function computeAdaptiveHeatmapGamma(values: readonly number[]): number {
   const pos = values
@@ -107,10 +106,7 @@ export function computeAdaptiveHeatmapGamma(values: readonly number[]): number {
   return Math.max(HEATMAP_ADAPTIVE_GAMMA_MIN, Math.min(HEATMAP_ADAPTIVE_GAMMA_MAX, raw));
 }
 
-/**
- * Scales a 2D heatmap or world choropleth value into [0, 1] using an
- * adaptive power curve.
- */
+/** Scale a heatmap value into [0, 1] using an adaptive power curve. */
 export function scaleAdaptiveHeatmapValue(
   value: number,
   maxVal: number,
@@ -124,7 +120,7 @@ export function scaleAdaptiveHeatmapValue(
 
 /**
  * Inverts `scaleAdaptiveHeatmapValue` back to a raw value for legend labels
- * and tooltips across 2D heatmaps and world choropleths.
+ * and tooltips across heatmaps, calendars and world choropleths.
  */
 export function unscaleAdaptiveHeatmapValue(
   scaled: number,
@@ -142,6 +138,25 @@ export function unscaleAdaptiveHeatmapValue(
     return 0;
   }
   return maxVal * Math.min(1, scaled) ** (1 / gamma);
+}
+
+/** Use the same curve for cell fills and the inverse readout on the legend. */
+export function buildHeatmapScale(values: readonly number[], mode: ColorScaleMode = 'adaptive') {
+  const maxVal = values.reduce((max, n) => n > max ? n : max, 0);
+  const gamma = mode === 'linear' ? 1 : computeAdaptiveHeatmapGamma(values);
+  return {
+    maxVal,
+    scale: (raw: number) => scaleAdaptiveHeatmapValue(raw, maxVal, gamma),
+    unscale: (value: number) => unscaleAdaptiveHeatmapValue(value, maxVal, gamma),
+  };
+}
+
+// ECharts links a 12 CSS pixel band to the matching values in the chart.
+// For HTML legends, measure the gradient itself, excluding labels and handles.
+export function legendHoverRange(offset: number, width: number): [number, number] | null {
+  if (width <= 0) return null;
+  const x = Math.max(0, Math.min(width, offset));
+  return [Math.max(0, (x - 6) / width), Math.min(1, (x + 6) / width)];
 }
 
 export interface ChartThemeColors {
@@ -1777,11 +1792,8 @@ export function buildCountryMapData(
       : [{ name: x_val, rawValue: metric_val }]
   );
   const values = rawEntries.map((entry) => entry.rawValue);
-  const maxVal = Math.max(0, ...values);
-  const gamma = config.colorScale === 'linear' ? 1 : computeAdaptiveHeatmapGamma(values);
+  const { scale, unscale } = buildHeatmapScale(values, config.colorScale);
   const ramp = getThemeColors(theme).mapVisualRange;
-  const scale = (raw: number) => scaleAdaptiveHeatmapValue(raw, maxVal, gamma);
-  const unscale = (value: number) => unscaleAdaptiveHeatmapValue(value, maxVal, gamma);
   const entries = rawEntries.map(({ name, rawValue }) => {
     const value = scale(rawValue);
     return { name, rawValue, value, color: echarts.color.lerp(value, ramp) };
@@ -1815,15 +1827,17 @@ export function buildCountryMapData(
 
 export type CountryMapData = ReturnType<typeof buildCountryMapData>;
 
-export function mapTooltipStyle(tc: ChartThemeColors) {
+export function chartTooltipStyle(tc: ChartThemeColors) {
   return {
-    trigger: 'item' as const,
     backgroundColor: tc.tooltipBg,
     borderColor: tc.tooltipBorder,
-    borderRadius: 0,
     textStyle: { color: tc.text },
     extraCssText: tc.tooltipShadow,
   };
+}
+
+export function mapTooltipStyle(tc: ChartThemeColors) {
+  return { ...chartTooltipStyle(tc), trigger: 'item' as const, borderRadius: 0 };
 }
 
 export function buildCountryMapOption(
@@ -2594,28 +2608,20 @@ export function buildHeatmapEChartOption(
   // excluded by the explicit axes. Keep the source cell with its point.
   const plotted: HeatmapCell[] = [];
   const data: [number, number, number, number][] = [];
-  let maxVal = 0;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
     if (xi === undefined || yi === undefined || c.metric_val === null) continue;
     plotted.push(c);
     data.push([xi, yi, c.metric_val, 0]);
-    if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
-  const gamma =
-    colorScale === 'linear'
-      ? 1
-      : computeAdaptiveHeatmapGamma(data.map(point => point[2]));
-  for (const point of data) point[3] = scaleAdaptiveHeatmapValue(point[2], maxVal, gamma);
+  const { maxVal, scale, unscale } = buildHeatmapScale(data.map(point => point[2]), colorScale);
+  for (const point of data) point[3] = scale(point[2]);
 
   return {
     tooltip: {
       position: 'top',
-      backgroundColor: tc.tooltipBg,
-      borderColor: tc.tooltipBorder,
-      textStyle: { color: tc.text },
-      extraCssText: tc.tooltipShadow,
+      ...chartTooltipStyle(tc),
       formatter: (params: unknown) => {
         const { value: [x, y, raw], dataIndex } = params as { value: number[]; dataIndex: number };
         const cell = plotted[dataIndex];
@@ -2660,7 +2666,7 @@ export function buildHeatmapEChartOption(
       bottom: 4,
       text: [maxVal.toLocaleString() + suffix(maxVal), '0' + suffix(0)],
       formatter: (val: unknown) => {
-        const value = unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma);
+        const value = unscale(Number(val ?? 0));
         return value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix(value);
       },
       inRange: { color: tc.heatmapRange },

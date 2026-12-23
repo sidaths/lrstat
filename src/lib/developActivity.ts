@@ -126,7 +126,11 @@ export function topDevelopTools(activity: DevelopActivity, includeBatches: boole
     .slice(0, limit)
     .map(([key, { years }]) => ({
       key,
-      name: key.replaceAll('_', ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase()),
+      name: developToolLabel(key),
       counts: activity.years.map(year => year.covered ? years.get(year.year) ?? 0 : null),
     }));
+}
+
+export function developToolLabel(key: string) {
+  return key.replaceAll('_', ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase());
 }

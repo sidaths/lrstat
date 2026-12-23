@@ -1,10 +1,12 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
+import { CALENDAR_METRICS, validCalendarPeriod } from './activityCalendar';
+import { CALENDAR_BREAKDOWNS } from '../types/photo';
 import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
 import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
-  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap'].includes(chart);
+  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
 }
 
 export function isMapChart(chart: ChartKind) {
@@ -62,6 +64,7 @@ export function metricIssue(
 /** Validate persisted configurations as well as choices in the editor. */
 export function chartIssue(config: ExplorerChartConfig): string | null {
   const { chartType, breakdownDim, xDim } = config;
+  if (chartType === 'calendar') return null;
   const second = chartType === 'heatmap' ? config.yDim : breakdownDim;
   if (xDim === RETIRED_PROJECTION || second === RETIRED_PROJECTION) {
     return 'Lens Projection is no longer available. Choose a replacement dimension in Explorer.';
@@ -120,7 +123,7 @@ export function canLimitExplorerCategories(
 ): boolean {
   const { chartType, xDim, metric } = config;
   if (chartType === 'scatter') return true;
-  if (chartType === 'heatmap' || isMapChart(chartType) || chartType === 'table') {
+  if (chartType === 'heatmap' || chartType === 'calendar' || isMapChart(chartType) || chartType === 'table') {
     return false;
   }
   if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
@@ -182,7 +185,22 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
       ...(config.viewSwitch && { viewSwitch: config.viewSwitch }),
     };
   }
+  if (config.chartType === 'calendar') {
+    return {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none',
+      ...(config.calendarMetric && config.calendarMetric !== 'captures' &&
+        CALENDAR_METRICS.includes(config.calendarMetric) && { calendarMetric: config.calendarMetric }),
+      ...(validCalendarPeriod(config.calendarPeriod) && { calendarPeriod: config.calendarPeriod }),
+      ...(config.calendarBreakdown && CALENDAR_BREAKDOWNS.includes(config.calendarBreakdown) &&
+        { calendarBreakdown: config.calendarBreakdown }),
+      ...(config.colorScale === 'linear' && { colorScale: config.colorScale }),
+      ...(config.viewSwitch && { viewSwitch: config.viewSwitch }),
+    };
+  }
   const next = { ...config };
+  delete next.calendarMetric;
+  delete next.calendarPeriod;
+  delete next.calendarBreakdown;
   if (next.chartType === 'scatter') {
     if (next.topMode === 'percentile') delete next.topMode;
     delete next.topPercentile;

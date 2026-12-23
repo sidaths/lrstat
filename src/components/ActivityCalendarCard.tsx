@@ -1,0 +1,547 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Camera, ChevronLeft, ChevronRight, Download, Filter, FilterX } from 'lucide-react';
+import {
+  CALENDAR_LABELS, CALENDAR_METRICS, calendarChildren, calendarPeriodBounds, calendarPeriodLabel,
+  calendarBreakdownFor, calendarPeriodPath, calendarUnit, indexCalendarBreakdown, indexCalendarDays, stepCalendarPeriod,
+  type CalendarBreakdownRow, type CalendarRow,
+} from '../lib/activityCalendar';
+import { buildCalendarHourChart, calendarHourTotals } from '../lib/activityCalendarChart';
+import {
+  buildHeatmapScale, getThemeColors, legendHoverRange, type ChartThemeColors,
+} from '../lib/chartOptions';
+import { createDateFilters, parseIsoDate } from '../lib/dateFilters';
+import { developToolLabel } from '../lib/developActivity';
+import { duckdbEngine } from '../lib/duckdbEngine';
+import { echarts, type EChartsOption } from '../lib/echartsCore';
+import { DIMENSION_LABELS } from '../lib/explorerOptions';
+import type { CalendarBreakdown, CalendarMetric, ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
+import { downloadCalendarPng } from './calendarPng';
+import { CalendarCellDetails } from './CalendarCellDetails';
+import { EChartCard } from './EChart';
+import { PanelCard, type usePanelFullscreen } from './PanelCard';
+import './ActivityCalendarCard.css';
+
+type CalendarConfig = Pick<ExplorerChartConfig, 'calendarMetric' | 'calendarPeriod' | 'calendarBreakdown' | 'colorScale'>;
+
+interface Props {
+  config: CalendarConfig;
+  filters: GlobalFilters;
+  theme: ResolvedTheme;
+  title: string;
+  fullscreen: ReturnType<typeof usePanelFullscreen>;
+  headerRight?: ReactNode;
+  height?: number;
+  onChange?: (change: CalendarConfig) => void;
+  onOpenInExplorer?: (change: CalendarConfig) => void;
+  onCrossFilter: (patch: Partial<GlobalFilters>) => void;
+}
+
+interface CalendarResult {
+  filters: GlobalFilters;
+  metric: CalendarMetric;
+  day?: string;
+  rows?: CalendarRow[];
+  error?: boolean;
+}
+
+const NO_ROWS: CalendarRow[] = [];
+const NO_DETAILS: CalendarBreakdownRow[] = [];
+const ACTIVITY_HINTS: Record<CalendarMetric, string> = {
+  captures: 'Count each capture on the camera clock.',
+  develop: 'Count recorded tool changes outside likely batch edits (UTC).',
+  exports: 'Count every recorded photo export, including repeats (UTC).',
+};
+const CLOCKS: Record<CalendarMetric, string> = {
+  captures: 'Camera time',
+  develop: 'UTC · Recognized tools outside likely batch edits',
+  exports: 'UTC · Each recorded photo export counts, including repeats',
+};
+
+function useCalendarRows(
+  filters: GlobalFilters, metric: CalendarMetric, enabled: boolean, day?: string,
+) {
+  const [result, setResult] = useState<CalendarResult>();
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    const key = { filters, metric, day };
+    duckdbEngine.queryActivityCalendar(metric, filters, day).then(
+      rows => { if (live) setResult({ ...key, rows }); },
+      () => { if (live) setResult({ ...key, error: true }); },
+    );
+    return () => { live = false; };
+  }, [filters, metric, day, enabled]);
+  return enabled && result?.filters === filters && result.metric === metric && result.day === day ? result : undefined;
+}
+
+function useCalendarBreakdown(
+  filters: GlobalFilters, metric: CalendarMetric, period: string, breakdown: CalendarBreakdown, enabled: boolean,
+) {
+  const [result, setResult] = useState<{
+    filters: GlobalFilters; metric: CalendarMetric; period: string; breakdown: CalendarBreakdown;
+    rows?: CalendarBreakdownRow[];
+  }>();
+  useEffect(() => {
+    if (!enabled || breakdown === 'none') return;
+    let live = true;
+    const key = { filters, metric, period, breakdown };
+    duckdbEngine.queryActivityCalendarBreakdown(metric, filters, period, breakdown).then(
+      rows => { if (live) setResult({ ...key, rows }); },
+      () => { if (live) setResult(key); },
+    );
+    return () => { live = false; };
+  }, [filters, metric, period, breakdown, enabled]);
+  return enabled && result?.filters === filters && result.metric === metric &&
+    result.period === period && result.breakdown === breakdown ? result : undefined;
+}
+
+// The light and dark ramps both cross the point where black text has
+// better contrast than white. Compare the actual interpolated sRGB fill.
+function cellTextColor(fill: string) {
+  const [r, g, b] = echarts.color.parse(fill).map(value => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000' : '#fff';
+}
+
+function downloadCalendarCsv(metric: CalendarMetric, period: string, points: [string, number][]) {
+  const blob = new Blob([['Period,Measure,Count', ...points.map(([label, count]) =>
+    `${label},${CALENDAR_LABELS[metric]},${count}`)].join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `lrstat-calendar-${metric}-${period}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function ActivityCalendarCard({
+  config, filters, theme, title, fullscreen, headerRight, height = 440, onChange, onOpenInExplorer, onCrossFilter,
+}: Props) {
+  const [local, setLocal] = useState<{ source: CalendarConfig; values: CalendarConfig }>();
+  const selection = local?.source === config ? local.values : config;
+  const metric = selection.calendarMetric ?? 'captures';
+  const capabilities = duckdbEngine.activityCalendarCapabilities();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+
+  const available = capabilities[metric];
+  const daily = useCalendarRows(filters, metric, available);
+  const calendar = useMemo(() => indexCalendarDays(daily?.rows ?? NO_ROWS), [daily?.rows]);
+  const latest = (calendar.latestSelected ?? calendar.last)?.slice(0, 7);
+  const period = selection.calendarPeriod ?? latest ?? 'all';
+  const isMonth = period.length === 7;
+  const isDay = period.length === 10;
+  const hasDevelopTools = duckdbEngine.hasCalendarDevelopTools();
+  const breakdown = calendarBreakdownFor(metric, selection.calendarBreakdown, hasDevelopTools);
+  const breakdownResult = useCalendarBreakdown(filters, metric, period, breakdown, Boolean(daily?.rows));
+  const breakdownIndex = useMemo(() => indexCalendarBreakdown(breakdownResult?.rows ?? NO_DETAILS), [breakdownResult?.rows]);
+  const breakdownLabel = breakdown === 'develop_tool' ? 'Develop Tool'
+    : breakdown === 'none' ? '' : DIMENSION_LABELS.get(breakdown) ?? breakdown;
+  const detailLabel = breakdown === 'develop_tool' ? developToolLabel : (label: string) => label;
+  const tooltipId = useId();
+  const [inspected, setInspected] = useState<{
+    cell: string; period: string; anchor: HTMLButtonElement; point?: { x: number; y: number };
+  }>();
+  const preview = inspected?.period === period ? inspected : undefined;
+  const [legend, setLegend] = useState<LegendHover>();
+  const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const cancelHide = () => clearTimeout(hideTimer.current);
+  function hidePreview(anchor: HTMLButtonElement) {
+    cancelHide();
+    hideTimer.current = setTimeout(() => {
+      if (!anchor.matches(':focus-visible')) setInspected(current => current?.anchor === anchor ? undefined : current);
+    }, 140);
+  }
+  // A link, history change or filter can replace the grid without sending
+  // pointerleave to the old cells or legend.
+  useEffect(() => {
+    setInspected(undefined);
+    setLegend(undefined);
+    return () => clearTimeout(hideTimer.current);
+  }, [period, metric, filters]);
+  useEffect(() => {
+    if (!preview) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog:modal')) return;
+      event.preventDefault();
+      setInspected(undefined);
+    };
+    window.addEventListener('keydown', dismiss, true);
+    return () => window.removeEventListener('keydown', dismiss, true);
+  }, [preview]);
+  const hours = useCalendarRows(filters, metric, available && isDay, isDay ? period : undefined);
+  const counts = calendar.totals.get(period);
+  const unavailable = !available;
+  const limited = CALENDAR_METRICS.some(key => !capabilities[key]);
+  const loading = available && !daily;
+  const issue = daily?.error;
+
+  const children = useMemo(() => calendarChildren(period, calendar.first, calendar.last), [period, calendar.first, calendar.last]);
+  const decadesRows = Math.max(1, Math.ceil(children.length / 4));
+  const decadesColumns = Math.ceil(children.length / decadesRows);
+  const countFor = useCallback((date: string) => calendar.totals.get(date)?.count ?? 0, [calendar.totals]);
+  const intervalHasData = useCallback((key: string) => {
+    const bounds = calendarPeriodBounds(key);
+    return !!bounds && !!calendar.first && !!calendar.last && bounds[0] <= calendar.last && bounds[1] >= calendar.first;
+  }, [calendar.first, calendar.last]);
+  const [previous, next] = ([-1, 1] as const).map(direction => {
+    const stepped = stepCalendarPeriod(period, direction);
+    return stepped && intervalHasData(stepped) ? stepped : null;
+  });
+  const periodLabel = calendarPeriodLabel(period);
+  const countLabel = (count: number) => count.toLocaleString() + ' ' + calendarUnit(metric, count, filters.media);
+  const tc = useMemo(() => getThemeColors(theme), [theme]);
+  const heatmap = useMemo(
+    () => buildHeatmapScale(children.map(countFor), selection.colorScale),
+    [children, countFor, selection.colorScale],
+  );
+  const { maxVal: peak, scale } = heatmap;
+  const inspectedCount = preview && intervalHasData(preview.cell) ? countFor(preview.cell) : undefined;
+  const { totals: hourTotals, activeHours: knownHours, unknown: missingClock } = useMemo(
+    () => calendarHourTotals(hours?.rows ?? NO_ROWS), [hours?.rows],
+  );
+  const hasHourlyActivity = knownHours > 0 || missingClock > 0;
+  const loadingHourBreakdown = isDay && hasHourlyActivity && breakdown !== 'none' && !breakdownResult;
+  const hourlyChart = useMemo(() => hasHourlyActivity && !loadingHourBreakdown
+    ? buildCalendarHourChart(hourTotals, metric, breakdown, breakdownResult?.rows && breakdownIndex, theme)
+    : undefined, [hasHourlyActivity, loadingHourBreakdown, hourTotals, metric, breakdown, breakdownResult?.rows, breakdownIndex, theme]);
+  const points: [string, number][] = isDay ? hourTotals.map(([hour, count]) => [`${period} ${hour}`, count])
+    : children.filter(intervalHasData).map(key => [key, countFor(key)]);
+  const loadingHours = isDay && !hours;
+  const canDownload = points.length > 0 && !loading && !loadingHours && !unavailable && !issue && !hours?.error;
+
+  function update(change: CalendarConfig) {
+    if (onChange) onChange(change);
+    else setLocal({ source: config, values: { ...selection, ...change } });
+  }
+
+  function navigate(calendarPeriod: string, focus = false) {
+    setInspected(undefined);
+    update({ calendarPeriod });
+    if (focus) requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
+  }
+
+  const captureBounds = metric === 'captures' ? calendarPeriodBounds(period) : null;
+  const captureFilterApplied = captureBounds !== null && filters.years.length === 0
+    && filters.dateFrom === captureBounds[0] && filters.dateTo === captureBounds[1];
+  const captureFilterDisabled = !captureBounds || (!captureFilterApplied && !intervalHasData(period));
+  const CaptureFilterIcon = captureFilterApplied ? FilterX : Filter;
+
+  function filterCapturePeriod() {
+    if (!captureBounds || captureFilterDisabled) return;
+    const [dateFrom, dateTo] = captureBounds;
+    onCrossFilter(createDateFilters(captureFilterApplied ? {} : { dateFrom, dateTo }));
+  }
+
+  const monthOffset = isMonth && children.length
+    ? (parseIsoDate(children[0])!.getUTCDay() + 6) % 7 : 0;
+  const monthOption = useMemo<EChartsOption>(() => ({
+    animation: false,
+    calendar: {
+      range: period, orient: 'vertical', cellSize: ['auto', 'auto'],
+      top: 0, left: 0, right: 0, bottom: 0,
+      dayLabel: { show: false, firstDay: 1 },
+      monthLabel: { show: false }, yearLabel: { show: false },
+      splitLine: { show: false },
+      itemStyle: { color: 'transparent', borderWidth: 0 },
+    },
+    visualMap: { show: false, dimension: 1, min: 0, max: 1, inRange: { color: tc.heatmapRange } },
+    series: [{
+      type: 'heatmap', coordinateSystem: 'calendar', silent: true,
+      data: children.filter(intervalHasData).map(date => [date, scale(countFor(date))]),
+      itemStyle: { borderWidth: 3, borderColor: tc.heatmapBorder, borderRadius: 6 },
+    }],
+  }), [period, scale, tc, children, countFor, intervalHasData]);
+
+  const statusFor = (date: string, count: number | undefined) => count === undefined ? 'Outside recorded range'
+    : count > 0 ? countLabel(count)
+    : calendar.totals.get(date)?.catalogCount ? 'Outside current selection' : 'No recorded activity';
+
+  const renderCell = (date: string) => {
+    const n = countFor(date);
+    const value = scale(n);
+    const outside = !intervalHasData(date);
+    const highlighted = !outside && (legend
+      ? value >= legend.range[0] && value <= legend.range[1]
+      : preview?.cell === date);
+    const fill = echarts.color.lerp(value, tc.heatmapRange);
+    const emphasisFill = echarts.color.liftColor(fill);
+    const text = cellTextColor(fill);
+    const emphasisText = cellTextColor(emphasisFill);
+    const label = isMonth ? String(Number(date.slice(-2))) : calendarPeriodLabel(date, 'compact');
+    const inspect = (anchor: HTMLButtonElement, point?: { x: number; y: number }) => {
+      cancelHide();
+      setLegend(undefined);
+      setInspected({ anchor, cell: date, period, point });
+    };
+    return (
+      <button
+        type="button"
+        className="activity-calendar-cell"
+        key={date}
+        data-highlighted={highlighted}
+        data-emphasis-contrast-change={text !== emphasisText || undefined}
+        data-filtered={!n && Boolean(calendar.totals.get(date)?.catalogCount)}
+        disabled={outside}
+        aria-label={`${calendarPeriodLabel(date)}, ${statusFor(date, outside ? undefined : n)}`}
+        aria-describedby={preview?.cell === date ? tooltipId : undefined}
+        onPointerEnter={event => {
+          if (event.pointerType !== 'touch') inspect(event.currentTarget, { x: event.clientX, y: event.clientY });
+        }}
+        onPointerLeave={event => hidePreview(event.currentTarget)}
+        onFocus={event => {
+          if (event.currentTarget.matches(':focus-visible')) inspect(event.currentTarget);
+        }}
+        onBlur={event => {
+          const anchor = event.currentTarget;
+          setInspected(current => current?.anchor === anchor && !anchor.matches(':hover') ? undefined : current);
+        }}
+        onClick={event => navigate(date, event.detail === 0)}
+        style={{
+          '--calendar-base-fill': isMonth || outside ? 'transparent' : fill,
+          '--calendar-base-text': outside ? 'var(--text-muted)' : text,
+          '--calendar-emphasis-fill': emphasisFill,
+          '--calendar-emphasis-text': emphasisText,
+        } as CSSProperties}
+      >
+        <span>{label}</span>
+        {n > 0 && <strong>{n.toLocaleString()}</strong>}
+      </button>
+    );
+  };
+
+  return (
+    <PanelCard
+      fullscreen={fullscreen} title={title}
+      className="activity-calendar-card col-12"
+      ariaLabel={title}
+      headerRight={
+        <>
+          <div className="activity-calendar-controls">
+            {metric === 'captures' && (
+              <button type="button" className="btn btn-ghost btn-sm activity-calendar-filter"
+                aria-label="Filter by capture date" aria-pressed={captureFilterApplied} aria-disabled={captureFilterDisabled}
+                title={captureFilterApplied ? `Clear capture-date filter for ${periodLabel}`
+                  : captureBounds ? `Filter by capture date for ${periodLabel}` : 'Open a calendar period to filter by capture date'}
+                onClick={filterCapturePeriod}>
+                <CaptureFilterIcon size={16} aria-hidden="true" />
+              </button>
+            )}
+            <div className="explorer-mode activity-calendar-measure" role="group" aria-label="Activity">
+              {CALENDAR_METRICS.map(key => (
+                <button type="button" key={key} aria-pressed={key === metric}
+                  disabled={key !== metric && !capabilities[key]}
+                  title={capabilities[key] ? ACTIVITY_HINTS[key] : 'Unavailable in this snapshot'}
+                  onClick={() => key !== metric && update({
+                    calendarMetric: key, calendarPeriod: selection.calendarPeriod ?? latest,
+                  })}>
+                  {CALENDAR_LABELS[key]}
+                </button>
+              ))}
+            </div>
+          </div>
+          {headerRight && <div className="activity-calendar-panel-tools">{headerRight}</div>}
+        </>
+      }
+      onOpenInExplorer={onOpenInExplorer && (() => onOpenInExplorer(selection))}
+      cornerActions={
+        <>
+          <button type="button" className="btn btn-ghost btn-sm"
+            aria-label="Download calendar data as CSV" title="Download current calendar period as CSV"
+            disabled={!canDownload}
+            onClick={() => downloadCalendarCsv(metric, period, points)}>
+            <Download size={14} aria-hidden="true" />
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm"
+            aria-label={`Save ${title} screenshot as PNG`} title="Save chart screenshot (PNG)"
+            disabled={!canDownload || loadingHourBreakdown}
+            onClick={() => body.current && downloadCalendarPng(body.current, {
+              title, colors: tc.heatmapRange,
+              subtitle: `${periodLabel} · ${CALENDAR_LABELS[metric]}`,
+              filename: `lrstat-calendar-${metric}-${period}.png`,
+            })}>
+            <Camera size={14} aria-hidden="true" />
+          </button>
+        </>
+      }
+    >
+      <div ref={body} className="activity-calendar-body" style={{
+        '--calendar-plot-height': `${height}px`, '--calendar-shadow': tc.heatmapEmphasisShadow,
+      } as CSSProperties}>
+        <div className="activity-calendar-nav">
+          <nav className="activity-calendar-path" aria-label="Calendar periods">
+            {calendarPeriodPath(period).map(key => key === period
+              ? <h4 key={key} ref={heading} tabIndex={-1} aria-current="true" aria-label={periodLabel}>
+                  {isDay ? Number(period.slice(-2)).toLocaleString() : calendarPeriodLabel(key, 'short')}
+                </h4>
+              : <button key={key} className="btn btn-ghost btn-sm" type="button"
+                  onClick={event => navigate(key, event.detail === 0)}>
+                  {calendarPeriodLabel(key, 'short')} <span aria-hidden="true">›</span>
+                </button>)}
+          </nav>
+          <div className="activity-calendar-actions">
+            <button type="button" className="btn btn-ghost btn-sm" disabled={!previous}
+              aria-label="Previous calendar period" onClick={() => previous && navigate(previous)}>
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={!next}
+              aria-label="Next calendar period" onClick={() => next && navigate(next)}>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={!latest || latest === period}
+              onClick={() => latest && navigate(latest)}>Latest</button>
+          </div>
+        </div>
+        {limited && !unavailable && <p className="card-subtitle">Reimport the Lightroom catalog to include unavailable activity measures.</p>}
+        {issue ? <p className="error-banner" role="alert">Unable to load calendar data.</p>
+          : loading ? <p className="activity-calendar-status" role="status">Loading activity…</p>
+          : unavailable ? <p className="activity-calendar-status" role="status">
+            {CALENDAR_LABELS[metric]} data is unavailable in this snapshot. Reimport the Lightroom catalog to include it.
+          </p>
+          : <>
+              <div className="activity-calendar-summary">
+                <span aria-live="polite" data-calendar-export-text>
+                  <strong>{countLabel(counts?.count ?? 0)}</strong>
+                  {isDay ? hours?.rows && ` · ${knownHours} active ${knownHours === 1 ? 'hour' : 'hours'}`
+                    : ` · ${(counts?.activeDays ?? 0).toLocaleString()} active ${counts?.activeDays === 1 ? 'day' : 'days'}`}
+                </span>
+                <span className="card-subtitle" data-calendar-export-text>{CLOCKS[metric]}</span>
+              </div>
+              {metric === 'develop' && selection.calendarBreakdown === 'develop_tool' && !hasDevelopTools && (
+                <p className="card-subtitle">This snapshot does not include tools by hour. Showing Country.</p>
+              )}
+              {isDay ? (
+                hours?.error ? <p className="error-banner" role="alert">Unable to load hourly activity.</p>
+                  : loadingHours || loadingHourBreakdown ? <p role="status">Loading hourly activity…</p>
+                  : hourlyChart ? (
+                    <div className="activity-calendar-plot activity-calendar-hours">
+                      <EChartCard title={periodLabel} option={hourlyChart.option} height={0} bare />
+                      <div className="visually-hidden">
+                        <table aria-label="Activity by hour">
+                          <thead><tr><th scope="col">Hour</th><th scope="col">Count</th></tr></thead>
+                          <tbody>{hourTotals.map(([hour, count]) => (
+                            <tr key={hour}><th scope="row">{hour}</th><td>{count.toLocaleString()}</td></tr>
+                          ))}</tbody>
+                        </table>
+                        {hourlyChart.details.length > 0 && (
+                          <table aria-label={`${breakdownLabel} by hour`}>
+                            <thead><tr><th scope="col">Hour</th><th scope="col">{breakdownLabel}</th><th scope="col">Count</th></tr></thead>
+                            <tbody>{hourlyChart.details.map(row => (
+                              <tr key={JSON.stringify([row.cell, row.label])}>
+                                <td>{row.cell}</td><td>{row.label}</td><td>{row.count.toLocaleString()}</td>
+                              </tr>
+                            ))}</tbody>
+                          </table>
+                        )}
+                      </div>
+                    </div>
+                  ) : <p className="activity-calendar-status" data-calendar-export-text>No recorded activity in this selection on this day.</p>
+              ) : isMonth ? (
+                <div className="activity-calendar-plot">
+                  <div className="activity-calendar-weekdays" aria-hidden="true">
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => <span key={day} data-calendar-export-text>{day}</span>)}
+                  </div>
+                  <div className="activity-calendar-month" style={{
+                    '--calendar-weeks': Math.ceil((monthOffset + children.length) / 7),
+                  } as CSSProperties}>
+                    <div className="activity-calendar-canvas" aria-hidden="true">
+                      <EChartCard title={periodLabel} option={monthOption} height={0} bare />
+                    </div>
+                    <div className="activity-calendar-days">
+                      {Array.from({ length: monthOffset }, (_, index) => <span key={index} aria-hidden="true" />)}
+                      {children.map(renderCell)}
+                    </div>
+                  </div>
+                </div>
+              ) : children.length ? (
+                <div className={`activity-calendar-plot activity-calendar-periods${period === 'all'
+                  ? ' activity-calendar-decades' : period.endsWith('s') ? ' activity-calendar-years' : ''}`}
+                  style={period === 'all' ? { '--wide-decades-columns': decadesColumns } as CSSProperties : undefined}>
+                  {children.map(renderCell)}
+                </div>
+              ) : <p className="activity-calendar-status">No recorded activity for this measure.</p>}
+              {preview && (
+                <CalendarCellDetails anchor={preview.anchor} initialPoint={preview.point} theme={theme} id={tooltipId}
+                  title={calendarPeriodLabel(preview.cell)} status={statusFor(preview.cell, inspectedCount)}
+                  breakdownLabel={inspectedCount ? breakdownLabel : ''}
+                  rows={(breakdownIndex.get(preview.cell) ?? NO_DETAILS).map(row => ({
+                    label: detailLabel(row.label), count: row.count,
+                  }))}
+                  emptyMessage={!breakdownResult ? 'Loading breakdown…'
+                    : breakdownResult.rows ? 'No breakdown recorded' : 'Unable to load breakdown'}
+                  onEnter={cancelHide} onLeave={() => hidePreview(preview.anchor)} />
+              )}
+              {isDay && hasHourlyActivity && breakdownResult && !breakdownResult.rows && (
+                <p className="card-subtitle" data-calendar-export-text>Unable to load the breakdown. Showing hourly totals.</p>
+              )}
+              {isDay && missingClock > 0 && <p className="card-subtitle" data-calendar-export-text>{countLabel(missingClock)} with an unknown hour</p>}
+              {!isDay && peak > 0 && (
+                <CalendarLegend colors={tc} heatmap={heatmap} count={inspectedCount} label={countLabel(peak)}
+                  legend={legend} onHover={next => {
+                    setInspected(undefined);
+                    setLegend(next);
+                  }} />
+              )}
+              {calendar.missing > 0 && (
+                <p className="card-subtitle" data-calendar-export-text>
+                  {calendar.missing.toLocaleString()} items {metric === 'captures'
+                    ? 'without a capture date' : 'without hourly history'} in this selection
+                </p>
+              )}
+            </>}
+      </div>
+    </PanelCard>
+  );
+}
+
+type LegendHover = { position: number; range: [number, number] };
+
+// Day labels are buttons above the ECharts canvas. The wider periods use
+// responsive grids, so both link to the same legend outside the plot.
+function CalendarLegend({ colors: tc, heatmap, count, label, legend, onHover }: {
+  colors: ChartThemeColors;
+  heatmap: ReturnType<typeof buildHeatmapScale>;
+  count?: number;
+  label: string;
+  legend?: LegendHover;
+  onHover: (hover?: LegendHover) => void;
+}) {
+  const { scale, unscale, maxVal: peak } = heatmap;
+  const indicator = legend?.position ?? (count === undefined ? undefined : scale(count));
+  function indicatorLabel() {
+    if (!legend) return count?.toLocaleString();
+    const [low, high] = legend.range;
+    const value = unscale(low === 0 ? high : high === 1 ? low : legend.position);
+    const prefix = low === 0 ? '< ' : high === 1 ? '> ' : '≈ ';
+    return prefix + value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+
+  return (
+    <div className="activity-calendar-key" role="group" style={{ color: tc.text }}
+      aria-label={`Colour scale from zero to ${label}`}>
+      <span data-calendar-export-text>0</span>
+      <div className="activity-calendar-ramp" aria-hidden="true"
+        style={{ background: `linear-gradient(to right, ${tc.heatmapRange.join(',')})` }}
+        onPointerMove={event => {
+          if (event.pointerType === 'touch') return;
+          const { left, width } = event.currentTarget.getBoundingClientRect();
+          const offset = event.clientX - left;
+          const range = legendHoverRange(offset, width);
+          if (range) onHover({ position: Math.max(0, Math.min(1, offset / width)), range });
+        }}
+        onPointerLeave={() => onHover(undefined)}
+        onPointerCancel={() => onHover(undefined)}>
+        {indicator !== undefined && (
+          <span className="activity-calendar-indicator" style={{
+            left: `${indicator * 100}%`, backgroundColor: echarts.color.lerp(indicator, tc.heatmapRange),
+          }}>
+            <span>{indicatorLabel()}</span>
+          </span>
+        )}
+      </div>
+      <span data-calendar-export-text>{peak.toLocaleString()}</span>
+    </div>
+  );
+}

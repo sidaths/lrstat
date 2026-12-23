@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getThemeColors, type CountryMapData } from '../lib/chartOptions';
+import { getThemeColors, legendHoverRange, type CountryMapData } from '../lib/chartOptions';
 import type { ResolvedTheme } from '../types/photo';
 import './CountryMapLegend.css';
 
@@ -15,14 +15,6 @@ interface CountryMapLegendProps {
 
 const WIDTH = 182;
 const INSET = 12;
-
-// ECharts links a 12 CSS pixel band to the countries under the same part of
-// the colour scale. Measure the ramp itself, excluding the slider thumb insets.
-export function countryLegendHoverRange(offset: number, width: number): Range | null {
-  if (width <= 0) return null;
-  const x = Math.max(0, Math.min(width, offset));
-  return [Math.max(0, (x - 6) / width), Math.min(1, (x + 6) / width)];
-}
 
 export function CountryMapLegend({ range, onChange, onHover, data, theme }: CountryMapLegendProps) {
   const [low, high] = range;
@@ -47,7 +39,7 @@ export function CountryMapLegend({ range, onChange, onHover, data, theme }: Coun
   const previewHandle = (input: HTMLInputElement) => {
     if (!input.matches(':focus-visible') || !ramp.current) return;
     const { width } = ramp.current.getBoundingClientRect();
-    showPreview(countryLegendHoverRange(input.valueAsNumber * width, width));
+    showPreview(legendHoverRange(input.valueAsNumber * width, width));
   };
   const position = preview ? `${(preview[0] + preview[1]) * 50}%` : '';
   // Give each point on the track to its nearest handle. Even when both handles
@@ -68,7 +60,7 @@ export function CountryMapLegend({ range, onChange, onHover, data, theme }: Coun
           clearPreview();
           return;
         }
-        showPreview(countryLegendHoverRange(event.clientX - rect.left, rect.width));
+        showPreview(legendHoverRange(event.clientX - rect.left, rect.width));
       }}
       onPointerDown={clearPreview}
       onPointerLeave={clearPreview}

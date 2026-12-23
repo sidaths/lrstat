@@ -1,19 +1,19 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { buildCountryMapData } from '../../lib/chartOptions';
-import { CountryMapLegend, countryLegendHoverRange } from '../CountryMapLegend';
+import { buildCountryMapData, legendHoverRange } from '../../lib/chartOptions';
+import { CountryMapLegend } from '../CountryMapLegend';
 
 it('previews six pixels on both sides of the pointer at the actual ramp width', () => {
-  expect(countryLegendHoverRange(75, 150)).toEqual([0.46, 0.54]);
-  expect(countryLegendHoverRange(30, 60)).toEqual([0.4, 0.6]);
+  expect(legendHoverRange(75, 150)).toEqual([0.46, 0.54]);
+  expect(legendHoverRange(30, 60)).toEqual([0.4, 0.6]);
 });
 
 it('clamps the preview at either thumb and ignores a hidden ramp', () => {
-  expect(countryLegendHoverRange(-8, 150)).toEqual([0, 0.04]);
-  expect(countryLegendHoverRange(158, 150)).toEqual([0.96, 1]);
-  expect(countryLegendHoverRange(3, 8)).toEqual([0, 1]);
-  expect(countryLegendHoverRange(0, 0)).toBeNull();
+  expect(legendHoverRange(-8, 150)).toEqual([0, 0.04]);
+  expect(legendHoverRange(158, 150)).toEqual([0.96, 1]);
+  expect(legendHoverRange(3, 8)).toEqual([0, 1]);
+  expect(legendHoverRange(0, 0)).toBeNull();
 });
 
 it('only names whole counts inside the highlighted band, including exact boundaries', () => {

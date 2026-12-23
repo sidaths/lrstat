@@ -356,6 +356,458 @@ test('clearing a populated filter search keeps the pending selection', async t =
   assert.match(hash(page), /cbrand=Canon/);
 });
 
+async function readCalendarBars(card) {
+  const plot = card.locator('.activity-calendar-hours .chart-host');
+  await plot.locator('canvas').first().waitFor();
+  return plot.evaluate(async host => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const option = echarts.getInstanceByDom(host).getOption();
+    return {
+      hours: option.xAxis[0].data,
+      series: option.series.map(({ name, type, stack, data }) => ({ name, type, stack, data })),
+      legend: (option.legend ?? []).flatMap(row => row.data.map(item => item.name ?? item)),
+    };
+  });
+}
+
+test('Explorer Calendar drills with the keyboard, fits mobile and restores on Custom Board', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await button(page, 'Chart Type').click();
+  await page.getByPlaceholder('Search chart types...').fill('calendar');
+  await page.getByRole('option', { name: 'Calendar', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const measure = card.getByRole('group', { name: 'Activity', exact: true });
+  const measureNames = ['Captures', 'Develop Actions', 'Exports'];
+  const csv = card.getByRole('button', { name: 'Download calendar data as CSV' });
+  const png = card.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' });
+  const checkMeasure = async wide => assert.ok(await measure.evaluate((group, wide) => {
+    const header = group.closest('.card-header');
+    const plot = group.getBoundingClientRect();
+    const title = header.querySelector('.card-title').getBoundingClientRect();
+    const actions = header.querySelector('.card-actions').getBoundingClientRect();
+    const names = [...group.querySelectorAll('button')];
+    const funnel = header.querySelector('.activity-calendar-filter').getBoundingClientRect();
+    const captures = names[0].getBoundingClientRect();
+    const midpoint = rect => rect.top + rect.height / 2;
+    return names.every(name => name.scrollWidth <= name.clientWidth)
+      && funnel.right <= captures.left && captures.left - funnel.right <= 8
+      && Math.abs(midpoint(funnel) - midpoint(captures)) <= 2
+      && plot.right <= header.getBoundingClientRect().right + 1
+      && Math.abs(midpoint(title) - midpoint(actions)) <= 2
+      && (!wide || Math.abs(midpoint(title) - midpoint(plot)) <= 2);
+  }, wide), 'Activity buttons fit with the title and chart actions');
+  const download = async action => {
+    const pending = page.waitForEvent('download');
+    await action.click();
+    const file = await pending;
+    return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
+  };
+  const checkPng = async period => {
+    const file = await download(png);
+    assert.equal(file.name, `lrstat-calendar-captures-${period}.png`);
+    assert.equal(file.bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    const rendered = await page.evaluate(async ({ base64, hourly }) => {
+      const { getThemeColors } = await import('/src/lib/chartOptions.ts');
+      const { getSystemTheme } = await import('/src/lib/theme.ts');
+      const colors = getThemeColors(document.documentElement.dataset.theme ?? getSystemTheme());
+      const color = hourly ? colors.palette[0] : colors.heatmapRange.at(-1);
+      const [r, g, b] = color.match(/[\da-f]{2}/gi).map(hex => parseInt(hex, 16));
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, image.width, image.height);
+      for (let index = 0; index < data.length; index += 4) {
+        if (data[index] === r && data[index + 1] === g && data[index + 2] === b) return true;
+      }
+      return false;
+    }, { base64: file.bytes.toString('base64'), hourly: period.length === 10 });
+    assert.ok(rendered, `PNG contains the themed chart colour for ${period}`);
+  };
+  const cells = card.locator('.activity-calendar-days button:not(:disabled)');
+  await cells.first().waitFor();
+  await card.locator('.activity-calendar-month canvas').first().waitFor();
+  assert.deepEqual(await measure.getByRole('button').allTextContents(), measureNames);
+  assert.match(hash(page), /e.type=calendar/);
+  assert.equal(await page.getByRole('button', { name: 'Primary Dimension', exact: true }).count(), 0);
+
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await checkMeasure(width === 1280);
+    const chartFits = await card.locator('.activity-calendar-month').evaluate(month => {
+      const chart = month.querySelector('.chart-host');
+      const grid = month.querySelector('.activity-calendar-days');
+      const plot = chart.getBoundingClientRect();
+      const cells = grid.getBoundingClientRect();
+      return plot.height >= 280 && Math.abs(plot.width - cells.width) <= 1 && Math.abs(plot.height - cells.height) <= 1
+        && document.documentElement.scrollWidth <= window.innerWidth;
+    });
+    assert.ok(chartFits, `Calendar fits its grid at ${width}px`);
+  }
+
+  const breadcrumb = card.getByRole('navigation', { name: 'Calendar periods' });
+  await breadcrumb.getByRole('button', { name: 'Decades' }).click();
+  await checkPng('all');
+  await card.locator('.activity-calendar-periods button').last().click();
+  await card.locator('.activity-calendar-periods button:not(:disabled)').last().click();
+  const year = card.locator('.activity-calendar-periods');
+  const checkYear = () => year.evaluate(grid => {
+    const cells = Array.from(grid.children, cell => cell.getBoundingClientRect());
+    const columns = new Set(cells.map(cell => Math.round(cell.left)));
+    const rows = new Set(cells.map(cell => Math.round(cell.top)));
+    return { columns: columns.size, rows: rows.size, height: grid.getBoundingClientRect().height };
+  });
+  assert.equal(await year.locator('button').count(), 12);
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 320 });
+  await page.setViewportSize({ width: 1280, height: 844 });
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 440 });
+  await card.getByRole('button', { name: 'View Activity Calendar full screen' }).click();
+  const fullscreenYear = await checkYear();
+  assert.equal(fullscreenYear.columns, 4);
+  assert.equal(fullscreenYear.rows, 3);
+  assert.ok(fullscreenYear.height > 540, 'The year plot expands with the fullscreen card');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 320, height: 844 });
+  await card.getByRole('button', { name: 'Latest', exact: true }).click();
+  await cells.first().waitFor();
+  const month = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
+  const monthlyCsv = await download(csv);
+  assert.equal(monthlyCsv.name, `lrstat-calendar-captures-${month}.csv`);
+  assert.match(monthlyCsv.bytes.toString(), new RegExp(`^Period,Measure,Count\\r\\n${month}-\\d{2},Captures,\\d+`));
+  await checkPng(month);
+
+  const hours = card.locator('.activity-calendar-hours canvas').first();
+  const active = card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
+  const monthHeight = await card.evaluate(el =>
+    el.querySelector('.activity-calendar-key').getBoundingClientRect().bottom
+      - el.querySelector('.activity-calendar-plot').getBoundingClientRect().top);
+  await active.press('Enter');
+  await hours.waitFor();
+  assert.equal(await card.locator('details').count(), 0);
+  const dayHeight = (await card.locator('.activity-calendar-hours').boundingBox()).height;
+  assert.ok(Math.abs(dayHeight - monthHeight) < 2, 'The hour plot fills the calendar and its key');
+  assert.ok((await hours.boundingBox()).height >= 290, 'The hour plot uses the available height on a phone');
+  await card.getByRole('heading', { level: 4 }).and(page.locator(':focus')).waitFor();
+  const period = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
+  assert.match(period, /^\d{4}-\d{2}-\d{2}$/);
+  await checkPng(period);
+  for (const name of measureNames) {
+    const option = button(measure, name);
+    await option.press('Enter');
+    await card.getByText('Loading activity…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await option.getAttribute('aria-pressed'), 'true');
+    assert.equal(await option.evaluate(button => button === document.activeElement), true);
+    assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('e.period'), period);
+    assert.equal(await card.getByRole('alert').count(), 0);
+  }
+  const exportCsv = await download(csv);
+  assert.equal(exportCsv.name, `lrstat-calendar-exports-${period}.csv`);
+  assert.ok(exportCsv.bytes.toString().startsWith(`Period,Measure,Count\r\n${period} 00:00,Exports,`));
+  await button(measure, 'Captures').click();
+  await page.reload();
+  await hours.waitFor();
+  await saveToBoard(page, 'Activity Calendar');
+  await link(page, 'Custom Board').click();
+  await hours.waitFor();
+  await checkMeasure(false);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await breadcrumb.getByRole('button', { name: period.slice(0, 4), exact: true }).click();
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 340 });
+  await card.getByRole('button', { name: 'Switch Activity Calendar to full height' }).click();
+  await card.getByRole('button', { name: 'Switch Activity Calendar to 1/2 height' }).waitFor();
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 700 });
+  await card.getByRole('button', { name: 'Latest', exact: true }).click();
+  await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().click();
+  await hours.waitFor();
+  assert.ok((await hours.boundingBox()).height >= 700, 'The hour plot expands on a full-height Board card');
+  await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
+  await hours.waitFor();
+  assert.match(hash(page), new RegExp(`e.period=${period}`));
+});
+
+test('Explorer Calendar applies or clears just the displayed capture period from the funnel', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2024-01&country=Italy');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const filter = button(card, 'Filter by capture date');
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  await card.locator('.activity-calendar-days').waitFor();
+  assert.equal(await filter.innerText(), '');
+  const background = () => filter.evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.equal(await background(), 'rgba(0, 0, 0, 0)');
+  await filter.hover();
+  assert.notEqual(await background(), 'rgba(0, 0, 0, 0)');
+  await filter.click();
+  assert.equal(params().get('d'), '2024-01-01..2024-01-31');
+  assert.equal(await filter.getAttribute('aria-pressed'), 'true');
+  assert.equal(await filter.innerText(), '');
+  const appearance = () => filter.evaluate(el => {
+    const { color, backgroundColor, borderTopColor } = getComputedStyle(el);
+    return { color, backgroundColor, borderTopColor };
+  });
+  await filter.hover();
+  const pressed = await appearance();
+  assert.equal(pressed.color, await button(card, 'Captures').evaluate(el => getComputedStyle(el).color));
+  assert.notEqual(pressed.backgroundColor, 'rgba(0, 0, 0, 0)');
+  await page.mouse.move(2, 2);
+  assert.deepEqual(await appearance(), pressed);
+  await card.getByRole('button', { name: /January 5, 2024, 1 photo/ }).click();
+  await card.locator('.activity-calendar-hours').waitFor();
+  assert.equal(await filter.getAttribute('aria-pressed'), 'false');
+  await filter.press('Enter');
+  assert.equal(params().get('d'), '2024-01-05');
+  await filter.press('Enter');
+  assert.equal(params().has('d'), false);
+  assert.equal(await background(), 'rgba(0, 0, 0, 0)');
+  assert.equal(params().get('country'), 'Italy');
+  await page.setViewportSize({ width: 320, height: 844 });
+  const positions = () => card.getByRole('group', { name: 'Activity', exact: true }).evaluate(group =>
+    Array.from(group.querySelectorAll('button'), el => [el.offsetLeft, el.offsetTop]));
+  const original = await positions();
+  for (const measure of ['Develop Actions', 'Exports']) {
+    await button(card, measure).click();
+    assert.equal(await filter.count(), 0);
+    assert.deepEqual(await positions(), original);
+  }
+});
+
+test('Explorer Calendar fills decade rows and fits large counts on a phone', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    duckdbEngine.queryActivityCalendar = async () => [1970, 1980, 1990, 2000, 2010, 2020].flatMap(year => [
+      { date: `${year}-01-01`, hour: null, count: 74_298, catalog_count: 74_298 },
+      { date: `${year + 1}-01-01`, hour: null, count: 74_298, catalog_count: 74_298 },
+    ]);
+  });
+  await button(page, 'Chart Type').click();
+  await page.getByPlaceholder('Search chart types...').fill('calendar');
+  await page.getByRole('option', { name: 'Calendar', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await card.getByRole('button', { name: 'Decades', exact: true }).click();
+  const grid = card.locator('.activity-calendar-periods');
+  for (const [width, expectedRows] of [[1280, [3, 3]], [320, [2, 2, 2]]]) {
+    await page.setViewportSize({ width, height: 844 });
+    const result = await grid.evaluate(plot => {
+      const rows = new Map();
+      const bounds = plot.getBoundingClientRect();
+      for (const cell of plot.children) {
+        const rect = cell.getBoundingClientRect();
+        const group = rows.get(Math.round(rect.top)) ?? [];
+        group.push(rect);
+        rows.set(Math.round(rect.top), group);
+      }
+      return {
+        rows: [...rows.values()].map(row => row.length),
+        fullWidth: [...rows.values()].every(row => Math.abs(row.at(-1).right - bounds.right) <= 1),
+        countsFit: [...plot.querySelectorAll('strong')].every(count => count.scrollWidth <= count.clientWidth),
+      };
+    });
+    assert.deepEqual(result, { rows: expectedRows, fullWidth: true, countsFit: true });
+  }
+  await grid.getByRole('button', { name: /^2020s,/ }).click();
+  assert.ok(await grid.locator('button strong').evaluateAll(counts =>
+    counts.length === 2 && counts.every(count => count.scrollWidth <= count.clientWidth)),
+  'Five-digit year counts fit at 320px');
+});
+
+test('Explorer Calendar links its color scale to the hovered count even without a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await button(page, 'Chart Type').waitFor();
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    // A skewed distribution makes the difference between adaptive and linear visible.
+    duckdbEngine.queryActivityCalendar = async () => [11, 23, 500].map((count, i) => ({
+      date: `2024-0${i + 1}-01`, hour: null, count, catalog_count: count,
+    }));
+    location.hash = '#/explorer?sample=1&e.type=calendar&e.period=2024&e.by=none';
+  });
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const cell = card.locator('.activity-calendar-periods button').first();
+  const ramp = card.locator('.activity-calendar-key .activity-calendar-ramp');
+  const indicator = card.locator('.activity-calendar-indicator');
+  const tooltip = page.getByRole('tooltip');
+  await cell.hover({ position: { x: 12, y: 20 } });
+  await indicator.filter({ hasText: /^11$/ }).waitFor();
+  await tooltip.filter({ hasText: /11 photos/ }).waitFor();
+  assert.equal(await cell.getAttribute('title'), null);
+  const startX = (await tooltip.boundingBox()).x;
+  await cell.hover({ position: { x: 72, y: 20 } });
+  await page.waitForFunction(x => document.querySelector('[role="tooltip"]')?.getBoundingClientRect().x > x + 25, startX);
+
+  const { width, height } = await ramp.boundingBox();
+  await ramp.hover({ position: { x: width - 1, y: height / 2 } });
+  const highlighted = card.locator('.activity-calendar-cell[data-highlighted="true"]');
+  await highlighted.first().waitFor();
+  assert.deepEqual(await highlighted.locator('strong').allTextContents(), ['500']);
+  const shadowDuration = () => highlighted.evaluate(cell => {
+    const style = getComputedStyle(cell);
+    return style.transitionProperty.includes('box-shadow') ? style.transitionDuration : '0s';
+  });
+  assert.equal(await shadowDuration(), '0.3s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await shadowDuration(), '0s');
+  await tooltip.waitFor({ state: 'hidden' });
+  await page.mouse.move(2, 2);
+  await highlighted.waitFor({ state: 'hidden' });
+  await indicator.waitFor({ state: 'hidden' });
+
+  const scale = page.getByRole('group', { name: 'Color scaling mode' });
+  const fill = () => cell.evaluate(el => getComputedStyle(el).backgroundColor);
+  const adaptive = await fill();
+  await button(scale, 'Linear').click();
+  assert.match(hash(page), /e\.scale=linear/);
+  assert.notEqual(await fill(), adaptive);
+  await button(scale, 'Adaptive').click();
+  assert.doesNotMatch(hash(page), /e\.scale=/);
+  assert.equal(await fill(), adaptive);
+
+  // History can replace the scale without a pointerleave on the original ramp.
+  await ramp.hover();
+  await indicator.waitFor();
+  await page.evaluate(() => { location.hash = '#/explorer?sample=1&e.type=calendar&e.period=2024-01&e.by=none'; });
+  await card.locator('.activity-calendar-days').waitFor();
+  await indicator.waitFor({ state: 'hidden' });
+});
+
+test('Explorer Calendar shows selection breakdowns on hover and focus and saves them to the Board', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const firstActive = () => card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
+  const tooltip = page.getByRole('tooltip');
+  const cell = firstActive();
+  await cell.hover();
+  await tooltip.getByText('Country', { exact: true }).waitFor();
+  await tooltip.locator('dd').first().waitFor();
+  assert.equal(await cell.getAttribute('title'), null);
+  const count = text => Number(text.replaceAll(',', ''));
+  const sum = values => values.reduce((total, value) => total + count(value), 0);
+  assert.equal(sum(await tooltip.locator('dd').allTextContents()), count(await cell.locator('strong').innerText()));
+
+  await page.mouse.move(2, 2);
+  await tooltip.waitFor({ state: 'hidden' });
+  await cell.focus();
+  await tooltip.getByText('Country', { exact: true }).waitFor();
+  assert.equal(await cell.getAttribute('aria-describedby'), await tooltip.getAttribute('id'));
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+  await cell.and(page.locator(':focus')).waitFor();
+
+  const breakdown = button(page, 'Breakdown');
+  await breakdown.click();
+  await page.getByPlaceholder('Search breakdown dimensions...').fill('camera model');
+  await page.getByRole('option', { name: 'Camera Model', exact: true }).click();
+  assert.match(hash(page), /e.by=camera/);
+  await page.reload();
+  await cell.hover();
+  await tooltip.getByText('Camera Model', { exact: true }).waitFor();
+  await tooltip.locator('dd').first().waitFor();
+  const cameras = await tooltip.locator('dt').allTextContents();
+  await cell.press('Enter');
+  await tooltip.waitFor({ state: 'hidden' });
+  const accessible = card.getByRole('table', { name: 'Camera Model by hour' });
+  await accessible.waitFor({ state: 'attached' });
+  const bars = await readCalendarBars(card);
+  assert.deepEqual(bars.series.map(s => s.name).sort(), cameras.sort());
+  assert.deepEqual(bars.legend.sort(), cameras);
+  await saveToBoard(page, 'Activity Calendar');
+  await link(page, 'Custom Board').click();
+  await accessible.waitFor({ state: 'attached' });
+  assert.deepEqual(await readCalendarBars(card), bars);
+  await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
+  assert.match(hash(page), /e.by=camera/);
+});
+
+test('Explorer Calendar stacks Develop actions by tool and keeps the same totals without a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06-22');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const { hours, series, legend } = await readCalendarBars(card);
+  assert.deepEqual(hours, Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0') + ':00'));
+  assert.ok(series.every(s => s.type === 'bar' && s.stack === 'total'));
+  assert.deepEqual(legend, series.map(s => s.name));
+  assert.deepEqual(legend.sort(), ['Contrast', 'Crop', 'Exposure', 'Local Exposure', 'Retouch']);
+  const totals = hours.map((_, hour) => series.reduce((sum, s) => sum + s.data[hour], 0));
+  assert.deepEqual(totals, hours.map((_, h) => ({ 5: 2, 6: 3, 22: 5 })[h] ?? 0));
+  await card.locator('.activity-calendar-hours .chart-host').evaluate(async host => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    echarts.getInstanceByDom(host).dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 22 });
+  });
+  const tooltip = card.locator('.chart-axis-tooltip');
+  await tooltip.getByText('22:00', { exact: true }).waitFor();
+  assert.match(await tooltip.innerText(), /Total\s*5/);
+  await button(page, 'Breakdown').click();
+  await page.getByRole('option', { name: 'None', exact: true }).click();
+  const plain = await readCalendarBars(card);
+  assert.equal(plain.series.length, 1);
+  assert.deepEqual(plain.series[0].data, totals);
+  assert.deepEqual(plain.legend, []);
+});
+
+test('Explorer Calendar automatically shows the sample’s recorded Develop tools', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await button(card, 'Develop Actions').click();
+  const day = card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ });
+  await day.hover();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.getByText('Develop Tool', { exact: true }).waitFor();
+  await tooltip.getByText('Contrast', { exact: true }).waitFor();
+  for (const [tool, count] of [['Contrast', '3'], ['Crop', '1']]) {
+    const row = tooltip.locator('dl > div').filter({ has: page.getByText(tool, { exact: true }) });
+    assert.equal(await row.locator('dd').textContent(), count);
+  }
+});
+
+test('Explorer Calendar scrolls long cell details and starts the next cell at the top', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const days = ['2024-06-14', '2024-06-15'];
+    duckdbEngine.queryActivityCalendar = async () => days.map(date => ({
+      date, hour: null, count: 20, catalog_count: 20,
+    }));
+    duckdbEngine.queryActivityCalendarBreakdown = async () => days.flatMap(cell =>
+      Array.from({ length: 20 }, (_, i) => ({ cell, label: `Country ${i + 1}`, count: 1 })));
+  });
+  await button(page, 'Chart Type').click();
+  await page.getByPlaceholder('Search chart types...').fill('calendar');
+  await page.getByRole('option', { name: 'Calendar', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const first = card.getByRole('button', { name: /June 14, 2024, 20 photos/ });
+  const next = card.getByRole('button', { name: /June 15, 2024, 20 photos/ });
+  const tooltip = page.getByRole('tooltip');
+  await first.hover();
+  const list = tooltip.locator('dl');
+  await list.waitFor();
+  assert.equal(await list.locator('dd').count(), 20);
+  await list.hover();
+  await page.mouse.wheel(0, 300);
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"] dl')?.scrollTop > 0);
+  await next.hover();
+  await tooltip.getByText(/June 15, 2024/).waitFor();
+  assert.equal(await list.evaluate(el => el.scrollTop), 0);
+  await next.focus();
+  await page.keyboard.press('End');
+  assert.ok(await list.evaluate(el => el.scrollTop > 0));
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+});
+
+test('Explorer Calendar drills on the first tap with a breakdown active', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.by=country', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().tap();
+  await card.getByRole('table', { name: 'Country by hour' }).waitFor({ state: 'attached' });
+  const bars = await readCalendarBars(card);
+  assert.ok(bars.legend.length > 0);
+  assert.equal(await page.getByRole('tooltip').count(), 0);
+});
+
 test('Explorer clears search before closing and restores the selected highlight', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=table');
   const trigger = button(page, 'Chart Type');

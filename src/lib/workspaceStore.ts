@@ -6,6 +6,8 @@ import type {
   SavedSelection,
   WorkspaceConfig,
 } from '../types/photo';
+import { CALENDAR_METRICS, validCalendarPeriod } from './activityCalendar';
+import { CALENDAR_BREAKDOWNS } from '../types/photo';
 import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
@@ -83,6 +85,10 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     config = { ...config };
     delete config.colorScale;
   }
+  if (mode === 'import' && config.chartType === 'calendar' &&
+      ((config.calendarMetric !== undefined && !CALENDAR_METRICS.includes(config.calendarMetric)) ||
+       (config.calendarPeriod !== undefined && !validCalendarPeriod(config.calendarPeriod)) ||
+       (config.calendarBreakdown !== undefined && !CALENDAR_BREAKDOWNS.includes(config.calendarBreakdown)))) return null;
   const valid = CHART_TYPES.includes(config.chartType) && READABLE_DIMENSIONS.includes(config.xDim)
     && READABLE_DIMENSIONS.includes(config.yDim)
     && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))

@@ -23,6 +23,17 @@ function render(changes: Partial<ExplorerChartConfig>) {
 }
 
 describe('Explorer compatibility', () => {
+  it.each(['calendar', 'heatmap', 'world_map'] as const)('offers one shared color scale selector for %s', chartType => {
+    const adaptive = render({ chartType });
+    expect(adaptive.match(/aria-label="Color scaling mode"/g)).toHaveLength(1);
+    expect(adaptive).toMatch(/aria-pressed="true">Adaptive<\/button>/);
+    expect(render({ chartType, colorScale: 'linear' })).toMatch(/aria-pressed="true">Linear<\/button>/);
+  });
+
+  it('hides color scaling on the hourly bar chart', () => {
+    expect(render({ chartType: 'calendar', calendarPeriod: '2024-01-01' })).not.toContain('Color scaling mode');
+  });
+
   it('remembers a series percentile when temporarily switching to Top N', () => {
     const percentile = configureExplorer({
       ...base, chartType: 'bar', xDim: 'lens', topMode: 'percentile', topPercentile: 73,

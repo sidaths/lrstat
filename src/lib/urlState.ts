@@ -1,12 +1,14 @@
 import type {
   CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
 } from '../types/photo';
+import { CALENDAR_BREAKDOWNS } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import {
   canFilterClockResets,
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
 } from './sqlQueryBuilder';
+import { CALENDAR_METRICS, validCalendarPeriod } from './activityCalendar';
 import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
@@ -201,11 +203,23 @@ const alternateViewPrefixes = ['e.alt', 'e.alt2', 'e.alt3'] as const;
 type ExplorerViewPrefix = 'e' | (typeof alternateViewPrefixes)[number];
 
 function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix, markUnavailable: boolean) {
+  q.set(`${prefix}.type`, c.chartType, DEFAULT_EXPLORER_CONFIG.chartType);
+  if (c.chartType === 'gps_clusters') return;
+  if (c.chartType === 'calendar') {
+    q.set(`${prefix}.activity`, c.calendarMetric ?? 'captures', 'captures');
+    if (validCalendarPeriod(c.calendarPeriod)) q.set(`${prefix}.period`, c.calendarPeriod);
+    if (c.calendarBreakdown) q.set(`${prefix}.by`, c.calendarBreakdown);
+  } else {
+    writeExplorerFields(q, c, prefix, markUnavailable);
+  }
+  if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
+  if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
+}
+
+function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix, markUnavailable: boolean) {
   const d = DEFAULT_EXPLORER_CONFIG;
   const target = explorerLimitTarget(c);
   const separate = usesSeparateExplorerCategoryLimit(c);
-  q.set(`${prefix}.type`, c.chartType, d.chartType);
-  if (c.chartType === 'gps_clusters') return;
   if (c.chartType === 'scatter') {
     const y = c.yMetric && linkMetrics.includes(c.yMetric) ? c.yMetric : markUnavailable ? unavailableMetric : null;
     q.set(`${prefix}.ym`, y);
@@ -235,8 +249,6 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
     q.set(`${prefix}.series`, c.seriesOrder);
   }
   if (!c.hideUnknown) q.set(`${prefix}.unk`, '1');
-  if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
-  if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
 }
 
 function writeExplorer(q: Writer, config: ExplorerChartConfig, markUnavailable: boolean) {
@@ -485,6 +497,16 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
   if (c.chartType === 'gps_clusters') return configureExplorer(c);
+  if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
+  if (c.chartType === 'calendar') {
+    c.calendarMetric = q.choice(`${prefix}.activity`, CALENDAR_METRICS, 'captures');
+    const period = q.one(`${prefix}.period`);
+    if (validCalendarPeriod(period)) c.calendarPeriod = period;
+    else if (period !== null) q.warning = true;
+    const breakdown = q.choice(`${prefix}.by`, [...CALENDAR_BREAKDOWNS, 'auto'], 'auto');
+    if (breakdown !== 'auto') c.calendarBreakdown = breakdown;
+    return configureExplorer(c);
+  }
   c.xDim = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
   if (c.chartType === 'heatmap') c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
   else if (supportsBreakdown(c.chartType)) {
@@ -503,7 +525,6 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   }
   c.sortOrder = q.choice(`${prefix}.sort`, SORT_ORDERS, c.sortOrder);
   c.hideUnknown = !q.flag(`${prefix}.unk`);
-  if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
   const config = configureExplorer(c);
   const seriesOrder = q.choice(`${prefix}.series`, SERIES_ORDERS, '');
   if (seriesOrder) {

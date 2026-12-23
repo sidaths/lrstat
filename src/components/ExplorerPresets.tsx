@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
-  BarChart3, BarChartHorizontal, ChevronDown, ChevronLeft, ChevronRight,
+  BarChart3, BarChartHorizontal, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
   ChartScatter, Earth, Grid2x2, Layers, PieChart, Search, Table2, TrendingUp, X,
 } from 'lucide-react';
 import {
@@ -11,6 +11,8 @@ import type { ChartKind, ExplorerChartConfig } from '../types/photo';
 
 function renderPresetIcon(chartType: ChartKind) {
   switch (chartType) {
+    case 'calendar':
+      return <CalendarDays size={11} aria-hidden="true" />;
     case 'heatmap':
       return <Grid2x2 size={11} aria-hidden="true" />;
     case 'hbar':

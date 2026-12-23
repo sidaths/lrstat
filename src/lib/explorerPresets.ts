@@ -101,6 +101,10 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
     config: DEFAULT_EXPLORER_CONFIG,
   },
   {
+    label: 'Activity Calendar',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none' },
+  },
+  {
     label: 'Lenses / Year',
     config: {
       chartType: 'stacked_bar',

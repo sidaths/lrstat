@@ -1065,6 +1065,11 @@ including `00:00:00.001`, unflagged. A timezone suffix does not shift the
 clock. Rebuild the date and hour from the capture string on snapshot reload
 so older snapshots with empty calendar fields work without a fresh import.
 
+Activity Calendar's Captures measure excludes flagged timestamps from
+the plotted counts, hourly drill-down and calendar range, including when
+the Media opt-in is active. The other calendar measures use independent
+Lightroom timestamps and follow the global filters.
+
 Dated views omit flagged videos by default. In **Media**, choosing
 **Videos only** or **Photos + Videos** reveals an unchecked option to
 include them (`resets=1`). Keep it available even with zero matches.

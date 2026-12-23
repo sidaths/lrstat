@@ -1,4 +1,8 @@
-import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder, SortOrder } from '../types/photo';
+import {
+  CALENDAR_BREAKDOWNS,
+  type CalendarBreakdown, type ChartKind, type DimensionKey, type ExplorerChartConfig,
+  type MetricKey, type SeriesOrder, type SortOrder,
+} from '../types/photo';
 import type { SelectOptionGroup } from './selectDropdownState';
 import { METRIC_DEFINITIONS } from './metrics';
 
@@ -43,6 +47,7 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
     options: [
       { value: 'line', label: 'Line', keywords: ['trend', 'median', 'series'] },
       { value: 'area', label: 'Area', keywords: ['distribution', 'median', 'filled'] },
+      { value: 'calendar', label: 'Calendar', keywords: ['activity', 'daily', 'shooting', 'develop', 'export'] },
       { value: 'scatter', label: 'Scatter Plot', keywords: ['comparison', 'points', 'correlation', 'crop'] },
     ],
   },
@@ -235,6 +240,35 @@ export const BREAKDOWN_GROUPS: SelectOptionGroup<DimensionKey | 'none'>[] = [
   },
   ...DIMENSION_GROUPS,
 ];
+
+const calendarGroups = DIMENSION_GROUPS.map(group => ({
+  ...group,
+  options: group.options.flatMap(option => {
+    const value = CALENDAR_BREAKDOWNS.find(dimension => dimension === option.value);
+    return value ? [{ ...option, value }] : [];
+  }),
+})).filter(group => group.options.length);
+
+export function calendarBreakdownGroups(
+  developing: boolean, hasTools: boolean,
+): SelectOptionGroup<CalendarBreakdown | 'auto'>[] {
+  return [
+    {
+      id: 'calendar-breakdown', label: 'Cell Details',
+      options: [
+        { value: 'auto', label: 'Automatic', description: 'Develop Tool when available for Develop Actions, otherwise Country' },
+        { value: 'none', label: 'None' },
+        {
+          value: 'develop_tool', label: 'Develop Tool', disabled: !developing || !hasTools,
+          keywords: ['operation', 'action', 'edit'],
+          description: !developing ? 'Switch the calendar to Develop Actions'
+            : !hasTools ? 'This snapshot does not include tools by hour' : 'Recorded actions by tool',
+        },
+      ],
+    },
+    ...calendarGroups,
+  ];
+}
 
 function metricOption(value: MetricKey, keywords: string[]) {
   return { value, label: METRIC_DEFINITIONS[value].label, keywords };

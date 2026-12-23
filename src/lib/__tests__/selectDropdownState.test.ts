@@ -92,6 +92,7 @@ describe('selectDropdownState', () => {
       bar: 'bar',
       hbar: 'bar',
       heatmap: 'heatmap',
+      calendar: 'heatmap',
       line: 'trend',
       area: 'trend',
       pie: 'part',

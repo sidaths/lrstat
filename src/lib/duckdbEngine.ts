@@ -1,5 +1,7 @@
 import type { AsyncDuckDB, AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
 import type {
+  CalendarBreakdown,
+  CalendarMetric,
   CleanupRules,
   DimensionKey,
   EditFeatureKey,
@@ -32,6 +34,8 @@ import {
   OFFLINE_GPS_SQL,
   sqlQuote,
 } from './sqlQueryBuilder';
+import type { CalendarBreakdownRow, CalendarCapabilities, CalendarRow } from './activityCalendar';
+import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
 import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
@@ -1681,6 +1685,37 @@ export class DuckDbEngine {
         ...(r.y_median !== undefined ? { y_median: r.y_median === null ? null : Number(r.y_median) } : {}),
       };
     });
+  }
+
+  activityCalendarCapabilities(): CalendarCapabilities {
+    const hasHistory = this.rawColumns.has('activity_hours');
+    return { captures: true, develop: hasHistory, exports: hasHistory };
+  }
+
+  hasCalendarDevelopTools(): boolean {
+    return this.rawColumns.has('develop_tool_hours');
+  }
+
+  async queryActivityCalendar(metric: CalendarMetric, filters: GlobalFilters, day?: string): Promise<CalendarRow[]> {
+    if (!this.hasData) return [];
+    const rows = await this.runRows<CalendarRow>(
+      buildActivityCalendarQuery(metric, filters, day), `calendar:${metric}:${day ? 'hours' : 'dates'}`,
+    );
+    return rows.map(row => ({
+      date: row.date, hour: row.hour === null ? null : Number(row.hour),
+      count: Number(row.count), catalog_count: Number(row.catalog_count),
+    }));
+  }
+
+  async queryActivityCalendarBreakdown(
+    metric: CalendarMetric, filters: GlobalFilters, period: string, breakdown: Exclude<CalendarBreakdown, 'none'>,
+  ): Promise<CalendarBreakdownRow[]> {
+    if (!this.hasData || !this.activityCalendarCapabilities()[metric]) return [];
+    if (breakdown === 'develop_tool' && (metric !== 'develop' || !this.hasCalendarDevelopTools())) return [];
+    const rows = await this.runRows<CalendarBreakdownRow>(
+      buildActivityCalendarBreakdownQuery(metric, filters, period, breakdown), `calendar:${metric}:breakdown:${breakdown}`,
+    );
+    return rows.map(row => ({ ...row, count: Number(row.count) }));
   }
 
   async queryHeatmap(

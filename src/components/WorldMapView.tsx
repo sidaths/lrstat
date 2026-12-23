@@ -9,7 +9,8 @@ import {
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { getThemeColors, mapTooltipStyle, type CountryMapData } from '../lib/chartOptions';
+import { getThemeColors, type CountryMapData } from '../lib/chartOptions';
+import { applyChartTooltipStyle, tooltipOffset } from '../lib/chartTooltip';
 import type { GpsPointRow, GpsViewportBounds } from '../lib/duckdbEngine';
 import { loadCountryNames, loadCountryTile } from '../lib/worldMapClient';
 import { WORLD_TILE_PROTOCOL } from '../lib/worldMapProtocol';
@@ -30,7 +31,7 @@ import {
   worldMapZoomHeight,
 } from '../lib/gpsMapUtils';
 import {
-  COUNTRY_LAYER, GPS_LAYER, createOverlayUpdater, localMapStyle, tooltipOffset,
+  COUNTRY_LAYER, GPS_LAYER, createOverlayUpdater, localMapStyle,
 } from '../lib/worldMapStyle';
 import type { ResolvedTheme } from '../types/photo';
 import { CountryMapLegend, drawCountryLegend } from './CountryMapLegend';
@@ -305,11 +306,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
         const value = countries
           ? entry ? countries.formatValue(entry.rawValue) : 'No data'
           : Number(cnt).toLocaleString();
-        const style = mapTooltipStyle(getThemeColors(theme));
-        tooltip.style.cssText = style.extraCssText;
-        tooltip.style.backgroundColor = style.backgroundColor;
-        tooltip.style.borderColor = style.borderColor;
-        tooltip.style.color = style.textStyle.color;
+        applyChartTooltipStyle(tooltip, theme);
         tooltip.replaceChildren(title);
         if (countries) tooltip.append(': ');
         else tooltip.append(document.createElement('br'), 'Items: ');

@@ -4,6 +4,7 @@ import { ExplorerLimit } from './ExplorerLimit';
 import { ExplorerPresets } from './ExplorerPresets';
 import { findMatchingPresetIndex, getSessionExplorerPresets } from '../lib/explorerPresets';
 import { EChartCard } from './EChart';
+import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { CullingRateSwitch } from './CullingRateSwitch';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
 import { DEFAULT_VIEW_LABELS, selectChartView } from '../lib/chartViews';
@@ -13,6 +14,7 @@ import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { defaultSeriesOrder } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
+  calendarBreakdownGroups,
   CHART_TYPE_GROUPS,
   DIMENSION_GROUPS,
   DIMENSION_LABELS,
@@ -126,7 +128,7 @@ export function ExplorerView({
   const scale = config.metric === 'count' ? stack : undefined;
   const {
     queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote,
-    scatter, table, map, option, summary, emptyMessage,
+    scatter, table, map, calendar, option, summary, emptyMessage,
   } = useExplorerPreview(config, filters, theme);
   const brands = duckdbEngine.gearBrands;
   const pointFilters = useMemo(() => explorerPointFilters(displayConfig, rows, filters, brands),
@@ -191,7 +193,7 @@ export function ExplorerView({
       ? null
       : DIMENSION_LABELS.get(config.breakdownDim) ?? config.breakdownDim;
 
-  const autoTitle = clusters ? 'GPS Clusters'
+  const autoTitle = calendar ? 'Activity Calendar' : clusters ? 'GPS Clusters'
     : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
     : config.chartType === 'heatmap'
       ? `${mLabel}: ${xLabel} × ${yLabel}`
@@ -350,6 +352,17 @@ export function ExplorerView({
     <CullingRateSwitch className="explorer-mode" label="Culling rate" metric={config.metric}
       onChange={metric => patch({ metric })} />
   );
+  const colorScaling = (
+    <div className="explorer-setting-row">
+      <span>Color Scaling</span>
+      <div className="segmented" role="group" aria-label="Color scaling mode">
+        <button type="button" aria-pressed={config.colorScale !== 'linear'}
+          onClick={() => patch({ colorScale: 'adaptive' })}>Adaptive</button>
+        <button type="button" aria-pressed={config.colorScale === 'linear'}
+          onClick={() => patch({ colorScale: 'linear' })}>Linear</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="explorer-layout">
@@ -376,6 +389,20 @@ export function ExplorerView({
                   onChange={(chartType) => patch({ chartType })}
                 />
               </div>
+              {calendar && (
+                <div className="form-group explorer-setting-row">
+                  <label htmlFor="exp-calendar-breakdown">Breakdown</label>
+                  <SearchableSelectDropdown
+                    id="exp-calendar-breakdown"
+                    ariaLabel="Breakdown"
+                    groups={calendarBreakdownGroups(config.calendarMetric === 'develop', duckdbEngine.hasCalendarDevelopTools())}
+                    value={config.calendarBreakdown ?? 'auto'}
+                    searchPlaceholder="Search breakdown dimensions..."
+                    onChange={breakdown => patch({ calendarBreakdown: breakdown === 'auto' ? undefined : breakdown })}
+                  />
+                </div>
+              )}
+              {calendar && config.calendarPeriod?.length !== 10 && colorScaling}
             </div>
 
             {clusters && (
@@ -383,7 +410,7 @@ export function ExplorerView({
                 <span className="card-subtitle">Each marker counts items with GPS. Zoom to split clusters. Filter view applies the visible area to the whole catalog.</span>
               </div>
             )}
-            {!clusters && <div className="explorer-field-group explorer-primary" role="group" aria-label={primaryLabel}>
+            {!clusters && !calendar && <div className="explorer-field-group explorer-primary" role="group" aria-label={primaryLabel}>
               {worldMap ? (
                 <div className="explorer-setting-row"><span>Primary Dimension</span>Country</div>
               ) : (
@@ -475,7 +502,7 @@ export function ExplorerView({
 
             {scatter ? (
               <ScatterControls config={config} media={filters.media} onChange={patch} />
-            ) : !clusters && <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
+            ) : !clusters && !calendar && <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
               <div className="form-group">
                 <label htmlFor="exp-metric">Metric</label>
                 <SearchableSelectDropdown
@@ -504,30 +531,10 @@ export function ExplorerView({
                   <span>{referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
                 </label>
               )}
-              {(heatmap || worldMap) && (
-                <div className="explorer-setting-row">
-                  <span>Color Scaling</span>
-                  <div className="segmented" role="group" aria-label="Color scaling mode">
-                    <button
-                      type="button"
-                      aria-pressed={config.colorScale !== 'linear'}
-                      onClick={() => patch({ colorScale: 'adaptive' })}
-                    >
-                      Adaptive
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={config.colorScale === 'linear'}
-                      onClick={() => patch({ colorScale: 'linear' })}
-                    >
-                      Linear
-                    </button>
-                  </div>
-                </div>
-              )}
+              {(heatmap || worldMap) && colorScaling}
             </div>}
 
-            {!clusters && <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
+            {!clusters && !calendar && <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
               <label className="filter-toggle">
                 <input
                   type="checkbox"
@@ -569,7 +576,11 @@ export function ExplorerView({
             renderDataTable={showTable && !clusters && !issue ? renderDataTable : undefined}
           />
         )}
-        {!issue && !map && !table && (
+        {calendar && (
+          <ActivityCalendarCard config={config} filters={filters} theme={theme} title={autoTitle}
+            fullscreen={fullscreen} headerRight={viewSwitch} onChange={patch} onCrossFilter={onCrossFilter} />
+        )}
+        {!issue && !map && !table && !calendar && (
           <EChartCard
             fullscreen={fullscreen}
             title={autoTitle}

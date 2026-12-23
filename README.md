@@ -109,6 +109,43 @@ filters stay in place. Each page includes a multi-view example. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
 
+Search **Quick Presets** for **Activity Calendar** or select **Calendar**
+under **Chart Settings**. Choose Captures, Develop Actions or Exports.
+Select a day to see individual hours, or use the links
+above the calendar to step back to months, years and decades. Switching
+activity in the chart header keeps the displayed period. Use the download
+and camera buttons to save the period's counts as CSV or the chart as a
+PNG. Use the funnel to the left of **Captures** to filter the catalog to
+the displayed period. Select it again to clear that date filter.
+Global date filters select photos by capture date even when viewing
+edits and exports.
+
+Calendar grids use the same color scale as a 2D heatmap. **Adaptive**
+makes quieter days easier to distinguish when a few days dominate. Choose
+**Linear** for equal steps in the counts. Hover over the scale to highlight
+matching cells or focus a cell to see its count on the scale.
+
+Choose a **Breakdown** and hover over a cell or focus it with the keyboard
+to see how its total splits by country, camera or another photo attribute.
+For edits and exports, Country refers to where the photo was taken.
+Automatic groups Develop Actions by tool and Captures and Exports by
+country. The day view stacks the same groups in each hourly bar. Use the
+legend below the chart to hide or show a group, or choose **None** to see
+hourly totals alone.
+
+Captures use the camera clock and omit dates flagged as possible video
+clock resets, even when included in Media. Develop Actions and Exports
+use UTC. Develop Actions counts recognized tool changes outside likely
+batches. Exports counts every recorded photo export, including repeats.
+Use **Last Export Date (UTC)** or **Last Export Month (UTC)** in Explorer
+to count a photo once on its most recent export. Reimport the Lightroom
+catalog to add hourly tool counts to an existing snapshot.
+
+Other presets include **Recorded Export Rate by Flag**, **Develop Intensity
+by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by
+Capture Year** and **Median File Size by Extension**. The Develop preset
+also compares estimated edit times using three maximum gaps between actions.
+
 The compass on a dashboard opens the whole panel in Explorer with the
 current view selected. Try **Shooting days** on Overview to distinguish
 an active month from a single high-volume shoot, or compare how a lens

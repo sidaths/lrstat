@@ -160,6 +160,7 @@ export type ChartKind =
   | 'pie'
   | 'treemap'
   | 'heatmap'
+  | 'calendar'
   | 'world_map'
   | 'gps_clusters'
   | 'scatter'
@@ -263,6 +264,16 @@ export type TopSeriesMode = 'count' | 'percentile';
 
 export type ColorScaleMode = 'adaptive' | 'linear';
 
+export type CalendarMetric = 'captures' | 'develop' | 'exports';
+
+export const CALENDAR_BREAKDOWNS = [
+  'none', 'develop_tool', 'country', 'state', 'city', 'camera', 'camera_brand',
+  'camera_type', 'sensor_format', 'lens', 'lens_brand', 'lens_type', 'file_format',
+  'file_extension', 'orientation', 'rating', 'pick_label', 'color_label',
+] as const satisfies readonly (DimensionKey | 'none' | 'develop_tool')[];
+
+export type CalendarBreakdown = typeof CALENDAR_BREAKDOWNS[number];
+
 export interface ExplorerViewConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
@@ -274,6 +285,9 @@ export interface ExplorerViewConfig {
   minGroupSize?: number;
   scatterRank?: 'cropped';
   scatterView?: 'table' | 'plot';
+  calendarMetric?: CalendarMetric;
+  calendarPeriod?: string;
+  calendarBreakdown?: CalendarBreakdown;
   topN: number;
   topMode?: TopSeriesMode | 'all';
   topPercentile?: number;

@@ -35,17 +35,18 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
 // Preview and saved cards must agree about which groups are plotted.
 // Keep map rendering in the map card so changing modes preserves its camera.
 export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme) {
-  const data = useExplorerData(config, filters);
+  const calendar = config.chartType === 'calendar';
+  const data = useExplorerData(config, filters, !calendar);
   const { displayConfig, rows, heatCells, issue, limitNote, pagination, loading } = data;
   const { media } = filters;
   const scatter = config.chartType === 'scatter';
   const table = config.chartType === 'table' || (scatter && config.scatterView === 'table');
   const map = isMapChart(config.chartType);
   const option = useMemo(() => {
-    if (issue || table || map) return {};
+    if (issue || table || map || calendar) return {};
     if (scatter) return buildScatterOption(displayConfig, rows, theme, media);
     return buildExplorerCardOptions({ ...displayConfig, media }, rows, heatCells, theme).option;
-  }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter]);
+  }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter, calendar]);
 
   const empty = config.chartType === 'heatmap' ? !heatCells.length : !rows.length;
   const measurements = config.chartType === 'heatmap' ? heatCells : rows;
@@ -56,6 +57,6 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const note = measurementNote(config);
   const summary = scatter ? scatterSummary(config, rows, media)
     : table ? `${pagination.total.toLocaleString()} rows`
-    : map ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote + (note ? ` · ${note}` : '');
-  return { ...data, scatter, table, map, option, summary, emptyMessage };
+    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote + (note ? ` · ${note}` : '');
+  return { ...data, scatter, table, map, calendar, option, summary, emptyMessage };
 }
