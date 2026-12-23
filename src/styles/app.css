@@ -1000,6 +1000,22 @@ html:has(.filter-pin[aria-pressed='true']) {
   margin-inline-end: 18px;
 }
 
+/* Keep both dates visible in a narrow cell without making the row taller. */
+.filter-controls .sfd-trigger[data-wrap-summary] {
+  gap: 2px;
+  padding-block: 4px;
+}
+
+.filter-controls [data-wrap-summary] .sfd-trigger-label {
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.15;
+}
+
+.filter-controls [data-wrap-summary] .sfd-trigger-label > span {
+  white-space: nowrap;
+}
+
 .filter-controls .sfd-chevron {
   position: absolute;
   inset-inline-end: 8px;
@@ -1209,6 +1225,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .sfd-popover {
+  --sfd-height-limit: 460px;
   z-index: 90;
   display: flex;
   flex-direction: column;
@@ -1220,12 +1237,23 @@ html:has(.filter-pin[aria-pressed='true']) {
   overflow: hidden;
 }
 
+/* Keep the selection and month action in view while the calendar is open. */
+.sfd-popover:has(.date-range-calendar) {
+  --sfd-height-limit: 640px;
+}
+
 .sfd-popover.sfd-placement-sheet {
   position: relative;
   z-index: 1;
   inline-size: min(440px, 100%);
-  max-block-size: min(86dvh, 460px);
+  max-block-size: min(86dvh, var(--sfd-height-limit));
   outline: none;
+}
+
+@media (max-height: 640px) {
+  .sfd-popover.sfd-placement-sheet:has(.date-range-calendar) {
+    max-block-size: 100%;
+  }
 }
 
 .sfd-popover[hidden],
@@ -1507,35 +1535,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   flex-shrink: 0;
 }
 
-.sfd-range {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.sfd-placement-sheet .sfd-range {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.sfd-range-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.sfd-range-field input[type='date'] {
-  inline-size: 100%;
-  min-inline-size: 0;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 5px 8px;
-  font-size: 12px;
-  color: var(--text-primary);
-}
-
 .sfd-year-presets {
   display: flex;
   flex-wrap: wrap;
@@ -1543,6 +1542,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .sfd-year-pill {
+  user-select: none;
   padding: 3px 8px;
   font-size: 11px;
   font-weight: 500;
@@ -1584,6 +1584,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.sfd-popover:has(.date-range-fields) .sfd-footer-meta {
+  white-space: normal;
 }
 
 .sfd-footer-actions {

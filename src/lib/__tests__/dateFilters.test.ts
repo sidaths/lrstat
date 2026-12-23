@@ -1,0 +1,28 @@
+import { expect, it } from 'vitest';
+import { createDateFilters, formatDateFilter, formatDateRange } from '../dateFilters';
+
+it.each([
+  ['2026-12-01', '2026-12-04', '1-4 Dec 2026'],
+  ['2024-02-29', '2024-02-29', '29 Feb 2024'],
+  ['2024-01-01', '2024-01-01', '1 Jan 2024'],
+  ['2024-02-15', '2024-03-03', '15 Feb → 3 Mar 2024'],
+  ['2023-12-31', '2024-01-01', '31 Dec 2023 → 1 Jan 2024'],
+  ['2024-02-01', '2024-02-29', 'Feb 2024'],
+  ['2023-02-01', '2023-02-28', 'Feb 2023'],
+  ['0099-12-01', '0099-12-31', 'Dec 99'],
+  ['9999-12-01', '9999-12-31', 'Dec 9999'],
+  ['2024-02-01', '2024-02-28', '1-28 Feb 2024'],
+  ['2024-01-01', '2024-02-29', 'Jan → Feb 2024'],
+  ['2024-01-01', '2026-08-31', 'Jan 2024 → Aug 2026'],
+  ['2024-01-01', '2024-02-28', '1 Jan → 28 Feb 2024'],
+  ['2024-01-02', '2026-08-31', '2 Jan 2024 → 31 Aug 2026'],
+  ['2024-01-01', '2024-12-31', '2024'],
+  ['2024-01-01', '2026-12-31', '2024–2026'],
+  ['2020-01-01', '2029-12-31', '2020s'],
+  ['2024-01-01', null, 'From 1 Jan 2024'],
+  [null, '2024-01-31', 'Up to 31 Jan 2024'],
+  [null, null, 'All dates'],
+])('shows the same compact range in the picker and filter summary for %s to %s', (dateFrom, dateTo, expected) => {
+  expect(formatDateRange(dateFrom, dateTo)).toBe(expected);
+  expect(formatDateFilter(createDateFilters({ dateFrom, dateTo }))).toBe(expected);
+});

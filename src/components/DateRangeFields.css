@@ -1,0 +1,87 @@
+.date-range-fields {
+  -webkit-tap-highlight-color: var(--accent-soft);
+}
+
+.date-range-entry {
+  display: flex;
+  align-items: stretch;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-range-entry:has([aria-expanded='true']),
+.date-range-entry:focus-within {
+  border-color: var(--accent);
+}
+
+.date-range-entry:has([aria-invalid='true']) {
+  border-color: var(--danger);
+}
+
+.date-range-entry button,
+.date-range-entry input {
+  color: var(--text-primary);
+  background: transparent;
+  min-inline-size: 0;
+  border: none;
+  border-radius: inherit;
+}
+
+.date-range-entry button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 9px;
+  min-block-size: 34px;
+}
+
+.date-range-entry .date-range-toggle:has(span) {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.date-range-entry svg {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.date-range-entry button:hover,
+.date-range-entry button[aria-expanded='true'] svg,
+.date-range-entry button:hover svg {
+  color: var(--accent);
+}
+
+.date-range-entry button:hover {
+  background: var(--accent-soft);
+}
+
+.date-range-entry input {
+  flex: 1;
+  padding: 0 6px;
+}
+
+.date-range-hint {
+  color: var(--text-muted);
+  margin-block-start: 4px;
+  font-size: 11px;
+}
+
+.date-range-fields :is(input, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .date-range-entry button {
+    min-block-size: 40px;
+  }
+
+  .date-range-entry input {
+    font-size: 16px;
+  }
+}

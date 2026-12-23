@@ -380,6 +380,43 @@ facet such as Media can therefore show more items in total than the selected
 view. Year choices span the available years independently of the selected
 range.
 
+**Dates** uses inclusive capture dates. The first click starts a range
+and pauses the matching count and Apply until the second click. Selecting
+the same day twice chooses that day. Selecting an earlier day second puts
+the dates in chronological order.
+
+The picker and toolbar show shared months and years once, as in
+**1-4 Dec 2026** and **15 Feb → 3 Mar 2024**. When the range starts
+on the first of a month and ends on the last of a month, both labels
+omit the days. Examples include **Feb 2024**, **Jan → Aug 2026** and
+**Jan 2024 → Aug 2026**. Complete years use the year preset labels.
+The editable field and shared links keep the exact range.
+
+Click the month and year to scroll through years and choose one of the
+twelve months. The start stays selected while you navigate. Use the arrow
+keys to move between days, Page Up and Page Down to change months, and
+Shift with those keys to change years. Escape closes the month chooser
+first. Closing the calendar with an unfinished range restores the previous
+selection.
+
+**Whole month** replaces both dates with the first and last day of
+the displayed month, including 29 February in leap years.
+
+For **Years** and **Decades**, click a preset to select it alone.
+Clicking the sole selection again clears it. Cmd-click or Ctrl-click
+toggles individual presets. On touchscreens a tap toggles a preset.
+
+Shift-click selects the full span from the last preset clicked without
+Shift, including years with no photos. Repeat with Shift to adjust the
+end of the range. Cmd+Shift-click or Ctrl+Shift-click adds that range
+to the existing selection.
+
+The keyboard button accepts a single date as `YYYY-MM-DD` or eight digits
+in year, month, day order. Separate two dates with `..`, `->` or `→`.
+For an open-ended range, leave the first or last date blank, as in
+`..2024-01-31`. Incomplete, invalid and reversed typed dates block
+Apply and the matching count.
+
 Exposure supports any number of ISO, shot aperture and shutter speed ranges.
 A photo must match at least one selected range in each restricted field.
 Shot aperture is the setting used for the photo, distinct from the maximum

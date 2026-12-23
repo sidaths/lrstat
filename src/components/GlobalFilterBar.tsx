@@ -177,8 +177,6 @@ export function GlobalFilterBar({
         id: 'dates',
         kind: 'date-range',
         label: 'Date Range',
-        fromLabel: 'Start date',
-        toLabel: 'End date',
         minDate: options.minDate,
         maxDate: options.maxDate,
         availableYears: options.years,
@@ -902,6 +900,7 @@ export function GlobalFilterBar({
         label="Dates"
         defaultSummary="All dates"
         summary={dateSummary}
+        wrapSummaryAt=" → "
         sections={dateSections}
         value={dateValue}
         searchPlaceholder="Search year or decade..."

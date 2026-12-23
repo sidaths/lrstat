@@ -1,4 +1,4 @@
-import { isDateFilterYear, parseIsoDate } from '../lib/dateFilters';
+import { isDateFilterYear } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
   Fragment,
@@ -26,13 +26,12 @@ import {
   createDefaultDropdownValue,
   filterDatePresets,
   getDateDraftError,
-  isDatePresetActive,
+  selectedPresetYears,
   isDropdownValueActive,
   matchesSearch,
   resolveSearchEnter,
   selectOnlyOption,
   selectRadioOption,
-  setDateRangeBounds,
   setToggleValue,
   toggleCheckboxOption,
   toggleDatePreset,
@@ -44,6 +43,7 @@ import {
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
+import { DateRangeFields } from './DateRangeFields';
 
 type DraftOptions = (draft: FilterDropdownValue) => {
   sections: FilterSectionConfig[];
@@ -56,6 +56,7 @@ interface SearchableFilterDropdownProps {
   label: string;
   defaultSummary: string;
   summary: string;
+  wrapSummaryAt?: string;
   sections: FilterSectionConfig[];
   loadDraftOptions?: () => Promise<DraftOptions>;
   deriveDraft?: DraftOptions;
@@ -142,6 +143,7 @@ export function SearchableFilterDropdown({
   label,
   defaultSummary,
   summary,
+  wrapSummaryAt,
   sections: suppliedSections,
   loadDraftOptions,
   deriveDraft,
@@ -187,8 +189,6 @@ export function SearchableFilterDropdown({
   const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
   const [radioLimits, setRadioLimits] = useState<Record<string, number>>({});
   const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
-  const [multipleYears, setMultipleYears] = useState(false);
-  const [dateInputRevision, setDateInputRevision] = useState(0);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -197,6 +197,7 @@ export function SearchableFilterDropdown({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const backdropPointerDownRef = useRef(false);
+  const presetAnchor = useRef<readonly number[] | undefined>(undefined);
 
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
@@ -232,7 +233,7 @@ export function SearchableFilterDropdown({
     setExpandedZeros({});
     setRadioLimits({});
     setLiveCount(null);
-    setMultipleYears(false);
+    presetAnchor.current = undefined;
     setOpen(true);
   }, [value]);
 
@@ -280,7 +281,7 @@ export function SearchableFilterDropdown({
         bottom: vh - rect.top + gap,
         left,
         width,
-        maxHeight: Math.max(180, Math.min(460, spaceAbove)),
+        maxHeight: Math.max(180, spaceAbove),
         placement: 'top',
       });
     } else {
@@ -288,7 +289,7 @@ export function SearchableFilterDropdown({
         top: rect.bottom + gap,
         left,
         width,
-        maxHeight: Math.max(180, Math.min(460, spaceBelow)),
+        maxHeight: Math.max(180, spaceBelow),
         placement: 'bottom',
       });
     }
@@ -330,7 +331,8 @@ export function SearchableFilterDropdown({
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
-      if (isHidden) return;
+      // The user may already be typing in a date field by the first frame.
+      if (isHidden || popoverRef.current?.contains(document.activeElement)) return;
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
       if (isSheet && isCoarsePointer) {
         popoverRef.current?.focus({ preventScroll: true });
@@ -599,12 +601,13 @@ export function SearchableFilterDropdown({
           position: 'fixed',
           left: coords.left,
           width: coords.width,
-          maxBlockSize: coords.maxHeight,
+          maxBlockSize: `min(${coords.maxHeight}px, var(--sfd-height-limit))`,
           ...(coords.top !== undefined ? { top: coords.top } : {}),
           ...(coords.bottom !== undefined ? { bottom: coords.bottom } : {}),
         }
       : undefined;
 
+  const splitAt = wrapSummaryAt ? summary.indexOf(wrapSummaryAt) : -1;
   const boxElement = (
     <div
       ref={boxRef}
@@ -615,6 +618,7 @@ export function SearchableFilterDropdown({
         ref={triggerRef}
         type="button"
         className="sfd-trigger"
+        data-wrap-summary={splitAt >= 0 || undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
@@ -626,7 +630,15 @@ export function SearchableFilterDropdown({
           <GlobalFilterIcon id={id} />
           {label}
         </span>
-        <span className="sfd-trigger-label">{summary}</span>
+        <span className="sfd-trigger-label">
+          {splitAt >= 0 && wrapSummaryAt ? (
+            <>
+              <span>{summary.slice(0, splitAt)}</span>
+              {wrapSummaryAt}
+              <span>{summary.slice(splitAt + wrapSummaryAt.length)}</span>
+            </>
+          ) : summary}
+        </span>
       </button>
 
       {isActive && (
@@ -830,31 +842,34 @@ export function SearchableFilterDropdown({
                   if (sec.kind === 'date-range') {
                     const cur = draft[sec.id];
                     const range = cur?.kind === 'date-range' ? cur : undefined;
-                    const fromVal = range?.from ?? null;
-                    const toVal = range?.to ?? null;
-                    const minBound = sec.minDate
-                      ? [sec.minDate, fromVal, toVal].filter((d): d is string => Boolean(d)).sort()[0]
-                      : undefined;
-                    const maxBound = sec.maxDate
-                      ? [sec.maxDate, fromVal, toVal].filter((d): d is string => Boolean(d)).sort().at(-1)
-                      : undefined;
-                    const { decades, years } = filterDatePresets(
-                      sec.availableYears ?? [],
-                      searchQuery
-                    );
-                    const updateDateBound = (side: 'from' | 'to', input: HTMLInputElement) => {
-                      const value = input.value || null;
-                      const incomplete = input.validity.badInput;
-                      const patch = side === 'from'
-                        ? { from: value, fromIncomplete: incomplete }
-                        : { to: value, toIncomplete: incomplete };
-                      setDraft((prev) => setDateRangeBounds(prev, sec.id, patch));
+                    const { decades, years } = filterDatePresets(sec.availableYears, searchQuery);
+                    const selected = selectedPresetYears(range);
+                    const isSelected = (preset: readonly number[]) => preset.every(year => selected.has(year));
+                    const choosePreset = (event: React.MouseEvent, years: number[]) => {
+                      // Repeated Shift-clicks grow or shrink the same interval.
+                      const start = presetAnchor.current;
+                      const anchor = event.shiftKey && start && isSelected(start) ? start : undefined;
+                      if (!anchor) presetAnchor.current = years;
+                      const touch = 'pointerType' in event.nativeEvent
+                        ? event.nativeEvent.pointerType === 'touch'
+                        : window.matchMedia('(pointer: coarse)').matches;
+                      const multi = event.metaKey || event.ctrlKey || touch;
+                      setDraft(prev => toggleDatePreset(prev, sec.id, years, multi, anchor));
                     };
-                    const choosePreset = (years: number[], useModifier: boolean) => {
-                      setDraft((prev) => toggleDatePreset(prev, sec.id, years, multipleYears || useModifier));
-                      // A partial native input may have an empty value and still
-                      // keep its typed segments until the control is recreated.
-                      setDateInputRevision((revision) => revision + 1);
+                    const presetButton = (label: string, preset: number[]) => {
+                      const active = isSelected(preset);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          className={`sfd-year-pill${active ? ' is-active' : ''}`}
+                          aria-pressed={active}
+                          title="Cmd/Ctrl-click to toggle. Shift-click to select a range."
+                          onClick={e => choosePreset(e, preset)}
+                        >
+                          {label}
+                        </button>
+                      );
                     };
                     return (
                       <Fragment key={sec.id}>
@@ -862,51 +877,15 @@ export function SearchableFilterDropdown({
                           <div className="sfd-section-header">
                             <span className="sfd-section-title">{sec.label}</span>
                           </div>
-                          <div className="sfd-range" key={dateInputRevision}>
-                            <label className="sfd-range-field">
-                              <span>{sec.fromLabel ?? 'Start date'}</span>
-                              <input
-                                type="date"
-                                aria-label={`${sec.label} ${sec.fromLabel ?? 'Start date'}`}
-                                min={minBound}
-                                max={maxBound}
-                                defaultValue={fromVal ?? ''}
-                                aria-invalid={range?.fromIncomplete || (fromVal !== null && !parseIsoDate(fromVal))}
-                                onInput={(e) => updateDateBound('from', e.currentTarget)}
-                                // Native date parts can change without firing input
-                                // while the entire date still has an empty value.
-                                onKeyUp={(e) => updateDateBound('from', e.currentTarget)}
-                                onBlur={(e) => updateDateBound('from', e.currentTarget)}
-                              />
-                            </label>
-                            <label className="sfd-range-field">
-                              <span>{sec.toLabel ?? 'End date'}</span>
-                              <input
-                                type="date"
-                                aria-label={`${sec.label} ${sec.toLabel ?? 'End date'}`}
-                                min={minBound}
-                                max={maxBound}
-                                defaultValue={toVal ?? ''}
-                                aria-invalid={range?.toIncomplete || (toVal !== null && !parseIsoDate(toVal))}
-                                onInput={(e) => updateDateBound('to', e.currentTarget)}
-                                onKeyUp={(e) => updateDateBound('to', e.currentTarget)}
-                                onBlur={(e) => updateDateBound('to', e.currentTarget)}
-                              />
-                            </label>
-                          </div>
+                          <DateRangeFields
+                            section={sec}
+                            range={range}
+                            onChange={dates => {
+                              presetAnchor.current = undefined;
+                              setDraft(prev => ({ ...prev, [sec.id]: dates }));
+                            }}
+                          />
                         </div>
-                        {!!sec.availableYears?.length && (
-                          <div className="sfd-section">
-                            <label className="sfd-option">
-                              <input
-                                type="checkbox"
-                                checked={multipleYears}
-                                onChange={(e) => setMultipleYears(e.target.checked)}
-                              />
-                              <span>Select multiple years or decades</span>
-                            </label>
-                          </div>
-                        )}
                         {decades.length > 0 && (
                           <div className="sfd-section" role="group" aria-label="Decades">
                             <div className="sfd-section-header">
@@ -916,18 +895,7 @@ export function SearchableFilterDropdown({
                               {decades.map((d) => {
                                 const decadeYears = Array.from({ length: 10 }, (_, i) => d + i)
                                   .filter(isDateFilterYear);
-                                const active = isDatePresetActive(cur, decadeYears);
-                                return (
-                                  <button
-                                    key={d}
-                                    type="button"
-                                    className={`sfd-year-pill${active ? ' is-active' : ''}`}
-                                    aria-pressed={active}
-                                    onClick={(e) => choosePreset(decadeYears, e.metaKey || e.ctrlKey)}
-                                  >
-                                    {`${d}s`}
-                                  </button>
-                                );
+                                return presetButton(`${d}s`, decadeYears);
                               })}
                             </div>
                           </div>
@@ -938,20 +906,7 @@ export function SearchableFilterDropdown({
                               <span className="sfd-section-title">Years</span>
                             </div>
                             <div className="sfd-year-presets">
-                              {years.map((y) => {
-                                const active = isDatePresetActive(cur, [y]);
-                                return (
-                                  <button
-                                    key={y}
-                                    type="button"
-                                    className={`sfd-year-pill${active ? ' is-active' : ''}`}
-                                    aria-pressed={active}
-                                    onClick={(e) => choosePreset([y], e.metaKey || e.ctrlKey)}
-                                  >
-                                    {y}
-                                  </button>
-                                );
-                              })}
+                              {years.map(y => presetButton(String(y), [y]))}
                             </div>
                           </div>
                         )}
@@ -976,8 +931,8 @@ export function SearchableFilterDropdown({
                   title="Clear filter"
                   disabled={optionsUnavailable || (!isDraftActive && !draftError)}
                   onClick={() => {
+                    presetAnchor.current = undefined;
                     setDraft(createDefaultDropdownValue(sections));
-                    setDateInputRevision((revision) => revision + 1);
                   }}
                 >
                   Clear

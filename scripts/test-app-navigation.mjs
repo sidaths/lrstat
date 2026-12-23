@@ -1117,11 +1117,10 @@ test('the Dates picker never publishes an inverted range and supports exact cale
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
   const dialog = page.getByRole('dialog');
   const search = dialog.getByRole('textbox', { name: 'Search dates options' });
-  const startDate = page.getByLabel('Date Range Start date');
-  const endDate = page.getByLabel('Date Range End date');
+  const typeDates = dialog.getByRole('button', { name: 'Type a date or range' });
+  const dates = dialog.getByRole('textbox', { name: 'Date or range' });
   await search.and(page.locator(':focus')).waitFor();
-  assert.equal(await startDate.inputValue(), '2023-01-01');
-  assert.equal(await endDate.inputValue(), '2023-12-31');
+  await dialog.getByRole('button', { name: 'Choose dates, 2023' }).waitFor();
   // Cmd/Ctrl+click selects disjoint years without filling the gap.
   const multiMod = process.platform === 'darwin' ? 'Meta' : 'Control';
   await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click({ modifiers: [multiMod] });
@@ -1170,17 +1169,17 @@ test('the Dates picker never publishes an inverted range and supports exact cale
   await dialog.getByRole('group', { name: 'Decades' }).getByRole('button', { name: '2020s', exact: true }).click();
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&y=2020-2029');
-  // Manual calendar date inputs remain at the top and reject inverted ranges.
+  // The single text field rejects inverted ranges.
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
-  await startDate.fill('2025-01-01');
-  await endDate.fill('2023-12-31');
+  await typeDates.click();
+  await dates.fill('2025-01-01..2023-12-31');
   await dialog.getByRole('button', { name: 'Apply', exact: true, disabled: true }).waitFor();
-  await startDate.fill('2022-01-01');
+  await dates.fill('2022-01-01..2023-12-31');
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&y=2022-2023');
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
-  await startDate.fill('2023-03-01');
-  await endDate.fill('2023-06-30');
+  await typeDates.click();
+  await dates.fill('2023-03-01..2023-06-30');
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&d=2023-03-01..2023-06-30');
   await page.goBack();

@@ -104,6 +104,19 @@ Under **Edits → Edit style**, select **HDR Edit** or **B&W**.
 Checking both requires both styles. **Media → Include invalid dates**
 includes missing capture dates and suspected video clock resets.
 
+In **Dates**, open the calendar and choose a start and end day. Choose
+the same day twice for a single day. Use the arrows to move between months,
+or click the month and year to scroll through years and pick a month.
+**Whole month** selects the displayed month. Choose **Apply** to filter.
+
+For years and decades, click a preset and Shift-click another to select
+the range. Cmd-click on Mac or Ctrl-click elsewhere adds or removes a
+preset. On a touchscreen, tap each preset to toggle it.
+
+Use the keyboard button to type a date such as `2024-02-15` or a range
+such as `2024-02-15..2024-03-03`. Leave either side of `..` empty for an
+open-ended range.
+
 Open **Saved filters** in the catalog filter bar to name and save the current
 filters. To reuse a set, choose it under **Load saved filters** and click
 **Apply filters**. On a phone, **Saved filters** is below the filter controls.
