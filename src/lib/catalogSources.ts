@@ -24,7 +24,7 @@ export function decisionsFor(id: string, profiles: LensProfile[] | undefined) {
 }
 
 async function scan(file: File, enableOfflineGps: boolean, progress: Report) {
-  progress({ stage: 'opening', percent: 2, message: `Starting worker for ${file.name}...` });
+  progress({ stage: 'opening', percent: null, message: 'Starting the catalog reader…' });
   const worker = new Worker(new URL('../workers/lrcatWorker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<Extract<IngestWorkerResponse, { type: 'complete' }>>((resolve, reject) => {
@@ -47,9 +47,10 @@ async function fromLightroom(
   workspace: WorkspaceConfig
 ): Promise<Catalog> {
   const result = await scan(file, enableOfflineGps, progress);
-  progress({
-    stage: 'building_parquet', percent: 93,
-    message: 'Loading DuckDB-WASM and compressing Parquet snapshot...',
+  const { totalRows, photoCount, videoCount, withGpsCount } = result;
+  const reportBuilding = (message: string) => progress({
+    stage: 'building_parquet', percent: null, message,
+    rowsProcessed: totalRows, totalRows, scanStats: { photoCount, videoCount, withGpsCount },
   });
   const embedded = {
     schemaVersion: 2, sourceFileName: file.name, sourceFileSizeBytes: file.size,
@@ -58,17 +59,19 @@ async function fromLightroom(
     withoutGpsCount: result.withoutGpsCount, lightroomLocationCount: result.lightroomLocationCount,
     offlineGpsFilled: result.offlineGpsFilled, catalogDbVersion: result.catalogDbVersion,
   };
+  reportBuilding('Building analytics tables and applying cleanup rules…');
   await engine.loadFromArrowIPC(
     new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embedded, workspace.lensSpecs
   );
   // Lightroom imports only acquire a fingerprint once the snapshot exists.
+  reportBuilding('Compressing the .lrstat snapshot…');
   const bytes = await engine.exportCurrentParquet();
   const id = await snapshotFingerprint(bytes);
   const decisions = decisionsFor(id, workspace.lensProfiles);
   if (decisions.length) {
+    reportBuilding('Applying saved lens decisions…');
     await engine.applyCleanupRules(workspace.cleanupRules, decisions, undefined, workspace.lensSpecs);
   }
-  const { totalRows, photoCount, videoCount } = result;
   const metadata = { ...embedded, totalRows, photoCount, videoCount, parquetBytes: bytes.byteLength };
   return { bytes, metadata, id, sample: false };
 }
@@ -83,7 +86,7 @@ async function readSnapshot(source: Exclude<CatalogSource, { kind: 'lightroom' }
     if (!response.ok) throw new Error(`Could not load sample catalog (HTTP ${response.status})`);
     return { bytes: new Uint8Array(await response.arrayBuffer()), name: 'LRStat-Sample-Catalog.lrcat' };
   }
-  source.progress({ stage: 'opening', percent: null, message: `Reading ${source.file.name}...` });
+  source.progress({ stage: 'opening', percent: null, message: 'Reading the snapshot file…' });
   return { bytes: new Uint8Array(await source.file.arrayBuffer()), name: source.file.name };
 }
 

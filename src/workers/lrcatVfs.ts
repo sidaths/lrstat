@@ -135,21 +135,30 @@ export class FileSliceVfs extends FacadeVFS {
       return existing;
     }
 
+    // Two adjacent cached blocks suggest a sequential scan. Amortize the
+    // synchronous file API over up to eight blocks, keeping sparse lookups
+    // small and never reading past an already cached block.
+    let blocks = 1;
+    if (this.cache.has(blockIndex - 1) && this.cache.has(blockIndex - 2)) {
+      const limit = Math.min(8, this.maxCacheBlocks);
+      while (blocks < limit && !this.cache.has(blockIndex + blocks)) blocks++;
+    }
     const start = blockIndex * this.blockSize;
-    const end = Math.min(start + this.blockSize, this.file.size);
-    const slice = this.file.slice(start, end);
-    const buf = this.reader.readAsArrayBuffer(slice);
-    const bytes = new Uint8Array(buf);
+    const end = Math.min(start + this.blockSize * blocks, this.file.size);
+    const bytes = new Uint8Array(this.reader.readAsArrayBuffer(this.file.slice(start, end)));
     this.bytesReadFromDisk += bytes.byteLength;
 
-    if (this.cache.size >= this.maxCacheBlocks) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.cache.delete(oldestKey);
+    // Copy individual blocks so retaining one never pins the whole read.
+    for (let offset = 0; offset < bytes.length; offset += this.blockSize) {
+      if (this.cache.size >= this.maxCacheBlocks) {
+        const oldestKey = this.cache.keys().next().value;
+        if (oldestKey !== undefined) this.cache.delete(oldestKey);
       }
+      const block = bytes.length <= this.blockSize ? bytes : bytes.slice(offset, offset + this.blockSize);
+      this.cache.set(blockIndex + offset / this.blockSize, block);
     }
-    this.cache.set(blockIndex, bytes);
-    return bytes;
+    // A short file read can yield an empty buffer. Let jRead zero-fill it.
+    return bytes.subarray(0, this.blockSize);
   }
 
   override jRead(fileId: number, pData: Uint8Array, iOffset: number): number {

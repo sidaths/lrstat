@@ -373,6 +373,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
         Worker.prototype.postMessage = function (...args) {
           if (args[0]?.type !== 'ingest') return post.apply(this, args);
           window.resumeScan = () => post.apply(this, args);
+          window.reportScan = progress => this.dispatchEvent(new MessageEvent('message', {
+            data: { type: 'progress', progress },
+          }));
         };
       });
     }
@@ -383,6 +386,36 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
         page.waitForFunction(() => typeof window.resumeScan === 'function'),
       ]);
       assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Opening Lightroom catalog');
+      const desktop = page.viewportSize();
+      await page.setViewportSize({ width: 375, height: 720 });
+      const sampleProgress = {
+        stage: 'querying_photos',
+        percent: 25,
+        message: 'Reading photo and video metadata, including XMP…',
+        rowsProcessed: 25000,
+        totalRows: 100000,
+        scanElapsedMs: 10000,
+        scanStats: { photoCount: 23800, videoCount: 1200, withGpsCount: 9975 },
+      };
+      await page.evaluate(progress => window.reportScan(progress), sampleProgress);
+      const meter = dialog.getByRole('progressbar', { name: 'Catalog scan progress' });
+      await dialog.getByText('About 30 sec left to scan', { exact: true }).waitFor();
+      assert.equal(await meter.getAttribute('value'), '25');
+      assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Scanning photos and videos');
+      assert.ok(await dialog.getByText('25,000 of 100,000 items scanned').isVisible());
+      assert.deepEqual(await dialog.locator('.import-scan-stats dd').allTextContents(), ['23,800', '1,200', '9,975']);
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'import fits a 375px viewport');
+      await page.evaluate(progress => window.reportScan(progress), {
+        ...sampleProgress,
+        stage: 'building_parquet',
+        percent: null,
+        message: 'Compressing the .lrstat snapshot…',
+        totalRows: 25000,
+      });
+      await dialog.getByText('Compressing the .lrstat snapshot…', { exact: true }).waitFor();
+      assert.equal(await dialog.getByRole('progressbar', { name: 'Import progress' }).getAttribute('value'), null);
+      assert.equal(await dialog.getByText('About 30 sec left to scan', { exact: true }).count(), 0);
+      await page.setViewportSize(desktop);
       await page.evaluate(() => window.resumeScan());
     }
     if (recover) {
@@ -435,6 +468,31 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const noXmpColumn = await importFile(noXmpColumnCatalog);
   checkSnapshot(await download(noXmpColumn, 'Download .lrstat snapshot'), { hasXmp: false });
   await noXmpColumn.close();
+  // Exercise more than a full decoder queue plus a partial final batch.
+  // Adjacent packets use different BLOB keys, and some have no XMP row.
+  const manyCatalog = join(dir, 'Many.lrcat');
+  await createCatalog(manyCatalog, `
+    WITH RECURSIVE ids(id) AS (VALUES(1000) UNION ALL SELECT id+1 FROM ids WHERE id < 2030)
+    INSERT INTO Adobe_images (id_local, captureTime, fileFormat)
+      SELECT id, '2024-02-29T12:00', 'RAW' FROM ids;
+    INSERT INTO Adobe_AdditionalMetadata (image, xmp)
+      SELECT i.id_local, x.xmp FROM Adobe_images i
+      JOIN Adobe_AdditionalMetadata x ON x.image = CASE i.id_local % 3 WHEN 0 THEN 11 WHEN 1 THEN 13 END
+      WHERE i.id_local BETWEEN 1000 AND 2030;
+  `);
+  const many = await importFile(manyCatalog);
+  const manyBytes = await download(many, 'Download .lrstat snapshot');
+  const manyRows = tableFromIPC(readParquet(manyBytes).intoIPCStream());
+  const ids = new Set();
+  for (const row of manyRows) {
+    const id = Number(row.id);
+    if (id < 1000 || id > 2030) continue;
+    ids.add(id);
+    assert.equal(row.xmp_exposure_bias_ev, [-0.75, 0, null][id % 3], `Exposure bias for image ${id}`);
+  }
+  assert.equal(manyRows.numRows, 1039);
+  assert.equal(ids.size, 1031);
+  await many.close();
   assert.equal(await hash(), before);
   assert.deepEqual(errors, []);
 });

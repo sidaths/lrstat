@@ -67,3 +67,35 @@ and after opening the renamed snapshot in a fresh browser context.
   under Fixture Camera in 2024 when unknown cameras are visible.
 - Snapshot bytes should remain identical. A changed download would also
   change the fingerprint used for personal lens decisions.
+
+## Progress and parallel reads
+
+The held import in the Chrome test checks progress, an estimated scan
+duration and live counts on a narrow screen. The estimate uses elapsed
+scan time and completed rows. It starts after two seconds and disappears
+after five seconds without an update. The percentage and estimate apply
+to the metadata scan. Preparing lookups, compressing and saving the
+snapshot report their own stages. Counts reuse the existing scan loop.
+
+A second synthetic catalog has 1,039 rows with distinct and missing XMP
+packets. It exercises the decoder queue across batch boundaries and
+checks the downloaded readings against each photo ID. The queue tests
+force delayed, blocked and failed workers as well as out-of-order replies.
+
+SQLite and its 32 MiB file cache stay in one worker. After two neighboring
+64 KiB blocks are in cache, a sequential miss can fetch up to eight
+blocks in one call, stopping before a cached block or at EOF. Cache
+blocks retain independent buffers. Larger reads trade a little extra
+file traffic for fewer synchronous calls. The 4 KiB per-packet limit
+applies to bytes passed to the XMP decoder.
+
+For catalogs with at least 1,024 rows, the first packet starts up to
+three same-origin module workers, leaving two reported logical cores
+for ingestion and the page. Each worker decodes one packet at a time.
+The parent retains each batch of up to 128 prefixes for local retry.
+At most three batches are in flight while SQLite fills the next one.
+The workers receive no open database, catalog file or full photo rows.
+An unavailable or failed worker falls back to local decoding. Appending
+in SQLite order preserves the Arrow stream across worker counts.
+The worker scripts ship with the app. No shared memory, cross-origin
+isolation or changes to Firebase headers are needed.

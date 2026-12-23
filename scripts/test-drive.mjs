@@ -702,7 +702,7 @@ test('an account change during snapshot staging leaves the active catalog intact
   await openDrive(page);
   await page.getByRole('button', { name: 'Load', exact: true }).click();
   await page.waitForFunction(() => window.resumeStage);
-  const saving = page.getByRole('dialog').getByRole('progressbar', { name: /Saving snapshot to browser cache/ });
+  const saving = page.getByRole('dialog').getByRole('progressbar', { name: /Saving the snapshot to this browser/ });
   await saving.waitFor();
   // Only the active dialog owns this import. The local picker stays idle.
   assert.equal(await page.locator('dialog progress').count(), 1);

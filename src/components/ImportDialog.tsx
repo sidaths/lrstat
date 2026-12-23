@@ -15,6 +15,9 @@ interface ImportDialogProps {
   error: string | null;
 }
 
+const itemCountFormat = new Intl.NumberFormat();
+const SCAN_ESTIMATE_STALE_MS = 5000;
+
 export function ImportDialog({
   open,
   onClose,
@@ -27,6 +30,7 @@ export function ImportDialog({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [enableOfflineGps, setEnableOfflineGps] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const [expiredEstimate, setExpiredEstimate] = useState<IngestProgress | null>(null);
   const [selectedFile, setSelectedFile] = useState<{
     name: string;
     size: number;
@@ -38,6 +42,12 @@ export function ImportDialog({
       setSelectedFile(null);
     }
   }, [open, busy, progress, error]);
+
+  useEffect(() => {
+    if (!open || !busy || !progress?.scanElapsedMs) return;
+    const timer = window.setTimeout(() => setExpiredEstimate(progress), SCAN_ESTIMATE_STALE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, busy, progress]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -95,10 +105,12 @@ export function ImportDialog({
     }
   };
 
-  const progressView = progress
-    ? getImportProgressView(progress, selectedFile?.kind ?? 'lightroom')
-    : null;
+  const kind = selectedFile?.kind ?? 'lightroom';
+  const progressView = progress ? getImportProgressView(progress, kind) : null;
   const showActiveProgress = open && busy && progress !== null && progressView !== null;
+  const isScanning = kind === 'lightroom' && progress?.stage === 'querying_photos';
+  const eta = expiredEstimate !== progress ? progressView?.scanEta : null;
+  const stats = progress?.scanStats;
 
   return (
     <dialog
@@ -133,8 +145,8 @@ export function ImportDialog({
             <h2 id="import-progress-title">{progressView.title}</h2>
 
             {selectedFile && (
-              <div className="boot-meta-pill">
-                <span>{selectedFile.name}</span>
+              <div className="boot-meta-pill import-file">
+                <span className="import-file-name" title={selectedFile.name}>{selectedFile.name}</span>
                 {Number.isFinite(selectedFile.size) && selectedFile.size >= 0 && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -144,22 +156,58 @@ export function ImportDialog({
               </div>
             )}
 
-            <div className="boot-progress-row">
-              <span id="import-progress-label" className="boot-progress-msg">
+            <div className="import-meter">
+              <p className="import-status" id="import-status" role="status">
                 {progress.message}
-              </span>
-              {progressView.roundedPercent !== null && (
-                <span className="boot-progress-pct tabular">{progressView.roundedPercent}%</span>
+              </p>
+
+              {(progress.totalRows !== undefined || progressView.roundedPercent !== null) && (
+                <div className="boot-progress-row import-meter-summary">
+                  {progress.totalRows !== undefined && (
+                    <span id="import-item-count" className="tabular">
+                      {isScanning && progress.rowsProcessed !== undefined && progress.totalRows > 0
+                        ? `${itemCountFormat.format(progress.rowsProcessed)} of ${itemCountFormat.format(progress.totalRows)} items scanned`
+                        : `${itemCountFormat.format(progress.totalRows)} catalog items`}
+                    </span>
+                  )}
+                  {progressView.roundedPercent !== null && (
+                    <span className="import-estimate">
+                      <span className="boot-progress-pct tabular">{progressView.roundedPercent}%</span>
+                      {eta && <span id="import-time-remaining">{eta}</span>}
+                    </span>
+                  )}
+                </div>
               )}
+
+              <progress
+                className="boot-progress"
+                aria-label={isScanning ? 'Catalog scan progress' : 'Import progress'}
+                aria-describedby={[
+                  'import-status',
+                  progress.totalRows !== undefined && 'import-item-count',
+                  eta && 'import-time-remaining',
+                ].filter(Boolean).join(' ') || undefined}
+                value={progressView.roundedPercent ?? undefined}
+                max={100}
+              />
             </div>
 
-            <progress
-              className="boot-progress"
-              aria-labelledby="import-progress-label"
-              {...(progressView.roundedPercent !== null
-                ? { value: progressView.roundedPercent, max: 100 }
-                : {})}
-            />
+            {stats && (
+              <dl className="import-scan-stats" aria-label="Catalog counts so far">
+                <div>
+                  <dt>Photos</dt>
+                  <dd className="tabular">{itemCountFormat.format(stats.photoCount)}</dd>
+                </div>
+                <div>
+                  <dt>Videos</dt>
+                  <dd className="tabular">{itemCountFormat.format(stats.videoCount)}</dd>
+                </div>
+                <div>
+                  <dt>Items with GPS</dt>
+                  <dd className="tabular">{itemCountFormat.format(stats.withGpsCount)}</dd>
+                </div>
+              </dl>
+            )}
 
             <ol className="boot-steps">
               {progressView.steps.map((step) => (
@@ -177,10 +225,6 @@ export function ImportDialog({
                 </li>
               ))}
             </ol>
-
-            <p className="visually-hidden" role="status" aria-live="polite">
-              {progress.message}
-            </p>
           </section>
         ) : (
           <>

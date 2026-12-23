@@ -134,12 +134,17 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
       // pattern. Keep DuckDB deferred during normal first-time imports.
       if (source.kind === 'lightroom' && !catalog && settings === workspace &&
           needsCleanupPreflight(settings.cleanupRules)) {
+        source.progress({ stage: 'opening', percent: null, message: 'Checking saved cleanup rules…' });
         await candidate.applyCleanupRules(settings.cleanupRules);
       }
       const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
       if (importing) {
-        source.progress({ stage: 'building_parquet', percent: null, message: 'Saving snapshot to browser cache...' });
+        const { totalRows, photoCount, videoCount, withGpsCount } = prepared.metadata;
+        source.progress({
+          stage: 'saving_snapshot', percent: null, message: 'Saving the snapshot to this browser…',
+          rowsProcessed: totalRows, totalRows, scanStats: { photoCount, videoCount, withGpsCount },
+        });
         await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
       }
       return prepared;

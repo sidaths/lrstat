@@ -375,9 +375,15 @@ export interface SnapshotMetadata {
 }
 
 export interface IngestProgress {
-  stage: 'opening' | 'reading_lookups' | 'querying_photos' | 'normalizing' | 'building_parquet' | 'done';
+  stage: 'opening' | 'reading_lookups' | 'querying_photos' | 'building_parquet' | 'saving_snapshot' | 'done';
   percent: number | null;
   message: string;
   rowsProcessed?: number;
   totalRows?: number;
+  scanElapsedMs?: number;
+  scanStats?: {
+    photoCount: number;
+    videoCount: number;
+    withGpsCount: number;
+  };
 }

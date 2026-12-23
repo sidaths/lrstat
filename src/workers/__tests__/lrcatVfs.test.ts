@@ -59,6 +59,33 @@ describe('FileSliceVfs', () => {
     expect(vfs.getStats().bytesReadFromDisk).toBe(before);
   });
 
+  it('reads ahead on consecutive blocks without pinning sparse reads or displacing the requested block', () => {
+    const bytes = Uint8Array.from({ length: 155 }, (_, i) => i);
+    const requests: [number, number][] = [];
+    const file = {
+      size: bytes.length,
+      slice(start = 0, end = bytes.length) {
+        requests.push([start, end]);
+        return new Blob([bytes.slice(start, end)]);
+      },
+    };
+    const vfs = new FileSliceVfs({}, file, {
+      readAsArrayBuffer: () => bytes.slice(...requests.at(-1)!).buffer,
+    }, 'catalog.lrcat', 10, 5);
+    vfs.jOpen('catalog.lrcat', 1, VFS.SQLITE_OPEN_READONLY, new DataView(new ArrayBuffer(4)));
+    const read = (offset: number) => {
+      const out = new Uint8Array(1);
+      expect(vfs.jRead(1, out, offset)).toBe(VFS.SQLITE_OK);
+      expect(out[0]).toBe(offset);
+      expect(vfs.getStats().cachedBlocks).toBeLessThanOrEqual(5);
+    };
+    for (const offset of [40, 0, 10, 20, 39, 40, 50, 89, 130, 140, 154]) read(offset);
+    expect(requests).toEqual([
+      [40, 50], [0, 10], [10, 20], [20, 40], [50, 100],
+      [130, 140], [140, 150], [150, 155],
+    ]);
+  });
+
   it('exposes a single immutable read-only file and zero-fills short reads', () => {
     const file = new Blob([Uint8Array.of(1, 2, 3)]);
     const vfs = new FileSliceVfs({}, file, { readAsArrayBuffer: () => Uint8Array.of(1, 2, 3).buffer });

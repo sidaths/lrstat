@@ -120,12 +120,14 @@ test('manual snapshot progress follows the file, engine and cache before reload'
   assert.equal(await active.innerText(), 'Reading snapshot file');
   assert.equal(await progress.getAttribute('value'), null);
   await page.evaluate(() => window.resumeRead());
-  await panel.getByRole('progressbar', { name: /Starting DuckDB/ }).waitFor();
-  assert.equal(await active.innerText(), 'Loading snapshot & DuckDB engine');
+  await panel.getByRole('status').filter({ hasText: /Starting DuckDB/ }).waitFor();
+  assert.equal(await active.innerText(), 'Preparing analytics');
+  assert.equal(await progress.getAttribute('aria-label'), 'Import progress');
   assert.equal(await progress.getAttribute('value'), '45');
   resumeEngine();
   await page.waitForFunction(() => !!window.resumeSave);
-  await panel.getByRole('progressbar', { name: /Saving snapshot to browser cache/ }).waitFor();
+  await panel.getByRole('status').filter({ hasText: /Saving the snapshot to this browser/ }).waitFor();
+  assert.equal(await active.innerText(), 'Saving to this browser');
   assert.equal(await progress.getAttribute('value'), null);
   await page.evaluate(() => window.resumeSave());
   await checkCatalog(page, file, 3);

@@ -2749,6 +2749,80 @@ html:has(.filter-pin[aria-pressed='true']) {
   letter-spacing: -0.02em;
 }
 
+.import-file {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.import-file-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.import-meter {
+  display: grid;
+  gap: 8px;
+  inline-size: 100%;
+  text-align: start;
+}
+
+.import-status {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.import-meter-summary {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  font-size: 12px;
+}
+
+.import-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-inline-start: auto;
+}
+
+.import-scan-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  inline-size: 100%;
+  margin: 0;
+  padding: 10px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.import-scan-stats > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 3px;
+  padding-inline: 5px;
+}
+
+.import-scan-stats > div + div {
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.import-scan-stats dt {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.import-scan-stats dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 /* Welcome / Empty State, Carousel, Boot Panel & Footer */
 .visually-hidden {
   position: absolute;

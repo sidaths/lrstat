@@ -4,6 +4,7 @@ import { deflateSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import * as SQLite from '@journeyapps/wa-sqlite';
 import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
+import { decodeXmpBatch } from '../xmpBatch';
 import { createXmpReader } from '../xmpReader';
 
 it('reads only the prefix from the exact SQLite row and releases each handle', async () => {
@@ -26,16 +27,19 @@ it('reads only the prefix from the exact SQLite row and releases each handle', a
       INSERT INTO Adobe_AdditionalMetadata(rowid, xmp) VALUES
         (1, zeroblob(2097152)), (9007199254740993, x'${packet.toString('hex')}'), (2, NULL);
     `);
-    expect(await reader.read(9007199254740993n)).toMatchObject({
+    const packets = [reader.read(9007199254740993n), reader.read(1), reader.read(2)];
+    expect(packets.map(p => p.complete)).toEqual([true, false, true]);
+    const results = await decodeXmpBatch(packets);
+    expect(results[0]).toMatchObject({
       xmp_status: 'complete', xmp_exposure_bias_ev: -1 / 3,
     });
-    expect((await reader.read(1)).xmp_status).toBe('unsupported');
-    expect((await reader.read(2)).xmp_status).toBe('invalid');
+    expect(results[1]?.xmp_status).toBe('unsupported');
+    expect(results[2]?.xmp_status).toBe('invalid');
     expect(read.mock.calls.map(call => call.slice(2))).toEqual([[packet.length, 0], [4096, 0]]);
     expect(close).toHaveBeenCalledTimes(2);
 
     read.mockReturnValueOnce(SQLite.SQLITE_IOERR);
-    await expect(reader.read(1)).rejects.toThrow(/could not read/);
+    expect(() => reader.read(1)).toThrow(/could not read/);
     expect(close).toHaveBeenCalledTimes(3);
   } finally {
     reader.dispose();

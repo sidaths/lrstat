@@ -3,7 +3,6 @@ import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
 import sqliteWasmUrl from '@journeyapps/wa-sqlite/dist/wa-sqlite.wasm?url';
 import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
-import { formatBytes } from '../lib/snapshotMeta';
 import { preloadCountryLookup } from '../lib/geoLookup';
 import {
   buildMainPhotoQuery,
@@ -14,6 +13,8 @@ import {
   type CatalogColumnAvailability,
 } from './lrcatProjection';
 import { createDevelopHistoryAccumulator } from './developHistory';
+import { createXmpQueue } from './xmpQueue';
+import type { NormalizedPhotoRow } from './photoSchema';
 import { createXmpReader, XMP_TABLE } from './xmpReader';
 import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
 import type { IngestProgress } from '../types/photo';
@@ -151,8 +152,8 @@ async function loadDevelopHistory(sqlite3: SQLiteApi, db: number, totalRows: num
 
   postProgress({
     stage: 'reading_lookups',
-    percent: 23,
-    message: 'Summarizing recorded Develop activity...',
+    percent: null,
+    message: 'Summarizing Develop history…',
     totalRows,
   });
   const history = createDevelopHistoryAccumulator();
@@ -168,8 +169,8 @@ async function loadDevelopHistory(sqlite3: SQLiteApi, db: number, totalRows: num
       if (++steps % 50000 === 0) {
         postProgress({
           stage: 'reading_lookups',
-          percent: 23,
-          message: `Summarized ${steps.toLocaleString()} recorded Develop steps...`,
+          percent: null,
+          message: `Summarized ${steps.toLocaleString()} Develop steps…`,
           totalRows,
         });
       }
@@ -292,8 +293,8 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
   const startedAt = performance.now();
   postProgress({
     stage: 'opening',
-    percent: 5,
-    message: `Opening ${file.name} (${formatBytes(file.size)}) read-only...`,
+    percent: null,
+    message: 'Opening the Lightroom database read-only…',
   });
 
   const module = await SQLiteESMFactory({
@@ -307,6 +308,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
   sqlite3.vfs_register(vfs, true);
 
   let db: number | null = null;
+  let queue: ReturnType<typeof createXmpQueue> | undefined;
   let xmp: ReturnType<typeof createXmpReader> | undefined;
   try {
     db = await sqlite3.open_v2(catalogName, SQLite.SQLITE_OPEN_READONLY, vfs.name);
@@ -325,13 +327,14 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       }
     }
 
+    postProgress({ stage: 'opening', percent: null, message: 'Counting catalog items…' });
     const countRows = await queryRows(sqlite3, db, 'SELECT COUNT(*) FROM Adobe_images');
     const totalRows = Number(countRows[0]?.[0] ?? 0);
 
     postProgress({
       stage: 'reading_lookups',
-      percent: 18,
-      message: `Reading camera, lens, location, keyword, and collection lookups (${totalRows.toLocaleString()} items)...`,
+      percent: null,
+      message: 'Reading gear, location, keyword and collection tables…',
       totalRows,
     });
 
@@ -344,17 +347,20 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     if (enableOfflineGps) {
       postProgress({
         stage: 'reading_lookups',
-        percent: 28,
-        message: 'Loading offline 10m world country boundaries...',
+        percent: null,
+        message: 'Loading offline country boundaries…',
         totalRows,
       });
       await preloadCountryLookup();
     }
 
+    const scanMessage = xmp
+      ? 'Reading photo and video metadata, including XMP…'
+      : 'Reading photo and video metadata…';
     postProgress({
       stage: 'querying_photos',
-      percent: 32,
-      message: xmp ? 'Reading photo metadata and XMP settings...' : 'Reading photo metadata...',
+      percent: totalRows > 0 ? 0 : null,
+      message: scanMessage,
       rowsProcessed: 0,
       totalRows,
     });
@@ -366,7 +372,38 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     let withGpsCount = 0;
     let lightroomLocationCount = 0;
     let offlineGpsFilled = 0;
+    const scanStartedAt = performance.now();
+    let lastReport = scanStartedAt;
+    let nextReportCheck = 256;
 
+    function append(rec: NormalizedPhotoRow) {
+      arrowAcc.append(rec);
+      idx++;
+      if (rec.is_video) videoCount++;
+      else photoCount++;
+      if (rec.has_gps) withGpsCount++;
+      if (rec.location_source === 'lightroom') lightroomLocationCount++;
+      else if (rec.location_source !== 'none') offlineGpsFilled++;
+
+      if (idx >= nextReportCheck) {
+        nextReportCheck = idx + 256;
+        const now = performance.now();
+        if (now - lastReport >= 500) {
+          lastReport = now;
+          postProgress({
+            stage: 'querying_photos',
+            percent: totalRows > 0 ? Math.min(100, idx / totalRows * 100) : null,
+            message: scanMessage,
+            rowsProcessed: idx,
+            totalRows,
+            scanElapsedMs: now - scanStartedAt,
+            scanStats: { photoCount, videoCount, withGpsCount },
+          });
+        }
+      }
+    }
+
+    if (xmp) queue = createXmpQueue(totalRows, append);
     for await (const stmt of sqlite3.statements(db, mainSql)) {
       const cols = sqlite3.column_count(stmt);
       const raw = new Array<unknown>(cols);
@@ -375,41 +412,32 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
           raw[c] = sqlite3.column(stmt, c);
         }
         const rec = normalizeCatalogRow(raw, lookups, enableOfflineGps);
-        const packetId = raw[columnIndex.xmpRowId];
-        if (xmp && (typeof packetId === 'number' || typeof packetId === 'bigint')) {
-          Object.assign(rec, await xmp.read(packetId));
-        }
         if (history && !rec.is_video) Object.assign(rec, history.forPhoto(rec.id));
-        arrowAcc.append(rec);
-        idx++;
-        if (rec.is_video) videoCount++;
-        else photoCount++;
-        if (rec.has_gps) withGpsCount++;
-        if (rec.location_source === 'lightroom') lightroomLocationCount++;
-        else if (rec.location_source !== 'none') offlineGpsFilled++;
-
-        if (idx % 2000 === 0) {
-          const pct = Math.min(82, 32 + Math.round((idx / Math.max(1, totalRows)) * 50));
-          postProgress({
-            stage: 'normalizing',
-            percent: pct,
-            message: `Processed ${idx.toLocaleString()} / ${totalRows.toLocaleString()} items...`,
-            rowsProcessed: idx,
-            totalRows,
-          });
+        if (xmp && queue) {
+          const key = raw[columnIndex.xmpRowId];
+          const packet = typeof key === 'number' || typeof key === 'bigint' ? xmp.read(key) : null;
+          const pending = queue.push(rec, packet);
+          if (pending) await pending;
+        } else {
+          append(rec);
         }
       }
     }
+
+    await queue?.finish();
+    queue?.dispose();
+    queue = undefined;
 
     // Arrow owns the normalized values now. Release the lookup before
     // allocating the final transferable IPC buffer.
     history = null;
     postProgress({
       stage: 'building_parquet',
-      percent: 88,
-      message: `Serializing ${idx.toLocaleString()} records into Arrow IPC...`,
+      percent: null,
+      message: 'Preparing the scanned metadata for analytics…',
       rowsProcessed: idx,
       totalRows: idx,
+      scanStats: { photoCount, videoCount, withGpsCount },
     });
 
     const ipcBytes = arrowAcc.finish();
@@ -439,6 +467,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       [transferBuf]
     );
   } finally {
+    queue?.dispose();
     xmp?.dispose();
     if (db !== null) {
       try {

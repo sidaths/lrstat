@@ -1,6 +1,6 @@
 import { SQLITE_ERROR, SQLITE_OK } from '@journeyapps/wa-sqlite';
-import { emptyXmp } from './photoSchema';
-import { decodeXmpPrefix, MAX_PACKET_PREFIX, type XmpFields } from './xmpDecoder';
+import type { XmpPacket } from './xmpBatch';
+import { MAX_PACKET_PREFIX } from './xmpDecoder';
 
 // The synchronous build exposes incremental BLOB I/O in WASM but not in
 // SQLite.Factory(). Keep its pointer and split-int64 ABI local to this file.
@@ -25,14 +25,14 @@ export function createXmpReader(module: BlobModule, db: number) {
   const buffer = slot + 4;
 
   return {
-    async read(key: number | bigint): Promise<XmpFields> {
+    read(key: number | bigint): XmpPacket {
       const row = BigInt(key);
       const open = module.ccall('sqlite3_blob_open', 'number',
         ['number', 'string', 'string', 'string', 'number', 'number', 'number', 'number'],
         [db, 'main', XMP_TABLE, 'xmp', Number(BigInt.asUintN(32, row)), Number(row >> 32n), 0, slot]);
       // NULL or a non-BLOB scalar has no readable packet. Other SQLite
       // failures, including filesystem errors, must abort the candidate.
-      if (open === SQLITE_ERROR) return { ...emptyXmp, xmp_status: 'invalid' };
+      if (open === SQLITE_ERROR) return { bytes: new Uint8Array(), complete: true };
       if (open !== SQLITE_OK) throw new Error(`SQLite could not open the XMP packet (${open}).`);
       const blob = module.getValue(slot, '*');
       let length: number;
@@ -46,7 +46,7 @@ export function createXmpReader(module: BlobModule, db: number) {
         const close = module._sqlite3_blob_close(blob);
         if (close !== SQLITE_OK) throw new Error(`SQLite could not close the XMP packet (${close}).`);
       }
-      return decodeXmpPrefix(module.HEAPU8.slice(buffer, buffer + size), size === length);
+      return { bytes: module.HEAPU8.slice(buffer, buffer + size), complete: size === length };
     },
     dispose() {
       module._sqlite3_free(slot);
