@@ -19,12 +19,15 @@ import type {
   RegexRule,
 } from '../types/photo';
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
+import { buildActivityEventSource } from './activityEventQuery';
+import { DEVELOP_TOOL_LABELS } from './developToolLabels';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
-  CROPPED_COUNT_SQL, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
+  CROPPED_COUNT_SQL, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
+  isActivityMetric, metricSortOrder, metricSql, percentageSql,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
@@ -889,20 +892,26 @@ function editCategory(alias: string, cases: string, fallback: string): Dimension
   return { selectExpr, orderExpr: alias, unknownFilterExpr: `${selectExpr} != ${sqlQuote(fallback)}` };
 }
 
-export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): DimensionSpec {
+export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity = false): DimensionSpec {
   switch (dim) {
-    case 'year':
+    case 'capture_year':
+      return getDimensionSpec('year', alias);
+    case 'year': {
+      const year = activity ? 'YEAR(activity_time)' : 'year';
       return {
-        selectExpr: "COALESCE(CAST(year AS VARCHAR), 'Unknown')",
+        selectExpr: `COALESCE(CAST(${year} AS VARCHAR), 'Unknown')`,
         orderExpr: `TRY_CAST(${alias} AS INTEGER)`,
-        unknownFilterExpr: 'year IS NOT NULL',
+        unknownFilterExpr: `${year} IS NOT NULL`,
       };
-    case 'year_month':
+    }
+    case 'year_month': {
+      const date = activity ? 'activity_time' : 'capture_date';
       return {
-        selectExpr: "COALESCE(strftime(capture_date, '%Y-%m'), 'Unknown')",
+        selectExpr: `COALESCE(strftime(${date}, '%Y-%m'), 'Unknown')`,
         orderExpr: `${alias}`,
-        unknownFilterExpr: 'capture_date IS NOT NULL',
+        unknownFilterExpr: `${date} IS NOT NULL`,
       };
+    }
     case 'last_export_month':
     case 'last_export_date':
       return {
@@ -910,27 +919,33 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: alias,
         unknownFilterExpr: 'last_export_date IS NOT NULL',
       };
-    case 'month':
+    case 'month': {
+      const month = activity ? 'MONTH(activity_time)' : 'month';
       return {
         selectExpr:
-          "CASE month WHEN 1 THEN 'Jan' WHEN 2 THEN 'Feb' WHEN 3 THEN 'Mar' WHEN 4 THEN 'Apr' WHEN 5 THEN 'May' WHEN 6 THEN 'Jun' WHEN 7 THEN 'Jul' WHEN 8 THEN 'Aug' WHEN 9 THEN 'Sep' WHEN 10 THEN 'Oct' WHEN 11 THEN 'Nov' WHEN 12 THEN 'Dec' ELSE 'Unknown' END",
+          `CASE ${month} WHEN 1 THEN 'Jan' WHEN 2 THEN 'Feb' WHEN 3 THEN 'Mar' WHEN 4 THEN 'Apr' WHEN 5 THEN 'May' WHEN 6 THEN 'Jun' WHEN 7 THEN 'Jul' WHEN 8 THEN 'Aug' WHEN 9 THEN 'Sep' WHEN 10 THEN 'Oct' WHEN 11 THEN 'Nov' WHEN 12 THEN 'Dec' ELSE 'Unknown' END`,
         orderExpr: `CASE ${alias} WHEN 'Jan' THEN 1 WHEN 'Feb' THEN 2 WHEN 'Mar' THEN 3 WHEN 'Apr' THEN 4 WHEN 'May' THEN 5 WHEN 'Jun' THEN 6 WHEN 'Jul' THEN 7 WHEN 'Aug' THEN 8 WHEN 'Sep' THEN 9 WHEN 'Oct' THEN 10 WHEN 'Nov' THEN 11 WHEN 'Dec' THEN 12 ELSE 99 END`,
-        unknownFilterExpr: 'month IS NOT NULL',
+        unknownFilterExpr: `${month} IS NOT NULL`,
       };
-    case 'day_of_week':
+    }
+    case 'day_of_week': {
+      const day = activity ? 'DAYOFWEEK(activity_time)' : 'day_of_week';
       return {
         selectExpr:
-          "CASE day_of_week WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' WHEN 0 THEN 'Sun' ELSE 'Unknown' END",
+          `CASE ${day} WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' WHEN 0 THEN 'Sun' ELSE 'Unknown' END`,
         orderExpr: `CASE ${alias} WHEN 'Mon' THEN 1 WHEN 'Tue' THEN 2 WHEN 'Wed' THEN 3 WHEN 'Thu' THEN 4 WHEN 'Fri' THEN 5 WHEN 'Sat' THEN 6 WHEN 'Sun' THEN 7 ELSE 99 END`,
-        unknownFilterExpr: 'day_of_week IS NOT NULL',
+        unknownFilterExpr: `${day} IS NOT NULL`,
       };
-    case 'hour':
+    }
+    case 'hour': {
+      const hour = activity ? 'HOUR(activity_time)' : 'hour';
       return {
         selectExpr:
-          "CASE WHEN hour IS NOT NULL THEN printf('%02d:00', hour) ELSE 'Unknown' END",
+          `CASE WHEN ${hour} IS NOT NULL THEN printf('%02d:00', ${hour}) ELSE 'Unknown' END`,
         orderExpr: `${alias}`,
-        unknownFilterExpr: 'hour IS NOT NULL',
+        unknownFilterExpr: `${hour} IS NOT NULL`,
       };
+    }
     case 'camera':
       return {
         selectExpr: 'camera',
@@ -1171,6 +1186,17 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "orientation != 'Unknown'",
       };
+    case 'develop_tool':
+      // History stores lowercase, underscore-separated keys. Match the
+      // calendar's title casing before grouping, sorting and exporting.
+      return {
+        selectExpr: `CASE activity_tool
+          ${Array.from(DEVELOP_TOOL_LABELS, ([key, label]) => `WHEN ${sqlQuote(key)} THEN ${sqlQuote(label)}`).join(' ')}
+          ELSE COALESCE(NULLIF(array_to_string(list_transform(string_split(activity_tool, '_'),
+            word -> upper(left(word, 1)) || substr(word, 2)), ' '), ''), 'Unknown') END`,
+        orderExpr: alias,
+        unknownFilterExpr: "NULLIF(activity_tool, '') IS NOT NULL",
+      };
     case 'develop_tool_actions':
       return {
         selectExpr: `CASE
@@ -1257,8 +1283,37 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
   }
 }
 
+function filteredPhotoSource(filters: GlobalFilters): string {
+  const where = buildWhereClause(filters);
+  return where ? `(SELECT * FROM photos_clean ${where})` : 'photos_clean';
+}
+
+function explorerSource(
+  filters: GlobalFilters, metric: MetricKey, dims: DimensionKey[], developTool?: string,
+): string {
+  const photos = filteredPhotoSource(filters);
+  if (!isActivityMetric(metric)) return photos;
+
+  // The photo selection, including capture date, happens before expanding
+  // event hours. A specific tool uses the same raw keys as the history scan.
+  const tool = metric === 'develop_actions' ? developTool : undefined;
+  const byTool = metric === 'develop_actions' && (tool !== undefined || dims.includes('develop_tool'));
+  const events = buildActivityEventSource(metric, byTool, photos);
+  const matchesTool = tool === undefined ? '' : tool === 'masking'
+    ? "(activity_tool = 'masking' OR starts_with(activity_tool, 'mask_'))"
+    : `activity_tool = ${sqlQuote(tool)}`;
+  // Keep periods with other edits visible on the selected tool's timeline.
+  const keepEmptyPeriods = matchesTool && dims.length === 1 && (dims[0] === 'year' || dims[0] === 'year_month');
+  const projection = keepEmptyPeriods
+    ? `* REPLACE (CASE WHEN ${matchesTool} THEN activity_count ELSE 0 END AS activity_count)`
+    : '*';
+  return `(SELECT ${projection} FROM (${events})
+    WHERE activity_time::DATE BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'
+    ${matchesTool && !keepEmptyPeriods ? `AND ${matchesTool}` : ''})`;
+}
+
 function buildFromWithUnnest(
-  whereSql: string,
+  source: string,
   specs: DimensionSpec[],
   extraConditions: string[],
   preserveEmptyList?: string
@@ -1272,25 +1327,14 @@ function buildFromWithUnnest(
     }
   }
 
-  if (unnestCols.size > 0) {
-    // A correlated CROSS JOIN forces DuckDB to pair each list with its
-    // source row again. Project each list in its own layer instead. Two
-    // UNNESTs in one SELECT would zip keywords and collections by position.
-    let source = `photos_clean ${whereSql}`;
-    for (const [col, alias] of unnestCols.entries()) {
-      const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
-      source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
-    }
-    return `FROM ${source}${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''}`;
+  // A correlated CROSS JOIN forces DuckDB to pair each list with its
+  // source row again. Project each list in its own layer instead. Two
+  // UNNESTs in one SELECT would zip keywords and collections by position.
+  for (const [col, alias] of unnestCols.entries()) {
+    const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
+    source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
   }
-
-  const from = 'FROM photos_clean';
-  const allConds: string[] = [];
-  if (whereSql) {
-    allConds.push(whereSql.replace(/^WHERE\s+/i, ''));
-  }
-  allConds.push(...conditions);
-  return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
+  return `FROM ${source}${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''}`;
 }
 
 function topFractionSql(percentile?: number): string {
@@ -1300,10 +1344,11 @@ function topFractionSql(percentile?: number): string {
 
 function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
   const topN = normalizeLimitCount(config.topN, 'series');
+  const { rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   // Missing data gets its own stack and does not use the budget for named series.
   const namedSeries = config.showUnknownBreakdown ? "WHERE b_raw != 'Unknown'" : '';
   const counts = `series_counts AS (
-  SELECT b_raw, COUNT(*) AS cnt
+  SELECT b_raw, ${isActivityMetric(config.metric) ? rowCountSql : 'COUNT(*)'} AS cnt
   FROM base
   GROUP BY b_raw
 )`;
@@ -1342,7 +1387,7 @@ top_series AS (
 }
 
 function buildBreakdownInput(
-  config: ExplorerChartConfig, whereSql: string, xSpec: DimensionSpec, bSpec: DimensionSpec
+  config: ExplorerChartConfig, source: string, xSpec: DimensionSpec, bSpec: DimensionSpec
 ): { fromSql: string; breakdown: string } {
   const conditions: string[] = [];
   if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
@@ -1352,7 +1397,7 @@ function buildBreakdownInput(
   const preserveEmptyList = config.showUnknownBreakdown ? bSpec.unnestColumn : undefined;
   const validBreakdown = bSpec.unknownFilterExpr ?? `NULLIF(${bSpec.selectExpr}, '') IS NOT NULL`;
   return {
-    fromSql: buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions, preserveEmptyList),
+    fromSql: buildFromWithUnnest(source, [xSpec, bSpec], conditions, preserveEmptyList),
     breakdown: config.showUnknownBreakdown
       ? `CASE WHEN ${validBreakdown} THEN ${bSpec.selectExpr} ELSE 'Unknown' END`
       : bSpec.selectExpr,
@@ -1373,12 +1418,12 @@ function bucketedSeriesSql(config: ExplorerChartConfig): string {
 
 function buildBreakdownCtes(
   config: ExplorerChartConfig,
-  whereSql: string,
+  source: string,
   xSpec: DimensionSpec,
   bSpec: DimensionSpec,
   columns: string
 ): string {
-  const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
+  const { fromSql, breakdown } = buildBreakdownInput(config, source, xSpec, bSpec);
   return `
 WITH base AS (
   SELECT
@@ -1450,7 +1495,7 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
   const yMetric = config.yMetric ?? 'count';
   const group = getDimensionSpec(config.xDim, 'x_val');
   const conditions = config.hideUnknown && group.unknownFilterExpr ? [group.unknownFilterExpr] : [];
-  const fromSql = buildFromWithUnnest(buildWhereClause(filters), [group], conditions);
+  const fromSql = buildFromWithUnnest(filteredPhotoSource(filters), [group], conditions);
   const requestedSize = config.minGroupSize ?? 1;
   const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
   const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
@@ -1514,8 +1559,12 @@ export function buildExplorerQuery(
   const pageLimit = paged
     ? `LIMIT ${EXPLORER_PAGE_SIZE} OFFSET ${EXPLORER_PAGE_SIZE * pageIndex}`
     : '';
-  const whereSql = buildWhereClause(filters);
-  const xSpec = getDimensionSpec(config.xDim, 'x_val');
+  const activity = isActivityMetric(config.metric);
+  const breakdown = config.breakdownDim !== 'none' && config.breakdownDim !== config.xDim
+    ? config.breakdownDim : undefined;
+  const source = explorerSource(filters, config.metric,
+    breakdown ? [config.xDim, breakdown] : [config.xDim], config.developTool);
+  const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
   const { kind, inputs, rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
   const measurement = medianAxis(config) === 'y' ? inputs[0] : undefined;
@@ -1531,9 +1580,9 @@ export function buildExplorerQuery(
     return `${sortByValue ? metric : dimensionOrder} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
   };
 
-  if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
+  if (!breakdown) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
-    const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
+    const fromSql = buildFromWithUnnest(source, [xSpec], conditions);
     const separate = usesSeparateExplorerCategoryLimit(config);
     const topMode = separate ? config.xTopMode : config.topMode;
     const topN = separate ? config.xTopN : config.topN;
@@ -1609,10 +1658,10 @@ ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
     if (!measurement) return `${groups}${percentile}\n${cells}`.trim();
 
-    const source = usePercentile || limitSql
+    const medianSource = usePercentile || limitSql
       ? 'readings r SEMI JOIN displayed d ON r.x_val IS NOT DISTINCT FROM d.x_val'
       : 'readings';
-    const median = measurementMedianSql(measurement, source, {
+    const median = measurementMedianSql(measurement, medianSource, {
       bySeries: false, deduplicate: !!xSpec.unnestColumn,
     });
     return `
@@ -1627,7 +1676,7 @@ ORDER BY ${orderBy}
   }
 
   // Keep Top N (or percentile) series globally and group the remainder.
-  const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
+  const bSpec = getDimensionSpec(breakdown, 'b_val', activity);
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
   const aggregateSortMetric = sortByValue && !byFrequency;
@@ -1642,9 +1691,13 @@ ORDER BY ${orderBy}
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
   if (rankUniqueEntries || (measurement && repeatedReadings)) columns.push('id');
+  // Remove repeated memberships from X ranking without collapsing activity
+  // from the same photo in different hours.
+  if (rankUniqueEntries && activity) columns.push('activity_time');
+  const uniqueKeys = activity ? 'x_val, id, activity_time' : 'x_val, id';
   const breakdownCtes = [
-    buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', ')),
-    remainderLabelCtes(config.breakdownDim),
+    buildBreakdownCtes(config, source, xSpec, bSpec, columns.join(', ')),
+    remainderLabelCtes(breakdown),
   ].join(',\n');
   const fallbackLabel = '(SELECT label FROM remainder_label)';
   const remainderLabel = (alias: string) =>
@@ -1682,9 +1735,9 @@ ${pageLimit}
 
   let ranked: string;
   if (rankXCategories) {
-    const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
+    const { fromSql, breakdown: breakdownExpr } = buildBreakdownInput(config, source, xSpec, bSpec);
     const xRankSource = rankUniqueEntries
-      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM raw_base)'
+      ? `(SELECT DISTINCT ON (${uniqueKeys}) * EXCLUDE (b_raw) FROM raw_base)`
       : 'raw_base';
     const xTotalsCte = `x_totals AS (
   SELECT x_val, ${rowCountSql} AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
@@ -1722,7 +1775,7 @@ top_x AS (
     ranked = `
 WITH raw_base AS (
   SELECT
-    ${breakdown} AS b_raw,
+    ${breakdownExpr} AS b_raw,
     ${columns.join(', ')}
   ${fromSql}
 ),
@@ -1735,13 +1788,13 @@ base AS (
 ),
 ${buildTopSeriesCtesSql(config)},
 ${bucketedSeriesSql(config)},
-${remainderLabelCtes(config.breakdownDim)}`;
+${remainderLabelCtes(breakdown)}`;
   } else {
     // Top N ranks series only. A dimension sort needs no second aggregation.
     // Keyword and collection breakdowns can repeat an entry within one X value.
     // Keep those memberships in the series while ranking X by unique entries.
     const xRankSource = rankUniqueEntries
-      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
+      ? `(SELECT DISTINCT ON (${uniqueKeys}) * EXCLUDE (b_raw) FROM base)`
       : 'base';
     ranked = sortByValue ? `
 ${breakdownCtes},
@@ -1851,13 +1904,13 @@ export function buildAreaExactMedianQuery(
     return null;
   }
 
-  const whereSql = buildWhereClause(filters);
+  const source = filteredPhotoSource(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = spec.filterExpr ? [spec.filterExpr] : [];
     if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
-    const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
+    const fromSql = buildFromWithUnnest(source, [xSpec], conditions);
     return `SELECT ${exactMedianSql(config.xDim, spec.expr)} AS x_median ${fromSql}`.trim();
   }
 
@@ -1872,7 +1925,7 @@ export function buildAreaExactMedianQuery(
     ? '(SELECT DISTINCT series_val, id, median_val FROM bucketed)'
     : 'bucketed';
   return `
-${buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns)}
+${buildBreakdownCtes(config, source, xSpec, bSpec, columns)}
 SELECT
   series_val,
   ${exactMedianSql(config.xDim, 'median_val')} AS x_median
@@ -1886,15 +1939,17 @@ export function buildHeatmapQuery(
   yDim: DimensionKey,
   metric: MetricKey,
   filters: GlobalFilters,
-  hideUnknown = true
+  hideUnknown = true,
+  developTool?: string,
 ): string {
-  const whereSql = buildWhereClause(filters);
-  const xSpec = getDimensionSpec(xDim, 'x_val');
-  const ySpec = getDimensionSpec(yDim, 'y_val');
+  const source = explorerSource(filters, metric, [xDim, yDim], developTool);
+  const activity = isActivityMetric(metric);
+  const xSpec = getDimensionSpec(xDim, 'x_val', activity);
+  const ySpec = getDimensionSpec(yDim, 'y_val', activity);
   const conds: string[] = [];
   if (hideUnknown && xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
   if (hideUnknown && ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
-  const fromSql = buildFromWithUnnest(whereSql, [xSpec, ySpec], conds);
+  const fromSql = buildFromWithUnnest(source, [xSpec, ySpec], conds);
   const share = METRIC_DEFINITIONS[metric].kind === 'share';
   const gridTotal = 'SUM(COUNT(*)) OVER ()';
   const metricExpr = share

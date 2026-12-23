@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, ChevronLeft, ChevronRight, Download, Filter, FilterX } from 'lucide-react';
 import {
-  CALENDAR_LABELS, CALENDAR_METRICS, calendarChildren, calendarPeriodBounds, calendarPeriodLabel,
+  CALENDAR_LABELS, calendarChildren, calendarPeriodBounds, calendarPeriodLabel,
   calendarBreakdownFor, calendarPeriodPath, calendarUnit, indexCalendarBreakdown, indexCalendarDays, stepCalendarPeriod,
   type CalendarBreakdownRow, type CalendarRow,
 } from '../lib/activityCalendar';
@@ -10,11 +10,12 @@ import {
   buildHeatmapScale, getThemeColors, legendHoverRange, type ChartThemeColors,
 } from '../lib/chartOptions';
 import { createDateFilters, parseIsoDate } from '../lib/dateFilters';
-import { developToolLabel } from '../lib/developActivity';
+import { developToolLabel } from '../lib/developToolLabels';
 import { duckdbEngine } from '../lib/duckdbEngine';
 import { echarts, type EChartsOption } from '../lib/echartsCore';
 import { DIMENSION_LABELS } from '../lib/explorerOptions';
-import type { CalendarBreakdown, CalendarMetric, ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
+import { ACTIVITY_TYPES } from '../types/photo';
+import type { CalendarBreakdown, ActivityType, ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { downloadCalendarPng } from './calendarPng';
 import { CalendarCellDetails } from './CalendarCellDetails';
 import { EChartCard } from './EChart';
@@ -38,7 +39,7 @@ interface Props {
 
 interface CalendarResult {
   filters: GlobalFilters;
-  metric: CalendarMetric;
+  metric: ActivityType;
   day?: string;
   rows?: CalendarRow[];
   error?: boolean;
@@ -46,19 +47,19 @@ interface CalendarResult {
 
 const NO_ROWS: CalendarRow[] = [];
 const NO_DETAILS: CalendarBreakdownRow[] = [];
-const ACTIVITY_HINTS: Record<CalendarMetric, string> = {
+const ACTIVITY_HINTS: Record<ActivityType, string> = {
   captures: 'Count each capture on the camera clock.',
   develop: 'Count recorded tool changes outside likely batch edits (UTC).',
   exports: 'Count every recorded photo export, including repeats (UTC).',
 };
-const CLOCKS: Record<CalendarMetric, string> = {
+const CLOCKS: Record<ActivityType, string> = {
   captures: 'Camera time',
   develop: 'UTC · Recognized tools outside likely batch edits',
   exports: 'UTC · Each recorded photo export counts, including repeats',
 };
 
 function useCalendarRows(
-  filters: GlobalFilters, metric: CalendarMetric, enabled: boolean, day?: string,
+  filters: GlobalFilters, metric: ActivityType, enabled: boolean, day?: string,
 ) {
   const [result, setResult] = useState<CalendarResult>();
   useEffect(() => {
@@ -75,10 +76,10 @@ function useCalendarRows(
 }
 
 function useCalendarBreakdown(
-  filters: GlobalFilters, metric: CalendarMetric, period: string, breakdown: CalendarBreakdown, enabled: boolean,
+  filters: GlobalFilters, metric: ActivityType, period: string, breakdown: CalendarBreakdown, enabled: boolean,
 ) {
   const [result, setResult] = useState<{
-    filters: GlobalFilters; metric: CalendarMetric; period: string; breakdown: CalendarBreakdown;
+    filters: GlobalFilters; metric: ActivityType; period: string; breakdown: CalendarBreakdown;
     rows?: CalendarBreakdownRow[];
   }>();
   useEffect(() => {
@@ -105,7 +106,7 @@ function cellTextColor(fill: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000' : '#fff';
 }
 
-function downloadCalendarCsv(metric: CalendarMetric, period: string, points: [string, number][]) {
+function downloadCalendarCsv(metric: ActivityType, period: string, points: [string, number][]) {
   const blob = new Blob([['Period,Measure,Count', ...points.map(([label, count]) =>
     `${label},${CALENDAR_LABELS[metric]},${count}`)].join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -174,7 +175,7 @@ export function ActivityCalendarCard({
   const hours = useCalendarRows(filters, metric, available && isDay, isDay ? period : undefined);
   const counts = calendar.totals.get(period);
   const unavailable = !available;
-  const limited = CALENDAR_METRICS.some(key => !capabilities[key]);
+  const limited = ACTIVITY_TYPES.some(key => !capabilities[key]);
   const loading = available && !daily;
   const issue = daily?.error;
 
@@ -330,7 +331,7 @@ export function ActivityCalendarCard({
               </button>
             )}
             <div className="explorer-mode activity-calendar-measure" role="group" aria-label="Activity">
-              {CALENDAR_METRICS.map(key => (
+              {ACTIVITY_TYPES.map(key => (
                 <button type="button" key={key} aria-pressed={key === metric}
                   disabled={key !== metric && !capabilities[key]}
                   title={capabilities[key] ? ACTIVITY_HINTS[key] : 'Unavailable in this snapshot'}

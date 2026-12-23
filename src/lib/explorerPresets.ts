@@ -105,6 +105,14 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
     config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none' },
   },
   {
+    label: 'Exports by Year',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', breakdownDim: 'none', metric: 'export_events' },
+  },
+  {
+    label: 'Develop Tools by Edit Year',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', breakdownDim: 'develop_tool', metric: 'develop_actions' },
+  },
+  {
     label: 'Lenses / Year',
     config: {
       chartType: 'stacked_bar',

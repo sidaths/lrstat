@@ -2,7 +2,7 @@ import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 import { createDateFilters, formatIsoYear, isDateFilterYear } from './dateFilters';
 import type { ExplorerRow } from './duckdbEngine';
 import { coveredByBrand, type GearBrands } from './gearBrands';
-import { METRIC_DEFINITIONS } from './metrics';
+import { isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 function narrowToYear(filters: GlobalFilters, label: string): Partial<GlobalFilters> | undefined {
   const year = Number(label);
@@ -26,6 +26,8 @@ export function explorerPointFilters(
   // A segment can encode a different population from the whole category.
   // A cumulative bar also includes preceding categories.
   if ((chartType !== 'bar' && chartType !== 'hbar') || breakdownDim !== 'none'
+    // A global year filter would narrow capture dates, not activity dates.
+    || (xDim === 'year' && isActivityMetric(metric))
     || METRIC_DEFINITIONS[metric]?.kind === 'running'
     || (xDim !== 'camera' && xDim !== 'lens' && xDim !== 'year')) return undefined;
 

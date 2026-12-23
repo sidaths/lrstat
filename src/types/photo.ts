@@ -168,6 +168,7 @@ export type ChartKind =
 
 export type DimensionKey =
   | 'year'
+  | 'capture_year'
   | 'year_month'
   | 'last_export_month'
   | 'last_export_date'
@@ -217,6 +218,7 @@ export type DimensionKey =
   | 'orientation'
   | 'edit_status'
   | 'edit_state'
+  | 'develop_tool'
   | 'develop_tool_actions'
   | 'merge_type'
   | 'retouch_type'
@@ -240,6 +242,8 @@ export type MetricKey =
   | 'pick_rate'
   | 'rated_3_plus_rate'
   | 'recorded_export_rate'
+  | 'export_events'
+  | 'develop_actions'
   | 'edited_rate'
   | 'avg_iso'
   | 'median_iso'
@@ -264,13 +268,14 @@ export type TopSeriesMode = 'count' | 'percentile';
 
 export type ColorScaleMode = 'adaptive' | 'linear';
 
-export type CalendarMetric = 'captures' | 'develop' | 'exports';
+export const ACTIVITY_TYPES = ['captures', 'develop', 'exports'] as const;
+export type ActivityType = typeof ACTIVITY_TYPES[number];
 
 export const CALENDAR_BREAKDOWNS = [
   'none', 'develop_tool', 'country', 'state', 'city', 'camera', 'camera_brand',
   'camera_type', 'sensor_format', 'lens', 'lens_brand', 'lens_type', 'file_format',
   'file_extension', 'orientation', 'rating', 'pick_label', 'color_label',
-] as const satisfies readonly (DimensionKey | 'none' | 'develop_tool')[];
+] as const satisfies readonly (DimensionKey | 'none')[];
 
 export type CalendarBreakdown = typeof CALENDAR_BREAKDOWNS[number];
 
@@ -280,12 +285,14 @@ export interface ExplorerViewConfig {
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
+  // Optional tool key scoped to this view's dated Develop actions.
+  developTool?: string;
   // Scatter groups by xDim, using metric and yMetric as coordinates.
   yMetric?: MetricKey;
   minGroupSize?: number;
   scatterRank?: 'cropped';
   scatterView?: 'table' | 'plot';
-  calendarMetric?: CalendarMetric;
+  calendarMetric?: ActivityType;
   calendarPeriod?: string;
   calendarBreakdown?: CalendarBreakdown;
   topN: number;

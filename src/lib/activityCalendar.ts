@@ -1,8 +1,7 @@
-import type { CalendarBreakdown, CalendarMetric, GlobalFilters } from '../types/photo';
+import type { CalendarBreakdown, ActivityType, GlobalFilters } from '../types/photo';
 import { formatIsoYear, parseIsoDate } from './dateFilters';
 
-export const CALENDAR_METRICS = ['captures', 'develop', 'exports'] as const;
-export const CALENDAR_LABELS: Record<CalendarMetric, string> = {
+export const CALENDAR_LABELS: Record<ActivityType, string> = {
   captures: 'Captures',
   develop: 'Develop Actions',
   exports: 'Exports',
@@ -21,10 +20,10 @@ export interface CalendarBreakdownRow {
   count: number;
 }
 
-export type CalendarCapabilities = Record<CalendarMetric, boolean>;
+export type CalendarCapabilities = Record<ActivityType, boolean>;
 
 export function calendarBreakdownFor(
-  metric: CalendarMetric, breakdown: CalendarBreakdown | undefined, hasDevelopTools: boolean,
+  metric: ActivityType, breakdown: CalendarBreakdown | undefined, hasDevelopTools: boolean,
 ): CalendarBreakdown {
   const toolsAvailable = metric === 'develop' && hasDevelopTools;
   if (breakdown === undefined || (breakdown === 'develop_tool' && !toolsAvailable)) {
@@ -158,7 +157,7 @@ export function calendarChildren(period: string, first?: string, last?: string):
   return [];
 }
 
-export function calendarUnit(metric: CalendarMetric, count: number, media: GlobalFilters['media']): string {
+export function calendarUnit(metric: ActivityType, count: number, media: GlobalFilters['media']): string {
   const plural = count !== 1;
   if (metric === 'develop') return plural ? 'Develop actions' : 'Develop action';
   if (metric === 'exports') return plural ? 'exports' : 'export';

@@ -1,8 +1,9 @@
-import type { CalendarMetric, CalendarBreakdown, ResolvedTheme } from '../types/photo';
+import type { ActivityType, CalendarBreakdown, ResolvedTheme } from '../types/photo';
 import { CALENDAR_LABELS, type CalendarBreakdownRow, type CalendarRow } from './activityCalendar';
 import { buildLegendOption, buildSeriesOption, getThemeColors } from './chartOptions';
-import { developToolLabel } from './developActivity';
+import { developToolLabel } from './developToolLabels';
 import type { ExplorerRow } from './duckdbEngine';
+import { EVENT_COUNTS } from './metrics';
 
 const HOUR_LABELS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0') + ':00');
 const UNKNOWN_HOUR = 'Unknown hour';
@@ -19,7 +20,7 @@ export function calendarHourTotals(rows: readonly CalendarRow[]) {
 
 export function buildCalendarHourChart(
   totals: readonly HourTotal[],
-  metric: CalendarMetric,
+  metric: ActivityType,
   breakdown: CalendarBreakdown,
   index: ReadonlyMap<string, readonly CalendarBreakdownRow[]> | undefined,
   theme: ResolvedTheme,
@@ -54,8 +55,8 @@ export function buildCalendarHourChart(
   const option = buildSeriesOption({
     chartType: split ? 'stacked_bar' : 'bar',
     xDim: 'hour',
-    metric: 'count',
-    breakdownDim: split && breakdown !== 'develop_tool' ? breakdown : undefined,
+    metric: EVENT_COUNTS[metric],
+    breakdownDim: split ? breakdown : undefined,
   }, rows, theme);
   option.animation = false;
   if (option.xAxis && !Array.isArray(option.xAxis)) {

@@ -7,6 +7,8 @@ import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
 
 function measurementNote(config: ExplorerChartConfig): string | undefined {
+  if (config.metric === 'export_events') return 'Includes repeat exports · Date filters use capture dates';
+  if (config.metric === 'develop_actions') return 'Excludes likely batches · Date filters use capture dates';
   if (config.xDim === 'develop_tool_actions' || config.breakdownDim === 'develop_tool_actions') {
     return 'Recognized tool actions outside likely batches';
   }
@@ -18,6 +20,8 @@ function measurementNote(config: ExplorerChartConfig): string | undefined {
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
+  if (empty && config.metric === 'export_events') return 'No dated exports recorded for this selection.';
+  if (empty && config.metric === 'develop_actions') return 'No matching dated Develop actions for this selection.';
   if (config.metric === 'recorded_export_rate' && noValues && !empty) {
     return 'Export metadata is unavailable in this snapshot. Reimport the Lightroom catalog to refresh it.';
   }

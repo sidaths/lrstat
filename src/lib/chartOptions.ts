@@ -25,6 +25,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { metricIssue } from './explorerRules';
+import { dimensionLabel } from './explorerOptions';
 import {
   LENS_APERTURE_TYPE_ORDER,
   LENS_FOCAL_CLASS_ORDER,
@@ -32,7 +33,7 @@ import {
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
 import { membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
-import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, formatStorageMb, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, formatStorageMb, isActivityMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
@@ -824,6 +825,7 @@ export function applyResponsiveHeatmapGrid(
 
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   year: ['year', 'years'],
+  capture_year: ['capture year', 'capture years'],
   year_month: ['month', 'months'],
   last_export_month: ['export month', 'export months'],
   last_export_date: ['export date', 'export dates'],
@@ -873,6 +875,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   orientation: ['orientation', 'orientations'],
   edit_status: ['edit status', 'edit statuses'],
   edit_state: ['develop state', 'develop states'],
+  develop_tool: ['Develop tool', 'Develop tools'],
   develop_tool_actions: ['tool-action band', 'tool-action bands'],
   merge_type: ['photo merge', 'photo merges'],
   retouch_type: ['retouch tool', 'retouch tools'],
@@ -2124,7 +2127,7 @@ const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivi
 
 export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
   if (!dimension || dimension === 'none') return 'frequency';
-  return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'year_month' ||
+  return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
     dimension === 'last_export_month' || dimension === 'last_export_date' || dimension === 'hour'
     ? 'dim_asc' : 'frequency';
 }
@@ -2136,7 +2139,7 @@ function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((name: str
     const rank = order.indexOf(name);
     return rank < 0 ? UNRANKED_SERIES : rank;
   };
-  if (dimension === 'year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  if (dimension === 'year' || dimension === 'capture_year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
   if (dimension === 'hour') return name => Number(HOUR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
   if (dimension === 'exposure_compensation_thirds' || dimension === 'nonzero_compensation_thirds') {
     return name => Number.isFinite(Number(name)) ? Number(name) : UNRANKED_SERIES;
@@ -2178,7 +2181,7 @@ export function buildSeriesOption(
   const countShares = isStacked100 && (kind === 'count' || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
-  if (isStacked100 && kind === 'count') rows = stackShareRows(rows);
+  if (isStacked100 && kind === 'count' && rows[0]?.denominator_count === undefined) rows = stackShareRows(rows);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
   const remainderName = rows.find(r => r.series_is_remainder)?.series_val;
@@ -2575,7 +2578,15 @@ export function heatmapAxisLabels(
   observed: string[]
 ): string[] {
   const ordered = dimension ? HEATMAP_AXIS_ORDER[dimension] : undefined;
-  return Array.from(new Set([...(ordered ?? []), ...observed]));
+  const labels = Array.from(new Set([...(ordered ?? []), ...observed]));
+  // SQL rows arrive in X then Y order. The oldest capture can appear for
+  // the first time in a much later edit, so sort the two axes independently.
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
+      dimension === 'last_export_date' || dimension === 'last_export_month' || dimension === 'hour') {
+    const rank = naturalSeriesRank(dimension)!;
+    labels.sort((a, b) => rank(a) - rank(b));
+  }
+  return labels;
 }
 
 export function buildHeatmapEChartOption(
@@ -2626,6 +2637,12 @@ export function buildHeatmapEChartOption(
         const { value: [x, y, raw], dataIndex } = params as { value: number[]; dataIndex: number };
         const cell = plotted[dataIndex];
         const detail = cell ? populationDetail(config, cell, config.media) : '';
+        if (isActivityMetric(metric) && config.xDim && config.yDim) {
+          const xLabel = dimensionLabel(config.xDim, metric);
+          const yLabel = dimensionLabel(config.yDim, metric);
+          return `${xLabel} · ${escapeHtml(xs[x])}<br>${yLabel} · ${escapeHtml(ys[y])}<br>` +
+            `${METRIC_DEFINITIONS[metric].label} · <b>${raw.toLocaleString()}</b>`;
+        }
         const label = `${escapeHtml(xs[x])} × ${escapeHtml(ys[y])}`;
         const value = detail && metric === 'count' ? escapeHtml(detail) : raw.toLocaleString() + suffix(raw);
         return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;

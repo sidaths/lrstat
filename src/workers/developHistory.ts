@@ -33,8 +33,8 @@ const coveredEmptyHistory: DevelopHistoryFields = {
   develop_tool_hours: [],
 };
 
-// Built-in English action labels only. The map's values are the only strings
-// that can be saved as tools. Keep synonyms together for stable snapshot keys.
+// Built-in English action labels only. Keep synonyms together for stable
+// snapshot keys.
 const toolLabels = new Map(Object.entries({
   'white balance': 'white_balance',
   'white balance: custom': 'white_balance',
@@ -69,8 +69,8 @@ const toolLabels = new Map(Object.entries({
   'parametric curve': 'tone_curve',
   'point curve': 'tone_curve',
   'tone curve': 'tone_curve',
-  'point color': 'point_color',
   'color grading': 'color_grading',
+  'colour grading': 'color_grading',
   'split toning': 'color_grading',
   'crop rectangle': 'crop',
   'crop angle': 'crop',
@@ -144,16 +144,18 @@ const toolLabels = new Map(Object.entries({
   'generative remove': 'retouch',
   'content-aware remove': 'retouch',
   retouch: 'retouch',
-  'local adjustments': 'masking',
-  'adjustment brush': 'masking',
-  'graduated filter': 'masking',
-  'radial filter': 'masking',
-  'linear gradient': 'masking',
-  'radial gradient': 'masking',
-  'range mask type: luminance': 'masking',
-  'range mask type: color': 'masking',
-  'range mask type: depth': 'masking',
-  masking: 'masking',
+  'local adjustments': 'mask_unspecified',
+  'adjustment brush': 'mask_brush',
+  'graduated filter': 'mask_linear_gradient',
+  'radial filter': 'mask_radial_gradient',
+  'linear gradient': 'mask_linear_gradient',
+  'radial gradient': 'mask_radial_gradient',
+  'range mask type: luminance': 'mask_luminance_range',
+  'range mask type: color': 'mask_color_range',
+  'range mask type: colour': 'mask_color_range',
+  'range mask type: depth': 'mask_depth_range',
+  'range mask type: off': 'mask_unspecified',
+  masking: 'mask_unspecified',
 }));
 
 const localSliders = new Map(Object.entries({
@@ -189,29 +191,77 @@ const settingsLabels = new Set([
 ]);
 const settingsPrefix = /^(?:preset|camera profile|synchronize camera profile|lens profile setup):/;
 const maskPrefix = /^mask [0-9]{1,6}(?: inverted)?: /;
-const maskAction = /^(?:add|update|delete|create|subtract|duplicate|rename|invert|intersect|reset|move|refine|toggle) (.+?)(?: [0-9]{1,6})?$/;
-const maskTargets = new Set([
-  'mask', 'subject', 'people', 'sky', 'background', 'landscape', 'object',
-  'brush', 'brush stroke', 'linear gradient', 'radial gradient', 'graduated filter',
-  'radial filter', 'color range', 'luminance range', 'depth range',
-  'luminance range mask', 'color range mask', 'depth range mask',
-]);
-const namedMask = /^mask [0-9]{1,6}$/;
+const maskAction = /^(?:add|update|delete|create|subtract|duplicate|rename|invert|intersect|reset|move|refine|toggle|enable|disable|remove) (.+?)(?: [0-9]{1,6}(?: inverted)?)?$/;
+const maskTargets = new Map(Object.entries({
+  mask: 'mask_unspecified',
+  masks: 'mask_unspecified',
+  subject: 'mask_subject',
+  sky: 'mask_sky',
+  background: 'mask_background',
+  landscape: 'mask_landscape',
+  people: 'mask_people',
+  person: 'mask_people',
+  object: 'mask_objects',
+  objects: 'mask_objects',
+  brush: 'mask_brush',
+  'adjustment brush': 'mask_brush',
+  'brush stroke': 'mask_brush',
+  'linear gradient': 'mask_linear_gradient',
+  'graduated filter': 'mask_linear_gradient',
+  'radial gradient': 'mask_radial_gradient',
+  'radial filter': 'mask_radial_gradient',
+  'color range': 'mask_color_range',
+  'colour range': 'mask_color_range',
+  'color range mask': 'mask_color_range',
+  'colour range mask': 'mask_color_range',
+  'luminance range': 'mask_luminance_range',
+  'luminance range mask': 'mask_luminance_range',
+  'depth range': 'mask_depth_range',
+  'depth range mask': 'mask_depth_range',
+}));
+const namedMask = /^mask [0-9]{1,6}(?: inverted)?$/;
 const workflowEvent = /^(?:import(?:$|[/ :])|export(?:$|[ :])|publish(?:$|[ :])|(?:edit(?:ed)?|open) in |(?:create )?virtual copy$|from |update ai settings(?:$|[ :])|update to (?:current |latest )?process(?: version)?(?: [0-9.]+| \([0-9]{4}\))?$|process(?: version)?$)/;
-const localAdjustment = /^update (.+) adjustment$/;
+const localAdjustment = /(?:^|: )update ([^:]+) adjustment$/;
+const pointColorChange = /(?:^|: )(?:point colou?r(?: [0-9]{1,6}: (?:added|deleted|removed|range|variance|(?:hue|hue\/sat\.|sat\.|lum\.|saturation|luminance) shift|(?:hue|sat\.|lum\.) range updated))?|update point colou?rs?)$/;
+const pointColorReset = /(?:^|: )(?:reset (?:all )?point colou?rs?|point colou?r [0-9]{1,6}: reset)$/;
+const localPointColorReset = /^reset mask [0-9]{1,6}(?: inverted)? point colou?r adjustments$/;
+const hslAdjustment = /^(?:red|orange|yellow|green|aqua|blue|purple|magenta) (hue|saturation|luminance) shift$/;
+const gradingAdjustment = /^(?:(?:colou?r grading )?(?:global|midtone|highlight|shadow) (?:hue|saturation|luminance)|colou?r grading (?:balance|blending)|split toning balance)$/;
 
 function classifyName(raw: string): string {
   const name = raw.trim().toLowerCase();
   if (workflowEvent.test(name)) return name.startsWith('export') ? 'export' : 'other';
 
-  const local = maskPrefix.test(name);
-  const action = local ? name.replace(maskPrefix, '') : name;
+  const maskHeader = maskPrefix.exec(name)?.[0];
+  const action = maskHeader ? name.slice(maskHeader.length) : name;
   if (settingsLabels.has(action) || settingsPrefix.test(action)) return 'settings';
+
+  if (maskHeader) {
+    const slider = localSliders.get(action);
+    if (slider) return slider;
+  }
+  const tool = toolLabels.get(action);
+  if (tool) return maskHeader && !tool.startsWith('mask_') ? 'mask_unspecified' : tool;
+
+  // A custom mask name may precede the built-in adjustment label. Only keep
+  // the recognized suffix. A slider change cannot identify the mask type.
   const adjustment = localAdjustment.exec(action);
   if (adjustment) return localSliders.get(adjustment[1]) ?? 'unknown';
-  if (namedMask.test(action) || maskTargets.has(maskAction.exec(action)?.[1] ?? '')) return 'masking';
-  const tool = toolLabels.get(action);
-  return local ? (localSliders.get(action) ?? (tool ? 'masking' : 'unknown')) : (tool ?? 'unknown');
+
+  if (localPointColorReset.test(action)) return 'local_point_color_reset';
+  const reset = pointColorReset.exec(action);
+  if (reset) return maskHeader || reset.index > 0 ? 'local_point_color_reset' : 'point_color_reset';
+  const point = pointColorChange.exec(action);
+  if (point) return maskHeader || point.index > 0 ? 'local_point_color' : 'point_color';
+
+  if (namedMask.test(action)) return 'mask_unspecified';
+  const maskTool = maskTargets.get(maskAction.exec(action)?.[1] ?? '');
+  if (maskTool) return maskTool;
+
+  if (maskHeader) return 'unknown';
+  const hsl = hslAdjustment.exec(action);
+  if (hsl) return `hsl_${hsl[1]}`;
+  return gradingAdjustment.test(action) ? 'color_grading' : 'unknown';
 }
 
 interface PhotoSummary {

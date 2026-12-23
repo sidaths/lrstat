@@ -1,9 +1,9 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { EXPLORER_PAGE_SIZE } from '../lib/sqlQueryBuilder';
 import type { ExplorerRow } from '../lib/duckdbEngine';
-import { DIMENSION_LABELS } from '../lib/explorerOptions';
+import { dimensionLabel } from '../lib/explorerOptions';
 import { countLabel, metricLabel, populationValue } from '../lib/metricPresentation';
-import { formatMetricCell, METRIC_DEFINITIONS } from '../lib/metrics';
+import { formatMetricCell, isActivityMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 
 interface ExplorerTableProps {
@@ -26,10 +26,10 @@ export function ExplorerTable({
   const start = index * EXPLORER_PAGE_SIZE;
   const page = config.chartType === 'table' ? rows : rows.slice(start, start + EXPLORER_PAGE_SIZE);
   const metric = METRIC_DEFINITIONS[config.metric];
-  const isCount = metric?.kind === 'count';
+  const isCount = metric?.kind === 'count' && !(isActivityMetric(config.metric) && config.chartType.endsWith('_100'));
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   const seriesLabel = seriesDimension === 'none' ? 'Series'
-    : DIMENSION_LABELS.get(seriesDimension) ?? seriesDimension;
+    : dimensionLabel(seriesDimension, config.metric);
 
   return (
     <>
@@ -38,7 +38,7 @@ export function ExplorerTable({
         <table className="data-table">
           <thead>
             <tr>
-              <th>{DIMENSION_LABELS.get(config.xDim) ?? config.xDim}</th>
+              <th>{dimensionLabel(config.xDim, config.metric)}</th>
               {showSeries && <th>{seriesLabel}</th>}
               <th className="num">{metricLabel(config, media)}</th>
               {!isCount && <th className="num">{countLabel(config, media)}</th>}

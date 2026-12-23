@@ -762,6 +762,122 @@ test('Explorer Calendar automatically shows the sample’s recorded Develop tool
   }
 });
 
+async function readExplorerYearBars(page, seriesCount) {
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  try {
+    const result = await page.waitForFunction(({ core: { echarts }, seriesCount }) => {
+      const host = document.querySelector('.explorer-preview .chart-host');
+      const option = host && echarts.getInstanceByDom(host)?.getOption();
+      if (host?.style.opacity !== '1' || option?.series?.length !== seriesCount) return false;
+      if (!option.xAxis?.[0]?.data?.length || !option.series.every(series => series.type === 'bar')) return false;
+      return {
+        years: option.xAxis[0].data,
+        series: option.series.map(({ name, data }) => ({ name, data })),
+      };
+    }, { core, seriesCount });
+    const bars = await result.jsonValue();
+    await result.dispose();
+    return bars;
+  } finally {
+    await core.dispose();
+  }
+}
+
+test('Explorer Exports by Year counts repeat exports and switches between event types', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Exports by Year');
+  const heading = name => page.getByRole('heading', { name, exact: true });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const eventType = page.getByRole('group', { name: 'Event type', exact: true });
+  const selected = name => eventType.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+  const switchEvent = async name => {
+    await button(eventType, name).click();
+    await selected(name);
+  };
+  await selected('Exports');
+  await heading('Exports by Export Year (UTC)').waitFor();
+  assert.equal(params().get('e.type'), 'bar');
+  assert.equal(params().get('e.m'), 'export_events');
+
+  // The sample has 104 events in 2019, 106 for items captured that year,
+  // and just 79 items whose most recent export occurred in 2019.
+  const { years, series } = await readExplorerYearBars(page, 1);
+  assert.deepEqual(years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(series[0].data, [104, 71, 133, 184, 214, 271, 198, 151]);
+  await button(page, 'Show underlying data table').click();
+  const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
+  await table.getByRole('columnheader', { name: 'Export Year (UTC)', exact: true }).waitFor();
+  await table.getByRole('columnheader', { name: 'Exports', exact: true }).waitFor();
+  const rows = await table.locator('tbody tr').evaluateAll(rows => rows.map(row =>
+    [row.cells[0].textContent, row.cells[row.cells.length - 1].textContent]));
+  assert.deepEqual(rows, years.map((year, index) => [year, String(series[0].data[index])]));
+
+  await switchEvent('Develop');
+  await table.getByRole('columnheader', { name: 'Edit Year (UTC)', exact: true }).waitFor();
+  await button(page, 'Tool').click();
+  await page.getByRole('listbox', { name: 'Tool' }).getByRole('option', { name: 'Exposure', exact: true }).click();
+  await heading('Exposure Actions by Edit Year (UTC)').waitFor();
+  assert.equal(params().get('e.tool'), 'exposure');
+
+  await switchEvent('Exports');
+  await heading('Exports by Export Year (UTC)').waitFor();
+  await button(page, 'Tool').waitFor({ state: 'hidden' });
+  assert.equal(params().has('e.tool'), false);
+  assert.deepEqual(await readExplorerYearBars(page, 1), { years, series });
+
+  await switchEvent('Captures');
+  await heading('Photo Count by Year').waitFor();
+  await table.getByRole('columnheader', { name: 'Year', exact: true }).waitFor();
+  const captures = await readExplorerYearBars(page, 1);
+  assert.deepEqual(captures.years, years);
+  assert.deepEqual(captures.series[0].data, [296, 254, 357, 444, 532, 589, 562, 381]);
+});
+
+test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Develop Tools by Edit Year');
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('e.by'), 'develop_tool');
+  assert.equal(params().get('e.m'), 'develop_actions');
+  const breakdown = await readExplorerYearBars(page, 5);
+  const exposure = [154, 141, 194, 229, 289, 310, 317, 200];
+  assert.deepEqual(breakdown.years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(breakdown.series.find(series => series.name === 'Exposure')?.data, exposure);
+
+  const chooseTool = async name => {
+    await button(page, 'Tool').click();
+    await page.getByRole('listbox', { name: 'Tool' }).getByRole('option', { name, exact: true }).click();
+  };
+  await chooseTool('Exposure');
+  const heading = page.getByRole('heading', { name: 'Exposure Actions by Edit Year (UTC)', exact: true });
+  await heading.waitFor();
+  assert.equal(params().get('e.tool'), 'exposure');
+  assert.equal(params().get('e.by'), 'none');
+  const singleTool = await readExplorerYearBars(page, 1);
+  assert.deepEqual(singleTool.years, breakdown.years);
+  assert.deepEqual(singleTool.series[0].data, exposure);
+  await page.reload();
+  await heading.waitFor();
+  assert.deepEqual(await readExplorerYearBars(page, 1), singleTool);
+
+  // One Exposure action on a 2020 capture occurred in 2021.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click();
+  await button(dialog, 'Apply').click();
+  assert.equal(params().get('y'), '2020');
+  const captures2020 = await readExplorerYearBars(page, 1);
+  assert.deepEqual(captures2020.years, ['2020', '2021']);
+  assert.deepEqual(captures2020.series[0].data, [141, 1]);
+
+  await chooseTool('All tools');
+  await page.getByRole('heading', { name: 'Develop Actions by Edit Year (UTC)', exact: true }).waitFor();
+  assert.equal(params().has('e.tool'), false);
+  const allTools = await readExplorerYearBars(page, 1);
+  assert.deepEqual(allTools.years, captures2020.years);
+  assert.deepEqual(allTools.series[0].data, [420, 3]);
+});
+
 test('Explorer Calendar scrolls long cell details and starts the next cell at the top', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=table');
   await page.evaluate(async () => {
@@ -842,6 +958,11 @@ test('Explorer clears search before closing and restores the selected highlight'
   await search.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await listbox.waitFor({ state: 'hidden' });
+  const events = page.getByRole('group', { name: 'Event type' });
+  for (const name of ['Captures', 'Develop', 'Exports']) {
+    await button(events, name).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Tab');
+  }
   await button(page, 'Primary Dimension').and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
 
@@ -856,36 +977,21 @@ test('Explorer clears search before closing and restores the selected highlight'
 test('tapping the mobile dropdown sheet backdrop does not click through to underlying controls', async t => {
   const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  const trigger = page.locator('#exp-chart-type');
-  await trigger.waitFor();
+  // Use adjacent controls so the second trigger sits behind the backdrop
+  // even when Event type adds a row below Chart Type.
+  const trigger = page.locator('#exp-x-dim');
   await trigger.evaluate(el => el.scrollIntoView({ block: 'start' }));
   await trigger.tap();
   const backdrop = page.locator('.sfd-sheet-backdrop');
-  await backdrop.waitFor({ state: 'visible' });
-  await page.locator('.sfd-sheet-backdrop .sfd-popover').waitFor({ state: 'visible' });
-  const target = await page.evaluate(() => {
-    const popoverRect = document.querySelector('.sfd-sheet-backdrop .sfd-popover')?.getBoundingClientRect();
-    const candidates = ['#exp-x-dim', '#exp-breakdown', '#exp-metric', '#exp-sort'];
-    for (const selector of candidates) {
-      const el = document.querySelector(selector);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      const outsidePopover = popoverRect && (
-        x < popoverRect.left || x > popoverRect.right ||
-        y < popoverRect.top || y > popoverRect.bottom
-      );
-      const inViewport = x >= 0 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight;
-      if (outsidePopover && inViewport &&
-          document.elementFromPoint(x, y)?.classList.contains('sfd-sheet-backdrop')) {
-        return { selector, x, y };
-      }
-    }
-    return null;
+  await backdrop.locator('.sfd-popover').waitFor();
+  const point = await page.locator('#exp-sort').evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    return { x, y, covered: document.elementFromPoint(x, y)?.matches('.sfd-sheet-backdrop') };
   });
-  assert.ok(target, 'expected an underlying Explorer dropdown trigger covered by .sfd-sheet-backdrop');
-  await page.touchscreen.tap(target.x, target.y);
+  assert.ok(point.covered, 'the sheet backdrop must cover the Sort Order trigger');
+  await page.touchscreen.tap(point.x, point.y);
   await backdrop.waitFor({ state: 'hidden' });
   await trigger.and(page.locator(':focus')).waitFor();
   assert.equal(await backdrop.count(), 0);
@@ -4533,10 +4639,11 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   for (const width of [1440, 1021, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await checkFit(width);
-    const x = await primary.boundingBox();
-    const series = await breakdown.boundingBox();
+    // Both rectangles must come from the same frame while presets reflow.
+    const [x, series] = await settings.evaluate(el => ['.explorer-primary', '.explorer-breakdown']
+      .map(selector => el.querySelector(selector).getBoundingClientRect().toJSON()));
     if (width === 768) assert.ok(x.x + x.width < series.x, 'the tablet layout has two columns');
-    else assert.ok(x.y + x.height <= series.y, 'the primary controls precede the breakdown');
+    else assert.ok(x.y + x.height <= series.y, `the primary controls precede the breakdown at ${width}px`);
   }
 
   const choose = async (id, name) => {

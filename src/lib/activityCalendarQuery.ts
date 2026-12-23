@@ -1,23 +1,19 @@
-import { CALENDAR_BREAKDOWNS, type CalendarBreakdown, type CalendarMetric, type GlobalFilters } from '../types/photo';
+import { CALENDAR_BREAKDOWNS, type CalendarBreakdown, type ActivityType, type GlobalFilters } from '../types/photo';
 import { calendarPeriodBounds, validCalendarPeriod } from './activityCalendar';
+import { buildActivityEventSource } from './activityEventQuery';
 import { parseIsoDate } from './dateFilters';
+import { EVENT_COUNTS } from './metrics';
 import { buildWhereClause, getDimensionSpec, sqlQuote } from './sqlQueryBuilder';
 
-const eventCount = { develop: 'develop_actions', exports: 'export_events' } as const;
-
-function activitySource(metric: CalendarMetric, includeCoverage: boolean, byTool = false) {
+function activitySource(metric: ActivityType, includeCoverage: boolean, byTool = false) {
   if (metric === 'captures') {
     // Suspect capture timestamps never set the calendar range or contribute
     // counts, even when included elsewhere via the Media filter.
     return 'SELECT id, capture_date AS activity_date, hour, 1 AS n FROM photos_clean WHERE NOT suspected_clock_reset';
   }
-  const count = byTool ? 'h.actions' : `h.${eventCount[metric]}`;
-  const stamp = 'make_timestamp(h.epoch_hour::BIGINT * 3600000000)';
-  const hours = byTool ? 'develop_tool_hours' : 'activity_hours';
-  const source = `SELECT id, ${stamp}::DATE AS activity_date,
-    HOUR(${stamp})::INTEGER AS hour, ${count} AS n${byTool ? ', h.tool' : ''}
-    FROM photos_raw, UNNEST(${hours}) hourly(h)
-    WHERE ${count} > 0`;
+  const source = `SELECT id, activity_time::DATE AS activity_date,
+    HOUR(activity_time)::INTEGER AS hour, activity_count AS n${byTool ? ', activity_tool AS tool' : ''}
+    FROM (${buildActivityEventSource(EVENT_COUNTS[metric], byTool)})`;
   // The undated row carries source coverage, in entries, independently of
   // event counts. For scanned entries an empty list means zero recorded events.
   return includeCoverage
@@ -26,7 +22,7 @@ function activitySource(metric: CalendarMetric, includeCoverage: boolean, byTool
 }
 
 // Date filters always refer to photos_clean.capture_date, whatever the event clock.
-export function buildActivityCalendarQuery(metric: CalendarMetric, filters: GlobalFilters, day?: string) {
+export function buildActivityCalendarQuery(metric: ActivityType, filters: GlobalFilters, day?: string) {
   if (day !== undefined && !parseIsoDate(day)) throw new Error('Invalid calendar day.');
   const where = buildWhereClause(filters);
   const byHour = day !== undefined;
@@ -45,7 +41,7 @@ export function buildActivityCalendarQuery(metric: CalendarMetric, filters: Glob
 }
 
 export function buildActivityCalendarBreakdownQuery(
-  metric: CalendarMetric, filters: GlobalFilters, period: string, breakdown: Exclude<CalendarBreakdown, 'none'>,
+  metric: ActivityType, filters: GlobalFilters, period: string, breakdown: Exclude<CalendarBreakdown, 'none'>,
 ) {
   if (!validCalendarPeriod(period) || !CALENDAR_BREAKDOWNS.includes(breakdown)) {
     throw new Error('Invalid calendar breakdown.');

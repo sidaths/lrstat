@@ -1,9 +1,9 @@
 import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
-import { CALENDAR_METRICS, validCalendarPeriod } from './activityCalendar';
-import { CALENDAR_BREAKDOWNS } from '../types/photo';
+import { validCalendarPeriod } from './activityCalendar';
+import { ACTIVITY_TYPES, CALENDAR_BREAKDOWNS } from '../types/photo';
 import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, RETIRED_PROJECTION } from './explorerOptions';
 import { isMedianChoice } from './medianRules';
-import { METRIC_DEFINITIONS, metricSortOrder } from './metrics';
+import { EVENT_COUNTS, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
@@ -11,6 +11,10 @@ export function supportsBreakdown(chart: ChartKind): boolean {
 
 export function isMapChart(chart: ChartKind) {
   return chart === 'world_map' || chart === 'gps_clusters';
+}
+
+export function validDevelopTool(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z][a-z_]{0,63}$/.test(value);
 }
 
 export const MAX_GROUP_SIZE = 1_000_000;
@@ -39,6 +43,9 @@ export function metricIssue(
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
   const { kind } = METRIC_DEFINITIONS[metric];
   if (chartType === 'gps_clusters') return metric === 'count' ? null : 'GPS clusters show counts only.';
+  if (isActivityMetric(metric) && (chartType === 'scatter' || chartType === 'world_map')) {
+    return 'Choose a bar, line, area, heatmap, pie, treemap or table for recorded activity.';
+  }
   if (chartType === 'scatter') {
     return kind === 'share' || kind === 'running' ? 'Choose a metric calculated within each group.' : null;
   }
@@ -71,6 +78,9 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   }
   const problem = metricIssue(config, config.metric);
   if (problem) return problem;
+  if ((xDim === 'develop_tool' || second === 'develop_tool') && config.metric !== 'develop_actions') {
+    return 'Choose Develop Actions to group by Develop Tool.';
+  }
   if (chartType === 'scatter') {
     if (!config.yMetric || config.metric === config.yMetric) return 'Choose two different metrics for the scatter plot.';
     const yIssue = metricIssue(config, config.yMetric);
@@ -90,6 +100,7 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
 }
 
 const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
+  'capture_year',
   'year_month',
   'last_export_month',
   'last_export_date',
@@ -189,7 +200,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     return {
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none',
       ...(config.calendarMetric && config.calendarMetric !== 'captures' &&
-        CALENDAR_METRICS.includes(config.calendarMetric) && { calendarMetric: config.calendarMetric }),
+        ACTIVITY_TYPES.includes(config.calendarMetric) && { calendarMetric: config.calendarMetric }),
       ...(validCalendarPeriod(config.calendarPeriod) && { calendarPeriod: config.calendarPeriod }),
       ...(config.calendarBreakdown && CALENDAR_BREAKDOWNS.includes(config.calendarBreakdown) &&
         { calendarBreakdown: config.calendarBreakdown }),
@@ -201,6 +212,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   delete next.calendarMetric;
   delete next.calendarPeriod;
   delete next.calendarBreakdown;
+  if (next.metric !== 'develop_actions' || !validDevelopTool(next.developTool)) delete next.developTool;
   if (next.chartType === 'scatter') {
     if (next.topMode === 'percentile') delete next.topMode;
     delete next.topPercentile;
@@ -240,10 +252,17 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   return next;
 }
 
+function useCaptureDates(view: ExplorerChartConfig) {
+  if (view.xDim === 'capture_year') view.xDim = 'year';
+  if (view.breakdownDim === 'capture_year') view.breakdownDim = 'year';
+  if (view.yDim === 'capture_year') view.yDim = 'year';
+}
+
 /** Resolve dependent controls when editing. Keep unsupported metrics visible for repair. */
 export function configureExplorer(config: ExplorerChartConfig): ExplorerChartConfig {
   const next = { ...config };
   if (next.chartType === 'world_map') next.xDim = 'country';
+  if (!isActivityMetric(next.metric)) useCaptureDates(next);
   if (!supportsBreakdown(next.chartType) || next.breakdownDim === next.xDim) next.breakdownDim = 'none';
   if (next.breakdownDim === 'none') delete next.showUnknownBreakdown;
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
@@ -256,12 +275,40 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (config.chartType !== 'calendar' && updated.chartType === 'calendar') {
+    updated.calendarMetric ??= eventType(config.metric);
+  } else if (config.chartType === 'calendar' && updated.chartType !== 'calendar' && !patch.metric) {
+    updated.metric = EVENT_COUNTS[config.calendarMetric ?? 'captures'];
+  }
+  if (isActivityMetric(updated.metric) && updated.chartType === 'world_map') updated.metric = 'count';
   if (config.chartType !== 'scatter' && updated.chartType === 'scatter') {
     if (metricIssue(updated, updated.metric)) updated.metric = 'count';
     updated.yMetric ??= updated.metric === 'pick_rate' ? 'count' : 'pick_rate';
     updated.sortOrder = patch.sortOrder ?? 'frequency_desc';
   } else if (config.chartType === 'scatter' && updated.chartType !== 'scatter') {
     if (metricIssue(updated, updated.metric)) updated.metric = 'count';
+  }
+  // A named tool and the tool breakdown are alternative ways to explore
+  // the history. A single tool should never become a 100% stack of one.
+  if (patch.developTool && updated.breakdownDim === 'develop_tool') {
+    updated.breakdownDim = 'none';
+  } else if (patch.breakdownDim === 'develop_tool' || patch.xDim === 'develop_tool' || patch.yDim === 'develop_tool') {
+    delete updated.developTool;
+  }
+  if (updated.metric !== 'develop_actions') {
+    if (updated.breakdownDim === 'develop_tool') updated.breakdownDim = 'none';
+    if (updated.xDim === 'develop_tool') updated.xDim = updated.yDim === 'year' ? 'month' : 'year';
+    if (updated.yDim === 'develop_tool') updated.yDim = updated.xDim === 'month' ? 'year' : 'month';
+  }
+  if (!isActivityMetric(updated.metric) && isActivityMetric(config.metric)) {
+    // Two independent clocks become the same axis in a capture chart.
+    useCaptureDates(updated);
+    if (updated.xDim === 'year' && updated.yDim === 'year') updated.yDim = 'month';
+    if (updated.xDim === 'year' && updated.breakdownDim === 'year') updated.breakdownDim = 'none';
+  }
+  if (updated.breakdownDim === 'none' && (patch.developTool || isActivityMetric(config.metric) && updated.metric !== config.metric)) {
+    if (updated.chartType === 'stacked_bar_100' || updated.chartType === 'stacked_bar') updated.chartType = 'bar';
+    if (updated.chartType === 'stacked_hbar_100' || updated.chartType === 'stacked_hbar') updated.chartType = 'hbar';
   }
   // Counts and shares encode frequency as metric order in saved links.
   // Preserve the visible choice when a rate or measurement separates them.

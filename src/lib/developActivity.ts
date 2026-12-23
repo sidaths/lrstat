@@ -1,4 +1,5 @@
 import type { GlobalFilters } from '../types/photo';
+import { developToolLabel } from './developToolLabels';
 import { buildWhereClause, sqlQuote } from './sqlQueryBuilder';
 
 export const STANDARD_EDIT_GAP_SECONDS = 120;
@@ -129,8 +130,4 @@ export function topDevelopTools(activity: DevelopActivity, includeBatches: boole
       name: developToolLabel(key),
       counts: activity.years.map(year => year.covered ? years.get(year.year) ?? 0 : null),
     }));
-}
-
-export function developToolLabel(key: string) {
-  return key.replaceAll('_', ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase());
 }

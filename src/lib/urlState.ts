@@ -1,20 +1,20 @@
 import type {
   CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
 } from '../types/photo';
-import { CALENDAR_BREAKDOWNS } from '../types/photo';
+import { ACTIVITY_TYPES, CALENDAR_BREAKDOWNS } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import {
   canFilterClockResets,
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
 } from './sqlQueryBuilder';
-import { CALENDAR_METRICS, validCalendarPeriod } from './activityCalendar';
+import { validCalendarPeriod } from './activityCalendar';
 import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
   canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
-  usesSeparateExplorerCategoryLimit, validGroupSize,
+  usesSeparateExplorerCategoryLimit, validDevelopTool, validGroupSize,
 } from './explorerRules';
 import {
   compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
@@ -235,6 +235,7 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
   }
   const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
   q.set(`${prefix}.m`, metric, d.metric);
+  if (metric === 'develop_actions' && validDevelopTool(c.developTool)) q.set(`${prefix}.tool`, c.developTool);
   if (target === 'series' || (target === 'categories' && !separate)) {
     if (c.topMode === 'percentile') q.set(`${prefix}.top`, (c.topPercentile ?? 90) + 'p');
     else if (c.topMode === 'all') q.set(`${prefix}.top`, 'all');
@@ -499,7 +500,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   if (c.chartType === 'gps_clusters') return configureExplorer(c);
   if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
   if (c.chartType === 'calendar') {
-    c.calendarMetric = q.choice(`${prefix}.activity`, CALENDAR_METRICS, 'captures');
+    c.calendarMetric = q.choice(`${prefix}.activity`, ACTIVITY_TYPES, 'captures');
     const period = q.one(`${prefix}.period`);
     if (validCalendarPeriod(period)) c.calendarPeriod = period;
     else if (period !== null) q.warning = true;
@@ -515,6 +516,11 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  if (c.metric === 'develop_actions') {
+    const tool = q.one(`${prefix}.tool`);
+    if (validDevelopTool(tool)) c.developTool = tool;
+    else if (tool !== null) q.warning = true;
+  }
   if (c.chartType === 'scatter') {
     c.yMetric = q.choice(`${prefix}.ym`, readableMetrics, c.metric === 'pick_rate' ? 'count' : 'pick_rate');
     const size = q.one(`${prefix}.min`);

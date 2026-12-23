@@ -34,6 +34,7 @@ it('treats literal Other as a category and skips missing, synthetic and invisibl
 it.each<Partial<ExplorerChartConfig>>([
   { breakdownDim: 'year' }, { breakdownDim: 'lens' }, { chartType: 'stacked_bar' },
   { chartType: 'line' }, { xDim: 'country' }, { xDim: 'year', metric: 'cumulative' },
+  { xDim: 'year', metric: 'export_events' }, { xDim: 'year', metric: 'develop_actions' },
 ])('avoids filtering charts whose bars do not describe a single supported category (%j)', chart => {
   expect(points([row('Other')], {}, chart)).toBeUndefined();
 });

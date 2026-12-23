@@ -211,6 +211,21 @@ describe('chartOptions theming', () => {
     expect(treeLight.series[0].label.textShadowColor).toBe(light.treemapLabelShadow);
   });
 
+  it('keeps both years chronological and names their time bases for a late edit of an older photo', () => {
+    const cells = [
+      { x_val: '2010', y_val: '2010', metric_val: 3, row_count: 3 },
+      { x_val: '2019', y_val: '2006', metric_val: 4, row_count: 4 },
+    ];
+    const chart = buildHeatmapEChartOption(cells, 'light', undefined, undefined, undefined, 'adaptive', 'develop_actions',
+      { chartType: 'heatmap', metric: 'develop_actions', xDim: 'year', yDim: 'capture_year' });
+    expect(chart.xAxis).toMatchObject({ data: ['2010', '2019'] });
+    expect(chart.yAxis).toMatchObject({ data: ['2006', '2010'] });
+    const { formatter } = chart.tooltip as { formatter: (point: unknown) => string };
+    expect(formatter({ value: [1, 0, 4], dataIndex: 1 })).toBe(
+      'Edit Year (UTC) · 2019<br>Capture Year · 2006<br>Develop Actions · <b>4</b>'
+    );
+  });
+
   it('leaves missing heatmap measurements blank and still plots measured zeroes', () => {
     const option = buildHeatmapEChartOption([
       { x_val: '2023', y_val: 'Jan', metric_val: null },

@@ -42,13 +42,13 @@ it('retains per-photo counts and threshold sensitivity from consecutive tool act
       { epoch_hour: 271752, tool: 'crop', actions: 1 },
       { epoch_hour: 271752, tool: 'exposure', actions: 2 },
       { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
-      { epoch_hour: 271752, tool: 'masking', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_subject', actions: 1 },
     ],
     develop_history_tool_counts: [
       { tool: 'crop', individual_count: 1, batch_count: 0 },
       { tool: 'exposure', individual_count: 2, batch_count: 0 },
       { tool: 'local_exposure', individual_count: 1, batch_count: 0 },
-      { tool: 'masking', individual_count: 1, batch_count: 0 },
+      { tool: 'mask_subject', individual_count: 1, batch_count: 0 },
     ],
   });
   expect(read(1)).toMatchObject({
@@ -143,14 +143,94 @@ it('keeps recorded local sliders distinct from global sliders and masks', () => 
     [1, 15, 'Add Spot Removal'],
     [1, 16, 'Update Heal'],
     [1, 17, 'Update Private Name Adjustment'],
+    [1, 18, 'Fixture Custom Mask: Update Texture Adjustment'],
+    [1, 19, 'Fixture Custom Mask: Update Dehaze Adjustment'],
+    [1, 20, 'Fixture Custom Mask: Update Private Name Adjustment'],
+    [1, 21, 'Preset: Fixture Custom Mask: Update Texture Adjustment'],
   ]);
-  expect(read(1).develop_history_tool_counts).toEqual([
-    { tool: 'exposure', individual_count: 1, batch_count: 0 },
-    { tool: 'local_exposure', individual_count: 2, batch_count: 0 },
-    { tool: 'local_temperature', individual_count: 1, batch_count: 0 },
-    { tool: 'masking', individual_count: 1, batch_count: 0 },
-    { tool: 'retouch', individual_count: 2, batch_count: 0 },
-  ]);
+  expect(read(1)).toMatchObject({
+    develop_history_settings_steps: 1,
+    develop_history_unknown_steps: 2,
+    develop_history_tool_counts: [
+      { tool: 'exposure', individual_count: 1, batch_count: 0 },
+      { tool: 'local_dehaze', individual_count: 1, batch_count: 0 },
+      { tool: 'local_exposure', individual_count: 2, batch_count: 0 },
+      { tool: 'local_temperature', individual_count: 1, batch_count: 0 },
+      { tool: 'local_texture', individual_count: 1, batch_count: 0 },
+      { tool: 'mask_linear_gradient', individual_count: 1, batch_count: 0 },
+      { tool: 'retouch', individual_count: 2, batch_count: 0 },
+    ],
+  });
+  expect(JSON.stringify(read(1))).not.toContain('Fixture Custom Mask');
+});
+
+it('records global and local Point Color changes and resets, HSL controls, and grading', () => {
+  const names = [
+    'Point Color', 'Point Color 1: Hue Shift', 'Point Color 1: Sat. Shift',
+    'Point Color 2: Added', 'Point Color 2: Range', 'Reset Point Color',
+    'Mask 1: Point Color 1: Lum. Range Updated',
+    'Mask 2 Inverted: Point Color 1: Hue/Sat. Shift',
+    'Fixture Custom Mask: Update Point Colors',
+    'Reset Mask 2 Point Color Adjustments',
+    'Red Hue Shift', 'Blue Saturation Shift', 'Aqua Luminance Shift', 'Saturation',
+    'Color Grading Balance', 'Color Grading Blending', 'Split Toning Balance',
+    'Highlight Saturation', 'Global Hue', 'Midtone Luminance',
+    'Point Color 1: Fixture private action', 'Fixture Hue Shift',
+    'Camera Profile: Point Color 1: Range',
+  ];
+  const read = summarize(names.map((name, index) => [1, index, name]));
+  expect(read(1)).toMatchObject({
+    develop_history_steps: names.length,
+    develop_history_settings_steps: 1,
+    develop_history_unknown_steps: 2,
+    develop_history_tool_steps: 20,
+    activity_hours: [{ epoch_hour: 271752, develop_actions: 20, export_events: 0 }],
+    develop_tool_hours: [
+      { epoch_hour: 271752, tool: 'color_grading', actions: 6 },
+      { epoch_hour: 271752, tool: 'hsl_hue', actions: 1 },
+      { epoch_hour: 271752, tool: 'hsl_luminance', actions: 1 },
+      { epoch_hour: 271752, tool: 'hsl_saturation', actions: 1 },
+      { epoch_hour: 271752, tool: 'local_point_color', actions: 3 },
+      { epoch_hour: 271752, tool: 'local_point_color_reset', actions: 1 },
+      { epoch_hour: 271752, tool: 'point_color', actions: 5 },
+      { epoch_hour: 271752, tool: 'point_color_reset', actions: 1 },
+      { epoch_hour: 271752, tool: 'saturation', actions: 1 },
+    ],
+  });
+});
+
+it('uses a single mask family for explicit modern and legacy mask actions', () => {
+  const names = [
+    'Add People', 'Delete Person 1', 'Add Sky', 'Add Background',
+    'Subtract Subject', 'Add Landscape', 'Add Objects', 'Update Object 2',
+    'Add Color Range', 'Range Mask Type: Color', 'Range Mask Type: Luminance',
+    'Update Luminance Range Mask', 'Add Depth Range', 'Add Linear Gradient',
+    'Update Graduated Filter', 'Add Radial Gradient', 'Add Radial Filter',
+    'Add Brush Stroke', 'Add Brush', 'Invert Mask 8',
+    'Range Mask Type: Off', 'Enable Masks', 'Mask 2: Update Exposure Adjustment',
+  ];
+  const read = summarize(names.map((name, index) => [1, index, name]));
+  expect(read(1)).toMatchObject({
+    develop_history_tool_steps: names.length,
+    develop_history_unknown_steps: 0,
+    activity_hours: [{ epoch_hour: 271752, develop_actions: names.length, export_events: 0 }],
+    develop_tool_hours: [
+      { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_background', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_brush', actions: 2 },
+      { epoch_hour: 271752, tool: 'mask_color_range', actions: 2 },
+      { epoch_hour: 271752, tool: 'mask_depth_range', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_landscape', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_linear_gradient', actions: 2 },
+      { epoch_hour: 271752, tool: 'mask_luminance_range', actions: 2 },
+      { epoch_hour: 271752, tool: 'mask_objects', actions: 2 },
+      { epoch_hour: 271752, tool: 'mask_people', actions: 2 },
+      { epoch_hour: 271752, tool: 'mask_radial_gradient', actions: 2 },
+      { epoch_hour: 271752, tool: 'mask_sky', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_subject', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_unspecified', actions: 3 },
+    ],
+  });
 });
 
 it('recognizes legacy sliders, settings and process maintenance as distinct actions', () => {
@@ -173,7 +253,8 @@ it('recognizes legacy sliders, settings and process maintenance as distinct acti
     develop_history_tool_counts: [
       { tool: 'black_clipping', individual_count: 1, batch_count: 0 },
       { tool: 'fill_light', individual_count: 1, batch_count: 0 },
-      { tool: 'masking', individual_count: 2, batch_count: 0 },
+      { tool: 'mask_brush', individual_count: 1, batch_count: 0 },
+      { tool: 'mask_luminance_range', individual_count: 1, batch_count: 0 },
       { tool: 'retouch', individual_count: 1, batch_count: 0 },
       { tool: 'white_balance', individual_count: 1, batch_count: 0 },
     ],

@@ -22,7 +22,12 @@ describe('Explorer breakdown analytics', () => {
   beforeAll(async () => {
     const encoder = createPhotoArrowAccumulator();
     for (const row of createAnalyticsCatalog()) {
-      encoder.append({ ...row, source_file_id: BigInt(row.id), file_size_bytes: 12_000_000n });
+      encoder.append({
+        ...row, source_file_id: BigInt(row.id), file_size_bytes: 12_000_000n,
+        activity_hours: row.id === 1 ? [{
+          epoch_hour: Date.parse('2022-03-05T10:00Z') / 3600000, develop_actions: 4, export_events: 2,
+        }] : [],
+      });
     }
     const catalog = await openAnalyticsCatalog(encoder.finish());
     engine = catalog.engine;
@@ -79,6 +84,7 @@ describe('Explorer breakdown analytics', () => {
       pick_rate: 66.67, rated_3_plus_rate: 66.67, edited_rate: 0, avg_iso: 233.3, median_iso: 200,
       avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,
       avg_aperture: 2, avg_aperture_35mm: 2,
+      export_events: 2, develop_actions: 4,
     };
     expect([...METRICS].sort()).toEqual(Object.keys(expected).sort());
     for (const metric of METRICS) {
@@ -86,7 +92,8 @@ describe('Explorer breakdown analytics', () => {
         ...monthly, xDim: 'year', metric, sortOrder: 'metric_desc',
       }, filters);
       const group = rows.find(row => row.x_val === '2022' && row.series_val === 'Canon EOS R5');
-      expect(group, metric).toMatchObject({ row_count: 3, metric_val: expected[metric] });
+      const rowCount = metric === 'export_events' || metric === 'develop_actions' ? expected[metric] : 3;
+      expect(group, metric).toMatchObject({ row_count: rowCount, metric_val: expected[metric] });
     }
   });
 

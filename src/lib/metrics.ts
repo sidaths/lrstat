@@ -1,4 +1,4 @@
-import type { MediaFilter, MetricKey, SortOrder } from '../types/photo';
+import type { ActivityType, MediaFilter, MetricKey, SortOrder } from '../types/photo';
 
 // Both culling proportions use every row in the group, including unrated
 // entries and rejected photos. Overview also needs the unscaled numerators.
@@ -45,6 +45,28 @@ function rate(key: CullingRate): MetricDefinition {
 // Shares and running totals first count observations. Their windows run
 // later, after grouping, so these three metrics share a base aggregate.
 const entries = { inputs: [], aggregateSql: 'CAST(COUNT(*) AS DOUBLE)' };
+// An occupied hour can represent several actions on the same photo.
+// Weight both plotted counts and frequency rankings by those actions.
+const activity = {
+  inputs: ['activity_count'],
+  aggregateSql: 'SUM(activity_count)::BIGINT',
+  rowCountSql: 'SUM(activity_count)::BIGINT',
+};
+
+// The event type is encoded by the metric in saved charts. This keeps
+// the date used for grouping and the population counted inseparable.
+export const EVENT_COUNTS = {
+  captures: 'count', develop: 'develop_actions', exports: 'export_events',
+} as const satisfies Record<ActivityType, MetricKey>;
+
+export function eventType(metric: MetricKey): ActivityType {
+  return metric === 'develop_actions' ? 'develop' : metric === 'export_events' ? 'exports' : 'captures';
+}
+
+export function isActivityMetric(metric: MetricKey): metric is 'export_events' | 'develop_actions' {
+  return metric === 'export_events' || metric === 'develop_actions';
+}
+
 export const CROPPED_COUNT_SQL = 'COUNT(*) FILTER (WHERE is_cropped)';
 export const MEASURED_CROPS_SQL = 'COUNT(crop_ratio) FILTER (WHERE is_cropped)';
 export const DEVELOP_TOOL_ACTION_BUCKETS = ['0 actions', '1–4 actions', '5–19 actions', '20+ actions'] as const;
@@ -82,6 +104,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     aggregateSql: '100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped)', decimalPlaces: 1,
   },
   count: { label: 'Photo Count', kind: 'count', unit: 'entries', ...entries },
+  export_events: { label: 'Exports', kind: 'count', unit: 'entries', ...activity },
+  develop_actions: { label: 'Develop Actions', kind: 'count', unit: 'entries', ...activity },
   pct: { label: '% of Total', kind: 'share', unit: '%', ...entries },
   cumulative: { label: 'Cumulative Count', kind: 'running', unit: 'entries', ...entries },
   distinct_days: {
@@ -181,8 +205,7 @@ export const COUNT_LABELS: Record<MediaFilter, string> = {
 // Only these metrics describe a distribution of photos along X. The exact
 // query and the chart's bucket estimate must agree on this eligibility.
 export function isPhotoFrequencyMetric(metric: MetricKey): boolean {
-  const { kind } = METRIC_DEFINITIONS[metric];
-  return kind === 'count' || kind === 'share' || kind === 'running';
+  return metric === 'count' || metric === 'pct' || metric === 'cumulative';
 }
 
 // The annual dashboard uses whole ISO and one decimal place for aperture.

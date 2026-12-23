@@ -16,8 +16,9 @@ import {
   BREAKDOWN_GROUPS,
   calendarBreakdownGroups,
   CHART_TYPE_GROUPS,
+  dimensionGroups,
+  dimensionLabel,
   DIMENSION_GROUPS,
-  DIMENSION_LABELS,
   METRIC_GROUPS,
   primaryOrderGroups,
   seriesOrderGroups,
@@ -36,13 +37,15 @@ import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
 import { explorerCsv } from '../lib/explorerCsv';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
-import { METRIC_DEFINITIONS } from '../lib/metrics';
+import { EVENT_COUNTS, eventType, isActivityMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { developToolLabel } from '../lib/developToolLabels';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { useExplorerPreview } from './useExplorerPreview';
 import { ScatterTable } from './ScatterTable';
 import { WorldPhotoCoverageCard } from './WorldPhotoCoverageCard';
 import { ScatterControls, ScatterRanking } from './ScatterControls';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
+import { ACTIVITY_TYPES, type ActivityType } from '../types/photo';
 import type {
   ExplorerChartConfig,
   GlobalFilters,
@@ -65,6 +68,12 @@ interface ExplorerViewProps {
 }
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
+
+const EVENTS: Record<ActivityType, { label: string; hint: string }> = {
+  captures: { label: 'Captures', hint: 'Analyze catalog items by capture time on the camera clock' },
+  develop: { label: 'Develop', hint: 'Count recognized tool actions by edit time in UTC, excluding likely batches' },
+  exports: { label: 'Exports', hint: 'Count each recorded photo export by export time in UTC, including repeats' },
+};
 
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
@@ -89,6 +98,35 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
     ],
   },
 ];
+
+function DevelopToolPicker({ tool, onChange }: { tool?: string; onChange: (key?: string) => void }) {
+  const [tools, setTools] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    duckdbEngine.queryDevelopTools().then(
+      keys => { if (current) setTools(keys); },
+      () => { if (current) setFailed(true); },
+    );
+    return () => { current = false; };
+  }, []);
+  const choices = tool && !tools.includes(tool) ? [tool, ...tools] : tools;
+  return (
+    <div className="form-group explorer-setting-row">
+      <label htmlFor="exp-develop-tool">Tool</label>
+      <SearchableSelectDropdown
+        id="exp-develop-tool" ariaLabel="Tool" value={tool ?? ''}
+        groups={[{ id: 'tools', label: 'Develop Tools', options: [
+          { value: '', label: 'All tools' },
+          ...choices.map(value => ({ value, label: developToolLabel(value) })),
+        ] }]}
+        searchPlaceholder="Search tools..."
+        onChange={key => onChange(key || undefined)}
+      />
+      {failed && <span role="alert">Unable to load Develop tools.</span>}
+    </div>
+  );
+}
 
 export function ExplorerView({
   filters,
@@ -125,7 +163,7 @@ export function ExplorerView({
   }
 
   const stack = stackScales(config);
-  const scale = config.metric === 'count' ? stack : undefined;
+  const scale = config.metric === 'count' || isActivityMetric(config.metric) ? stack : undefined;
   const {
     queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote,
     scatter, table, map, calendar, option, summary, emptyMessage,
@@ -163,8 +201,12 @@ export function ExplorerView({
   const heatmap = config.chartType === 'heatmap';
   const worldMap = config.chartType === 'world_map';
   const clusters = config.chartType === 'gps_clusters';
+  const activity = eventType(config.metric);
+  const capabilities = duckdbEngine.activityCalendarCapabilities();
   const primaryLabel = scatter ? 'Group by' : heatmap ? 'X Axis Dimension' : 'Primary Dimension';
   const hasSeries = explorerLimitTarget(config) === 'series';
+  const hasTools = duckdbEngine.hasCalendarDevelopTools();
+  const dimensions = dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const metrics = METRIC_GROUPS.map(group => ({
     ...group,
@@ -180,8 +222,8 @@ export function ExplorerView({
       options: [{ value: config.metric, label: 'Choose a metric', disabled: true }],
     });
   }
-  const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
-  const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
+  const xLabel = dimensionLabel(config.xDim, config.metric);
+  const yLabel = dimensionLabel(config.yDim, config.metric);
   const mLabel = metricLabel(displayConfig, filters.media);
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
   const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
@@ -191,7 +233,7 @@ export function ExplorerView({
   const bLabel =
     config.breakdownDim === 'none'
       ? null
-      : DIMENSION_LABELS.get(config.breakdownDim) ?? config.breakdownDim;
+      : dimensionLabel(config.breakdownDim, config.metric);
 
   const autoTitle = calendar ? 'Activity Calendar' : clusters ? 'GPS Clusters'
     : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
@@ -222,7 +264,8 @@ export function ExplorerView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lrstat-${config.xDim}-${displayConfig.metric}.csv`;
+    const tool = config.developTool ? `-${config.developTool}` : '';
+    a.download = `lrstat-${config.xDim}-${displayConfig.metric}${tool}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -389,13 +432,31 @@ export function ExplorerView({
                   onChange={(chartType) => patch({ chartType })}
                 />
               </div>
+              {!calendar && !map && !scatter && (
+                <div className="explorer-setting-row">
+                  <span>Event type</span>
+                  <div className="segmented explorer-event" role="group" aria-label="Event type">
+                    {ACTIVITY_TYPES.map(key => (
+                      <button type="button" key={key} aria-pressed={activity === key}
+                        disabled={key !== activity && !capabilities[key]}
+                        title={capabilities[key] ? EVENTS[key].hint : 'Reimport the catalog to include dated activity'}
+                        onClick={() => key !== activity && patch({ metric: EVENT_COUNTS[key] })}>
+                        {EVENTS[key].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {config.metric === 'develop_actions' && (hasTools || config.developTool) && (
+                <DevelopToolPicker tool={config.developTool} onChange={developTool => patch({ developTool })} />
+              )}
               {calendar && (
                 <div className="form-group explorer-setting-row">
                   <label htmlFor="exp-calendar-breakdown">Breakdown</label>
                   <SearchableSelectDropdown
                     id="exp-calendar-breakdown"
                     ariaLabel="Breakdown"
-                    groups={calendarBreakdownGroups(config.calendarMetric === 'develop', duckdbEngine.hasCalendarDevelopTools())}
+                    groups={calendarBreakdownGroups(config.calendarMetric === 'develop', hasTools)}
                     value={config.calendarBreakdown ?? 'auto'}
                     searchPlaceholder="Search breakdown dimensions..."
                     onChange={breakdown => patch({ calendarBreakdown: breakdown === 'auto' ? undefined : breakdown })}
@@ -420,7 +481,7 @@ export function ExplorerView({
                     <SearchableSelectDropdown
                       id="exp-x-dim"
                       ariaLabel={primaryLabel}
-                      groups={DIMENSION_GROUPS}
+                      groups={dimensions}
                       value={config.xDim}
                       placeholder="Choose a dimension"
                       searchPlaceholder="Search dimensions..."
@@ -458,7 +519,7 @@ export function ExplorerView({
                   <SearchableSelectDropdown
                     id="exp-y-dim"
                     ariaLabel="Y Axis Dimension"
-                    groups={DIMENSION_GROUPS}
+                    groups={dimensions}
                     value={config.yDim}
                     placeholder="Choose a dimension"
                     searchPlaceholder="Search dimensions..."
@@ -474,7 +535,7 @@ export function ExplorerView({
                   <SearchableSelectDropdown
                     id="exp-breakdown"
                     ariaLabel="Breakdown"
-                    groups={BREAKDOWN_GROUPS}
+                    groups={dimensionGroups(BREAKDOWN_GROUPS, config.metric, hasTools)}
                     value={config.breakdownDim}
                     placeholder="Choose a dimension"
                     searchPlaceholder="Search breakdown dimensions..."
@@ -502,8 +563,9 @@ export function ExplorerView({
 
             {scatter ? (
               <ScatterControls config={config} media={filters.media} onChange={patch} />
-            ) : !clusters && !calendar && <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
-              <div className="form-group">
+            ) : !clusters && !calendar && (activity === 'captures' || heatmap || worldMap) &&
+            <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
+              {(activity === 'captures' || worldMap) && <div className="form-group">
                 <label htmlFor="exp-metric">Metric</label>
                 <SearchableSelectDropdown
                   id="exp-metric"
@@ -514,7 +576,7 @@ export function ExplorerView({
                   popoverWidth={340}
                   onChange={(metric) => patch({ metric })}
                 />
-              </div>
+              </div>}
               {reference && (
                 <label
                   className="filter-toggle"

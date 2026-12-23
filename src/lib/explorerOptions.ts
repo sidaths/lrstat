@@ -4,7 +4,7 @@ import {
   type MetricKey, type SeriesOrder, type SortOrder,
 } from '../types/photo';
 import type { SelectOptionGroup } from './selectDropdownState';
-import { METRIC_DEFINITIONS } from './metrics';
+import { EVENT_COUNTS, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 export const DEFAULT_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_bar_100',
@@ -81,6 +81,16 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'month', label: 'Month of Year', keywords: ['seasonal', 'calendar'] },
       { value: 'day_of_week', label: 'Day of Week', keywords: ['weekday', 'weekend'] },
       { value: 'hour', label: 'Hour of Day', keywords: ['time', 'cadence', '24h'] },
+      {
+        value: 'develop_tool', label: 'Develop Tool', keywords: ['slider', 'operation', 'clarity', 'history'],
+        description: 'Group Develop actions by the tool used for each edit',
+      },
+    ],
+  },
+  {
+    id: 'photo-dates', label: 'Photo Dates',
+    options: [
+      { value: 'capture_year', label: 'Capture Year', description: 'Year the photo was taken on the camera clock' },
       {
         value: 'last_export_month', label: 'Last Export Month (UTC)', keywords: ['monthly', 'output'],
         description: 'Year and month of the latest export recorded for each item',
@@ -244,6 +254,7 @@ export const BREAKDOWN_GROUPS: SelectOptionGroup<DimensionKey | 'none'>[] = [
 const calendarGroups = DIMENSION_GROUPS.map(group => ({
   ...group,
   options: group.options.flatMap(option => {
+    if (option.value === 'develop_tool') return []; // Offered with availability checks below.
     const value = CALENDAR_BREAKDOWNS.find(dimension => dimension === option.value);
     return value ? [{ ...option, value }] : [];
   }),
@@ -360,7 +371,7 @@ const NAME_DIMENSIONS = new Set<DimensionKey>([
   'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'file_extension', 'color_label',
   'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
   'crop_status', 'keyword', 'collection', 'has_profile_corrections', 'has_ca_removal',
-  'has_faces', 'is_virtual_copy',
+  'has_faces', 'is_virtual_copy', 'develop_tool',
 ]);
 
 export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
@@ -369,7 +380,7 @@ export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
 
 function dimensionLabels(dimension: DimensionKey | 'none') {
   if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
-  if (dimension === 'year' || dimension === 'year_month' ||
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
       dimension === 'last_export_month' || dimension === 'last_export_date') return ['Oldest first', 'Newest first'];
   return ['Ascending', 'Descending'];
 }
@@ -425,6 +436,31 @@ export const DIMENSION_LABELS = new Map<DimensionKey, string>(
   DIMENSION_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
 );
 
+export function dimensionLabel(dim: DimensionKey, metric: MetricKey): string {
+  const label = DIMENSION_LABELS.get(dim) ?? dim;
+  if (!isActivityMetric(metric) || !['year', 'year_month', 'month', 'day_of_week', 'hour'].includes(dim)) return label;
+  return `${metric === 'export_events' ? 'Export' : 'Edit'} ${label} (UTC)`;
+}
+
+export function dimensionGroups<T extends DimensionKey | 'none'>(
+  groups: SelectOptionGroup<T>[], metric: MetricKey, hasTools: boolean,
+): SelectOptionGroup<T>[] {
+  return groups.map(group => {
+    if (group.id === 'photo-dates') {
+      return isActivityMetric(metric) ? group : { ...group, options: group.options.filter(o => o.value !== 'capture_year') };
+    }
+    if (group.id !== 'time') return group;
+    const label = metric === 'develop_actions' ? 'Develop Event' : metric === 'export_events' ? 'Export Event' : group.label;
+    const options = group.options.filter(o => o.value !== 'develop_tool' || metric === 'develop_actions').map(option => {
+      if (option.value === 'develop_tool' && !hasTools) {
+        return { ...option, disabled: true, description: 'Reimport the catalog for dated tools' };
+      }
+      return option.value === 'none' ? option : { ...option, label: dimensionLabel(option.value, metric) };
+    });
+    return { ...group, label, options };
+  });
+}
+
 // Keep URL validation in sync with the choices available in the editor.
 function values<T extends string>(groups: SelectOptionGroup<T>[]): readonly T[] {
   return groups.flatMap(group => group.options.map(option => option.value));
@@ -436,5 +472,5 @@ export const DIMENSIONS = values(DIMENSION_GROUPS);
 // never be offered by a picker or reach a query (see chartIssue).
 export const RETIRED_PROJECTION = 'lens_projection' as DimensionKey;
 export const READABLE_DIMENSIONS = [...DIMENSIONS, RETIRED_PROJECTION];
-export const METRICS = values(METRIC_GROUPS);
+export const METRICS = [...values(METRIC_GROUPS), EVENT_COUNTS.develop, EVENT_COUNTS.exports];
 export const SORT_ORDERS = values([METRIC_ORDER, frequencyOrder(false), dimensionOrder('none')]);

@@ -3823,6 +3823,19 @@ html:has(.filter-pin[aria-pressed='true']) {
   flex-basis: 82px;
 }
 
+.explorer-event {
+  flex: 1 1 216px;
+}
+
+.explorer-setting-row:has(.explorer-event) > span {
+  flex-basis: 82px;
+}
+
+.explorer-event button {
+  flex: 1;
+  padding-inline: 5px;
+}
+
 #exp-view-name {
   color: var(--text-primary);
 }

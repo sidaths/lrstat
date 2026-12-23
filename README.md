@@ -109,6 +109,19 @@ filters stay in place. Each page includes a multi-view example. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
 
+Choose **Event type** in Chart Settings to decide what the chart counts.
+**Captures** uses the photo's capture time and offers the usual item metrics.
+**Develop** and **Exports** use the UTC time of each recorded action. The
+global Dates filter always selects the photos by capture date.
+
+- **Exports by Year** counts repeat exports in the year each one happened.
+- **Develop Tools by Edit Year** compares recorded actions across tools.
+  Choose **Tool** to follow one slider, including years when you edited
+  with other tools. Global and local adjustments have separate entries.
+- To see when older photos were edited, choose **2D Heatmap**, **Develop**,
+  **Edit Year (UTC)** on X and **Capture Year** on Y. Camera, lens and
+  location also describe the [photo behind each action](docs/analytics-semantics.md#explorer-event-types).
+
 Search **Quick Presets** for **Activity Calendar** or select **Calendar**
 under **Chart Settings**. Choose Captures, Develop Actions or Exports.
 Select a day to see individual hours, or use the links
@@ -137,7 +150,7 @@ Captures use the camera clock and omit dates flagged as possible video
 clock resets, even when included in Media. Develop Actions and Exports
 use UTC. Develop Actions counts recognized tool changes outside likely
 batches. Exports counts every recorded photo export, including repeats.
-Use **Last Export Date (UTC)** or **Last Export Month (UTC)** in Explorer
+Use **Captures** with **Last Export Date (UTC)** or **Last Export Month (UTC)** in Explorer
 to count a photo once on its most recent export. Reimport the Lightroom
 catalog to add hourly tool counts to an existing snapshot.
 

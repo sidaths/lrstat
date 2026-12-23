@@ -141,7 +141,7 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true } = {}) {
       { epoch_hour: 271752, tool: 'crop', actions: 1 },
       { epoch_hour: 271752, tool: 'exposure', actions: 2 },
       { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
-      { epoch_hour: 271752, tool: 'masking', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_subject', actions: 1 },
     ],
     [], [], [], null, null, null,
     [
@@ -177,7 +177,7 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true } = {}) {
       { tool: 'crop', individual_count: 1, batch_count: 0 },
       { tool: 'exposure', individual_count: 2, batch_count: 0 },
       { tool: 'local_exposure', individual_count: 1, batch_count: 0 },
-      { tool: 'masking', individual_count: 1, batch_count: 0 },
+      { tool: 'mask_subject', individual_count: 1, batch_count: 0 },
       { tool: 'sharpening', individual_count: 0, batch_count: 1 },
       { tool: 'tint', individual_count: 1, batch_count: 0 },
     ],

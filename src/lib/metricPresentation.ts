@@ -1,8 +1,9 @@
 import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
 import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
+import { developToolLabel } from './developToolLabels';
 import { stackScales } from './explorerRules';
-import { COUNT_LABELS, countPercentage, METRIC_DEFINITIONS } from './metrics';
+import { COUNT_LABELS, countPercentage, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
@@ -30,6 +31,8 @@ export const MEDIA_NOUNS: Record<MediaFilter, string> = {
 };
 
 export function countUnit(config: Context, media: MediaFilter) {
+  if (config.metric === 'export_events') return 'exports';
+  if (config.metric === 'develop_actions') return 'Develop actions';
   if (config.metric === 'median_file_size_mb') return 'source files';
   return membershipUnit(config) ?? MEDIA_NOUNS[media].toLowerCase();
 }
@@ -66,6 +69,7 @@ function withinX(config: Context) {
 export function denominatorScope(config: ExplorerChartConfig) {
   const kind = METRIC_DEFINITIONS[config.metric].kind;
   if (kind === 'rate') return 'group';
+  if (isActivityMetric(config.metric) && config.chartType === stackScales(config)?.share) return `within_${config.xDim}`;
   if (kind !== 'share') return '';
   if (withinX(config)) return `within_${config.xDim}`;
   return config.chartType === 'heatmap' ? 'all_cells' : 'selection';
@@ -77,6 +81,7 @@ function capitalize(value: string) {
 
 export function countLabel(config: Context, media: MediaFilter) {
   const kind = METRIC_DEFINITIONS[config.metric]?.kind;
+  if (isActivityMetric(config.metric)) return METRIC_DEFINITIONS[config.metric].label;
   if (config.metric === 'recorded_export_rate') return 'With recorded export';
   if (config.metric === 'median_file_size_mb') return 'Source files measured';
   if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
@@ -89,6 +94,11 @@ export function countLabel(config: Context, media: MediaFilter) {
 export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, compact = false) {
   const metric = METRIC_DEFINITIONS[config.metric];
   if (!metric) return 'Choose a metric';
+  if (isActivityMetric(config.metric)) {
+    const label = config.metric === 'develop_actions' && config.developTool
+      ? `${developToolLabel(config.developTool)} Actions` : metric.label;
+    return config.chartType === stackScales(config)?.share ? `${label} (%)` : label;
+  }
   if (metric.kind === 'count') return countLabel(config, media);
   if (metric.kind === 'share') {
     if (!withinX(config)) return `% of ${countUnit(config, media)}`;

@@ -5,6 +5,7 @@ import { explorerCsv } from '../explorerCsv';
 import { buildScatterOption, hasScatterPoint, scatterAxisCoverage, scatterCoverageNote, scatterSummary } from '../scatter';
 import { CROP_SCATTER_CONFIG } from '../scatterConfig';
 import { DIMENSIONS } from '../explorerOptions';
+import { chartIssue } from '../explorerRules';
 import { selectChartView } from '../chartViews';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -104,6 +105,10 @@ describe('Explorer scatter', () => {
     const { engine, close } = await openAnalyticsCatalog(photos.finish());
     try {
       for (const xDim of DIMENSIONS) {
+        if (xDim === 'develop_tool') {
+          expect(chartIssue({ ...CROP_SCATTER_CONFIG, xDim })).toMatch(/Develop Actions/);
+          continue;
+        }
         const rows = await engine.queryExplorer({
           ...CROP_SCATTER_CONFIG, xDim, metric: 'count', yMetric: 'avg_iso',
           scatterRank: undefined, minGroupSize: 1, topN: 2, sortOrder: 'dim_asc', hideUnknown: false,

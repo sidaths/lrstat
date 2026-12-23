@@ -241,6 +241,20 @@ sliders, local adjustments and tool families. For example, `exposure` and
 contributes five actions but only one photo with that tool. The counts cannot
 establish the direction of the change or its final value.
 
+Point Color distinguishes global and local edits and records resets separately.
+Per-color Hue, Saturation and Luminance shifts contribute to the respective
+HSL categories. Color Grading includes balance and blending. A recognized
+local adjustment can follow a custom mask name. Only the fixed tool key
+survives import. Preset names and arbitrary notes cannot supply new keys.
+
+Mask operations are classified by their explicit target where possible.
+Graduated and radial filters share categories with their modern gradients.
+An ambiguous mask operation counts once under Unspecified Mask. The
+**Masking** tool filter combines all these operations without adding an
+extra event. A change to Local Exposure remains a slider action, even
+when its history name also refers to a mask. Historical actions alone
+cannot identify which masks remain on an image.
+
 An action is a likely batch when at least five distinct catalog items have
 the exact same label within one second either side of its timestamp, including
 the item itself. Apply this test before grouping labels by tool. Timing cannot
@@ -270,7 +284,7 @@ including photos with a summary of zero steps. A photo can count under
 multiple tools. The batch toggle includes a photo if the tool appears in a
 likely batch or outside a detected batch. The photo still counts once for
 that tool. Capture years identify when those photos were taken. Edit
-hours are available separately for calendar activity. Photos without a valid capture
+hours are available in [Explorer](#explorer-event-types) and Calendar. Photos without a valid capture
 year stay out of the trend and count towards summary coverage if selected.
 
 **Estimated Edit Time** sums eligible gaps at the three cutoffs for the
@@ -886,6 +900,38 @@ See the query fixtures in `measurementMedians.test.ts`, rendered axis
 checks in `medianLines.test.ts` and browser coverage in `test-app-navigation.mjs`
 and `test-offline.mjs`.
 
+## Explorer event types
+
+Each Explorer view selects one event type. This determines what contributes
+to a count, the meaning of its time axes and which fields describe the event.
+
+| Event type | What contributes | Time fields | Event detail |
+| --- | --- | --- | --- |
+| Captures | One matching catalog item, including virtual copies if selected | Capture time on the camera clock | Exposure, camera, lens, focal length and other photo metadata |
+| Develop | Each dated, recognized tool action outside likely batches | UTC hour of the edit | Develop Tool, including separate global and local sliders |
+| Exports | Each recorded photo export, including repeats | UTC hour of the export | The photo being exported. A job with 20 photos can contribute 20 events. |
+
+All three views use the same photo selection. A global Dates filter for 2020
+can show edits in 2024 on 2020 captures. Use **Capture Year** alongside
+**Edit Year (UTC)** or **Export Year (UTC)** to compare them on one chart.
+Camera, country and lens describe the original photo. Rating, keywords and
+other changeable metadata reflect the catalog at scan time. They cannot
+establish what was true when an older edit happened. The explicit Last
+Export dimensions always describe the item's most recent recorded export.
+
+Activity queries expand only the relevant hourly lists and sum their
+counts. Top series, Other, percentage stacks and CSV use these same counts.
+Grouping by several keywords or collections can count the same action in
+several groups. The Tool picker lists the recorded tools across the catalog.
+When a single tool is selected on a Year or Year-Month timeline without
+a breakdown, a zero means other tools have recorded activity in that period.
+Periods with no dated Develop activity supply no observation.
+
+The two date bases remain explicit in activity CSV dimension labels.
+Activity charts skip the capture-year click filter and photo medians.
+Edit time estimates and the recorded export rate remain item measurements.
+One cannot allocate a lifetime duration to edit years using action counts.
+
 ## Explorer compatibility
 
 [Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on
@@ -898,9 +944,9 @@ be summed to recover a year's value.
 | Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
 | Stacked bars | X and optional breakdown, required for 100% | Count or total megapixels. With a breakdown use the 100% scale for shares. Without one, % of total is available. |
 | Pie and treemap | One category | Count or total megapixels |
-| World map | Country, one value per country | All except cumulative |
+| World map | Country, one value per country | Capture metrics except cumulative |
 | GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
-| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct group metrics, excluding cumulative counts and shares of the selection |
+| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct capture metrics, excluding cumulative counts and shares of the selection |
 | Heatmap | Two different axes | All except cumulative |
 
 ### Metadata sources
