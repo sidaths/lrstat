@@ -11,8 +11,10 @@ export type CullingRate = keyof typeof CULLING_RATES;
 type MetricDefinition = {
   label: string;
   compactLabel?: string;
-  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB';
+  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
   aggregateSql: string;
+  rowCountSql?: string;
+  eligibleCountSql?: string;
   decimalPlaces?: number;
 } & (
   // Breakdowns project these inputs before grouping. Each photographic
@@ -45,6 +47,25 @@ function rate(key: CullingRate): MetricDefinition {
 const entries = { inputs: [], aggregateSql: 'CAST(COUNT(*) AS DOUBLE)' };
 export const CROPPED_COUNT_SQL = 'COUNT(*) FILTER (WHERE is_cropped)';
 export const MEASURED_CROPS_SQL = 'COUNT(crop_ratio) FILTER (WHERE is_cropped)';
+export const DEVELOP_TOOL_ACTION_BUCKETS = ['0 actions', '1–4 actions', '5–19 actions', '20+ actions'] as const;
+
+const recordedExports = 'COUNT(*) FILTER (WHERE recorded_export)';
+const sortedMeasuredFiles = `list(DISTINCT (source_file_id, file_size_bytes)
+  ORDER BY (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)`;
+// Zip each file with its successor so the filter reads only two records
+// per iteration. Indexing the aggregate inside a lambda repeats the list
+// for each element, which becomes expensive for large extension groups.
+const adjacentMeasuredFiles = `list_zip(${sortedMeasuredFiles}, list_slice(${sortedMeasuredFiles}, 2, -1))`;
+
+function estimatedEditTime(gap: number): MetricDefinition {
+  const column = `develop_history_seconds_${gap}`;
+  return {
+    label: `Median Estimated Edit Time (s, ${gap / 60} min gap)`,
+    compactLabel: 'Median Estimated Edit Time (s)',
+    medianLabel: 'Median estimated edit time',
+    kind: 'measurement', unit: 's', inputs: [column], aggregateSql: `MEDIAN(${column})`, decimalPlaces: 1,
+  };
+}
 
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   cropped_count: {
@@ -82,8 +103,29 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
       file_record -> file_record[2]
     )) / 1000000.0`,
   },
+  median_file_size_mb: {
+    label: 'Median Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    inputs: ['file_size_bytes', 'source_file_id'],
+    rowCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE source_file_id > 0)',
+    eligibleCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)',
+    // Copies share the original's ID. Keep one reading per ID, using the
+    // largest recorded size if a restored snapshot disagrees across copies.
+    aggregateSql: `list_aggregate(list_transform(
+      list_filter(${adjacentMeasuredFiles}, pair -> pair[1][1] IS DISTINCT FROM pair[2][1]),
+      pair -> pair[1][2]
+    ), 'median') / 1000000.0`,
+    decimalPlaces: 2,
+  },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),
+  recorded_export_rate: {
+    label: 'Recorded Export Rate (%)', kind: 'rate', unit: '%', inputs: ['recorded_export'],
+    aggregateSql: percentageSql(recordedExports, 'COUNT(recorded_export)'),
+    eligibleCountSql: `CASE WHEN COUNT(recorded_export) > 0 THEN ${recordedExports} END`,
+  },
+  median_edit_seconds_60: estimatedEditTime(60),
+  median_edit_seconds_120: estimatedEditTime(120),
+  median_edit_seconds_300: estimatedEditTime(300),
   edited_rate: {
     label: 'Edited Rate (%)', kind: 'rate', unit: '%', inputs: ['is_edited'],
     aggregateSql: percentageSql('COUNT(*) FILTER (WHERE is_edited)', 'COUNT(*)'),
@@ -165,8 +207,9 @@ export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder 
 }
 
 export function metricSuffix(metric: MetricKey): string {
-  if (metric === 'total_file_size_mb') return ' MB';
-  return METRIC_DEFINITIONS[metric].unit === '%' ? '%' : '';
+  const { unit } = METRIC_DEFINITIONS[metric];
+  if (unit === 'MB' || unit === 's') return ` ${unit}`;
+  return unit === '%' ? '%' : '';
 }
 
 // Explorer exports decimal MB. Scale only the display on compact axes and cards.

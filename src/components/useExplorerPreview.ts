@@ -6,6 +6,32 @@ import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types
 import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
 
+function measurementNote(config: ExplorerChartConfig): string | undefined {
+  if (config.xDim === 'develop_tool_actions' || config.breakdownDim === 'develop_tool_actions') {
+    return 'Recognized tool actions outside likely batches';
+  }
+  if (config.metric.startsWith('median_edit_seconds_')) {
+    return 'Estimated from eligible gaps in recorded Develop history';
+  }
+  if (config.metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
+  if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
+}
+
+function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
+  if (config.metric === 'recorded_export_rate' && noValues && !empty) {
+    return 'Export metadata is unavailable in this snapshot. Reimport the Lightroom catalog to refresh it.';
+  }
+  if (config.metric === 'median_file_size_mb' && noValues && !empty) return 'No recorded source file sizes for this selection.';
+  if (config.metric.startsWith('median_edit_seconds_') && noValues) {
+    return 'No photos have enough recorded Develop history for this estimate.';
+  }
+  if (empty && (config.breakdownDim === 'develop_tool_actions' || config.xDim === 'develop_tool_actions')) {
+    return 'No Develop tool history for this selection. Reimport older snapshots to add available history.';
+  }
+  if (empty && config.xDim === 'exposure_compensation_thirds') return 'No recorded exposure compensation readings.';
+  if (empty && config.xDim === 'nonzero_compensation_thirds') return 'No recorded readings outside the zero bin.';
+}
+
 // Preview and saved cards must agree about which groups are plotted.
 // Keep map rendering in the map card so changing modes preserves its camera.
 export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme) {
@@ -22,10 +48,14 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter]);
 
   const empty = config.chartType === 'heatmap' ? !heatCells.length : !rows.length;
-  const emptyMessage = issue ?? (loading ? undefined : empty ? 'No matching data'
-    : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined);
+  const measurements = config.chartType === 'heatmap' ? heatCells : rows;
+  const emptyMessage = issue ?? (loading ? undefined
+    : measurementMessage(config, empty, measurements.every(row => row.metric_val === null))
+      ?? (empty ? 'No matching data'
+        : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
+  const note = measurementNote(config);
   const summary = scatter ? scatterSummary(config, rows, media)
     : table ? `${pagination.total.toLocaleString()} rows`
-    : map ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote;
+    : map ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote + (note ? ` · ${note}` : '');
   return { ...data, scatter, table, map, option, summary, emptyMessage };
 }

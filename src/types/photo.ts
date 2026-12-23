@@ -196,6 +196,8 @@ export type DimensionKey =
   | 'shutter_bucket'
   | 'iso_bucket'
   | 'exposure_compensation'
+  | 'exposure_compensation_thirds'
+  | 'nonzero_compensation_thirds'
   | 'exposure_program'
   | 'metering_mode'
   | 'country'
@@ -214,6 +216,7 @@ export type DimensionKey =
   | 'orientation'
   | 'edit_status'
   | 'edit_state'
+  | 'develop_tool_actions'
   | 'merge_type'
   | 'retouch_type'
   | 'enhance_type'
@@ -235,6 +238,7 @@ export type MetricKey =
   | 'cumulative'
   | 'pick_rate'
   | 'rated_3_plus_rate'
+  | 'recorded_export_rate'
   | 'edited_rate'
   | 'avg_iso'
   | 'median_iso'
@@ -245,6 +249,10 @@ export type MetricKey =
   | 'avg_crop_factor'
   | 'distinct_days'
   | 'total_file_size_mb'
+  | 'median_file_size_mb'
+  | 'median_edit_seconds_60'
+  | 'median_edit_seconds_120'
+  | 'median_edit_seconds_300'
   | 'total_megapixels';
 
 export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc' | 'frequency_desc' | 'frequency_asc';

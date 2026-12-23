@@ -55,7 +55,7 @@ export function formatScatterValue(metric: MetricKey, value: number | null | und
   switch (unit) {
     case '%': case '×': return `${number}${unit}`;
     case 'f/': return `f/${number}`;
-    case 'mm': case 'MP': case 'MB': return `${number} ${unit}`;
+    case 'mm': case 'MP': case 'MB': case 's': return `${number} ${unit}`;
     default: return number;
   }
 }
@@ -66,10 +66,13 @@ export function scatterAxisCoverage(
   const metric = axis === 'x' ? config.metric : config.yMetric ?? 'count';
   const eligible = axis === 'x' ? row.eligible_count : row.eligible_y_count;
   const denominator = axis === 'x' ? row.denominator_count : row.denominator_y_count;
-  const entries = row.row_count.toLocaleString();
-  const unit = countUnit(config, media);
+  const entries = (denominator ?? row.row_count).toLocaleString();
+  const unit = countUnit({ ...config, metric }, media);
   if (metric === 'crop_rate') return `${row.cropped_count?.toLocaleString() ?? '0'} of ${entries} ${unit} cropped`;
   if (metric === 'avg_frame_retained_pct') return cropMeasurementDetail(row);
+  if (metric === 'recorded_export_rate' && eligible !== undefined) {
+    return `${eligible.toLocaleString()} of ${entries} ${unit} with a recorded export`;
+  }
   if (eligible !== undefined) return `${eligible.toLocaleString()} of ${entries} ${unit} ${metric === 'distinct_days' ? 'dated' : 'measured'}`;
   if (denominator !== undefined) return `${denominator.toLocaleString()} ${unit} in group`;
   return '';

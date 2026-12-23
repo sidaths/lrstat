@@ -31,8 +31,8 @@ import {
   LENS_SPEED_ORDER,
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
-import { membershipUnit, populationDetail, stackShareRows } from './metricPresentation';
-import { countPercentage, formatStorageMb, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
+import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, formatStorageMb, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
@@ -838,6 +838,8 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   shutter_bucket: ['shutter speed bucket', 'shutter speed buckets'],
   iso_bucket: ['ISO bucket', 'ISO buckets'],
   exposure_compensation: ['compensation group', 'compensation groups'],
+  exposure_compensation_thirds: ['third-stop bin', 'third-stop bins'],
+  nonzero_compensation_thirds: ['third-stop bin', 'third-stop bins'],
   exposure_program: ['exposure program', 'exposure programs'],
   metering_mode: ['metering mode', 'metering modes'],
   country: ['country', 'countries'],
@@ -856,6 +858,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   orientation: ['orientation', 'orientations'],
   edit_status: ['edit status', 'edit statuses'],
   edit_state: ['develop state', 'develop states'],
+  develop_tool_actions: ['tool-action band', 'tool-action bands'],
   merge_type: ['photo merge', 'photo merges'],
   retouch_type: ['retouch tool', 'retouch tools'],
   enhance_type: ['AI enhance mode', 'AI enhance modes'],
@@ -2084,6 +2087,7 @@ const DEFAULT_BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly strin
   aperture_35mm_bucket: APERTURE_BUCKET_ORDER,
   iso_bucket: ISO_BUCKET_ORDER,
   exposure_compensation: COMPENSATION_ORDER,
+  develop_tool_actions: DEVELOP_TOOL_ACTION_BUCKETS,
   shutter_bucket: SHUTTER_BUCKET_ORDER,
   lens_speed_class: LENS_SPEED_ORDER,
   lens_focal_class: LENS_FOCAL_CLASS_ORDER,
@@ -2120,6 +2124,9 @@ function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((name: str
   };
   if (dimension === 'year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
   if (dimension === 'hour') return name => Number(HOUR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  if (dimension === 'exposure_compensation_thirds' || dimension === 'nonzero_compensation_thirds') {
+    return name => Number.isFinite(Number(name)) ? Number(name) : UNRANKED_SERIES;
+  }
   if (dimension === 'last_export_date') return name => {
     const timestamp = Date.parse(name);
     return Number.isFinite(timestamp) ? timestamp : UNRANKED_SERIES;
@@ -2312,6 +2319,9 @@ export function buildSeriesOption(
   }
 
   const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
+  const showFlagCoverage = config.chartType === 'bar' && config.xDim === 'pick_label' &&
+    seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || config.metric.startsWith('median_edit_seconds_'));
+  const flagCoverage = showFlagCoverage ? new Map(rows.map(row => [row.x_val, row])) : null;
 
   const series: SeriesOption[] = seriesNames.map((name) => ({
     name,
@@ -2322,6 +2332,20 @@ export function buildSeriesOption(
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
     triggerLineEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
+    ...(flagCoverage && {
+      label: {
+        show: true,
+        position: 'top' as const,
+        color: tc.text,
+        fontSize: 11,
+        formatter: ({ dataIndex }: { dataIndex: number }) => {
+          const row = flagCoverage.get(orderedCategories[dataIndex]);
+          return row?.metric_val != null
+            ? `${formatTooltipNumber(row.metric_val)}${ySuffix}\n${populationValue(row)}` : '';
+        },
+      },
+      labelLayout: { hideOverlap: true },
+    }),
     data: orderedCategories.map((cat) => {
       const raw = lookup.get(seriesCellKey(cat, name));
       // ECharts uses '-' for an empty observation. A missing group only
@@ -2498,7 +2522,7 @@ export function buildSeriesOption(
         ? computeHeatmapLeftLayout(orderedCategories, containerWidth).left
         : isHorizontal ? 140 : 52,
       right: isHorizontal && unit === 'MB' ? 32 : 18,
-      top: markers.length ? 30 : 18,
+      top: showFlagCoverage ? 45 : markers.length ? 30 : 18,
       bottom: gridBottom,
     },
     xAxis: isHorizontal

@@ -30,6 +30,7 @@ export const MEDIA_NOUNS: Record<MediaFilter, string> = {
 };
 
 export function countUnit(config: Context, media: MediaFilter) {
+  if (config.metric === 'median_file_size_mb') return 'source files';
   return membershipUnit(config) ?? MEDIA_NOUNS[media].toLowerCase();
 }
 
@@ -76,6 +77,8 @@ function capitalize(value: string) {
 
 export function countLabel(config: Context, media: MediaFilter) {
   const kind = METRIC_DEFINITIONS[config.metric]?.kind;
+  if (config.metric === 'recorded_export_rate') return 'With recorded export';
+  if (config.metric === 'median_file_size_mb') return 'Source files measured';
   if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
     return `${capitalize(countUnit(config, media))} measured`;
   }
@@ -115,9 +118,13 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   // a perfect rate over an entire trip. Each group's row count is its base.
   const groupedRate = METRIC_DEFINITIONS[config.metric]?.kind === 'rate' &&
     config.chartType !== 'world_map' && config.chartType !== 'heatmap';
-  if (!groupedRate && !membershipUnit(config) && row.denominator_count === undefined &&
+  const showMeasuredCount = config.metric === 'median_file_size_mb' || config.metric.startsWith('median_edit_seconds_');
+  if (!groupedRate && !showMeasuredCount && !membershipUnit(config) && row.denominator_count === undefined &&
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
-  const singular = (row.denominator_count ?? row.row_count) === 1;
-  return `${populationValue(row)} ${singular ? unit.slice(0, -1) : unit}${measured ? ' measured' : ''}`;
+  const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;
+  if (config.metric === 'recorded_export_rate') {
+    return measured ? `${populationValue(row)} ${noun} with a recorded export` : 'Export metadata unavailable';
+  }
+  return `${populationValue(row)} ${noun}${measured ? ' measured' : ''}`;
 }

@@ -24,7 +24,7 @@ import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
-  CROPPED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
+  CROPPED_COUNT_SQL, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
@@ -449,6 +449,17 @@ export function buildCleanupViewSql(
     ? 'CASE WHEN p.source_file_id > 0 AND p.file_size_bytes > 0 THEN p.file_size_bytes END'
     : 'NULL::BIGINT';
   const lastExport = raw?.has('last_export_time') ? 'TRY_CAST(p.last_export_time AS DATE)' : 'NULL::DATE';
+  const recordedExport = raw?.has('last_export_time') ? `${lastExport} IS NOT NULL` : 'NULL::BOOLEAN';
+  const developToolSteps = raw?.has('develop_history_steps') && raw.has('develop_history_tool_steps')
+    ? 'CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.develop_history_tool_steps END'
+    : 'NULL::INTEGER';
+  const editTiming = [60, 120, 300].map(gap => {
+    const column = `develop_history_seconds_${gap}`;
+    const value = raw?.has('develop_history_steps') && raw.has(column)
+      ? `CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.${column} END`
+      : 'NULL::DOUBLE';
+    return `${value} AS ${column}`;
+  });
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   // As in canRenameCountry, never alias a missing spelling or a pattern
   // result stripped to Unknown. A deliberate replacement label survives.
@@ -498,6 +509,9 @@ SELECT
   ${sourceFile} AS source_file_id,
   ${fileSize} AS file_size_bytes,
   ${lastExport} AS last_export_date,
+  ${recordedExport} AS recorded_export,
+  ${developToolSteps} AS develop_history_tool_steps,
+  ${editTiming.join(',\n  ')},
   ${raw?.has('xmp_exposure_bias_ev') ? 'p.xmp_exposure_bias_ev' : 'NULL::DOUBLE'} AS exposure_bias_ev,
   ${raw?.has('xmp_exposure_program') ? 'p.xmp_exposure_program' : 'NULL::INTEGER'} AS exposure_program,
   ${raw?.has('xmp_metering_mode') ? 'p.xmp_metering_mode' : 'NULL::INTEGER'} AS metering_mode,
@@ -838,6 +852,7 @@ export interface DimensionSpec {
   unnestAlias?: string;
   unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits';
   unknownFilterExpr?: string;
+  populationFilterExpr?: string;
 }
 
 const LENS_BRAND_SOURCE_LABELS: Record<LensSource, string> = {
@@ -1048,6 +1063,19 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: buildBucketSortCase(alias, COMPENSATION_ORDER),
         unknownFilterExpr: 'exposure_bias_ev IS NOT NULL',
       };
+    case 'exposure_compensation_thirds':
+    case 'nonzero_compensation_thirds': {
+      const reading = 'exposure_bias_ev IS NOT NULL AND isfinite(exposure_bias_ev)';
+      const thirds = 'ROUND(exposure_bias_ev * 3)';
+      return {
+        selectExpr: `CASE WHEN NOT (${reading}) THEN 'Unknown' WHEN ${thirds} = 0 THEN '0'
+          ELSE printf('%+.2f', ${thirds} / 3.0) END`,
+        orderExpr: `TRY_CAST(${alias} AS DOUBLE)`,
+        unknownFilterExpr: reading,
+        populationFilterExpr: dim === 'nonzero_compensation_thirds'
+          ? `NOT (${reading}) OR ${thirds} != 0` : undefined,
+      };
+    }
     case 'exposure_program':
       return sourceDimension(dim, alias, EXPOSURE_PROGRAMS);
     case 'metering_mode':
@@ -1142,6 +1170,17 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: `${alias}`,
         unknownFilterExpr: "orientation != 'Unknown'",
       };
+    case 'develop_tool_actions':
+      return {
+        selectExpr: `CASE
+          WHEN develop_history_tool_steps = 0 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[0]}'
+          WHEN develop_history_tool_steps BETWEEN 1 AND 4 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[1]}'
+          WHEN develop_history_tool_steps BETWEEN 5 AND 19 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[2]}'
+          WHEN develop_history_tool_steps >= 20 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[3]}'
+          ELSE 'Unknown' END`,
+        orderExpr: buildBucketSortCase(alias, DEVELOP_TOOL_ACTION_BUCKETS),
+        unknownFilterExpr: 'develop_history_tool_steps >= 0',
+      };
     case 'edit_status':
       return {
         selectExpr: `CASE
@@ -1223,6 +1262,8 @@ function buildFromWithUnnest(
   extraConditions: string[],
   preserveEmptyList?: string
 ): string {
+  const population = specs.flatMap(spec => spec.populationFilterExpr ? [spec.populationFilterExpr] : []);
+  const conditions = [...extraConditions, ...[...new Set(population)].map(condition => `(${condition})`)];
   const unnestCols = new Map<string, string>();
   for (const s of specs) {
     if (s.unnestColumn && s.unnestAlias) {
@@ -1239,7 +1280,7 @@ function buildFromWithUnnest(
       const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
       source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
     }
-    return `FROM ${source}${extraConditions.length ? ` WHERE ${extraConditions.join(' AND ')}` : ''}`;
+    return `FROM ${source}${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''}`;
   }
 
   const from = 'FROM photos_clean';
@@ -1247,7 +1288,7 @@ function buildFromWithUnnest(
   if (whereSql) {
     allConds.push(whereSql.replace(/^WHERE\s+/i, ''));
   }
-  allConds.push(...extraConditions);
+  allConds.push(...conditions);
   return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
 }
 
@@ -1387,9 +1428,10 @@ function measurementMedianSql(
 // COUNT(column) follows the same NULL rules as the measurement aggregate.
 // Keep COUNT(*) separately so an entirely unmeasured group is still visible.
 function eligibleCountSql(metric: MetricKey): string {
-  const { kind, inputs } = METRIC_DEFINITIONS[metric];
-  return kind === 'measurement' || kind === 'sum' || metric === 'total_file_size_mb'
-    ? `, COUNT(${inputs[0]}) AS eligible_count` : '';
+  const { kind, inputs, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
+  const count = explicitCount ?? (kind === 'measurement' || kind === 'sum' || metric === 'total_file_size_mb'
+    ? `COUNT(${inputs[0]})` : null);
+  return count ? `, ${count} AS eligible_count` : '';
 }
 
 // Reuse the denominator from the percentage expression, including the
@@ -1411,13 +1453,17 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
   const requestedSize = config.minGroupSize ?? 1;
   const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
   const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
-    const { kind, inputs } = METRIC_DEFINITIONS[metric];
+    const { kind, inputs, rowCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
     const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
     const denominator = axis === 'x' ? 'denominator_count' : 'denominator_y_count';
     if (metric === 'cropped_count') return [];
     if (metric === 'avg_frame_retained_pct') return [
       `${MEASURED_CROPS_SQL} AS ${eligible}`,
       `${CROPPED_COUNT_SQL} AS ${denominator}`,
+    ];
+    if (explicitCount) return [
+      `${explicitCount} AS ${eligible}`,
+      `${rowCountSql ?? 'COUNT(*)'} AS ${denominator}`,
     ];
     if (kind === 'measurement' || kind === 'sum' || kind === 'distinct') return [
       `COUNT(${inputs[0]}) AS ${eligible}`,
@@ -1469,7 +1515,7 @@ export function buildExplorerQuery(
     : '';
   const whereSql = buildWhereClause(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
-  const { kind, inputs } = METRIC_DEFINITIONS[config.metric];
+  const { kind, inputs, rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
   const measurement = medianAxis(config) === 'y' ? inputs[0] : undefined;
   const eligibleCount = eligibleCountSql(config.metric);
@@ -1527,7 +1573,7 @@ WITH ${readings}agg AS (
   SELECT
     ${measurement ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${metricExpr} AS metric_val,
-    COUNT(*) AS row_count${eligibleCount}
+    ${rowCountSql} AS row_count${eligibleCount}
   ${measurement ? 'FROM readings' : fromSql}
   GROUP BY 1
 )`;
@@ -1640,7 +1686,7 @@ ${pageLimit}
       ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM raw_base)'
       : 'raw_base';
     const xTotalsCte = `x_totals AS (
-  SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
+  SELECT x_val, ${rowCountSql} AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
 )`;
@@ -1699,7 +1745,7 @@ ${remainderLabelCtes(config.breakdownDim)}`;
     ranked = sortByValue ? `
 ${breakdownCtes},
 x_totals AS (
-  SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
+  SELECT x_val, ${rowCountSql} AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
 )` : breakdownCtes;
@@ -1717,7 +1763,7 @@ SELECT
       ? percentageSql('COUNT(*)', withinX)
       : metricExpr
   } AS metric_val,
-  CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
+  CAST(${rowCountSql} AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
 FROM bucketed b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
@@ -1859,7 +1905,7 @@ SELECT
   ${xSpec.selectExpr} AS x_val,
   ${ySpec.selectExpr} AS y_val,
   ${metricExpr} AS metric_val,
-  COUNT(*) AS row_count${eligibleCountSql(metric)}${denominatorSql(metric, gridTotal)}
+  ${METRIC_DEFINITIONS[metric].rowCountSql ?? 'COUNT(*)'} AS row_count${eligibleCountSql(metric)}${denominatorSql(metric, gridTotal)}
 ${fromSql}
 GROUP BY 1, 2
 ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, ${ySpec.orderExpr} ASC NULLS LAST

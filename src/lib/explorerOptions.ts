@@ -140,6 +140,14 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
         value: 'exposure_compensation', label: 'Exposure Compensation', keywords: ['bias', 'ev', 'stops', 'xmp'],
         description: 'Negative, zero or positive compensation at capture',
       },
+      {
+        value: 'exposure_compensation_thirds', label: 'Exposure Compensation (⅓ EV)', keywords: ['bias', 'stops', 'xmp'],
+        description: 'Recorded compensation rounded to the nearest third of a stop',
+      },
+      {
+        value: 'nonzero_compensation_thirds', label: 'Nonzero Compensation (⅓ EV)', keywords: ['bias', 'stops', 'xmp'],
+        description: 'Recorded compensation in third-stop bins, excluding the zero bin',
+      },
       { value: 'exposure_program', label: 'Exposure Program', keywords: ['manual', 'priority', 'mode', 'xmp'] },
       { value: 'metering_mode', label: 'Metering Mode', keywords: ['spot', 'pattern', 'average', 'xmp'] },
     ],
@@ -180,6 +188,10 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'edit_status', label: 'Edit Status', keywords: ['edited', 'unedited'] },
       { value: 'edit_state', label: 'Develop State', keywords: ['adjusted', 'reset', 'untouched'] },
+      {
+        value: 'develop_tool_actions', label: 'Develop Tool Actions', keywords: ['history', 'intensity', 'edits'],
+        description: 'Recognized Develop tool actions outside likely batches, per photo with a history summary',
+      },
       { value: 'merge_type', label: 'Photo Merge (HDR/Pano)', keywords: ['hdr', 'panorama', 'stitch'] },
       { value: 'retouch_type', label: 'Retouch / Generative Tool', keywords: ['heal', 'clone', 'generative'] },
       { value: 'enhance_type', label: 'AI Enhance / Denoise', keywords: ['denoise', 'super resolution'] },
@@ -251,6 +263,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         ...metricOption('total_file_size_mb', ['storage', 'bytes', 'disk', 'total']),
         description: 'Sum of known catalog sizes, counting each source file once per group',
       },
+      {
+        ...metricOption('median_file_size_mb', ['storage', 'bytes', 'typical', 'extension']),
+        description: 'Median of known catalog sizes, counting each source file once per group',
+      },
     ],
   },
   {
@@ -259,6 +275,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     options: [
       metricOption('pick_rate', ['flag', 'picked', 'selection']),
       metricOption('rated_3_plus_rate', ['stars', 'rating', 'rate']),
+      {
+        ...metricOption('recorded_export_rate', ['output', 'delivery', 'share']),
+        description: 'Share of matching items with a recorded last export date',
+      },
     ],
   },
   {
@@ -282,6 +302,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         ...metricOption('edited_rate', ['adjusted', 'develop', 'share', 'percent']),
         description: 'Share of matching entries marked edited in Lightroom',
       },
+      ...(['median_edit_seconds_60', 'median_edit_seconds_120', 'median_edit_seconds_300'] as const).map(metric => ({
+        ...metricOption(metric, ['history', 'duration', 'timing']),
+        description: 'Median among photos with enough recorded history to estimate a duration at this maximum gap',
+      })),
     ],
   },
 ];

@@ -2,6 +2,7 @@ import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import { CROP_SCATTER_CONFIG } from './scatterConfig';
 import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
+import { dashboardViews } from './chartViews';
 import { explorerPanelKey } from './urlState';
 
 export interface ExplorerPreset {
@@ -67,6 +68,31 @@ const PICKS_BY_HOUR: ExplorerViewConfig = {
   topN: 24,
   sortOrder: 'dim_asc',
   hideUnknown: true,
+};
+
+const EXPORT_RATE_BY_FLAG: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG,
+  chartType: 'bar',
+  xDim: 'pick_label',
+  breakdownDim: 'none',
+  metric: 'recorded_export_rate',
+  topMode: 'all',
+};
+
+const EDIT_ACTIONS_BY_FLAG: ExplorerViewConfig = {
+  ...EXPORT_RATE_BY_FLAG,
+  chartType: 'stacked_bar_100',
+  breakdownDim: 'develop_tool_actions',
+  metric: 'count',
+  topN: 4,
+  seriesOrder: 'dim_asc',
+};
+
+const EXPOSURE_THIRDS: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG,
+  chartType: 'bar',
+  xDim: 'exposure_compensation_thirds',
+  breakdownDim: 'none',
 };
 
 export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
@@ -620,6 +646,60 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
           PICKS_BY_HOUR,
         ],
       },
+    },
+  },
+  {
+    label: 'Recorded Export Rate by Flag',
+    config: dashboardViews([
+      { label: 'By Flag', config: EXPORT_RATE_BY_FLAG },
+      {
+        label: 'By Capture Year',
+        config: { ...EXPORT_RATE_BY_FLAG, xDim: 'year', breakdownDim: 'pick_label', seriesOrder: 'dim_asc' },
+      },
+    ]),
+  },
+  {
+    label: 'Develop Intensity by Flag',
+    config: dashboardViews([
+      { label: 'Tool Actions', config: EDIT_ACTIONS_BY_FLAG },
+      ...([
+        [1, 'median_edit_seconds_60'],
+        [2, 'median_edit_seconds_120'],
+        [5, 'median_edit_seconds_300'],
+      ] as const).map(([minutes, metric]) => ({
+        label: `Median · ${minutes} min gap`,
+        config: { ...EXPORT_RATE_BY_FLAG, metric },
+      })),
+    ]),
+  },
+  {
+    label: 'Exposure Compensation in Third Stops',
+    config: dashboardViews([
+      { label: 'All Readings', config: EXPOSURE_THIRDS },
+      {
+        label: 'Without Zero Bin',
+        config: { ...EXPOSURE_THIRDS, xDim: 'nonzero_compensation_thirds' },
+      },
+    ]),
+  },
+  {
+    label: 'Orientation Mix by Capture Year',
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG,
+      breakdownDim: 'orientation',
+      topN: 4,
+      showUnknownBreakdown: true,
+    },
+  },
+  {
+    label: 'Median File Size by Extension',
+    config: {
+      ...EXPORT_RATE_BY_FLAG,
+      chartType: 'hbar',
+      xDim: 'file_extension',
+      metric: 'median_file_size_mb',
+      sortOrder: 'metric_desc',
+      hideUnknown: false,
     },
   },
 ];

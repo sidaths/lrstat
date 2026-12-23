@@ -62,7 +62,9 @@ export function ExplorerTable({
                   </td>
                   {showSeries && <td>{row.series_val}</td>}
                   <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
-                  {!isCount && <td className="num">{populationValue(row)}</td>}
+                  {!isCount && <td className="num">{
+                    config.metric === 'recorded_export_rate' && row.metric_val === null ? '—' : populationValue(row)
+                  }</td>}
                 </tr>
               );
             })}

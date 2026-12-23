@@ -275,7 +275,7 @@ export interface PopulationCounts {
 
 function populationCounts(row: PopulationCounts): PopulationCounts {
   const counts: PopulationCounts = { row_count: Number(row.row_count) };
-  if (row.eligible_count !== undefined) counts.eligible_count = Number(row.eligible_count);
+  if (row.eligible_count != null) counts.eligible_count = Number(row.eligible_count);
   if (row.denominator_count !== undefined) counts.denominator_count = Number(row.denominator_count);
   return counts;
 }
@@ -310,7 +310,7 @@ function explorerRow(row: ExplorerSqlRow): ExplorerRow {
   if (row.metric_y_val !== undefined) {
     result.metric_y_val = row.metric_y_val === null ? null : Number(row.metric_y_val);
     for (const key of ['eligible_y_count', 'denominator_y_count', 'cropped_count', 'measured_crops'] as const) {
-      if (row[key] !== undefined) result[key] = Number(row[key]);
+      if (row[key] != null) result[key] = Number(row[key]);
     }
   }
   return result;
