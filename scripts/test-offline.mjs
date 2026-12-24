@@ -520,6 +520,22 @@ test('rapid arrow presses keep the visible charts mounted during a transition', 
   assert.equal(await track.locator('.carousel-slide:has(canvas)').count(), 3);
 });
 
+test('a cold link to Explorer loads the calendar renderer and exports its chart', async t => {
+  const { page, blocked } = await localPage(t);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin + '/#/explorer?sample=1&e.type=calendar');
+  const calendar = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await calendar.locator('.activity-calendar-month canvas').first().waitFor();
+  const [png] = await Promise.all([
+    page.waitForEvent('download'),
+    calendar.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' }).click(),
+  ]);
+  assert.ok((await readFile(await png.path())).length > 5000);
+  assert.deepEqual(blocked, []);
+  assert.deepEqual(errors, []);
+});
+
 test('both welcome maps share a small atlas and leave detailed geometry for Travel', async t => {
   const { page, count, button, paths, blocked } = await localPage(t);
   await page.emulateMedia({ reducedMotion: 'reduce' });

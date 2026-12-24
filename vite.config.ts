@@ -10,14 +10,16 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          includeDependenciesRecursively: false,
+          // Keep large libraries cacheable across changes to the app. Limit
+          // charts and icons to what the welcome screen actually imports.
           groups: [
-            { name: 'vendor-echarts', test: /[\\/]node_modules[\\/](echarts|zrender)[\\/]/ },
-            { name: 'vendor-maplibre', test: /[\\/]node_modules[\\/]maplibre-gl[\\/]/ },
-            { name: 'vendor-duckdb', test: /[\\/]node_modules[\\/]@duckdb[\\/]duckdb-wasm[\\/]/ },
-            { name: 'vendor-arrow', test: /[\\/]node_modules[\\/](apache-arrow|flatbuffers|tslib)[\\/]/ },
             { name: 'vendor-react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
-            { name: 'vendor-icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/ },
+            { name: 'vendor-echarts', test: /[\\/]node_modules[\\/](echarts|zrender)[\\/]/, tags: ['$initial'] },
+            { name: 'vendor-icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/, tags: ['$initial'] },
+            { name: 'vendor-maplibre', test: /[\\/]node_modules[\\/]maplibre-gl[\\/]/ },
+            // Group the lazy entry with its dependencies, including Arrow
+            // and the two worker URLs. Only the selected worker is fetched.
+            { name: 'vendor-duckdb', test: /[\\/]src[\\/]lib[\\/]duckdbBrowser\.ts$/ },
           ],
         },
       },
