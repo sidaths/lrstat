@@ -1,10 +1,27 @@
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { readBuildVersion } from './scripts/build-version.mjs';
 
+// Vite checks each path in DuckDB's prebuilt worker maps. Report the
+// missing sources once per worker, without disabling source maps or
+// changing how Vite validates paths.
+const duckdbWorkerWarnings: Plugin = {
+  name: 'lrstat:duckdb-worker-warnings',
+  apply: 'serve',
+  configResolved({ logger }) {
+    const warnOnce = logger.warnOnce.bind(logger);
+    const outside = /[/\\]@duckdb[/\\]+duckdb-wasm[/\\]+dist[/\\]+(duckdb-browser-(?:eh|mvp)\.worker\.js)" points to a source file outside its package:/;
+    logger.warnOnce = (message, options) => {
+      const worker = outside.exec(message)?.[1];
+      warnOnce(worker ? `Sourcemap for ${worker} references files outside its package.` : message, options);
+    };
+  },
+};
+
 export default defineConfig({
   define: { __LRSTAT_BUILD__: JSON.stringify(readBuildVersion()) },
-  plugins: [react()],
+  plugins: [react(), duckdbWorkerWarnings],
   build: {
     target: 'esnext',
     rolldownOptions: {
@@ -29,6 +46,8 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
+    // The tile worker otherwise triggers another optimization on first use.
+    include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'],
     exclude: ['@journeyapps/wa-sqlite', '@duckdb/duckdb-wasm'],
   },
   test: {

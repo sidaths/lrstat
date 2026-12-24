@@ -48,7 +48,6 @@ before(async () => {
       cacheDir: join(cache, client || 'unconfigured'),
       define: { 'import.meta.env.VITE_GOOGLE_CLIENT_ID': JSON.stringify(client) },
       server: { host: '127.0.0.1', port: 0, hmr: false },
-      optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
     });
     await server.listen();
     return server;
