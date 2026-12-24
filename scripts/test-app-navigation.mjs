@@ -374,12 +374,15 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
   await button(page, 'Chart Type').click();
   await page.getByPlaceholder('Search chart types...').fill('calendar');
   await page.getByRole('option', { name: 'Calendar', exact: true }).click();
-  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  // Exercise a wrapped Board title even on systems with narrow fonts.
+  const boardTitle = 'Daily Activity Calendar';
+  const boardCard = page.getByRole('region', { name: boardTitle, exact: true });
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true }).or(boardCard);
   const measure = card.getByRole('group', { name: 'Activity', exact: true });
   const measureNames = ['Captures', 'Develop Actions', 'Exports'];
   const csv = card.getByRole('button', { name: 'Download calendar data as CSV' });
   const png = card.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' });
-  const checkMeasure = async wide => assert.ok(await measure.evaluate((group, wide) => {
+  const measureLayout = () => measure.evaluate(group => {
     const header = group.closest('.card-header');
     const plot = group.getBoundingClientRect();
     const title = header.querySelector('.card-title').getBoundingClientRect();
@@ -388,13 +391,24 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
     const funnel = header.querySelector('.activity-calendar-filter').getBoundingClientRect();
     const captures = names[0].getBoundingClientRect();
     const midpoint = rect => rect.top + rect.height / 2;
-    return names.every(name => name.scrollWidth <= name.clientWidth)
-      && funnel.right <= captures.left && captures.left - funnel.right <= 8
-      && Math.abs(midpoint(funnel) - midpoint(captures)) <= 2
-      && plot.right <= header.getBoundingClientRect().right + 1
-      && Math.abs(midpoint(title) - midpoint(actions)) <= 2
-      && (!wide || Math.abs(midpoint(title) - midpoint(plot)) <= 2);
-  }, wide), 'Activity buttons fit with the title and chart actions');
+    return {
+      labelsFit: names.every(name => name.scrollWidth <= name.clientWidth),
+      gap: captures.left - funnel.right,
+      funnelOffset: Math.abs(midpoint(funnel) - midpoint(captures)),
+      overflow: plot.right - header.getBoundingClientRect().right,
+      actionOffset: Math.abs(midpoint(title) - midpoint(actions)),
+      measureOffset: Math.abs(midpoint(title) - midpoint(plot)),
+    };
+  });
+  const checkMeasure = async wide => {
+    const { labelsFit, gap, funnelOffset, overflow, actionOffset, measureOffset } = await measureLayout();
+    assert.ok(labelsFit, 'Activity button labels fit');
+    assert.ok(gap >= 0 && gap <= 8, `Funnel to Captures gap is ${gap}px`);
+    assert.ok(funnelOffset <= 2, `Funnel and Captures centres differ by ${funnelOffset}px`);
+    assert.ok(overflow <= 1, `Activity buttons overflow the header by ${overflow}px`);
+    assert.ok(actionOffset <= 2, `Calendar title and action centres differ by ${actionOffset}px`);
+    if (wide) assert.ok(measureOffset <= 2, `Title and Activity centres differ by ${measureOffset}px`);
+  };
   const download = async action => {
     const pending = page.waitForEvent('download');
     await action.click();
@@ -509,21 +523,23 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
   await button(measure, 'Captures').click();
   await page.reload();
   await hours.waitFor();
-  await saveToBoard(page, 'Activity Calendar');
+  await page.getByRole('textbox', { name: 'Card title' }).fill(boardTitle);
+  await saveToBoard(page, boardTitle);
   await link(page, 'Custom Board').click();
+  await boardCard.waitFor();
   await hours.waitFor();
   await checkMeasure(false);
   await page.setViewportSize({ width: 1280, height: 844 });
   await breadcrumb.getByRole('button', { name: period.slice(0, 4), exact: true }).click();
   assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 340 });
-  await card.getByRole('button', { name: 'Switch Activity Calendar to full height' }).click();
-  await card.getByRole('button', { name: 'Switch Activity Calendar to 1/2 height' }).waitFor();
+  await card.getByRole('button', { name: `Switch ${boardTitle} to full height` }).click();
+  await card.getByRole('button', { name: `Switch ${boardTitle} to 1/2 height` }).waitFor();
   assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 700 });
   await card.getByRole('button', { name: 'Latest', exact: true }).click();
   await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().click();
   await hours.waitFor();
   assert.ok((await hours.boundingBox()).height >= 700, 'The hour plot expands on a full-height Board card');
-  await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
+  await card.getByRole('button', { name: `Open ${boardTitle} in Chart Explorer` }).click();
   await hours.waitFor();
   assert.match(hash(page), new RegExp(`e.period=${period}`));
 });

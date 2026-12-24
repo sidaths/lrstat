@@ -366,6 +366,11 @@
     --filter-size: 44px;
   }
 
+  /* The toolbar has its own row here. Centre the actions on wrapped titles. */
+  .activity-calendar-card > .card-header.has-toolbar {
+    align-items: center;
+  }
+
   .activity-calendar-card > .card-header .card-heading {
     display: contents;
   }
