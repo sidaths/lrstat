@@ -3,18 +3,13 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
-import { GlobalFilterBar } from './components/GlobalFilterBar';
 import type { FilterSelectionDialogKind } from './components/FilterBarLayout';
 import { ImportDialog } from './components/ImportDialog';
-import { ViewLinkDialog } from './components/ViewLinkDialog';
-import { SavedFiltersDialog } from './components/SavedFiltersDialog';
-import { SelectionComparisonDialog } from './components/SelectionComparisonDialog';
-import { CatalogInfoDialog } from './components/CatalogInfoDialog';
 import { WorkspaceRecoveryBanner } from './components/WorkspaceRecoveryBanner';
 import { WelcomeView } from './components/WelcomeView';
-import { OverviewDashboard } from './components/dashboards/OverviewDashboard';
 import { useCloudStorage } from './lib/cloudStorage/useCloudStorage';
-import { createEmptyFilterOptions, duckdbEngine, type FilterOptions } from './lib/duckdbEngine';
+import type { FilterOptions } from './lib/duckdbEngine';
+import { catalogGearSource } from './lib/catalogAnalytics';
 import { useCatalogSession } from './lib/useCatalogSession';
 import type { CatalogFile } from './lib/catalogSources';
 import { useNavigationState } from './lib/useNavigationState';
@@ -52,14 +47,20 @@ const PerfDebugPanel = lazy(() =>
   import('./components/PerfDebugPanel').then((m) => ({ default: m.PerfDebugPanel }))
 );
 
-const EMPTY_OPTIONS = createEmptyFilterOptions();
-
 export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
-  const routing = useNavigationState(duckdbEngine);
+  const routing = useNavigationState(catalogGearSource);
   const { state: navigation, navigate, notice, dismissNotice, tabHref } = routing;
   const { tab: activeTab, filters } = navigation;
-  const session = useCatalogSession(routing);
+  const [controls, setControls] = useState<typeof import('./components/catalogControls')>();
+  const session = useCatalogSession(routing, async () => {
+    if (controls) return;
+    try {
+      setControls(await import('./components/catalogControls'));
+    } catch (cause) {
+      throw new Error('Could not load catalog controls. Please try again.', { cause });
+    }
+  });
   const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
   const metadata = catalog?.metadata ?? null;
   const snapshotId = catalog?.id ?? '';
@@ -73,7 +74,6 @@ export function App() {
   }>();
   // Keep menus usable during refresh, but never pair new filters with an old total.
   const currentFacets = facets?.revision === revision ? facets : null;
-  const filterOptions = currentFacets?.options ?? EMPTY_OPTIONS;
   const countsStatus = currentFacets?.filters !== filters ? 'pending'
     : currentFacets.failed ? 'failed' : 'ready';
   const [importOpen, setImportOpen] = useState(false);
@@ -100,7 +100,8 @@ export function App() {
   // The filter bar is hidden during cleanup. Refresh once on return, and
   // discard any query that was started with an older lens assignment.
   useEffect(() => {
-    if (!metadata || inCleanup) return;
+    if (!metadata || !controls || inCleanup) return;
+    const { duckdbEngine, emptyFilterOptions } = controls;
     let cancelled = false;
     async function refresh() {
       if (cancelled) return;
@@ -114,7 +115,7 @@ export function App() {
         console.warn('Failed to refresh faceted filter options:', err);
         setFacets(previous => ({
           revision, filters, failed: true,
-          options: previous?.revision === revision ? previous.options : EMPTY_OPTIONS,
+          options: previous?.revision === revision ? previous.options : emptyFilterOptions,
         }));
       }
     }
@@ -129,7 +130,7 @@ export function App() {
       cancelAnimationFrame(frame);
       cancelled = true;
     };
-  }, [filters, metadata, revision, inCleanup]);
+  }, [controls, filters, metadata, revision, inCleanup]);
 
   function showImport() {
     setIngestError(null);
@@ -261,10 +262,13 @@ export function App() {
     onSelectView: (key, index) => navigate(s => ({ viewSelections: { ...s.viewSelections, [key]: index } })),
   };
 
+  const cleanupPending = !!metadata && !!controls &&
+    Object.values(controls.duckdbEngine.cleanupNeeds).some(ids => ids.size > 0);
+
   return (
     <div className="app-shell">
       <Header
-        cleanupPending={Object.values(duckdbEngine.cleanupNeeds).some(ids => ids.size > 0)}
+        cleanupPending={cleanupPending}
         busy={operation !== null}
         activeTab={activeTab}
         tabHref={tabHref}
@@ -337,7 +341,7 @@ export function App() {
         )}
         {operation === 'boot' ? (
           <CacheBootPanel state={session.bootState} />
-        ) : !metadata ? (
+        ) : !metadata || !controls ? (
           <WelcomeView
             theme={resolvedTheme}
             onOpenImport={showImport}
@@ -375,10 +379,10 @@ export function App() {
               </div>
             )}
             {activeTab !== 'cleanup' && (
-              <GlobalFilterBar
+              <controls.GlobalFilterBar
                 revision={revision}
                 filters={filters}
-                options={filterOptions}
+                options={currentFacets?.options ?? controls.emptyFilterOptions}
                 countsStatus={countsStatus}
                 activeSelectionDialog={selectionDialog}
                 onChange={filters => navigate({ filters })}
@@ -393,7 +397,7 @@ export function App() {
               />
             )}
             {activeTab === 'overview' && (
-              <OverviewDashboard
+              <controls.OverviewDashboard
                 yearCameraMode={navigation.yearCameraMode}
                 onChangeYearCameraMode={yearCameraMode => navigate({ yearCameraMode })}
                 key={revision}
@@ -471,7 +475,7 @@ export function App() {
                 )}
                 {activeTab === 'cleanup' && (
                   <CleanupManagerView
-                    needs={duckdbEngine.cleanupNeeds}
+                    needs={controls.duckdbEngine.cleanupNeeds}
                     field={navigation.cleanup}
                     onChangeField={cleanup => navigate({ cleanup })}
                     key={snapshotId}
@@ -505,11 +509,11 @@ export function App() {
         error={ingestError}
       />
 
-      {viewLinkOpen && (
-        <ViewLinkDialog state={navigation} onClose={() => setViewLinkOpen(false)} />
+      {viewLinkOpen && controls && (
+        <controls.ViewLinkDialog state={navigation} onClose={() => setViewLinkOpen(false)} />
       )}
-      {selectionDialog === 'saved' && metadata && (
-        <SavedFiltersDialog
+      {selectionDialog === 'saved' && metadata && controls && (
+        <controls.SavedFiltersDialog
           selections={workspace.savedSelections ?? []}
           currentFilters={filters}
           onUpdate={(savedSelections, targetSelection) => updatePreferences({ savedSelections, targetSelection })}
@@ -517,8 +521,8 @@ export function App() {
           onClose={() => setSelectionDialog(null)}
         />
       )}
-      {selectionDialog === 'compare' && metadata && (
-        <SelectionComparisonDialog
+      {selectionDialog === 'compare' && metadata && controls && (
+        <controls.SelectionComparisonDialog
           selections={workspace.savedSelections ?? []}
           revision={revision}
           onApply={filters => navigate({ filters })}
@@ -550,16 +554,18 @@ export function App() {
         />
       )}
 
-      <CatalogInfoDialog
-        open={catalogInfoOpen}
-        clearing={operation === 'clear'}
-        onClose={() => setCatalogInfoOpen(false)}
-        metadata={metadata}
-        catalog={catalog ?? undefined}
-        isSampleCatalog={isSampleCatalog}
-        onDownloadParquet={() => void handleDownloadParquet()}
-        onClearSnapshot={() => void handleClearCachedCatalog()}
-      />
+      {controls && (
+        <controls.CatalogInfoDialog
+          open={catalogInfoOpen}
+          clearing={operation === 'clear'}
+          onClose={() => setCatalogInfoOpen(false)}
+          metadata={metadata}
+          catalog={catalog ?? undefined}
+          isSampleCatalog={isSampleCatalog}
+          onDownloadParquet={() => void handleDownloadParquet()}
+          onClearSnapshot={() => void handleClearCachedCatalog()}
+        />
+      )}
 
       {isPerfOverlayEnabled() && (
         <Suspense fallback={null}>

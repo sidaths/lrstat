@@ -8,12 +8,15 @@ import { build, preview } from 'vite';
 import { readBuildVersion } from './build-version.mjs';
 
 const buildVersion = readBuildVersion();
-let browser, server, origin, outDir;
+let browser, server, origin, outDir, controlsPath, analyticsPath;
 before(async () => {
   outDir = await mkdtemp(join(tmpdir(), 'lrstat-offline-'));
   // Check the files a static host actually receives, without Vite dev middleware.
-  const config = { build: { outDir }, logLevel: 'error' };
+  const config = { build: { outDir, manifest: true }, logLevel: 'error' };
   await build(config);
+  const manifest = JSON.parse(await readFile(join(outDir, '.vite/manifest.json'), 'utf8'));
+  controlsPath = '/' + manifest['src/components/catalogControls.ts'].file;
+  analyticsPath = '/' + Object.values(manifest).find(chunk => chunk.name === 'duckdbEngine').file;
   server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
   origin = new URL(server.resolvedUrls.local[0]).origin;
   browser = await chromium.launch({ channel: 'chrome' });
@@ -110,6 +113,44 @@ for (const variant of ['eh', 'mvp']) {
     await checkOverview();
   });
 }
+
+test('the welcome page defers the catalog controls and analytics code until catalog open', async t => {
+  const { page, button, count, paths } = await localPage(t);
+  await page.goto(origin);
+  await page.locator('.carousel-slide[data-active=true] canvas').first().waitFor();
+  assert.ok(!paths.has(controlsPath));
+  assert.ok(!paths.has(analyticsPath));
+
+  const start = button('Try Sample Catalog');
+  await page.route(origin + controlsPath, route => route.abort());
+  await start.click();
+  await page.getByRole('alert').filter({ hasText: /catalog (controls|analytics)/ }).waitFor();
+  assert.ok(!paths.has('/sample.lrstat'));
+  assert.equal(page.workers().length, 0);
+
+  await page.unroute(origin + controlsPath);
+  await start.click();
+  await count.first().waitFor();
+  assert.ok(paths.has(controlsPath));
+  assert.ok(paths.has(analyticsPath));
+});
+
+test('a failed analytics download leaves the cached catalog available on reload', async t => {
+  const { page, count, blocked } = await localPage(t);
+  await page.goto(origin);
+  await page.locator('.welcome-actions button').first().click();
+  await page.locator('input[accept*=".lrcat"]').setInputFiles('public/sample.lrstat');
+  await count.first().waitFor();
+  const moduleUrl = origin + analyticsPath;
+  await page.route(moduleUrl, route => route.abort());
+  await page.reload();
+  await page.getByRole('alert').filter({ hasText: /cached catalog/ }).waitFor();
+  assert.equal(page.workers().length, 0);
+  await page.unroute(moduleUrl);
+  await page.reload();
+  await count.first().waitFor();
+  assert.deepEqual(blocked, []);
+});
 
 test('a failed wrapper request can be retried before starting any worker', async t => {
   const { page, count, button, blocked } = await localPage(t);
