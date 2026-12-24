@@ -563,8 +563,15 @@ test('Explorer Calendar applies or clears just the displayed capture period from
   assert.equal(await background(), 'rgba(0, 0, 0, 0)');
   assert.equal(params().get('country'), 'Italy');
   await page.setViewportSize({ width: 320, height: 844 });
-  const positions = () => card.getByRole('group', { name: 'Activity', exact: true }).evaluate(group =>
-    Array.from(group.querySelectorAll('button'), el => [el.offsetLeft, el.offsetTop]));
+  // The filters above the card can finish reflowing after the resize.
+  // Check that removing the funnel leaves each button in place on the card.
+  const positions = () => card.getByRole('group', { name: 'Activity', exact: true }).evaluate(group => {
+    const bounds = group.closest('.activity-calendar-card').getBoundingClientRect();
+    return Array.from(group.querySelectorAll('button'), el => {
+      const rect = el.getBoundingClientRect();
+      return [rect.left - bounds.left, rect.top - bounds.top];
+    });
+  });
   const original = await positions();
   for (const measure of ['Develop Actions', 'Exports']) {
     await button(card, measure).click();
