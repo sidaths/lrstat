@@ -9,7 +9,6 @@ before(async () => {
   server = await createServer({
     cacheDir: 'node_modules/.vite-tests/dashboard-views',
     server: { host: '127.0.0.1', port: 5189, hmr: false },
-    optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
   await server.listen();
   origin = new URL(server.resolvedUrls.local[0]).origin;

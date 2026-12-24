@@ -1,5 +1,5 @@
 import type { GlobalFilters, MediaFilter } from '../types/photo';
-import { ALL_VIDEO_FORMATS, canFilterClockResets } from './sqlQueryBuilder';
+import { ALL_VIDEO_FORMATS, canFilterClockResets } from './catalogFilters';
 
 export interface MediaFacetRow {
   format: string;

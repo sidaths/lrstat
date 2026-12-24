@@ -508,7 +508,6 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   server = await createServer({
     cacheDir: join(dir, 'vite-cache'),
     server: { host: '127.0.0.1', port: 0, hmr: false },
-    optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
   await server.listen();
   const origin = new URL(server.resolvedUrls.local[0]).origin;

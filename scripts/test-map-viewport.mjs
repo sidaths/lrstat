@@ -11,7 +11,6 @@ before(async () => {
     // Parallel browser suites must not replace one another's optimized modules.
     cacheDir: 'node_modules/.vite-tests/map-viewport',
     server: { host: '127.0.0.1', port: 53031, hmr: false },
-    optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
   await server.listen();
   origin = new URL(server.resolvedUrls.local[0]).origin;

@@ -5,7 +5,8 @@ import type { FilterGain } from './cleanupFilterImpact';
 import { filterKey } from './urlState';
 import { queryReviewValues, type ReviewField, type ReviewRow } from './cleanupReview';
 import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation';
-import { duckdbEngine, type ParquetLoadStage } from './duckdbEngine';
+import type { DuckDbEngine, ParquetLoadStage } from './duckdbEngine';
+import { loadCatalogEngine } from './catalogAnalytics';
 import { lensSpecKey, normalizeLensSpecOverrides, type LensSpecOverride } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
@@ -86,7 +87,10 @@ export interface WorkspaceRecovery {
 
 // One session owns the live DuckDB worker, cache publication, workspace and
 // revision. Views read the engine, but only this hook replaces its contents.
-export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigation) {
+export function useCatalogSession(
+  { state, bindCatalog, refreshGear }: Navigation,
+  loadCatalogControls: () => Promise<void>
+) {
   const [workspace, setWorkspace] = useState(loadWorkspace);
   const [recovery, setRecovery] = useState<WorkspaceRecovery>();
   const hasTemporaryWorkspace = Boolean(recovery);
@@ -129,6 +133,24 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
 
   async function open(source: CatalogSource, settings: WorkspaceConfig, signal?: AbortSignal, guard?: PublicationGuard) {
     const importing = source.kind === 'snapshot' || source.kind === 'lightroom';
+    if (importing) {
+      source.progress({ stage: 'opening', percent: null, message: 'Loading catalog tools…' });
+    }
+    // Fetch the wrapper alongside the controls when the user opens the
+    // sample or a cache entry exists. init() still owns retries, the error
+    // message and worker startup. Keep it off the Lightroom scan path.
+    if (source.kind === 'sample' || source.kind === 'restore') {
+      void import('./duckdbBrowser').catch(() => {});
+    }
+    // A missing chunk must not replace a working catalog or start a scan.
+    const [duckdbEngine] = await Promise.all([loadCatalogEngine(), loadCatalogControls()])
+      .catch(error => {
+        if (source.kind === 'restore' && !signal?.aborted) {
+          setSampleError('Could not load the app code to open your cached catalog. Reload to try again.');
+        }
+        throw error;
+      });
+    signal?.throwIfAborted();
     const next = await duckdbEngine.replaceCatalog(async candidate => {
       // Avoid repeating a long Lightroom scan for an inherited invalid
       // pattern. Keep DuckDB deferred during normal first-time imports.
@@ -255,8 +277,9 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
 
   async function clear() {
     await run('clear', async () => {
+      const engine = await loadCatalogEngine();
       if (!catalog?.sample) await localSnapshotStore.clearSnapshot();
-      duckdbEngine.clear();
+      engine.clear();
       setCatalog(null);
       advanceRevision();
       bindCatalog('', 'clear');
@@ -274,17 +297,20 @@ export function useCatalogSession({ state, bindCatalog, refreshGear }: Navigatio
   ) {
     return run('workspace', async () => {
       const draft = await build();
+      // Workspace imports can start on Welcome. Load the code before
+      // taking the cross-tab lock, then recheck ownership under it.
+      const engine = await loadCatalogEngine();
       const temporary = recovery && !recovery.source;
-      if (temporary) return commit(draft);
+      if (temporary) return commit(engine, draft);
       return withWorkspaceLock(() => {
         guard?.check();
         const write = workspaceWrite();
         const target = edit ? ('snapshotId' in edit ? 'profiles' : edit.field) : replace ? 'import' : 'reset';
-        return commit(mergeWorkspaceEdit(workspace, draft, write.current, target), write);
+        return commit(engine, mergeWorkspaceEdit(workspace, draft, write.current, target), write);
       });
     });
 
-    async function commit(next: WorkspaceConfig, write?: ReturnType<typeof workspaceWrite>) {
+    async function commit(duckdbEngine: DuckDbEngine, next: WorkspaceConfig, write?: ReturnType<typeof workspaceWrite>) {
       const catalogId = catalog?.id ?? '';
       if (edit && revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');

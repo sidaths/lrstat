@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { CalendarComponent } from 'echarts/components';
 import { Camera, ChevronLeft, ChevronRight, Download, Filter, FilterX } from 'lucide-react';
 import {
   calendarChildren, calendarPeriodBounds, calendarPeriodLabel,
@@ -24,6 +25,9 @@ import { CalendarCellDetails } from './CalendarCellDetails';
 import { EChartCard } from './EChart';
 import { PanelCard, type usePanelFullscreen } from './PanelCard';
 import './ActivityCalendarCard.css';
+
+// Only Explorer and Custom Board render the calendar coordinate system.
+echarts.use([CalendarComponent]);
 
 type CalendarConfig = Pick<ExplorerChartConfig, 'calendarMetric' | 'calendarPeriod' | 'calendarBreakdowns' | 'colorScale'>;
 

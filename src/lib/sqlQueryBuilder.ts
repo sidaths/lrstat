@@ -21,9 +21,9 @@ import type {
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { buildActivityEventSource } from './activityEventQuery';
 import { DEVELOP_TOOL_LABELS } from './developToolLabels';
-import { AI_MASK_BITS, SAVED_MASK_TYPES, UNMAPPED_MASK_BITS } from './savedMaskTypes';
+import { AI_MASK_BITS, SAVED_MASK_TYPES } from './savedMaskTypes';
 import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
-import { createDateFilters, parseIsoDate } from './dateFilters';
+import { parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
@@ -51,139 +51,27 @@ import {
   LENS_SPEED_ORDER,
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
+import { ALL_VIDEO_FORMATS, UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
+import { EDIT_FEATURE_DEFS, maskTypeTest, savedDevelopToolTest, unknownMaskType } from './editFeatures';
+import { sqlQuote } from './sqlQuote';
 
-const maskTypeTest = (bit: number) => `((mask_type_bits & ${bit}) <> 0)`;
-const unknownMaskType = `(has_masks AND (COALESCE(mask_type_bits, 0) = 0 OR ${maskTypeTest(UNMAPPED_MASK_BITS)}))`;
-const savedDevelopToolTest = ({ column, bit }: typeof SAVED_DEVELOP_TOOLS[number]) => `((${column} & ${bit}) <> 0)`;
+// Keep the existing query API for analytics callers. Welcome uses the
+// small modules directly so it can render without loading the SQL builder.
+export {
+  ALL_VIDEO_FORMATS, canFilterClockResets, createDefaultFilters, UNKNOWN_VIDEO_FORMAT,
+} from './catalogFilters';
+export { EDIT_FEATURE_DEFS } from './editFeatures';
+export { sqlQuote } from './sqlQuote';
+
 export const SAVED_DEVELOP_COMPLETE_SQL = SAVED_DEVELOP_COLUMNS.map(column => `${column} IS NOT NULL`).join(' AND ');
 const hasSavedDevelopTool = SAVED_DEVELOP_COLUMNS.map(column => `${column} <> 0`).join(' OR ');
 const knownSavedDevelopMembership = "saved_develop_tool != 'Unknown'";
-
-export const EDIT_FEATURE_DEFS: readonly {
-  key: EditFeatureKey;
-  label: string;
-  column: string;
-  sourceColumn?: typeof SAVED_DEVELOP_COLUMNS[number];
-}[] = [
-  { key: 'cropped', label: 'Cropped', column: 'is_cropped' },
-  { key: 'masks', label: 'Masks', column: 'has_masks' },
-  { key: 'ai_masks', label: 'AI Masks', column: 'has_ai_masks' },
-  { key: 'bw', label: 'B&W', column: 'is_bw' },
-  { key: 'hdr_edit', label: 'HDR Edit', column: 'is_hdr' },
-  { key: 'hdr_merge', label: 'HDR Merge', column: 'is_hdr_merge' },
-  { key: 'pano', label: 'Panorama', column: 'is_pano' },
-  { key: 'point_color', label: 'Point Color', column: 'has_point_color' },
-  { key: 'lens_blur', label: 'Lens Blur', column: 'has_lens_blur' },
-  { key: 'heal', label: 'Heal', column: 'has_heal' },
-  { key: 'clone', label: 'Clone', column: 'has_clone' },
-  {
-    key: 'content_aware_remove',
-    label: 'Content-Aware Remove',
-    column: 'has_content_aware_remove',
-  },
-  {
-    key: 'generative_remove',
-    label: 'Generative Remove',
-    column: 'has_generative_remove',
-  },
-  { key: 'ai_denoise', label: 'AI Denoise', column: 'is_ai_denoise' },
-  { key: 'super_res', label: 'Super Resolution', column: 'is_super_res' },
-  { key: 'raw_details', label: 'Raw Details', column: 'is_raw_details' },
-  { key: 'external_edit', label: 'External Edit', column: 'is_external_edit' },
-  ...SAVED_MASK_TYPES.map(({ key, label, bit }) => ({ key, label: `${label} Mask`, column: maskTypeTest(bit) })),
-  { key: 'mask_unknown', label: 'Unknown Mask Type', column: unknownMaskType },
-  ...SAVED_DEVELOP_TOOLS.map(tool => ({
-    key: tool.id, label: tool.label, column: savedDevelopToolTest(tool), sourceColumn: tool.column,
-  })),
-];
 
 const EDIT_FEATURE_COLUMN_MAP = new Map<EditFeatureKey, string>(
   EDIT_FEATURE_DEFS.map((d) => [d.key, d.column])
 );
 
-export function sqlQuote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
 export const OFFLINE_GPS_SQL = `location_source IN (${OFFLINE_GPS_SOURCES.map(sqlQuote).join(', ')})`;
-// Existing file=VIDEO links select the aggregate, independently of extension.
-export const ALL_VIDEO_FORMATS = 'VIDEO';
-export const UNKNOWN_VIDEO_FORMAT = 'Video (extension unavailable)';
-
-export function createDefaultFilters(): GlobalFilters {
-  return {
-    ...createDateFilters(),
-    cameras: [],
-    excludedCameras: [],
-    camerasMatchNone: false,
-    cameraBrands: [],
-    sensorFormats: [],
-    sensorFormatsMatchNone: false,
-    cameraTypes: [],
-    cameraTypesMatchNone: false,
-    cameraMounts: [],
-    cameraMountsMatchNone: false,
-    lenses: [],
-    excludedLenses: [],
-    lensesMatchNone: false,
-    lensBrands: [],
-    lensTypes: [],
-    lensTypesMatchNone: false,
-    lensSpeedClasses: [],
-    lensSpeedClassesMatchNone: false,
-    lensApertureTypes: [],
-    lensApertureTypesMatchNone: false,
-    lensFocalClasses: [],
-    lensFocalClassesMatchNone: false,
-    lensFocalCoverages: [],
-    lensFocalCoveragesMatchNone: false,
-    lensTraits: [],
-    lensTraitsMatchNone: false,
-    countries: [],
-    countriesMatchNone: false,
-    fileFormats: [],
-    fileFormatsMatchNone: false,
-    media: 'photos',
-    minRating: 0,
-    ratings: [],
-    ratingsMatchNone: false,
-    pick: 'all',
-    picks: [],
-    picksMatchNone: false,
-    gps: 'all',
-    colorLabels: [],
-    colorLabelsMatchNone: false,
-    editStatus: 'all',
-    editFeatures: [],
-    editFeaturesMatchNone: false,
-    onlyHdr: false,
-    onlyBw: false,
-    includeOfflineGps: true,
-    excludeInvalidDates: true,
-    includeSuspectedClockResets: false,
-    excludeVirtualCopies: true,
-    locationBounds: null,
-    focalLengthBucket: null,
-    focalLength35mmBuckets: [],
-    focalLength35mmBucketsMatchNone: false,
-    apertureBuckets: [],
-    apertureBucketsMatchNone: false,
-    isoBuckets: [],
-    isoBucketsMatchNone: false,
-    shutterBuckets: [],
-    shutterBucketsMatchNone: false,
-    keyword: null,
-    collection: null,
-    shootName: null,
-  };
-}
-
-export function canFilterClockResets(
-  filters: Pick<GlobalFilters, 'media' | 'excludeInvalidDates'>
-): boolean {
-  return filters.media !== 'photos' && filters.excludeInvalidDates;
-}
-
 function buildRegexListSql(
   colExpr: string,
   regexes?: readonly RegexRule[],

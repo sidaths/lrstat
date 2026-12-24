@@ -47,9 +47,24 @@ npm run test:browser
 - **Dependency review** flags high or critical vulnerabilities introduced
   by the PR. Dependabot alerts cover existing dependencies. The
   [weekly schedule](../.github/dependabot.yml) groups routine npm and
-  Actions changes separately. Major upgrades and sensitive data, map
-  and chart packages get individual reviews. Security fixes can arrive
-  sooner. Keep DuckDB and its bundled extensions in sync.
+  Actions changes separately. Review major updates to Vite, its React
+  plugin and `vite-node` together when they land in the same weekly run.
+  Other majors and sensitive data, map and chart packages get individual
+  reviews. Security fixes can arrive sooner. Keep DuckDB and its bundled
+  extensions in sync.
+
+## Vite upgrades
+
+Check `npm ls vite @vitejs/plugin-react vite-node vitest` after a clean
+install. The dev server, build, tests and data generators should resolve
+the same Vite version. Exercise the scripts as well as the browser tests.
+
+The [Rolldown groups](../vite.config.ts) keep large libraries cacheable
+when only the footer version changes. The initial chart and icon groups
+cover the welcome screen. Calendar support loads with its card. Compare
+both a fresh visit and a second visit across builds before changing these
+groups. Check the [database loading path](offline-parquet.md#first-database-use)
+with `npm run test:offline`, including failed downloads and retries.
 
 ## Chart visual checks
 

@@ -4,7 +4,7 @@ import {
 } from '../lib/filterDropdownState';
 import type { FilterOptions } from '../lib/duckdbEngine';
 import { deriveMediaCounts } from '../lib/mediaFacets';
-import { ALL_VIDEO_FORMATS, canFilterClockResets } from '../lib/sqlQueryBuilder';
+import { ALL_VIDEO_FORMATS, canFilterClockResets } from '../lib/catalogFilters';
 import type { GlobalFilters, MediaFilter } from '../types/photo';
 import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
 

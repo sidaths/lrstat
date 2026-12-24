@@ -8,12 +8,23 @@ import { build, preview } from 'vite';
 import { readBuildVersion } from './build-version.mjs';
 
 const buildVersion = readBuildVersion();
-let browser, server, origin, outDir;
+let browser, server, origin, outDir, controlsPath, analyticsPath, sqlPath, wrapperPath;
 before(async () => {
   outDir = await mkdtemp(join(tmpdir(), 'lrstat-offline-'));
   // Check the files a static host actually receives, without Vite dev middleware.
   const config = { build: { outDir }, logLevel: 'error' };
-  await build(config);
+  const { output } = await build(config);
+  // Locate modules even if Rolldown merges them or changes the chunk name.
+  function chunkPath(source) {
+    const chunk = output.find(file => file.type === 'chunk' &&
+      Object.keys(file.modules).some(id => id.replaceAll('\\', '/').endsWith('/' + source)));
+    assert.ok(chunk, `No output chunk for ${source}`);
+    return '/' + chunk.fileName;
+  }
+  controlsPath = chunkPath('src/components/catalogControls.ts');
+  analyticsPath = chunkPath('src/lib/duckdbEngine.ts');
+  sqlPath = chunkPath('src/lib/sqlQueryBuilder.ts');
+  wrapperPath = chunkPath('src/lib/duckdbBrowser.ts');
   server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
   origin = new URL(server.resolvedUrls.local[0]).origin;
   browser = await chromium.launch({ channel: 'chrome' });
@@ -27,29 +38,42 @@ after(async () => {
 
 async function localPage(t, { hasTouch = false, deviceScaleFactor = 1 } = {}) {
   const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', hasTouch, deviceScaleFactor });
-  t.after(() => context.close());
+  // Drain intercepted requests before closing the context. The first
+  // visible KPI can arrive while the remaining charts are still loading.
+  t.after(async () => {
+    try {
+      await context.unrouteAll({ behavior: 'wait' });
+    } finally {
+      await context.close();
+    }
+  });
   const paths = new Set();
   const blocked = [];
+  // Keep one handler in place while failing a chunk and retrying. Removing
+  // a page route can race the context handler for an in-flight preload.
+  const unavailable = new Set();
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) {
       blocked.push(url.href);
       return route.abort();
     }
+    if (unavailable.has(url.pathname)) return route.abort();
     paths.add(url.pathname);
     return route.continue();
   });
   const page = await context.newPage();
   const count = page.locator('.kpi-value').filter({ hasText: /^3,415$/ });
   const button = name => page.getByRole('button', { name, exact: true });
-  return { page, count, button, paths, blocked };
+  return { page, count, button, paths, blocked, unavailable };
 }
 
 const showcaseOrder = ['hour', 'isoByHour', 'yearCamera', 'countries', 'clusters', 'picks',
   'ratings', 'develop', 'denoise', 'locations', 'cameras', 'focal'];
 const showcaseSlide = (page, id) => page.locator(`.carousel-slide[data-slide="${id}"]`);
 const showcaseMarker = (page, id) => page.locator('.carousel-marker').nth(showcaseOrder.indexOf(id));
-const sampleRequests = paths => [...paths].filter(path => /duckdb|\/sample\.lrstat$/.test(path));
+const sampleRequests = paths => [...paths].filter(path =>
+  [controlsPath, analyticsPath, sqlPath, wrapperPath].includes(path) || /duckdb|\/sample\.lrstat$/.test(path));
 
 function activeSlideIsCentred(tolerance) {
   // A stable scrollbar gutter can occupy part of innerWidth even in
@@ -72,7 +96,7 @@ for (const variant of ['eh', 'mvp']) {
       await count.or(error).first().waitFor();
       assert.deepEqual(blocked, []);
       assert.deepEqual(await error.allTextContents(), []);
-      assert.ok([...paths].some(path => path.includes('/vendor-duckdb-')));
+      assert.ok(paths.has(wrapperPath));
       for (const engine of ['eh', 'mvp']) {
         const selected = engine === variant;
         assert.equal([...paths].some(path => path.includes(`duckdb-browser-${engine}.worker-`)), selected);
@@ -111,18 +135,56 @@ for (const variant of ['eh', 'mvp']) {
   });
 }
 
+test('the welcome page defers the catalog controls and analytics code until catalog open', async t => {
+  const { page, button, count, paths, unavailable } = await localPage(t);
+  await page.goto(origin);
+  await page.locator('.carousel-slide[data-active=true] canvas').first().waitFor();
+  assert.ok(!paths.has(controlsPath));
+  assert.ok(!paths.has(analyticsPath));
+  assert.ok(!paths.has(sqlPath));
+
+  const start = button('Try Sample Catalog');
+  unavailable.add(controlsPath);
+  await start.click();
+  await page.getByRole('alert').filter({ hasText: /catalog (controls|analytics)/ }).waitFor();
+  assert.ok(!paths.has('/sample.lrstat'));
+  assert.equal(page.workers().length, 0);
+
+  unavailable.delete(controlsPath);
+  await start.click();
+  await count.first().waitFor();
+  assert.ok(paths.has(controlsPath));
+  assert.ok(paths.has(analyticsPath));
+  assert.ok(paths.has(sqlPath));
+});
+
+test('a failed analytics download leaves the cached catalog available on reload', async t => {
+  const { page, count, blocked, unavailable } = await localPage(t);
+  await page.goto(origin);
+  await page.locator('.welcome-actions button').first().click();
+  await page.locator('input[accept*=".lrcat"]').setInputFiles('public/sample.lrstat');
+  await count.first().waitFor();
+  unavailable.add(analyticsPath);
+  await page.reload();
+  await page.getByRole('alert').filter({ hasText: /cached catalog/ }).waitFor();
+  assert.equal(page.workers().length, 0);
+  unavailable.delete(analyticsPath);
+  await page.reload();
+  await count.first().waitFor();
+  assert.deepEqual(blocked, []);
+});
+
 test('a failed wrapper request can be retried before starting any worker', async t => {
-  const { page, count, button, blocked } = await localPage(t);
+  const { page, count, button, blocked, unavailable } = await localPage(t);
   await page.goto(origin);
   const start = button('Try Sample Catalog');
   // The browser can fetch the wrapper both as a preload and through the
   // module graph. Block it for the whole attempt, then restore the route.
-  const wrapper = `${origin}/assets/vendor-duckdb-*.js`;
-  await page.route(wrapper, route => route.abort());
+  unavailable.add(wrapperPath);
   await start.click();
   await page.getByRole('alert').filter({ hasText: /database code/ }).waitFor();
   assert.ok(!page.workers().some(w => w.url().includes('duckdb-browser-')));
-  await page.unroute(wrapper);
+  unavailable.delete(wrapperPath);
   await start.click();
   await count.first().waitFor();
   assert.deepEqual(blocked, []);
@@ -518,6 +580,22 @@ test('rapid arrow presses keep the visible charts mounted during a transition', 
   await page.clock.runFor(500);
   assert.equal(await showcaseSlide(page, 'cameras').getAttribute('data-active'), 'true');
   assert.equal(await track.locator('.carousel-slide:has(canvas)').count(), 3);
+});
+
+test('a cold link to Explorer loads the calendar renderer and exports its chart', async t => {
+  const { page, blocked } = await localPage(t);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin + '/#/explorer?sample=1&e.type=calendar');
+  const calendar = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await calendar.locator('.activity-calendar-month canvas').first().waitFor();
+  const [png] = await Promise.all([
+    page.waitForEvent('download'),
+    calendar.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' }).click(),
+  ]);
+  assert.ok((await readFile(await png.path())).length > 5000);
+  assert.deepEqual(blocked, []);
+  assert.deepEqual(errors, []);
 });
 
 test('both welcome maps share a small atlas and leave detailed geometry for Travel', async t => {

@@ -13,7 +13,6 @@ before(async () => {
     cacheDir: 'node_modules/.vite-tests/navigation',
     define: { 'import.meta.env.VITE_GOOGLE_CLIENT_ID': '""' },
     server: { host: '127.0.0.1', port: 0, hmr: false },
-    optimizeDeps: { include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'] },
   });
   await server.listen();
   origin = new URL(server.resolvedUrls.local[0]).origin;
@@ -375,12 +374,15 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
   await button(page, 'Chart Type').click();
   await page.getByPlaceholder('Search chart types...').fill('calendar');
   await page.getByRole('option', { name: 'Calendar', exact: true }).click();
-  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  // Exercise a wrapped Board title even on systems with narrow fonts.
+  const boardTitle = 'Daily Activity Calendar';
+  const boardCard = page.getByRole('region', { name: boardTitle, exact: true });
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true }).or(boardCard);
   const measure = card.getByRole('group', { name: 'Activity', exact: true });
   const measureNames = ['Captures', 'Develop Actions', 'Exports'];
   const csv = card.getByRole('button', { name: 'Download calendar data as CSV' });
   const png = card.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' });
-  const checkMeasure = async wide => assert.ok(await measure.evaluate((group, wide) => {
+  const measureLayout = () => measure.evaluate(group => {
     const header = group.closest('.card-header');
     const plot = group.getBoundingClientRect();
     const title = header.querySelector('.card-title').getBoundingClientRect();
@@ -389,13 +391,24 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
     const funnel = header.querySelector('.activity-calendar-filter').getBoundingClientRect();
     const captures = names[0].getBoundingClientRect();
     const midpoint = rect => rect.top + rect.height / 2;
-    return names.every(name => name.scrollWidth <= name.clientWidth)
-      && funnel.right <= captures.left && captures.left - funnel.right <= 8
-      && Math.abs(midpoint(funnel) - midpoint(captures)) <= 2
-      && plot.right <= header.getBoundingClientRect().right + 1
-      && Math.abs(midpoint(title) - midpoint(actions)) <= 2
-      && (!wide || Math.abs(midpoint(title) - midpoint(plot)) <= 2);
-  }, wide), 'Activity buttons fit with the title and chart actions');
+    return {
+      labelsFit: names.every(name => name.scrollWidth <= name.clientWidth),
+      gap: captures.left - funnel.right,
+      funnelOffset: Math.abs(midpoint(funnel) - midpoint(captures)),
+      overflow: plot.right - header.getBoundingClientRect().right,
+      actionOffset: Math.abs(midpoint(title) - midpoint(actions)),
+      measureOffset: Math.abs(midpoint(title) - midpoint(plot)),
+    };
+  });
+  const checkMeasure = async wide => {
+    const { labelsFit, gap, funnelOffset, overflow, actionOffset, measureOffset } = await measureLayout();
+    assert.ok(labelsFit, 'Activity button labels fit');
+    assert.ok(gap >= 0 && gap <= 8, `Funnel to Captures gap is ${gap}px`);
+    assert.ok(funnelOffset <= 2, `Funnel and Captures centres differ by ${funnelOffset}px`);
+    assert.ok(overflow <= 1, `Activity buttons overflow the header by ${overflow}px`);
+    assert.ok(actionOffset <= 2, `Calendar title and action centres differ by ${actionOffset}px`);
+    if (wide) assert.ok(measureOffset <= 2, `Title and Activity centres differ by ${measureOffset}px`);
+  };
   const download = async action => {
     const pending = page.waitForEvent('download');
     await action.click();
@@ -510,21 +523,23 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
   await button(measure, 'Captures').click();
   await page.reload();
   await hours.waitFor();
-  await saveToBoard(page, 'Activity Calendar');
+  await page.getByRole('textbox', { name: 'Card title' }).fill(boardTitle);
+  await saveToBoard(page, boardTitle);
   await link(page, 'Custom Board').click();
+  await boardCard.waitFor();
   await hours.waitFor();
   await checkMeasure(false);
   await page.setViewportSize({ width: 1280, height: 844 });
   await breadcrumb.getByRole('button', { name: period.slice(0, 4), exact: true }).click();
   assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 340 });
-  await card.getByRole('button', { name: 'Switch Activity Calendar to full height' }).click();
-  await card.getByRole('button', { name: 'Switch Activity Calendar to 1/2 height' }).waitFor();
+  await card.getByRole('button', { name: `Switch ${boardTitle} to full height` }).click();
+  await card.getByRole('button', { name: `Switch ${boardTitle} to 1/2 height` }).waitFor();
   assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 700 });
   await card.getByRole('button', { name: 'Latest', exact: true }).click();
   await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().click();
   await hours.waitFor();
   assert.ok((await hours.boundingBox()).height >= 700, 'The hour plot expands on a full-height Board card');
-  await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
+  await card.getByRole('button', { name: `Open ${boardTitle} in Chart Explorer` }).click();
   await hours.waitFor();
   assert.match(hash(page), new RegExp(`e.period=${period}`));
 });
@@ -564,8 +579,15 @@ test('Explorer Calendar applies or clears just the displayed capture period from
   assert.equal(await background(), 'rgba(0, 0, 0, 0)');
   assert.equal(params().get('country'), 'Italy');
   await page.setViewportSize({ width: 320, height: 844 });
-  const positions = () => card.getByRole('group', { name: 'Activity', exact: true }).evaluate(group =>
-    Array.from(group.querySelectorAll('button'), el => [el.offsetLeft, el.offsetTop]));
+  // The filters above the card can finish reflowing after the resize.
+  // Check that removing the funnel leaves each button in place on the card.
+  const positions = () => card.getByRole('group', { name: 'Activity', exact: true }).evaluate(group => {
+    const bounds = group.closest('.activity-calendar-card').getBoundingClientRect();
+    return Array.from(group.querySelectorAll('button'), el => {
+      const rect = el.getBoundingClientRect();
+      return [rect.left - bounds.left, rect.top - bounds.top];
+    });
+  });
   const original = await positions();
   for (const measure of ['Develop Actions', 'Exports']) {
     await button(card, measure).click();
@@ -2749,11 +2771,11 @@ test('Back restores the preset warning only for entries with unsaved changes', a
 test('Forward to a saved panel stays clean after visiting an earlier draft', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const editor = page.getByRole('tablist', { name: 'Edit view' });
-  const selected = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true });
   await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
   const earlierDraft = hash(page);
   await button(page, 'Add view').click();
-  await selected('View 2');
+  await selectedTab('View 2').waitFor();
   const savedPanel = hash(page);
   await editor.getByRole('tab', { name: 'View 1', exact: true }).click();
   await button(page, 'Save').click();
@@ -2762,24 +2784,27 @@ test('Forward to a saved panel stays clean after visiting an earlier draft', asy
   // Saved tabs remain clean across a reload, even if an older entry
   // still carries the draft comparison from before the save.
   await page.reload();
-  await selected('View 1');
+  await selectedTab('View 1').waitFor();
   await page.goBack();
-  await selected('View 2');
+  await selectedTab('View 2').waitFor();
   assert.equal(hash(page), savedPanel);
   await page.goBack();
-  await selected('View 1');
+  await selectedTab('View 1').waitFor();
   assert.equal(hash(page), earlierDraft);
   await selectPreset(page, 'Photo Locations');
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
   await button(dialog, 'Keep editing').click();
-  await dialog.waitFor({ state: 'hidden' });
+  // Native close hides the dialog before React clears the pending preset.
+  await page.locator('dialog.preset-confirm').waitFor({ state: 'detached' });
   await page.goForward();
-  await selected('View 2');
+  await selectedTab('View 2').waitFor();
   assert.equal(hash(page), savedPanel);
 
   await selectPreset(page, 'Photo Locations');
-  await selected('World Map');
-  assert.equal(await dialog.count(), 0);
+  const worldMap = selectedTab('World Map');
+  await worldMap.or(dialog).waitFor();
+  assert.equal(await dialog.count(), 0, 'Forward treated a saved panel as an unsaved draft');
+  assert.ok(await worldMap.isVisible(), 'Photo Locations selects the World Map view');
 });
 
 for (const [description, edit] of [

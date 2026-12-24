@@ -1,6 +1,6 @@
 import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
 import { createDefaultCleanupRules, parseCropFactorValue } from './defaultCleanupRules';
-import { sqlQuote } from './sqlQueryBuilder';
+import { sqlQuote } from './sqlQuote';
 
 const fields: Record<keyof CleanupRules, string> = {
   camera: 'Camera', cameraBrand: 'Camera brand', country: 'Country',

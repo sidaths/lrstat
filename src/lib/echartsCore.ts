@@ -10,7 +10,6 @@ import {
 } from 'echarts/charts';
 import {
   AxisPointerComponent,
-  CalendarComponent,
   GeoComponent,
   GridComponent,
   LegendComponent,
@@ -29,7 +28,6 @@ echarts.use([
   TreemapChart,
   MapChart,
   GridComponent,
-  CalendarComponent,
   TooltipComponent,
   AxisPointerComponent,
   LegendComponent,

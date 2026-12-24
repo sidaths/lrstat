@@ -5,6 +5,11 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Review compatible changes to the build, React and script runners together.
+      vite-toolchain:
+        applies-to: version-updates
+        patterns: ['vite', '@vitejs/plugin-react', 'vite-node']
+        update-types: [major]
       routine-npm:
         applies-to: version-updates
         patterns: ['*']

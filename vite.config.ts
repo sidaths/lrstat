@@ -1,42 +1,43 @@
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { readBuildVersion } from './scripts/build-version.mjs';
 
+// Vite checks each path in DuckDB's prebuilt worker maps. Report the
+// missing sources once per worker, without disabling source maps or
+// changing how Vite validates paths.
+const duckdbWorkerWarnings: Plugin = {
+  name: 'lrstat:duckdb-worker-warnings',
+  apply: 'serve',
+  configResolved({ logger }) {
+    const warnOnce = logger.warnOnce.bind(logger);
+    const outside = /[/\\]@duckdb[/\\]+duckdb-wasm[/\\]+dist[/\\]+(duckdb-browser-(?:eh|mvp)\.worker\.js)" points to a source file outside its package:/;
+    logger.warnOnce = (message, options) => {
+      const worker = outside.exec(message)?.[1];
+      warnOnce(worker ? `Sourcemap for ${worker} references files outside its package.` : message, options);
+    };
+  },
+};
+
 export default defineConfig({
   define: { __LRSTAT_BUILD__: JSON.stringify(readBuildVersion()) },
-  plugins: [react()],
+  plugins: [react(), duckdbWorkerWarnings],
   build: {
     target: 'esnext',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id: string) {
-          if (id.includes('node_modules/echarts/') || id.includes('node_modules/zrender/')) {
-            return 'vendor-echarts';
-          }
-          if (id.includes('node_modules/maplibre-gl/')) {
-            return 'vendor-maplibre';
-          }
-          if (id.includes('node_modules/@duckdb/duckdb-wasm/')) {
-            return 'vendor-duckdb';
-          }
-          if (
-            id.includes('node_modules/apache-arrow/') ||
-            id.includes('node_modules/flatbuffers/') ||
-            id.includes('node_modules/tslib/')
-          ) {
-            return 'vendor-arrow';
-          }
-          if (
-            id.includes('node_modules/react/') ||
-            id.includes('node_modules/react-dom/') ||
-            id.includes('node_modules/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
-          if (id.includes('node_modules/lucide-react/')) {
-            return 'vendor-icons';
-          }
-          return undefined;
+        codeSplitting: {
+          // Keep large libraries cacheable across changes to the app. Limit
+          // charts and icons to what the welcome screen actually imports.
+          groups: [
+            { name: 'vendor-react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'vendor-echarts', test: /[\\/]node_modules[\\/](echarts|zrender)[\\/]/, tags: ['$initial'] },
+            { name: 'vendor-icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/, tags: ['$initial'] },
+            { name: 'vendor-maplibre', test: /[\\/]node_modules[\\/]maplibre-gl[\\/]/ },
+            // Group the lazy entry with its dependencies, including Arrow
+            // and the two worker URLs. Only the selected worker is fetched.
+            { name: 'vendor-duckdb', test: /[\\/]src[\\/]lib[\\/]duckdbBrowser\.ts$/ },
+          ],
         },
       },
     },
@@ -45,6 +46,8 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
+    // The tile worker otherwise triggers another optimization on first use.
+    include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'],
     exclude: ['@journeyapps/wa-sqlite', '@duckdb/duckdb-wasm'],
   },
   test: {

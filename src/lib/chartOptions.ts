@@ -24,7 +24,7 @@ import {
   SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
-import { UNKNOWN_VIDEO_FORMAT } from './sqlQueryBuilder';
+import { UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
 import { metricIssue } from './explorerRules';
 import { dimensionLabel } from './explorerOptions';
 import {
@@ -2351,7 +2351,7 @@ export function buildSeriesOption(
     smooth: isLine ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
-    triggerLineEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
+    triggerEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
     ...(flagCoverage && {
       label: {
         show: true,
