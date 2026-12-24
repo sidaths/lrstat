@@ -1,7 +1,7 @@
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG, OVERVIEW_YEAR_CAMERA } from './explorerOptions';
 import { configureExplorer } from './explorerRules';
-import { createDefaultFilters } from './sqlQueryBuilder';
+import { createDefaultFilters } from './catalogFilters';
 
 function showcaseQuery(config: Partial<ExplorerChartConfig>, filters?: Partial<GlobalFilters>) {
   return {

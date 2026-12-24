@@ -24,7 +24,7 @@ import {
   SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
-import { UNKNOWN_VIDEO_FORMAT } from './sqlQueryBuilder';
+import { UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
 import { metricIssue } from './explorerRules';
 import { dimensionLabel } from './explorerOptions';
 import {

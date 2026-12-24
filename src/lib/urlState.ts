@@ -3,11 +3,8 @@ import type {
 } from '../types/photo';
 import { ACTIVITY_TYPES } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
-import {
-  canFilterClockResets,
-  createDefaultFilters,
-  EDIT_FEATURE_DEFS,
-} from './sqlQueryBuilder';
+import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
+import { EDIT_FEATURE_DEFS } from './editFeatures';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,

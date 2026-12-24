@@ -20,16 +20,23 @@ connection.
 
 ## First database use
 
-The welcome charts use precomputed rows. Keep the DuckDB wrapper and its
-worker and WASM URL imports together in `duckdbBrowser.ts`. Vite puts those
-URLs in the vendor chunk, so even a static import of a URL from the engine
-would pull the wrapper back into the welcome page.
+The welcome charts use precomputed rows. Import the shared definitions
+from `catalogFilters.ts`, `editFeatures.ts` and `sqlQuote.ts` on that path.
+Importing them through `sqlQueryBuilder.ts` can bring the query builder
+back into the initial download.
 
-The first database operation, including workspace validation without a
-catalogue, loads that module. With performance recording enabled,
-`duckdb:loadWrapper` measures this import separately from bundle selection,
-worker instantiation and Parquet loading. The browser reuses the module
-when a replacement catalogue needs a new worker.
+When opening a catalogue, LRStat requests the controls and analytics code
+together. For the sample and a saved browser snapshot it also requests
+the DuckDB wrapper in parallel. A Lightroom scan can still run before
+loading the wrapper. Workspace validation can load the engine without
+mounting the catalogue controls.
+
+Keep the DuckDB wrapper and its worker and WASM URL imports together in
+`duckdbBrowser.ts`. Rolldown groups that module and its dependencies into
+one deferred chunk. Only the selected worker and WASM files are fetched.
+With performance recording enabled, `duckdb:loadWrapper` measures the time
+still spent waiting for the module at engine initialisation. The browser
+reuses it when a replacement catalogue needs a new worker.
 
 Keep both EH and MVP. The package's smaller COI build needs cross-origin
 isolation, threads and a corresponding Parquet extension. LRStat only ships

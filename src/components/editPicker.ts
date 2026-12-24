@@ -4,7 +4,7 @@ import {
   checkboxValue, resolveCheckbox, sectionCountsCurrent,
   type FilterDropdownValue, type FilterSectionConfig,
 } from '../lib/filterDropdownState';
-import { EDIT_FEATURE_DEFS } from '../lib/sqlQueryBuilder';
+import { EDIT_FEATURE_DEFS } from '../lib/editFeatures';
 import type { EditFeatureKey, EditStatusFilter, GlobalFilters } from '../types/photo';
 
 export function editPicker(filters: GlobalFilters, counts: FilterOptions['editCounts'], countsReady: boolean) {

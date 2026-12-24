@@ -15,7 +15,7 @@ import {
   type FilterDropdownValue,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
-import { createDefaultFilters } from '../lib/sqlQueryBuilder';
+import { createDefaultFilters } from '../lib/catalogFilters';
 import {
   createDateFilters, formatDateFilter, formatIsoYear, yearSetFilter,
 } from '../lib/dateFilters';
