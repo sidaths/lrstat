@@ -451,7 +451,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 
 ## Tech Stack
 
-- **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
+- **UI & Charts:** React 19, TypeScript, Vite 8 (Rolldown), Apache ECharts, Lucide Icons
 - **Client-Side Data Engine:** `@journeyapps/wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
 - **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
 - **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The welcome country and cluster maps share a smaller 1:110 million atlas.

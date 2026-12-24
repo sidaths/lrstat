@@ -7,36 +7,18 @@ export default defineConfig({
   plugins: [react()],
   build: {
     target: 'esnext',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id: string) {
-          if (id.includes('node_modules/echarts/') || id.includes('node_modules/zrender/')) {
-            return 'vendor-echarts';
-          }
-          if (id.includes('node_modules/maplibre-gl/')) {
-            return 'vendor-maplibre';
-          }
-          if (id.includes('node_modules/@duckdb/duckdb-wasm/')) {
-            return 'vendor-duckdb';
-          }
-          if (
-            id.includes('node_modules/apache-arrow/') ||
-            id.includes('node_modules/flatbuffers/') ||
-            id.includes('node_modules/tslib/')
-          ) {
-            return 'vendor-arrow';
-          }
-          if (
-            id.includes('node_modules/react/') ||
-            id.includes('node_modules/react-dom/') ||
-            id.includes('node_modules/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
-          if (id.includes('node_modules/lucide-react/')) {
-            return 'vendor-icons';
-          }
-          return undefined;
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: 'vendor-echarts', test: /[\\/]node_modules[\\/](echarts|zrender)[\\/]/ },
+            { name: 'vendor-maplibre', test: /[\\/]node_modules[\\/]maplibre-gl[\\/]/ },
+            { name: 'vendor-duckdb', test: /[\\/]node_modules[\\/]@duckdb[\\/]duckdb-wasm[\\/]/ },
+            { name: 'vendor-arrow', test: /[\\/]node_modules[\\/](apache-arrow|flatbuffers|tslib)[\\/]/ },
+            { name: 'vendor-react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'vendor-icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/ },
+          ],
         },
       },
     },
