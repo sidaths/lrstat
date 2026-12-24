@@ -92,11 +92,12 @@ it('shows each global filter in one panel with one summary and a reset action', 
   expect(fields.sort()).toEqual(Object.keys(createDefaultFilters()).sort());
 
   for (const [panel, values] of Object.entries(panels)) {
+    const expectedLabel = renderToStaticMarkup(panel.toLowerCase());
     for (const [key, value] of Object.entries(values)) {
       const filters = key === 'includeSuspectedClockResets' ? { media: 'videos' as const } : {};
       const html = render({ ...filters, [key]: value });
       const resets = [...html.matchAll(/aria-label="Reset ([^"]+) filter"/g)].map(match => match[1]);
-      expect(resets, key).toEqual([panel.toLowerCase().replace('&', '&amp;')]);
+      expect(resets, key).toEqual([expectedLabel]);
       expect(html, key).toContain('1 active filter</strong>');
       expect(html, key).not.toContain('filter-chips');
     }
