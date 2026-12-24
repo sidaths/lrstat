@@ -55,7 +55,7 @@ it('includes a photo median above every plotted monthly average on the same Y sc
   const chart = buildSeriesOption(line, [january], 'light');
   expect(chart.xAxis).toMatchObject({ type: 'category' });
   expect(chart.series).toMatchObject([
-    { data: [566.7], triggerLineEvent: true },
+    { data: [566.7], triggerEvent: true },
     { markLine: { data: [{
       yAxis: 800, lineStyle: { opacity: 1 },
       label: { formatter: 'Median photo ISO: 800', show: true, fontWeight: 'normal' },

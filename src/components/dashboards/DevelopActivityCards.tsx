@@ -63,7 +63,7 @@ function toolOption(activity: DevelopActivity, tools: ToolSeries, theme: Theme):
       splitLine: { lineStyle: { color: tc.splitLine } },
     },
     series: tools.map(tool => ({
-      type: 'line', name: tool.name, symbolSize: 6, triggerLineEvent: true,
+      type: 'line', name: tool.name, symbolSize: 6, triggerEvent: true,
       emphasis: { focus: 'series' },
       data: activity.years.map(({ year, covered }, index) => {
         const count = tool.counts[index];

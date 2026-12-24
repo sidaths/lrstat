@@ -102,7 +102,7 @@ export function buildDevelopTimelineOption(
       stack: isLine ? undefined : 'total',
       symbolSize: isLine ? 4 : undefined,
       smooth: isLine ? 0.25 : undefined,
-      triggerLineEvent: isLine ? true : undefined,
+      triggerEvent: isLine ? true : undefined,
       emphasis: { focus: 'series' },
       data: timeline.map((r) => r[s.key]),
     })),

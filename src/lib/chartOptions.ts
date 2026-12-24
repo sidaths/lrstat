@@ -2351,7 +2351,7 @@ export function buildSeriesOption(
     smooth: isLine ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
-    triggerLineEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
+    triggerEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
     ...(flagCoverage && {
       label: {
         show: true,

@@ -1454,7 +1454,7 @@ describe('chartOptions theming', () => {
     const multiAreaOpt = multiAreaRaw as {
       series: Array<{
         emphasis?: { focus?: string };
-        triggerLineEvent?: boolean;
+        triggerEvent?: boolean;
         markLine?: {
           blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
           data: Array<{
@@ -1465,8 +1465,8 @@ describe('chartOptions theming', () => {
     };
     expect(multiAreaOpt.series[0].emphasis).toEqual({ focus: 'series' });
     expect(multiAreaOpt.series[1].emphasis).toEqual({ focus: 'series' });
-    expect(multiAreaOpt.series[0].triggerLineEvent).toBe(true);
-    expect(multiAreaOpt.series[1].triggerLineEvent).toBe(true);
+    expect(multiAreaOpt.series[0].triggerEvent).toBe(true);
+    expect(multiAreaOpt.series[1].triggerEvent).toBe(true);
     expect(multiAreaOpt.series[2].markLine?.blur).toEqual({
       lineStyle: { opacity: 1 },
       label: { opacity: 0 },
@@ -1572,7 +1572,7 @@ describe('chartOptions theming', () => {
     expect(singleMedianSeries.markLine?.silent).toBe(true);
     expect(hasSeriesMedians(singleHourRaw)).toBe(true);
     expect(singleHourRaw.series).toMatchObject([
-      { triggerLineEvent: true },
+      { triggerEvent: true },
       { markLine: { data: [{ lineStyle: { opacity: 1 }, label: { show: true } }] } },
     ]);
     expect(buildActiveMedianPatch(singleHourRaw, null)?.series).toMatchObject([
@@ -1596,7 +1596,7 @@ describe('chartOptions theming', () => {
           silent?: boolean;
           tooltip?: { show?: boolean };
           emphasis?: { disabled?: boolean };
-          triggerLineEvent?: boolean;
+          triggerEvent?: boolean;
           markLine?: {
             silent?: boolean;
             z?: number;
@@ -1617,8 +1617,8 @@ describe('chartOptions theming', () => {
       expect(opt.xAxis).toHaveLength(2);
       expect(opt.grid.top).toBe(30);
       expect(opt.series).toHaveLength(4);
-      expect(opt.series[0].triggerLineEvent).toBe(true);
-      expect(opt.series[1].triggerLineEvent).toBe(true);
+      expect(opt.series[0].triggerEvent).toBe(true);
+      expect(opt.series[1].triggerEvent).toBe(true);
       expect(extractLegendNames(rawOpt)).toEqual(['Sony A7 IV', 'Leica Q3']);
       expect(extractLegendNames(resolveResponsiveLegend(rawOpt, 600).option)).toEqual([
         'Sony A7 IV',
