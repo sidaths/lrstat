@@ -1,39 +1,100 @@
 import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { tableFromIPC } from 'apache-arrow';
-import { readParquet } from 'parquet-wasm/node';
+import { deflateSync } from 'node:zlib';
+import { tableFromIPC, tableToIPC } from 'apache-arrow';
+import { readParquet, Table, writeParquet } from 'parquet-wasm/node';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
-import * as SQLite from 'wa-sqlite';
-import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
-import { MemoryVFS } from 'wa-sqlite/src/examples/MemoryVFS.js';
+import * as SQLite from '@journeyapps/wa-sqlite';
+import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
+import { MemoryVFS } from '@journeyapps/wa-sqlite/src/examples/MemoryVFS.js';
+
+function xmpBlob(attributes, { body = '', level } = {}) {
+  const xml = Buffer.from(`<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+      xmlns:fixture="urn:lrstat:fixture" ${attributes}>${body}</rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>`);
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(xml.length);
+  return Buffer.concat([header, deflateSync(xml, { level })]);
+}
+
+function xmpFixtureSql() {
+  const complete = xmpBlob(`exif:ExposureBiasValue="-3/4" exif:ExposureProgram="3"
+    exif:MeteringMode="5" exif:FocalLengthIn35mmFilm="54" exif:GPSAltitude="125/4"
+    exif:GPSAltitudeRef="1" fixture:Note="FIXTURE-XMP-PRIVATE-NOTE"`);
+  const copy = xmpBlob(`exif:ExposureBiasValue="0/1" exif:ExposureProgram="1"
+    exif:FocalLengthIn35mmFilm="60" exif:GPSAltitude="0/1"`);
+  const corrupt = Buffer.from(complete);
+  corrupt[corrupt.length - 1] ^= 1; // Alter the zlib checksum.
+  const unsupported = xmpBlob('', { body: '<exif:ExposureProgram rdf:resource="urn:fixture:program"/>' });
+  const video = xmpBlob('exif:GPSAltitudeRef="0"', {
+    body: `<exif:GPSAltitude>355/4</exif:GPSAltitude>
+    <fixture:SavedSettings><rdf:Description exif:ExposureProgram="8"
+      fixture:Note="FIXTURE-XMP-PRIVATE-SETTINGS"/></fixture:SavedSettings>`,
+  });
+  const invalidLength = Buffer.from(complete);
+  invalidLength.writeUInt32BE(1); // The declared expanded length disagrees with the stream.
+  // Stored deflate blocks put the last EXIF attributes beyond the first 4 KiB
+  // of compressed data. The early attributes are still fully quoted there.
+  const partial = xmpBlob(`exif:ExposureBiasValue="1/2" exif:MeteringMode="2"
+    fixture:Padding="${'x'.repeat(8 * 1024)}" exif:FocalLengthIn35mmFilm="75"
+    exif:GPSAltitude="375/2" exif:GPSAltitudeRef="0"`, { level: 0 });
+  assert.ok(partial.length > 4 * 1024);
+
+  // Two XMP rowids share their low 32 bits, and rowid 11 belongs to image 43.
+  const records = [
+    [7, 11, complete],
+    [201, 13, copy],
+    [303, 29, corrupt],
+    [11, 43, unsupported],
+    [505, 51, video],
+    [506, 53, invalidLength],
+    [4294967303, 4294967307, partial],
+    [700, 999, complete], // Additional metadata without a matching photo.
+  ];
+  const values = records.map(([rowid, image, blob]) => `(${rowid}, ${image}, X'${blob.toString('hex')}')`);
+  return `INSERT INTO Adobe_AdditionalMetadata (id_local, image, xmp) VALUES ${values.join(', ')};`;
+}
 
 // Generate a real database without a local SQLite CLI or an opaque binary
 // fixture. Chrome gets a read-only file on disk, never this writable VFS.
-async function createCatalog(path) {
-  const wasm = new URL(import.meta.resolve('wa-sqlite/dist/wa-sqlite.wasm'));
-  const sqlite = SQLite.Factory(await SQLiteESMFactory({ wasmBinary: await readFile(wasm) }));
-  const vfs = new MemoryVFS();
+async function createCatalog(path, extraSql = '') {
+  const wasm = new URL(import.meta.resolve('@journeyapps/wa-sqlite/dist/wa-sqlite.wasm'));
+  const module = await SQLiteESMFactory({ wasmBinary: await readFile(wasm) });
+  const sqlite = SQLite.Factory(module);
+  const vfs = await MemoryVFS.create('ingestion-fixture', module);
   sqlite.vfs_register(vfs, true);
   const db = await sqlite.open_v2('fixture');
   try {
     await sqlite.exec(db, await readFile(new URL('./fixtures/ingestion.sql', import.meta.url), 'utf8'));
+    await sqlite.exec(db, xmpFixtureSql());
+    if (extraSql) await sqlite.exec(db, extraSql);
   } finally {
     await sqlite.close(db);
   }
-  const { data, size } = vfs.mapNameToFile.get('fixture');
+  const { data, size } = vfs.mapNameToFile.get('/fixture');
   await writeFile(path, new Uint8Array(data, 0, size), { mode: 0o444 });
 }
 
-function checkSnapshot(bytes) {
+function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes = true, hasSavedTools = true } = {}) {
   // Decode the download independently of the DuckDB connection used for
   // import. Counts alone would miss dropped, duplicated or truncated IDs.
-  const rows = Array.from(tableFromIPC(readParquet(bytes).intoIPCStream()));
+  const table = tableFromIPC(readParquet(bytes).intoIPCStream());
+  assert.equal(table.getChild('file_size_bytes').type.toString(), 'Int64');
+  assert.equal(table.getChild('source_file_id').type.toString(), 'Int64');
+  assert.equal(table.getChild('mask_type_bits').type.toString(), 'Int16');
+  for (const name of ['importHash', 'sha256', 'lastPublishTimestamp', 'maskTypeStatus', 'text', 'developSettingsText']) {
+    assert.equal(table.getChild(name), null);
+  }
+  const rows = Array.from(table);
   rows.sort((a, b) => Number(a.id) - Number(b.id));
   assert.deepEqual(rows.map(r => [Number(r.id), r.year, r.hour, r.is_virtual_copy, r.is_video]), [
     [11, 2024, 23, false, false],
@@ -45,10 +106,122 @@ function checkSnapshot(bytes) {
     [55, 1904, 0, false, true],
     [4294967307, 2024, 0, false, false],
   ]);
+  assert.deepEqual(rows.map(row => row.mask_type_bits), hasMaskTypes
+    ? [3, 8193, null, null, 0, null, null, 4096]
+    : rows.map(() => null));
+  const savedTools = ['saved_develop_global_1', 'saved_develop_global_2', 'saved_develop_local'];
+  for (const name of savedTools) assert.equal(table.getChild(name).type.toString(), 'Int32');
+  const unread = [null, null, null];
+  assert.deepEqual(rows.map(row => savedTools.map(name => row[name])), hasSavedTools ? [
+    [513, 32, 128], [2048, 0, 4096], [0, 0, 0], unread, unread, unread, unread, unread,
+  ] : rows.map(() => unread));
+  assert.equal(JSON.stringify(rows, (_, value) => typeof value === 'bigint' ? String(value) : value)
+    .includes('FIXTURE-SAVED-SETTINGS-PRIVATE'), false);
+  assert.deepEqual(rows.map(row => [row.has_masks, row.has_ai_masks]), [
+    [false, false], [true, false], [true, false], [true, false],
+    [false, false], [false, false], [false, false], [true, true],
+  ]);
+  const xmpColumns = [
+    'xmp_status', 'xmp_exposure_bias_ev', 'xmp_exposure_program', 'xmp_metering_mode',
+    'xmp_focal_length_35mm', 'xmp_gps_altitude', 'xmp_gps_altitude_ref',
+  ];
+  assert.deepEqual(table.schema.fields.map(field => field.name).filter(name => /xmp/i.test(name)).sort(),
+    [...xmpColumns].sort());
+  const absent = xmpColumns.map(() => null);
+  assert.deepEqual(rows.map(row => xmpColumns.map(name => row[name])), hasXmp ? [
+    ['complete', -0.75, 3, 5, 54, 31.25, 1],
+    ['complete', 0, 1, null, 60, 0, null],
+    ['invalid', null, null, null, null, null, null],
+    ['unsupported', null, null, null, null, null, null],
+    ['complete', null, null, null, null, 88.75, 0],
+    ['invalid', null, null, null, null, null, null],
+    absent,
+    ['partial', 0.5, null, 2, null, null, null],
+  ] : rows.map(() => absent));
   const [photo, copy, scan, , video, reset1970, reset1904, manual] = rows;
+  const activity = row => row.activity_hours === null
+    ? null : Array.from(row.activity_hours, entry => entry.toJSON());
+  assert.deepEqual(rows.map(activity), hasHistory ? [
+    [{ epoch_hour: 271752, develop_actions: 5, export_events: 0 }],
+    [
+      { epoch_hour: 271752, develop_actions: 0, export_events: 2 },
+      { epoch_hour: 271753, develop_actions: 0, export_events: 1 },
+    ],
+    [], [], null, null, null,
+    [{ epoch_hour: 271752, develop_actions: 2, export_events: 0 }],
+  ] : rows.map(() => null));
+  const tools = row => row.develop_tool_hours === null
+    ? null : Array.from(row.develop_tool_hours, entry => entry.toJSON());
+  assert.deepEqual(rows.map(tools), hasHistory ? [
+    [
+      { epoch_hour: 271752, tool: 'crop', actions: 1 },
+      { epoch_hour: 271752, tool: 'exposure', actions: 2 },
+      { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
+      { epoch_hour: 271752, tool: 'mask_subject', actions: 1 },
+    ],
+    [], [], [], null, null, null,
+    [
+      { epoch_hour: 271752, tool: 'local_exposure', actions: 1 },
+      { epoch_hour: 271752, tool: 'local_temperature', actions: 1 },
+    ],
+  ] : rows.map(() => null));
+  const history = row => Object.fromEntries(Object.entries(row.toJSON())
+    .filter(([name]) => name.startsWith('develop_history_'))
+    .map(([name, value]) => [
+      name,
+      name === 'develop_history_tool_counts' && value !== null
+        ? Array.from(value, entry => entry.toJSON())
+        : value,
+    ]));
+  if (!hasHistory) {
+    assert.equal(Object.keys(history(photo)).length, 12);
+    assert.ok(rows.every(row => Object.values(history(row)).every(value => value === null)));
+  }
+  if (hasHistory) assert.deepEqual(history(photo), {
+    develop_history_steps: 11,
+    develop_history_unknown_steps: 1,
+    develop_history_undated_steps: 1,
+    develop_history_tool_steps: 6,
+    develop_history_batch_steps: 2,
+    develop_history_settings_steps: 1,
+    develop_history_sessions: 3,
+    develop_history_intervals: 2,
+    develop_history_seconds_60: 10,
+    develop_history_seconds_120: 90,
+    develop_history_seconds_300: 300,
+    develop_history_tool_counts: [
+      { tool: 'crop', individual_count: 1, batch_count: 0 },
+      { tool: 'exposure', individual_count: 2, batch_count: 0 },
+      { tool: 'local_exposure', individual_count: 1, batch_count: 0 },
+      { tool: 'mask_subject', individual_count: 1, batch_count: 0 },
+      { tool: 'sharpening', individual_count: 0, batch_count: 1 },
+      { tool: 'tint', individual_count: 1, batch_count: 0 },
+    ],
+  });
+  if (hasHistory) {
+    assert.equal(copy.develop_history_batch_steps, 1);
+    assert.equal(copy.develop_history_settings_steps, 1);
+    assert.deepEqual(history(scan).develop_history_tool_counts, [
+      { tool: 'sharpening', individual_count: 0, batch_count: 1 },
+    ]);
+    assert.equal(rows[3].develop_history_steps, 0);
+    assert.deepEqual(history(rows[3]).develop_history_tool_counts, []);
+    assert.ok(Object.values(history(video)).every(value => value === null));
+    assert.equal(manual.develop_history_sessions, 1);
+    assert.equal(manual.develop_history_seconds_300, null);
+    assert.deepEqual(history(manual).develop_history_tool_counts, [
+      { tool: 'local_exposure', individual_count: 1, batch_count: 0 },
+      { tool: 'local_temperature', individual_count: 1, batch_count: 0 },
+      { tool: 'sharpening', individual_count: 0, batch_count: 1 },
+    ]);
+  }
+  const serialized = JSON.stringify(rows, (_, value) => typeof value === 'bigint' ? String(value) : value);
+  assert.doesNotMatch(serialized, /Fixture Confidential Preset|Fixture Private Note|FIXTURE-HISTORY-STATE-SECRET/);
+  assert.doesNotMatch(serialized, /FIXTURE-XMP-PRIVATE-|<rdf:Description/);
   assert.deepEqual([photo.camera_raw, photo.camera_sn, photo.lens_raw],
     ['Fixture Camera', 'Test Body', 'Fixture Lens']);
   assert.deepEqual([photo.aperture, photo.shutter_seconds, photo.focal_length_35mm_raw], [4, 2, 52.5]);
+  assert.equal(copy.focal_length_35mm_raw, null);
   assert.deepEqual([photo.is_edited, photo.is_hdr_merge, photo.is_ai_denoise], [true, true, true]);
   assert.deepEqual([photo.country_raw, photo.location_source], ['France', 'lightroom']);
   assert.deepEqual([manual.country_raw, manual.location_source], ['United Kingdom', 'gps_polygon']);
@@ -58,6 +231,20 @@ function checkSnapshot(bytes) {
   assert.equal(video.video_duration, 12.5);
   assert.equal(reset1970.capture_time, '1970-01-01T00:00');
   assert.equal(reset1904.capture_time, '1904-01-01T00:00');
+  assert.deepEqual(rows.map(r => [r.file_extension, r.file_size_bytes, r.source_file_id, r.last_export_time]), [
+    ['DNG', 5000000123n, 21n, '2001-01-01T00:00:02.250Z'],
+    ['DNG', 5000000123n, 21n, null],
+    [null, null, null, null],
+    [null, null, null, null],
+    ['MOV', null, 23n, null],
+    [null, null, 9223372036854775807n, null],
+    [null, null, null, null],
+    ['CR3', 9007199254740993n, 4294967317n, '2001-01-02T00:00:00.750Z'],
+  ]);
+  assert.deepEqual([photo.orientation, photo.width, photo.height, photo.aspect_ratio, photo.megapixels],
+    ['Portrait', 4000, 6000, 0.667, 24]);
+  assert.deepEqual([copy.orientation, copy.width, copy.height, copy.aspect_ratio, copy.megapixels],
+    ['Landscape', 6000, 4000, 1.5, 24]);
 }
 
 async function download(page, name) {
@@ -68,17 +255,98 @@ async function download(page, name) {
   return readFile(await file.path());
 }
 
-async function checkCatalog(page) {
+async function checkCatalog(page, {
+  source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true, hasMaskTypes = true, hasSavedTools = true,
+} = {}) {
   await page.getByText('1948–2024', { exact: true }).waitFor();
   const kpi = label => page.locator('.kpi-card').filter({ hasText: label }).locator('.kpi-value').innerText();
   assert.equal(await kpi('Total Shots'), '3');
   assert.equal(await kpi('Picked'), '1');
   assert.equal(await kpi('Median ISO'), '250');
-  await page.getByRole('button', { name: '8 items' }).click();
+  const coverage = page.getByRole('region', { name: 'Data completeness' });
+  const tile = (panel, name) => panel.locator('.catalog-info-item')
+    .filter({ has: page.getByText(name, { exact: true }) });
+  const valueFor = (panel, name) => tile(panel, name).locator('.catalog-info-value');
+  const detailFor = (panel, name) => tile(panel, name).locator('.catalog-info-sub');
+  await coverage.scrollIntoViewIfNeeded();
+  await coverage.getByText('3 selected photos · Tiny.lrcat', { exact: true }).waitFor();
+  for (const [name, share, detail] of [
+    ['Capture day and time', '66.7%', '2 timed · 3 dated'],
+    ['Camera model', '66.7%', '2 known · 1 missing'],
+    ['Lens', '33.3%', '1 known · 2 missing'],
+    ['Focal length', '66.7%', '2 known · 1 missing'],
+    ['35 mm equivalent', '33.3%', '1 known · 2 missing'],
+    ['Aperture', '66.7%', '2 known · 1 missing'],
+    ['Shutter speed', '66.7%', '2 known · 1 missing'],
+    ['GPS coordinates', '66.7%', '2 known · 1 missing'],
+    ['Exposure compensation', hasXmp ? '66.7%' : '0%', hasXmp ? '2 known · 1 missing' : '0 known · 3 missing'],
+    ['Estimated edit time', hasHistory ? '33.3%' : '0%', `${hasHistory ? '1 photo' : '0 photos'} · ≤2 min gaps`],
+    ['Recorded source size', '100%', '2 of 2 files · 9.01 PB'],
+  ]) {
+    await valueFor(coverage, name).getByText(share, { exact: true }).waitFor();
+    await detailFor(coverage, name).getByText(detail, { exact: true }).waitFor();
+  }
+  if (source === 'Lightroom import' && hasHistory && hasXmp && scanAt === undefined) {
+    const gps = tile(coverage, 'GPS coordinates');
+    const link = gps.getByRole('link', { name: 'GPS coordinates' });
+    await link.hover();
+    assert.equal(await link.evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+    // The value and subtext lie inside the tile's click target.
+    const bounds = await gps.boundingBox();
+    await gps.click({ position: { x: 20, y: bounds.height - 10 } });
+    await page.waitForURL('**/#/travel');
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  }
+  await coverage.getByRole('button', { name: 'Catalog Info' }).click();
   const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await info.getByText('Tiny.lrcat', { exact: true }).waitFor();
-  await info.getByText('test-schema', { exact: true }).waitFor();
-  await info.getByText('5 photos · 3 videos').waitFor();
+  await info.getByText('Database version test-schema', { exact: true }).waitFor();
+  await info.getByText('5 photos · 3 videos', { exact: true }).waitFor();
+  const scanDate = valueFor(info, 'Catalog Scan Date').locator('time');
+  await scanDate.waitFor();
+  const recordedScanAt = await scanDate.getAttribute('datetime');
+  assert.ok(Number.isFinite(Date.parse(recordedScanAt)));
+  if (scanAt !== undefined) assert.equal(recordedScanAt, scanAt);
+  await detailFor(info, 'Catalog Scan Date').getByText(source, { exact: true }).waitFor();
+  await detailFor(info, 'Scan Time').getByText(/^[\d,]+ items\/s$/).waitFor();
+  await valueFor(info, 'Included Locations').getByText('2', { exact: true }).waitFor();
+  await info.getByText('50.0% filled by LRStat · 6 unnamed', { exact: true }).waitFor();
+  await info.getByText(hasXmp ? '25.0% of items · 50.0% with altitude' : '25.0% of items · 0% with altitude',
+    { exact: true }).waitFor();
+  // Two distinct measured files, including the fixture's 64-bit byte count.
+  await valueFor(info, 'Recorded Source Size').getByText('9.01 PB', { exact: true }).waitFor();
+  await info.getByText('Median 4.50 PB per file', { exact: true }).waitFor();
+  await info.getByText(/^[\d,.]+ MB\/s scan rate$/).waitFor();
+  await valueFor(info, 'Item Stats').getByText('48 megapixels', { exact: true }).waitFor();
+  await detailFor(info, 'Item Stats').getByText('12.5s of video', { exact: true }).waitFor();
+  await valueFor(info, 'Editing Time').getByText(hasHistory ? '1m 30s' : 'Unavailable', { exact: true }).waitFor();
+  if (hasHistory) {
+    await detailFor(info, 'Editing Time').getByText('8 actions in Develop', { exact: true }).waitFor();
+    assert.match(await valueFor(info, 'Editing Time').getAttribute('title'), /2-minute maximum gap/);
+  }
+  assert.deepEqual(await info.locator('.catalog-info-label').allTextContents(), [
+    'Catalog File', 'Catalog Scan Date', 'Catalog Size', 'Snapshot Size', 'Items', 'Recorded Source Size',
+    'Scan Time', 'File-reader Bytes', 'With GPS', 'Included Locations', 'Item Stats', 'Editing Time',
+  ]);
+  assert.equal(await info.locator('details').count(), 0);
+
+  if (source === 'Lightroom import' && hasHistory && hasXmp) {
+    const desktop = page.viewportSize();
+    for (const viewport of [desktop, { width: 590, height: 720 }, { width: 320, height: 640 }]) {
+      await page.setViewportSize(viewport);
+      assert.ok(await info.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+        `Catalog Info fits ${viewport.width}px`);
+      const wrapped = await info.locator('.catalog-info-sub').evaluateAll(subtitles => subtitles.flatMap(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return new Set(Array.from(range.getClientRects(), rect => rect.top)).size > 1 ? [el.textContent] : [];
+      }));
+      assert.deepEqual(wrapped, [], `Catalog Info subtexts at ${viewport.width}px`);
+    }
+    await info.getByRole('button', { name: 'Close', exact: true }).scrollIntoViewIfNeeded();
+    assert.ok(await info.getByRole('button', { name: 'Close', exact: true }).isVisible());
+    await page.setViewportSize(desktop);
+  }
   await info.getByRole('button', { name: 'Close', exact: true }).click();
   const bytes = await download(page, 'Download .lrstat snapshot');
   const csvRows = async () => {
@@ -110,6 +378,15 @@ async function checkCatalog(page) {
   await apply.click();
   await videos.getByText('1', { exact: true }).waitFor();
   await videos.getByText('2025', { exact: true }).waitFor();
+  await valueFor(coverage, 'Estimated edit time').getByText('Photos only', { exact: true }).waitFor();
+  await coverage.getByText('1 selected video · Tiny.lrcat', { exact: true }).waitFor();
+  await valueFor(coverage, 'GPS coordinates').getByText('0%', { exact: true }).waitFor();
+  await valueFor(coverage, 'Camera model').getByText('0%', { exact: true }).waitFor();
+  await valueFor(coverage, 'Shutter speed').getByText('0%', { exact: true }).waitFor();
+  await coverage.getByRole('button', { name: 'Catalog Info' }).click();
+  await valueFor(info, 'Included Locations').getByText('2', { exact: true }).waitFor();
+  await info.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await summary.filter({ hasText: '1 of 1 video (100%)' }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/overview?media=v');
 
@@ -147,12 +424,55 @@ async function checkCatalog(page) {
   await page.locator('.kpi-card').filter({ hasText: 'Total Items' }).getByText('7', { exact: true }).waitFor();
   await page.getByRole('button', { name: '8 items' }).waitFor();
   await summary.filter({ hasText: '7 of 7 items (100%)' }).waitFor();
+  if (hasHistory) {
+    await detailFor(coverage, 'Estimated edit time').getByText(/ of 4 photos · ≤2 min gaps$/).waitFor();
+  }
   assert.equal(new URL(page.url()).hash, '#/overview?media=all&resets=1');
   await reset.click();
 
   // Include the scan, which has no camera. The copy, videos and invalid
   // capture stay outside the default population.
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
+  if (hasMaskTypes) {
+    await selectPreset(page, 'Saved Mask Types');
+    await page.getByText(/Each item counts once per saved type/).waitFor();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...['Objects', 'Sky', 'Subject', 'Unknown'].map(label => `"${label}","Total",1,1,mask type assignments,,,`),
+    ]);
+    await bar.getByRole('button', { name: 'Edits: All edits', exact: true }).click();
+    const edits = page.getByRole('dialog', { name: 'Edits filter' });
+    await edits.getByRole('checkbox', { name: 'Sky Mask 1', exact: true }).check();
+    await edits.getByText('1 matching', { exact: true }).waitFor();
+    await edits.getByRole('button', { name: 'Apply', exact: true }).click();
+    await bar.getByRole('button', { name: 'Edits: Sky Mask', exact: true }).waitFor();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...['Sky', 'Subject'].map(label => `"${label}","Total",1,1,mask type assignments,,,`),
+    ]);
+    await reset.click();
+  }
+  if (hasSavedTools) {
+    const knownLabels = ['Global Blue Hue', 'Global Exposure', 'Global Texture', 'Local Texture'];
+    await selectPreset(page, 'Saved Develop Tools');
+    await page.getByRole('tab', { name: 'All Tools', exact: true }).click();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...[...knownLabels, 'Unknown'].map(label => `"${label}","Total",1,1,saved tool assignments,,,`),
+    ]);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await bar.getByRole('button', { name: 'Edits: All edits', exact: true }).click();
+    const edits = page.getByRole('dialog', { name: 'Edits filter' });
+    await edits.getByRole('checkbox', { name: 'Global Exposure 1', exact: true }).check();
+    await edits.getByRole('button', { name: 'Apply', exact: true }).click();
+    await bar.getByRole('button', { name: 'Edits: Global Exposure', exact: true }).waitFor();
+    assert.deepEqual(await csvRows(), [
+      header,
+      ...knownLabels.map(label => `"${label}","Total",1,1,saved tool assignments,,,`),
+    ]);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await reset.click();
+  }
   await selectPreset(page, 'Camera Models / Year (100%)');
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).uncheck();
   // Each year contains one model. CSV follows the visible stack scale
@@ -170,7 +490,7 @@ async function checkCatalog(page) {
     '"2024","Fixture Camera",2,2,photos,,,',
   ]);
   await scale.getByRole('button', { name: '100%', exact: true }).click();
-  return bytes;
+  return { bytes, scanAt: recordedScanAt };
 }
 
 test('a read-only Lightroom catalog survives import, cache restore and snapshot transfer', async t => {
@@ -228,6 +548,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
         Worker.prototype.postMessage = function (...args) {
           if (args[0]?.type !== 'ingest') return post.apply(this, args);
           window.resumeScan = () => post.apply(this, args);
+          window.reportScan = progress => this.dispatchEvent(new MessageEvent('message', {
+            data: { type: 'progress', progress },
+          }));
         };
       });
     }
@@ -238,6 +561,38 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
         page.waitForFunction(() => typeof window.resumeScan === 'function'),
       ]);
       assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Opening Lightroom catalog');
+      const desktop = page.viewportSize();
+      await page.setViewportSize({ width: 375, height: 720 });
+      const sampleProgress = {
+        stage: 'querying_photos',
+        percent: 25,
+        message: 'Reading photo and video metadata, including XMP…',
+        rowsProcessed: 25000,
+        totalRows: 100000,
+        scanElapsedMs: 10000,
+        editEstimate: { seconds: 3810, photos: 142 },
+        scanStats: { photoCount: 23800, videoCount: 1200, withGpsCount: 9975 },
+      };
+      await page.evaluate(progress => window.reportScan(progress), sampleProgress);
+      const meter = dialog.getByRole('progressbar', { name: 'Catalog scan progress' });
+      await dialog.getByText('About 30 sec left to scan', { exact: true }).waitFor();
+      assert.equal(await meter.getAttribute('value'), '25');
+      assert.equal(await dialog.locator('.import-edit-estimate').innerText(), 'Estimated editing so far · 1h 4m across 142 photos');
+      assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Scanning photos and videos');
+      assert.ok(await dialog.getByText('25,000 of 100,000 items scanned').isVisible());
+      assert.deepEqual(await dialog.locator('.import-scan-stats dd').allTextContents(), ['23,800', '1,200', '9,975']);
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'import fits a 375px viewport');
+      await page.evaluate(progress => window.reportScan(progress), {
+        ...sampleProgress,
+        stage: 'building_parquet',
+        percent: null,
+        message: 'Compressing the .lrstat snapshot…',
+        totalRows: 25000,
+      });
+      await dialog.getByText('Compressing the .lrstat snapshot…', { exact: true }).waitFor();
+      assert.equal(await dialog.getByRole('progressbar', { name: 'Import progress' }).getAttribute('value'), null);
+      assert.equal(await dialog.getByText('About 30 sec left to scan', { exact: true }).count(), 0);
+      await page.setViewportSize(desktop);
       await page.evaluate(() => window.resumeScan());
     }
     if (recover) {
@@ -255,23 +610,146 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   }
 
   const page = await importFile(catalog);
-  const bytes = await checkCatalog(page);
+  const { bytes, scanAt } = await checkCatalog(page);
   checkSnapshot(bytes);
   await page.reload();
   await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).waitFor();
   assert.equal(await page.getByRole('checkbox', { name: 'Hide Unknown / Empty' }).isChecked(), false);
   await page.getByRole('link', { name: 'Overview' }).click();
-  assert.deepEqual(await checkCatalog(page), bytes);
+  assert.deepEqual((await checkCatalog(page, { source: 'Loaded from browser cache', scanAt })).bytes, bytes);
   await page.close();
 
   // A fresh browser context cannot reuse Chrome's cached snapshot.
   const snapshot = join(dir, 'Transferred.lrstat');
   await writeFile(snapshot, bytes);
   const fresh = await importFile(snapshot);
-  assert.deepEqual(await checkCatalog(fresh), bytes);
+  assert.deepEqual((await checkCatalog(fresh, { source: 'Snapshot file', scanAt })).bytes, bytes);
+  await fresh.getByRole('link', { name: 'Gear & Optics' }).click();
+  const modes = fresh.getByRole('group', { name: 'Exposure compensation view' });
+  await fresh.getByText('Share within each capture year · 2 of 3 entries with both readings').waitFor();
+  await modes.getByRole('button', { name: 'Program' }).click();
+  await fresh.getByText('Share within each exposure program · 1 of 3 entries with both readings').waitFor();
+  await modes.getByRole('button', { name: 'Metering' }).click();
+  await fresh.getByText('Share within each metering mode · 2 of 3 entries with both readings').waitFor();
+  await fresh.getByRole('button', { name: 'Open Exposure Compensation at Capture in Chart Explorer' }).click();
+  const csv = await download(fresh, 'Download underlying data as CSV');
+  assert.match(csv.toString(), /"Center-weighted average","Positive EV",100,1,photos/);
+  assert.match(csv.toString(), /"Pattern","Negative EV",100,1,photos/);
+  await fresh.goBack();
+  await modes.locator('button[aria-pressed="true"]').filter({ hasText: 'Metering' }).waitFor();
+  await fresh.getByRole('link', { name: 'Develop & AI' }).click();
+  await fresh.getByRole('heading', { name: 'Saved Develop Tools', exact: true }).waitFor();
+  await fresh.getByText('2 of 3 still photos fully read', { exact: false }).waitFor();
+  const tools = fresh.getByRole('group', { name: 'Tool use view' });
+  const times = fresh.getByRole('group', { name: 'Edit time view' });
+  await tools.getByRole('button', { name: 'Table' }).click();
+  const toolTable = fresh.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' });
+  await toolTable.getByRole('columnheader', { name: 'Exposure', exact: true }).waitFor();
+  assert.equal(await toolTable.getByText('Sharpening').count(), 0);
+  await fresh.getByRole('checkbox', { name: 'Include likely batches' }).check();
+  await toolTable.getByRole('columnheader', { name: 'Sharpening' }).waitFor();
+  await times.getByRole('button', { name: 'By year' }).click();
+  await fresh.getByText(/at the 120 s cutoff.*Grouped by capture year/).waitFor();
+  await times.getByRole('button', { name: 'Table' }).click();
+  const cuts = fresh.getByRole('table', { name: 'Estimated Edit Time', exact: true });
+  assert.deepEqual(await cuts.locator('tbody tr').nth(1).locator('td').allTextContents(), ['1m 30s', '1m 30s', '1', '2']);
+  const years = fresh.getByRole('table', { name: 'Edit time by capture year', exact: true });
+  assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '0 / 1']);
+  assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1 / 2']);
   await fresh.close();
+  const modernRows = tableFromIPC(readParquet(bytes).intoIPCStream());
+  const oldRows = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
+    !name.startsWith('xmp_') && !name.startsWith('develop_history_') && !name.startsWith('saved_develop_') &&
+    !['location_source', 'source_file_id', 'file_size_bytes', 'activity_hours', 'last_export_time',
+      'develop_tool_hours', 'width', 'height', 'video_duration', 'mask_type_bits'].includes(name)
+  ));
+  const oldPath = join(dir, 'Older.lrstat');
+  await writeFile(oldPath, writeParquet(Table.fromIPCStream(tableToIPC(oldRows, 'stream'))));
+  const older = await importFile(oldPath);
+  const olderCoverage = older.getByRole('region', { name: 'Data completeness' });
+  await olderCoverage.scrollIntoViewIfNeeded();
+  const noCoverage = olderCoverage.locator('.catalog-info-value').getByText('Unavailable', { exact: true });
+  await noCoverage.nth(2).waitFor();
+  assert.equal(await noCoverage.count(), 3, 'legacy exposure, timing and source sizes are unavailable');
+  await olderCoverage.locator('.catalog-info-item').filter({ has: older.getByRole('link', {
+    name: '35 mm equivalent', exact: true,
+  }) }).getByText('33.3%', { exact: true }).waitFor();
+  await olderCoverage.getByRole('button', { name: 'Catalog Info' }).click();
+  const olderInfo = older.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await olderInfo.getByText('Location sources unavailable', { exact: true }).waitFor();
+  await olderInfo.getByText('Altitude unavailable', { exact: false }).waitFor();
+  const olderScanDate = olderInfo.locator('.catalog-info-item').filter({ hasText: 'Catalog Scan Date' });
+  await olderScanDate.getByText('Unavailable', { exact: true }).waitFor();
+  await olderScanDate.getByText('Snapshot file', { exact: true }).waitFor();
+  await olderInfo.locator('.catalog-info-item').filter({ hasText: 'Recorded Source Size' })
+    .getByText('Unavailable', { exact: true }).waitFor();
+  const olderStats = olderInfo.locator('.catalog-info-item').filter({ hasText: 'Item Stats' });
+  await olderStats.getByText('48 megapixels', { exact: true }).waitFor();
+  await olderStats.getByText('Video duration unavailable', { exact: true }).waitFor();
+  await olderInfo.locator('.catalog-info-item').filter({ hasText: 'Editing Time' })
+    .getByText('Unavailable', { exact: true }).waitFor();
+  assert.equal(await olderInfo.getByText(/MB\/s scan rate/).count(), 0);
+  await olderInfo.getByRole('button', { name: 'Close dialog' }).click();
+  await older.getByRole('link', { name: 'Chart Explorer' }).click();
+  await older.getByRole('searchbox', { name: 'Search presets' }).fill('calendar');
+  await older.getByRole('button', { name: 'Activity Calendar', exact: true }).click();
+  const calendar = older.getByRole('region', { name: 'Activity Calendar' });
+  await calendar.locator('.activity-calendar-month canvas').first().waitFor();
+  const activities = calendar.getByRole('group', { name: 'Activity', exact: true });
+  assert.deepEqual(await activities.locator('button:enabled').allTextContents(), ['Captures']);
+  assert.deepEqual(await activities.locator('button:disabled').allTextContents(),
+    ['Develop Actions', 'Exports']);
+  await calendar.getByText(/Reimport the Lightroom catalog to include unavailable activity measures/).waitFor();
+  await older.close();
+
   const recovered = await importFile(catalog, true);
-  checkSnapshot(await checkCatalog(recovered));
+  checkSnapshot((await checkCatalog(recovered)).bytes);
+  await recovered.close();
+
+  const legacyDir = join(dir, 'legacy');
+  await mkdir(legacyDir);
+  const legacyCatalog = join(legacyDir, 'Tiny.lrcat');
+  await createCatalog(legacyCatalog, `
+    ALTER TABLE Adobe_libraryImageDevelopHistoryStep DROP COLUMN name;
+    ALTER TABLE Adobe_imageDevelopSettings DROP COLUMN maskTypeStatus;
+    ALTER TABLE Adobe_imageDevelopSettings DROP COLUMN text;
+    DROP TABLE Adobe_AdditionalMetadata;
+  `);
+  const legacy = await importFile(legacyCatalog);
+  const missingLegacyFields = { hasHistory: false, hasXmp: false, hasMaskTypes: false, hasSavedTools: false };
+  checkSnapshot((await checkCatalog(legacy, missingLegacyFields)).bytes, missingLegacyFields);
+  await legacy.close();
+
+  const noXmpColumnCatalog = join(dir, 'NoXmpColumn.lrcat');
+  await createCatalog(noXmpColumnCatalog, 'ALTER TABLE Adobe_AdditionalMetadata DROP COLUMN xmp');
+  const noXmpColumn = await importFile(noXmpColumnCatalog);
+  checkSnapshot(await download(noXmpColumn, 'Download .lrstat snapshot'), { hasXmp: false });
+  await noXmpColumn.close();
+  // Exercise more than a full decoder queue plus a partial final batch.
+  // Adjacent packets use different BLOB keys, and some have no XMP row.
+  const manyCatalog = join(dir, 'Many.lrcat');
+  await createCatalog(manyCatalog, `
+    WITH RECURSIVE ids(id) AS (VALUES(1000) UNION ALL SELECT id+1 FROM ids WHERE id < 2030)
+    INSERT INTO Adobe_images (id_local, captureTime, fileFormat)
+      SELECT id, '2024-02-29T12:00', 'RAW' FROM ids;
+    INSERT INTO Adobe_AdditionalMetadata (image, xmp)
+      SELECT i.id_local, x.xmp FROM Adobe_images i
+      JOIN Adobe_AdditionalMetadata x ON x.image = CASE i.id_local % 3 WHEN 0 THEN 11 WHEN 1 THEN 13 END
+      WHERE i.id_local BETWEEN 1000 AND 2030;
+  `);
+  const many = await importFile(manyCatalog);
+  const manyBytes = await download(many, 'Download .lrstat snapshot');
+  const manyRows = tableFromIPC(readParquet(manyBytes).intoIPCStream());
+  const ids = new Set();
+  for (const row of manyRows) {
+    const id = Number(row.id);
+    if (id < 1000 || id > 2030) continue;
+    ids.add(id);
+    assert.equal(row.xmp_exposure_bias_ev, [-0.75, 0, null][id % 3], `Exposure bias for image ${id}`);
+  }
+  assert.equal(manyRows.numRows, 1039);
+  assert.equal(ids.size, 1031);
+  await many.close();
   assert.equal(await hash(), before);
   assert.deepEqual(errors, []);
 });

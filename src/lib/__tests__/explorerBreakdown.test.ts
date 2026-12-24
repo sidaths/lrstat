@@ -21,7 +21,14 @@ describe('Explorer breakdown analytics', () => {
 
   beforeAll(async () => {
     const encoder = createPhotoArrowAccumulator();
-    for (const row of createAnalyticsCatalog()) encoder.append(row);
+    for (const row of createAnalyticsCatalog()) {
+      encoder.append({
+        ...row, source_file_id: BigInt(row.id), file_size_bytes: 12_000_000n,
+        activity_hours: row.id === 1 ? [{
+          epoch_hour: Date.parse('2022-03-05T10:00Z') / 3600000, develop_actions: 4, export_events: 2,
+        }] : [],
+      });
+    }
     const catalog = await openAnalyticsCatalog(encoder.finish());
     engine = catalog.engine;
     return catalog.close;
@@ -70,11 +77,14 @@ describe('Explorer breakdown analytics', () => {
   it('offers each metric once and computes it for the same camera and year', async () => {
     // Three of five 2022 photos are Canon. IDs 1, 3 and 5 have ISO 100,
     // 400 and 200. Each is 24 MP at 50 mm and f/2 on a full-frame body.
-    const expected: Partial<Record<MetricKey, number>> = {
-      count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72,
+    const expected: Partial<Record<MetricKey, number | null>> = {
+      count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72, total_file_size_mb: 36,
+      median_file_size_mb: 12, recorded_export_rate: 0,
+      median_edit_seconds_60: null, median_edit_seconds_120: null, median_edit_seconds_300: null,
       pick_rate: 66.67, rated_3_plus_rate: 66.67, edited_rate: 0, avg_iso: 233.3, median_iso: 200,
       avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,
       avg_aperture: 2, avg_aperture_35mm: 2,
+      export_events: 2, develop_actions: 4,
     };
     expect([...METRICS].sort()).toEqual(Object.keys(expected).sort());
     for (const metric of METRICS) {
@@ -82,7 +92,8 @@ describe('Explorer breakdown analytics', () => {
         ...monthly, xDim: 'year', metric, sortOrder: 'metric_desc',
       }, filters);
       const group = rows.find(row => row.x_val === '2022' && row.series_val === 'Canon EOS R5');
-      expect(group, metric).toMatchObject({ row_count: 3, metric_val: expected[metric] });
+      const rowCount = metric === 'export_events' || metric === 'develop_actions' ? expected[metric] : 3;
+      expect(group, metric).toMatchObject({ row_count: rowCount, metric_val: expected[metric] });
     }
   });
 

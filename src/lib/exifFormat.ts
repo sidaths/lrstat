@@ -1,5 +1,18 @@
 import type { Orientation } from '../types/photo';
 
+export const COMPENSATION_ORDER = ['Negative EV', '0 EV', 'Positive EV', 'Unknown'] as const;
+
+// EXIF 34850 and 37383. Preserve unrecognized codes in photos_raw only.
+export const EXPOSURE_PROGRAMS = {
+  0: 'Undefined', 1: 'Manual', 2: 'Normal program', 3: 'Aperture priority',
+  4: 'Shutter priority', 5: 'Creative program', 6: 'Action program',
+  7: 'Portrait', 8: 'Landscape',
+};
+export const METERING_MODES = {
+  1: 'Average', 2: 'Center-weighted average', 3: 'Spot', 4: 'Multi-spot',
+  5: 'Pattern', 6: 'Partial', 255: 'Other metering',
+};
+
 // Store the inclusive upper limits alongside the labels. The chart uses
 // these same limits when mapping exact medians inside their buckets.
 export type BucketLimits = readonly (readonly [string, number])[];

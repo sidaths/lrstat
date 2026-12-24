@@ -68,7 +68,7 @@ export function ExposureFilter({ filters, summary, onChange }: {
     return result;
   }, [filters]);
 
-  const loadDraftRanges = useCallback(async () => {
+  const loadDraftOptions = useCallback(async () => {
     const distribution = await duckdbEngine.queryExposureDistribution(filters);
     return (draft: FilterDropdownValue) => {
       const facets = deriveExposureFacets(distribution, exposureSelection(draft));
@@ -91,11 +91,10 @@ export function ExposureFilter({ filters, summary, onChange }: {
     <SearchableFilterDropdown
       id="exposure"
       label="Exposure"
-      headerLabel="Exposure"
       summary={summary || defaultSummary}
       defaultSummary={defaultSummary}
       sections={baseSections}
-      loadDraftRanges={loadDraftRanges}
+      loadDraftOptions={loadDraftOptions}
       value={value}
       searchPlaceholder="Search ISO, aperture or shutter…"
       onApply={draft => onChange(applyDraft(draft))}

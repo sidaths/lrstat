@@ -53,8 +53,24 @@ it('round-trips every normalized field including missing values and lists', () =
   rows.push({
     ...rows[0], id: 2 ** 32 + 1, location_source: 'gps_coastal', edit_state: 'Reset',
     has_gps: true, lat: -24.31, lon: 147.34, crop_ratio: 0.75,
+    mask_type_bits: 8193,
+    saved_develop_global_1: 514,
+    saved_develop_global_2: 24,
+    saved_develop_local: 256,
     keywords: ['Landscape', '山'], collections: ['Iceland', 'Winter'],
+    file_extension: 'DNG', file_size_bytes: 9007199254740993n,
+    source_file_id: 9223372036854775807n, last_export_time: '2025-02-03T04:05:06.789Z',
+    develop_history_tool_steps: 9,
+    develop_history_tool_counts: [{ tool: 'exposure', individual_count: 9, batch_count: 2 }],
+    develop_tool_hours: [{ epoch_hour: 482959, tool: 'exposure', actions: 9 }],
+    activity_hours: [
+      { epoch_hour: 482959, develop_actions: 9, export_events: 0 },
+      { epoch_hour: 482960, develop_actions: 0, export_events: 2 },
+    ],
   });
+  rows[0].develop_history_tool_counts = [];
+  rows[0].activity_hours = [];
+  rows[0].develop_tool_hours = [];
   const encoder = createPhotoArrowAccumulator();
   for (const row of rows) encoder.append(row);
   const table = tableFromIPC(encoder.finish());
@@ -66,11 +82,20 @@ it('round-trips every normalized field including missing values and lists', () =
       id: Number(actual.id),
       keywords: Array.from(actual.keywords),
       collections: Array.from(actual.collections),
+      activity_hours: actual.activity_hours === null
+        ? null
+        : Array.from(actual.activity_hours, (hour: { toJSON(): unknown }) => hour.toJSON()),
+      develop_tool_hours: actual.develop_tool_hours === null
+        ? null
+        : Array.from(actual.develop_tool_hours, (hour: { toJSON(): unknown }) => hour.toJSON()),
+      develop_history_tool_counts: actual.develop_history_tool_counts === null
+        ? null
+        : Array.from(actual.develop_history_tool_counts, (count: { toJSON(): unknown }) => count.toJSON()),
     }).toStrictEqual(row);
   });
 });
 
-it('matches the bundled snapshot column order and types except for the widened ID', async () => {
+it('matches the bundled snapshot column order and types', async () => {
   // Read the checked-in sample independently. Deriving the expected schema
   // from the encoder would hide accidental field removal or type changes.
   const { readParquet } = await import('parquet-wasm/node');
@@ -79,7 +104,7 @@ it('matches the bundled snapshot column order and types except for the widened I
   encoder.append(createAnalyticsCatalog()[0]);
   const encoded = tableFromIPC(encoder.finish());
   expect(encoded.schema.fields.map(f => [f.name, String(f.type)])).toEqual(
-    sample.schema.fields.map(f => [f.name, f.name === 'id' ? 'Int64' : String(f.type)])
+    sample.schema.fields.map(f => [f.name, String(f.type)])
   );
 });
 

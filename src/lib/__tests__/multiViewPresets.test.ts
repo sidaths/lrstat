@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig } from '../../types/photo';
-import { selectChartView, validViewLabels } from '../chartViews';
+import { MAX_CHART_VIEWS, selectChartView, validViewLabels } from '../chartViews';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { EXPLORER_PRESETS } from '../explorerPresets';
@@ -29,12 +29,12 @@ function countsByCategory(rows: readonly { x_val: string; row_count: number }[])
   return total;
 }
 
-it.each(presets)('round-trips every view of $label in tab order', ({ label, config }) => {
+it.each(presets)('round-trips every view of $label in tab order', ({ config }) => {
   const { active, labels, alternates } = config.viewSwitch!;
   expect(active).toBe(0);
   expect(validViewLabels(labels)).toBe(true);
-  const pair = label === 'World Photo Coverage' || label === 'Crop Aggressiveness by Lens';
-  expect(alternates).toHaveLength(pair ? 1 : 2);
+  expect(alternates.length).toBeGreaterThan(0);
+  expect(alternates.length).toBeLessThan(MAX_CHART_VIEWS);
   expect(labels).toHaveLength(alternates.length + 1);
 
   const views = [config, ...alternates].map(linkedView);

@@ -33,6 +33,7 @@ it('restores each Culling measurement independently', () => {
 it('shows the requested chart modes on first render', () => {
   const overview = renderToStaticMarkup(createElement(OverviewDashboard, {
     ...shared, yearCameraMode: 'stacked_bar_100', onChangeYearCameraMode: () => {},
+    onOpenCatalogInfo: () => {}, tabHref: tab => '#/' + tab,
   }));
   const develop = renderToStaticMarkup(createElement(DevelopDashboard, {
     ...shared, timelineMode: 'stacked_bar', onChangeTimelineMode: () => {},
@@ -174,7 +175,7 @@ it('keeps both edit criteria and distinguishes pending counts from an empty cata
   expect(render('failed')).toContain('Count unavailable');
   const empty = render('ready');
   expect(empty).toContain('1 active filter');
-  expect(empty).toContain('Not edited · Black &amp; White');
+  expect(empty).toContain('Not edited · B&amp;W');
   expect(empty).toContain('>0</strong> of 0 photos');
   expect(empty).not.toContain('NaN%');
 });

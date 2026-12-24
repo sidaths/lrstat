@@ -1,11 +1,31 @@
 import type { LocationSource } from '../types/photo';
 
+export interface DevelopHistoryToolCount {
+  tool: string;
+  individual_count: number;
+  batch_count: number;
+}
+
+export interface ActivityHour {
+  epoch_hour: number;
+  develop_actions: number;
+  export_events: number;
+}
+
+export interface DevelopToolHour {
+  epoch_hour: number;
+  tool: string;
+  actions: number;
+}
+
 // The normalized row represents an image ID as an exact JS number.
 // The Arrow encoder widens it to a signed 64-bit integer on the wire.
 type PhotoValues = {
   id: number;
   int: number;
   nullableInt: number | null;
+  nullableInt16: number | null;
+  nullableInt64: bigint | null;
   nullableFloat: number | null;
   text: string;
   nullableText: string | null;
@@ -13,6 +33,9 @@ type PhotoValues = {
   editState: 'Adjusted' | 'Reset' | 'Untouched';
   flag: boolean;
   labels: string[];
+  nullableToolCounts: DevelopHistoryToolCount[] | null;
+  nullableActivityHours: ActivityHour[] | null;
+  nullableDevelopToolHours: DevelopToolHour[] | null;
 };
 
 // Keep snapshot order independent of the Lightroom SELECT list. One source
@@ -68,6 +91,7 @@ export const photoSchema = {
   is_bw: 'flag',
   is_hdr: 'flag',
   has_masks: 'flag',
+  mask_type_bits: 'nullableInt16',
   has_ai_masks: 'flag',
   has_point_color: 'flag',
   has_lens_blur: 'flag',
@@ -92,8 +116,49 @@ export const photoSchema = {
   shoot_name: 'text',
   keywords: 'labels',
   collections: 'labels',
+  file_extension: 'nullableText',
+  file_size_bytes: 'nullableInt64',
+  source_file_id: 'nullableInt64',
+  last_export_time: 'nullableText',
+  develop_history_steps: 'nullableInt',
+  develop_history_unknown_steps: 'nullableInt',
+  develop_history_undated_steps: 'nullableInt',
+  develop_history_tool_steps: 'nullableInt',
+  develop_history_batch_steps: 'nullableInt',
+  develop_history_settings_steps: 'nullableInt',
+  develop_history_sessions: 'nullableInt',
+  develop_history_intervals: 'nullableInt',
+  develop_history_seconds_60: 'nullableFloat',
+  develop_history_seconds_120: 'nullableFloat',
+  develop_history_seconds_300: 'nullableFloat',
+  develop_history_tool_counts: 'nullableToolCounts',
+  xmp_status: 'nullableText',
+  xmp_exposure_bias_ev: 'nullableFloat',
+  xmp_exposure_program: 'nullableInt',
+  xmp_metering_mode: 'nullableInt',
+  xmp_focal_length_35mm: 'nullableFloat',
+  xmp_gps_altitude: 'nullableFloat',
+  xmp_gps_altitude_ref: 'nullableInt',
+  activity_hours: 'nullableActivityHours',
+  develop_tool_hours: 'nullableDevelopToolHours',
+  saved_develop_global_1: 'nullableInt',
+  saved_develop_global_2: 'nullableInt',
+  saved_develop_local: 'nullableInt',
 } as const satisfies Record<string, keyof PhotoValues>;
 
 export type NormalizedPhotoRow = {
   -readonly [Key in keyof typeof photoSchema]: PhotoValues[(typeof photoSchema)[Key]];
 };
+
+export type DevelopHistoryFields = Pick<NormalizedPhotoRow,
+  (`develop_history_${string}` | 'activity_hours' | 'develop_tool_hours') & keyof NormalizedPhotoRow>;
+
+export const emptyXmp = {
+  xmp_status: null,
+  xmp_exposure_bias_ev: null,
+  xmp_exposure_program: null,
+  xmp_metering_mode: null,
+  xmp_focal_length_35mm: null,
+  xmp_gps_altitude: null,
+  xmp_gps_altitude_ref: null,
+} satisfies Pick<NormalizedPhotoRow, `xmp_${string}` & keyof NormalizedPhotoRow>;

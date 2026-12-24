@@ -76,6 +76,17 @@ export const FOCAL_LENGTH_VIEWS = [
   { label: 'Pick rate', config: { ...FOCAL_LENGTH_CONFIG, chartType: 'line', metric: 'pick_rate' } },
 ] satisfies { label: string; config: ExplorerChartConfig }[];
 
+const BY_YEAR: ExplorerChartConfig = {
+  chartType: 'stacked_bar_100', xDim: 'year', yDim: 'month', breakdownDim: 'exposure_compensation',
+  metric: 'count', topN: 5, sortOrder: 'dim_asc', hideUnknown: true,
+};
+const BY_MODE = { ...BY_YEAR, chartType: 'stacked_hbar_100', sortOrder: 'metric_desc' } as const;
+export const COMPENSATION_VIEWS = [
+  { label: 'Year', config: BY_YEAR },
+  { label: 'Program', config: { ...BY_MODE, xDim: 'exposure_program' } },
+  { label: 'Metering', config: { ...BY_MODE, xDim: 'metering_mode' } },
+] satisfies { label: string; config: ExplorerChartConfig }[];
+
 export const TOP_CAMERA_BRANDS_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_hbar',
   xDim: 'camera_brand',

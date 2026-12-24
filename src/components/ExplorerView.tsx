@@ -4,18 +4,22 @@ import { ExplorerLimit } from './ExplorerLimit';
 import { ExplorerPresets } from './ExplorerPresets';
 import { findMatchingPresetIndex, getSessionExplorerPresets } from '../lib/explorerPresets';
 import { EChartCard } from './EChart';
+import { ActivitySwitch } from './ActivitySwitch';
+import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { CullingRateSwitch } from './CullingRateSwitch';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
 import { DEFAULT_VIEW_LABELS, selectChartView } from '../lib/chartViews';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
+import { DEFAULT_CALENDAR_BREAKDOWNS } from '../lib/activityCalendar';
 import { defaultSeriesOrder } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
   CHART_TYPE_GROUPS,
+  dimensionGroups,
+  dimensionLabel,
   DIMENSION_GROUPS,
-  DIMENSION_LABELS,
   METRIC_GROUPS,
   primaryOrderGroups,
   seriesOrderGroups,
@@ -34,13 +38,15 @@ import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
 import { explorerCsv } from '../lib/explorerCsv';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
-import { METRIC_DEFINITIONS } from '../lib/metrics';
+import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { developToolLabel } from '../lib/developToolLabels';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { useExplorerPreview } from './useExplorerPreview';
 import { ScatterTable } from './ScatterTable';
 import { WorldPhotoCoverageCard } from './WorldPhotoCoverageCard';
 import { ScatterControls, ScatterRanking } from './ScatterControls';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
+import { ACTIVITY_TYPES } from '../types/photo';
 import type {
   ExplorerChartConfig,
   GlobalFilters,
@@ -88,6 +94,35 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
   },
 ];
 
+function DevelopToolPicker({ tool, onChange }: { tool?: string; onChange: (key?: string) => void }) {
+  const [tools, setTools] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    duckdbEngine.queryDevelopTools().then(
+      keys => { if (current) setTools(keys); },
+      () => { if (current) setFailed(true); },
+    );
+    return () => { current = false; };
+  }, []);
+  const choices = tool && !tools.includes(tool) ? [tool, ...tools] : tools;
+  return (
+    <div className="form-group explorer-setting-row">
+      <label htmlFor="exp-develop-tool">Tool</label>
+      <SearchableSelectDropdown
+        id="exp-develop-tool" ariaLabel="Tool" value={tool ?? ''}
+        groups={[{ id: 'tools', label: 'Develop Tools', options: [
+          { value: '', label: 'All tools' },
+          ...choices.map(value => ({ value, label: developToolLabel(value) })),
+        ] }]}
+        searchPlaceholder="Search tools..."
+        onChange={key => onChange(key || undefined)}
+      />
+      {failed && <span role="alert">Unable to load Develop tools.</span>}
+    </div>
+  );
+}
+
 export function ExplorerView({
   filters,
   theme,
@@ -123,11 +158,14 @@ export function ExplorerView({
   }
 
   const stack = stackScales(config);
-  const scale = config.metric === 'count' ? stack : undefined;
+  const scale = config.metric === 'count' || isActivityMetric(config.metric) ? stack : undefined;
   const {
     queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote,
-    scatter, table, map, option, summary, emptyMessage,
+    scatter, table, map, calendar, option, summary, emptyMessage, measurementNote,
   } = useExplorerPreview(config, filters, theme);
+  const chartHeight = config.chartType === 'heatmap' && config.yDim === 'saved_develop_tool'
+    ? Math.max(440, 90 + 17 * new Set(heatCells.map(cell => cell.y_val)).size)
+    : 440;
   const brands = duckdbEngine.gearBrands;
   const pointFilters = useMemo(() => explorerPointFilters(displayConfig, rows, filters, brands),
     [displayConfig, rows, filters, brands]);
@@ -161,8 +199,12 @@ export function ExplorerView({
   const heatmap = config.chartType === 'heatmap';
   const worldMap = config.chartType === 'world_map';
   const clusters = config.chartType === 'gps_clusters';
+  const activity = eventType(config.metric);
+  const capabilities = duckdbEngine.activityCapabilities();
   const primaryLabel = scatter ? 'Group by' : heatmap ? 'X Axis Dimension' : 'Primary Dimension';
   const hasSeries = explorerLimitTarget(config) === 'series';
+  const hasTools = duckdbEngine.hasDatedDevelopTools();
+  const dimensions = dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const metrics = METRIC_GROUPS.map(group => ({
     ...group,
@@ -178,8 +220,8 @@ export function ExplorerView({
       options: [{ value: config.metric, label: 'Choose a metric', disabled: true }],
     });
   }
-  const xLabel = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
-  const yLabel = DIMENSION_LABELS.get(config.yDim) ?? config.yDim;
+  const xLabel = dimensionLabel(config.xDim, config.metric);
+  const yLabel = dimensionLabel(config.yDim, config.metric);
   const mLabel = metricLabel(displayConfig, filters.media);
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
   const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
@@ -189,9 +231,9 @@ export function ExplorerView({
   const bLabel =
     config.breakdownDim === 'none'
       ? null
-      : DIMENSION_LABELS.get(config.breakdownDim) ?? config.breakdownDim;
+      : dimensionLabel(config.breakdownDim, config.metric);
 
-  const autoTitle = clusters ? 'GPS Clusters'
+  const autoTitle = calendar ? 'Activity Calendar' : clusters ? 'GPS Clusters'
     : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
     : config.chartType === 'heatmap'
       ? `${mLabel}: ${xLabel} × ${yLabel}`
@@ -220,7 +262,8 @@ export function ExplorerView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lrstat-${config.xDim}-${displayConfig.metric}.csv`;
+    const tool = config.developTool ? `-${config.developTool}` : '';
+    a.download = `lrstat-${config.xDim}-${displayConfig.metric}${tool}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -247,14 +290,14 @@ export function ExplorerView({
     if (!patch) return undefined;
     return () => {
       // The selected row disappears as the chart and table reload.
-      tableToggle.current?.focus({ preventScroll: true });
+      (tableToggle.current ?? preview.current)?.focus({ preventScroll: true });
       onCrossFilter(patch);
     };
   }
 
   const renderDataTable = (inline: boolean) => {
     const content = !tableRows.length && !loading ? (
-      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No matching data</div>
+      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>{emptyMessage ?? 'No matching data'}</div>
     ) : scatter ? (
       <ScatterTable config={config} rows={tableRows} media={filters.media} label="Underlying data" loading={loading} />
     ) : (
@@ -266,7 +309,8 @@ export function ExplorerView({
       <PanelCard
         fullscreen={table ? fullscreen : undefined}
         title={`${autoTitle} — Underlying Data`}
-        subtitle={scatter ? summary : `${pagination.total.toLocaleString()} rows${limitNote}`}
+        subtitle={scatter ? summary
+          : [`${pagination.total.toLocaleString()} rows${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
         headerRight={
           <>
             {table && viewSwitch}
@@ -350,6 +394,17 @@ export function ExplorerView({
     <CullingRateSwitch className="explorer-mode" label="Culling rate" metric={config.metric}
       onChange={metric => patch({ metric })} />
   );
+  const colorScaling = (
+    <div className="explorer-setting-row">
+      <span>Color Scaling</span>
+      <div className="segmented" role="group" aria-label="Color scaling mode">
+        <button type="button" aria-pressed={config.colorScale !== 'linear'}
+          onClick={() => patch({ colorScale: 'adaptive' })}>Adaptive</button>
+        <button type="button" aria-pressed={config.colorScale === 'linear'}
+          onClick={() => patch({ colorScale: 'linear' })}>Linear</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="explorer-layout">
@@ -376,14 +431,48 @@ export function ExplorerView({
                   onChange={(chartType) => patch({ chartType })}
                 />
               </div>
+              {!calendar && !map && !scatter && (
+                <div className="explorer-setting-row">
+                  <span>Event type</span>
+                  <ActivitySwitch value={activity} available={capabilities}
+                    onChange={key => patch({ metric: ACTIVITIES[key].metric })} />
+                </div>
+              )}
+              {config.metric === 'develop_actions' && (hasTools || config.developTool) && (
+                <DevelopToolPicker tool={config.developTool} onChange={developTool => patch({ developTool })} />
+              )}
+              {calendar && config.calendarPeriod?.length !== 10 && colorScaling}
             </div>
+
+            {calendar && (
+              <div className="explorer-field-group" role="group" aria-labelledby="exp-calendar-breakdowns">
+                <div className="explorer-setting-row"><span id="exp-calendar-breakdowns">Breakdowns</span></div>
+                {ACTIVITY_TYPES.map(key => {
+                  const id = `exp-calendar-breakdown-${key}`;
+                  const label = ACTIVITIES[key].shortLabel;
+                  return (
+                    <div className="form-group explorer-setting-row" key={key}>
+                      <label htmlFor={id}>{label}</label>
+                      <SearchableSelectDropdown
+                        id={id}
+                        ariaLabel={`${label} breakdown`}
+                        groups={dimensionGroups(BREAKDOWN_GROUPS, ACTIVITIES[key].metric, hasTools)}
+                        value={config.calendarBreakdowns?.[key] ?? DEFAULT_CALENDAR_BREAKDOWNS[key]}
+                        searchPlaceholder="Search breakdown dimensions..."
+                        onChange={value => patch({ calendarBreakdowns: { ...config.calendarBreakdowns, [key]: value } })}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {clusters && (
               <div className="explorer-field-group">
                 <span className="card-subtitle">Each marker counts items with GPS. Zoom to split clusters. Filter view applies the visible area to the whole catalog.</span>
               </div>
             )}
-            {!clusters && <div className="explorer-field-group explorer-primary" role="group" aria-label={primaryLabel}>
+            {!clusters && !calendar && <div className="explorer-field-group explorer-primary" role="group" aria-label={primaryLabel}>
               {worldMap ? (
                 <div className="explorer-setting-row"><span>Primary Dimension</span>Country</div>
               ) : (
@@ -393,7 +482,7 @@ export function ExplorerView({
                     <SearchableSelectDropdown
                       id="exp-x-dim"
                       ariaLabel={primaryLabel}
-                      groups={DIMENSION_GROUPS}
+                      groups={dimensions}
                       value={config.xDim}
                       placeholder="Choose a dimension"
                       searchPlaceholder="Search dimensions..."
@@ -431,7 +520,7 @@ export function ExplorerView({
                   <SearchableSelectDropdown
                     id="exp-y-dim"
                     ariaLabel="Y Axis Dimension"
-                    groups={DIMENSION_GROUPS}
+                    groups={dimensions}
                     value={config.yDim}
                     placeholder="Choose a dimension"
                     searchPlaceholder="Search dimensions..."
@@ -447,7 +536,7 @@ export function ExplorerView({
                   <SearchableSelectDropdown
                     id="exp-breakdown"
                     ariaLabel="Breakdown"
-                    groups={BREAKDOWN_GROUPS}
+                    groups={dimensionGroups(BREAKDOWN_GROUPS, config.metric, hasTools)}
                     value={config.breakdownDim}
                     placeholder="Choose a dimension"
                     searchPlaceholder="Search breakdown dimensions..."
@@ -475,8 +564,9 @@ export function ExplorerView({
 
             {scatter ? (
               <ScatterControls config={config} media={filters.media} onChange={patch} />
-            ) : !clusters && <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
-              <div className="form-group">
+            ) : !clusters && !calendar && (activity === 'captures' || heatmap || worldMap) &&
+            <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
+              {(activity === 'captures' || worldMap) && <div className="form-group">
                 <label htmlFor="exp-metric">Metric</label>
                 <SearchableSelectDropdown
                   id="exp-metric"
@@ -487,7 +577,7 @@ export function ExplorerView({
                   popoverWidth={340}
                   onChange={(metric) => patch({ metric })}
                 />
-              </div>
+              </div>}
               {reference && (
                 <label
                   className="filter-toggle"
@@ -504,30 +594,10 @@ export function ExplorerView({
                   <span>{referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
                 </label>
               )}
-              {(heatmap || worldMap) && (
-                <div className="explorer-setting-row">
-                  <span>Color Scaling</span>
-                  <div className="segmented" role="group" aria-label="Color scaling mode">
-                    <button
-                      type="button"
-                      aria-pressed={config.colorScale !== 'linear'}
-                      onClick={() => patch({ colorScale: 'adaptive' })}
-                    >
-                      Adaptive
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={config.colorScale === 'linear'}
-                      onClick={() => patch({ colorScale: 'linear' })}
-                    >
-                      Linear
-                    </button>
-                  </div>
-                </div>
-              )}
+              {(heatmap || worldMap) && colorScaling}
             </div>}
 
-            {!clusters && <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
+            {!clusters && !calendar && <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
               <label className="filter-toggle">
                 <input
                   type="checkbox"
@@ -551,7 +621,7 @@ export function ExplorerView({
         </section>
       </aside>
 
-      <div className="explorer-preview" ref={preview}>
+      <div className="explorer-preview" ref={preview} tabIndex={-1}>
         {issue && !map && (multiple || fullscreen.isFullscreen ? (
           <PanelCard title={autoTitle} fullscreen={fullscreen} headerRight={viewSwitch}>
             <div className="error-banner" role="status">{issue}</div>
@@ -569,7 +639,11 @@ export function ExplorerView({
             renderDataTable={showTable && !clusters && !issue ? renderDataTable : undefined}
           />
         )}
-        {!issue && !map && !table && (
+        {calendar && (
+          <ActivityCalendarCard config={config} filters={filters} theme={theme} title={autoTitle}
+            fullscreen={fullscreen} headerRight={viewSwitch} onChange={patch} onCrossFilter={onCrossFilter} />
+        )}
+        {!issue && !map && !table && !calendar && (
           <EChartCard
             fullscreen={fullscreen}
             title={autoTitle}
@@ -583,7 +657,7 @@ export function ExplorerView({
               },
             }}
             renderDataTable={showTable ? renderDataTable : undefined}
-            height={440}
+            height={chartHeight}
             className="col-12"
             loading={loading}
             emptyMessage={emptyMessage}

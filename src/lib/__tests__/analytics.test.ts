@@ -6,6 +6,7 @@ import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { buildSeriesOption } from '../chartOptions';
 import { stackShareRows } from '../metricPresentation';
 import { perfMonitor } from '../perfMonitor';
+import { deriveMediaCounts } from '../mediaFacets';
 import { deriveExposureFacets } from '../exposureFacets';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
@@ -62,10 +63,10 @@ describe('analytics on a small catalog', () => {
     expect(selected.matching).toBe(0);
     expect(selected.matching).toBe(await engine.queryFilterCount(filters));
     expect(await engine.queryFilterCount({
-      ...filters, shutterBuckets: [], focalLength35mmBucket: '50–69 mm',
+      ...filters, shutterBuckets: [], focalLength35mmBuckets: ['50–69 mm'],
     })).toBe(1);
     expect(await engine.queryFilterCount({
-      ...filters, shutterBuckets: [], focalLength35mmBucket: '35–49 mm',
+      ...filters, shutterBuckets: [], focalLength35mmBuckets: ['35–49 mm'],
     })).toBe(0);
   });
 
@@ -197,6 +198,9 @@ describe('analytics on a small catalog', () => {
       camerasCount: 2, lensesCount: 2, cameraBrandsCount: 2, lensBrandsCount: 2,
       countriesCount: 0, citiesCount: 0, shootingDays: 11, datedCount: 11,
       medianIso: 350, isoCount: 10, editedCount: 0, editedPct: 0, minYear: 2022, maxYear: 2024,
+      clockCount: 11, gpsCount: 0, exposureBiasCount: 0, stillCount: 11, timedEditCount: 0,
+      cameraModelCount: 11, lensLabelCount: 11, focalLengthCount: 10, focalLength35mmCount: 10,
+      apertureCount: 10, shutterCount: 10,
     });
     const rows = await engine.queryExplorer(annual, defaults);
     expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
@@ -272,6 +276,74 @@ describe('analytics on a small catalog', () => {
     ]);
     expect(options.ratingCounts).toEqual({ 0: 0, 1: 0, 2: 1, 3: 0, 4: 1, 5: 1 });
     expect(options.pickCounts).toEqual({ picked: 1, unflagged: 0, rejected: 0 });
+  });
+
+  it('counts each item once per tag and keeps alternatives under the other selections', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [photo] = createAnalyticsCatalog();
+    encoder.append({ ...photo, keywords: ['Travel', 'Travel', 'Other'], collections: ['Print', 'Print'] });
+    encoder.append({ ...photo, id: 2, keywords: ['Travel'], collections: ['Draft'] });
+    encoder.append({ ...photo, id: 3, keywords: ['Other'], collections: ['Print'] });
+    encoder.append({ ...photo, id: 4, keywords: ['Unused'], collections: [], rating: 2 });
+    encoder.append({
+      ...photo, id: 5, keywords: ['Copy Only'], collections: ['Print'], is_virtual_copy: true,
+    });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const filters = { ...defaults, keyword: 'Travel', collection: 'Print', ratings: [5] };
+      const options = await catalog.engine.queryTagOptions(filters);
+      expect(options.keywords).toEqual([
+        { value: 'Other', count: 2 }, { value: 'Travel', count: 1 }, { value: 'Unused', count: 0 },
+      ]);
+      expect(options.collections).toEqual([{ value: 'Draft', count: 1 }, { value: 'Print', count: 1 }]);
+      expect(await catalog.engine.queryFilterCount(filters)).toBe(1);
+      const changed = await catalog.engine.queryTagOptions({ ...filters, keyword: 'Other' });
+      expect(changed.keywords).toBe(options.keywords);
+      expect(changed.collections).toEqual([{ value: 'Print', count: 2 }, { value: 'Draft', count: 0 }]);
+      for (const { value, count } of options.keywords) {
+        expect(await catalog.engine.queryFilterCount({ ...filters, keyword: value })).toBe(count);
+      }
+      for (const { value, count } of options.collections) {
+        expect(await catalog.engine.queryFilterCount({ ...filters, collection: value })).toBe(count);
+      }
+      const withCopies = await catalog.engine.queryTagOptions({ ...filters, excludeVirtualCopies: false });
+      expect(withCopies.keywords).toContainEqual({ value: 'Copy Only', count: 1 });
+    } finally {
+      catalog.close();
+    }
+  });
+
+  it('reuses the Media distribution for shoot, format and copy edits in the same draft', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [photo] = createAnalyticsCatalog();
+    const video = { ...photo, is_video: true, file_format: 'VIDEO' };
+    encoder.append({ ...photo, shoot_name: 'First' });
+    encoder.append({ ...video, id: 2, file_extension: 'MOV', shoot_name: 'First' });
+    encoder.append({ ...video, id: 3, file_extension: 'MOV', shoot_name: 'Second' });
+    encoder.append({ ...video, id: 4, file_extension: 'MP4', shoot_name: 'Second' });
+    encoder.append({ ...video, id: 5, file_extension: 'MOV', shoot_name: 'Second', is_virtual_copy: true });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const applied = { ...defaults, shootName: 'First' };
+      const { mediaFacetRows } = await catalog.engine.queryFilterOptions(applied);
+      const draft = {
+        ...applied, media: 'videos' as const, fileFormats: ['MOV'],
+        shootName: 'Second', excludeVirtualCopies: false,
+      };
+      const counts = deriveMediaCounts(mediaFacetRows, draft);
+      expect(counts.shoots).toEqual([{ value: 'Second', count: 2 }, { value: 'First', count: 1 }]);
+      expect(counts.fileFormats).toEqual([
+        { value: 'MOV', count: 2 }, { value: 'MP4', count: 1 }, { value: 'RAW', count: 0 },
+      ]);
+      expect(counts.virtualCopyCount).toBe(1);
+      expect(counts.mediaCounts.videos).toBe(await catalog.engine.queryFilterCount(draft));
+      expect((await catalog.engine.queryFilterOptions(draft)).mediaFacetRows).toBe(mediaFacetRows);
+      const legacy = deriveMediaCounts(mediaFacetRows, { ...draft, fileFormats: ['VIDEO'] });
+      expect(legacy.fileFormats).toContainEqual({ value: 'VIDEO', count: 3 });
+      expect(legacy.mediaCounts.videos).toBe(3);
+    } finally {
+      catalog.close();
+    }
   });
 
   it('lets an empty selection recover via its own facet', async () => {
@@ -419,6 +491,7 @@ describe('analytics on a small catalog', () => {
       expect(await engine.queryCullingKpis(filters)).toEqual({
         totalShots: total, pickedCount, rated3PlusCount, rejectedCount,
         withFaces, withKeywords, inCollections,
+        sourceFiles: 0, sizedFiles: 0, lastExportDate: null,
         virtualCopies, totalIncludingVirtualCopies,
       });
     }

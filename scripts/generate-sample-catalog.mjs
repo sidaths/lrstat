@@ -10,8 +10,13 @@ import {
   formatShutterLabel,
 } from '../src/lib/exifFormat';
 import { openAnalyticsCatalog, openSnapshot } from '../src/lib/nodeAnalytics';
+import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from '../src/lib/savedDevelopTools';
+import { SAVED_MASK_TYPES } from '../src/lib/savedMaskTypes';
+import { formatBytes } from '../src/lib/snapshotMeta';
 import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../src/lib/showcaseQueries';
 import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
+import { createDevelopHistoryAccumulator, emptyDevelopHistory } from '../src/workers/developHistory';
+import { emptyXmp } from '../src/workers/photoSchema';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -231,6 +236,143 @@ const COLOR_LABELS = [
   { val: 'Purple', weight: 3 },
 ];
 
+const EXPOSURE_PROGRAMS = [
+  { code: 3, weight: 60 }, // Aperture priority
+  { code: 1, weight: 20 }, // Manual
+  { code: 2, weight: 12 }, // Normal program
+  { code: 4, weight: 8 },  // Shutter priority
+];
+
+const METERING_MODES = [
+  { code: 5, weight: 68 }, // Pattern
+  { code: 2, weight: 20 }, // Center-weighted average
+  { code: 3, weight: 9 },  // Spot
+  { code: 6, weight: 3 },  // Partial
+];
+
+function generateCaptureSettings(row, rand) {
+  if (row.is_video || rand() < 0.12) return emptyXmp;
+
+  // Gradually shift the sample's bias toward underexposure across the years.
+  const yearOffset = row.year - YEAR_COUNTS[0].year;
+  const negativeShare = 0.14 + yearOffset * 0.025;
+  const positiveShare = 0.23 - yearOffset * 0.012;
+  const roll = rand();
+  const magnitude = (1 + Math.floor(rand() * 3)) / 3;
+  let bias = 0;
+  if (roll < negativeShare) bias = -magnitude;
+  else if (roll < negativeShare + positiveShare) bias = magnitude;
+
+  return {
+    ...emptyXmp,
+    xmp_status: 'complete',
+    xmp_exposure_bias_ev: rand() < 0.03 ? null : bias,
+    xmp_exposure_program: rand() < 0.03 ? null : pickWeighted(rand, EXPOSURE_PROGRAMS).code,
+    xmp_metering_mode: rand() < 0.03 ? null : pickWeighted(rand, METERING_MODES).code,
+  };
+}
+
+const savedToolById = new Map(SAVED_DEVELOP_TOOLS.map(tool => [tool.id, tool]));
+const manualMaskTypes = SAVED_MASK_TYPES.filter(type => !type.ai);
+const aiMaskTypes = SAVED_MASK_TYPES.filter(type => type.ai);
+
+function generateSavedInventory(row, rand) {
+  const saved = Object.fromEntries(SAVED_DEVELOP_COLUMNS.map(column => [column, row.is_video ? null : 0]));
+  saved.mask_type_bits = row.is_video ? null : 0;
+  if (!row.is_edited) return saved;
+
+  function addTool(id, chance) {
+    if (rand() < chance) {
+      const { column, bit } = savedToolById.get(id);
+      saved[column] |= bit;
+    }
+  }
+
+  // The history includes basic tone controls for edited photos. The saved
+  // state also shows controls retained after presets and later adjustments.
+  addTool('global_exposure', 0.83);
+  addTool('global_contrast', 0.68);
+  addTool('global_highlights', 0.48);
+  addTool('global_shadows', 0.52);
+  addTool('global_clarity', 0.30);
+  addTool('global_texture', 0.34);
+  addTool('global_dehaze', 0.20);
+  addTool('global_sharpening', 0.24);
+  addTool('global_point_curve', 0.14);
+  addTool('global_color_grading', 0.11);
+  if (row.white_balance === 'Custom') addTool('global_white_balance', 1);
+  if (row.iso >= 1600) addTool('global_luminance_noise', 0.29);
+  if (row.is_bw) {
+    addTool('global_bw_mix', 0.35);
+  } else {
+    addTool('global_hue_orange', 0.11);
+    addTool('global_saturation_blue', 0.18);
+    addTool('global_luminance_green', 0.13);
+    if (row.has_point_color) addTool('global_point_color', 0.84);
+  }
+
+  if (row.has_masks) {
+    // Preserve the broad mask flags, including masked photos whose type
+    // status was unavailable. Some AI selections also use a manual mask.
+    const aiTypesInYear = aiMaskTypes.filter(({ key }) =>
+      (key !== 'mask_landscape' || row.year >= 2025) && (key !== 'mask_objects' || row.year >= 2023));
+    const choose = types => types[Math.floor(rand() * types.length)].bit;
+    if (rand() < 0.06) {
+      saved.mask_type_bits = null;
+    } else {
+      saved.mask_type_bits = row.has_ai_masks ? choose(aiTypesInYear) : choose(manualMaskTypes);
+      if (rand() < 0.21) saved.mask_type_bits |= choose(manualMaskTypes);
+    }
+    addTool('local_exposure', 0.86);
+    addTool('local_texture', 0.45);
+    addTool('local_clarity', 0.20);
+    addTool('local_dehaze', 0.16);
+    addTool('local_temperature', 0.12);
+    if (row.has_point_color && row.year >= 2024) addTool('local_point_color', 0.15);
+  }
+  return saved;
+}
+
+function generateDevelopHistory(rows) {
+  const history = createDevelopHistoryAccumulator();
+  const events = [];
+  const epoch = Date.UTC(2001, 0, 1);
+  for (const row of rows) {
+    if (row.is_video) continue;
+    // This synthetic catalog uses UTC throughout. Keep its activity close
+    // to each capture, with some repeat exports before the last one.
+    const captured = (Date.parse(row.capture_time + 'Z') - epoch) / 1000;
+    const exported = row.last_export_time ? (Date.parse(row.last_export_time) - epoch) / 1000 : null;
+    const add = (time, name) => events.push({ image: row.id, time, name });
+    if (exported !== null) {
+      if (row.id % 3 === 0 && exported - captured >= 172800) add(exported - 86400, 'Export');
+      add(exported, 'Export');
+    }
+    if (row.id % 19 === 0) continue;
+    const start = captured + (exported === null ? (row.id % 48) * 3600 : (exported - captured) / 3);
+    add(start, 'Import');
+    if (!row.is_edited) continue;
+    add(start + 120, 'Exposure');
+    add(start + 121 + row.id % 140, 'Contrast');
+    if (row.is_cropped) add(start + 283, 'Crop Rectangle');
+    if (row.has_masks) add(start + 422, 'Update Exposure Adjustment');
+    if (row.has_heal) add(start + 430, 'Add Heal');
+    if (row.id % 5 === 0) add(start + 439, 'Auto Settings');
+  }
+  events.sort((a, b) => a.time - b.time);
+  for (const { image, time, name } of events) history.append(image, time, name);
+  // A later synthetic sync run applies two recorded actions in groups. It
+  // leaves the existing sample population and seeded random draws intact.
+  const syncTime = events.at(-1).time + 60;
+  for (let start = 0; start < rows.length; start += 50) {
+    const group = rows.slice(start, start + 50).filter(row => !row.is_video && row.id % 5 === 0);
+    for (const row of group) history.append(row.id, syncTime + start, 'Paste Settings');
+    for (const row of group) history.append(row.id, syncTime + start + 1, 'Sharpening Amount');
+  }
+  history.finish();
+  return history;
+}
+
 async function main() {
   // Keep the published sample intact when only the welcome questions change.
   const check = process.argv.includes('--check-showcase');
@@ -249,6 +391,9 @@ async function main() {
   }
 
   const rand = mulberry32(20261213);
+  // Keep the established sequence of shots stable when adding metadata.
+  const fileRandom = mulberry32(20261222);
+  const lastOriginal = new Map();
   const rows = [];
   let nextId = 1;
 
@@ -339,8 +484,14 @@ async function main() {
       }
       const collections = highRating && rand() < 0.55 ? [COLLECTION_POOL[Math.floor(rand() * COLLECTION_POOL.length)]] : [];
 
+      const id = nextId++;
+      const original = isVirtualCopy ? lastOriginal.get(cam.camera_raw) : undefined;
+      const bytesPerPixel = cam.fileFormat === 'HEIC' ? 0.3 : 1.1;
+      const sizeEstimate = isVideo ? 250_000_000 : w * h * bytesPerPixel;
+      const fileSize = fileRandom() < 0.08 ? null : BigInt(Math.round(sizeEstimate * (0.8 + 0.4 * fileRandom())));
+      const exported = !isVideo && (pick === 1 || (isEdited && fileRandom() < 0.15));
       const row = {
-        id: nextId++,
+        id,
         capture_time: captureTime,
         year,
         month,
@@ -375,6 +526,12 @@ async function main() {
         pick,
         color_label: colorLabel,
         file_format: isVideo ? 'MP4' : cam.fileFormat,
+        file_extension: isVideo ? 'MP4' : cam.fileFormat,
+        source_file_id: original ? original.source_file_id : BigInt(id),
+        file_size_bytes: original ? original.file_size_bytes : fileSize,
+        last_export_time: exported
+          ? new Date(Date.parse(captureTime + 'Z') + Math.floor(fileRandom() * 14 * 86400000)).toISOString()
+          : null,
         is_virtual_copy: isVirtualCopy,
         is_video: isVideo,
         video_duration: isVideo ? Number((5 + rand() * 45).toFixed(1)) : null,
@@ -415,12 +572,26 @@ async function main() {
         keywords,
         collections,
       };
+      if (!isVideo && !isVirtualCopy) lastOriginal.set(cam.camera_raw, row);
       rows.push(row);
     }
   }
 
   const encoder = createPhotoArrowAccumulator();
-  for (const row of rows) encoder.append(row);
+  const history = generateDevelopHistory(rows);
+  const captureRandom = mulberry32(20261223);
+  const inventoryRandom = mulberry32(20261224);
+  const captureBySource = new Map();
+  for (const row of rows) {
+    const fields = row.is_video ? emptyDevelopHistory : history.forPhoto(row.id);
+    // Virtual copies reuse the source file's recorded capture settings.
+    let capture = captureBySource.get(row.source_file_id);
+    if (!capture) {
+      capture = generateCaptureSettings(row, captureRandom);
+      captureBySource.set(row.source_file_id, capture);
+    }
+    encoder.append({ ...row, ...fields, ...capture, ...generateSavedInventory(row, inventoryRandom) });
+  }
   const ipcBytes = encoder.finish();
   const withGpsCount = rows.filter((r) => r.has_gps).length;
   const withoutGpsCount = rows.length - withGpsCount;
@@ -454,7 +625,7 @@ async function main() {
   fs.writeFileSync(OUTPUT_LRSTAT, pqBytes);
   fs.writeFileSync(OUTPUT_SHOWCASE_TS, tsContent, 'utf8');
   console.log(
-    `Generated ${OUTPUT_LRSTAT} (${(pqBytes.byteLength / 1024).toFixed(1)} KB, ${rows.length} rows) and ${OUTPUT_SHOWCASE_TS}`
+    `Generated ${OUTPUT_LRSTAT} (${formatBytes(pqBytes.byteLength)}, ${rows.length} rows) and ${OUTPUT_SHOWCASE_TS}`
   );
 }
 

@@ -4,7 +4,7 @@ import { catalogRow } from '../../workers/__tests__/catalogRow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { deriveMediaCounts } from '../mediaFacets';
-import { createDefaultFilters } from '../sqlQueryBuilder';
+import { createDefaultFilters, UNKNOWN_VIDEO_FORMAT } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 
 const defaults = createDefaultFilters();
@@ -136,6 +136,7 @@ it('updates media and checkbox counts from one distribution when both opt-ins ov
     expect(counts.fileFormats).toEqual(expect.arrayContaining([
       { value: 'RAW', count: 0 },
       { value: 'VIDEO', count: matching },
+      { value: UNKNOWN_VIDEO_FORMAT, count: matching },
     ]));
     expect(await engine.queryFilterCount(filters)).toBe(matching);
   }
@@ -148,26 +149,49 @@ it('updates media and checkbox counts from one distribution when both opt-ins ov
   });
   const none = deriveMediaCounts(mediaFacetRows, { ...selected, fileFormatsMatchNone: true });
   expect(none.mediaCounts).toEqual({ photos: 0, videos: 0, all: 0 });
-  expect(none.fileFormats[0]).toEqual({ value: 'VIDEO', count: 3 });
+  expect(none.fileFormats).toEqual(expect.arrayContaining([
+    { value: 'VIDEO', count: 3 },
+    { value: UNKNOWN_VIDEO_FORMAT, count: 3 },
+  ]));
 });
 
-it('preserves the invalid-date policy when deriving draft counts', async () => {
-  for (const [excludeInvalidDates, photos, videos, resetCount] of [[true, 2, 11, 5], [false, 3, 12, 0]] as const) {
-    const applied = { ...defaults, excludeInvalidDates };
-    const { mediaFacetRows } = await engine.queryFilterOptions(applied);
+it('previews invalid dates and clock resets from the same distribution', async () => {
+  const { mediaFacetRows } = await engine.queryFilterOptions(defaults);
+  for (const [excludeInvalidDates, includeSuspectedClockResets, photos, videos, resetCount, invalidDateCount, copyCount] of [
+    [true, false, 2, 6, 5, 7, 0],
+    [true, true, 2, 11, 5, 2, 1],
+    [false, false, 3, 12, 0, 7, 1],
+  ] as const) {
     const draft = {
-      ...applied,
+      ...defaults,
       media: 'all' as const,
       excludeVirtualCopies: false,
-      includeSuspectedClockResets: excludeInvalidDates,
+      excludeInvalidDates,
+      includeSuspectedClockResets,
     };
     expect(deriveMediaCounts(mediaFacetRows, draft)).toMatchObject({
       mediaCounts: { photos, videos, all: photos + videos },
       suspectedClockResetCount: resetCount,
-      virtualCopyCount: 1,
+      invalidDateCount,
+      virtualCopyCount: copyCount,
     });
     expect(await engine.queryFilterCount(draft)).toBe(photos + videos);
   }
+});
+
+it('keeps date bounds when the draft includes invalid dates', async () => {
+  const applied = {
+    ...defaults, media: 'all' as const, dateFrom: '1970-01-01', dateTo: '1970-01-01',
+  };
+  const { mediaFacetRows } = await engine.queryFilterOptions(applied);
+  const draft = { ...applied, excludeInvalidDates: false };
+  expect(deriveMediaCounts(mediaFacetRows, draft)).toMatchObject({
+    mediaCounts: { photos: 1, videos: 6, all: 7 },
+    invalidDateCount: 3,
+    virtualCopyCount: 1,
+    suspectedClockResetCount: 0,
+  });
+  expect(await engine.queryFilterCount(draft)).toBe(7);
 });
 
 it('applies the clock reset choice to culling and editing totals', async () => {

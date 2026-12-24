@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.32.0",
+    "@journeyapps/wa-sqlite": "2.0.11",
     "@maplibre/geojson-vt": "^7.0.1",
     "@maplibre/vt-pbf": "^4.3.5",
     "apache-arrow": "^21.1.0",
@@ -42,7 +43,6 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "topojson-client": "^3.1.0",
-    "wa-sqlite": "^1.0.0",
     "world-atlas": "^2.0.2"
   },
   "devDependencies": {

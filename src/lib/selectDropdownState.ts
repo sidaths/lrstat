@@ -121,6 +121,7 @@ export function getPresetChartTone(chartType: ChartKind): PresetChartTone {
     case 'bar':
     case 'hbar':
       return 'bar';
+    case 'calendar':
     case 'heatmap':
       return 'heatmap';
     case 'line':

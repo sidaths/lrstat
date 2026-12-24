@@ -1,6 +1,7 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { describe, expect, it, vi } from 'vitest';
 import { buildCountryMapData, getThemeColors } from '../chartOptions';
+import { tooltipOffset } from '../chartTooltip';
 import { gpsPointsToGeoJson } from '../gpsMapUtils';
 import { COUNTRY_TILE_LAYER, WORLD_TILE_URL } from '../worldMapProtocol';
 import {
@@ -11,7 +12,6 @@ import {
   createOverlayUpdater,
   countryColors,
   localMapStyle,
-  tooltipOffset,
 } from '../worldMapStyle';
 
 it('keeps hover text clear of the cursor and inside narrow maps', () => {

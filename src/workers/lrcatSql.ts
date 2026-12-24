@@ -18,7 +18,9 @@ import {
 import { lookupCountryMatch } from '../lib/geoLookup';
 import type { LocationSource } from '../types/photo';
 import { columnIndex as col } from './lrcatProjection';
-import type { NormalizedPhotoRow } from './photoSchema';
+import { readSavedDevelopTools } from './developSettings';
+import { emptyXmp, type NormalizedPhotoRow } from './photoSchema';
+import { emptyDevelopHistory } from './developHistory';
 
 export interface CatalogLookups {
   cameras: Map<number, string>;
@@ -56,6 +58,24 @@ export const LOOKUP_QUERIES = {
   videoDurations: 'SELECT image, duration FROM AgVideoInfo',
 } as const;
 
+export function parseVideoDuration(value: unknown): number | null {
+  let seconds: number;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    // Lightroom's media time uses a 64-bit hexadecimal value and timescale,
+    // even when both fields happen to contain only digits.
+    const ratio = /^([\da-f]{16})\/([\da-f]{16})$/i.exec(text);
+    if (ratio) {
+      seconds = Number.parseInt(ratio[1], 16) / Number.parseInt(ratio[2], 16);
+    } else if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
+      seconds = Number(text);
+    } else return null;
+  } else if (typeof value === 'number' || typeof value === 'bigint') {
+    seconds = Number(value);
+  } else return null;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
 function asNum(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
@@ -65,6 +85,38 @@ function asNum(v: unknown): number | null {
 function asStr(v: unknown): string {
   if (v === null || v === undefined) return '';
   return String(v).trim();
+}
+
+function packMaskTypeStatus(value: unknown): number | null {
+  if (typeof value !== 'string' || value.length !== 14) return null;
+  let bits = 0;
+  // The leftmost status character represents bit 0. Keep every position,
+  // including positions without a known Lightroom mask type.
+  for (let index = 0; index < value.length; index++) {
+    if (value[index] === '1') bits |= 1 << index;
+    else if (value[index] !== '0') return null;
+  }
+  return bits;
+}
+
+const QUARTER_TURN_ORIENTATIONS = new Set(['BC', 'DA', 'AD', 'CB']);
+const MAX_INT64 = (1n << 63n) - 1n;
+
+function positiveInt64(value: unknown): bigint | null {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) value = BigInt(value);
+  if (typeof value === 'string' && /^[0-9]{1,19}$/.test(value)) value = BigInt(value);
+  return typeof value === 'bigint' && value > 0n && value <= MAX_INT64 ? value : null;
+}
+
+function importHashFileSize(value: unknown): bigint | null {
+  if (typeof value !== 'string') return null;
+  // Lightroom records time:filename:bytes. Require all three parts,
+  // allowing colons in the name and checking the entire final field.
+  const firstColon = value.indexOf(':');
+  const lastColon = value.lastIndexOf(':');
+  return firstColon > 0 && lastColon > firstColon + 1
+    ? positiveInt64(value.slice(lastColon + 1))
+    : null;
 }
 
 export function normalizeCatalogRow(
@@ -84,9 +136,16 @@ export function normalizeCatalogRow(
 
   const widthRaw = asNum(row[col.fileWidth]);
   const heightRaw = asNum(row[col.fileHeight]);
-  const width = widthRaw !== null && widthRaw > 0 ? Math.round(widthRaw) : null;
-  const height = heightRaw !== null && heightRaw > 0 ? Math.round(heightRaw) : null;
+  const storedWidth = widthRaw !== null && widthRaw > 0 ? Math.round(widthRaw) : null;
+  const storedHeight = heightRaw !== null && heightRaw > 0 ? Math.round(heightRaw) : null;
+  // The original dimensions are stored before orientation, including mirrors.
+  const swapsAxes = QUARTER_TURN_ORIENTATIONS.has(asStr(row[col.orientation]).toUpperCase());
+  const width = swapsAxes ? storedHeight : storedWidth;
+  const height = swapsAxes ? storedWidth : storedHeight;
   const isVirtualCopy = row[col.masterImage] !== null && row[col.masterImage] !== undefined;
+  const rawExtension = row[col.extension];
+  const extension = typeof rawExtension === 'string' ? rawExtension.trim().replace(/^\./, '') : '';
+  const lastExportTime = row[col.lastExportTime];
 
   const folderId = asNum(row[col.folder]);
   const folderEntry = folderId !== null ? lookups.folders.get(folderId) : undefined;
@@ -205,6 +264,9 @@ export function normalizeCatalogRow(
   const faceCount = lookups.faceCountsByImage.get(id) ?? 0;
 
   return {
+    ...emptyDevelopHistory,
+    ...emptyXmp,
+    ...readSavedDevelopTools(isVideo ? null : row[col.developSettingsText], row[col.processVersion], fileFormat),
     id,
     capture_time: parsedTime.captureTime,
     year: parsedTime.year,
@@ -255,6 +317,7 @@ export function normalizeCatalogRow(
     is_bw: isBw,
     is_hdr: isHdr,
     has_masks: hasMasks,
+    mask_type_bits: packMaskTypeStatus(row[col.maskTypeStatus]),
     has_ai_masks: hasAiMasks,
     has_point_color: hasPointColor,
     has_lens_blur: hasLensBlur,
@@ -279,5 +342,10 @@ export function normalizeCatalogRow(
     shoot_name: shootName,
     keywords: lookups.keywordsByImage.get(id) ?? [],
     collections: lookups.collectionsByImage.get(id) ?? [],
+    file_extension: /^[a-z0-9]+$/i.test(extension) ? extension.toUpperCase() : null,
+    // Prefer Lightroom's direct asset measurement over the import-time size.
+    file_size_bytes: positiveInt64(row[col.assetFileSize]) ?? importHashFileSize(row[col.importHash]),
+    source_file_id: positiveInt64(row[col.rootFile]),
+    last_export_time: typeof lastExportTime === 'string' ? lastExportTime : null,
   };
 }

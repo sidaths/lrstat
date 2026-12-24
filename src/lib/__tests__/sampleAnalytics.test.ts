@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { ExplorerChartConfig } from '../../types/photo';
+import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DuckDbEngine } from '../duckdbEngine';
+import { SAVED_MASK_TYPES } from '../savedMaskTypes';
 import {
   SAMPLE_COUNTRY_ROWS,
   SAMPLE_DENOISE_ROWS,
@@ -59,6 +60,9 @@ describe('bundled sample snapshot', () => {
       camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 8,
       countriesCount: 22, citiesCount: 26, shootingDays: 1913, datedCount: 3415,
       medianIso: 400, isoCount: 3415, editedCount: 1938, editedPct: 56.7, minYear: 2019, maxYear: 2026,
+      clockCount: 3415, gpsCount: 3008, exposureBiasCount: 2887, stillCount: 3415, timedEditCount: 1665,
+      cameraModelCount: 3415, lensLabelCount: 3415, focalLengthCount: 3415, focalLength35mmCount: 3415,
+      apertureCount: 3415, shutterCount: 3415,
     });
   });
 
@@ -327,12 +331,60 @@ describe('bundled sample snapshot', () => {
     });
   });
 
+  it('demonstrates saved global and local adjustments across capture years', async () => {
+    expect((await engine.queryDevelopStats(defaults)).savedDevelopCoverage).toEqual({
+      stills: 3415, complete: 3415, partial: 0,
+    });
+    const cells = await engine.queryHeatmap('year', 'saved_develop_tool', 'count', defaults, false);
+    const tools = cells.map(cell => cell.y_val);
+    expect(tools).toEqual(expect.arrayContaining([
+      'Global Exposure', 'Global Point Color', 'Global Orange Hue', 'Local Exposure', 'Local Texture', 'Local Point Color',
+    ]));
+    expect(tools).not.toContain('Unknown');
+    expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['local_texture'] })).toBe(
+      countRows(cells.filter(cell => cell.y_val === 'Local Texture')),
+    );
+    expect(countMatching(defaults, `
+      NOT is_edited AND (saved_develop_global_1 <> 0 OR saved_develop_global_2 <> 0)
+    `)).toBe(0);
+    expect(countMatching(defaults, 'NOT has_masks AND saved_develop_local <> 0')).toBe(0);
+    expect(await engine.queryHeatmap('year', 'saved_develop_tool', 'count', { ...defaults, media: 'videos' }, false))
+      .toEqual([]);
+  });
+
+  it('demonstrates saved mask types and unknown status on masked photos', async () => {
+    const cells = await engine.queryHeatmap('year', 'saved_mask_type', 'count', defaults, false);
+    const labels = [...SAVED_MASK_TYPES.map(type => type.label), 'Unknown'];
+    expect(new Set(cells.map(cell => cell.y_val))).toEqual(new Set(labels));
+    expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['mask_sky'] })).toBe(
+      countRows(cells.filter(cell => cell.y_val === 'Sky')),
+    );
+    expect(countMatching(defaults, 'NOT has_masks AND mask_type_bits <> 0')).toBe(0);
+    expect(countMatching(defaults, 'has_masks AND mask_type_bits IS NULL')).toBe(
+      countRows(cells.filter(cell => cell.y_val === 'Unknown')),
+    );
+  });
+
   it('keeps Lens Blur available as an edit filter for Develop', async () => {
     const blurred = countMatching(defaults, 'has_lens_blur');
     expect(blurred).toBeGreaterThan(0);
     expect((await engine.queryFilterOptions(defaults)).editCounts.features.lens_blur).toBe(blurred);
     const stats = await engine.queryDevelopStats({ ...defaults, editFeatures: ['lens_blur'] });
     expect(stats.total).toBe(blurred);
+  });
+
+  it('counts Edit style intersections and restores older style alternatives', async () => {
+    const styles = { hdr_edit: 278, bw: 187, both: 28 };
+    expect((await engine.queryFilterOptions(defaults)).editCounts.styles).toEqual(styles);
+    expect(await engine.queryFilterCount({ ...defaults, onlyHdr: true, onlyBw: true })).toBe(styles.both);
+    expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['hdr_edit', 'bw'] }))
+      .toBe(styles.hdr_edit + styles.bw - styles.both);
+    const linked = await engine.queryFilterOptions({ ...defaults, editFeatures: ['bw'] });
+    expect(linked.editCounts.styles).toEqual(styles);
+    expect(linked.editCounts.all).toBe(styles.bw);
+    const withMasks: GlobalFilters = { ...defaults, editFeatures: ['masks'] };
+    const counts = (await engine.queryFilterOptions(withMasks)).editCounts.styles;
+    expect(counts.both).toBe(await engine.queryFilterCount({ ...withMasks, onlyHdr: true, onlyBw: true }));
   });
 
   it.each([

@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { EChartCard } from './EChart';
+import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { ChartViewSwitch } from './ChartViewSwitch';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
@@ -89,7 +90,7 @@ function SavedChartCard({
   if (dataView !== null && !showData) setDataView(null);
   const dataButton = useRef<HTMLButtonElement>(null);
   const fullscreen = usePanelFullscreen();
-  const { displayConfig, rows, issue, loading, pagination, scatter, table, map, option, summary, emptyMessage } =
+  const { displayConfig, rows, issue, loading, pagination, scatter, table, map, calendar, option, summary, emptyMessage } =
     useExplorerPreview(config, filters, theme);
   const mLabel = metricLabel(displayConfig, filters.media, true);
   const subtitle = issue ? undefined : scatter ? summary : `${mLabel} · ${summary}`;
@@ -212,6 +213,14 @@ function SavedChartCard({
     </button>
   );
   const headerButtons = <>{viewSwitch}{dataToggle}{actions}</>;
+  if (calendar) {
+    return (
+      <ActivityCalendarCard key={activeView} config={config} filters={filters} theme={theme} title={chart.title}
+        fullscreen={fullscreen} headerRight={headerButtons} onCrossFilter={onCrossFilter}
+        height={cardHeight}
+        onOpenInExplorer={change => onEditInExplorer({ ...config, ...change })} />
+    );
+  }
   if (table || (scatter && showData)) {
     return (
       <PanelCard

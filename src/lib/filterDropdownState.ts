@@ -1,5 +1,5 @@
 import { coveredByBrand, uncoveredModels, type ModelBrands } from './gearBrands';
-import { dateBoundsError, formatIsoYear, isDateFilterYear, yearSetFilter } from './dateFilters';
+import { dateBoundsError, formatIsoYear, isDateFilterYear, parseIsoDate, yearSetFilter } from './dateFilters';
 
 export interface FilterOptionItem {
   value: string;
@@ -7,7 +7,6 @@ export interface FilterOptionItem {
   count?: number;
   keywords?: string[];
   brands?: string[];
-  disabled?: boolean;
 }
 
 export interface RadioSectionConfig {
@@ -15,9 +14,10 @@ export interface RadioSectionConfig {
   kind: 'radio';
   label: string;
   defaultValue: string;
-  clearedValue?: string;
   options: FilterOptionItem[];
   alternativeToSectionIds?: string[];
+  optionPageSize?: number;
+  showOnlyAction?: boolean;
 }
 
 export interface CheckboxSectionConfig {
@@ -26,6 +26,8 @@ export interface CheckboxSectionConfig {
   label: string;
   options: FilterOptionItem[];
   clearsRadioSectionIds?: string[];
+  /** Require an explicit choice when the search also matches another section. */
+  singleSectionSearch?: boolean;
   gear?: 'brand' | 'model';
   modelBrands?: ModelBrands;
   /** Removing this restriction can also include entries with no recorded value. */
@@ -36,11 +38,9 @@ export interface DateRangeSectionConfig {
   id: string;
   kind: 'date-range';
   label: string;
-  fromLabel?: string;
-  toLabel?: string;
   minDate?: string | null;
   maxDate?: string | null;
-  availableYears?: number[];
+  availableYears: number[];
 }
 
 export interface ToggleSectionConfig {
@@ -74,8 +74,7 @@ export interface DateRangeSectionValue {
   kind: 'date-range';
   from: string | null;
   to: string | null;
-  fromIncomplete?: boolean;
-  toIncomplete?: boolean;
+  pending?: boolean;
   years?: number[];
 }
 
@@ -94,8 +93,8 @@ export type FilterDropdownValue = Record<string, SectionValue>;
 
 // Static counts omit the field itself, both halves of a gear picker and
 // alternative edit status. Other draft changes can make a zero match again.
-export function checkboxCountsCurrent(
-  section: CheckboxSectionConfig,
+export function sectionCountsCurrent(
+  section: Pick<CheckboxSectionConfig, 'id' | 'gear' | 'clearsRadioSectionIds'>,
   draft: FilterDropdownValue,
   applied: FilterDropdownValue,
 ) {
@@ -140,9 +139,13 @@ export function withMissingSelections(
   value: FilterDropdownValue
 ): FilterSectionConfig[] {
   return sections.map(sec => {
+    if (sec.kind !== 'checkbox' && sec.kind !== 'radio') return sec;
     const v = value[sec.id];
-    if (sec.kind !== 'checkbox' || v?.kind !== 'checkbox') return sec;
-    const missing = new Set([...v.selected, ...(v.excluded ?? [])]);
+    const selected = sec.kind === 'checkbox' && v?.kind === 'checkbox'
+      ? [...v.selected, ...(v.excluded ?? [])]
+      : sec.kind === 'radio' && v?.kind === 'radio' && v.value !== sec.defaultValue
+        ? [v.value] : [];
+    const missing = new Set(selected);
     if (missing.size === 0) return sec;
     for (const option of sec.options) missing.delete(option.value);
     if (missing.size === 0) return sec;
@@ -268,24 +271,10 @@ function clearAlternativeRadios(
     if (sec?.kind === 'radio') {
       next[radioId] = {
         kind: 'radio',
-        value: sec.clearedValue ?? sec.defaultValue,
+        value: sec.defaultValue,
       };
     }
   }
-}
-
-function dedupeInOrder(values: Iterable<string>, validOrder?: readonly FilterOptionItem[]): string[] {
-  const set = new Set(values);
-  if (!validOrder) return Array.from(set);
-  const ordered: string[] = [];
-  for (const opt of validOrder) {
-    if (set.has(opt.value)) {
-      ordered.push(opt.value);
-      set.delete(opt.value);
-    }
-  }
-  for (const rem of set) ordered.push(rem);
-  return ordered;
 }
 
 export function selectRadioOption(
@@ -373,11 +362,17 @@ export function bulkUpdateShown(
     if (nextSet.size === existing.length) return value;
   }
 
+  // Keep display order and append any missing values from a saved filter.
+  const selected: string[] = [];
+  for (const option of sec.options) {
+    if (nextSet.delete(option.value)) selected.push(option.value);
+  }
+  selected.push(...nextSet);
   next[sec.id] = {
     ...(prev?.kind === 'checkbox' ? prev : {}),
     kind: 'checkbox',
-    mode: nextSet.size ? 'custom' : 'all',
-    selected: dedupeInOrder(nextSet, sec.options),
+    mode: selected.length ? 'custom' : 'all',
+    selected,
   };
   // Absorb models in the draft immediately so unticking a brand in
   // this same interaction cannot bring individual selections back.
@@ -396,49 +391,51 @@ export function bulkUpdateShown(
   return next;
 }
 
-export function setDateRangeBounds(
-  value: FilterDropdownValue,
-  sectionId: string,
-  bounds: Partial<Pick<DateRangeSectionValue, 'from' | 'to' | 'fromIncomplete' | 'toIncomplete'>>
-): FilterDropdownValue {
-  const prev = value[sectionId]?.kind === 'date-range' ? value[sectionId] : undefined;
-  const from = bounds.from !== undefined ? bounds.from : prev?.from ?? null;
-  const to = bounds.to !== undefined ? bounds.to : prev?.to ?? null;
-  const fromIncomplete = bounds.fromIncomplete ?? prev?.fromIncomplete ?? false;
-  const toIncomplete = bounds.toIncomplete ?? prev?.toIncomplete ?? false;
-  if (prev && prev.from === from && prev.to === to
-    && Boolean(prev.fromIncomplete) === fromIncomplete && Boolean(prev.toIncomplete) === toIncomplete) {
-    return value;
+function isIncompleteDate(date: string | null): boolean {
+  return date !== null && date.length < 10 && /^[\d-]+$/.test(date);
+}
+
+export function parseDateEntry(text: string): DateRangeSectionValue {
+  const entry = text.trim();
+  const [from, end, extra] = entry.split(/\.\.|→|->/).map(bound =>
+    bound.trim().replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') || null
+  );
+  if (extra !== undefined || (from === null && end === null)) {
+    return { kind: 'date-range', from: entry, to: null };
   }
-  const next: DateRangeSectionValue = { kind: 'date-range', from, to };
-  if (fromIncomplete) next.fromIncomplete = true;
-  if (toIncomplete) next.toIncomplete = true;
-  return { ...value, [sectionId]: next };
+  const to = end === undefined && parseIsoDate(from) ? from : end ?? null;
+  return { kind: 'date-range', from, to };
+}
+
+export function pickCalendarDay(range: DateRangeSectionValue | undefined, date: string): DateRangeSectionValue {
+  const start = range?.pending ? range.from : null;
+  if (!start) return { kind: 'date-range', from: date, to: null, pending: true };
+  return start <= date
+    ? { kind: 'date-range', from: start, to: date }
+    : { kind: 'date-range', from: date, to: start };
 }
 
 export function getDateDraftError(range: DateRangeSectionValue): string | null {
-  if (range.fromIncomplete || range.toIncomplete) return 'Complete or clear the date';
+  if (range.pending) return 'Pick end date';
+  if (isIncompleteDate(range.from) || isIncompleteDate(range.to)) return 'Complete or clear the date';
   const error = dateBoundsError(range.from, range.to);
   if (error === 'invalid') return 'Enter a valid date (year 1–9999)';
   return error === 'reversed' ? 'Start must come first' : null;
 }
 
-function expandFullYearSpan(cur: DateRangeSectionValue | undefined): number[] {
-  if (!cur) return [];
-  if (cur.years && cur.years.length > 0) return [...cur.years];
-  if (
-    cur.from &&
-    cur.to &&
-    /^\d{4}-01-01$/.test(cur.from) &&
-    /^\d{4}-12-31$/.test(cur.to)
-  ) {
-    const start = Number(cur.from.slice(0, 4));
-    const end = Number(cur.to.slice(0, 4));
-    if (start > 0 && end >= start) {
-      return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+// Build the set once per draft, even when every year in a long range is visible.
+export function selectedPresetYears(range: SectionValue | undefined): Set<number> {
+  if (range?.kind !== 'date-range') return new Set();
+  if (range.years?.length) return new Set(range.years);
+  const selected = new Set<number>();
+  if (range.from?.endsWith('-01-01') && range.to?.endsWith('-12-31')) {
+    const from = parseIsoDate(range.from)?.getUTCFullYear();
+    const to = parseIsoDate(range.to)?.getUTCFullYear();
+    if (from && to) {
+      for (let year = from; year <= to; year++) selected.add(year);
     }
   }
-  return [];
+  return selected;
 }
 
 function datePresetRange(from: number, to: number): DateRangeSectionValue {
@@ -455,46 +452,32 @@ function normalizePresetYears(years: Iterable<number>): DateRangeSectionValue {
     : { kind: 'date-range', from: null, to: null };
 }
 
-export function isDatePresetActive(
-  cur: SectionValue | undefined,
-  presetYears: readonly number[]
-): boolean {
-  if (cur?.kind !== 'date-range' || presetYears.length === 0) return false;
-  const selected = new Set(expandFullYearSpan(cur));
-  return selected.size > 0 && presetYears.every((y) => selected.has(y));
-}
-
 export function toggleDatePreset(
   value: FilterDropdownValue,
   sectionId: string,
   presetYears: readonly number[],
-  multi: boolean
+  multi: boolean,
+  rangeAnchor?: readonly number[],
 ): FilterDropdownValue {
-  const prev = value[sectionId]?.kind === 'date-range' ? value[sectionId] : undefined;
-  const sortedPreset = [...new Set(presetYears)].sort((a, b) => a - b);
-  const currentYears = expandFullYearSpan(prev);
-  if (!multi) {
-    const exactMatch =
-      currentYears.length === sortedPreset.length &&
-      sortedPreset.every((y, i) => currentYears[i] === y);
-    return {
-      ...value,
-      [sectionId]: exactMatch
-        ? { kind: 'date-range', from: null, to: null }
-        : normalizePresetYears(sortedPreset),
-    };
-  }
-  const next = new Set(currentYears);
-  const allSelected = sortedPreset.every((y) => next.has(y));
-  if (allSelected) {
-    for (const y of sortedPreset) next.delete(y);
+  const selected = selectedPresetYears(value[sectionId]);
+  if (rangeAnchor?.length) {
+    // Include both full endpoints, even for decades and missing catalog years.
+    const from = Math.min(...rangeAnchor, ...presetYears);
+    const to = Math.max(...rangeAnchor, ...presetYears);
+    if (!multi) return { ...value, [sectionId]: datePresetRange(from, to) };
+    for (let year = from; year <= to; year++) selected.add(year);
   } else {
-    for (const y of sortedPreset) next.add(y);
+    const included = presetYears.every(year => selected.has(year));
+    if (!multi) {
+      const exact = included && selected.size === presetYears.length;
+      return { ...value, [sectionId]: normalizePresetYears(exact ? [] : presetYears) };
+    }
+    for (const year of presetYears) {
+      if (included) selected.delete(year);
+      else selected.add(year);
+    }
   }
-  return {
-    ...value,
-    [sectionId]: normalizePresetYears(next),
-  };
+  return { ...value, [sectionId]: normalizePresetYears(selected) };
 }
 
 export function computeDateDecades(years: readonly number[]): number[] {
@@ -522,61 +505,23 @@ export function filterDatePresets(
   return { decades, years: matchedYears };
 }
 
-function resolveDateRangeEnter(
-  sec: DateRangeSectionConfig,
-  currentDraft: FilterDropdownValue,
-  query: string
-): { applied: boolean; nextValue: FilterDropdownValue } {
+function searchDatePreset(years: readonly number[], query: string): DateRangeSectionValue | null {
   const q = query.trim().toLowerCase();
-  const availableYears = sec.availableYears;
-  const availableDecades = availableYears ? computeDateDecades(availableYears) : null;
-
   const decadeMatch = /^(\d{1,4})s$/.exec(q);
   if (decadeMatch) {
     const decade = Number(decadeMatch[1]);
-    if (decade % 10 !== 0 || (availableDecades && !availableDecades.includes(decade))) {
-      return { applied: false, nextValue: currentDraft };
-    }
-    return {
-      applied: true,
-      nextValue: {
-        ...currentDraft,
-        [sec.id]: datePresetRange(Math.max(1, decade), decade + 9),
-      },
-    };
+    return computeDateDecades(years).includes(decade)
+      ? datePresetRange(Math.max(1, decade), decade + 9) : null;
   }
 
   const year = Number(q);
-  if (/^\d{4}$/.test(q) || (/^\d{1,3}$/.test(q) && availableYears?.includes(year))) {
-    if (!isDateFilterYear(year) || (availableYears && !availableYears.includes(year))) {
-      return { applied: false, nextValue: currentDraft };
-    }
-    return {
-      applied: true,
-      nextValue: {
-        ...currentDraft,
-        [sec.id]: datePresetRange(year, year),
-      },
-    };
+  if (/^\d{1,4}$/.test(q) && isDateFilterYear(year) && years.includes(year)) {
+    return datePresetRange(year, year);
   }
-
-  const prefixMatch = /^(\d{1,3})\*?$/.exec(q);
-  if (prefixMatch && availableYears) {
-    const prefix = prefixMatch[1];
-    const matched = availableYears.filter((y) => String(y).padStart(4, '0').startsWith(prefix));
-    if (matched.length === 0) {
-      return { applied: false, nextValue: currentDraft };
-    }
-    return {
-      applied: true,
-      nextValue: {
-        ...currentDraft,
-        [sec.id]: datePresetRange(Math.min(...matched), Math.max(...matched)),
-      },
-    };
-  }
-
-  return { applied: false, nextValue: currentDraft };
+  const prefix = /^(\d{1,3})\*?$/.exec(q)?.[1];
+  if (!prefix) return null;
+  const matches = years.filter(y => formatIsoYear(y).startsWith(prefix));
+  return matches.length ? datePresetRange(Math.min(...matches), Math.max(...matches)) : null;
 }
 
 export function setToggleValue(
@@ -603,14 +548,34 @@ export function resolveSearchEnter(
   }
 
   const matches = new Map<CheckboxSectionConfig, FilterOptionItem[]>();
+  const matchedRadios: { sectionId: string; optionValue: string }[] = [];
   for (const sec of sections) {
-    if (sec.kind !== 'checkbox') continue;
-    const items = sec.options.filter(opt => !opt.disabled && matchesSearch(opt, searchQuery));
-    if (items.length) matches.set(sec, items);
+    if (sec.kind === 'checkbox') {
+      const items = sec.options.filter(opt => matchesSearch(opt, searchQuery));
+      if (items.length) matches.set(sec, items);
+    } else if (sec.kind === 'radio') {
+      for (const opt of sec.options) {
+        if (matchesSearch(opt, searchQuery)) {
+          matchedRadios.push({ sectionId: sec.id, optionValue: opt.value });
+        }
+      }
+    }
   }
 
   if (matches.size > 0) {
-    const gear = [...matches.keys()].some(sec => sec.gear);
+    // A search can find both a file format and a folder with the same name.
+    if (matchedRadios.length > 0) return { applied: false, nextValue: currentDraft };
+    const matchingSections = [...matches.keys()];
+    const gear = matchingSections.some(sec => sec.gear);
+    if (matches.size > 1 && !gear) {
+      if (matchingSections.some(sec => sec.singleSectionSearch)) {
+        return { applied: false, nextValue: currentDraft };
+      }
+      // A legacy edit type or lens class can share a value with another
+      // facet. Let the user choose which restriction to apply.
+      const values = [...matches.values()].flatMap(items => items.map(item => item.value));
+      if (new Set(values).size !== values.length) return { applied: false, nextValue: currentDraft };
+    }
     const next = gear ? createDefaultDropdownValue(sections) : { ...currentDraft };
     const matchedBrands = new Set<string>();
     for (const [sec, items] of matches) {
@@ -630,16 +595,6 @@ export function resolveSearchEnter(
     return { applied: true, nextValue: next };
   }
 
-  const matchedRadios: { sectionId: string; optionValue: string }[] = [];
-  for (const sec of sections) {
-    if (sec.kind !== 'radio') continue;
-    for (const opt of sec.options) {
-      if (!opt.disabled && matchesSearch(opt, searchQuery)) {
-        matchedRadios.push({ sectionId: sec.id, optionValue: opt.value });
-      }
-    }
-  }
-
   if (matchedRadios.length === 1) {
     const match = matchedRadios[0];
     return {
@@ -650,7 +605,8 @@ export function resolveSearchEnter(
 
   const dateSection = sections.find((sec): sec is DateRangeSectionConfig => sec.kind === 'date-range');
   if (dateSection) {
-    return resolveDateRangeEnter(dateSection, currentDraft, searchQuery);
+    const preset = searchDatePreset(dateSection.availableYears, searchQuery);
+    if (preset) return { applied: true, nextValue: { ...currentDraft, [dateSection.id]: preset } };
   }
 
   return { applied: false, nextValue: currentDraft };

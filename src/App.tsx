@@ -213,6 +213,9 @@ export function App() {
       if ('lensApertureTypes' in patch) {
         next.lensApertureTypesMatchNone = false;
       }
+      if ('focalLength35mmBuckets' in patch) {
+        next.focalLength35mmBucketsMatchNone = false;
+      }
       if ('lensFocalClasses' in patch) {
         next.lensFocalClassesMatchNone = false;
       }
@@ -244,11 +247,6 @@ export function App() {
       }
       if ('colorLabels' in patch) {
         next.colorLabelsMatchNone = false;
-      }
-      if ('onlyEdited' in patch) {
-        next.editStatus = 'all';
-        next.editFeatures = [];
-        next.editFeaturesMatchNone = false;
       }
       return { filters: next };
     });
@@ -401,6 +399,8 @@ export function App() {
                 key={revision}
                 {...dashboard}
                 metadata={metadata}
+                onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
+                tabHref={tabHref}
               />
             )}
             {activeTab !== 'overview' && (
@@ -539,7 +539,7 @@ export function App() {
           onLoadSnapshotFile={async (file, connection) => {
             try {
               await session.importFile({
-                kind: 'snapshot', file,
+                kind: 'snapshot', file, origin: 'googleDrive',
                 progress: (progress) => { if (!connection.signal.aborted) setIngestProgress(progress); },
               }, connection);
             } finally {
@@ -555,6 +555,7 @@ export function App() {
         clearing={operation === 'clear'}
         onClose={() => setCatalogInfoOpen(false)}
         metadata={metadata}
+        catalog={catalog ?? undefined}
         isSampleCatalog={isSampleCatalog}
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}

@@ -80,6 +80,9 @@ when changing ranking, population counts or CSV columns.
 
 ## Adding a Lightroom field
 
+Use the [catalog table map](lightroom-catalog.md#table-map) to identify
+the source key and check how many rows can match each item.
+
 The database returns a positional row. The snapshot contains normalized
 fields, some computed from several columns and others from lookup tables.
 Keep the two representations explicit.
@@ -95,8 +98,8 @@ Keep the two representations explicit.
    Update normalization, generated data and any cleanup or query logic.
    Keep photo IDs exact through the conversion to signed 64-bit Arrow.
 3. `photoArrow.test.ts` checks complete rows and compares the physical
-   types and order with the bundled sample. Its older 32-bit ID is the
-   one expected difference. Keep the reference independent of the code
+   types and order with the bundled sample, including the signed 64-bit
+   image and source file IDs. Keep the reference independent of the code
    that produces it.
 4. Run `npm run generate:sample` only when updating the two checked-in
    sample assets is intentional. It writes ZSTD Parquet locally using

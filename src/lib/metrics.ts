@@ -1,4 +1,4 @@
-import type { MediaFilter, MetricKey, SortOrder } from '../types/photo';
+import type { ActivityType, MediaFilter, MetricKey, SortOrder } from '../types/photo';
 
 // Both culling proportions use every row in the group, including unrated
 // entries and rejected photos. Overview also needs the unscaled numerators.
@@ -11,8 +11,10 @@ export type CullingRate = keyof typeof CULLING_RATES;
 type MetricDefinition = {
   label: string;
   compactLabel?: string;
-  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP';
+  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
   aggregateSql: string;
+  rowCountSql?: string;
+  eligibleCountSql?: string;
   decimalPlaces?: number;
 } & (
   // Breakdowns project these inputs before grouping. Each photographic
@@ -43,8 +45,68 @@ function rate(key: CullingRate): MetricDefinition {
 // Shares and running totals first count observations. Their windows run
 // later, after grouping, so these three metrics share a base aggregate.
 const entries = { inputs: [], aggregateSql: 'CAST(COUNT(*) AS DOUBLE)' };
+// An occupied hour can represent several actions on the same photo.
+// Weight both plotted counts and frequency rankings by those actions.
+const activity = {
+  inputs: ['activity_count'],
+  aggregateSql: 'SUM(activity_count)::BIGINT',
+  rowCountSql: 'SUM(activity_count)::BIGINT',
+};
+
+// Charts persist a metric and calendars persist its activity type. Keep both
+// selectors, their counts and the time axis tied to the same definition.
+export const ACTIVITIES = {
+  captures: {
+    metric: 'count', label: 'Captures', shortLabel: 'Captures', axis: 'Capture', group: 'Time & Cadence',
+    summary: 'Camera time',
+    hint: 'Analyze catalog items by capture time on the camera clock',
+  },
+  develop: {
+    metric: 'develop_actions', label: 'Develop Actions', shortLabel: 'Develop', axis: 'Edit', group: 'Develop Event',
+    summary: 'Edit time (UTC) · Excludes likely batches',
+    hint: 'Count recognized tool actions by edit time in UTC, excluding likely batches',
+  },
+  exports: {
+    metric: 'export_events', label: 'Exports', shortLabel: 'Exports', axis: 'Export', group: 'Export Event',
+    summary: 'Export time (UTC) · Includes repeat exports',
+    hint: 'Count each recorded photo export by export time in UTC, including repeats',
+  },
+} as const satisfies Record<ActivityType, {
+  metric: MetricKey; label: string; shortLabel: string; axis: string;
+  group: string; summary: string; hint: string;
+}>;
+
+export function eventType(metric: MetricKey): ActivityType {
+  if (metric === ACTIVITIES.develop.metric) return 'develop';
+  if (metric === ACTIVITIES.exports.metric) return 'exports';
+  return 'captures';
+}
+
+export function isActivityMetric(metric: MetricKey): metric is 'export_events' | 'develop_actions' {
+  return eventType(metric) !== 'captures';
+}
+
 export const CROPPED_COUNT_SQL = 'COUNT(*) FILTER (WHERE is_cropped)';
 export const MEASURED_CROPS_SQL = 'COUNT(crop_ratio) FILTER (WHERE is_cropped)';
+export const DEVELOP_TOOL_ACTION_BUCKETS = ['0 actions', '1–4 actions', '5–19 actions', '20+ actions'] as const;
+
+const recordedExports = 'COUNT(*) FILTER (WHERE recorded_export)';
+const sortedMeasuredFiles = `list(DISTINCT (source_file_id, file_size_bytes)
+  ORDER BY (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)`;
+// Zip each file with its successor so the filter reads only two records
+// per iteration. Indexing the aggregate inside a lambda repeats the list
+// for each element, which becomes expensive for large extension groups.
+const adjacentMeasuredFiles = `list_zip(${sortedMeasuredFiles}, list_slice(${sortedMeasuredFiles}, 2, -1))`;
+
+function estimatedEditTime(gap: number): MetricDefinition {
+  const column = `develop_history_seconds_${gap}`;
+  return {
+    label: `Median Estimated Edit Time (s, ${gap / 60} min gap)`,
+    compactLabel: 'Median Estimated Edit Time (s)',
+    medianLabel: 'Median estimated edit time',
+    kind: 'measurement', unit: 's', inputs: [column], aggregateSql: `MEDIAN(${column})`, decimalPlaces: 1,
+  };
+}
 
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   cropped_count: {
@@ -61,6 +123,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     aggregateSql: '100.0 * AVG(crop_ratio) FILTER (WHERE is_cropped)', decimalPlaces: 1,
   },
   count: { label: 'Photo Count', kind: 'count', unit: 'entries', ...entries },
+  export_events: { label: ACTIVITIES.exports.label, kind: 'count', unit: 'entries', ...activity },
+  develop_actions: { label: ACTIVITIES.develop.label, kind: 'count', unit: 'entries', ...activity },
   pct: { label: '% of Total', kind: 'share', unit: '%', ...entries },
   cumulative: { label: 'Cumulative Count', kind: 'running', unit: 'entries', ...entries },
   distinct_days: {
@@ -72,8 +136,39 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: 'Total Megapixels (MP)', kind: 'sum', unit: 'MP',
     inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
   },
+  total_file_size_mb: {
+    label: 'Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    inputs: ['file_size_bytes', 'source_file_id'],
+    // Copies and repeated tag assignments can share a file, even within
+    // the Other series. Equal byte counts on different files still add up.
+    aggregateSql: `list_sum(list_transform(
+      list(DISTINCT (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL),
+      file_record -> file_record[2]
+    )) / 1000000.0`,
+  },
+  median_file_size_mb: {
+    label: 'Median Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    inputs: ['file_size_bytes', 'source_file_id'],
+    rowCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE source_file_id > 0)',
+    eligibleCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)',
+    // Copies share the original's ID. Keep one reading per ID, using the
+    // largest recorded size if a restored snapshot disagrees across copies.
+    aggregateSql: `list_aggregate(list_transform(
+      list_filter(${adjacentMeasuredFiles}, pair -> pair[1][1] IS DISTINCT FROM pair[2][1]),
+      pair -> pair[1][2]
+    ), 'median') / 1000000.0`,
+    decimalPlaces: 2,
+  },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),
+  recorded_export_rate: {
+    label: 'Recorded Export Rate (%)', kind: 'rate', unit: '%', inputs: ['recorded_export'],
+    aggregateSql: percentageSql(recordedExports, 'COUNT(recorded_export)'),
+    eligibleCountSql: `CASE WHEN COUNT(recorded_export) > 0 THEN ${recordedExports} END`,
+  },
+  median_edit_seconds_60: estimatedEditTime(60),
+  median_edit_seconds_120: estimatedEditTime(120),
+  median_edit_seconds_300: estimatedEditTime(300),
   edited_rate: {
     label: 'Edited Rate (%)', kind: 'rate', unit: '%', inputs: ['is_edited'],
     aggregateSql: percentageSql('COUNT(*) FILTER (WHERE is_edited)', 'COUNT(*)'),
@@ -129,8 +224,7 @@ export const COUNT_LABELS: Record<MediaFilter, string> = {
 // Only these metrics describe a distribution of photos along X. The exact
 // query and the chart's bucket estimate must agree on this eligibility.
 export function isPhotoFrequencyMetric(metric: MetricKey): boolean {
-  const { kind } = METRIC_DEFINITIONS[metric];
-  return kind === 'count' || kind === 'share' || kind === 'running';
+  return metric === 'count' || metric === 'pct' || metric === 'cumulative';
 }
 
 // The annual dashboard uses whole ISO and one decimal place for aperture.
@@ -155,7 +249,18 @@ export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder 
 }
 
 export function metricSuffix(metric: MetricKey): string {
-  return METRIC_DEFINITIONS[metric].unit === '%' ? '%' : '';
+  const { unit } = METRIC_DEFINITIONS[metric];
+  if (unit === 'MB' || unit === 's') return ` ${unit}`;
+  return unit === '%' ? '%' : '';
+}
+
+// Explorer exports decimal MB. Scale only the display on compact axes and cards.
+export function formatStorageMb(mb: number): string {
+  if (mb === 0) return '0';
+  if (mb < 1) return `${(mb * 1000).toLocaleString()} kB`;
+  const [amount, unit] = mb >= 1_000_000 ? [mb / 1_000_000, 'TB']
+    : mb >= 1000 ? [mb / 1000, 'GB'] : [mb, 'MB'];
+  return `${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit}`;
 }
 
 // Tables put units in column headings. CSV must keep the underlying numeric

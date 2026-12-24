@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import {
-  Aperture, Calendar, Camera, Folder, ImagePlay, MapPin, SlidersHorizontal, Star, Tags,
+  Aperture, Calendar, Camera, ImagePlay, MapPin, SlidersHorizontal, Star,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -12,8 +12,6 @@ const lucideIcons = new Map<string, LucideIcon>([
   ['rating', Star],
   ['edits', SlidersHorizontal],
   ['media', ImagePlay],
-  ['keyword', Tags],
-  ['collection', Folder],
 ]);
 
 const cameraIcons = new Map<string, ReactNode>([

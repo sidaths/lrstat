@@ -1,6 +1,8 @@
-import type { ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder, SortOrder } from '../types/photo';
+import type {
+  ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder, SortOrder,
+} from '../types/photo';
 import type { SelectOptionGroup } from './selectDropdownState';
-import { METRIC_DEFINITIONS } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 export const DEFAULT_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_bar_100',
@@ -43,6 +45,7 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
     options: [
       { value: 'line', label: 'Line', keywords: ['trend', 'median', 'series'] },
       { value: 'area', label: 'Area', keywords: ['distribution', 'median', 'filled'] },
+      { value: 'calendar', label: 'Calendar', keywords: ['activity', 'daily', 'shooting', 'develop', 'export'] },
       { value: 'scatter', label: 'Scatter Plot', keywords: ['comparison', 'points', 'correlation', 'crop'] },
     ],
   },
@@ -69,13 +72,31 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
 export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
   {
     id: 'time',
-    label: 'Time & Cadence',
+    label: ACTIVITIES.captures.group,
     options: [
       { value: 'year', label: 'Year', keywords: ['annual', 'timeline'] },
       { value: 'year_month', label: 'Year-Month', keywords: ['monthly', 'timeline'] },
       { value: 'month', label: 'Month of Year', keywords: ['seasonal', 'calendar'] },
       { value: 'day_of_week', label: 'Day of Week', keywords: ['weekday', 'weekend'] },
       { value: 'hour', label: 'Hour of Day', keywords: ['time', 'cadence', '24h'] },
+      {
+        value: 'develop_tool', label: 'Develop Tool', keywords: ['slider', 'operation', 'clarity', 'history'],
+        description: 'Group Develop actions by the tool used for each edit',
+      },
+    ],
+  },
+  {
+    id: 'photo-dates', label: 'Photo Dates',
+    options: [
+      { value: 'capture_year', label: 'Capture Year', description: 'Year the photo was taken on the camera clock' },
+      {
+        value: 'last_export_month', label: 'Last Export Month (UTC)', keywords: ['monthly', 'output'],
+        description: 'Year and month of the latest export recorded for each item',
+      },
+      {
+        value: 'last_export_date', label: 'Last Export Date (UTC)', keywords: ['day', 'output'],
+        description: 'Day of the latest export recorded for each item',
+      },
     ],
   },
   {
@@ -111,13 +132,19 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
         keywords: ['macro', 'stabilized', 'is', 'vr', 'oss', 'tilt-shift', 'teleconverter',
           'fisheye', 'panoramic', 'variable aperture'],
       },
-      { value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)', keywords: ['wide', 'telephoto', 'equivalent'] },
+      {
+        value: 'focal_length_35mm_bucket', label: 'Focal Length (35mm)',
+        keywords: ['wide', 'telephoto', 'equivalent', 'focal range', 'focal length range'],
+      },
       {
         value: 'focal_length_35mm_source', label: 'Focal Length (35mm) Source',
         keywords: ['provenance', 'exif', 'native', 'database', 'override', 'equivalent'],
         description: 'Recorded in EXIF or calculated with a crop factor',
       },
-      { value: 'focal_length_bucket', label: 'Focal Length (Actual)', keywords: ['mm', 'native'] },
+      {
+        value: 'focal_length_bucket', label: 'Focal Length (Actual)',
+        keywords: ['mm', 'native', 'focal range', 'focal length range'],
+      },
       { value: 'aperture_bucket', label: 'Aperture Bucket', keywords: ['f-stop', 'f/', 'iris'] },
       { value: 'aperture_35mm_bucket', label: 'Aperture (35mm DoF Eq.)', keywords: ['dof', 'depth of field', 'equivalent'] },
     ],
@@ -128,6 +155,20 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'shutter_bucket', label: 'Shutter Speed Bucket', keywords: ['exposure', 'seconds'] },
       { value: 'iso_bucket', label: 'ISO Bucket', keywords: ['sensitivity', 'gain'] },
+      {
+        value: 'exposure_compensation', label: 'Exposure Compensation', keywords: ['bias', 'ev', 'stops', 'xmp'],
+        description: 'Negative, zero or positive compensation at capture',
+      },
+      {
+        value: 'exposure_compensation_thirds', label: 'Exposure Compensation (⅓ EV)', keywords: ['bias', 'stops', 'xmp'],
+        description: 'Recorded compensation rounded to the nearest third of a stop',
+      },
+      {
+        value: 'nonzero_compensation_thirds', label: 'Nonzero Compensation (⅓ EV)', keywords: ['bias', 'stops', 'xmp'],
+        description: 'Recorded compensation in third-stop bins, excluding the zero bin',
+      },
+      { value: 'exposure_program', label: 'Exposure Program', keywords: ['manual', 'priority', 'mode', 'xmp'] },
+      { value: 'metering_mode', label: 'Metering Mode', keywords: ['spot', 'pattern', 'average', 'xmp'] },
     ],
   },
   {
@@ -147,7 +188,8 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     id: 'culling',
     label: 'Culling & File',
     options: [
-      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg', 'cr3'] },
+      { value: 'file_format', label: 'File Format', keywords: ['raw', 'dng', 'jpeg', 'video', 'mp4', 'mov'] },
+      { value: 'file_extension', label: 'File Extension', keywords: ['raw', 'arw', 'nef', 'cr2', 'cr3', 'dng', 'mp4'] },
       {
         value: 'is_virtual_copy', label: 'Copy Status',
         keywords: ['original', 'virtual copy', 'duplicate'],
@@ -165,6 +207,20 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'edit_status', label: 'Edit Status', keywords: ['edited', 'unedited'] },
       { value: 'edit_state', label: 'Develop State', keywords: ['adjusted', 'reset', 'untouched'] },
+      {
+        value: 'saved_mask_type', label: 'Saved Mask Type',
+        keywords: ['masks', 'ai', 'people', 'subject', 'objects', 'sky', 'landscape', 'background', 'brush', 'gradient', 'range'],
+        description: 'Mask types recorded in the saved edit. Each item counts once per type.',
+      },
+      {
+        value: 'saved_develop_tool', label: 'Saved Develop Tool',
+        keywords: ['active', 'adjustment', 'final', 'global', 'local', 'texture', 'dehaze', 'clarity', 'point color'],
+        description: 'Active global and local adjustments in the settings at scan time. Each photo counts once per tool.',
+      },
+      {
+        value: 'develop_tool_actions', label: 'Develop Tool Actions', keywords: ['history', 'intensity', 'edits'],
+        description: 'Recognized Develop tool actions outside likely batches, per photo with a history summary',
+      },
       { value: 'merge_type', label: 'Photo Merge (HDR/Pano)', keywords: ['hdr', 'panorama', 'stitch'] },
       { value: 'retouch_type', label: 'Retouch / Generative Tool', keywords: ['heal', 'clone', 'generative'] },
       { value: 'enhance_type', label: 'AI Enhance / Denoise', keywords: ['denoise', 'super resolution'] },
@@ -232,6 +288,14 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
       metricOption('cumulative', ['running total', 'growth']),
       metricOption('distinct_days', ['active days', 'calendar']),
       metricOption('total_megapixels', ['resolution', 'pixels']),
+      {
+        ...metricOption('total_file_size_mb', ['storage', 'bytes', 'disk', 'total']),
+        description: 'Sum of known catalog sizes, counting each source file once per group',
+      },
+      {
+        ...metricOption('median_file_size_mb', ['storage', 'bytes', 'typical', 'extension']),
+        description: 'Median of known catalog sizes, counting each source file once per group',
+      },
     ],
   },
   {
@@ -240,6 +304,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     options: [
       metricOption('pick_rate', ['flag', 'picked', 'selection']),
       metricOption('rated_3_plus_rate', ['stars', 'rating', 'rate']),
+      {
+        ...metricOption('recorded_export_rate', ['output', 'delivery', 'share']),
+        description: 'Share of matching items with a recorded last export date',
+      },
     ],
   },
   {
@@ -263,6 +331,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         ...metricOption('edited_rate', ['adjusted', 'develop', 'share', 'percent']),
         description: 'Share of matching entries marked edited in Lightroom',
       },
+      ...(['median_edit_seconds_60', 'median_edit_seconds_120', 'median_edit_seconds_300'] as const).map(metric => ({
+        ...metricOption(metric, ['history', 'duration', 'timing']),
+        description: 'Median among photos with enough recorded history to estimate a duration at this maximum gap',
+      })),
     ],
   },
 ];
@@ -279,11 +351,11 @@ const METRIC_ORDER: SelectOptionGroup<SortOrder> = {
 // follow their underlying values, and some categories have a fixed order.
 const NAME_DIMENSIONS = new Set<DimensionKey>([
   'camera', 'camera_brand', 'camera_type', 'camera_mount', 'lens', 'lens_brand', 'lens_trait',
-  'lens_brand_source', 'focal_length_35mm_source',
-  'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'color_label',
+  'lens_brand_source', 'focal_length_35mm_source', 'exposure_program', 'metering_mode',
+  'country', 'state', 'city', 'shoot_name', 'root_folder', 'file_format', 'file_extension', 'color_label',
   'orientation', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type', 'white_balance',
   'crop_status', 'keyword', 'collection', 'has_profile_corrections', 'has_ca_removal',
-  'has_faces', 'is_virtual_copy',
+  'has_faces', 'is_virtual_copy', 'develop_tool', 'saved_mask_type', 'saved_develop_tool',
 ]);
 
 export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
@@ -292,7 +364,8 @@ export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
 
 function dimensionLabels(dimension: DimensionKey | 'none') {
   if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
-  if (dimension === 'year' || dimension === 'year_month') return ['Oldest first', 'Newest first'];
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
+      dimension === 'last_export_month' || dimension === 'last_export_date') return ['Oldest first', 'Newest first'];
   return ['Ascending', 'Descending'];
 }
 
@@ -347,6 +420,31 @@ export const DIMENSION_LABELS = new Map<DimensionKey, string>(
   DIMENSION_GROUPS.flatMap((g) => g.options.map((o) => [o.value, o.label]))
 );
 
+export function dimensionLabel(dim: DimensionKey, metric: MetricKey): string {
+  const label = DIMENSION_LABELS.get(dim) ?? dim;
+  if (!isActivityMetric(metric) || !['year', 'year_month', 'month', 'day_of_week', 'hour'].includes(dim)) return label;
+  return `${ACTIVITIES[eventType(metric)].axis} ${label} (UTC)`;
+}
+
+export function dimensionGroups<T extends DimensionKey | 'none'>(
+  groups: SelectOptionGroup<T>[], metric: MetricKey, hasTools: boolean,
+): SelectOptionGroup<T>[] {
+  return groups.map(group => {
+    if (group.id === 'photo-dates') {
+      return isActivityMetric(metric) ? group : { ...group, options: group.options.filter(o => o.value !== 'capture_year') };
+    }
+    if (group.id !== 'time') return group;
+    const label = ACTIVITIES[eventType(metric)].group;
+    const options = group.options.filter(o => o.value !== 'develop_tool' || metric === 'develop_actions').map(option => {
+      if (option.value === 'develop_tool' && !hasTools) {
+        return { ...option, disabled: true, description: 'Reimport the catalog for dated tools' };
+      }
+      return option.value === 'none' ? option : { ...option, label: dimensionLabel(option.value, metric) };
+    });
+    return { ...group, label, options };
+  });
+}
+
 // Keep URL validation in sync with the choices available in the editor.
 function values<T extends string>(groups: SelectOptionGroup<T>[]): readonly T[] {
   return groups.flatMap(group => group.options.map(option => option.value));
@@ -358,5 +456,5 @@ export const DIMENSIONS = values(DIMENSION_GROUPS);
 // never be offered by a picker or reach a query (see chartIssue).
 export const RETIRED_PROJECTION = 'lens_projection' as DimensionKey;
 export const READABLE_DIMENSIONS = [...DIMENSIONS, RETIRED_PROJECTION];
-export const METRICS = values(METRIC_GROUPS);
+export const METRICS = [...values(METRIC_GROUPS), ACTIVITIES.develop.metric, ACTIVITIES.exports.metric];
 export const SORT_ORDERS = values([METRIC_ORDER, frequencyOrder(false), dimensionOrder('none')]);

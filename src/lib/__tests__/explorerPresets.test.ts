@@ -29,10 +29,10 @@ function seededRng(seed: number): () => number {
 }
 
 describe('explorerPresets', () => {
-  it('defines five full pages of unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(50);
+  it('defines unique, valid presets spanning all required chart families', () => {
+    expect(EXPLORER_PRESETS).toHaveLength(60);
     expect(PRESETS_PER_PAGE).toBe(10);
-    expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(5);
+    expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(6);
 
     const labels = new Set<string>();
     const keys = new Set<string>();
@@ -75,6 +75,7 @@ describe('explorerPresets', () => {
       'line',
       'area',
       'heatmap',
+      'calendar',
       'pie',
       'treemap',
       'world_map',

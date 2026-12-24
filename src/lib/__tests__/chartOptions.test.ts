@@ -211,6 +211,21 @@ describe('chartOptions theming', () => {
     expect(treeLight.series[0].label.textShadowColor).toBe(light.treemapLabelShadow);
   });
 
+  it('keeps both years chronological and names their time bases for a late edit of an older photo', () => {
+    const cells = [
+      { x_val: '2010', y_val: '2010', metric_val: 3, row_count: 3 },
+      { x_val: '2019', y_val: '2006', metric_val: 4, row_count: 4 },
+    ];
+    const chart = buildHeatmapEChartOption(cells, 'light', undefined, undefined, undefined, 'adaptive', 'develop_actions',
+      { chartType: 'heatmap', metric: 'develop_actions', xDim: 'year', yDim: 'capture_year' });
+    expect(chart.xAxis).toMatchObject({ data: ['2010', '2019'] });
+    expect(chart.yAxis).toMatchObject({ data: ['2006', '2010'] });
+    const { formatter } = chart.tooltip as { formatter: (point: unknown) => string };
+    expect(formatter({ value: [1, 0, 4], dataIndex: 1 })).toBe(
+      'Edit Year (UTC) · 2019<br>Capture Year · 2006<br>Develop Actions · <b>4</b>'
+    );
+  });
+
   it('leaves missing heatmap measurements blank and still plots measured zeroes', () => {
     const option = buildHeatmapEChartOption([
       { x_val: '2023', y_val: 'Jan', metric_val: null },
@@ -2066,7 +2081,7 @@ describe('chartOptions theming', () => {
     expect(extractLegendNames(buildSeriesOption(config, rows, 'light'))).toEqual([...labels].reverse());
   });
 
-  it.each(['UNKNOWN', 'Unknown'])('keeps file format %s after names and before the generated remainder', missing => {
+  it.each(['UNKNOWN', 'Unknown', 'Video (extension unavailable)'])('keeps file format %s after names and before the generated remainder', missing => {
     const rows: ExplorerRow[] = [
       { x_val: '2025', series_val: missing, metric_val: 10, row_count: 10 },
       { x_val: '2025', series_val: 'Other', series_is_remainder: true, metric_val: 9, row_count: 9 },
@@ -2080,6 +2095,16 @@ describe('chartOptions theming', () => {
       .toEqual(['X3F', 'RAW', missing, 'Other']);
     expect(extractLegendNames(buildSeriesOption(config, rows, 'light')))
       .toEqual([missing, 'X3F', 'RAW', 'Other']);
+  });
+
+  it('scales recorded sizes on narrow horizontal axes without changing the MB values', () => {
+    const config = { chartType: 'hbar', metric: 'total_file_size_mb', xDim: 'file_extension' } as const;
+    const rows = [{ x_val: 'DNG', series_val: 'Total', metric_val: 210000, row_count: 3000 }];
+    const chart = buildSeriesOption(config, rows, 'light', 320);
+    expect(chart.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
+    const { formatter } = (chart.xAxis as { axisLabel: { formatter: (value: number) => string } }).axisLabel;
+    expect([0, 0.25, 300, 210000, 2000000].map(formatter)).toEqual(['0', '250 kB', '300 MB', '210 GB', '2 TB']);
+    expect(chart.series).toMatchObject([{ data: [210000] }]);
   });
 
   it('hides overlapping count ticks only on horizontal value axes', () => {
@@ -2100,6 +2125,28 @@ describe('chartOptions theming', () => {
     const rows = [{ x_val: 'travel', series_val: '2025', metric_val: metric === 'count' ? 300 : 100, row_count: 300 }];
     const option = buildSeriesOption({ chartType: 'stacked_hbar_100', metric }, rows, 'light', 320);
     expect(option.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
+  });
+
+  it.each(['stacked_bar', 'line'] as const)('keeps the highlighted %s row in the series list in chart order', chartType => {
+    const names = Array.from({ length: 12 }, (_, index) => `Camera ${index + 1}`);
+    const rows = names.map((series_val, index) => ({
+      x_val: '2024', series_val, metric_val: index + 1, row_count: index + 1,
+    }));
+    const option = buildSeriesOption({
+      chartType, metric: 'count', xDim: 'year', breakdownDim: 'camera', seriesOrder: 'dim_asc',
+    }, rows, 'light');
+    const { formatter } = buildActiveTooltipPatch(option, 'Camera 10')!.tooltip as {
+      formatter: (params: unknown) => string;
+    };
+    const html = formatter(rows.map(row => ({
+      axisValue: row.x_val, seriesName: row.series_val, value: row.metric_val,
+    })).reverse());
+    expect(html.match(/Camera \d+/g)).toEqual(names);
+    expect(html).toContain('>2024</div><div data-tooltip-series role="region" tabindex="0" aria-label="Series values"');
+    expect(html.indexOf('<div data-tooltip-series')).toBeLessThan(html.indexOf('<span data-active-series>Camera 10'));
+    if (chartType === 'stacked_bar') {
+      expect(html).toMatch(/<\/span><\/div><\/div><div [^>]*><span>Total<\/span>/);
+    }
   });
 
   it('highlights the active series row in multi-series axis tooltips across themes', () => {

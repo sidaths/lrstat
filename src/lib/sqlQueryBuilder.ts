@@ -19,18 +19,26 @@ import type {
   RegexRule,
 } from '../types/photo';
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
+import { buildActivityEventSource } from './activityEventQuery';
+import { DEVELOP_TOOL_LABELS } from './developToolLabels';
+import { AI_MASK_BITS, SAVED_MASK_TYPES, UNMAPPED_MASK_BITS } from './savedMaskTypes';
+import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 import { createDateFilters, parseIsoDate } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
-  CROPPED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS, metricSortOrder, metricSql, percentageSql,
+  CROPPED_COUNT_SQL, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
+  isActivityMetric, metricSortOrder, metricSql, percentageSql,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
   CAPTURE_CLOCK_SENTINEL_DATE,
   CAPTURE_MAX_YEAR,
   CAPTURE_TIME_PATTERN,
+  COMPENSATION_ORDER,
+  EXPOSURE_PROGRAMS,
+  METERING_MODES,
   FOCAL_LENGTH_BUCKET_ORDER,
   ISO_BUCKET_ORDER,
   SENSOR_FORMAT_ORDER,
@@ -44,15 +52,23 @@ import {
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
 
+const maskTypeTest = (bit: number) => `((mask_type_bits & ${bit}) <> 0)`;
+const unknownMaskType = `(has_masks AND (COALESCE(mask_type_bits, 0) = 0 OR ${maskTypeTest(UNMAPPED_MASK_BITS)}))`;
+const savedDevelopToolTest = ({ column, bit }: typeof SAVED_DEVELOP_TOOLS[number]) => `((${column} & ${bit}) <> 0)`;
+export const SAVED_DEVELOP_COMPLETE_SQL = SAVED_DEVELOP_COLUMNS.map(column => `${column} IS NOT NULL`).join(' AND ');
+const hasSavedDevelopTool = SAVED_DEVELOP_COLUMNS.map(column => `${column} <> 0`).join(' OR ');
+const knownSavedDevelopMembership = "saved_develop_tool != 'Unknown'";
+
 export const EDIT_FEATURE_DEFS: readonly {
   key: EditFeatureKey;
   label: string;
   column: string;
+  sourceColumn?: typeof SAVED_DEVELOP_COLUMNS[number];
 }[] = [
   { key: 'cropped', label: 'Cropped', column: 'is_cropped' },
   { key: 'masks', label: 'Masks', column: 'has_masks' },
   { key: 'ai_masks', label: 'AI Masks', column: 'has_ai_masks' },
-  { key: 'bw', label: 'Black & White', column: 'is_bw' },
+  { key: 'bw', label: 'B&W', column: 'is_bw' },
   { key: 'hdr_edit', label: 'HDR Edit', column: 'is_hdr' },
   { key: 'hdr_merge', label: 'HDR Merge', column: 'is_hdr_merge' },
   { key: 'pano', label: 'Panorama', column: 'is_pano' },
@@ -74,6 +90,11 @@ export const EDIT_FEATURE_DEFS: readonly {
   { key: 'super_res', label: 'Super Resolution', column: 'is_super_res' },
   { key: 'raw_details', label: 'Raw Details', column: 'is_raw_details' },
   { key: 'external_edit', label: 'External Edit', column: 'is_external_edit' },
+  ...SAVED_MASK_TYPES.map(({ key, label, bit }) => ({ key, label: `${label} Mask`, column: maskTypeTest(bit) })),
+  { key: 'mask_unknown', label: 'Unknown Mask Type', column: unknownMaskType },
+  ...SAVED_DEVELOP_TOOLS.map(tool => ({
+    key: tool.id, label: tool.label, column: savedDevelopToolTest(tool), sourceColumn: tool.column,
+  })),
 ];
 
 const EDIT_FEATURE_COLUMN_MAP = new Map<EditFeatureKey, string>(
@@ -85,6 +106,9 @@ export function sqlQuote(value: string): string {
 }
 
 export const OFFLINE_GPS_SQL = `location_source IN (${OFFLINE_GPS_SOURCES.map(sqlQuote).join(', ')})`;
+// Existing file=VIDEO links select the aggregate, independently of extension.
+export const ALL_VIDEO_FORMATS = 'VIDEO';
+export const UNKNOWN_VIDEO_FORMAT = 'Video (extension unavailable)';
 
 export function createDefaultFilters(): GlobalFilters {
   return {
@@ -129,7 +153,6 @@ export function createDefaultFilters(): GlobalFilters {
     gps: 'all',
     colorLabels: [],
     colorLabelsMatchNone: false,
-    onlyEdited: false,
     editStatus: 'all',
     editFeatures: [],
     editFeaturesMatchNone: false,
@@ -141,7 +164,8 @@ export function createDefaultFilters(): GlobalFilters {
     excludeVirtualCopies: true,
     locationBounds: null,
     focalLengthBucket: null,
-    focalLength35mmBucket: null,
+    focalLength35mmBuckets: [],
+    focalLength35mmBucketsMatchNone: false,
     apertureBuckets: [],
     apertureBucketsMatchNone: false,
     isoBuckets: [],
@@ -434,9 +458,36 @@ export function buildCountryInputsSql(rules: CleanupRules): string {
  */
 export function buildCleanupViewSql(
   rules: CleanupRules,
-  options?: { hasNativeFocal35?: boolean; decisions?: readonly LensDecision[] }
+  options?: { hasNativeFocal35?: boolean; rawColumns?: ReadonlySet<string>; decisions?: readonly LensDecision[] }
 ): string {
   const choices = options?.decisions?.filter(d => d.enabled) ?? [];
+  // Older snapshots predate recorded source files and exports. Keep a
+  // missing measurement distinct from a genuine zero throughout analytics.
+  const raw = options?.rawColumns;
+  const fileExtension = raw?.has('file_extension') ? "NULLIF(TRIM(p.file_extension), '')" : 'NULL::VARCHAR';
+  const sourceFile = raw?.has('source_file_id') ? 'p.source_file_id' : 'NULL::BIGINT';
+  const fileSize = raw?.has('source_file_id') && raw.has('file_size_bytes')
+    ? 'CASE WHEN p.source_file_id > 0 AND p.file_size_bytes > 0 THEN p.file_size_bytes END'
+    : 'NULL::BIGINT';
+  const lastExport = raw?.has('last_export_time') ? 'TRY_CAST(p.last_export_time AS DATE)' : 'NULL::DATE';
+  const recordedExport = raw?.has('last_export_time') ? `${lastExport} IS NOT NULL` : 'NULL::BOOLEAN';
+  // The type field and general mask flags can each be present alone.
+  // Preserve both sources in photos_raw and combine their evidence here.
+  const maskBits = raw?.has('mask_type_bits') ? 'p.mask_type_bits' : 'NULL::SMALLINT';
+  const savedDevelop = SAVED_DEVELOP_COLUMNS.map(column => {
+    const value = raw?.has(column) ? `CASE WHEN NOT p.is_video THEN p.${column} END` : 'NULL::INTEGER';
+    return `${value} AS ${column}`;
+  });
+  const developToolSteps = raw?.has('develop_history_steps') && raw.has('develop_history_tool_steps')
+    ? 'CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.develop_history_tool_steps END'
+    : 'NULL::INTEGER';
+  const editTiming = [60, 120, 300].map(gap => {
+    const column = `develop_history_seconds_${gap}`;
+    const value = raw?.has('develop_history_steps') && raw.has(column)
+      ? `CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.${column} END`
+      : 'NULL::DOUBLE';
+    return `${value} AS ${column}`;
+  });
   const ctryRxExpr = buildRegexListSql('country_raw', rules.country.regexes);
   // As in canRenameCountry, never alias a missing spelling or a pattern
   // result stripped to Unknown. A deliberate replacement label survives.
@@ -478,13 +529,28 @@ SELECT
   p.id, p.camera_raw, p.camera_sn, p.lens_raw,
   p.focal_length, p.focal_length_bucket, p.aperture, p.aperture_bucket,
   p.shutter_seconds, p.iso, p.iso_bucket,
-  p.lat, p.lon, p.country_raw, p.state, p.location_source,
+  p.lat, p.lon, p.country_raw, p.state,
+  ${raw && !raw.has('location_source') ? 'NULL::VARCHAR' : 'p.location_source'} AS location_source,
   -- A placeholder city should count as missing in cards, charts and GPS cells.
   CASE WHEN regexp_full_match(p.city, '${missingPlace}', 'i') THEN '' ELSE COALESCE(TRIM(p.city), '') END AS city,
   p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,
+  ${fileExtension} AS file_extension,
+  ${sourceFile} AS source_file_id,
+  ${fileSize} AS file_size_bytes,
+  ${lastExport} AS last_export_date,
+  ${recordedExport} AS recorded_export,
+  ${developToolSteps} AS develop_history_tool_steps,
+  ${editTiming.join(',\n  ')},
+  ${raw?.has('xmp_exposure_bias_ev') ? 'p.xmp_exposure_bias_ev' : 'NULL::DOUBLE'} AS exposure_bias_ev,
+  ${raw?.has('xmp_exposure_program') ? 'p.xmp_exposure_program' : 'NULL::INTEGER'} AS exposure_program,
+  ${raw?.has('xmp_metering_mode') ? 'p.xmp_metering_mode' : 'NULL::INTEGER'} AS metering_mode,
   p.megapixels, p.orientation, p.crop_ratio,
   p.is_edited, p.edit_state, p.is_cropped, p.is_bw, p.is_hdr,
-  p.has_masks, p.has_ai_masks, p.has_point_color, p.has_lens_blur,
+  ${maskBits} AS mask_type_bits,
+  ${savedDevelop.join(',\n  ')},
+  (p.has_masks OR p.has_ai_masks OR COALESCE(${maskBits}, 0) <> 0) AS has_masks,
+  (p.has_ai_masks OR (COALESCE(${maskBits}, 0) & ${AI_MASK_BITS}) <> 0) AS has_ai_masks,
+  p.has_point_color, p.has_lens_blur,
   p.has_profile_corrections, p.has_ca_removal, p.process_version, p.white_balance,
   p.has_retouch, p.has_heal, p.has_clone,
   p.has_content_aware_remove, p.has_generative_remove,
@@ -543,7 +609,13 @@ LEFT JOIN ctry_map ctm ON ctm.country_raw IS NOT DISTINCT FROM p.country_raw
 LEFT JOIN camera_metadata cm_db ON cm_db.camera_raw = COALESCE(p.camera_raw, '')
   )
 SELECT
-  *,
+  * REPLACE (CASE
+    WHEN is_video IS NOT TRUE THEN file_format
+    WHEN UPPER(file_extension) NOT IN (${sqlQuote(ALL_VIDEO_FORMATS)}, 'UNKNOWN') THEN UPPER(file_extension)
+    -- Older sample snapshots stored the container in the format column.
+    WHEN UPPER(TRIM(file_format)) NOT IN ('', ${sqlQuote(ALL_VIDEO_FORMATS)}, 'UNKNOWN') THEN UPPER(TRIM(file_format))
+    ELSE ${sqlQuote(UNKNOWN_VIDEO_FORMAT)}
+  END AS file_format),
   ${buildFocalLengthBucketSql('focal_length_35mm')} AS focal_length_35mm_bucket,
   ${buildApertureBucketSql('aperture_35mm')} AS aperture_35mm_bucket,
   ${buildSensorFormatSql('sensor_crop_factor')} AS sensor_format
@@ -614,6 +686,7 @@ const LENS_SPEC_FACETS = [
   { key: 'lensTypes', none: 'lensTypesMatchNone', column: 'lens_type' },
   { key: 'lensSpeedClasses', none: 'lensSpeedClassesMatchNone', column: 'lens_speed_class' },
   { key: 'lensApertureTypes', none: 'lensApertureTypesMatchNone', column: 'lens_aperture_type' },
+  { key: 'focalLength35mmBuckets', none: 'focalLength35mmBucketsMatchNone', column: 'focal_length_35mm_bucket' },
   { key: 'lensFocalClasses', none: 'lensFocalClassesMatchNone', column: 'lens_focal_class' },
   { key: 'lensFocalCoverages', none: 'lensFocalCoveragesMatchNone', column: 'lens_focal_classes', many: true },
   { key: 'lensTraits', none: 'lensTraitsMatchNone', column: 'lens_traits', many: true },
@@ -696,7 +769,11 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
   }
   if (filters.fileFormats.length > 0) {
-    clauses.push(`file_format IN (${filters.fileFormats.map(sqlQuote).join(', ')})`);
+    const formats = filters.fileFormats.filter(format => format !== ALL_VIDEO_FORMATS);
+    const matches = [];
+    if (formats.length > 0) matches.push(`file_format IN (${formats.map(sqlQuote).join(', ')})`);
+    if (formats.length !== filters.fileFormats.length) matches.push('is_video = TRUE');
+    clauses.push(`(${matches.join(' OR ')})`);
   }
   if (filters.minRating > 0) {
     clauses.push(`rating >= ${Math.trunc(filters.minRating)}`);
@@ -718,7 +795,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.colorLabels.length > 0) {
     clauses.push(`color_label IN (${filters.colorLabels.map(sqlQuote).join(', ')})`);
   }
-  if (filters.onlyEdited || filters.editStatus === 'edited') {
+  if (filters.editStatus === 'edited') {
     clauses.push('is_edited = TRUE');
   } else if (filters.editStatus === 'unedited') {
     clauses.push('is_edited = FALSE');
@@ -746,9 +823,6 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
   if (filters.focalLengthBucket) {
     clauses.push(`focal_length_bucket = ${sqlQuote(filters.focalLengthBucket)}`);
-  }
-  if (filters.focalLength35mmBucket) {
-    clauses.push(`focal_length_35mm_bucket = ${sqlQuote(filters.focalLength35mmBucket)}`);
   }
   if (filters.apertureBuckets.length > 0) {
     clauses.push(`aperture_bucket IN (${filters.apertureBuckets.map(sqlQuote).join(', ')})`);
@@ -783,20 +857,21 @@ export function buildFacetCondition(
 
 export function buildLensFacetOptionsSql(filters: GlobalFilters, baseScope: string): string {
   const photoCondition = buildFacetCondition(filters, LENS_SPEC_DEFAULTS);
-  const columns = LENS_SPEC_FACETS.map(facet =>
-    `COALESCE(lm.${facet.column}, ${'many' in facet ? '[]::VARCHAR[]' : "'Unknown'"}) AS ${facet.column}`);
+  const columns = LENS_SPEC_FACETS.map(facet => facet.key === 'focalLength35mmBuckets'
+    ? facet.column
+    : `COALESCE(lm.${facet.column}, ${'many' in facet ? '[]::VARCHAR[]' : "'Unknown'"}) AS ${facet.column}`);
   const optionRows = LENS_SPEC_FACETS.map(facet => {
     const value = 'many' in facet ? `UNNEST(${facet.column})` : facet.column;
     const requirements = lensSpecClauses(filters, facet.key).join(' AND ') || 'TRUE';
     return `SELECT '${facet.key}' AS facet, ${value} AS value,
       CASE WHEN ${requirements} THEN photo_count ELSE 0 END AS count FROM lens_facets`;
   });
-  // Count base photos once. All optical attributes are constant per scoped
-  // lens identity, so selected lenses and array membership can be counted
-  // on the small grouped result before the option totals are assembled.
+  // The 35mm equivalent can vary from shot to shot on the same lens.
+  // Group by both keys before expanding the optical attributes, so each
+  // facet still omits only its own selection in a single catalog pass.
   return `WITH lens_facet_counts AS (
-    SELECT lens_map_id, COUNT(*) FILTER (WHERE ${photoCondition}) AS photo_count
-    FROM photos_clean WHERE ${baseScope} GROUP BY lens_map_id
+    SELECT lens_map_id, focal_length_35mm_bucket, COUNT(*) FILTER (WHERE ${photoCondition}) AS photo_count
+    FROM photos_clean WHERE ${baseScope} GROUP BY lens_map_id, focal_length_35mm_bucket
   ), lens_facets AS MATERIALIZED (
     SELECT photo_count, ${columns.join(', ')}
     FROM lens_facet_counts LEFT JOIN lens_map lm USING (lens_map_id)
@@ -817,8 +892,9 @@ export interface DimensionSpec {
   selectExpr: string;
   orderExpr: string;
   unnestAlias?: string;
-  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits';
+  unnestColumn?: 'keywords' | 'collections' | 'lens_focal_classes' | 'lens_traits' | 'saved_mask_types' | 'saved_develop_tools';
   unknownFilterExpr?: string;
+  populationFilterExpr?: string;
 }
 
 const LENS_BRAND_SOURCE_LABELS: Record<LensSource, string> = {
@@ -854,41 +930,60 @@ function editCategory(alias: string, cases: string, fallback: string): Dimension
   return { selectExpr, orderExpr: alias, unknownFilterExpr: `${selectExpr} != ${sqlQuote(fallback)}` };
 }
 
-export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): DimensionSpec {
+export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity = false): DimensionSpec {
   switch (dim) {
-    case 'year':
+    case 'capture_year':
+      return getDimensionSpec('year', alias);
+    case 'year': {
+      const year = activity ? 'YEAR(activity_time)' : 'year';
       return {
-        selectExpr: "COALESCE(CAST(year AS VARCHAR), 'Unknown')",
+        selectExpr: `COALESCE(CAST(${year} AS VARCHAR), 'Unknown')`,
         orderExpr: `TRY_CAST(${alias} AS INTEGER)`,
-        unknownFilterExpr: 'year IS NOT NULL',
+        unknownFilterExpr: `${year} IS NOT NULL`,
       };
-    case 'year_month':
+    }
+    case 'year_month': {
+      const date = activity ? 'activity_time' : 'capture_date';
       return {
-        selectExpr: "COALESCE(strftime(capture_date, '%Y-%m'), 'Unknown')",
+        selectExpr: `COALESCE(strftime(${date}, '%Y-%m'), 'Unknown')`,
         orderExpr: `${alias}`,
-        unknownFilterExpr: 'capture_date IS NOT NULL',
+        unknownFilterExpr: `${date} IS NOT NULL`,
       };
-    case 'month':
+    }
+    case 'last_export_month':
+    case 'last_export_date':
+      return {
+        selectExpr: `COALESCE(strftime(last_export_date, '${dim === 'last_export_date' ? '%Y-%m-%d' : '%Y-%m'}'), 'Unknown')`,
+        orderExpr: alias,
+        unknownFilterExpr: 'last_export_date IS NOT NULL',
+      };
+    case 'month': {
+      const month = activity ? 'MONTH(activity_time)' : 'month';
       return {
         selectExpr:
-          "CASE month WHEN 1 THEN 'Jan' WHEN 2 THEN 'Feb' WHEN 3 THEN 'Mar' WHEN 4 THEN 'Apr' WHEN 5 THEN 'May' WHEN 6 THEN 'Jun' WHEN 7 THEN 'Jul' WHEN 8 THEN 'Aug' WHEN 9 THEN 'Sep' WHEN 10 THEN 'Oct' WHEN 11 THEN 'Nov' WHEN 12 THEN 'Dec' ELSE 'Unknown' END",
+          `CASE ${month} WHEN 1 THEN 'Jan' WHEN 2 THEN 'Feb' WHEN 3 THEN 'Mar' WHEN 4 THEN 'Apr' WHEN 5 THEN 'May' WHEN 6 THEN 'Jun' WHEN 7 THEN 'Jul' WHEN 8 THEN 'Aug' WHEN 9 THEN 'Sep' WHEN 10 THEN 'Oct' WHEN 11 THEN 'Nov' WHEN 12 THEN 'Dec' ELSE 'Unknown' END`,
         orderExpr: `CASE ${alias} WHEN 'Jan' THEN 1 WHEN 'Feb' THEN 2 WHEN 'Mar' THEN 3 WHEN 'Apr' THEN 4 WHEN 'May' THEN 5 WHEN 'Jun' THEN 6 WHEN 'Jul' THEN 7 WHEN 'Aug' THEN 8 WHEN 'Sep' THEN 9 WHEN 'Oct' THEN 10 WHEN 'Nov' THEN 11 WHEN 'Dec' THEN 12 ELSE 99 END`,
-        unknownFilterExpr: 'month IS NOT NULL',
+        unknownFilterExpr: `${month} IS NOT NULL`,
       };
-    case 'day_of_week':
+    }
+    case 'day_of_week': {
+      const day = activity ? 'DAYOFWEEK(activity_time)' : 'day_of_week';
       return {
         selectExpr:
-          "CASE day_of_week WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' WHEN 0 THEN 'Sun' ELSE 'Unknown' END",
+          `CASE ${day} WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' WHEN 0 THEN 'Sun' ELSE 'Unknown' END`,
         orderExpr: `CASE ${alias} WHEN 'Mon' THEN 1 WHEN 'Tue' THEN 2 WHEN 'Wed' THEN 3 WHEN 'Thu' THEN 4 WHEN 'Fri' THEN 5 WHEN 'Sat' THEN 6 WHEN 'Sun' THEN 7 ELSE 99 END`,
-        unknownFilterExpr: 'day_of_week IS NOT NULL',
+        unknownFilterExpr: `${day} IS NOT NULL`,
       };
-    case 'hour':
+    }
+    case 'hour': {
+      const hour = activity ? 'HOUR(activity_time)' : 'hour';
       return {
         selectExpr:
-          "CASE WHEN hour IS NOT NULL THEN printf('%02d:00', hour) ELSE 'Unknown' END",
+          `CASE WHEN ${hour} IS NOT NULL THEN printf('%02d:00', ${hour}) ELSE 'Unknown' END`,
         orderExpr: `${alias}`,
-        unknownFilterExpr: 'hour IS NOT NULL',
+        unknownFilterExpr: `${hour} IS NOT NULL`,
       };
+    }
     case 'camera':
       return {
         selectExpr: 'camera',
@@ -1014,6 +1109,31 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         orderExpr: buildBucketSortCase(alias, SHUTTER_BUCKET_ORDER),
         unknownFilterExpr: "shutter_bucket != 'Unknown'",
       };
+    case 'exposure_compensation':
+      return {
+        selectExpr: `CASE WHEN exposure_bias_ev < 0 THEN '${COMPENSATION_ORDER[0]}'
+          WHEN exposure_bias_ev = 0 THEN '${COMPENSATION_ORDER[1]}'
+          WHEN exposure_bias_ev > 0 THEN '${COMPENSATION_ORDER[2]}' ELSE 'Unknown' END`,
+        orderExpr: buildBucketSortCase(alias, COMPENSATION_ORDER),
+        unknownFilterExpr: 'exposure_bias_ev IS NOT NULL',
+      };
+    case 'exposure_compensation_thirds':
+    case 'nonzero_compensation_thirds': {
+      const reading = 'exposure_bias_ev IS NOT NULL AND isfinite(exposure_bias_ev)';
+      const thirds = 'ROUND(exposure_bias_ev * 3)';
+      return {
+        selectExpr: `CASE WHEN NOT (${reading}) THEN 'Unknown' WHEN ${thirds} = 0 THEN '0'
+          ELSE printf('%+.2f', ${thirds} / 3.0) END`,
+        orderExpr: `TRY_CAST(${alias} AS DOUBLE)`,
+        unknownFilterExpr: reading,
+        populationFilterExpr: dim === 'nonzero_compensation_thirds'
+          ? `NOT (${reading}) OR ${thirds} != 0` : undefined,
+      };
+    }
+    case 'exposure_program':
+      return sourceDimension(dim, alias, EXPOSURE_PROGRAMS);
+    case 'metering_mode':
+      return sourceDimension(dim, alias, METERING_MODES);
     case 'iso_bucket':
       return {
         selectExpr: 'iso_bucket',
@@ -1071,7 +1191,13 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
       return {
         selectExpr: 'file_format',
         orderExpr: `${alias}`,
-        unknownFilterExpr: "file_format != 'UNKNOWN'",
+        unknownFilterExpr: `file_format NOT IN ('UNKNOWN', ${sqlQuote(UNKNOWN_VIDEO_FORMAT)})`,
+      };
+    case 'file_extension':
+      return {
+        selectExpr: "COALESCE(file_extension, 'Unknown')",
+        orderExpr: alias,
+        unknownFilterExpr: 'file_extension IS NOT NULL',
       };
     case 'is_virtual_copy':
       return flagDimension(dim, alias, 'Virtual Copy', 'Original');
@@ -1097,6 +1223,44 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
         selectExpr: 'orientation',
         orderExpr: `${alias}`,
         unknownFilterExpr: "orientation != 'Unknown'",
+      };
+    case 'develop_tool':
+      // History stores lowercase, underscore-separated keys. Match the
+      // calendar's title casing before grouping, sorting and exporting.
+      return {
+        selectExpr: `CASE activity_tool
+          ${Array.from(DEVELOP_TOOL_LABELS, ([key, label]) => `WHEN ${sqlQuote(key)} THEN ${sqlQuote(label)}`).join(' ')}
+          ELSE COALESCE(NULLIF(array_to_string(list_transform(string_split(activity_tool, '_'),
+            word -> upper(left(word, 1)) || substr(word, 2)), ' '), ''), 'Unknown') END`,
+        orderExpr: alias,
+        unknownFilterExpr: "NULLIF(activity_tool, '') IS NOT NULL",
+      };
+    case 'saved_mask_type':
+      return {
+        selectExpr: 'saved_mask',
+        orderExpr: alias,
+        unnestAlias: 'saved_mask',
+        unnestColumn: 'saved_mask_types',
+        unknownFilterExpr: "saved_mask != 'Unknown'",
+      };
+    case 'saved_develop_tool':
+      return {
+        selectExpr: 'saved_develop_tool',
+        orderExpr: alias,
+        unnestAlias: 'saved_develop_tool',
+        unnestColumn: 'saved_develop_tools',
+        unknownFilterExpr: knownSavedDevelopMembership,
+      };
+    case 'develop_tool_actions':
+      return {
+        selectExpr: `CASE
+          WHEN develop_history_tool_steps = 0 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[0]}'
+          WHEN develop_history_tool_steps BETWEEN 1 AND 4 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[1]}'
+          WHEN develop_history_tool_steps BETWEEN 5 AND 19 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[2]}'
+          WHEN develop_history_tool_steps >= 20 THEN '${DEVELOP_TOOL_ACTION_BUCKETS[3]}'
+          ELSE 'Unknown' END`,
+        orderExpr: buildBucketSortCase(alias, DEVELOP_TOOL_ACTION_BUCKETS),
+        unknownFilterExpr: 'develop_history_tool_steps >= 0',
       };
     case 'edit_status':
       return {
@@ -1173,12 +1337,43 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val'): Dimensio
   }
 }
 
-function buildFromWithUnnest(
-  whereSql: string,
+export function filteredPhotoSource(filters: GlobalFilters): string {
+  const where = buildWhereClause(filters);
+  return where ? `(SELECT * FROM photos_clean ${where})` : 'photos_clean';
+}
+
+function explorerSource(
+  filters: GlobalFilters, metric: MetricKey, dims: DimensionKey[], developTool?: string,
+): string {
+  const photos = filteredPhotoSource(filters);
+  if (!isActivityMetric(metric)) return photos;
+
+  // The photo selection, including capture date, happens before expanding
+  // event hours. A specific tool uses the same raw keys as the history scan.
+  const tool = metric === 'develop_actions' ? developTool : undefined;
+  const byTool = metric === 'develop_actions' && (tool !== undefined || dims.includes('develop_tool'));
+  const events = buildActivityEventSource(metric, byTool, photos);
+  const matchesTool = tool === undefined ? '' : tool === 'masking'
+    ? "(activity_tool = 'masking' OR starts_with(activity_tool, 'mask_'))"
+    : `activity_tool = ${sqlQuote(tool)}`;
+  // Keep periods with other edits visible on the selected tool's timeline.
+  const keepEmptyPeriods = matchesTool && dims.length === 1 && (dims[0] === 'year' || dims[0] === 'year_month');
+  const projection = keepEmptyPeriods
+    ? `* REPLACE (CASE WHEN ${matchesTool} THEN activity_count ELSE 0 END AS activity_count)`
+    : '*';
+  return `(SELECT ${projection} FROM (${events})
+    WHERE activity_time::DATE BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'
+    ${matchesTool && !keepEmptyPeriods ? `AND ${matchesTool}` : ''})`;
+}
+
+export function buildFromWithUnnest(
+  source: string,
   specs: DimensionSpec[],
   extraConditions: string[],
   preserveEmptyList?: string
 ): string {
+  const population = specs.flatMap(spec => spec.populationFilterExpr ? [spec.populationFilterExpr] : []);
+  const conditions = [...extraConditions, ...[...new Set(population)].map(condition => `(${condition})`)];
   const unnestCols = new Map<string, string>();
   for (const s of specs) {
     if (s.unnestColumn && s.unnestAlias) {
@@ -1186,25 +1381,36 @@ function buildFromWithUnnest(
     }
   }
 
-  if (unnestCols.size > 0) {
-    // A correlated CROSS JOIN forces DuckDB to pair each list with its
-    // source row again. Project each list in its own layer instead. Two
-    // UNNESTs in one SELECT would zip keywords and collections by position.
-    let source = `photos_clean ${whereSql}`;
-    for (const [col, alias] of unnestCols.entries()) {
-      const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
-      source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
+  // A correlated CROSS JOIN forces DuckDB to pair each list with its
+  // source row again. Project each list in its own layer instead. Two
+  // UNNESTs in one SELECT would zip keywords and collections by position.
+  for (const [col, alias] of unnestCols.entries()) {
+    if (col === 'saved_develop_tools') {
+      // Each recognized tool contributes one membership. Partial settings
+      // can supply both known tools and a missing-settings membership.
+      const showUnknown = !extraConditions.includes(knownSavedDevelopMembership);
+      const unknown = showUnknown ? ` OR NOT (${SAVED_DEVELOP_COMPLETE_SQL})` : '';
+      const labels = SAVED_DEVELOP_TOOLS.map(tool =>
+        `CASE WHEN ${savedDevelopToolTest(tool)} THEN ${sqlQuote(tool.label)} END`);
+      if (showUnknown) labels.push(`CASE WHEN NOT (${SAVED_DEVELOP_COMPLETE_SQL}) THEN 'Unknown' END`);
+      source = `(SELECT *, UNNEST(list_filter([${labels.join(', ')}], t -> t IS NOT NULL)) AS ${alias}
+        FROM ${source} WHERE NOT is_video AND (${hasSavedDevelopTool}${unknown}))`;
+      continue;
     }
-    return `FROM ${source}${extraConditions.length ? ` WHERE ${extraConditions.join(' AND ')}` : ''}`;
+    if (col === 'saved_mask_types') {
+      // Expand only for charts asking for types. Unmasked items must never
+      // turn into an Unknown membership when showing missing breakdowns.
+      const labels = SAVED_MASK_TYPES.map(({ label, bit }) =>
+        `CASE WHEN ${maskTypeTest(bit)} THEN ${sqlQuote(label)} END`);
+      labels.push(`CASE WHEN ${unknownMaskType} THEN 'Unknown' END`);
+      source = `(SELECT *, UNNEST(list_filter([${labels.join(', ')}], t -> t IS NOT NULL)) AS ${alias}
+        FROM ${source} WHERE has_masks)`;
+      continue;
+    }
+    const list = col === preserveEmptyList ? `CASE WHEN len(${col}) > 0 THEN ${col} ELSE [NULL] END` : col;
+    source = `(SELECT *, UNNEST(${list}) AS ${alias} FROM ${source})`;
   }
-
-  const from = 'FROM photos_clean';
-  const allConds: string[] = [];
-  if (whereSql) {
-    allConds.push(whereSql.replace(/^WHERE\s+/i, ''));
-  }
-  allConds.push(...extraConditions);
-  return allConds.length > 0 ? `${from} WHERE ${allConds.join(' AND ')}` : from;
+  return `FROM ${source}${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''}`;
 }
 
 function topFractionSql(percentile?: number): string {
@@ -1214,10 +1420,11 @@ function topFractionSql(percentile?: number): string {
 
 function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
   const topN = normalizeLimitCount(config.topN, 'series');
+  const { rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   // Missing data gets its own stack and does not use the budget for named series.
   const namedSeries = config.showUnknownBreakdown ? "WHERE b_raw != 'Unknown'" : '';
   const counts = `series_counts AS (
-  SELECT b_raw, COUNT(*) AS cnt
+  SELECT b_raw, ${isActivityMetric(config.metric) ? rowCountSql : 'COUNT(*)'} AS cnt
   FROM base
   GROUP BY b_raw
 )`;
@@ -1256,7 +1463,7 @@ top_series AS (
 }
 
 function buildBreakdownInput(
-  config: ExplorerChartConfig, whereSql: string, xSpec: DimensionSpec, bSpec: DimensionSpec
+  config: ExplorerChartConfig, source: string, xSpec: DimensionSpec, bSpec: DimensionSpec
 ): { fromSql: string; breakdown: string } {
   const conditions: string[] = [];
   if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
@@ -1266,7 +1473,7 @@ function buildBreakdownInput(
   const preserveEmptyList = config.showUnknownBreakdown ? bSpec.unnestColumn : undefined;
   const validBreakdown = bSpec.unknownFilterExpr ?? `NULLIF(${bSpec.selectExpr}, '') IS NOT NULL`;
   return {
-    fromSql: buildFromWithUnnest(whereSql, [xSpec, bSpec], conditions, preserveEmptyList),
+    fromSql: buildFromWithUnnest(source, [xSpec, bSpec], conditions, preserveEmptyList),
     breakdown: config.showUnknownBreakdown
       ? `CASE WHEN ${validBreakdown} THEN ${bSpec.selectExpr} ELSE 'Unknown' END`
       : bSpec.selectExpr,
@@ -1287,12 +1494,12 @@ function bucketedSeriesSql(config: ExplorerChartConfig): string {
 
 function buildBreakdownCtes(
   config: ExplorerChartConfig,
-  whereSql: string,
+  source: string,
   xSpec: DimensionSpec,
   bSpec: DimensionSpec,
   columns: string
 ): string {
-  const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
+  const { fromSql, breakdown } = buildBreakdownInput(config, source, xSpec, bSpec);
   return `
 WITH base AS (
   SELECT
@@ -1343,8 +1550,10 @@ function measurementMedianSql(
 // COUNT(column) follows the same NULL rules as the measurement aggregate.
 // Keep COUNT(*) separately so an entirely unmeasured group is still visible.
 function eligibleCountSql(metric: MetricKey): string {
-  const { kind, inputs } = METRIC_DEFINITIONS[metric];
-  return kind === 'measurement' || kind === 'sum' ? `, COUNT(${inputs[0]}) AS eligible_count` : '';
+  const { kind, inputs, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
+  const count = explicitCount ?? (kind === 'measurement' || kind === 'sum' || metric === 'total_file_size_mb'
+    ? `COUNT(${inputs[0]})` : null);
+  return count ? `, ${count} AS eligible_count` : '';
 }
 
 // Reuse the denominator from the percentage expression, including the
@@ -1362,17 +1571,21 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
   const yMetric = config.yMetric ?? 'count';
   const group = getDimensionSpec(config.xDim, 'x_val');
   const conditions = config.hideUnknown && group.unknownFilterExpr ? [group.unknownFilterExpr] : [];
-  const fromSql = buildFromWithUnnest(buildWhereClause(filters), [group], conditions);
+  const fromSql = buildFromWithUnnest(filteredPhotoSource(filters), [group], conditions);
   const requestedSize = config.minGroupSize ?? 1;
   const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
   const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
-    const { kind, inputs } = METRIC_DEFINITIONS[metric];
+    const { kind, inputs, rowCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
     const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
     const denominator = axis === 'x' ? 'denominator_count' : 'denominator_y_count';
     if (metric === 'cropped_count') return [];
     if (metric === 'avg_frame_retained_pct') return [
       `${MEASURED_CROPS_SQL} AS ${eligible}`,
       `${CROPPED_COUNT_SQL} AS ${denominator}`,
+    ];
+    if (explicitCount) return [
+      `${explicitCount} AS ${eligible}`,
+      `${rowCountSql ?? 'COUNT(*)'} AS ${denominator}`,
     ];
     if (kind === 'measurement' || kind === 'sum' || kind === 'distinct') return [
       `COUNT(${inputs[0]}) AS ${eligible}`,
@@ -1422,9 +1635,13 @@ export function buildExplorerQuery(
   const pageLimit = paged
     ? `LIMIT ${EXPLORER_PAGE_SIZE} OFFSET ${EXPLORER_PAGE_SIZE * pageIndex}`
     : '';
-  const whereSql = buildWhereClause(filters);
-  const xSpec = getDimensionSpec(config.xDim, 'x_val');
-  const { kind, inputs } = METRIC_DEFINITIONS[config.metric];
+  const activity = isActivityMetric(config.metric);
+  const breakdown = config.breakdownDim !== 'none' && config.breakdownDim !== config.xDim
+    ? config.breakdownDim : undefined;
+  const source = explorerSource(filters, config.metric,
+    breakdown ? [config.xDim, breakdown] : [config.xDim], config.developTool);
+  const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
+  const { kind, inputs, rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
   const measurement = medianAxis(config) === 'y' ? inputs[0] : undefined;
   const eligibleCount = eligibleCountSql(config.metric);
@@ -1439,9 +1656,9 @@ export function buildExplorerQuery(
     return `${sortByValue ? metric : dimensionOrder} ${sortDirection} NULLS LAST, ${label} ASC NULLS LAST`;
   };
 
-  if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
+  if (!breakdown) {
     const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
-    const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
+    const fromSql = buildFromWithUnnest(source, [xSpec], conditions);
     const separate = usesSeparateExplorerCategoryLimit(config);
     const topMode = separate ? config.xTopMode : config.topMode;
     const topN = separate ? config.xTopN : config.topN;
@@ -1482,7 +1699,7 @@ WITH ${readings}agg AS (
   SELECT
     ${measurement ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${metricExpr} AS metric_val,
-    COUNT(*) AS row_count${eligibleCount}
+    ${rowCountSql} AS row_count${eligibleCount}
   ${measurement ? 'FROM readings' : fromSql}
   GROUP BY 1
 )`;
@@ -1517,10 +1734,10 @@ ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
     if (!measurement) return `${groups}${percentile}\n${cells}`.trim();
 
-    const source = usePercentile || limitSql
+    const medianSource = usePercentile || limitSql
       ? 'readings r SEMI JOIN displayed d ON r.x_val IS NOT DISTINCT FROM d.x_val'
       : 'readings';
-    const median = measurementMedianSql(measurement, source, {
+    const median = measurementMedianSql(measurement, medianSource, {
       bySeries: false, deduplicate: !!xSpec.unnestColumn,
     });
     return `
@@ -1535,7 +1752,7 @@ ORDER BY ${orderBy}
   }
 
   // Keep Top N (or percentile) series globally and group the remainder.
-  const bSpec = getDimensionSpec(config.breakdownDim, 'b_val');
+  const bSpec = getDimensionSpec(breakdown, 'b_val', activity);
   const bOrderSpec = getDimensionSpec(config.xDim, 'b.x_val');
   // A percentage series is its share within X. Sort X by its own share of all entries.
   const aggregateSortMetric = sortByValue && !byFrequency;
@@ -1550,9 +1767,13 @@ ORDER BY ${orderBy}
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
   if (rankUniqueEntries || (measurement && repeatedReadings)) columns.push('id');
+  // Remove repeated memberships from X ranking without collapsing activity
+  // from the same photo in different hours.
+  if (rankUniqueEntries && activity) columns.push('activity_time');
+  const uniqueKeys = activity ? 'x_val, id, activity_time' : 'x_val, id';
   const breakdownCtes = [
-    buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns.join(', ')),
-    remainderLabelCtes(config.breakdownDim),
+    buildBreakdownCtes(config, source, xSpec, bSpec, columns.join(', ')),
+    remainderLabelCtes(breakdown),
   ].join(',\n');
   const fallbackLabel = '(SELECT label FROM remainder_label)';
   const remainderLabel = (alias: string) =>
@@ -1590,12 +1811,12 @@ ${pageLimit}
 
   let ranked: string;
   if (rankXCategories) {
-    const { fromSql, breakdown } = buildBreakdownInput(config, whereSql, xSpec, bSpec);
+    const { fromSql, breakdown: breakdownExpr } = buildBreakdownInput(config, source, xSpec, bSpec);
     const xRankSource = rankUniqueEntries
-      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM raw_base)'
+      ? `(SELECT DISTINCT ON (${uniqueKeys}) * EXCLUDE (b_raw) FROM raw_base)`
       : 'raw_base';
     const xTotalsCte = `x_totals AS (
-  SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
+  SELECT x_val, ${rowCountSql} AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
 )`;
@@ -1630,7 +1851,7 @@ top_x AS (
     ranked = `
 WITH raw_base AS (
   SELECT
-    ${breakdown} AS b_raw,
+    ${breakdownExpr} AS b_raw,
     ${columns.join(', ')}
   ${fromSql}
 ),
@@ -1643,18 +1864,18 @@ base AS (
 ),
 ${buildTopSeriesCtesSql(config)},
 ${bucketedSeriesSql(config)},
-${remainderLabelCtes(config.breakdownDim)}`;
+${remainderLabelCtes(breakdown)}`;
   } else {
     // Top N ranks series only. A dimension sort needs no second aggregation.
     // Keyword and collection breakdowns can repeat an entry within one X value.
     // Keep those memberships in the series while ranking X by unique entries.
     const xRankSource = rankUniqueEntries
-      ? '(SELECT DISTINCT ON (x_val, id) * EXCLUDE (b_raw) FROM base)'
+      ? `(SELECT DISTINCT ON (${uniqueKeys}) * EXCLUDE (b_raw) FROM base)`
       : 'base';
     ranked = sortByValue ? `
 ${breakdownCtes},
 x_totals AS (
-  SELECT x_val, COUNT(*) AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
+  SELECT x_val, ${rowCountSql} AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
   GROUP BY x_val
 )` : breakdownCtes;
@@ -1672,7 +1893,7 @@ SELECT
       ? percentageSql('COUNT(*)', withinX)
       : metricExpr
   } AS metric_val,
-  CAST(COUNT(*) AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
+  CAST(${rowCountSql} AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
 FROM bucketed b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
@@ -1759,13 +1980,13 @@ export function buildAreaExactMedianQuery(
     return null;
   }
 
-  const whereSql = buildWhereClause(filters);
+  const source = filteredPhotoSource(filters);
   const xSpec = getDimensionSpec(config.xDim, 'x_val');
 
   if (config.breakdownDim === 'none' || config.breakdownDim === config.xDim) {
     const conditions = spec.filterExpr ? [spec.filterExpr] : [];
     if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
-    const fromSql = buildFromWithUnnest(whereSql, [xSpec], conditions);
+    const fromSql = buildFromWithUnnest(source, [xSpec], conditions);
     return `SELECT ${exactMedianSql(config.xDim, spec.expr)} AS x_median ${fromSql}`.trim();
   }
 
@@ -1780,7 +2001,7 @@ export function buildAreaExactMedianQuery(
     ? '(SELECT DISTINCT series_val, id, median_val FROM bucketed)'
     : 'bucketed';
   return `
-${buildBreakdownCtes(config, whereSql, xSpec, bSpec, columns)}
+${buildBreakdownCtes(config, source, xSpec, bSpec, columns)}
 SELECT
   series_val,
   ${exactMedianSql(config.xDim, 'median_val')} AS x_median
@@ -1794,15 +2015,17 @@ export function buildHeatmapQuery(
   yDim: DimensionKey,
   metric: MetricKey,
   filters: GlobalFilters,
-  hideUnknown = true
+  hideUnknown = true,
+  developTool?: string,
 ): string {
-  const whereSql = buildWhereClause(filters);
-  const xSpec = getDimensionSpec(xDim, 'x_val');
-  const ySpec = getDimensionSpec(yDim, 'y_val');
+  const source = explorerSource(filters, metric, [xDim, yDim], developTool);
+  const activity = isActivityMetric(metric);
+  const xSpec = getDimensionSpec(xDim, 'x_val', activity);
+  const ySpec = getDimensionSpec(yDim, 'y_val', activity);
   const conds: string[] = [];
   if (hideUnknown && xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
   if (hideUnknown && ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
-  const fromSql = buildFromWithUnnest(whereSql, [xSpec, ySpec], conds);
+  const fromSql = buildFromWithUnnest(source, [xSpec, ySpec], conds);
   const share = METRIC_DEFINITIONS[metric].kind === 'share';
   const gridTotal = 'SUM(COUNT(*)) OVER ()';
   const metricExpr = share
@@ -1814,7 +2037,7 @@ SELECT
   ${xSpec.selectExpr} AS x_val,
   ${ySpec.selectExpr} AS y_val,
   ${metricExpr} AS metric_val,
-  COUNT(*) AS row_count${eligibleCountSql(metric)}${denominatorSql(metric, gridTotal)}
+  ${METRIC_DEFINITIONS[metric].rowCountSql ?? 'COUNT(*)'} AS row_count${eligibleCountSql(metric)}${denominatorSql(metric, gridTotal)}
 ${fromSql}
 GROUP BY 1, 2
 ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, ${ySpec.orderExpr} ASC NULLS LAST

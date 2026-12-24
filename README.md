@@ -8,33 +8,37 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 
 ## Key Features
 
-- **Direct Multi-GB `.lrcat` Ingestion (Read-Only):** Reads SQLite catalog files locally inside a Web Worker using `wa-sqlite` and a custom `File.slice()` virtual filesystem (`FileSliceVfs` with a 64 KB LRU page cache). Streams only the required metadata B-tree pages while skipping heavy `.text` and `.xmp` overflow pages—tested against an 11.4 GB / 184,705-item catalog.
-- **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (~3.5 MB for ~185k items) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
+- **Read-only Lightroom import.** A local worker reads SQLite pages through `File.slice()` with a 32 MiB cache of 64 KiB blocks. It reads ahead on sequential access, checks [current Develop settings](docs/lightroom-catalog.md#current-develop-settings) for active tools and summarizes history without retaining the settings text or individual steps. It reads up to 4 KiB per XMP packet for [six capture and altitude fields](docs/analytics-semantics.md#capture-settings-from-xmp). The snapshot keeps the readings and their status. Up to three additional [local workers](docs/ingestion-test.md#progress-and-parallel-reads) decode the prefixes. The import dialog shows scan progress, a time estimate and live photo, video and GPS counts.
+- **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (size varies with catalog content) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
 - **Browser cache:** IndexedDB tracks the [active snapshot](docs/snapshot-storage.md). Its bytes live in the Origin Private File System (OPFS) when available or in IndexedDB. Reopen your saved `.lrstat` or source catalog once when switching from the previous cache layout.
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
 - **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and Custom Board.
 - **5 Curated Analytics Dashboards:**
   - **Overview:** Summary KPIs, shots per year by camera model, year × month heatmap, shooting cadence by hour (with vertical median `HH:MM` indicator), ratings, pick/reject flags, color labels, yearly EXIF parameter averages (including 35mm-equivalent focal length), and Catalog & Snapshot Info.
-  - **Gear & Optics:** Camera model and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, and focal-length × aperture heatmap.
+  - **Gear & Optics:** Camera model and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, exposure compensation by capture year, program or metering mode, and a focal-length × aperture heatmap.
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Independent pick and 3★ or higher rates by camera model and lens, file formats, virtual copies, keywords, and collections.
-  - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions.
+  - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions. [Recorded tool usage and estimated edit time](docs/analytics-semantics.md#develop-dashboard-history-views) compare capture years and show how inactivity cutoffs affect time estimates.
 - **Chart Explorer & Custom Board** lets you combine 35+ dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to your board or export PNG images and CSV data.
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
 - **Live Cleanup Rules:** Normalize noisy camera model names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override crop factors for each camera model—via a live DuckDB `photos_clean` table with no re-ingest required.
-- **Global Filters & Themes:** Sticky filter bar (dates, **Camera Specs** for sensor format / camera type / lens mount, camera models, lenses, locations, ratings, edits, media) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
+- **Global Filters & Themes:** Sticky filter bar (dates, **Camera Specs** for sensor format / camera type / lens mount, camera models, lenses, locations, **Ratings & Tags**, edits, media) plus click-to-cross-filter across charts, Workspace JSON export/import, and **System / Light / Dark** themes.
 
 ---
 
 ## How It Works
 
+See the [Lightroom catalog guide](docs/lightroom-catalog.md) for the SQLite
+tables, join keys and a worked example of an original and its virtual copy.
+
 ```text
 Lightroom Classic (.lrcat)
-  │  Read-only File.slice() B-tree reads (wa-sqlite Web Worker, 64 KB LRU cache)
+  │  Read-only File.slice() reads (@journeyapps/wa-sqlite worker, 64 KiB blocks)
+  │  Resolve lookups, decode APEX, validate dates, bucket values and infer countries offline
+  │  Summarize history and saved settings
   ▼
 Columnar Apache Arrow IPC stream
-  │  APEX decoding, date validation, bucketing, offline Natural Earth geocoding
   ▼
 In-Browser DuckDB-WASM
   ├─▶ photos_raw  ──▶ ZSTD Parquet export (.lrstat + embedded KV_METADATA) ──▶ OPFS / Download
@@ -86,6 +90,33 @@ A regular link uses the catalog and workspace in the browser that opens it.
 If the browser has no catalog, import one to continue from the bookmark.
 Custom Board layouts and cleanup rules stay in the local workspace.
 
+Choose a shoot under **Media → Shoots / Folders**. To filter videos by
+extension, choose **Videos only** or **Photos + Videos** and select formats
+such as MP4 or MOV. **Ratings & Tags** lets you combine a keyword and a
+collection with ratings, flags and color labels. Search finds names beyond
+the first page. Selections from Travel and Culling appear in the same
+filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
+
+In **Lens Specs**, select one or more **Primary Focal Class (35mm equiv.)**
+ranges to match the settings used for each shot. Gear chart clicks select
+the same ranges. Undo model exclusions in **Camera Models** or **Lenses**.
+Under **Edits → Edit style**, select **HDR Edit** or **B&W**.
+Checking both requires both styles. **Media → Include invalid dates**
+includes missing capture dates and suspected video clock resets.
+
+In **Dates**, open the calendar and choose a start and end day. Choose
+the same day twice for a single day. Use the arrows to move between months,
+or click the month and year to scroll through years and pick a month.
+**Whole month** selects the displayed month. Choose **Apply** to filter.
+
+For years and decades, click a preset and Shift-click another to select
+the range. Cmd-click on Mac or Ctrl-click elsewhere adds or removes a
+preset. On a touchscreen, tap each preset to toggle it.
+
+Use the keyboard button to type a date such as `2024-02-15` or a range
+such as `2024-02-15..2024-03-03`. Leave either side of `..` empty for an
+open-ended range.
+
 Open **Saved filters** in the catalog filter bar to name and save the current
 filters. To reuse a set, choose it under **Load saved filters** and click
 **Apply filters**. On a phone, **Saved filters** is below the filter controls.
@@ -108,6 +139,62 @@ Custom Board first, or choose **Load preset** to discard them. Your global
 filters stay in place. Each page includes a multi-view example. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
+
+Choose **Event type** in Chart Settings to decide what the chart counts.
+**Captures** uses the photo's capture time and offers the usual item metrics.
+**Develop** and **Exports** use the UTC time of each recorded action. The
+global Dates filter always selects the photos by capture date.
+
+- **Exports by Year** counts repeat exports in the year each one happened.
+- **Develop Tools by Edit Year** compares recorded actions across tools.
+  Choose **Tool** to follow one slider, including years when you edited
+  with other tools. Global and local adjustments have separate entries.
+- To see when older photos were edited, choose **2D Heatmap**, **Develop**,
+  **Edit Year (UTC)** on X and **Capture Year** on Y. Camera, lens and
+  location also describe the [photo behind each action](docs/analytics-semantics.md#explorer-event-types).
+
+Search **Quick Presets** for **Activity Calendar** or select **Calendar**
+under **Chart Settings**. Choose Captures, Develop Actions or Exports.
+Select a day to see individual hours, or use the links
+above the calendar to step back to months, years and decades. Switching
+activity in the chart header keeps the displayed period. Use the download
+and camera buttons to save the period's counts as CSV or the chart as a
+PNG. Use the funnel to the left of **Captures** to filter the catalog to
+the displayed period. Select it again to clear that date filter.
+Global date filters select photos by capture date even when viewing
+edits and exports.
+
+Calendar grids use the same color scale as a 2D heatmap. **Adaptive**
+makes quieter days easier to distinguish when a few days dominate. Choose
+**Linear** for equal steps in the counts. Hover over the scale to highlight
+matching cells or focus a cell to see its count on the scale.
+
+Under **Breakdowns**, each activity offers the same choices as a bar chart.
+Search for “focal length range” to group photos by **Focal Length (Actual)**
+or **Focal Length (35mm)**. Each activity keeps its own setting.
+The defaults are Camera Model for Captures, Develop Tool for Develop and
+Capture Year for Exports. Capture Year and Country refer to the original
+photo, even when you are looking at edits or exports. On older snapshots
+without hourly tool counts, Develop uses Country in place of Develop Tool.
+
+Hover over a cell or focus it with the keyboard to see the split. The day
+view stacks the same groups in each hourly bar. Use the legend below the
+chart to hide or show a group, or choose **None (Single Series)** to see
+totals alone. A photo with two keywords counts once under each keyword
+and once in the calendar total.
+
+Captures use the camera clock and omit dates flagged as possible video
+clock resets, even when included in Media. Develop Actions and Exports
+use UTC. Develop Actions counts recognized tool changes outside likely
+batches. Exports counts every recorded photo export, including repeats.
+Use **Captures** with **Last Export Date (UTC)** or **Last Export Month (UTC)** in Explorer
+to count a photo once on its most recent export. Reimport the Lightroom
+catalog to add hourly tool counts to an existing snapshot.
+
+Other presets include **Recorded Export Rate by Flag**, **Develop Intensity
+by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by
+Capture Year** and **Median File Size by Extension**. The Develop preset
+also compares estimated edit times using three maximum gaps between actions.
 
 The compass on a dashboard opens the whole panel in Explorer with the
 current view selected. Try **Shooting days** on Overview to distinguish
@@ -365,7 +452,7 @@ Everything runs 100% client-side in the user's browser; catalogs and snapshots a
 ## Tech Stack
 
 - **UI & Charts:** React 19, TypeScript, Vite 6, Apache ECharts, Lucide Icons
-- **Client-Side Data Engine:** `wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
+- **Client-Side Data Engine:** `@journeyapps/wa-sqlite` (custom read-only `FileSliceVfs`), Apache Arrow IPC, `@duckdb/duckdb-wasm`
 - **Interactive Maps** use [MapLibre GL JS](https://maplibre.org/) with bundled country polygons. Countries and Clusters share a viewport across the date line. Clusters adds street detail when [OpenFreeMap](https://openfreemap.org/) is reachable. The browser requests tiles for the visible area directly from OpenFreeMap, which can reveal the area being viewed. Country charts need no external tiles. ECharts provides a Canvas fallback if WebGL is unavailable.
 - **Offline geography** uses Natural Earth data from `world-atlas` and `topojson-client`. Catalogue maps draw at 1:10 million. The ingestion worker builds its own index at that scale for country lookup and a 12 NM coastal fallback. The welcome country and cluster maps share a smaller 1:110 million atlas.
 - **Testing:** Vitest

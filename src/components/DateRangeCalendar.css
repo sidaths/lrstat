@@ -1,0 +1,195 @@
+.date-range-calendar {
+  --calendar-day-size: 32px;
+  margin-block-start: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.date-range-calendar-nav {
+  display: grid;
+  grid-template-columns: var(--calendar-day-size) minmax(0, 1fr) var(--calendar-day-size);
+  gap: 4px;
+}
+
+.date-range-calendar-nav button,
+.date-range-calendar-chooser button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: var(--calendar-day-size);
+  padding: 0;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.date-range-calendar-nav .date-range-calendar-month-heading {
+  justify-self: center;
+  gap: 6px;
+  padding-inline: 8px;
+  font-weight: 600;
+}
+
+.date-range-calendar-month-heading svg {
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.date-range-calendar-month-heading[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.date-range-calendar-nav button:not([aria-disabled='true']):hover,
+.date-range-calendar-chooser button:not(:disabled):hover,
+.date-range-calendar-chooser button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.date-range-calendar-chooser button[aria-pressed='true'] {
+  font-weight: 600;
+}
+
+.date-range-calendar-body {
+  position: relative;
+}
+
+.date-range-calendar-days {
+  display: grid;
+}
+
+.date-range-calendar-days[data-choosing-month] {
+  visibility: hidden;
+}
+
+.date-range-calendar-grid {
+  inline-size: 100%;
+  margin-block: 6px;
+  table-layout: fixed;
+  border-spacing: 0 2px;
+}
+
+.date-range-calendar-grid th {
+  padding: 0;
+  padding-block-end: 2px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.date-range-calendar-grid td {
+  block-size: var(--calendar-day-size);
+  padding: 0;
+}
+
+.date-range-calendar-grid td[data-in-range] {
+  background: var(--accent-soft);
+}
+
+.date-range-calendar-grid :is(td[data-in-range]:first-child, td:not([data-in-range]) + td[data-in-range]) {
+  border-start-start-radius: var(--radius-sm);
+  border-end-start-radius: var(--radius-sm);
+}
+
+.date-range-calendar-grid td[data-in-range]:not(:has(+ td[data-in-range])) {
+  border-start-end-radius: var(--radius-sm);
+  border-end-end-radius: var(--radius-sm);
+}
+
+.date-range-calendar-grid button {
+  inline-size: 100%;
+  min-block-size: var(--calendar-day-size);
+  padding: 0;
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-range-calendar-grid button:not(:disabled):hover,
+.date-range-calendar-grid button[aria-current='date'] {
+  border-color: var(--accent);
+}
+
+.date-range-calendar-grid [aria-selected='true'] button {
+  color: var(--text-on-accent);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+.date-range-calendar-grid [aria-selected='true'] button:focus-visible {
+  outline-color: var(--text-on-accent);
+}
+
+.date-range-calendar button:disabled,
+.date-range-calendar-nav button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.date-range-calendar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.date-range-calendar-footer button {
+  flex-shrink: 0;
+}
+
+.date-range-calendar-chooser {
+  position: absolute;
+  inset: 6px 0 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.date-range-calendar-years {
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+}
+
+.date-range-calendar-year-list {
+  position: relative;
+}
+
+.date-range-calendar-year-list button {
+  position: absolute;
+  inset-inline: 0;
+  inline-size: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-range-calendar-months {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+@media (pointer: coarse) {
+  .date-range-calendar {
+    --calendar-day-size: 36px;
+  }
+
+  .date-range-calendar-footer button {
+    min-block-size: var(--calendar-day-size);
+  }
+}

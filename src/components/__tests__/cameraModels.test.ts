@@ -14,6 +14,7 @@ const dashboardProps = { ...shared, onOpenInExplorer: () => {} };
 it('describes camera counts and groups as models across the dashboards', () => {
   const overview = renderToStaticMarkup(createElement(OverviewDashboard, {
     ...dashboardProps, yearCameraMode: 'stacked_bar', onChangeYearCameraMode: () => {},
+    onOpenCatalogInfo: () => {}, tabHref: tab => '#/' + tab,
   }));
   expect(overview).toContain('class="kpi-label">Camera Models<');
   expect(overview).not.toContain('distinct bodies');

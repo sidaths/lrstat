@@ -1,0 +1,60 @@
+.activity-calendar-tooltip {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 110;
+  inline-size: max-content;
+  max-inline-size: min(22rem, calc(100vw - 16px));
+  padding: 10px;
+  border: 1px solid;
+  border-radius: 4px;
+  font: 14px/21px sans-serif;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* Match ECharts' movement after the first placement, leaving keyboard focus instant. */
+@media (prefers-reduced-motion: no-preference) {
+  .activity-calendar-tooltip[data-following] {
+    transition: transform 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+.activity-calendar-tooltip[data-scrollable] {
+  pointer-events: auto;
+}
+
+.activity-calendar-tooltip-title {
+  display: block;
+  margin-block-end: 4px;
+  font-weight: 600;
+}
+
+.activity-calendar-tooltip-label {
+  margin-block-start: 4px;
+  font-weight: 600;
+}
+
+.activity-calendar-tooltip-list {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-calendar-tooltip .activity-calendar-tooltip-list {
+  max-block-size: min(180px, 36dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.activity-calendar-tooltip-list div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 1px;
+}
+
+.activity-calendar-tooltip-list dd {
+  flex-shrink: 0;
+  margin: 0;
+  font-weight: 500;
+}

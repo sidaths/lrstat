@@ -72,10 +72,18 @@ export function compressYearRuns(years: readonly number[]): Array<[number, numbe
 export const CAPTURE_DAY_FORMAT = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
 });
+export const CAPTURE_MONTH_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  month: 'short', year: 'numeric', timeZone: 'UTC',
+});
+export const CAPTURE_DAY_MONTH_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', timeZone: 'UTC',
+});
+const MONTH_NAME = new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: 'UTC' });
 
-function formatCaptureDay(value: string): string {
-  const date = parseIsoDate(value);
-  return date ? CAPTURE_DAY_FORMAT.format(date) : value;
+export function endOfUtcMonth(day: Date): Date {
+  const end = new Date(day);
+  end.setUTCMonth(day.getUTCMonth() + 1, 0);
+  return end;
 }
 
 function isDecade(start: number, end: number): boolean {
@@ -87,6 +95,32 @@ function formatYearRun(start: number, end: number): string {
   return isDecade(start, end) ? `${start}s` : `${start}–${end}`;
 }
 
+export function formatDateRange(dateFrom: string | null, dateTo: string | null): string {
+  const from = parseIsoDate(dateFrom);
+  const to = parseIsoDate(dateTo);
+  const first = from ? CAPTURE_DAY_FORMAT.format(from) : dateFrom;
+  const last = to ? CAPTURE_DAY_FORMAT.format(to) : dateTo;
+  if (first === null) return last === null ? 'All dates' : `Up to ${last}`;
+  if (last === null) return `From ${first}`;
+  if (dateFrom === dateTo) return first;
+  if (!from || !to || from > to) return `${first} → ${last}`;
+
+  const sameYear = from.getUTCFullYear() === to.getUTCFullYear();
+  const sameMonth = sameYear && from.getUTCMonth() === to.getUTCMonth();
+  // Both boundaries must align before dropping the day numbers.
+  if (from.getUTCDate() === 1 && to.getUTCDate() === endOfUtcMonth(to).getUTCDate()) {
+    if (from.getUTCMonth() === 0 && to.getUTCMonth() === 11) {
+      return formatYearRun(from.getUTCFullYear(), to.getUTCFullYear());
+    }
+    const endMonth = CAPTURE_MONTH_FORMAT.format(to);
+    if (sameMonth) return endMonth;
+    const startMonth = sameYear ? MONTH_NAME.format(from) : CAPTURE_MONTH_FORMAT.format(from);
+    return `${startMonth} → ${endMonth}`;
+  }
+  if (sameMonth) return `${from.getUTCDate()}-${last}`;
+  return `${sameYear ? CAPTURE_DAY_MONTH_FORMAT.format(from) : first} → ${last}`;
+}
+
 export function formatDateFilter(filters: DateFilters): string {
   const { dateFrom, dateTo, yearFrom, yearTo, years } = filters;
   if (years.length > 0) {
@@ -96,13 +130,7 @@ export function formatDateFilter(filters: DateFilters): string {
     if (runs.every(([start, end]) => start === end)) return `${runs.length} years`;
     return `${runs.length} date ranges`;
   }
-  if (dateFrom !== null || dateTo !== null) {
-    const from = dateFrom === null ? null : formatCaptureDay(dateFrom);
-    const to = dateTo === null ? null : formatCaptureDay(dateTo);
-    if (from === null) return `Up to ${to}`;
-    if (to === null) return `From ${from}`;
-    return dateFrom === dateTo ? from : `${from} – ${to}`;
-  }
+  if (dateFrom !== null || dateTo !== null) return formatDateRange(dateFrom, dateTo);
   if (yearFrom !== null && yearTo !== null) return formatYearRun(yearFrom, yearTo);
   if (yearFrom !== null) return `From ${yearFrom}`;
   if (yearTo !== null) return `Up to ${yearTo}`;

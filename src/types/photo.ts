@@ -1,4 +1,6 @@
 import type { LensSpecOverride } from '../lib/lensSpecOverrides';
+import type { SavedMaskKey } from '../lib/savedMaskTypes';
+import type { SavedDevelopToolKey } from '../lib/savedDevelopTools';
 
 // The sample and existing snapshots record inference without the method.
 export const OFFLINE_GPS_SOURCES = ['offline_gps', 'gps_polygon', 'gps_coastal'] as const;
@@ -63,6 +65,9 @@ export type EditFeatureKey =
   | 'cropped'
   | 'masks'
   | 'ai_masks'
+  | SavedMaskKey
+  | SavedDevelopToolKey
+  | 'mask_unknown'
   | 'bw'
   | 'hdr_edit'
   | 'hdr_merge'
@@ -124,7 +129,6 @@ export interface GlobalFilters {
   gps: GpsFilter;
   colorLabels: string[];
   colorLabelsMatchNone: boolean;
-  onlyEdited: boolean;
   editStatus: EditStatusFilter;
   editFeatures: EditFeatureKey[];
   editFeaturesMatchNone: boolean;
@@ -136,7 +140,8 @@ export interface GlobalFilters {
   excludeVirtualCopies: boolean;
   locationBounds: GpsViewportBounds | null;
   focalLengthBucket: string | null;
-  focalLength35mmBucket: string | null;
+  focalLength35mmBuckets: string[];
+  focalLength35mmBucketsMatchNone: boolean;
   apertureBuckets: string[];
   apertureBucketsMatchNone: boolean;
   isoBuckets: string[];
@@ -160,6 +165,7 @@ export type ChartKind =
   | 'pie'
   | 'treemap'
   | 'heatmap'
+  | 'calendar'
   | 'world_map'
   | 'gps_clusters'
   | 'scatter'
@@ -167,7 +173,10 @@ export type ChartKind =
 
 export type DimensionKey =
   | 'year'
+  | 'capture_year'
   | 'year_month'
+  | 'last_export_month'
+  | 'last_export_date'
   | 'month'
   | 'day_of_week'
   | 'hour'
@@ -193,6 +202,11 @@ export type DimensionKey =
   | 'aperture_35mm_bucket'
   | 'shutter_bucket'
   | 'iso_bucket'
+  | 'exposure_compensation'
+  | 'exposure_compensation_thirds'
+  | 'nonzero_compensation_thirds'
+  | 'exposure_program'
+  | 'metering_mode'
   | 'country'
   | 'state'
   | 'city'
@@ -201,6 +215,7 @@ export type DimensionKey =
   | 'shoot_name'
   | 'root_folder'
   | 'file_format'
+  | 'file_extension'
   | 'is_virtual_copy'
   | 'rating'
   | 'pick_label'
@@ -208,6 +223,10 @@ export type DimensionKey =
   | 'orientation'
   | 'edit_status'
   | 'edit_state'
+  | 'develop_tool'
+  | 'develop_tool_actions'
+  | 'saved_mask_type'
+  | 'saved_develop_tool'
   | 'merge_type'
   | 'retouch_type'
   | 'enhance_type'
@@ -229,6 +248,9 @@ export type MetricKey =
   | 'cumulative'
   | 'pick_rate'
   | 'rated_3_plus_rate'
+  | 'recorded_export_rate'
+  | 'export_events'
+  | 'develop_actions'
   | 'edited_rate'
   | 'avg_iso'
   | 'median_iso'
@@ -238,6 +260,11 @@ export type MetricKey =
   | 'avg_aperture_35mm'
   | 'avg_crop_factor'
   | 'distinct_days'
+  | 'total_file_size_mb'
+  | 'median_file_size_mb'
+  | 'median_edit_seconds_60'
+  | 'median_edit_seconds_120'
+  | 'median_edit_seconds_300'
   | 'total_megapixels';
 
 export type SortOrder = 'metric_desc' | 'metric_asc' | 'dim_asc' | 'dim_desc' | 'frequency_desc' | 'frequency_asc';
@@ -248,17 +275,27 @@ export type TopSeriesMode = 'count' | 'percentile';
 
 export type ColorScaleMode = 'adaptive' | 'linear';
 
+export const ACTIVITY_TYPES = ['captures', 'develop', 'exports'] as const;
+export type ActivityType = typeof ACTIVITY_TYPES[number];
+
+export type CalendarBreakdown = ExplorerViewConfig['breakdownDim'];
+
 export interface ExplorerViewConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
+  // Optional tool key scoped to this view's dated Develop actions.
+  developTool?: string;
   // Scatter groups by xDim, using metric and yMetric as coordinates.
   yMetric?: MetricKey;
   minGroupSize?: number;
   scatterRank?: 'cropped';
   scatterView?: 'table' | 'plot';
+  calendarMetric?: ActivityType;
+  calendarPeriod?: string;
+  calendarBreakdowns?: Partial<Record<ActivityType, CalendarBreakdown>>;
   topN: number;
   topMode?: TopSeriesMode | 'all';
   topPercentile?: number;
@@ -364,16 +401,23 @@ export interface SnapshotMetadata {
   videoCount: number;
   withGpsCount: number;
   withoutGpsCount: number;
-  lightroomLocationCount: number;
-  offlineGpsFilled: number;
+  lightroomLocationCount?: number;
+  offlineGpsFilled?: number;
   parquetBytes: number;
   catalogDbVersion?: string;
 }
 
 export interface IngestProgress {
-  stage: 'opening' | 'reading_lookups' | 'querying_photos' | 'normalizing' | 'building_parquet' | 'done';
+  stage: 'opening' | 'reading_lookups' | 'querying_photos' | 'building_parquet' | 'saving_snapshot' | 'done';
   percent: number | null;
   message: string;
   rowsProcessed?: number;
   totalRows?: number;
+  scanElapsedMs?: number;
+  editEstimate?: { seconds: number; photos: number };
+  scanStats?: {
+    photoCount: number;
+    videoCount: number;
+    withGpsCount: number;
+  };
 }

@@ -8,6 +8,7 @@ import {
 import type { ExplorerRow, GpsPointRow, HeatmapCell } from './duckdbEngine';
 import {
   APERTURE_BUCKET_LIMITS,
+  COMPENSATION_ORDER,
   APERTURE_BUCKET_ORDER,
   bucketAperture,
   bucketFocalLength,
@@ -23,15 +24,17 @@ import {
   SHUTTER_BUCKET_LIMITS,
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
+import { UNKNOWN_VIDEO_FORMAT } from './sqlQueryBuilder';
 import { metricIssue } from './explorerRules';
+import { dimensionLabel } from './explorerOptions';
 import {
   LENS_APERTURE_TYPE_ORDER,
   LENS_FOCAL_CLASS_ORDER,
   LENS_SPEED_ORDER,
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
-import { membershipUnit, populationDetail, stackShareRows } from './metricPresentation';
-import { countPercentage, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
+import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, formatStorageMb, isActivityMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
@@ -81,9 +84,8 @@ const HEATMAP_ADAPTIVE_GAMMA_MIN = 0.45;
 const HEATMAP_ADAPTIVE_GAMMA_MAX = 1.0;
 
 /**
- * Picks a distribution-adaptive power exponent gamma in [0.45, 1.0] from
- * positive 2D heatmap or world choropleth values so skewed data keeps peaks
- * vivid while even distributions remain linear.
+ * Pick gamma in [0.45, 1.0] from positive values so skewed data keeps
+ * peaks vivid while even distributions remain linear.
  */
 export function computeAdaptiveHeatmapGamma(values: readonly number[]): number {
   const pos = values
@@ -106,10 +108,7 @@ export function computeAdaptiveHeatmapGamma(values: readonly number[]): number {
   return Math.max(HEATMAP_ADAPTIVE_GAMMA_MIN, Math.min(HEATMAP_ADAPTIVE_GAMMA_MAX, raw));
 }
 
-/**
- * Scales a 2D heatmap or world choropleth value into [0, 1] using an
- * adaptive power curve.
- */
+/** Scale a heatmap value into [0, 1] using an adaptive power curve. */
 export function scaleAdaptiveHeatmapValue(
   value: number,
   maxVal: number,
@@ -123,7 +122,7 @@ export function scaleAdaptiveHeatmapValue(
 
 /**
  * Inverts `scaleAdaptiveHeatmapValue` back to a raw value for legend labels
- * and tooltips across 2D heatmaps and world choropleths.
+ * and tooltips across heatmaps, calendars and world choropleths.
  */
 export function unscaleAdaptiveHeatmapValue(
   scaled: number,
@@ -141,6 +140,25 @@ export function unscaleAdaptiveHeatmapValue(
     return 0;
   }
   return maxVal * Math.min(1, scaled) ** (1 / gamma);
+}
+
+/** Use the same curve for cell fills and the inverse readout on the legend. */
+export function buildHeatmapScale(values: readonly number[], mode: ColorScaleMode = 'adaptive') {
+  const maxVal = values.reduce((max, n) => n > max ? n : max, 0);
+  const gamma = mode === 'linear' ? 1 : computeAdaptiveHeatmapGamma(values);
+  return {
+    maxVal,
+    scale: (raw: number) => scaleAdaptiveHeatmapValue(raw, maxVal, gamma),
+    unscale: (value: number) => unscaleAdaptiveHeatmapValue(value, maxVal, gamma),
+  };
+}
+
+// ECharts links a 12 CSS pixel band to the matching values in the chart.
+// For HTML legends, measure the gradient itself, excluding labels and handles.
+export function legendHoverRange(offset: number, width: number): [number, number] | null {
+  if (width <= 0) return null;
+  const x = Math.max(0, Math.min(width, offset));
+  return [Math.max(0, (x - 6) / width), Math.min(1, (x + 6) / width)];
 }
 
 export interface ChartThemeColors {
@@ -808,7 +826,10 @@ export function applyResponsiveHeatmapGrid(
 
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   year: ['year', 'years'],
+  capture_year: ['capture year', 'capture years'],
   year_month: ['month', 'months'],
+  last_export_month: ['export month', 'export months'],
+  last_export_date: ['export date', 'export dates'],
   month: ['month', 'months'],
   day_of_week: ['day of week', 'days of week'],
   hour: ['hour', 'hours'],
@@ -834,6 +855,11 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   aperture_35mm_bucket: ['aperture (35mm) bucket', 'aperture (35mm) buckets'],
   shutter_bucket: ['shutter speed bucket', 'shutter speed buckets'],
   iso_bucket: ['ISO bucket', 'ISO buckets'],
+  exposure_compensation: ['compensation group', 'compensation groups'],
+  exposure_compensation_thirds: ['third-stop bin', 'third-stop bins'],
+  nonzero_compensation_thirds: ['third-stop bin', 'third-stop bins'],
+  exposure_program: ['exposure program', 'exposure programs'],
+  metering_mode: ['metering mode', 'metering modes'],
   country: ['country', 'countries'],
   state: ['state / region', 'states / regions'],
   city: ['city', 'cities'],
@@ -842,6 +868,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   shoot_name: ['shoot / trip folder', 'shoot / trip folders'],
   root_folder: ['root folder', 'root folders'],
   file_format: ['file format', 'file formats'],
+  file_extension: ['file extension', 'file extensions'],
   is_virtual_copy: ['copy status', 'copy statuses'],
   rating: ['star rating', 'star ratings'],
   pick_label: ['pick flag', 'pick flags'],
@@ -849,6 +876,10 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   orientation: ['orientation', 'orientations'],
   edit_status: ['edit status', 'edit statuses'],
   edit_state: ['develop state', 'develop states'],
+  develop_tool: ['Develop tool', 'Develop tools'],
+  develop_tool_actions: ['tool-action band', 'tool-action bands'],
+  saved_mask_type: ['mask category', 'mask categories'],
+  saved_develop_tool: ['saved tool category', 'saved tool categories'],
   merge_type: ['photo merge', 'photo merges'],
   retouch_type: ['retouch tool', 'retouch tools'],
   enhance_type: ['AI enhance mode', 'AI enhance modes'],
@@ -1122,13 +1153,8 @@ function createAxisTooltipFormatter(
       entries.sort((a, b) => b.rawVal - a.rawVal);
     }
 
-    const active = opts.activeSeriesName && entries.length > 1
-      ? entries.findIndex(entry => entry.seriesName === opts.activeSeriesName) : -1;
-    const hasActive = active >= 0;
-    // A long list may exceed the plot height. Bring the inspected row
-    // into view while preserving the relative order of the other rows.
-    const longList = entries.length > TOOLTIP_VISIBLE_ROWS;
-    if (longList && active > 0) entries.unshift(...entries.splice(active, 1));
+    const hasActive = opts.activeSeriesName != null && entries.length > 1 &&
+      entries.some(entry => entry.seriesName === opts.activeSeriesName);
 
     let rawSum = 0;
     const rows = entries
@@ -1160,12 +1186,9 @@ function createAxisTooltipFormatter(
         );
       });
 
-    // Keep the heading, inspected value and totals outside the scrolling
-    // region. The region is recreated for each category, resetting scroll.
-    const pinned = longList && hasActive ? rows.shift()! : '';
-    const rowsHtml = longList
-      ? pinned + '<div role="region" tabindex="0" aria-label="Series values" ' +
-        'style="max-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">' +
+    const rowsHtml = entries.length > TOOLTIP_VISIBLE_ROWS
+      ? '<div data-tooltip-series role="region" tabindex="0" aria-label="Series values" ' +
+        'style="position: relative; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">' +
         rows.join('') + '</div>'
       : rows.join('');
     const title = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>`;
@@ -1775,11 +1798,8 @@ export function buildCountryMapData(
       : [{ name: x_val, rawValue: metric_val }]
   );
   const values = rawEntries.map((entry) => entry.rawValue);
-  const maxVal = Math.max(0, ...values);
-  const gamma = config.colorScale === 'linear' ? 1 : computeAdaptiveHeatmapGamma(values);
+  const { scale, unscale } = buildHeatmapScale(values, config.colorScale);
   const ramp = getThemeColors(theme).mapVisualRange;
-  const scale = (raw: number) => scaleAdaptiveHeatmapValue(raw, maxVal, gamma);
-  const unscale = (value: number) => unscaleAdaptiveHeatmapValue(value, maxVal, gamma);
   const entries = rawEntries.map(({ name, rawValue }) => {
     const value = scale(rawValue);
     return { name, rawValue, value, color: echarts.color.lerp(value, ramp) };
@@ -1813,15 +1833,17 @@ export function buildCountryMapData(
 
 export type CountryMapData = ReturnType<typeof buildCountryMapData>;
 
-export function mapTooltipStyle(tc: ChartThemeColors) {
+export function chartTooltipStyle(tc: ChartThemeColors) {
   return {
-    trigger: 'item' as const,
     backgroundColor: tc.tooltipBg,
     borderColor: tc.tooltipBorder,
-    borderRadius: 0,
     textStyle: { color: tc.text },
     extraCssText: tc.tooltipShadow,
   };
+}
+
+export function mapTooltipStyle(tc: ChartThemeColors) {
+  return { ...chartTooltipStyle(tc), trigger: 'item' as const, borderRadius: 0 };
 }
 
 export function buildCountryMapOption(
@@ -2084,6 +2106,8 @@ const DEFAULT_BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly strin
   aperture_bucket: APERTURE_BUCKET_ORDER,
   aperture_35mm_bucket: APERTURE_BUCKET_ORDER,
   iso_bucket: ISO_BUCKET_ORDER,
+  exposure_compensation: COMPENSATION_ORDER,
+  develop_tool_actions: DEVELOP_TOOL_ACTION_BUCKETS,
   shutter_bucket: SHUTTER_BUCKET_ORDER,
   lens_speed_class: LENS_SPEED_ORDER,
   lens_focal_class: LENS_FOCAL_CLASS_ORDER,
@@ -2106,7 +2130,8 @@ const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivi
 
 export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
   if (!dimension || dimension === 'none') return 'frequency';
-  return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'year_month' || dimension === 'hour'
+  return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
+    dimension === 'last_export_month' || dimension === 'last_export_date' || dimension === 'hour'
     ? 'dim_asc' : 'frequency';
 }
 
@@ -2117,9 +2142,16 @@ function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((name: str
     const rank = order.indexOf(name);
     return rank < 0 ? UNRANKED_SERIES : rank;
   };
-  if (dimension === 'year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  if (dimension === 'year' || dimension === 'capture_year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
   if (dimension === 'hour') return name => Number(HOUR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
-  if (dimension === 'year_month') return name => {
+  if (dimension === 'exposure_compensation_thirds' || dimension === 'nonzero_compensation_thirds') {
+    return name => Number.isFinite(Number(name)) ? Number(name) : UNRANKED_SERIES;
+  }
+  if (dimension === 'last_export_date') return name => {
+    const timestamp = Date.parse(name);
+    return Number.isFinite(timestamp) ? timestamp : UNRANKED_SERIES;
+  };
+  if (dimension === 'year_month' || dimension === 'last_export_month') return name => {
     const match = YEAR_MONTH_CATEGORY_RE.exec(name);
     return match ? Number(match[1]) * 12 + Number(match[2]) : UNRANKED_SERIES;
   };
@@ -2152,7 +2184,7 @@ export function buildSeriesOption(
   const countShares = isStacked100 && (kind === 'count' || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
-  if (isStacked100 && kind === 'count') rows = stackShareRows(rows);
+  if (isStacked100 && kind === 'count' && rows[0]?.denominator_count === undefined) rows = stackShareRows(rows);
   const categories = Array.from(new Set(rows.map((r) => r.x_val)));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
   const remainderName = rows.find(r => r.series_is_remainder)?.series_val;
@@ -2270,7 +2302,7 @@ export function buildSeriesOption(
     const naturalRank = naturalSeriesRank(config.breakdownDim);
     // Reserved missing values use Unknown even for upper-case file formats.
     const isUnknown = (name: string) => name === 'Unknown' ||
-      (config.breakdownDim === 'file_format' && name === 'UNKNOWN');
+      (config.breakdownDim === 'file_format' && (name === 'UNKNOWN' || name === UNKNOWN_VIDEO_FORMAT));
     const direction = seriesOrder === 'dim_desc' ? -1 : 1;
     seriesNames.sort((a, b) => {
       const aRank = naturalRank?.(a) ?? UNRANKED_SERIES;
@@ -2307,6 +2339,9 @@ export function buildSeriesOption(
   }
 
   const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
+  const showFlagCoverage = config.chartType === 'bar' && config.xDim === 'pick_label' &&
+    seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || config.metric.startsWith('median_edit_seconds_'));
+  const flagCoverage = showFlagCoverage ? new Map(rows.map(row => [row.x_val, row])) : null;
 
   const series: SeriesOption[] = seriesNames.map((name) => ({
     name,
@@ -2317,6 +2352,20 @@ export function buildSeriesOption(
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
     triggerLineEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
+    ...(flagCoverage && {
+      label: {
+        show: true,
+        position: 'top' as const,
+        color: tc.text,
+        fontSize: 11,
+        formatter: ({ dataIndex }: { dataIndex: number }) => {
+          const row = flagCoverage.get(orderedCategories[dataIndex]);
+          return row?.metric_val != null
+            ? `${formatTooltipNumber(row.metric_val)}${ySuffix}\n${populationValue(row)}` : '';
+        },
+      },
+      labelLayout: { hideOverlap: true },
+    }),
     data: orderedCategories.map((cat) => {
       const raw = lookup.get(seriesCellKey(cat, name));
       // ECharts uses '-' for an empty observation. A missing group only
@@ -2422,8 +2471,8 @@ export function buildSeriesOption(
     max: isStacked100 ? 100 : undefined,
     axisLabel: {
       color: tc.text,
-      formatter: ySuffix ? `{value}${ySuffix}` : undefined,
-      hideOverlap: isHorizontal && (isStacked100 || kind === 'count' || kind === 'rate'),
+      formatter: unit === 'MB' ? formatStorageMb : ySuffix ? `{value}${ySuffix}` : undefined,
+      hideOverlap: isHorizontal && (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB'),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
@@ -2453,6 +2502,7 @@ export function buildSeriesOption(
     seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1;
+  const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS;
 
   const option: EChartsOption = {
     color: tc.palette,
@@ -2471,7 +2521,7 @@ export function buildSeriesOption(
       textStyle: { color: tc.text },
       confine: useCustomTooltip || markers.length ? true : undefined,
       className: 'chart-axis-tooltip',
-      enterable: seriesNames.length > TOOLTIP_VISIBLE_ROWS,
+      enterable: mayScrollTooltip,
       // A tap can leave the tooltip open. Keep the vertical median's
       // badge readable above the plot even on a narrow carousel card.
       position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
@@ -2481,15 +2531,18 @@ export function buildSeriesOption(
       } : undefined,
       extraCssText: useCustomTooltip
         ? `${tc.tooltipShadow} max-height: min(360px, 90%); overflow-y: auto; overscroll-behavior: contain;`
+          + (mayScrollTooltip ? ' display: flex; flex-direction: column;' : '')
         : tc.tooltipShadow,
       formatter: undefined,
     },
     legend:
       seriesNames.length > 1 ? buildLegendOption(seriesNames, tc, containerWidth) : undefined,
     grid: {
-      left: isHorizontal ? 140 : 52,
-      right: 18,
-      top: markers.length ? 30 : 18,
+      left: isHorizontal && config.xDim === 'file_extension'
+        ? computeHeatmapLeftLayout(orderedCategories, containerWidth).left
+        : isHorizontal ? 140 : 52,
+      right: isHorizontal && unit === 'MB' ? 32 : 18,
+      top: showFlagCoverage ? 45 : markers.length ? 30 : 18,
       bottom: gridBottom,
     },
     xAxis: isHorizontal
@@ -2528,7 +2581,15 @@ export function heatmapAxisLabels(
   observed: string[]
 ): string[] {
   const ordered = dimension ? HEATMAP_AXIS_ORDER[dimension] : undefined;
-  return Array.from(new Set([...(ordered ?? []), ...observed]));
+  const labels = Array.from(new Set([...(ordered ?? []), ...observed]));
+  // SQL rows arrive in X then Y order. The oldest capture can appear for
+  // the first time in a much later edit, so sort the two axes independently.
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
+      dimension === 'last_export_date' || dimension === 'last_export_month' || dimension === 'hour') {
+    const rank = naturalSeriesRank(dimension)!;
+    labels.sort((a, b) => rank(a) - rank(b));
+  }
+  return labels;
 }
 
 export function buildHeatmapEChartOption(
@@ -2561,32 +2622,30 @@ export function buildHeatmapEChartOption(
   // excluded by the explicit axes. Keep the source cell with its point.
   const plotted: HeatmapCell[] = [];
   const data: [number, number, number, number][] = [];
-  let maxVal = 0;
   for (const c of cells) {
     const xi = xIdx.get(c.x_val);
     const yi = yIdx.get(c.y_val);
     if (xi === undefined || yi === undefined || c.metric_val === null) continue;
     plotted.push(c);
     data.push([xi, yi, c.metric_val, 0]);
-    if (c.metric_val > maxVal) maxVal = c.metric_val;
   }
-  const gamma =
-    colorScale === 'linear'
-      ? 1
-      : computeAdaptiveHeatmapGamma(data.map(point => point[2]));
-  for (const point of data) point[3] = scaleAdaptiveHeatmapValue(point[2], maxVal, gamma);
+  const { maxVal, scale, unscale } = buildHeatmapScale(data.map(point => point[2]), colorScale);
+  for (const point of data) point[3] = scale(point[2]);
 
   return {
     tooltip: {
       position: 'top',
-      backgroundColor: tc.tooltipBg,
-      borderColor: tc.tooltipBorder,
-      textStyle: { color: tc.text },
-      extraCssText: tc.tooltipShadow,
+      ...chartTooltipStyle(tc),
       formatter: (params: unknown) => {
         const { value: [x, y, raw], dataIndex } = params as { value: number[]; dataIndex: number };
         const cell = plotted[dataIndex];
         const detail = cell ? populationDetail(config, cell, config.media) : '';
+        if (isActivityMetric(metric) && config.xDim && config.yDim) {
+          const xLabel = dimensionLabel(config.xDim, metric);
+          const yLabel = dimensionLabel(config.yDim, metric);
+          return `${xLabel} · ${escapeHtml(xs[x])}<br>${yLabel} · ${escapeHtml(ys[y])}<br>` +
+            `${METRIC_DEFINITIONS[metric].label} · <b>${raw.toLocaleString()}</b>`;
+        }
         const label = `${escapeHtml(xs[x])} × ${escapeHtml(ys[y])}`;
         const value = detail && metric === 'count' ? escapeHtml(detail) : raw.toLocaleString() + suffix(raw);
         return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;
@@ -2627,7 +2686,7 @@ export function buildHeatmapEChartOption(
       bottom: 4,
       text: [maxVal.toLocaleString() + suffix(maxVal), '0' + suffix(0)],
       formatter: (val: unknown) => {
-        const value = unscaleAdaptiveHeatmapValue(Number(val ?? 0), maxVal, gamma);
+        const value = unscale(Number(val ?? 0));
         return value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix(value);
       },
       inRange: { color: tc.heatmapRange },

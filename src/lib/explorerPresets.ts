@@ -2,6 +2,7 @@ import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import { CROP_SCATTER_CONFIG } from './scatterConfig';
 import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
+import { dashboardViews } from './chartViews';
 import { explorerPanelKey } from './urlState';
 
 export interface ExplorerPreset {
@@ -69,10 +70,90 @@ const PICKS_BY_HOUR: ExplorerViewConfig = {
   hideUnknown: true,
 };
 
+const EXPORT_RATE_BY_FLAG: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG,
+  chartType: 'bar',
+  xDim: 'pick_label',
+  breakdownDim: 'none',
+  metric: 'recorded_export_rate',
+  topMode: 'all',
+};
+
+const EDIT_ACTIONS_BY_FLAG: ExplorerViewConfig = {
+  ...EXPORT_RATE_BY_FLAG,
+  chartType: 'stacked_bar_100',
+  breakdownDim: 'develop_tool_actions',
+  metric: 'count',
+  topN: 4,
+  seriesOrder: 'dim_asc',
+};
+
+const SAVED_DEVELOP_BY_TOOL = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'saved_develop_tool', breakdownDim: 'none',
+  topN: 12, sortOrder: 'metric_desc', hideUnknown: true,
+} as const satisfies ExplorerViewConfig;
+
+export const SAVED_DEVELOP_TOOLS_CONFIG = dashboardViews([
+  { label: 'By Tool', config: SAVED_DEVELOP_BY_TOOL },
+  {
+    label: 'All Tools',
+    config: { ...SAVED_DEVELOP_BY_TOOL, chartType: 'table', hideUnknown: false },
+  },
+  {
+    label: 'By Year',
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'heatmap', yDim: 'saved_develop_tool', breakdownDim: 'none',
+      hideUnknown: true,
+    },
+  },
+]);
+
+const EXPOSURE_THIRDS: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG,
+  chartType: 'bar',
+  xDim: 'exposure_compensation_thirds',
+  breakdownDim: 'none',
+};
+
 export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Camera Models / Year (100%)',
     config: DEFAULT_EXPLORER_CONFIG,
+  },
+  {
+    label: 'Activity Calendar',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none' },
+  },
+  {
+    label: 'Exports by Year',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', breakdownDim: 'none', metric: 'export_events' },
+  },
+  {
+    label: 'Develop Tools by Edit Year',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', breakdownDim: 'develop_tool', metric: 'develop_actions' },
+  },
+  {
+    label: 'Saved Develop Tools',
+    config: SAVED_DEVELOP_TOOLS_CONFIG,
+  },
+  {
+    label: 'Saved Mask Types',
+    config: dashboardViews([
+      {
+        label: 'By Type',
+        config: {
+          ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'saved_mask_type', breakdownDim: 'none',
+          topMode: 'all', sortOrder: 'metric_desc', hideUnknown: false,
+        },
+      },
+      {
+        label: 'By Year',
+        config: {
+          ...DEFAULT_EXPLORER_CONFIG, chartType: 'heatmap', yDim: 'saved_mask_type', breakdownDim: 'none',
+          hideUnknown: false,
+        },
+      },
+    ]),
   },
   {
     label: 'Lenses / Year',
@@ -620,6 +701,60 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
           PICKS_BY_HOUR,
         ],
       },
+    },
+  },
+  {
+    label: 'Recorded Export Rate by Flag',
+    config: dashboardViews([
+      { label: 'By Flag', config: EXPORT_RATE_BY_FLAG },
+      {
+        label: 'By Year',
+        config: { ...EXPORT_RATE_BY_FLAG, xDim: 'year', breakdownDim: 'pick_label', seriesOrder: 'dim_asc' },
+      },
+    ]),
+  },
+  {
+    label: 'Develop Intensity by Flag',
+    config: dashboardViews([
+      { label: 'Tool Actions', config: EDIT_ACTIONS_BY_FLAG },
+      ...([
+        [1, 'median_edit_seconds_60'],
+        [2, 'median_edit_seconds_120'],
+        [5, 'median_edit_seconds_300'],
+      ] as const).map(([minutes, metric]) => ({
+        label: `Median · ${minutes} min gap`,
+        config: { ...EXPORT_RATE_BY_FLAG, metric },
+      })),
+    ]),
+  },
+  {
+    label: 'Exposure Compensation in Third Stops',
+    config: dashboardViews([
+      { label: 'All Readings', config: EXPOSURE_THIRDS },
+      {
+        label: 'Without Zero Bin',
+        config: { ...EXPOSURE_THIRDS, xDim: 'nonzero_compensation_thirds' },
+      },
+    ]),
+  },
+  {
+    label: 'Orientation Mix by Capture Year',
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG,
+      breakdownDim: 'orientation',
+      topN: 4,
+      showUnknownBreakdown: true,
+    },
+  },
+  {
+    label: 'Median File Size by Extension',
+    config: {
+      ...EXPORT_RATE_BY_FLAG,
+      chartType: 'hbar',
+      xDim: 'file_extension',
+      metric: 'median_file_size_mb',
+      sortOrder: 'metric_desc',
+      hideUnknown: false,
     },
   },
 ];

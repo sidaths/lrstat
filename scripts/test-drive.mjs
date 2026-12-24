@@ -680,6 +680,12 @@ test('snapshot recovery belongs to the Drive connection that requested it', { ti
   await retry.click();
   await page.getByRole('button', { name: 'Save recovered workspace' }).waitFor();
   await page.locator('.brand-title').filter({ hasText: 'Cloud replacement.lrstat' }).waitFor();
+  await page.getByRole('button', { name: '5 items', exact: true }).click();
+  const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  const scanDate = info.locator('.catalog-info-item').filter({ hasText: 'Catalog Scan Date' });
+  await scanDate.getByText('Google Drive', { exact: true }).waitFor();
+  await scanDate.getByText('Unavailable', { exact: true }).waitFor();
+  await info.getByRole('button', { name: 'Close dialog' }).click();
   assert.equal(await page.evaluate(key => localStorage.getItem(key), workspaceKey), saved);
 });
 
@@ -702,7 +708,7 @@ test('an account change during snapshot staging leaves the active catalog intact
   await openDrive(page);
   await page.getByRole('button', { name: 'Load', exact: true }).click();
   await page.waitForFunction(() => window.resumeStage);
-  const saving = page.getByRole('dialog').getByRole('progressbar', { name: /Saving snapshot to browser cache/ });
+  const saving = page.getByRole('dialog').getByRole('progressbar', { name: /Saving the snapshot to this browser/ });
   await saving.waitFor();
   // Only the active dialog owns this import. The local picker stays idle.
   assert.equal(await page.locator('dialog progress').count(), 1);

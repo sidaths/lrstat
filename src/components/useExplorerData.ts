@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
+import { isActivityMetric } from '../lib/metrics';
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 
 interface Result {
@@ -21,17 +22,17 @@ const noCells: HeatmapResult[] = [];
 // switch can reuse the current query, on the board as well as in Explorer.
 function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
   const {
-    yMetric, minGroupSize, scatterRank,
+    yMetric, minGroupSize, scatterRank, developTool,
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   } = view;
-  const chartType = metric === 'count' ? stackScales(view)?.count ?? view.chartType : view.chartType;
+  const chartType = metric === 'count' || isActivityMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
   return useMemo(() => ({
-    yMetric, minGroupSize, scatterRank,
+    yMetric, minGroupSize, scatterRank, developTool,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   }), [
-    yMetric, minGroupSize, scatterRank,
+    yMetric, minGroupSize, scatterRank, developTool,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   ]);
@@ -71,7 +72,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
       try {
         if (config.chartType === 'heatmap') {
           const heatCells = await duckdbEngine.queryHeatmap(
-            config.xDim, config.yDim, config.metric, filters, config.hideUnknown
+            config.xDim, config.yDim, config.metric, filters, config.hideUnknown, config.developTool
           );
           if (!cancelled) setResult({ config, filters, heatCells });
         } else if (config.chartType === 'table') {
@@ -95,7 +96,8 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
   const current = result?.config === config && result.filters === filters ? result : null;
   const rawRows = current?.rows ?? noRows;
   const displayConfig = useMemo(() => displayMetricConfig(view), [view]);
-  const showShares = config.metric === 'count' && displayConfig.metric === 'pct';
+  const showShares = (config.metric === 'count' || isActivityMetric(config.metric))
+    && view.chartType === stackScales(view)?.share;
   const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
   return {
     queryConfig: config,

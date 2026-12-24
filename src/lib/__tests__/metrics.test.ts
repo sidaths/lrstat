@@ -7,10 +7,10 @@ import { formatMetricCell, metricSuffix } from '../metrics';
 it('allows only additive metrics in slices and also shares in stacks', () => {
   const allowed = (chartType: 'pie' | 'stacked_bar') =>
     METRICS.filter(metric => !metricIssue({ chartType }, metric)).sort();
-  expect(allowed('pie')).toEqual(['count', 'total_megapixels']);
-  expect(allowed('stacked_bar')).toEqual(['count', 'pct', 'total_megapixels']);
+  expect(allowed('pie')).toEqual(['count', 'develop_actions', 'export_events', 'total_megapixels']);
+  expect(allowed('stacked_bar')).toEqual(['count', 'develop_actions', 'export_events', 'pct', 'total_megapixels']);
   expect(METRICS.filter(metric => metricSuffix(metric) === '%').sort())
-    .toEqual(['edited_rate', 'pct', 'pick_rate', 'rated_3_plus_rate']);
+    .toEqual(['edited_rate', 'pct', 'pick_rate', 'rated_3_plus_rate', 'recorded_export_rate']);
 });
 
 it('keeps unavailable workspace metrics out of the query and export paths', () => {

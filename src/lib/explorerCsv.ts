@@ -1,14 +1,15 @@
 import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
 import type { ExplorerRow } from './duckdbEngine';
 import { countUnit, denominatorScope } from './metricPresentation';
-import { formatMetricCell } from './metrics';
+import { dimensionLabel } from './explorerOptions';
+import { formatMetricCell, isActivityMetric } from './metrics';
 
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
 
 export function explorerCsv(config: ExplorerChartConfig, rows: readonly ExplorerRow[], media: MediaFilter) {
-  const unit = countUnit(config, media);
   const { xDim, metric, yMetric } = config;
   if (config.chartType === 'scatter') {
+    const unit = countUnit({ ...config, metric: 'count' }, media);
     // Both axes have independent measurement coverage. Only crop analyses
     // need the extra counts, and either axis may already give the crop count.
     const axes = [metric, yMetric];
@@ -26,13 +27,25 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ].join(','))].join('\n');
   }
 
+  const unit = countUnit(config, media);
   const scope = denominatorScope(config);
+  const series = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
+  const activity = isActivityMetric(metric);
+  const context = activity ? [
+    quote(dimensionLabel(xDim, metric)),
+    series === 'none' ? '' : quote(dimensionLabel(series, metric)),
+    config.developTool ?? '',
+  ] : [];
   const header = [
     'x_value', 'series', 'metric_value', 'row_count', 'count_unit',
     'eligible_count', 'denominator_count', 'denominator_scope',
+    ...(activity ? ['x_dimension', 'series_dimension', 'develop_tool'] : []),
   ];
   return [header.join(','), ...rows.map(row => [
     quote(row.x_val), quote(row.series_val), formatMetricCell(row.metric_val, 'csv'),
-    row.row_count, unit, row.eligible_count, scope === 'group' ? row.row_count : row.denominator_count, scope,
+    row.row_count, unit, row.eligible_count,
+    scope === 'group' && !(metric === 'recorded_export_rate' && row.metric_val === null)
+      ? row.row_count : row.denominator_count, scope,
+    ...context,
   ].join(','))].join('\n');
 }

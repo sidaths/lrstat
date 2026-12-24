@@ -34,6 +34,7 @@ it('treats literal Other as a category and skips missing, synthetic and invisibl
 it.each<Partial<ExplorerChartConfig>>([
   { breakdownDim: 'year' }, { breakdownDim: 'lens' }, { chartType: 'stacked_bar' },
   { chartType: 'line' }, { xDim: 'country' }, { xDim: 'year', metric: 'cumulative' },
+  { xDim: 'year', metric: 'export_events' }, { xDim: 'year', metric: 'develop_actions' },
 ])('avoids filtering charts whose bars do not describe a single supported category (%j)', chart => {
   expect(points([row('Other')], {}, chart)).toBeUndefined();
 });
@@ -60,4 +61,14 @@ it('intersects exact dates and preserves the full precision of either bound', ()
   expect(points(years, { dateFrom: '2024-03-12', dateTo: '2024-03-19' }, chart)?.size).toBe(0);
   expect(points([row('2024')], { years: [2022, 2024] }, chart)?.get('2024'))
     .toMatchObject({ yearFrom: 2024, yearTo: 2024, years: [] });
+});
+
+it('narrows saved Develop tools without broadening an existing edit filter', () => {
+  const chart = { xDim: 'saved_develop_tool', chartType: 'table' } as const;
+  const rows = [row('Global Exposure'), row('Local Texture'), row('Unknown')];
+  expect([...points(rows, {}, chart)!].map(([name]) => name)).toEqual(['Global Exposure', 'Local Texture']);
+  expect([...points(rows, { editFeatures: ['global_exposure', 'cropped'] }, chart)!]).toEqual([
+    ['Global Exposure', { editFeatures: ['global_exposure'], editFeaturesMatchNone: false }],
+  ]);
+  expect(points(rows, { editStatus: 'edited' }, chart)).toBeUndefined();
 });

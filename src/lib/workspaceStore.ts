@@ -6,11 +6,13 @@ import type {
   SavedSelection,
   WorkspaceConfig,
 } from '../types/photo';
+import { validCalendarPeriod } from './activityCalendar';
+import { ACTIVITY_TYPES } from '../types/photo';
 import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
-import { normalizeExplorerView, SERIES_ORDERS, validGroupSize } from './explorerRules';
+import { normalizeExplorerView, SERIES_ORDERS, validCalendarBreakdown, validDevelopTool, validGroupSize } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
@@ -71,22 +73,40 @@ export function createDefaultWorkspace(): WorkspaceConfig {
   };
 }
 
+function validStoredCalendarBreakdowns(value: unknown): boolean {
+  return value === undefined || (value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).every(([key, breakdown]) => ACTIVITY_TYPES.some(activity =>
+      activity === key && validCalendarBreakdown(activity, breakdown))));
+}
+
 // Keep a retired metric string so Explorer can explain how to replace it.
 // A broken card structure, on the other hand, cannot be opened for editing.
 function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  let config = raw as ExplorerViewConfig;
+  const { calendarBreakdown: legacyBreakdown, ...config } = raw as ExplorerViewConfig & { calendarBreakdown?: unknown };
   if (config.colorScale !== undefined && config.colorScale !== 'adaptive' && config.colorScale !== 'linear') {
     if (mode === 'import') return null;
     // Older cards rendered unsupported values as adaptive. Preserve the
     // card and all its views by restoring the default on this view alone.
-    config = { ...config };
     delete config.colorScale;
+  }
+  if (config.chartType === 'calendar') {
+    const activity = ACTIVITY_TYPES.find(candidate => candidate === config.calendarMetric) ?? 'captures';
+    if (mode === 'import' &&
+        ((config.calendarMetric !== undefined && !ACTIVITY_TYPES.includes(config.calendarMetric)) ||
+         (config.calendarPeriod !== undefined && !validCalendarPeriod(config.calendarPeriod)) ||
+         !validStoredCalendarBreakdowns(config.calendarBreakdowns) ||
+         (legacyBreakdown !== undefined && legacyBreakdown !== 'auto' &&
+          !validCalendarBreakdown(activity, legacyBreakdown)))) return null;
+    if (validCalendarBreakdown(activity, legacyBreakdown) && config.calendarBreakdowns?.[activity] === undefined) {
+      config.calendarBreakdowns = { ...config.calendarBreakdowns, [activity]: legacyBreakdown };
+    }
   }
   const valid = CHART_TYPES.includes(config.chartType) && READABLE_DIMENSIONS.includes(config.xDim)
     && READABLE_DIMENSIONS.includes(config.yDim)
     && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
+    && (config.developTool === undefined || (config.metric === 'develop_actions' && validDevelopTool(config.developTool)))
     && (config.chartType !== 'scatter' || (typeof config.yMetric === 'string'
       && (config.minGroupSize === undefined || validGroupSize(config.minGroupSize))
       && (config.scatterRank === undefined || config.scatterRank === 'cropped')

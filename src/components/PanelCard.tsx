@@ -140,6 +140,7 @@ interface PanelCardProps {
   subtitle?: ReactNode;
   className?: string;
   headerRight?: ReactNode;
+  cornerActions?: ReactNode;
   onOpenInExplorer?: () => void;
   ariaLabel?: string;
   onEscape?: () => void;
@@ -156,6 +157,7 @@ export function PanelCard({
   subtitle,
   className = '',
   headerRight,
+  cornerActions,
   onOpenInExplorer,
   ariaLabel,
   onEscape,
@@ -182,11 +184,14 @@ export function PanelCard({
         toolbar={headerRight}
         onOpenInExplorer={onOpenInExplorer}
         cornerActions={
-          <FullscreenButton
-            isFullscreen={isFullscreen}
-            onToggle={toggleFullscreen}
-            title={title}
-          />
+          <>
+            {cornerActions}
+            <FullscreenButton
+              isFullscreen={isFullscreen}
+              onToggle={toggleFullscreen}
+              title={title}
+            />
+          </>
         }
       />
       {children}

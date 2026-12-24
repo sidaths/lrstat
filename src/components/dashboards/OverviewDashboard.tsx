@@ -1,10 +1,13 @@
 import { toggleYearFilter } from '../../lib/dateFilters';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import type { ExplorerChartConfig } from '../../types/photo';
 import {
   duckdbEngine,
   type ExplorerRow,
   type ParameterAverageRow,
+  type SourceSizeCoverage,
+  type SummaryKpis,
   EMPTY_SUMMARY_KPIS,
 } from '../../lib/duckdbEngine';
 import { buildSeriesOption, heatmapAxisLabels } from '../../lib/chartOptions';
@@ -12,10 +15,7 @@ import { dashboardViews } from '../../lib/chartViews';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import {
   formatBytes,
-  formatBytesPerItem,
-  formatDurationMs,
   formatPercentSigFigs,
-  formatProcessedTimestamp,
 } from '../../lib/snapshotMeta';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
@@ -77,6 +77,8 @@ type YearCameraMode = 'stacked_bar' | 'stacked_bar_100';
 interface OverviewDashboardProps extends DashboardProps {
   yearCameraMode: YearCameraMode;
   onChangeYearCameraMode: (mode: YearCameraMode) => void;
+  onOpenCatalogInfo: () => void;
+  tabHref: (tab: 'gear' | 'travel' | 'develop' | 'culling') => string;
 }
 
 export function OverviewDashboard({
@@ -85,12 +87,15 @@ export function OverviewDashboard({
   filters,
   theme,
   metadata,
+  onOpenCatalogInfo,
+  tabHref,
   onCrossFilter,
   onOpenInExplorer,
   viewSelections,
   onSelectView,
 }: OverviewDashboardProps) {
-  const [kpis, setKpis] = useState(EMPTY_SUMMARY_KPIS);
+  const [summary, setSummary] = useState<{ filters: typeof filters; kpis: SummaryKpis } | null>(null);
+  const kpis = summary?.kpis ?? EMPTY_SUMMARY_KPIS;
   const [hourRows, setHourRows] = useState<ExplorerRow[]>([]);
   const [ratingRows, setRatingRows] = useState<ExplorerRow[]>([]);
   const [pickRows, setPickRows] = useState<ExplorerRow[]>([]);
@@ -98,7 +103,34 @@ export function OverviewDashboard({
   const [paramRows, setParamRows] = useState<ParameterAverageRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const coverageLoading = loading || (!error && summary?.filters !== filters);
   const bootMarkedRef = useRef(false);
+  const coverageRef = useRef<HTMLDivElement>(null);
+  const [coverageVisible, setCoverageVisible] = useState(false);
+  const [sizes, setSizes] = useState<{ filters: typeof filters; result: SourceSizeCoverage | null } | null>(null);
+
+  useEffect(() => {
+    const panel = coverageRef.current;
+    if (!panel) return;
+    const observer = new IntersectionObserver(entries => {
+      setCoverageVisible(entries.some(entry => entry.isIntersecting));
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!coverageVisible || sizes?.filters === filters) return;
+    let cancelled = false;
+    duckdbEngine.querySourceSizeCoverage(filters)
+      .then(result => {
+        if (!cancelled) setSizes({ filters, result });
+      })
+      .catch(() => {
+        if (!cancelled) setSizes({ filters, result: null });
+      });
+    return () => { cancelled = true; };
+  }, [coverageVisible, filters, sizes?.filters]);
   const mediaLabel = MEDIA_NOUNS[filters.media];
   const shotsLabel = filters.media === 'photos' ? 'Shots' : mediaLabel;
 
@@ -121,7 +153,7 @@ export function OverviewDashboard({
     ])
       .then(
         ([
-          summary,
+          kpis,
           hrRows,
           rtRows,
           pkRows,
@@ -130,7 +162,7 @@ export function OverviewDashboard({
         ]) => {
           if (cancelled) return;
           endOverviewQueries?.();
-          setKpis(summary);
+          setSummary({ filters, kpis });
           setHourRows(hrRows);
           setRatingRows(rtRows);
           setPickRows(pkRows);
@@ -202,6 +234,18 @@ export function OverviewDashboard({
 
   const unit = filters.media === 'photos' ? 'shot' : filters.media === 'videos' ? 'video' : 'item';
   const perDay = kpis.shootingDays ? Math.round(10 * kpis.datedCount / kpis.shootingDays) / 10 : null;
+  const selectionLabel = !coverageLoading && !error && kpis.totalShots > 0
+    ? countLabel(kpis.totalShots, `selected ${filters.media === 'photos' ? 'photo' : unit}`)
+    : 'Current selection';
+  const timedPhotos = kpis.timedEditCount === null || kpis.stillCount === 0 ? undefined
+    : kpis.stillCount === kpis.totalShots ? countLabel(kpis.timedEditCount, 'photo')
+      : `${kpis.timedEditCount.toLocaleString()} of ${countLabel(kpis.stillCount, 'photo')}`;
+  const matchingSizes = sizes?.filters === filters ? sizes : null;
+  const sourceSizes = matchingSizes?.result;
+  const sizedFiles = sourceSizes?.knownFiles
+    ? sourceSizes.knownFiles === kpis.totalShots ? countLabel(sourceSizes.measuredFiles, 'file')
+      : `${sourceSizes.measuredFiles.toLocaleString()} of ${countLabel(sourceSizes.knownFiles, 'file')}`
+    : undefined;
 
   const handleYearClick = ({ name }: { name: string }) => {
     const yr = Number(name);
@@ -442,94 +486,113 @@ export function OverviewDashboard({
           )}
         </PanelCard>
 
-        {metadata && (
-          <PanelCard
-            className="col-12"
-            title="Catalog & Snapshot Info"
-            subtitle="Source Lightroom catalog provenance and local ingestion metrics"
-            ariaLabel="Catalog & Snapshot Info"
-          >
-            <dl className="catalog-summary-grid">
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">Catalog File</dt>
-                <dd className="catalog-info-value">{metadata.sourceFileName}</dd>
-              </div>
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">Processed</dt>
-                <dd className="catalog-info-value">
-                  {formatProcessedTimestamp(metadata.ingestedAt)}
-                </dd>
-              </div>
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">Scan Time</dt>
-                <dd className="catalog-info-value">{formatDurationMs(metadata.scanDurationMs)}</dd>
-              </div>
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">Catalog Size</dt>
-                <dd className="catalog-info-value">
-                  {formatBytes(metadata.sourceFileSizeBytes)}
-                </dd>
-                {(() => {
-                  const perItem = formatBytesPerItem(
-                    metadata.sourceFileSizeBytes,
-                    metadata.totalRows
-                  );
-                  const readPart =
-                    metadata.bytesReadFromDisk !== undefined
-                      ? `Read ${formatBytes(metadata.bytesReadFromDisk)}${
-                          metadata.sourceFileSizeBytes
-                            ? ` (${((metadata.bytesReadFromDisk / metadata.sourceFileSizeBytes) * 100).toFixed(1)}%)`
-                            : ''
-                        }`
-                      : null;
-                  const sub = [perItem, readPart].filter(Boolean).join(' · ');
-                  return sub ? <dd className="catalog-info-sub">{sub}</dd> : null;
-                })()}
-              </div>
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">Snapshot Size</dt>
-                <dd className="catalog-info-value">{formatBytes(metadata.parquetBytes)}</dd>
-                {(() => {
-                  const snapshotPct = formatPercentSigFigs(
-                    metadata.parquetBytes,
-                    metadata.sourceFileSizeBytes,
-                    2
-                  );
-                  return snapshotPct ? (
-                    <dd className="catalog-info-sub">{snapshotPct} of catalog</dd>
-                  ) : null;
-                })()}
-              </div>
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">GPS Data</dt>
-                <dd className="catalog-info-value">
-                  {metadata.withGpsCount.toLocaleString()} with GPS
-                </dd>
-                <dd className="catalog-info-sub">
-                  {metadata.withoutGpsCount.toLocaleString()} without (
-                  {metadata.totalRows > 0
-                    ? ((metadata.withoutGpsCount / metadata.totalRows) * 100).toFixed(1)
-                    : '0.0'}
-                  %)
-                </dd>
-              </div>
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">Location Names</dt>
-                <dd className="catalog-info-value">
-                  {metadata.lightroomLocationCount.toLocaleString()} included
-                </dd>
-                <dd className="catalog-info-sub">
-                  {metadata.offlineGpsFilled.toLocaleString()} filled by LRStat
-                </dd>
-              </div>
-              <div className="catalog-info-item">
-                <dt className="catalog-info-label">Lightroom DB Version</dt>
-                <dd className="catalog-info-value">{metadata.catalogDbVersion || '—'}</dd>
-              </div>
-            </dl>
-          </PanelCard>
-        )}
+        <PanelCard
+          className="col-12 completeness-panel"
+          title="Data completeness"
+          subtitle={metadata ? `${selectionLabel} · ${metadata.sourceFileName}` : selectionLabel}
+          ariaLabel="Data completeness"
+          headerRight={
+            metadata && (
+              <button type="button" className="btn btn-sm" aria-haspopup="dialog" onClick={onOpenCatalogInfo}>
+                Catalog Info
+              </button>
+            )
+          }
+        >
+          <div ref={coverageRef} className="completeness-results" aria-busy={coverageLoading}>
+            {error ? (
+              <p className="card-subtitle">Coverage unavailable.</p>
+            ) : coverageLoading ? (
+              <p className="card-subtitle">Loading selection coverage…</p>
+            ) : kpis.totalShots === 0 ? (
+              <p className="card-subtitle">No matching items.</p>
+            ) : (
+              <dl className="catalog-summary-grid">
+                <CoverageItem
+                  label="Capture day and time"
+                  onClick={() => onOpenInExplorer(HOUR_CONFIG)}
+                  available={kpis.clockCount}
+                  total={kpis.totalShots}
+                  sub={kpis.clockCount === kpis.datedCount
+                    ? `${kpis.clockCount.toLocaleString()} dated and timed`
+                    : `${kpis.clockCount.toLocaleString()} timed · ${kpis.datedCount.toLocaleString()} dated`}
+                />
+                <CoverageItem
+                  label="GPS coordinates"
+                  href={tabHref('travel')}
+                  available={kpis.gpsCount}
+                  total={kpis.totalShots}
+                />
+                {([
+                  ['Camera model', kpis.cameraModelCount],
+                  ['Lens', kpis.lensLabelCount],
+                  ['Focal length', kpis.focalLengthCount],
+                  ['35 mm equivalent', kpis.focalLength35mmCount],
+                  ['Aperture', kpis.apertureCount],
+                  ['Shutter speed', kpis.shutterCount],
+                  ['ISO', kpis.isoCount],
+                  ['Exposure compensation', kpis.exposureBiasCount],
+                ] as const).map(([label, available]) => (
+                  <CoverageItem
+                    key={label}
+                    label={label}
+                    href={tabHref('gear')}
+                    available={available}
+                    total={kpis.totalShots}
+                  />
+                ))}
+                <CoverageItem
+                  label="Estimated edit time"
+                  href={tabHref('develop')}
+                  available={kpis.timedEditCount}
+                  total={kpis.stillCount}
+                  unavailable={kpis.stillCount ? undefined : 'Photos only'}
+                  sub={timedPhotos && `${timedPhotos} · ≤2 min gaps`}
+                />
+                <CoverageItem
+                  label="Recorded source size"
+                  href={tabHref('culling')}
+                  available={sourceSizes?.measuredFiles ?? null}
+                  total={sourceSizes?.knownFiles ?? 0}
+                  unavailable={!matchingSizes ? 'Loading…' : sourceSizes
+                    ? 'No identified source files' : 'Unavailable'}
+                  sub={sizedFiles && (sourceSizes?.bytes == null
+                    ? sizedFiles : `${sizedFiles} · ${formatBytes(sourceSizes.bytes)}`)}
+                />
+              </dl>
+            )}
+          </div>
+        </PanelCard>
       </div>
     </>
+  );
+}
+
+type CoverageItemProps = {
+  label: string;
+  available: number | null;
+  total: number;
+  unavailable?: string;
+  sub?: string;
+} & ({ href: string; onClick?: never } | { href?: never; onClick: () => void });
+
+function CoverageItem({ label, href, onClick, available, total, unavailable = 'Unavailable', sub }: CoverageItemProps) {
+  const valueId = useId();
+  const share = available === null ? null : formatPercentSigFigs(available, total, 3);
+  const detail = share !== null && available !== null
+    ? sub ?? `${available.toLocaleString()} known · ${(total - available).toLocaleString()} missing`
+    : null;
+  const description = detail ? `${valueId} ${valueId}-detail` : valueId;
+  const content = <><span>{label}</span><ChevronRight size={14} aria-hidden="true" /></>;
+  return (
+    <div className="catalog-info-item completeness-item">
+      <dt className="catalog-info-label">
+        {href !== undefined
+          ? <a className="coverage-link" href={href} aria-describedby={description}>{content}</a>
+          : <button type="button" className="coverage-link" onClick={onClick} aria-describedby={description}>{content}</button>}
+      </dt>
+      <dd id={valueId} className="catalog-info-value">{share ?? unavailable}</dd>
+      {detail && <dd id={`${valueId}-detail`} className="catalog-info-sub">{detail}</dd>}
+    </div>
   );
 }

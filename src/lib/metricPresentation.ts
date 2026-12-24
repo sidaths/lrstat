@@ -1,8 +1,9 @@
-import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
+import type { ActivityType, ExplorerChartConfig, MediaFilter } from '../types/photo';
 import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
+import { developToolLabel } from './developToolLabels';
 import { stackScales } from './explorerRules';
-import { COUNT_LABELS, countPercentage, METRIC_DEFINITIONS } from './metrics';
+import { COUNT_LABELS, countPercentage, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
@@ -10,11 +11,15 @@ type Counts = Partial<PopulationCounts>;
 
 // These dimensions expand a list per photo. Two list dimensions form
 // every pair within that photo, independently of axis order.
+const maskAssignments = 'mask type assignments';
+const savedToolAssignments = 'saved tool assignments';
 const memberships = [
   ['keyword', 'keyword', 'keyword assignments'],
   ['collection', 'collection', 'collection memberships'],
   ['lens_focal_coverage', 'focal band', 'focal band memberships'],
   ['lens_trait', 'lens trait', 'lens trait assignments'],
+  ['saved_mask_type', 'mask type', maskAssignments],
+  ['saved_develop_tool', 'saved tool', savedToolAssignments],
 ] as const;
 
 export function membershipUnit(config: Omit<Context, 'metric'>) {
@@ -29,8 +34,15 @@ export const MEDIA_NOUNS: Record<MediaFilter, string> = {
   all: 'Items',
 };
 
+export function activityUnit(type: ActivityType, media: MediaFilter, count?: number) {
+  const plural = type === 'develop' ? 'Develop actions' : type === 'exports' ? 'exports' : MEDIA_NOUNS[media].toLowerCase();
+  return count === 1 ? plural.slice(0, -1) : plural;
+}
+
 export function countUnit(config: Context, media: MediaFilter) {
-  return membershipUnit(config) ?? MEDIA_NOUNS[media].toLowerCase();
+  if (isActivityMetric(config.metric)) return activityUnit(eventType(config.metric), media);
+  if (config.metric === 'median_file_size_mb') return 'source files';
+  return membershipUnit(config) ?? activityUnit('captures', media);
 }
 
 // The selector names the underlying measure. Chart titles, tables and
@@ -65,6 +77,7 @@ function withinX(config: Context) {
 export function denominatorScope(config: ExplorerChartConfig) {
   const kind = METRIC_DEFINITIONS[config.metric].kind;
   if (kind === 'rate') return 'group';
+  if (isActivityMetric(config.metric) && config.chartType === stackScales(config)?.share) return `within_${config.xDim}`;
   if (kind !== 'share') return '';
   if (withinX(config)) return `within_${config.xDim}`;
   return config.chartType === 'heatmap' ? 'all_cells' : 'selection';
@@ -76,14 +89,30 @@ function capitalize(value: string) {
 
 export function countLabel(config: Context, media: MediaFilter) {
   const kind = METRIC_DEFINITIONS[config.metric]?.kind;
-  if (kind === 'measurement' || kind === 'sum') return `${capitalize(countUnit(config, media))} measured`;
+  if (isActivityMetric(config.metric)) return METRIC_DEFINITIONS[config.metric].label;
+  if (config.metric === 'recorded_export_rate') return 'With recorded export';
+  if (config.metric === 'median_file_size_mb') return 'Source files measured';
+  if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
+    return `${capitalize(countUnit(config, media))} measured`;
+  }
   const unit = membershipUnit(config);
+  // Each named type counts an item once. Retain membership units for
+  // shares, stacked breakdowns, tooltips and CSV where totals can overlap.
+  if (unit === maskAssignments && (config.chartType === 'heatmap' ||
+      !config.breakdownDim || config.breakdownDim === 'none')) return COUNT_LABELS[media];
+  if (unit === savedToolAssignments && (config.chartType === 'heatmap' ||
+      !config.breakdownDim || config.breakdownDim === 'none')) return COUNT_LABELS.photos;
   return unit ? capitalize(unit) : COUNT_LABELS[media];
 }
 
 export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, compact = false) {
   const metric = METRIC_DEFINITIONS[config.metric];
   if (!metric) return 'Choose a metric';
+  if (isActivityMetric(config.metric)) {
+    const label = config.metric === 'develop_actions' && config.developTool
+      ? `${developToolLabel(config.developTool)} Actions` : metric.label;
+    return config.chartType === stackScales(config)?.share ? `${label} (%)` : label;
+  }
   if (metric.kind === 'count') return countLabel(config, media);
   if (metric.kind === 'share') {
     if (!withinX(config)) return `% of ${countUnit(config, media)}`;
@@ -113,9 +142,13 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   // a perfect rate over an entire trip. Each group's row count is its base.
   const groupedRate = METRIC_DEFINITIONS[config.metric]?.kind === 'rate' &&
     config.chartType !== 'world_map' && config.chartType !== 'heatmap';
-  if (!groupedRate && !membershipUnit(config) && row.denominator_count === undefined &&
+  const showMeasuredCount = config.metric === 'median_file_size_mb' || config.metric.startsWith('median_edit_seconds_');
+  if (!groupedRate && !showMeasuredCount && !membershipUnit(config) && row.denominator_count === undefined &&
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
-  const singular = (row.denominator_count ?? row.row_count) === 1;
-  return `${populationValue(row)} ${singular ? unit.slice(0, -1) : unit}${measured ? ' measured' : ''}`;
+  const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;
+  if (config.metric === 'recorded_export_rate') {
+    return measured ? `${populationValue(row)} ${noun} with a recorded export` : 'Export metadata unavailable';
+  }
+  return `${populationValue(row)} ${noun}${measured ? ' measured' : ''}`;
 }

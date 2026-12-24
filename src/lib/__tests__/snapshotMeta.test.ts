@@ -4,7 +4,9 @@ import {
   formatBytes,
   formatBytesPerItem,
   formatDurationMs,
+  formatEditDuration,
   formatPercentSigFigs,
+  formatPixelCount,
   formatProcessedTimestamp,
   parseEmbeddedSnapshotMetadata,
 } from '../snapshotMeta';
@@ -26,13 +28,28 @@ describe('snapshotMeta', () => {
     );
   });
 
-  it('formats byte sizes cleanly', () => {
+  it('uses decimal sizes for snapshots, catalogs and source files', () => {
     expect(formatBytes(undefined)).toBe('—');
     expect(formatBytes(-5)).toBe('—');
-    expect(formatBytes(512)).toBe('512 B');
-    expect(formatBytes(2048)).toBe('2.0 KB');
-    expect(formatBytes(3.5 * 1024 * 1024)).toBe('3.5 MB');
-    expect(formatBytes(11.25 * 1024 * 1024 * 1024)).toBe('11.25 GB');
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(999)).toBe('999 B');
+    expect(formatBytes(1000)).toBe('1.0 kB');
+    expect(formatBytes(123_456)).toBe('123.5 kB');
+    expect(formatBytes(1_000_000)).toBe('1.0 MB');
+    expect(formatBytes(6_035_851)).toBe('6.0 MB');
+    expect(formatBytes(11_412_905_984)).toBe('11.41 GB');
+    expect(formatBytes(7_896_000_000_000)).toBe('7.90 TB');
+    expect(formatBytes(1_000_000_000_000_000)).toBe('1.00 PB');
+  });
+
+  it('scales total photo resolution in decimal units through petapixels', () => {
+    expect(formatPixelCount(48)).toBe('48 megapixels');
+    expect(formatPixelCount(1_000)).toBe('1 gigapixel');
+    expect(formatPixelCount(129_281.637919)).toBe('129 gigapixels');
+    expect(formatPixelCount(999_900)).toBe('1 terapixel');
+    expect(formatPixelCount(6_767_629.214843)).toBe(`${(6.77).toLocaleString()} terapixels`);
+    expect(formatPixelCount(1_000_000_000)).toBe('1 petapixel');
+    expect(formatPixelCount(2_000_000_000)).toBe('2 petapixels');
   });
 
   it('formats durations cleanly', () => {
@@ -41,6 +58,15 @@ describe('snapshotMeta', () => {
     expect(formatDurationMs(42)).toBe('< 0.1s');
     expect(formatDurationMs(1420)).toBe('1.4s');
     expect(formatDurationMs(125_000)).toBe('2m 5s');
+  });
+
+  it('keeps seconds for short edits and rounds long totals to minutes', () => {
+    expect(formatEditDuration(null)).toBe('—');
+    expect(formatEditDuration(22.5)).toBe('22.5s');
+    expect(formatEditDuration(90)).toBe('1m 30s');
+    expect(formatEditDuration(3600)).toBe('1h 0m');
+    expect(formatEditDuration(3810)).toBe('1h 4m');
+    expect(formatEditDuration(7199)).toBe('2h 0m');
   });
 
   it('formats significant-digit percentages and per-item byte footprints', () => {
@@ -54,9 +80,15 @@ describe('snapshotMeta', () => {
     expect(formatPercentSigFigs(10, 0, 2)).toBeNull();
     expect(formatPercentSigFigs(-1, 100, 2)).toBeNull();
 
-    expect(formatBytesPerItem(11_412_905_984, 184_705)).toBe('60.3 KB / item');
+    expect(formatBytesPerItem(11_412_905_984, 184_705)).toBe('61.8 kB / item');
     expect(formatBytesPerItem(undefined, 100)).toBeNull();
     expect(formatBytesPerItem(1024, 0)).toBeNull();
+  });
+
+  it('reserves 100% for complete coverage when only a few readings are missing', () => {
+    expect(formatPercentSigFigs(99_998, 100_000, 3)).toBe('>99.9%');
+    expect(formatPercentSigFigs(99_998, 100_000, 2)).toBe('>99%');
+    expect(formatPercentSigFigs(100_000, 100_000, 3)).toBe('100%');
   });
 
   it('formats valid timestamps and rejects invalid ones', () => {

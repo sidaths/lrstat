@@ -4,11 +4,13 @@ import {
   type Builder,
   Field,
   Float64,
+  Int16,
   Int32,
   Int64,
   List,
   RecordBatch,
   RecordBatchStreamWriter,
+  Struct,
   Utf8,
   makeBuilder,
 } from 'apache-arrow';
@@ -24,6 +26,8 @@ const builders = {
   id: () => makeBuilder({ type: new Int64() }),
   int,
   nullableInt: int,
+  nullableInt16: () => makeBuilder({ type: new Int16(), nullValues: [null] }),
+  nullableInt64: () => makeBuilder({ type: new Int64(), nullValues: [null] }),
   nullableFloat: () => makeBuilder({ type: new Float64(), nullValues: [null] }),
   text,
   nullableText: text,
@@ -31,6 +35,42 @@ const builders = {
   editState: text,
   flag: () => makeBuilder({ type: new Bool() }),
   labels: () => makeBuilder({ type: new List(Field.new({ name: 'item', type: new Utf8() })) }),
+  nullableToolCounts: () => makeBuilder({
+    type: new List(Field.new({
+      name: 'item',
+      type: new Struct([
+        Field.new({ name: 'tool', type: new Utf8(), nullable: false }),
+        Field.new({ name: 'individual_count', type: new Int32(), nullable: false }),
+        Field.new({ name: 'batch_count', type: new Int32(), nullable: false }),
+      ]),
+      nullable: false,
+    })),
+    nullValues: [null],
+  }),
+  nullableActivityHours: () => makeBuilder({
+    type: new List(Field.new({
+      name: 'item',
+      type: new Struct([
+        Field.new({ name: 'epoch_hour', type: new Int32(), nullable: false }),
+        Field.new({ name: 'develop_actions', type: new Int32(), nullable: false }),
+        Field.new({ name: 'export_events', type: new Int32(), nullable: false }),
+      ]),
+      nullable: false,
+    })),
+    nullValues: [null],
+  }),
+  nullableDevelopToolHours: () => makeBuilder({
+    type: new List(Field.new({
+      name: 'item',
+      type: new Struct([
+        Field.new({ name: 'epoch_hour', type: new Int32(), nullable: false }),
+        Field.new({ name: 'tool', type: new Utf8(), nullable: false }),
+        Field.new({ name: 'actions', type: new Int32(), nullable: false }),
+      ]),
+      nullable: false,
+    })),
+    nullValues: [null],
+  }),
 };
 
 export function createPhotoArrowAccumulator() {

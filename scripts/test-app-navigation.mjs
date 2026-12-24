@@ -356,6 +356,656 @@ test('clearing a populated filter search keeps the pending selection', async t =
   assert.match(hash(page), /cbrand=Canon/);
 });
 
+async function readCalendarBars(card) {
+  const plot = card.locator('.activity-calendar-hours .chart-host');
+  await plot.locator('canvas').first().waitFor();
+  return plot.evaluate(async host => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const option = echarts.getInstanceByDom(host).getOption();
+    return {
+      hours: option.xAxis[0].data,
+      series: option.series.map(({ name, type, stack, data }) => ({ name, type, stack, data })),
+      legend: (option.legend ?? []).flatMap(row => row.data.map(item => item.name ?? item)),
+    };
+  });
+}
+
+test('Explorer Calendar drills with the keyboard, fits mobile and restores on Custom Board', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await button(page, 'Chart Type').click();
+  await page.getByPlaceholder('Search chart types...').fill('calendar');
+  await page.getByRole('option', { name: 'Calendar', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const measure = card.getByRole('group', { name: 'Activity', exact: true });
+  const measureNames = ['Captures', 'Develop Actions', 'Exports'];
+  const csv = card.getByRole('button', { name: 'Download calendar data as CSV' });
+  const png = card.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' });
+  const checkMeasure = async wide => assert.ok(await measure.evaluate((group, wide) => {
+    const header = group.closest('.card-header');
+    const plot = group.getBoundingClientRect();
+    const title = header.querySelector('.card-title').getBoundingClientRect();
+    const actions = header.querySelector('.card-actions').getBoundingClientRect();
+    const names = [...group.querySelectorAll('button')];
+    const funnel = header.querySelector('.activity-calendar-filter').getBoundingClientRect();
+    const captures = names[0].getBoundingClientRect();
+    const midpoint = rect => rect.top + rect.height / 2;
+    return names.every(name => name.scrollWidth <= name.clientWidth)
+      && funnel.right <= captures.left && captures.left - funnel.right <= 8
+      && Math.abs(midpoint(funnel) - midpoint(captures)) <= 2
+      && plot.right <= header.getBoundingClientRect().right + 1
+      && Math.abs(midpoint(title) - midpoint(actions)) <= 2
+      && (!wide || Math.abs(midpoint(title) - midpoint(plot)) <= 2);
+  }, wide), 'Activity buttons fit with the title and chart actions');
+  const download = async action => {
+    const pending = page.waitForEvent('download');
+    await action.click();
+    const file = await pending;
+    return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
+  };
+  const checkPng = async period => {
+    const file = await download(png);
+    assert.equal(file.name, `lrstat-calendar-captures-${period}.png`);
+    assert.equal(file.bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    const rendered = await page.evaluate(async ({ base64, hourly }) => {
+      const { getThemeColors } = await import('/src/lib/chartOptions.ts');
+      const { getSystemTheme } = await import('/src/lib/theme.ts');
+      const colors = getThemeColors(document.documentElement.dataset.theme ?? getSystemTheme());
+      const color = hourly ? colors.palette[0] : colors.heatmapRange.at(-1);
+      const [r, g, b] = color.match(/[\da-f]{2}/gi).map(hex => parseInt(hex, 16));
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, image.width, image.height);
+      for (let index = 0; index < data.length; index += 4) {
+        if (data[index] === r && data[index + 1] === g && data[index + 2] === b) return true;
+      }
+      return false;
+    }, { base64: file.bytes.toString('base64'), hourly: period.length === 10 });
+    assert.ok(rendered, `PNG contains the themed chart colour for ${period}`);
+  };
+  const cells = card.locator('.activity-calendar-days button:not(:disabled)');
+  await cells.first().waitFor();
+  await card.locator('.activity-calendar-month canvas').first().waitFor();
+  assert.deepEqual(await measure.getByRole('button').allTextContents(), measureNames);
+  assert.match(hash(page), /e.type=calendar/);
+  assert.equal(await page.getByRole('button', { name: 'Primary Dimension', exact: true }).count(), 0);
+
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await checkMeasure(width === 1280);
+    const chartFits = await card.locator('.activity-calendar-month').evaluate(month => {
+      const chart = month.querySelector('.chart-host');
+      const grid = month.querySelector('.activity-calendar-days');
+      const plot = chart.getBoundingClientRect();
+      const cells = grid.getBoundingClientRect();
+      return plot.height >= 280 && Math.abs(plot.width - cells.width) <= 1 && Math.abs(plot.height - cells.height) <= 1
+        && document.documentElement.scrollWidth <= window.innerWidth;
+    });
+    assert.ok(chartFits, `Calendar fits its grid at ${width}px`);
+  }
+
+  const breadcrumb = card.getByRole('navigation', { name: 'Calendar periods' });
+  await breadcrumb.getByRole('button', { name: 'Decades' }).click();
+  await checkPng('all');
+  await card.locator('.activity-calendar-periods button').last().click();
+  await card.locator('.activity-calendar-periods button:not(:disabled)').last().click();
+  const year = card.locator('.activity-calendar-periods');
+  const checkYear = () => year.evaluate(grid => {
+    const cells = Array.from(grid.children, cell => cell.getBoundingClientRect());
+    const columns = new Set(cells.map(cell => Math.round(cell.left)));
+    const rows = new Set(cells.map(cell => Math.round(cell.top)));
+    return { columns: columns.size, rows: rows.size, height: grid.getBoundingClientRect().height };
+  });
+  assert.equal(await year.locator('button').count(), 12);
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 320 });
+  await page.setViewportSize({ width: 1280, height: 844 });
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 440 });
+  await card.getByRole('button', { name: 'View Activity Calendar full screen' }).click();
+  const fullscreenYear = await checkYear();
+  assert.equal(fullscreenYear.columns, 4);
+  assert.equal(fullscreenYear.rows, 3);
+  assert.ok(fullscreenYear.height > 540, 'The year plot expands with the fullscreen card');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 320, height: 844 });
+  await card.getByRole('button', { name: 'Latest', exact: true }).click();
+  await cells.first().waitFor();
+  const month = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
+  const monthlyCsv = await download(csv);
+  assert.equal(monthlyCsv.name, `lrstat-calendar-captures-${month}.csv`);
+  assert.match(monthlyCsv.bytes.toString(), new RegExp(`^Period,Measure,Count\\r\\n${month}-\\d{2},Captures,\\d+`));
+  await checkPng(month);
+
+  const hours = card.locator('.activity-calendar-hours canvas').first();
+  const active = card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
+  const monthHeight = await card.evaluate(el =>
+    el.querySelector('.activity-calendar-key').getBoundingClientRect().bottom
+      - el.querySelector('.activity-calendar-plot').getBoundingClientRect().top);
+  await active.press('Enter');
+  await hours.waitFor();
+  assert.equal(await card.locator('details').count(), 0);
+  const dayHeight = (await card.locator('.activity-calendar-hours').boundingBox()).height;
+  assert.ok(Math.abs(dayHeight - monthHeight) < 2, 'The hour plot fills the calendar and its key');
+  assert.ok((await hours.boundingBox()).height >= 290, 'The hour plot uses the available height on a phone');
+  await card.getByRole('heading', { level: 4 }).and(page.locator(':focus')).waitFor();
+  const period = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
+  assert.match(period, /^\d{4}-\d{2}-\d{2}$/);
+  await checkPng(period);
+  for (const name of measureNames) {
+    const option = button(measure, name);
+    await option.press('Enter');
+    await card.getByText('Loading activity…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await option.getAttribute('aria-pressed'), 'true');
+    assert.equal(await option.evaluate(button => button === document.activeElement), true);
+    assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('e.period'), period);
+    assert.equal(await card.getByRole('alert').count(), 0);
+  }
+  const exportCsv = await download(csv);
+  assert.equal(exportCsv.name, `lrstat-calendar-exports-${period}.csv`);
+  assert.ok(exportCsv.bytes.toString().startsWith(`Period,Measure,Count\r\n${period} 00:00,Exports,`));
+  await button(measure, 'Captures').click();
+  await page.reload();
+  await hours.waitFor();
+  await saveToBoard(page, 'Activity Calendar');
+  await link(page, 'Custom Board').click();
+  await hours.waitFor();
+  await checkMeasure(false);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await breadcrumb.getByRole('button', { name: period.slice(0, 4), exact: true }).click();
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 340 });
+  await card.getByRole('button', { name: 'Switch Activity Calendar to full height' }).click();
+  await card.getByRole('button', { name: 'Switch Activity Calendar to 1/2 height' }).waitFor();
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 700 });
+  await card.getByRole('button', { name: 'Latest', exact: true }).click();
+  await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().click();
+  await hours.waitFor();
+  assert.ok((await hours.boundingBox()).height >= 700, 'The hour plot expands on a full-height Board card');
+  await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
+  await hours.waitFor();
+  assert.match(hash(page), new RegExp(`e.period=${period}`));
+});
+
+test('Explorer Calendar applies or clears just the displayed capture period from the funnel', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2024-01&country=Italy');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const filter = button(card, 'Filter by capture date');
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  await card.locator('.activity-calendar-days').waitFor();
+  assert.equal(await filter.innerText(), '');
+  const background = () => filter.evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.equal(await background(), 'rgba(0, 0, 0, 0)');
+  await filter.hover();
+  assert.notEqual(await background(), 'rgba(0, 0, 0, 0)');
+  await filter.click();
+  assert.equal(params().get('d'), '2024-01-01..2024-01-31');
+  assert.equal(await filter.getAttribute('aria-pressed'), 'true');
+  assert.equal(await filter.innerText(), '');
+  const appearance = () => filter.evaluate(el => {
+    const { color, backgroundColor, borderTopColor } = getComputedStyle(el);
+    return { color, backgroundColor, borderTopColor };
+  });
+  await filter.hover();
+  const pressed = await appearance();
+  assert.equal(pressed.color, await button(card, 'Captures').evaluate(el => getComputedStyle(el).color));
+  assert.notEqual(pressed.backgroundColor, 'rgba(0, 0, 0, 0)');
+  await page.mouse.move(2, 2);
+  assert.deepEqual(await appearance(), pressed);
+  await card.getByRole('button', { name: /January 5, 2024, 1 photo/ }).click();
+  await card.locator('.activity-calendar-hours').waitFor();
+  assert.equal(await filter.getAttribute('aria-pressed'), 'false');
+  await filter.press('Enter');
+  assert.equal(params().get('d'), '2024-01-05');
+  await filter.press('Enter');
+  assert.equal(params().has('d'), false);
+  assert.equal(await background(), 'rgba(0, 0, 0, 0)');
+  assert.equal(params().get('country'), 'Italy');
+  await page.setViewportSize({ width: 320, height: 844 });
+  const positions = () => card.getByRole('group', { name: 'Activity', exact: true }).evaluate(group =>
+    Array.from(group.querySelectorAll('button'), el => [el.offsetLeft, el.offsetTop]));
+  const original = await positions();
+  for (const measure of ['Develop Actions', 'Exports']) {
+    await button(card, measure).click();
+    assert.equal(await filter.count(), 0);
+    assert.deepEqual(await positions(), original);
+  }
+});
+
+test('Explorer Calendar fills decade rows and fits large counts on a phone', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    duckdbEngine.queryActivityCalendar = async () => [1970, 1980, 1990, 2000, 2010, 2020].flatMap(year => [
+      { date: `${year}-01-01`, hour: null, count: 74_298, catalog_count: 74_298 },
+      { date: `${year + 1}-01-01`, hour: null, count: 74_298, catalog_count: 74_298 },
+    ]);
+  });
+  await button(page, 'Chart Type').click();
+  await page.getByPlaceholder('Search chart types...').fill('calendar');
+  await page.getByRole('option', { name: 'Calendar', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await card.getByRole('button', { name: 'Decades', exact: true }).click();
+  const grid = card.locator('.activity-calendar-periods');
+  for (const [width, expectedRows] of [[1280, [3, 3]], [320, [2, 2, 2]]]) {
+    await page.setViewportSize({ width, height: 844 });
+    const result = await grid.evaluate(plot => {
+      const rows = new Map();
+      const bounds = plot.getBoundingClientRect();
+      for (const cell of plot.children) {
+        const rect = cell.getBoundingClientRect();
+        const group = rows.get(Math.round(rect.top)) ?? [];
+        group.push(rect);
+        rows.set(Math.round(rect.top), group);
+      }
+      return {
+        rows: [...rows.values()].map(row => row.length),
+        fullWidth: [...rows.values()].every(row => Math.abs(row.at(-1).right - bounds.right) <= 1),
+        countsFit: [...plot.querySelectorAll('strong')].every(count => count.scrollWidth <= count.clientWidth),
+      };
+    });
+    assert.deepEqual(result, { rows: expectedRows, fullWidth: true, countsFit: true });
+  }
+  await grid.getByRole('button', { name: /^2020s,/ }).click();
+  assert.ok(await grid.locator('button strong').evaluateAll(counts =>
+    counts.length === 2 && counts.every(count => count.scrollWidth <= count.clientWidth)),
+  'Five-digit year counts fit at 320px');
+});
+
+test('Explorer Calendar links its color scale to the hovered count even without a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await button(page, 'Chart Type').waitFor();
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    // A skewed distribution makes the difference between adaptive and linear visible.
+    duckdbEngine.queryActivityCalendar = async () => [11, 23, 500].map((count, i) => ({
+      date: `2024-0${i + 1}-01`, hour: null, count, catalog_count: count,
+    }));
+    location.hash = '#/explorer?sample=1&e.type=calendar&e.period=2024&e.by=none';
+  });
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const cell = card.locator('.activity-calendar-periods button').first();
+  const ramp = card.locator('.activity-calendar-key .activity-calendar-ramp');
+  const indicator = card.locator('.activity-calendar-indicator');
+  const tooltip = page.getByRole('tooltip');
+  await cell.hover({ position: { x: 12, y: 20 } });
+  await indicator.filter({ hasText: /^11$/ }).waitFor();
+  await tooltip.filter({ hasText: /11 photos/ }).waitFor();
+  assert.equal(await cell.getAttribute('title'), null);
+  const startX = (await tooltip.boundingBox()).x;
+  await cell.hover({ position: { x: 72, y: 20 } });
+  await page.waitForFunction(x => document.querySelector('[role="tooltip"]')?.getBoundingClientRect().x > x + 25, startX);
+
+  const { width, height } = await ramp.boundingBox();
+  await ramp.hover({ position: { x: width - 1, y: height / 2 } });
+  const highlighted = card.locator('.activity-calendar-cell[data-highlighted="true"]');
+  await highlighted.first().waitFor();
+  assert.deepEqual(await highlighted.locator('strong').allTextContents(), ['500']);
+  const shadowDuration = () => highlighted.evaluate(cell => {
+    const style = getComputedStyle(cell);
+    return style.transitionProperty.includes('box-shadow') ? style.transitionDuration : '0s';
+  });
+  assert.equal(await shadowDuration(), '0.3s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await shadowDuration(), '0s');
+  await tooltip.waitFor({ state: 'hidden' });
+  await page.mouse.move(2, 2);
+  await highlighted.waitFor({ state: 'hidden' });
+  await indicator.waitFor({ state: 'hidden' });
+
+  const scale = page.getByRole('group', { name: 'Color scaling mode' });
+  const fill = () => cell.evaluate(el => getComputedStyle(el).backgroundColor);
+  const adaptive = await fill();
+  await button(scale, 'Linear').click();
+  assert.match(hash(page), /e\.scale=linear/);
+  assert.notEqual(await fill(), adaptive);
+  await button(scale, 'Adaptive').click();
+  assert.doesNotMatch(hash(page), /e\.scale=/);
+  assert.equal(await fill(), adaptive);
+
+  // History can replace the scale without a pointerleave on the original ramp.
+  await ramp.hover();
+  await indicator.waitFor();
+  await page.evaluate(() => { location.hash = '#/explorer?sample=1&e.type=calendar&e.period=2024-01&e.by=none'; });
+  await card.locator('.activity-calendar-days').waitFor();
+  await indicator.waitFor({ state: 'hidden' });
+});
+
+test('Explorer Calendar shows selection breakdowns on hover and focus and saves them to the Board', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const firstActive = () => card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
+  const tooltip = page.getByRole('tooltip');
+  const cell = firstActive();
+  await cell.hover();
+  await tooltip.getByText('Camera Model', { exact: true }).waitFor();
+  await tooltip.locator('dd').first().waitFor();
+  assert.equal(await cell.getAttribute('title'), null);
+  const count = text => Number(text.replaceAll(',', ''));
+  const sum = values => values.reduce((total, value) => total + count(value), 0);
+  assert.equal(sum(await tooltip.locator('dd').allTextContents()), count(await cell.locator('strong').innerText()));
+
+  await page.mouse.move(2, 2);
+  await tooltip.waitFor({ state: 'hidden' });
+  await cell.focus();
+  await tooltip.getByText('Camera Model', { exact: true }).waitFor();
+  assert.equal(await cell.getAttribute('aria-describedby'), await tooltip.getAttribute('id'));
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+  await cell.and(page.locator(':focus')).waitFor();
+
+  const settings = [
+    ['Develop', 'Camera Brand'],
+    ['Exports', 'Camera Model'],
+    ['Captures', 'Country'],
+  ];
+  const checkSettings = async () => {
+    await button(page, 'Captures breakdown').waitFor();
+    const params = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(params.get('e.by.captures'), 'country');
+    assert.equal(params.get('e.by.develop'), 'camera_brand');
+    assert.equal(params.get('e.by.exports'), 'camera');
+    for (const [activity, dimension] of settings) {
+      assert.equal((await button(page, activity + ' breakdown').innerText()).trim(), dimension);
+    }
+  };
+  for (const [activity, dimension] of settings) {
+    await button(page, activity + ' breakdown').click();
+    await page.getByPlaceholder('Search breakdown dimensions...').fill(dimension);
+    await page.getByRole('option', { name: dimension, exact: true }).click();
+  }
+  await page.waitForURL(/e\.by\.captures=country/);
+  await page.reload();
+  await checkSettings();
+  await cell.hover();
+  await tooltip.getByText('Country', { exact: true }).waitFor();
+  await tooltip.locator('dd').first().waitFor();
+  const countries = await tooltip.locator('dt').allTextContents();
+  await cell.press('Enter');
+  await tooltip.waitFor({ state: 'hidden' });
+  const accessible = card.getByRole('table', { name: 'Country by hour' });
+  await accessible.waitFor({ state: 'attached' });
+  const bars = await readCalendarBars(card);
+  assert.deepEqual(bars.series.map(s => s.name).sort(), countries.sort());
+  assert.deepEqual(bars.legend.sort(), countries);
+  await saveToBoard(page, 'Activity Calendar');
+  await link(page, 'Custom Board').click();
+  await accessible.waitFor({ state: 'attached' });
+  assert.deepEqual(await readCalendarBars(card), bars);
+  await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
+  await checkSettings();
+});
+
+test('Explorer Calendar offers the bar chart breakdowns and drills into focal length ranges', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=bar');
+  const events = page.getByRole('group', { name: 'Event type', exact: true });
+  const dimensions = async name => {
+    await button(page, name).click();
+    const options = page.getByRole('listbox', { name, exact: true }).getByRole('option');
+    await options.first().waitFor();
+    const labels = await options.allTextContents();
+    await page.keyboard.press('Escape');
+    return labels;
+  };
+  const barOptions = new Map();
+  for (const activity of ['Captures', 'Develop', 'Exports']) {
+    await button(events, activity).click();
+    barOptions.set(activity, await dimensions('Breakdown'));
+  }
+  await page.goto(origin + '/#/explorer?sample=1&e.type=calendar&e.period=2025-01');
+  for (const [activity, expected] of barOptions) {
+    assert.deepEqual(await dimensions(activity + ' breakdown'), expected);
+  }
+  await button(page, 'Captures breakdown').click();
+  await page.getByPlaceholder('Search breakdown dimensions...').fill('focal length range');
+  await page.getByRole('option', { name: 'Focal Length (Actual)', exact: true }).waitFor();
+  await page.getByRole('option', { name: 'Focal Length (35mm)', exact: true }).click();
+  await page.waitForURL(/e\.by\.captures=focal_length_35mm_bucket/);
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const day = card.getByRole('button', { name: /January 14, 2025, 6 photos/ });
+  await day.hover();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.getByText('Focal Length (35mm)', { exact: true }).waitFor();
+  await tooltip.getByText('35–49 mm', { exact: true }).waitFor();
+  const groups = await tooltip.locator('dl > div').evaluateAll(rows =>
+    Object.fromEntries(rows.map(row => [row.querySelector('dt').textContent, Number(row.querySelector('dd').textContent)])));
+  await day.press('Enter');
+  const { series, legend } = await readCalendarBars(card);
+  assert.deepEqual(legend, ['25–34 mm', '35–49 mm', '50–69 mm', '70–99 mm', '151–200 mm']);
+  assert.deepEqual(Object.fromEntries(series.map(s => [s.name, s.data.reduce((a, b) => a + b, 0)])), groups);
+});
+
+test('Explorer Calendar stacks Develop actions by tool and keeps the same totals without a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06-22');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const { hours, series, legend } = await readCalendarBars(card);
+  assert.deepEqual(hours, Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0') + ':00'));
+  assert.ok(series.every(s => s.type === 'bar' && s.stack === 'total'));
+  assert.deepEqual(legend, series.map(s => s.name));
+  assert.deepEqual(legend.sort(), ['Contrast', 'Crop', 'Exposure', 'Local Exposure', 'Retouch']);
+  const totals = hours.map((_, hour) => series.reduce((sum, s) => sum + s.data[hour], 0));
+  assert.deepEqual(totals, hours.map((_, h) => ({ 5: 2, 6: 3, 22: 5 })[h] ?? 0));
+  await card.locator('.activity-calendar-hours .chart-host').evaluate(async host => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    echarts.getInstanceByDom(host).dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 22 });
+  });
+  const tooltip = card.locator('.chart-axis-tooltip');
+  await tooltip.getByText('22:00', { exact: true }).waitFor();
+  assert.match(await tooltip.innerText(), /Total\s*5/);
+  await button(page, 'Develop breakdown').click();
+  await page.getByRole('option', { name: 'None (Single Series)', exact: true }).click();
+  const plain = await readCalendarBars(card);
+  assert.equal(plain.series.length, 1);
+  assert.deepEqual(plain.series[0].data, totals);
+  assert.deepEqual(plain.legend, []);
+});
+
+test('Explorer Calendar uses the default breakdown for each activity', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await button(card, 'Develop Actions').click();
+  const day = card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ });
+  await day.hover();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.getByText('Develop Tool', { exact: true }).waitFor();
+  await tooltip.getByText('Contrast', { exact: true }).waitFor();
+  for (const [tool, count] of [['Contrast', '3'], ['Crop', '1']]) {
+    const row = tooltip.locator('dl > div').filter({ has: page.getByText(tool, { exact: true }) });
+    assert.equal(await row.locator('dd').textContent(), count);
+  }
+  const active = card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
+  for (const [activity, dimension] of [['Exports', 'Capture Year'], ['Captures', 'Camera Model']]) {
+    await button(card, activity).click();
+    await active.hover();
+    await tooltip.getByText(dimension, { exact: true }).waitFor();
+    await tooltip.locator('dd').first().waitFor();
+  }
+  for (const [activity, dimension] of [['Captures', 'Camera Model'], ['Develop', 'Develop Tool'], ['Exports', 'Capture Year']]) {
+    assert.equal((await button(page, activity + ' breakdown').innerText()).trim(), dimension);
+  }
+  assert.doesNotMatch(hash(page), /e\.by/);
+});
+
+test('Explorer keeps saved tools tied to the scan when counting dated activity', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Saved Develop Tools');
+  await page.getByRole('tab', { name: 'By Year', exact: true }).click();
+  const preview = page.locator('.explorer-preview');
+  await preview.getByText(/Grouped by capture year/).waitFor();
+  const events = page.getByRole('group', { name: 'Event type', exact: true });
+  for (const [name, axis] of [['Develop', 'Edit'], ['Exports', 'Export']]) {
+    await button(events, name).click();
+    await preview.getByRole('heading', { name: new RegExp(axis + ' Year') }).waitFor();
+    await preview.getByText(/Date filters use capture dates · Each event counts once per tool saved at scan time/).waitFor();
+    assert.doesNotMatch(await preview.innerText(), /Grouped by capture year/);
+  }
+});
+
+async function readExplorerYearBars(page, seriesCount) {
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  try {
+    const result = await page.waitForFunction(({ core: { echarts }, seriesCount }) => {
+      const host = document.querySelector('.explorer-preview .chart-host');
+      const option = host && echarts.getInstanceByDom(host)?.getOption();
+      if (host?.style.opacity !== '1' || option?.series?.length !== seriesCount) return false;
+      if (!option.xAxis?.[0]?.data?.length || !option.series.every(series => series.type === 'bar')) return false;
+      return {
+        years: option.xAxis[0].data,
+        series: option.series.map(({ name, data }) => ({ name, data })),
+      };
+    }, { core, seriesCount });
+    const bars = await result.jsonValue();
+    await result.dispose();
+    return bars;
+  } finally {
+    await core.dispose();
+  }
+}
+
+test('Explorer Exports by Year counts repeat exports and switches between event types', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Exports by Year');
+  const heading = name => page.getByRole('heading', { name, exact: true });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const eventType = page.getByRole('group', { name: 'Event type', exact: true });
+  const selected = name => eventType.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+  const switchEvent = async name => {
+    await button(eventType, name).click();
+    await selected(name);
+  };
+  await selected('Exports');
+  await heading('Exports by Export Year (UTC)').waitFor();
+  assert.equal(params().get('e.type'), 'bar');
+  assert.equal(params().get('e.m'), 'export_events');
+
+  // The sample has 104 events in 2019, 106 for items captured that year,
+  // and just 79 items whose most recent export occurred in 2019.
+  const { years, series } = await readExplorerYearBars(page, 1);
+  assert.deepEqual(years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(series[0].data, [104, 71, 133, 184, 214, 271, 198, 151]);
+  await button(page, 'Show underlying data table').click();
+  const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
+  await table.getByRole('columnheader', { name: 'Export Year (UTC)', exact: true }).waitFor();
+  await table.getByRole('columnheader', { name: 'Exports', exact: true }).waitFor();
+  const rows = await table.locator('tbody tr').evaluateAll(rows => rows.map(row =>
+    [row.cells[0].textContent, row.cells[row.cells.length - 1].textContent]));
+  assert.deepEqual(rows, years.map((year, index) => [year, String(series[0].data[index])]));
+
+  await switchEvent('Develop');
+  await table.getByRole('columnheader', { name: 'Edit Year (UTC)', exact: true }).waitFor();
+  await button(page, 'Tool').click();
+  await page.getByRole('listbox', { name: 'Tool' }).getByRole('option', { name: 'Exposure', exact: true }).click();
+  await heading('Exposure Actions by Edit Year (UTC)').waitFor();
+  assert.equal(params().get('e.tool'), 'exposure');
+
+  await switchEvent('Exports');
+  await heading('Exports by Export Year (UTC)').waitFor();
+  await button(page, 'Tool').waitFor({ state: 'hidden' });
+  assert.equal(params().has('e.tool'), false);
+  assert.deepEqual(await readExplorerYearBars(page, 1), { years, series });
+
+  await switchEvent('Captures');
+  await heading('Photo Count by Year').waitFor();
+  await table.getByRole('columnheader', { name: 'Year', exact: true }).waitFor();
+  const captures = await readExplorerYearBars(page, 1);
+  assert.deepEqual(captures.years, years);
+  assert.deepEqual(captures.series[0].data, [296, 254, 357, 444, 532, 589, 562, 381]);
+});
+
+test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Develop Tools by Edit Year');
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('e.by'), 'develop_tool');
+  assert.equal(params().get('e.m'), 'develop_actions');
+  const breakdown = await readExplorerYearBars(page, 5);
+  const exposure = [154, 141, 194, 229, 289, 310, 317, 200];
+  assert.deepEqual(breakdown.years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(breakdown.series.find(series => series.name === 'Exposure')?.data, exposure);
+
+  const chooseTool = async name => {
+    await button(page, 'Tool').click();
+    await page.getByRole('listbox', { name: 'Tool' }).getByRole('option', { name, exact: true }).click();
+  };
+  await chooseTool('Exposure');
+  const heading = page.getByRole('heading', { name: 'Exposure Actions by Edit Year (UTC)', exact: true });
+  await heading.waitFor();
+  assert.equal(params().get('e.tool'), 'exposure');
+  assert.equal(params().get('e.by'), 'none');
+  const singleTool = await readExplorerYearBars(page, 1);
+  assert.deepEqual(singleTool.years, breakdown.years);
+  assert.deepEqual(singleTool.series[0].data, exposure);
+  await page.reload();
+  await heading.waitFor();
+  assert.deepEqual(await readExplorerYearBars(page, 1), singleTool);
+
+  // One Exposure action on a 2020 capture occurred in 2021.
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click();
+  await button(dialog, 'Apply').click();
+  assert.equal(params().get('y'), '2020');
+  const captures2020 = await readExplorerYearBars(page, 1);
+  assert.deepEqual(captures2020.years, ['2020', '2021']);
+  assert.deepEqual(captures2020.series[0].data, [141, 1]);
+
+  await chooseTool('All tools');
+  await page.getByRole('heading', { name: 'Develop Actions by Edit Year (UTC)', exact: true }).waitFor();
+  assert.equal(params().has('e.tool'), false);
+  const allTools = await readExplorerYearBars(page, 1);
+  assert.deepEqual(allTools.years, captures2020.years);
+  assert.deepEqual(allTools.series[0].data, [420, 3]);
+});
+
+test('Explorer Calendar scrolls long cell details and starts the next cell at the top', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const days = ['2024-06-14', '2024-06-15'];
+    duckdbEngine.queryActivityCalendar = async () => days.map(date => ({
+      date, hour: null, count: 20, catalog_count: 20,
+    }));
+    duckdbEngine.queryActivityCalendarBreakdown = async () => days.flatMap(cell =>
+      Array.from({ length: 20 }, (_, i) => ({ cell, label: `Country ${i + 1}`, count: 1 })));
+  });
+  await button(page, 'Chart Type').click();
+  await page.getByPlaceholder('Search chart types...').fill('calendar');
+  await page.getByRole('option', { name: 'Calendar', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const first = card.getByRole('button', { name: /June 14, 2024, 20 photos/ });
+  const next = card.getByRole('button', { name: /June 15, 2024, 20 photos/ });
+  const tooltip = page.getByRole('tooltip');
+  await first.hover();
+  const list = tooltip.locator('dl');
+  await list.waitFor();
+  assert.equal(await list.locator('dd').count(), 20);
+  await list.hover();
+  await page.mouse.wheel(0, 300);
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"] dl')?.scrollTop > 0);
+  await next.hover();
+  await tooltip.getByText(/June 15, 2024/).waitFor();
+  assert.equal(await list.evaluate(el => el.scrollTop), 0);
+  await next.focus();
+  await page.keyboard.press('End');
+  assert.ok(await list.evaluate(el => el.scrollTop > 0));
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+});
+
+test('Explorer Calendar drills on the first tap with a breakdown active', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.by=country', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().tap();
+  await card.getByRole('table', { name: 'Country by hour' }).waitFor({ state: 'attached' });
+  const bars = await readCalendarBars(card);
+  assert.ok(bars.legend.length > 0);
+  assert.equal(await page.getByRole('tooltip').count(), 0);
+});
+
 test('Explorer clears search before closing and restores the selected highlight', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=table');
   const trigger = button(page, 'Chart Type');
@@ -390,6 +1040,11 @@ test('Explorer clears search before closing and restores the selected highlight'
   await search.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await listbox.waitFor({ state: 'hidden' });
+  const events = page.getByRole('group', { name: 'Event type' });
+  for (const name of ['Captures', 'Develop', 'Exports']) {
+    await button(events, name).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Tab');
+  }
   await button(page, 'Primary Dimension').and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
 
@@ -404,36 +1059,21 @@ test('Explorer clears search before closing and restores the selected highlight'
 test('tapping the mobile dropdown sheet backdrop does not click through to underlying controls', async t => {
   const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  const trigger = page.locator('#exp-chart-type');
-  await trigger.waitFor();
+  // Use adjacent controls so the second trigger sits behind the backdrop
+  // even when Event type adds a row below Chart Type.
+  const trigger = page.locator('#exp-x-dim');
   await trigger.evaluate(el => el.scrollIntoView({ block: 'start' }));
   await trigger.tap();
   const backdrop = page.locator('.sfd-sheet-backdrop');
-  await backdrop.waitFor({ state: 'visible' });
-  await page.locator('.sfd-sheet-backdrop .sfd-popover').waitFor({ state: 'visible' });
-  const target = await page.evaluate(() => {
-    const popoverRect = document.querySelector('.sfd-sheet-backdrop .sfd-popover')?.getBoundingClientRect();
-    const candidates = ['#exp-x-dim', '#exp-breakdown', '#exp-metric', '#exp-sort'];
-    for (const selector of candidates) {
-      const el = document.querySelector(selector);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      const outsidePopover = popoverRect && (
-        x < popoverRect.left || x > popoverRect.right ||
-        y < popoverRect.top || y > popoverRect.bottom
-      );
-      const inViewport = x >= 0 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight;
-      if (outsidePopover && inViewport &&
-          document.elementFromPoint(x, y)?.classList.contains('sfd-sheet-backdrop')) {
-        return { selector, x, y };
-      }
-    }
-    return null;
+  await backdrop.locator('.sfd-popover').waitFor();
+  const point = await page.locator('#exp-sort').evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    return { x, y, covered: document.elementFromPoint(x, y)?.matches('.sfd-sheet-backdrop') };
   });
-  assert.ok(target, 'expected an underlying Explorer dropdown trigger covered by .sfd-sheet-backdrop');
-  await page.touchscreen.tap(target.x, target.y);
+  assert.ok(point.covered, 'the sheet backdrop must cover the Sort Order trigger');
+  await page.touchscreen.tap(point.x, point.y);
   await backdrop.waitFor({ state: 'hidden' });
   await trigger.and(page.locator(':focus')).waitFor();
   assert.equal(await backdrop.count(), 0);
@@ -477,11 +1117,10 @@ test('the Dates picker never publishes an inverted range and supports exact cale
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
   const dialog = page.getByRole('dialog');
   const search = dialog.getByRole('textbox', { name: 'Search dates options' });
-  const startDate = page.getByLabel('Date Range Start date');
-  const endDate = page.getByLabel('Date Range End date');
+  const typeDates = dialog.getByRole('button', { name: 'Type a date or range' });
+  const dates = dialog.getByRole('textbox', { name: 'Date or range' });
   await search.and(page.locator(':focus')).waitFor();
-  assert.equal(await startDate.inputValue(), '2023-01-01');
-  assert.equal(await endDate.inputValue(), '2023-12-31');
+  await dialog.getByRole('button', { name: 'Choose dates, 2023' }).waitFor();
   // Cmd/Ctrl+click selects disjoint years without filling the gap.
   const multiMod = process.platform === 'darwin' ? 'Meta' : 'Control';
   await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click({ modifiers: [multiMod] });
@@ -530,17 +1169,17 @@ test('the Dates picker never publishes an inverted range and supports exact cale
   await dialog.getByRole('group', { name: 'Decades' }).getByRole('button', { name: '2020s', exact: true }).click();
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&y=2020-2029');
-  // Manual calendar date inputs remain at the top and reject inverted ranges.
+  // The single text field rejects inverted ranges.
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
-  await startDate.fill('2025-01-01');
-  await endDate.fill('2023-12-31');
+  await typeDates.click();
+  await dates.fill('2025-01-01..2023-12-31');
   await dialog.getByRole('button', { name: 'Apply', exact: true, disabled: true }).waitFor();
-  await startDate.fill('2022-01-01');
+  await dates.fill('2022-01-01..2023-12-31');
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&y=2022-2023');
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
-  await startDate.fill('2023-03-01');
-  await endDate.fill('2023-06-30');
+  await typeDates.click();
+  await dates.fill('2023-03-01..2023-06-30');
   await button(page, 'Apply').click();
   assert.equal(hash(page), '#/overview?sample=1&d=2023-03-01..2023-06-30');
   await page.goBack();
@@ -771,6 +1410,11 @@ for (const [dimension, title, filter] of [
       await page.waitForFunction(({ filter, selected }) =>
         new URLSearchParams(location.hash.split('?')[1]).get(filter) === selected, { filter, selected });
       assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), null);
+      const bar = page.getByRole('search', { name: 'Catalog filters' });
+      assert.equal(await bar.locator('.chip').count(), 0);
+      const label = dimension === 'keyword' ? 'Keyword' : 'Collection';
+      const summary = selected ? label + ': ' + selected : 'All ratings & tags';
+      assert.equal(await bar.locator('[data-filter-id="rating"] .sfd-trigger-label').textContent(), summary);
     }
 
     await button(page, `Open ${title} in Chart Explorer`).click();
@@ -2359,7 +3003,7 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   }
   const specs = controls.getByRole('button', { name: 'Lens Specs: All specs' });
   await specs.locator('.sfd-field-label').tap();
-  await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+  await page.getByText('Primary Focal Class (35mm equiv.)', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await specs.waitFor();
 });
@@ -2420,12 +3064,12 @@ test('Exposure retries on reopening and ignores a late result from a cancelled l
     };
   });
   await trigger.click();
-  await picker.getByText('Loading exposure ranges…').waitFor();
+  await picker.getByText('Loading exposure options…').waitFor();
   assert.equal(await picker.getByRole('checkbox').count(), 0);
   assert.equal(await button(picker, 'Apply').isDisabled(), true);
   await button(picker, 'Cancel').click();
   await trigger.click();
-  await picker.getByText('Could not load exposure ranges. Reopen the filter to try again.').waitFor();
+  await picker.getByText('Could not load exposure options. Reopen the filter to try again.').waitFor();
   assert.equal(await button(picker, 'Apply').isDisabled(), true);
   assert.equal(await button(picker, 'Clear filter').isDisabled(), true);
   await button(picker, 'Cancel').click();
@@ -2468,7 +3112,7 @@ test('Exposure edits a chart selection using the existing link and focal-length 
   assert.equal(params().get('iso'), label);
   assert.equal(params().get('fl35'), '50–69 mm');
   assert.equal(await page.getByRole('button', { name: /^Remove ISO:/ }).count(), 0);
-  await page.getByRole('button', { name: /^Remove Focal \(35mm\):/ }).waitFor();
+  await button(page, 'Lens Specs: 50–69 mm equiv.').waitFor();
 
   const picker = page.getByRole('dialog', { name: 'Exposure filter' });
   const iso = exposureGroup(picker, 'ISO');
@@ -2667,6 +3311,123 @@ test('a Media draft exposes formats that the applied video counts would hide', a
   assert.equal(await clock.isChecked(), false);
   await show.waitFor();
   assert.equal(hash(page), url);
+});
+
+test('a saved VIDEO selection can be narrowed to a recorded video extension', async t => {
+  const page = await start(t, '#/overview?sample=1&media=p,v&file=VIDEO');
+  await total(page, '132');
+  await button(page, 'Media: Photos + Videos · All video formats').click();
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const legacy = picker.getByRole('checkbox', { name: 'All video formats 132', exact: true });
+  await legacy.uncheck();
+  await picker.getByText('3,547 matching', { exact: true }).waitFor();
+  assert.equal(await legacy.isChecked(), false);
+  await picker.getByRole('checkbox', { name: 'MP4 132', exact: true }).check();
+  await button(picker, 'Apply').click();
+  await button(page, 'Media: Photos + Videos · MP4').waitFor();
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('file'), 'MP4');
+  await total(page, '132');
+});
+
+test('Media searches every shoot, combines it with a video format and clears just the shoot', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const shoots = picker.getByRole('radiogroup', { name: 'Shoots / Folders' });
+  await button(bar, 'Media: Photos only').click();
+  await picker.getByRole('radio', { name: /^Videos only/ }).check();
+  await picker.getByRole('checkbox', { name: 'MP4 132', exact: true }).check();
+  await picker.getByText('132 matching', { exact: true }).waitFor();
+  const more = button(shoots, 'Show more shoots / folders');
+  await more.waitFor();
+  const shown = await shoots.getByRole('radio').count();
+  await more.click();
+  assert.ok(await shoots.getByRole('radio').count() > shown);
+  const choice = shoots.getByRole('radio', { name: '2026.12 Munich 1', exact: true });
+  assert.equal(await choice.count(), 0);
+  await picker.getByRole('textbox').fill('2026.12 Munich');
+  await choice.check();
+  await picker.getByText('1 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  await total(page, '1');
+  const parameters = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(parameters().get('file'), 'MP4');
+  assert.equal(parameters().get('shoot'), '2026.12 Munich');
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await page.reload();
+  await total(page, '1');
+  await button(bar, 'Media: Videos only · MP4 · Shoot: 2026.12 Munich').click();
+  assert.ok(await choice.isChecked());
+  assert.equal(await shoots.getByRole('radio').count(), shown);
+  await shoots.getByRole('radio', { name: 'All shoots / folders' }).check();
+  await button(picker, 'Apply').click();
+  await total(page, '132');
+  await button(bar, 'Media: Videos only · MP4').waitFor();
+  assert.equal(parameters().has('shoot'), false);
+});
+
+test('Ratings & Tags combines a keyword and collection and restores a missing value', async t => {
+  const page = await start(t, '?perf=1#/overview?sample=1&kw=MissingKeyword');
+  await total(page, '0');
+  const tagQueries = () => page.evaluate(() => window.__lrstatPerf.getReport().queries
+    .map(q => q.name).filter(name => name === 'filterOpts:keywords' || name === 'filterOpts:collections'));
+  assert.deepEqual(await tagQueries(), []);
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
+  await button(bar, 'Ratings & Tags: Keyword: MissingKeyword').click();
+  await picker.getByRole('radio', { name: 'MissingKeyword (unavailable) 0', exact: true, checked: true }).waitFor();
+  const search = picker.getByRole('textbox');
+  await search.fill('golden hour');
+  await picker.getByRole('radio', { name: 'golden hour 342', exact: true }).check();
+  await search.fill('Travel Highlights');
+  await picker.getByRole('radio', { name: 'Travel Highlights', exact: true }).check();
+  await picker.getByText('12 matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  await total(page, '12');
+  assert.deepEqual((await tagQueries()).sort(), ['filterOpts:collections', 'filterOpts:keywords']);
+  const applied = button(bar, 'Ratings & Tags: Keyword: golden hour · Collection: Travel Highlights');
+  await applied.waitFor();
+  assert.equal(await bar.locator('.chip').count(), 0);
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('kw'), 'golden hour');
+  assert.equal(params.get('col'), 'Travel Highlights');
+  await applied.click();
+  await picker.getByRole('radio', { name: 'All keywords' }).check();
+  await button(picker, 'Apply').click();
+  await total(page, '132');
+  await button(bar, 'Ratings & Tags: Collection: Travel Highlights').waitFor();
+  await page.goBack();
+  await applied.waitFor();
+  await button(bar, 'Reset ratings & tags filter').click();
+  await total(page, '3,415');
+  assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('a failed tag lookup keeps ratings and the current keyword editable and retries on reopen', async t => {
+  const page = await start(t, '#/overview?sample=1&kw=golden+hour');
+  await total(page, '342');
+  await page.evaluate(async () => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryTagOptions.bind(db);
+    db.queryTagOptions = async () => {
+      db.queryTagOptions = query;
+      throw new Error('Simulated tag query failure');
+    };
+  });
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
+  await button(page, 'Ratings & Tags: Keyword: golden hour').click();
+  await picker.getByText('Could not load keywords and collections.', { exact: false }).waitFor();
+  await picker.getByRole('radio', { name: 'golden hour', exact: true, checked: true }).waitFor();
+  await picker.getByRole('checkbox', { name: /^5 ★/ }).check();
+  await button(picker, 'Apply').click();
+  const trigger = button(page, 'Ratings & Tags: 5 ★ · Keyword: golden hour');
+  await trigger.click();
+  await picker.getByRole('radiogroup', { name: 'Collections' }).waitFor();
+  await picker.getByRole('radio', { name: 'All keywords' }).check();
+  await button(picker, 'Apply').click();
+  await button(page, 'Ratings & Tags: 5 ★').waitFor();
+  assert.equal(hash(page), '#/overview?sample=1&r=5');
 });
 
 test('lens search includes zero counts and restores the preceding disclosure state', async t => {
@@ -2929,7 +3690,7 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   const controls = bar.locator('.filter-controls');
   const disclosure = bar.locator('.filter-disclosure');
   const reset = button(bar, 'Reset all filters');
-  const keyword = button(bar, 'Remove Keyword: MissingKeyword filter');
+  const keyword = button(bar, 'Ratings & Tags: Keyword: MissingKeyword');
   const warning = bar.getByText(/These camera exclusions have no effect/);
   const media = button(controls, 'Media: Photos + Videos · Clock resets');
   const focus = page.locator(':focus');
@@ -3011,7 +3772,7 @@ for (const width of [320, 1440]) {
     const show = button(actions, 'Show filters');
     const hide = button(actions, 'Hide filters');
     const disclosure = width === 320 ? show : hide;
-    await button(controls, 'Ratings: Picked').waitFor();
+    await button(controls, 'Ratings & Tags: Picked').waitFor();
     await disclosure.waitFor();
     assert.equal(await pin.getAttribute('aria-pressed'), 'true');
     const [resetBox, pinBox, disclosureBox] = await Promise.all(
@@ -3107,12 +3868,12 @@ for (const width of [320, 1440]) {
     assert.equal(hash(page), applied);
 
     if (width === 320) {
-      await button(controls, 'Ratings: Picked').tap();
-      const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+      await button(controls, 'Ratings & Tags: Picked').tap();
+      const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
       await button(picker, 'Clear filter').tap();
       await button(picker, 'Apply').tap();
       await total(page, '3,415');
-      await button(controls, 'Ratings: All ratings').and(page.locator(':focus')).waitFor();
+      await button(controls, 'Ratings & Tags: All ratings & tags').and(page.locator(':focus')).waitFor();
       assert.equal(hash(page), '#/overview?sample=1');
       await hide.tap();
     } else {
@@ -3143,14 +3904,13 @@ for (const width of [320, 1440]) {
 test('pinned filters open on hover and let the pointer reach the picker without losing the chart', async t => {
   const page = await start(t, '#/overview?sample=1&fl35=50%E2%80%9369+mm&pick=picked');
   const bar = page.getByRole('search', { name: 'Catalog filters' });
-  const chip = button(bar, 'Remove Focal (35mm): 50–69 mm filter');
-  await chip.waitFor();
+  await button(bar, 'Lens Specs: 50–69 mm equiv.').waitFor();
   const row = bar.locator('.filter-summary');
   const pin = button(bar, 'Pin filter summary');
   const naturalPinTop = (await pin.boundingBox()).y;
-  const rating = button(bar, 'Ratings: All ratings');
-  const pickedRating = button(bar, 'Ratings: Picked');
-  const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+  const rating = button(bar, 'Ratings & Tags: All ratings & tags');
+  const pickedRating = button(bar, 'Ratings & Tags: Picked');
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
   const show = button(bar, 'Show filters');
   await page.mouse.move(1, 1);
   await page.evaluate(() => window.scrollTo(0, 800));
@@ -3164,17 +3924,17 @@ test('pinned filters open on hover and let the pointer reach the picker without 
   await show.waitFor();
   await pickedRating.waitFor({ state: 'hidden' });
   await row.hover();
-  await button(bar, 'Reset ratings filter').click();
+  await button(bar, 'Reset ratings & tags filter').click();
   await rating.waitFor();
   assert.doesNotMatch(hash(page), /pick=/);
   await page.mouse.move(1, 1);
   await show.waitFor();
   await rating.waitFor({ state: 'hidden' });
   await row.hover();
-  await chip.click();
+  await button(bar, 'Reset lens specs filter').click();
   await total(page, '3,415');
   assert.equal(hash(page), '#/overview?sample=1');
-  assert.equal(await cardTop(), before, 'removing the final chip keeps the chart in place');
+  assert.equal(await cardTop(), before, 'clearing the final filter keeps the chart in place');
   await row.hover();
   await rating.click();
   const picked = picker.getByRole('checkbox', { name: /^Picked/ });
@@ -3202,7 +3962,7 @@ test('pinned filters open on hover and let the pointer reach the picker without 
   assert.ok(Math.abs((await pin.boundingBox()).y - floatingPinTop - 4) <= 1);
   await page.evaluate(() => window.scrollTo(0, 0));
   await button(bar, 'Hide filters').waitFor();
-  await button(bar, 'Ratings: Picked').waitFor();
+  await button(bar, 'Ratings & Tags: Picked').waitFor();
 });
 
 test('hidden pinned filters ignore hover and open on demand without changing the inline layout', async t => {
@@ -3211,7 +3971,7 @@ test('hidden pinned filters ignore hover and open on demand without changing the
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const show = button(bar, 'Show filters');
   const hide = button(bar, 'Hide filters');
-  const rating = button(bar, 'Ratings: All ratings');
+  const rating = button(bar, 'Ratings & Tags: All ratings & tags');
   await hide.click();
   await page.evaluate(() => window.scrollTo(0, 800));
   const row = bar.locator('.filter-summary[data-docked="true"]');
@@ -3225,7 +3985,7 @@ test('hidden pinned filters ignore hover and open on demand without changing the
   const scrollY = await page.evaluate(() => window.scrollY);
   await show.click();
   await rating.click();
-  const picker = page.getByRole('dialog', { name: 'Ratings filter' });
+  const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
   await picker.waitFor();
   await page.keyboard.press('Escape');
   await picker.waitFor({ state: 'hidden' });
@@ -3491,9 +4251,9 @@ test('phone filters preserve the draft, active order, focus and history', async 
   assert.equal(await disclosure.innerText(), 'Hide');
   assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
   assert.equal(await bar.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
-  const ratings = page.getByRole('dialog', { name: 'Ratings filter' });
-  const rating = summary => button(bar, 'Ratings: ' + summary);
-  await rating('All ratings').tap();
+  const ratings = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
+  const rating = summary => button(bar, 'Ratings & Tags: ' + summary);
+  await rating('All ratings & tags').tap();
   await ratings.getByRole('checkbox', { name: /^Picked/ }).check();
   assert.equal(await bar.locator('.filter-bar-count').count(), 0);
   assert.doesNotMatch(hash(page), /pick=/);
@@ -3601,17 +4361,19 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await page.setViewportSize({ width: 320, height: 844 });
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const labels = () => bar.locator('.sfd-box:visible').evaluateAll(boxes => boxes.map(box => box.dataset.filterId));
-  await bar.getByText('5 active', { exact: true }).waitFor();
+  await bar.getByText('4 active', { exact: true }).waitFor();
   assert.deepEqual(await labels(), ['camera', 'lens-specs', 'rating', 'media']);
   await button(bar, 'Camera Models: All cameras · 1 excluded').waitFor();
   await button(bar, 'Lens Specs: No specs (0)').waitFor();
-  await button(bar, 'Ratings: Picked').waitFor();
+  await button(bar, 'Ratings & Tags: Picked · Keyword: ' + keyword).waitFor();
   const media = button(bar, 'Media: Photos + Videos · Virtual copies · Clock resets');
   await media.waitFor();
   assert.match(await media.getAttribute('title'), /Photos \+ Videos · Virtual copies · Clock resets/);
-  await button(bar, 'Remove Exclude camera · ' + camera + ' filter').waitFor();
-  await button(bar, 'Remove Keyword: ' + keyword + ' filter').waitFor();
-  assert.equal(await bar.locator('.chip').count(), 2);
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await button(bar, 'Camera Models: All cameras · 1 excluded').press('Enter');
+  const gear = page.getByRole('dialog', { name: 'Camera Models filter' });
+  await button(gear, 'Undo exclusion of ' + camera + ' (unavailable)').waitFor();
+  await page.keyboard.press('Escape');
   await bar.getByText(/These camera exclusions have no effect/).waitFor();
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -3642,8 +4404,7 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   await longTrigger.and(page.locator(':focus')).waitFor();
 
   await page.evaluate(() => { location.hash = '#/overview?sample=1&media=p,vc&invdate=1'; });
-  await button(bar, 'Remove Include invalid dates filter').waitFor();
-  const photosWithCopies = button(bar, 'Media: Photos only · Virtual copies');
+  const photosWithCopies = button(bar, 'Media: Photos only · Virtual copies · Invalid dates');
   await photosWithCopies.waitFor();
   assert.deepEqual(await labels(), ['media']);
   assert.equal(await button(bar, 'Reset all filters').getAttribute('aria-disabled'), 'false');
@@ -3651,9 +4412,16 @@ test('phone filters keep exclusions, empty matches and chart selections visible'
   const picker = page.getByRole('dialog', { name: 'Media filter' });
   await picker.getByRole('checkbox', { name: /^Include virtual copies/, checked: true }).uncheck();
   await button(picker, 'Apply').press('Enter');
+  const withInvalidDates = button(bar, 'Media: Invalid dates');
+  await withInvalidDates.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await labels(), ['media']);
+  assert.equal(hash(page), '#/overview?sample=1&invdate=1');
+  await withInvalidDates.press('Enter');
+  await picker.getByRole('checkbox', { name: /^Include invalid dates/, checked: true }).uncheck();
+  await button(picker, 'Apply').press('Enter');
   await button(bar, 'Show filters').and(page.locator(':focus')).waitFor();
   assert.deepEqual(await labels(), ['years', 'camera']);
-  assert.equal(hash(page), '#/overview?sample=1&invdate=1');
+  assert.equal(hash(page), '#/overview?sample=1');
 });
 
 test('a lens class and a covered band have different labels, totals and links', async t => {
@@ -3666,12 +4434,142 @@ test('a lens class and a covered band have different labels, totals and links', 
     assert.equal(await trigger.locator('.sfd-field-label').innerText(), 'Lens Specs');
     assert.equal(await trigger.locator('.sfd-trigger-label').innerText(), prefix + ' ' + band);
     await trigger.press('Enter');
-    await page.getByText('Primary Focal Class', { exact: true }).waitFor();
+    await page.getByText('Primary Focal Class (35mm equiv.)', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await button(page, 'Reset lens specs filter').click();
     await total(page, '3,415');
     assert.doesNotMatch(hash(page), /lfocal=|lcov=/);
   }
+});
+
+test('Lens Specs edits 35mm ranges and clears an actual focal length independently', async t => {
+  const range = '50–69 mm';
+  const params = new URLSearchParams({ sample: '1', fl: range, fl35: range });
+  const page = await start(t, '#/overview?' + params);
+  const picker = page.getByRole('dialog', { name: 'Lens Specs filter' });
+  const ranges = picker.getByRole('group', { name: 'Primary Focal Class (35mm equiv.)' });
+  const actual = picker.getByRole('group', { name: 'Actual Focal Length' });
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  await button(bar, 'Lens Specs: 50–69 mm equiv. · Actual 50–69 mm').click();
+  await countedCheckbox(ranges, range).waitFor();
+  assert.equal(await countedCheckbox(ranges, range).isChecked(), true);
+  await actual.getByRole('checkbox', { name: range, exact: true }).uncheck();
+  await countedCheckbox(ranges, '35–49 mm').check();
+  await button(picker, 'Apply').click();
+  await button(bar, 'Lens Specs: 2 equiv. ranges').waitFor();
+  const applied = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(applied.get('fl'), null);
+  assert.equal(applied.get('fl35'), '35–49 mm,50–69 mm');
+  assert.equal(await bar.locator('.chip').count(), 0);
+  await button(bar, 'Lens Specs: 2 equiv. ranges').click();
+  await ranges.waitFor();
+  assert.equal(await actual.count(), 0);
+});
+
+for (const [name, heading, heatmap] of [
+  ['focal length chart', /by Focal Length \(35mm\)$/, false],
+  ['focal length heatmap', /^Focal Length \(35mm\) × Aperture Heatmap$/, true],
+]) {
+  test(`Gear ${name} applies its 35mm range in Lens Specs`, async t => {
+    const page = await start(t, '#/gear?sample=1');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1440, height: 920 });
+    const plot = page.locator('section.card')
+      .filter({ has: page.getByRole('heading', { name: heading }) })
+      .locator('.chart-host');
+    await plot.scrollIntoViewIfNeeded();
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    const host = await plot.elementHandle();
+    const hit = await page.waitForFunction(({ host, core: { echarts }, heatmap }) => {
+      const chart = echarts.getInstanceByDom(host);
+      const option = chart?.getOption();
+      const data = option?.series?.[0]?.data;
+      if (!data?.length || host.style.opacity !== '1' || !chart.getZr().animation.isFinished()) return false;
+
+      let column, row, count;
+      if (heatmap) {
+        const cells = data.map(item => item.value ?? item);
+        [column, row, count] = cells.reduce((largest, cell) => cell[2] > largest[2] ? cell : largest);
+      } else {
+        count = Math.max(...data);
+        column = data.indexOf(count);
+        row = count / 2;
+      }
+      if (!(count > 0)) return false;
+      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [column, row]);
+      return {
+        x, y, count,
+        focalLength: option.xAxis[0].data[column],
+        aperture: heatmap ? option.yAxis[0].data[row] : null,
+      };
+    }, { host, core, heatmap });
+    const { x, y, count, focalLength, aperture } = await hit.jsonValue();
+    await hit.dispose();
+    await host.dispose();
+    await core.dispose();
+
+    await plot.click({ position: { x, y } });
+    const filters = urlHash => new URLSearchParams(urlHash.split('?')[1]);
+    await page.waitForURL(url => filters(url.hash).get('fl35') === focalLength);
+    assert.equal(filters(hash(page)).get('ap'), aperture);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const bar = page.getByRole('search', { name: 'Catalog filters' });
+    const countLabel = count.toLocaleString('en-US');
+    await bar.locator('.filter-summary-count').getByText(new RegExp(`^${countLabel} of `)).waitFor();
+    await button(bar, `Lens Specs: ${focalLength} equiv.`).click();
+    const lens = page.getByRole('dialog', { name: 'Lens Specs filter' });
+    await lens.getByRole('checkbox', {
+      name: `${focalLength} ${countLabel}`, exact: true, checked: true,
+    }).waitFor();
+    await button(lens, 'Cancel').click();
+
+    if (heatmap) {
+      const exposure = page.getByRole('dialog', { name: 'Exposure filter' });
+      await button(bar, `Exposure: ${aperture}`).click();
+      const selected = countedCheckbox(exposureGroup(exposure, 'Shot Aperture'), aperture);
+      await selected.waitFor();
+      assert.equal(await selected.isChecked(), true);
+      await button(exposure, 'Cancel').click();
+
+      await button(bar, 'Reset lens specs filter').click();
+      await page.waitForURL(url => !filters(url.hash).has('fl35'));
+      assert.equal(filters(hash(page)).get('ap'), aperture);
+    }
+  });
+}
+
+test('Edit style keeps legacy single selections editable and intersects styles', async t => {
+  const url = '#/overview?sample=1&feat=hdr_edit';
+  const page = await start(t, url);
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const picker = page.getByRole('dialog', { name: 'Edits filter' });
+  const style = picker.getByRole('group', { name: 'Edit style' });
+  const hdr = style.getByRole('checkbox', { name: /^HDR Edit/ });
+  const bw = style.getByRole('checkbox', { name: /^B&W/ });
+  const trigger = button(bar, 'Edits: HDR Edit');
+  await trigger.click();
+  assert.equal(await picker.getByRole('checkbox', { name: /^HDR Edit/ }).count(), 1);
+  assert.equal(await hdr.isChecked(), true);
+  await button(picker, 'Apply').click();
+  assert.equal(hash(page), url);
+
+  await trigger.click();
+  await countedCheckbox(style, 'B&W').waitFor();
+  const count = (await bw.locator('..').locator('.sfd-count').innerText()).trim();
+  await bw.check();
+  await picker.getByText(count + ' matching', { exact: true }).waitFor();
+  await button(picker, 'Apply').click();
+  const applied = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(applied.get('feat'), 'hdr_edit');
+  assert.equal(applied.get('bw'), '1');
+  await total(page, count);
+  assert.equal(await bar.locator('.chip').count(), 0);
+
+  await button(bar, 'Edits: HDR Edit · B&W').click();
+  await hdr.uncheck();
+  await button(picker, 'Apply').click();
+  await button(bar, 'Edits: B&W').waitFor();
+  assert.equal(hash(page), '#/overview?sample=1&bw=1');
 });
 
 test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {
@@ -4081,10 +4979,11 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   for (const width of [1440, 1021, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await checkFit(width);
-    const x = await primary.boundingBox();
-    const series = await breakdown.boundingBox();
+    // Both rectangles must come from the same frame while presets reflow.
+    const [x, series] = await settings.evaluate(el => ['.explorer-primary', '.explorer-breakdown']
+      .map(selector => el.querySelector(selector).getBoundingClientRect().toJSON()));
     if (width === 768) assert.ok(x.x + x.width < series.x, 'the tablet layout has two columns');
-    else assert.ok(x.y + x.height <= series.y, 'the primary controls precede the breakdown');
+    else assert.ok(x.y + x.height <= series.y, `the primary controls precede the breakdown at ${width}px`);
   }
 
   const choose = async (id, name) => {

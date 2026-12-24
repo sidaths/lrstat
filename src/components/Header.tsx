@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import type { CloudAccount } from '../lib/cloudStorage/types';
 import type { CloudAuthStatus } from '../lib/cloudStorage/useCloudStorage';
+import { formatBytes } from '../lib/snapshotMeta';
 import { nextThemePreference } from '../lib/theme';
 import { BrandLogo } from './BrandLogo';
 import { CloudAvatar } from './CloudAvatar';
@@ -423,9 +424,7 @@ export function Header({
                     <Download size={15} aria-hidden="true" />
                     <span>
                       Download <code>.lrstat</code>
-                      {metadata?.parquetBytes
-                        ? ` (${(metadata.parquetBytes / (1024 * 1024)).toFixed(1)} MB)`
-                        : ''}
+                      {metadata.parquetBytes ? ` (${formatBytes(metadata.parquetBytes)})` : ''}
                     </span>
                   </button>
                 )}

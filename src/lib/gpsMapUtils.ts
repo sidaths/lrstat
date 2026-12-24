@@ -1,4 +1,4 @@
-import { CAPTURE_DAY_FORMAT, parseIsoDate } from './dateFilters';
+import { CAPTURE_DAY_FORMAT, CAPTURE_DAY_MONTH_FORMAT, CAPTURE_MONTH_FORMAT, parseIsoDate } from './dateFilters';
 import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { GpsPointRow, GpsViewportBounds } from './duckdbEngine';
 import type { CountryFeature, WorldGeoJson } from './geoLookup';
@@ -537,17 +537,6 @@ export function formatBoundsShort(bounds: GpsViewportBounds): string {
   return `${formatLatEdge(bounds.minLat, decimals)}–${formatLatEdge(bounds.maxLat, decimals)}, ${formatLonEdge(bounds.minLon, decimals)}–${formatLonEdge(bounds.maxLon, decimals)}`;
 }
 
-const GPS_DATE_DAY_MONTH_FMT = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  timeZone: 'UTC',
-});
-const GPS_DATE_MONTH_YEAR_FMT = new Intl.DateTimeFormat('en-GB', {
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-
 /**
  * Formats a `YYYY-MM-DD` date span concisely for the Clusters map subtitle.
  */
@@ -569,9 +558,9 @@ export function formatGpsDateRange(
     if (from.getUTCMonth() === to.getUTCMonth()) {
       return `${from.getUTCDate()}–${CAPTURE_DAY_FORMAT.format(to)}`;
     }
-    return `${GPS_DATE_DAY_MONTH_FMT.format(from)} – ${CAPTURE_DAY_FORMAT.format(to)}`;
+    return `${CAPTURE_DAY_MONTH_FORMAT.format(from)} – ${CAPTURE_DAY_FORMAT.format(to)}`;
   }
-  return `${GPS_DATE_MONTH_YEAR_FMT.format(from)} – ${GPS_DATE_MONTH_YEAR_FMT.format(to)}`;
+  return `${CAPTURE_MONTH_FORMAT.format(from)} – ${CAPTURE_MONTH_FORMAT.format(to)}`;
 }
 
 /**

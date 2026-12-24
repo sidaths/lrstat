@@ -1,13 +1,25 @@
-import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite.mjs';
-import sqliteWasmUrl from 'wa-sqlite/dist/wa-sqlite.wasm?url';
-import * as SQLite from 'wa-sqlite/src/sqlite-api.js';
+import * as SQLite from '@journeyapps/wa-sqlite';
+import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
+import sqliteWasmUrl from '@journeyapps/wa-sqlite/dist/wa-sqlite.wasm?url';
 import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
-import { formatBytes } from '../lib/snapshotMeta';
 import { preloadCountryLookup } from '../lib/geoLookup';
-import { buildMainPhotoQuery, type DevelopColumnAvailability } from './lrcatProjection';
-import { LOOKUP_QUERIES, normalizeCatalogRow, type CatalogLookups } from './lrcatSql';
+import {
+  buildMainPhotoQuery,
+  columnIndex,
+  DEVELOP_HISTORY_COLUMNS,
+  DEVELOP_HISTORY_SQL,
+  DEVELOP_HISTORY_TABLE,
+  type CatalogColumnAvailability,
+} from './lrcatProjection';
+import { createDevelopHistoryAccumulator } from './developHistory';
+import { createXmpQueue } from './xmpQueue';
+import type { NormalizedPhotoRow } from './photoSchema';
+import { createXmpReader, XMP_TABLE } from './xmpReader';
+import { LOOKUP_QUERIES, normalizeCatalogRow, parseVideoDuration, type CatalogLookups } from './lrcatSql';
 import type { IngestProgress } from '../types/photo';
+
+type SQLiteApi = ReturnType<typeof SQLite.Factory>;
 
 export interface IngestWorkerRequest {
   type: 'ingest';
@@ -38,7 +50,7 @@ function postProgress(progress: IngestProgress): void {
 }
 
 async function queryRows(
-  sqlite3: SQLite.SQLiteAPI,
+  sqlite3: SQLiteApi,
   db: number,
   sql: string
 ): Promise<unknown[][]> {
@@ -57,84 +69,117 @@ async function queryRows(
 }
 
 async function tableExists(
-  sqlite3: SQLite.SQLiteAPI,
+  sqlite3: SQLiteApi,
   db: number,
   tableName: string
 ): Promise<boolean> {
   const rows = await queryRows(
     sqlite3,
     db,
-    `SELECT 1 FROM sqlite_master WHERE type='table' AND name='${tableName}' LIMIT 1`
+    `SELECT 1 FROM sqlite_master WHERE type='table' AND name='${tableName}' COLLATE NOCASE LIMIT 1`
   );
   return rows.length > 0;
 }
 
-async function getDevelopColumns(
-  sqlite3: SQLite.SQLiteAPI,
+async function columnNames(sqlite3: SQLiteApi, db: number, table: string) {
+  const rows = await queryRows(sqlite3, db, `PRAGMA table_info(${table})`);
+  return new Set(rows.map(row => String(row[1]).toLowerCase()));
+}
+
+async function getCatalogColumns(
+  sqlite3: SQLiteApi,
   db: number
-): Promise<DevelopColumnAvailability> {
-  const hasTable = await tableExists(sqlite3, db, 'Adobe_imageDevelopSettings');
-  const hasDngMetadataTable = await tableExists(sqlite3, db, 'AgHarvestedDNGMetadata');
-  const hasDevelopAdditionalTable = await tableExists(
-    sqlite3,
-    db,
-    'AgDevelopAdditionalMetadata'
-  );
-  const hasExifTable = await tableExists(sqlite3, db, 'AgHarvestedExifMetadata');
+): Promise<CatalogColumnAvailability> {
+  const devNames = await columnNames(sqlite3, db, 'Adobe_imageDevelopSettings');
+  const dngNames = await columnNames(sqlite3, db, 'AgHarvestedDNGMetadata');
+  const damNames = await columnNames(sqlite3, db, 'AgDevelopAdditionalMetadata');
+  const exifNames = await columnNames(sqlite3, db, 'AgHarvestedExifMetadata');
+  const imageNames = await columnNames(sqlite3, db, 'Adobe_images');
+  const fileNames = await columnNames(sqlite3, db, 'AgLibraryFile');
+  const assetNames = await columnNames(sqlite3, db, 'AgLibraryFileAssetMetadata');
+  const attributeNames = await columnNames(sqlite3, db, 'AgLibraryImageAttributes');
+  const xmpNames = await columnNames(sqlite3, db, XMP_TABLE);
+  // Incremental I/O requires an ordinary rowid table and an unshadowed key.
+  const hasXmp = xmpNames.has('image') && xmpNames.has('xmp') && !xmpNames.has('_rowid_') &&
+    (await queryRows(sqlite3, db, `SELECT 1 FROM pragma_table_list
+      WHERE schema = 'main' AND name = '${XMP_TABLE}' COLLATE NOCASE AND type = 'table' AND wr = 0`)).length > 0;
 
-  const devNames = new Set<string>();
-  if (hasTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(Adobe_imageDevelopSettings)');
-    for (const r of cols) devNames.add(String(r[1]));
-  }
-
-  const dngNames = new Set<string>();
-  if (hasDngMetadataTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgHarvestedDNGMetadata)');
-    for (const r of cols) dngNames.add(String(r[1]));
-  }
-
-  const damNames = new Set<string>();
-  if (hasDevelopAdditionalTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgDevelopAdditionalMetadata)');
-    for (const r of cols) damNames.add(String(r[1]));
-  }
-
-  const exifNames = new Set<string>();
-  if (hasExifTable) {
-    const cols = await queryRows(sqlite3, db, 'PRAGMA table_info(AgHarvestedExifMetadata)');
-    for (const r of cols) exifNames.add(String(r[1]));
-  }
-  const focalLength35mmCol = exifNames.has('focalLengthIn35mmFilm')
+  const focalLength35mmCol = exifNames.has('focallengthin35mmfilm')
     ? 'focalLengthIn35mmFilm'
-    : exifNames.has('focalLength35mm')
+    : exifNames.has('focallength35mm')
       ? 'focalLength35mm'
       : null;
 
   return {
-    hasTable,
-    hasDevelopAdjustmentsEx: devNames.has('hasDevelopAdjustmentsEx'),
+    hasTable: devNames.has('id_local') && imageNames.has('developsettingsidcache'),
+    hasDevelopAdjustmentsEx: devNames.has('hasdevelopadjustmentsex'),
     hasGrayscale: devNames.has('grayscale'),
-    hasIsHdrEditMode: devNames.has('isHdrEditMode'),
-    hasMasks: devNames.has('hasMasks'),
-    hasAIMasks: devNames.has('hasAIMasks'),
-    hasLensBlur: devNames.has('hasLensBlur'),
-    hasPointColor: devNames.has('hasPointColor'),
-    hasRetouch: devNames.has('hasRetouch'),
-    hasProfileCorrections: devNames.has('profileCorrections'),
-    hasRemoveChromaticAberration: devNames.has('removeChromaticAberration'),
-    hasProcessVersion: devNames.has('processVersion'),
-    hasWhiteBalance: devNames.has('whiteBalance'),
-    hasAiEditStatus: devNames.has('aiEditStatus'),
-    hasCroppedWidth: devNames.has('croppedWidth'),
-    hasCroppedHeight: devNames.has('croppedHeight'),
-    hasDngMetadataTable,
-    hasDngIsHdr: dngNames.has('isHDR'),
-    hasDngIsPano: dngNames.has('isPano'),
-    hasDevelopAdditionalTable,
-    hasEnhanceCol: damNames.has('hasEnhance'),
+    hasIsHdrEditMode: devNames.has('ishdreditmode'),
+    hasMasks: devNames.has('hasmasks'),
+    hasMaskTypeStatus: devNames.has('masktypestatus'),
+    hasDevelopSettingsText: devNames.has('text'),
+    hasAIMasks: devNames.has('hasaimasks'),
+    hasLensBlur: devNames.has('haslensblur'),
+    hasPointColor: devNames.has('haspointcolor'),
+    hasRetouch: devNames.has('hasretouch'),
+    hasProfileCorrections: devNames.has('profilecorrections'),
+    hasRemoveChromaticAberration: devNames.has('removechromaticaberration'),
+    hasProcessVersion: devNames.has('processversion'),
+    hasWhiteBalance: devNames.has('whitebalance'),
+    hasAiEditStatus: devNames.has('aieditstatus'),
+    hasCroppedWidth: devNames.has('croppedwidth'),
+    hasCroppedHeight: devNames.has('croppedheight'),
+    hasDngMetadataTable: dngNames.has('image'),
+    hasDngIsHdr: dngNames.has('ishdr'),
+    hasDngIsPano: dngNames.has('ispano'),
+    hasDevelopAdditionalTable: damNames.has('image'),
+    hasEnhanceCol: damNames.has('hasenhance'),
     focalLength35mmCol,
+    hasOrientation: imageNames.has('orientation'),
+    hasSourceFileId: imageNames.has('rootfile'),
+    hasFileFolder: fileNames.has('id_local') && fileNames.has('folder'),
+    hasBaseName: fileNames.has('id_local') && fileNames.has('basename'),
+    hasFileExtension: fileNames.has('id_local') && fileNames.has('extension'),
+    hasImportHash: fileNames.has('id_local') && fileNames.has('importhash'),
+    hasAssetFileSize: assetNames.has('fileid') && assetNames.has('filesize'),
+    hasLastExportTimestamp: attributeNames.has('image') && attributeNames.has('lastexporttimestamp'),
+    hasXmp,
   };
+}
+
+async function loadDevelopHistory(sqlite3: SQLiteApi, db: number, totalRows: number) {
+  if (!await tableExists(sqlite3, db, DEVELOP_HISTORY_TABLE)) return null;
+  const columns = await columnNames(sqlite3, db, DEVELOP_HISTORY_TABLE);
+  if (!DEVELOP_HISTORY_COLUMNS.every(column => columns.has(column))) return null;
+
+  postProgress({
+    stage: 'reading_lookups',
+    percent: null,
+    message: 'Summarizing Develop history…',
+    totalRows,
+  });
+  const history = createDevelopHistoryAccumulator();
+  let steps = 0;
+  for await (const stmt of sqlite3.statements(db, DEVELOP_HISTORY_SQL)) {
+    while ((await sqlite3.step(stmt)) === SQLite.SQLITE_ROW) {
+      history.append(
+        Number(sqlite3.column(stmt, 0)),
+        sqlite3.column(stmt, 1),
+        sqlite3.column(stmt, 2),
+        sqlite3.column(stmt, 3) === 1
+      );
+      if (++steps % 50000 === 0) {
+        postProgress({
+          stage: 'reading_lookups',
+          percent: null,
+          message: `Summarized ${steps.toLocaleString()} Develop steps…`,
+          totalRows,
+        });
+      }
+    }
+  }
+  history.finish();
+  return history;
 }
 
 function toStringMap(rows: unknown[][]): Map<number, string> {
@@ -148,7 +193,7 @@ function toStringMap(rows: unknown[][]): Map<number, string> {
 }
 
 async function loadCatalogLookups(
-  sqlite3: SQLite.SQLiteAPI,
+  sqlite3: SQLiteApi,
   db: number
 ): Promise<CatalogLookups> {
   const cameras = await queryRows(sqlite3, db, LOOKUP_QUERIES.cameras);
@@ -221,10 +266,9 @@ async function loadCatalogLookups(
   const videoDurationsByImage = new Map<number, number>();
   if (await tableExists(sqlite3, db, 'AgVideoInfo')) {
     const vidRows = await queryRows(sqlite3, db, LOOKUP_QUERIES.videoDurations);
-    for (const r of vidRows) {
-      if (r[1] !== null && r[1] !== undefined) {
-        videoDurationsByImage.set(Number(r[0]), Number(r[1]));
-      }
+    for (const [image, duration] of vidRows) {
+      const seconds = parseVideoDuration(duration);
+      if (seconds !== null) videoDurationsByImage.set(Number(image), seconds);
     }
   }
 
@@ -250,8 +294,8 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
   const startedAt = performance.now();
   postProgress({
     stage: 'opening',
-    percent: 5,
-    message: `Opening ${file.name} (${formatBytes(file.size)}) read-only...`,
+    percent: null,
+    message: 'Opening the Lightroom database read-only…',
   });
 
   const module = await SQLiteESMFactory({
@@ -261,10 +305,12 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
 
   const reader = new FileReaderSync();
   const catalogName = 'catalog.lrcat';
-  const vfs = new FileSliceVfs(file, reader, catalogName);
+  const vfs = new FileSliceVfs(module, file, reader, catalogName);
   sqlite3.vfs_register(vfs, true);
 
   let db: number | null = null;
+  let queue: ReturnType<typeof createXmpQueue> | undefined;
+  let xmp: ReturnType<typeof createXmpReader> | undefined;
   try {
     db = await sqlite3.open_v2(catalogName, SQLite.SQLITE_OPEN_READONLY, vfs.name);
     await sqlite3.exec(db, 'PRAGMA temp_store = MEMORY;');
@@ -282,34 +328,40 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       }
     }
 
+    postProgress({ stage: 'opening', percent: null, message: 'Counting catalog items…' });
     const countRows = await queryRows(sqlite3, db, 'SELECT COUNT(*) FROM Adobe_images');
     const totalRows = Number(countRows[0]?.[0] ?? 0);
 
     postProgress({
       stage: 'reading_lookups',
-      percent: 18,
-      message: `Reading camera, lens, location, keyword, and collection lookups (${totalRows.toLocaleString()} items)...`,
+      percent: null,
+      message: 'Reading gear, location, keyword and collection tables…',
       totalRows,
     });
 
     const lookups = await loadCatalogLookups(sqlite3, db);
-    const devCols = await getDevelopColumns(sqlite3, db);
-    const mainSql = buildMainPhotoQuery(devCols);
+    const catalogColumns = await getCatalogColumns(sqlite3, db);
+    const mainSql = buildMainPhotoQuery(catalogColumns);
+    if (catalogColumns.hasXmp) xmp = createXmpReader(module, db);
+    let history = await loadDevelopHistory(sqlite3, db, totalRows);
 
     if (enableOfflineGps) {
       postProgress({
         stage: 'reading_lookups',
-        percent: 28,
-        message: 'Loading offline 10m world country boundaries...',
+        percent: null,
+        message: 'Loading offline country boundaries…',
         totalRows,
       });
       await preloadCountryLookup();
     }
 
+    const scanMessage = xmp
+      ? 'Reading photo and video metadata, including XMP…'
+      : 'Reading photo and video metadata…';
     postProgress({
       stage: 'querying_photos',
-      percent: 32,
-      message: 'Streaming metadata from Lightroom catalog B-tree pages...',
+      percent: totalRows > 0 ? 0 : null,
+      message: scanMessage,
       rowsProcessed: 0,
       totalRows,
     });
@@ -321,7 +373,47 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     let withGpsCount = 0;
     let lightroomLocationCount = 0;
     let offlineGpsFilled = 0;
+    const scanStartedAt = performance.now();
+    let lastReport = scanStartedAt;
+    let nextReportCheck = 256;
+    let timedPhotos = 0;
+    let editSeconds = 0;
 
+    function append(rec: NormalizedPhotoRow) {
+      arrowAcc.append(rec);
+      idx++;
+      if (rec.is_video) videoCount++;
+      else photoCount++;
+      if (rec.has_gps) withGpsCount++;
+      if (rec.location_source === 'lightroom') lightroomLocationCount++;
+      else if (rec.location_source !== 'none') offlineGpsFilled++;
+
+      // Use the existing per-photo estimate, including virtual copies in
+      // the scan. Dashboard filters apply only after publication.
+      if (rec.develop_history_seconds_120 !== null) {
+        timedPhotos++;
+        editSeconds += rec.develop_history_seconds_120;
+      }
+      if (idx >= nextReportCheck) {
+        nextReportCheck = idx + 256;
+        const now = performance.now();
+        if (now - lastReport >= 500) {
+          lastReport = now;
+          postProgress({
+            stage: 'querying_photos',
+            percent: totalRows > 0 ? Math.min(100, idx / totalRows * 100) : null,
+            message: scanMessage,
+            rowsProcessed: idx,
+            totalRows,
+            scanElapsedMs: now - scanStartedAt,
+            editEstimate: timedPhotos ? { photos: timedPhotos, seconds: editSeconds } : undefined,
+            scanStats: { photoCount, videoCount, withGpsCount },
+          });
+        }
+      }
+    }
+
+    if (xmp) queue = createXmpQueue(totalRows, append);
     for await (const stmt of sqlite3.statements(db, mainSql)) {
       const cols = sqlite3.column_count(stmt);
       const raw = new Array<unknown>(cols);
@@ -330,33 +422,34 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
           raw[c] = sqlite3.column(stmt, c);
         }
         const rec = normalizeCatalogRow(raw, lookups, enableOfflineGps);
-        arrowAcc.append(rec);
-        idx++;
-        if (rec.is_video) videoCount++;
-        else photoCount++;
-        if (rec.has_gps) withGpsCount++;
-        if (rec.location_source === 'lightroom') lightroomLocationCount++;
-        else if (rec.location_source !== 'none') offlineGpsFilled++;
-
-        if (idx % 10000 === 0) {
-          const pct = Math.min(82, 32 + Math.round((idx / Math.max(1, totalRows)) * 50));
-          postProgress({
-            stage: 'normalizing',
-            percent: pct,
-            message: `Processed ${idx.toLocaleString()} / ${totalRows.toLocaleString()} items...`,
-            rowsProcessed: idx,
-            totalRows,
-          });
+        // Settings are transient, including while waiting for XMP decoding.
+        raw[columnIndex.developSettingsText] = null;
+        if (history && !rec.is_video) Object.assign(rec, history.forPhoto(rec.id));
+        if (xmp && queue) {
+          const key = raw[columnIndex.xmpRowId];
+          const packet = typeof key === 'number' || typeof key === 'bigint' ? xmp.read(key) : null;
+          const pending = queue.push(rec, packet);
+          if (pending) await pending;
+        } else {
+          append(rec);
         }
       }
     }
 
+    await queue?.finish();
+    queue?.dispose();
+    queue = undefined;
+
+    // Arrow owns the normalized values now. Release the lookup before
+    // allocating the final transferable IPC buffer.
+    history = null;
     postProgress({
       stage: 'building_parquet',
-      percent: 88,
-      message: `Serializing ${idx.toLocaleString()} records into Arrow IPC...`,
+      percent: null,
+      message: 'Preparing the scanned metadata for analytics…',
       rowsProcessed: idx,
       totalRows: idx,
+      scanStats: { photoCount, videoCount, withGpsCount },
     });
 
     const ipcBytes = arrowAcc.finish();
@@ -386,6 +479,8 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       [transferBuf]
     );
   } finally {
+    queue?.dispose();
+    xmp?.dispose();
     if (db !== null) {
       try {
         await sqlite3.close(db);

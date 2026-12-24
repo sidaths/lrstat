@@ -1,4 +1,4 @@
-import { isDateFilterYear, parseIsoDate } from '../lib/dateFilters';
+import { isDateFilterYear } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import {
   Fragment,
@@ -18,7 +18,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import {
   bulkUpdateShown,
-  checkboxCountsCurrent,
+  sectionCountsCurrent,
   checkboxRows,
   checkboxValue,
   gearSelection,
@@ -26,13 +26,12 @@ import {
   createDefaultDropdownValue,
   filterDatePresets,
   getDateDraftError,
-  isDatePresetActive,
+  selectedPresetYears,
   isDropdownValueActive,
   matchesSearch,
   resolveSearchEnter,
   selectOnlyOption,
   selectRadioOption,
-  setDateRangeBounds,
   setToggleValue,
   toggleCheckboxOption,
   toggleDatePreset,
@@ -44,28 +43,27 @@ import {
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
+import { DateRangeFields } from './DateRangeFields';
 
 type DraftOptions = (draft: FilterDropdownValue) => {
   sections: FilterSectionConfig[];
   matching?: number;
+  warning?: string;
 };
 
-export interface SearchableFilterDropdownProps {
+interface SearchableFilterDropdownProps {
   id: string;
   label: string;
-  headerLabel?: string;
   defaultSummary: string;
   summary: string;
+  wrapSummaryAt?: string;
   sections: FilterSectionConfig[];
-  loadDraftRanges?: () => Promise<DraftOptions>;
+  loadDraftOptions?: () => Promise<DraftOptions>;
   deriveDraft?: DraftOptions;
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
-  onReset?: () => void;
   getDraftCount?: (draft: FilterDropdownValue) => Promise<number>;
-  searchable?: boolean;
-  searchPlaceholder?: string;
-  popoverWidth?: number;
+  searchPlaceholder: string;
 }
 
 interface PopoverCoords {
@@ -143,19 +141,16 @@ function AllOption({ label, count, active, onSelect }: {
 export function SearchableFilterDropdown({
   id,
   label,
-  headerLabel,
   defaultSummary,
   summary,
+  wrapSummaryAt,
   sections: suppliedSections,
-  loadDraftRanges,
+  loadDraftOptions,
   deriveDraft,
   value,
   onApply,
-  onReset,
   getDraftCount,
-  searchable = true,
-  searchPlaceholder = 'Search...',
-  popoverWidth = 360,
+  searchPlaceholder,
 }: SearchableFilterDropdownProps) {
   const { fallbackFocus, controlLocation, countsReady } = useContext(FilterControlsContext);
   const isHidden = controlLocation === 'hidden';
@@ -164,7 +159,7 @@ export function SearchableFilterDropdown({
 
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<FilterDropdownValue>(value);
-  const [ranges, setRanges] = useState<{
+  const [loadedOptions, setLoadedOptions] = useState<{
     load: () => Promise<DraftOptions>;
     derive: DraftOptions | null;
   } | null>(null);
@@ -172,29 +167,28 @@ export function SearchableFilterDropdown({
   // A picker can close or change scope before the database answers. Keep
   // the trigger usable, and never describe pending linked values as missing.
   useEffect(() => {
-    if (!open || !loadDraftRanges) return;
+    if (!open || !loadDraftOptions) return;
     let current = true;
-    loadDraftRanges().then(
-      derive => { if (current) setRanges({ load: loadDraftRanges, derive }); },
-      () => { if (current) setRanges({ load: loadDraftRanges, derive: null }); },
+    loadDraftOptions().then(
+      derive => { if (current) setLoadedOptions({ load: loadDraftOptions, derive }); },
+      () => { if (current) setLoadedOptions({ load: loadDraftOptions, derive: null }); },
     );
     return () => { current = false; };
-  }, [open, loadDraftRanges]);
+  }, [open, loadDraftOptions]);
 
-  const derive = deriveDraft ?? (ranges?.load === loadDraftRanges ? ranges?.derive : undefined);
+  const derive = deriveDraft ?? (loadedOptions?.load === loadDraftOptions ? loadedOptions?.derive : undefined);
   const draftOptions = useMemo(() => open ? derive?.(draft) : undefined, [derive, draft, open]);
-  const rangesUnavailable = Boolean(loadDraftRanges && !draftOptions);
+  const optionsUnavailable = Boolean(loadDraftOptions && !draftOptions);
   const sections = useMemo(
-    () => open && !rangesUnavailable
+    () => open && !optionsUnavailable
       ? withMissingSelections(draftOptions?.sections ?? suppliedSections, value)
       : suppliedSections,
-    [open, rangesUnavailable, draftOptions, suppliedSections, value]
+    [open, optionsUnavailable, draftOptions, suppliedSections, value]
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
+  const [radioLimits, setRadioLimits] = useState<Record<string, number>>({});
   const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
-  const [multipleYears, setMultipleYears] = useState(false);
-  const [dateInputRevision, setDateInputRevision] = useState(0);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -203,6 +197,7 @@ export function SearchableFilterDropdown({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const backdropPointerDownRef = useRef(false);
+  const presetAnchor = useRef<readonly number[] | undefined>(undefined);
 
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
@@ -233,11 +228,12 @@ export function SearchableFilterDropdown({
 
   const openPopover = useCallback(() => {
     setDraft(value);
-    setRanges(null);
+    setLoadedOptions(null);
     setSearchQuery('');
     setExpandedZeros({});
+    setRadioLimits({});
     setLiveCount(null);
-    setMultipleYears(false);
+    presetAnchor.current = undefined;
     setOpen(true);
   }, [value]);
 
@@ -253,17 +249,6 @@ export function SearchableFilterDropdown({
     [onApply, restoreTriggerFocus]
   );
 
-  const handleInlineReset = () => {
-    setOpen(false);
-    setSearchQuery('');
-    if (onReset) {
-      onReset();
-    } else {
-      onApply(createDefaultDropdownValue(sections));
-    }
-    restoreTriggerFocus();
-  };
-
   const updatePosition = useCallback(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -277,7 +262,7 @@ export function SearchableFilterDropdown({
     const rect = el.getBoundingClientRect();
     const margin = 8;
     const gap = 6;
-    const width = Math.min(popoverWidth, Math.max(240, vw - margin * 2));
+    const width = 360;
 
     let left = rect.left;
     if (left + width > vw - margin) {
@@ -296,7 +281,7 @@ export function SearchableFilterDropdown({
         bottom: vh - rect.top + gap,
         left,
         width,
-        maxHeight: Math.max(180, Math.min(460, spaceAbove)),
+        maxHeight: Math.max(180, spaceAbove),
         placement: 'top',
       });
     } else {
@@ -304,11 +289,11 @@ export function SearchableFilterDropdown({
         top: rect.bottom + gap,
         left,
         width,
-        maxHeight: Math.max(180, Math.min(460, spaceBelow)),
+        maxHeight: Math.max(180, spaceBelow),
         placement: 'bottom',
       });
     }
-  }, [popoverWidth]);
+  }, []);
 
   useLayoutEffect(() => {
     if (!open || controlLocation === 'hidden') return;
@@ -333,28 +318,27 @@ export function SearchableFilterDropdown({
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [searchQuery]);
 
-  const clearSearch = useCallback(() => {
-    setSearchQuery('');
-    searchInputRef.current?.focus({ preventScroll: true });
+  const changeSearch = useCallback((query: string) => {
+    setSearchQuery(query);
+    setRadioLimits({});
   }, []);
+
+  const clearSearch = useCallback(() => {
+    changeSearch('');
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, [changeSearch]);
 
   useEffect(() => {
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
-      if (isHidden) return;
+      // The user may already be typing in a date field by the first frame.
+      if (isHidden || popoverRef.current?.contains(document.activeElement)) return;
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
       if (isSheet && isCoarsePointer) {
         popoverRef.current?.focus({ preventScroll: true });
         return;
       }
-      if (searchable && searchInputRef.current) {
-        searchInputRef.current.focus({ preventScroll: true });
-      } else {
-        const firstFocusable = popoverRef.current?.querySelector<HTMLElement>(
-          'input, select, button:not([disabled])'
-        );
-        firstFocusable?.focus({ preventScroll: true });
-      }
+      searchInputRef.current?.focus({ preventScroll: true });
     });
 
     const onOutsidePress = (e: MouseEvent) => {
@@ -410,7 +394,7 @@ export function SearchableFilterDropdown({
       document.removeEventListener('click', onOutsidePress, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open, searchable]);
+  }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open]);
 
   useEffect(() => {
     if (!open || !getDraftCount || draftError) return;
@@ -462,7 +446,7 @@ export function SearchableFilterDropdown({
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
     e.preventDefault();
-    if (draftError || rangesUnavailable) return;
+    if (draftError || optionsUnavailable) return;
     const res = resolveSearchEnter(sections, draft, searchQuery);
     if (res.applied) {
       commitAndClose(res.nextValue);
@@ -483,12 +467,12 @@ export function SearchableFilterDropdown({
     const expanded = expandedZeros[sec.id] ?? false;
     const { rows, zeroCount } = checkboxRows(sec, filteredOptions, draft, {
       canCollapse: !queryActive && (
-        draftOptions?.matching !== undefined || (countsReady && checkboxCountsCurrent(sec, draft, value))
+        draftOptions?.matching !== undefined || (countsReady && sectionCountsCurrent(sec, draft, value))
       ),
       expanded,
     });
-    const shownEnabledValues = queryActive
-      ? filteredOptions.filter(o => !o.disabled).map(o => o.value) : [];
+    const shownValues = queryActive
+      ? filteredOptions.map(o => o.value) : [];
 
     // Undoing a zero-count selection or exclusion can remove the focused row.
     const restoreListFocus = (control: HTMLElement) => {
@@ -508,7 +492,7 @@ export function SearchableFilterDropdown({
             <button
               type="button"
               id={`${listId}-toggle`}
-              className="sfd-zero-toggle"
+              className="sfd-section-action"
               aria-controls={listId}
               aria-expanded={expanded}
               onClick={() => setExpandedZeros(prev => ({ ...prev, [sec.id]: !expanded }))}
@@ -517,14 +501,14 @@ export function SearchableFilterDropdown({
               <ChevronDown size={14} aria-hidden="true" />
             </button>
           )}
-          {queryActive && shownEnabledValues.length > 0 && (
+          {queryActive && shownValues.length > 0 && (
             <div className="sfd-bulk-actions">
               <button
                 type="button"
                 className="sfd-link-btn"
                 onClick={() =>
                   setDraft((prev) =>
-                    bulkUpdateShown(sections, prev, sec.id, shownEnabledValues, 'select')
+                    bulkUpdateShown(sections, prev, sec.id, shownValues, 'select')
                   )
                 }
               >
@@ -538,7 +522,7 @@ export function SearchableFilterDropdown({
                 className="sfd-link-btn"
                 onClick={() =>
                   setDraft((prev) =>
-                    bulkUpdateShown(sections, prev, sec.id, shownEnabledValues, 'deselect')
+                    bulkUpdateShown(sections, prev, sec.id, shownValues, 'deselect')
                   )
                 }
               >
@@ -566,7 +550,7 @@ export function SearchableFilterDropdown({
               <label className="sfd-option">
                 <input
                   type="checkbox"
-                  disabled={opt.disabled || covered}
+                  disabled={covered}
                   checked={checked}
                   onChange={event => {
                     if (opt.count === 0 && checked) restoreListFocus(event.currentTarget);
@@ -581,7 +565,7 @@ export function SearchableFilterDropdown({
                   <span className="sfd-count">{opt.count.toLocaleString()}</span>
                 )}
               </label>
-              {sec.gear === 'model' && !opt.disabled && (
+              {sec.gear === 'model' && (
                 <button
                   type="button"
                   className="sfd-link-btn"
@@ -594,18 +578,16 @@ export function SearchableFilterDropdown({
                   {isExcluded ? 'Excluded ×' : 'Exclude'}
                 </button>
               )}
-              {!opt.disabled && (
-                <button
-                  type="button"
-                  className="sfd-only-btn"
-                  aria-label={`Select only ${opt.label}`}
-                  onClick={() =>
-                    setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
-                  }
-                >
-                  (only)
-                </button>
-              )}
+              <button
+                type="button"
+                className="sfd-only-btn"
+                aria-label={`Select only ${opt.label}`}
+                onClick={() =>
+                  setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
+                }
+              >
+                (only)
+              </button>
             </div>
           ))}
         </div>
@@ -619,12 +601,13 @@ export function SearchableFilterDropdown({
           position: 'fixed',
           left: coords.left,
           width: coords.width,
-          maxBlockSize: coords.maxHeight,
+          maxBlockSize: `min(${coords.maxHeight}px, var(--sfd-height-limit))`,
           ...(coords.top !== undefined ? { top: coords.top } : {}),
           ...(coords.bottom !== undefined ? { bottom: coords.bottom } : {}),
         }
       : undefined;
 
+  const splitAt = wrapSummaryAt ? summary.indexOf(wrapSummaryAt) : -1;
   const boxElement = (
     <div
       ref={boxRef}
@@ -635,6 +618,7 @@ export function SearchableFilterDropdown({
         ref={triggerRef}
         type="button"
         className="sfd-trigger"
+        data-wrap-summary={splitAt >= 0 || undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
@@ -642,13 +626,19 @@ export function SearchableFilterDropdown({
         title={isActive ? `${label}: ${summary} (default: ${defaultSummary})` : `${label}: ${summary}`}
         onClick={() => (open ? closeDiscard(false) : openPopover())}
       >
-        {headerLabel && (
-          <span className="sfd-field-label">
-            <GlobalFilterIcon id={id} />
-            {headerLabel}
-          </span>
-        )}
-        <span className="sfd-trigger-label">{summary}</span>
+        <span className="sfd-field-label">
+          <GlobalFilterIcon id={id} />
+          {label}
+        </span>
+        <span className="sfd-trigger-label">
+          {splitAt >= 0 && wrapSummaryAt ? (
+            <>
+              <span>{summary.slice(0, splitAt)}</span>
+              {wrapSummaryAt}
+              <span>{summary.slice(splitAt + wrapSummaryAt.length)}</span>
+            </>
+          ) : summary}
+        </span>
       </button>
 
       {isActive && (
@@ -657,7 +647,7 @@ export function SearchableFilterDropdown({
           className="sfd-reset-btn"
           aria-label={`Reset ${label.toLowerCase()} filter`}
           title={`Reset ${label.toLowerCase()} filter`}
-          onClick={handleInlineReset}
+          onClick={() => commitAndClose(createDefaultDropdownValue(sections))}
         >
           <ResetArrowIcon />
         </button>
@@ -687,31 +677,29 @@ export function SearchableFilterDropdown({
                 className={`sfd-popover sfd-placement-${coords.placement}`}
                 style={popoverStyle}
               >
-            {searchable && (
-              <div className="sfd-search-wrap">
-                <Search size={14} className="sfd-search-icon" aria-hidden="true" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  className="sfd-search-input"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder={searchPlaceholder}
-                  aria-label={`Search ${label.toLowerCase()} options`}
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className="sfd-search-clear"
-                    aria-label="Clear search"
-                    onClick={clearSearch}
-                  >
-                    <X size={13} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="sfd-search-wrap">
+              <Search size={14} className="sfd-search-icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                className="sfd-search-input"
+                value={searchQuery}
+                onChange={(e) => changeSearch(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder={searchPlaceholder}
+                aria-label={`Search ${label.toLowerCase()} options`}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="sfd-search-clear"
+                  aria-label="Clear search"
+                  onClick={clearSearch}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
+            </div>
 
             <div ref={bodyRef} className="sfd-body">
               {gear && !queryActive && (
@@ -721,11 +709,12 @@ export function SearchableFilterDropdown({
                   onSelect={() => setDraft(clearGearInclusions)}
                 />
               )}
-              {rangesUnavailable ? (
+              {draftOptions?.warning && <div role="status" className="sfd-empty">{draftOptions.warning}</div>}
+              {optionsUnavailable ? (
                 <div role="status" className="sfd-empty">
                   {derive === null
-                    ? `Could not load ${label.toLowerCase()} ranges. Reopen the filter to try again.`
-                    : `Loading ${label.toLowerCase()} ranges…`}
+                    ? `Could not load ${label.toLowerCase()} options. Reopen the filter to try again.`
+                    : `Loading ${label.toLowerCase()} options…`}
                 </div>
               ) : !hasAnyVisibleContent ? (
                 <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
@@ -736,6 +725,16 @@ export function SearchableFilterDropdown({
                     if (queryActive && opts.length === 0) return null;
                     const cur = draft[sec.id];
                     const selectedVal = cur?.kind === 'radio' ? cur.value : sec.defaultValue;
+                    const pageSize = sec.optionPageSize ?? opts.length;
+                    const limit = radioLimits[sec.id] ?? pageSize;
+                    // Reserve a row for an off-page selection so Show fewer
+                    // always shortens the list, even with one extra result.
+                    const selectedIndex = opts.length > limit ? opts.findIndex(opt => opt.value === selectedVal) : -1;
+                    const shown = selectedIndex >= limit
+                      ? [...opts.slice(0, limit - 1), opts[selectedIndex]]
+                      : opts.slice(0, limit);
+                    const hasMore = shown.length < opts.length;
+                    const pageAction = hasMore ? 'Show more' : 'Show fewer';
 
                     return (
                       <div key={sec.id} className="sfd-section" role="radiogroup" aria-label={sec.label}>
@@ -743,7 +742,7 @@ export function SearchableFilterDropdown({
                           <span className="sfd-section-title">{sec.label}</span>
                         </div>
                         <div className="sfd-option-list">
-                          {opts.map((opt) => (
+                          {shown.map((opt) => (
                             <div
                               key={opt.value}
                               className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
@@ -753,7 +752,6 @@ export function SearchableFilterDropdown({
                                   type="radio"
                                   name={`${popoverId}-${sec.id}`}
                                   value={opt.value}
-                                  disabled={opt.disabled}
                                   checked={selectedVal === opt.value}
                                   onChange={() =>
                                     setDraft((prev) =>
@@ -768,7 +766,7 @@ export function SearchableFilterDropdown({
                                   <span className="sfd-count">{opt.count.toLocaleString()}</span>
                                 )}
                               </label>
-                              {!opt.disabled && (
+                              {sec.showOnlyAction !== false && (
                                 <button
                                   type="button"
                                   className="sfd-only-btn"
@@ -784,6 +782,18 @@ export function SearchableFilterDropdown({
                               )}
                             </div>
                           ))}
+                          {opts.length > pageSize && (
+                            <button
+                              type="button"
+                              className="sfd-section-action"
+                              aria-label={`${pageAction} ${sec.label.toLowerCase()}`}
+                              onClick={() => setRadioLimits(prev => ({
+                                ...prev, [sec.id]: hasMore ? limit + pageSize : pageSize,
+                              }))}
+                            >
+                              {pageAction}
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -832,31 +842,34 @@ export function SearchableFilterDropdown({
                   if (sec.kind === 'date-range') {
                     const cur = draft[sec.id];
                     const range = cur?.kind === 'date-range' ? cur : undefined;
-                    const fromVal = range?.from ?? null;
-                    const toVal = range?.to ?? null;
-                    const minBound = sec.minDate
-                      ? [sec.minDate, fromVal, toVal].filter((d): d is string => Boolean(d)).sort()[0]
-                      : undefined;
-                    const maxBound = sec.maxDate
-                      ? [sec.maxDate, fromVal, toVal].filter((d): d is string => Boolean(d)).sort().at(-1)
-                      : undefined;
-                    const { decades, years } = filterDatePresets(
-                      sec.availableYears ?? [],
-                      searchQuery
-                    );
-                    const updateDateBound = (side: 'from' | 'to', input: HTMLInputElement) => {
-                      const value = input.value || null;
-                      const incomplete = input.validity.badInput;
-                      const patch = side === 'from'
-                        ? { from: value, fromIncomplete: incomplete }
-                        : { to: value, toIncomplete: incomplete };
-                      setDraft((prev) => setDateRangeBounds(prev, sec.id, patch));
+                    const { decades, years } = filterDatePresets(sec.availableYears, searchQuery);
+                    const selected = selectedPresetYears(range);
+                    const isSelected = (preset: readonly number[]) => preset.every(year => selected.has(year));
+                    const choosePreset = (event: React.MouseEvent, years: number[]) => {
+                      // Repeated Shift-clicks grow or shrink the same interval.
+                      const start = presetAnchor.current;
+                      const anchor = event.shiftKey && start && isSelected(start) ? start : undefined;
+                      if (!anchor) presetAnchor.current = years;
+                      const touch = 'pointerType' in event.nativeEvent
+                        ? event.nativeEvent.pointerType === 'touch'
+                        : window.matchMedia('(pointer: coarse)').matches;
+                      const multi = event.metaKey || event.ctrlKey || touch;
+                      setDraft(prev => toggleDatePreset(prev, sec.id, years, multi, anchor));
                     };
-                    const choosePreset = (years: number[], useModifier: boolean) => {
-                      setDraft((prev) => toggleDatePreset(prev, sec.id, years, multipleYears || useModifier));
-                      // A partial native input may have an empty value and still
-                      // keep its typed segments until the control is recreated.
-                      setDateInputRevision((revision) => revision + 1);
+                    const presetButton = (label: string, preset: number[]) => {
+                      const active = isSelected(preset);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          className={`sfd-year-pill${active ? ' is-active' : ''}`}
+                          aria-pressed={active}
+                          title="Cmd/Ctrl-click to toggle. Shift-click to select a range."
+                          onClick={e => choosePreset(e, preset)}
+                        >
+                          {label}
+                        </button>
+                      );
                     };
                     return (
                       <Fragment key={sec.id}>
@@ -864,51 +877,15 @@ export function SearchableFilterDropdown({
                           <div className="sfd-section-header">
                             <span className="sfd-section-title">{sec.label}</span>
                           </div>
-                          <div className="sfd-range" key={dateInputRevision}>
-                            <label className="sfd-range-field">
-                              <span>{sec.fromLabel ?? 'Start date'}</span>
-                              <input
-                                type="date"
-                                aria-label={`${sec.label} ${sec.fromLabel ?? 'Start date'}`}
-                                min={minBound}
-                                max={maxBound}
-                                defaultValue={fromVal ?? ''}
-                                aria-invalid={range?.fromIncomplete || (fromVal !== null && !parseIsoDate(fromVal))}
-                                onInput={(e) => updateDateBound('from', e.currentTarget)}
-                                // Native date parts can change without firing input
-                                // while the entire date still has an empty value.
-                                onKeyUp={(e) => updateDateBound('from', e.currentTarget)}
-                                onBlur={(e) => updateDateBound('from', e.currentTarget)}
-                              />
-                            </label>
-                            <label className="sfd-range-field">
-                              <span>{sec.toLabel ?? 'End date'}</span>
-                              <input
-                                type="date"
-                                aria-label={`${sec.label} ${sec.toLabel ?? 'End date'}`}
-                                min={minBound}
-                                max={maxBound}
-                                defaultValue={toVal ?? ''}
-                                aria-invalid={range?.toIncomplete || (toVal !== null && !parseIsoDate(toVal))}
-                                onInput={(e) => updateDateBound('to', e.currentTarget)}
-                                onKeyUp={(e) => updateDateBound('to', e.currentTarget)}
-                                onBlur={(e) => updateDateBound('to', e.currentTarget)}
-                              />
-                            </label>
-                          </div>
+                          <DateRangeFields
+                            section={sec}
+                            range={range}
+                            onChange={dates => {
+                              presetAnchor.current = undefined;
+                              setDraft(prev => ({ ...prev, [sec.id]: dates }));
+                            }}
+                          />
                         </div>
-                        {!!sec.availableYears?.length && (
-                          <div className="sfd-section">
-                            <label className="sfd-option">
-                              <input
-                                type="checkbox"
-                                checked={multipleYears}
-                                onChange={(e) => setMultipleYears(e.target.checked)}
-                              />
-                              <span>Select multiple years or decades</span>
-                            </label>
-                          </div>
-                        )}
                         {decades.length > 0 && (
                           <div className="sfd-section" role="group" aria-label="Decades">
                             <div className="sfd-section-header">
@@ -918,18 +895,7 @@ export function SearchableFilterDropdown({
                               {decades.map((d) => {
                                 const decadeYears = Array.from({ length: 10 }, (_, i) => d + i)
                                   .filter(isDateFilterYear);
-                                const active = isDatePresetActive(cur, decadeYears);
-                                return (
-                                  <button
-                                    key={d}
-                                    type="button"
-                                    className={`sfd-year-pill${active ? ' is-active' : ''}`}
-                                    aria-pressed={active}
-                                    onClick={(e) => choosePreset(decadeYears, e.metaKey || e.ctrlKey)}
-                                  >
-                                    {`${d}s`}
-                                  </button>
-                                );
+                                return presetButton(`${d}s`, decadeYears);
                               })}
                             </div>
                           </div>
@@ -940,20 +906,7 @@ export function SearchableFilterDropdown({
                               <span className="sfd-section-title">Years</span>
                             </div>
                             <div className="sfd-year-presets">
-                              {years.map((y) => {
-                                const active = isDatePresetActive(cur, [y]);
-                                return (
-                                  <button
-                                    key={y}
-                                    type="button"
-                                    className={`sfd-year-pill${active ? ' is-active' : ''}`}
-                                    aria-pressed={active}
-                                    onClick={(e) => choosePreset([y], e.metaKey || e.ctrlKey)}
-                                  >
-                                    {y}
-                                  </button>
-                                );
-                              })}
+                              {years.map(y => presetButton(String(y), [y]))}
                             </div>
                           </div>
                         )}
@@ -976,10 +929,10 @@ export function SearchableFilterDropdown({
                   className="btn btn-ghost btn-sm"
                   aria-label="Clear filter"
                   title="Clear filter"
-                  disabled={rangesUnavailable || (!isDraftActive && !draftError)}
+                  disabled={optionsUnavailable || (!isDraftActive && !draftError)}
                   onClick={() => {
+                    presetAnchor.current = undefined;
                     setDraft(createDefaultDropdownValue(sections));
-                    setDateInputRevision((revision) => revision + 1);
                   }}
                 >
                   Clear
@@ -994,7 +947,7 @@ export function SearchableFilterDropdown({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={rangesUnavailable || Boolean(draftError)}
+                  disabled={optionsUnavailable || Boolean(draftError)}
                   onClick={() => commitAndClose(draft)}
                 >
                   Apply
@@ -1033,5 +986,5 @@ export function SearchableFilterDropdown({
     </div>
   );
 
-  return headerLabel ? <div className="sfd-field">{boxElement}</div> : boxElement;
+  return <div className="sfd-field">{boxElement}</div>;
 }

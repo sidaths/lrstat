@@ -1,5 +1,7 @@
 import type { AsyncDuckDB, AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
 import type {
+  CalendarBreakdown,
+  ActivityType,
   CleanupRules,
   DimensionKey,
   EditFeatureKey,
@@ -30,12 +32,22 @@ import {
   createDefaultFilters,
   EDIT_FEATURE_DEFS,
   OFFLINE_GPS_SQL,
+  SAVED_DEVELOP_COMPLETE_SQL,
   sqlQuote,
 } from './sqlQueryBuilder';
-import { CULLING_RATES, METRIC_DEFINITIONS, metricSql } from './metrics';
+import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
+import type { CalendarBreakdownRow, CalendarRow } from './activityCalendar';
+import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
+import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql } from './metrics';
+import { validDevelopTool } from './explorerRules';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
+import { singleFeatureStyle } from './editStyles';
+import {
+  DEVELOP_HISTORY_AVAILABLE_SQL, STANDARD_EDIT_GAP_SECONDS, buildDevelopActivityQuery, collectDevelopActivity,
+  type DevelopActivity, type DevelopActivityRow,
+} from './developActivity';
 import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
 import type { ReviewField } from './cleanupReview';
 import { buildCleanupNeeds } from './cleanupNeeds';
@@ -49,7 +61,7 @@ import {
   type CameraValue,
   type CameraRenamePreview,
 } from './cameraPreview';
-import { SENSOR_FORMAT_ORDER } from './exifFormat';
+import { FOCAL_LENGTH_BUCKET_ORDER, SENSOR_FORMAT_ORDER } from './exifFormat';
 import type { ExposureDistributionRow } from './exposureFacets';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
 import { validateLensDecisions } from './lensProfiles';
@@ -87,7 +99,18 @@ export interface SummaryKpis {
   shootingDays: number;
   datedCount: number;
   medianIso: number | null;
+  cameraModelCount: number;
+  lensLabelCount: number;
+  focalLengthCount: number;
+  focalLength35mmCount: number;
+  apertureCount: number;
+  shutterCount: number;
   isoCount: number;
+  clockCount: number;
+  gpsCount: number;
+  exposureBiasCount: number | null;
+  stillCount: number;
+  timedEditCount: number | null;
   editedCount: number;
   editedPct: number;
   minYear: number | null;
@@ -107,12 +130,48 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
   shootingDays: 0,
   datedCount: 0,
   medianIso: null,
+  cameraModelCount: 0,
+  lensLabelCount: 0,
+  focalLengthCount: 0,
+  focalLength35mmCount: 0,
+  apertureCount: 0,
+  shutterCount: 0,
   isoCount: 0,
+  clockCount: 0,
+  gpsCount: 0,
+  exposureBiasCount: null,
+  stillCount: 0,
+  timedEditCount: null,
   editedCount: 0,
   editedPct: 0,
   minYear: null,
   maxYear: null,
 };
+
+export interface SourceSizeCoverage {
+  knownFiles: number;
+  measuredFiles: number;
+  bytes: number | null;
+}
+
+export interface CatalogDiagnostics {
+  altitudeCount: number | null;
+  totalMegapixels: number | null;
+  videoSeconds: number | null;
+  editSeconds: number | null;
+  toolActions: number | null;
+  recordedSourceBytes: number | null;
+  medianSourceBytes: number | null;
+}
+
+function sourceFileSizesSql(where = ''): string {
+  return `
+    SELECT MAX(file_size_bytes) AS bytes
+    FROM (SELECT source_file_id, file_size_bytes FROM photos_clean ${where}) AS selected
+    WHERE source_file_id > 0
+    GROUP BY source_file_id
+  `;
+}
 
 export interface GearKpis {
   totalShots: number;
@@ -196,11 +255,13 @@ export interface FilterOptions {
   lensTypes: { value: string; count: number }[];
   lensSpeedClasses: { value: string; count: number }[];
   lensApertureTypes: { value: string; count: number }[];
+  focalLength35mmBuckets: { value: string; count: number }[];
   lensFocalClasses: { value: string; count: number }[];
   lensFocalCoverages: { value: string; count: number }[];
   lensTraits: { value: string; count: number }[];
   countries: { value: string; count: number }[];
   fileFormats: { value: string; count: number }[];
+  shoots: { value: string; count: number }[];
   colorLabels: { value: string; count: number }[];
   gpsCounts: {
     all: number;
@@ -209,6 +270,7 @@ export interface FilterOptions {
     offlineGps: number;
   };
   mediaFacetRows: readonly MediaFacetRow[];
+  invalidDateCount: number;
   mediaCounts: Record<MediaFilter, number>;
   /** Eligible items by media after catalogue-wide date, clock and copy exclusions. */
   mediaTotals: Record<MediaFilter, number>;
@@ -223,6 +285,7 @@ export interface FilterOptions {
     edited: number;
     unedited: number;
     features: Record<EditFeatureKey, number>;
+    styles: { hdr_edit: number; bw: number; both: number };
   };
 }
 
@@ -234,6 +297,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     totalCount: 0,
     suspectedClockResetCount: 0,
     virtualCopyCount: 0,
+    invalidDateCount: 0,
     years: [],
     minDate: null,
     maxDate: null,
@@ -247,11 +311,13 @@ export function createEmptyFilterOptions(): FilterOptions {
     lensTypes: [],
     lensSpeedClasses: [],
     lensApertureTypes: [],
+    focalLength35mmBuckets: [],
     lensFocalClasses: [],
     lensFocalCoverages: [],
     lensTraits: [],
     countries: [],
     fileFormats: [],
+    shoots: [],
     colorLabels: [],
     gpsCounts: { all: 0, withGps: 0, withoutGps: 0, offlineGps: 0 },
     mediaFacetRows: [],
@@ -259,7 +325,7 @@ export function createEmptyFilterOptions(): FilterOptions {
     mediaTotals: { photos: 0, videos: 0, all: 0 },
     ratingCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     pickCounts: { picked: 0, unflagged: 0, rejected: 0 },
-    editCounts: { all: 0, edited: 0, unedited: 0, features },
+    editCounts: { all: 0, edited: 0, unedited: 0, features, styles: { hdr_edit: 0, bw: 0, both: 0 } },
   };
 }
 
@@ -271,7 +337,7 @@ export interface PopulationCounts {
 
 function populationCounts(row: PopulationCounts): PopulationCounts {
   const counts: PopulationCounts = { row_count: Number(row.row_count) };
-  if (row.eligible_count !== undefined) counts.eligible_count = Number(row.eligible_count);
+  if (row.eligible_count != null) counts.eligible_count = Number(row.eligible_count);
   if (row.denominator_count !== undefined) counts.denominator_count = Number(row.denominator_count);
   return counts;
 }
@@ -306,7 +372,7 @@ function explorerRow(row: ExplorerSqlRow): ExplorerRow {
   if (row.metric_y_val !== undefined) {
     result.metric_y_val = row.metric_y_val === null ? null : Number(row.metric_y_val);
     for (const key of ['eligible_y_count', 'denominator_y_count', 'cropped_count', 'measured_crops'] as const) {
-      if (row[key] !== undefined) result[key] = Number(row[key]);
+      if (row[key] != null) result[key] = Number(row[key]);
     }
   }
   return result;
@@ -353,6 +419,9 @@ function copyCountSql(filters: GlobalFilters): string {
 
 interface CullingKpis {
   totalShots: number;
+  sourceFiles: number;
+  sizedFiles: number;
+  lastExportDate: string | null;
   pickedCount: number;
   rejectedCount: number;
   rated3PlusCount: number;
@@ -365,6 +434,9 @@ interface CullingKpis {
 
 export const EMPTY_CULLING_KPIS: CullingKpis = {
   totalShots: 0,
+  sourceFiles: 0,
+  sizedFiles: 0,
+  lastExportDate: null,
   pickedCount: 0,
   rejectedCount: 0,
   rated3PlusCount: 0,
@@ -374,6 +446,12 @@ export const EMPTY_CULLING_KPIS: CullingKpis = {
   virtualCopies: 0,
   totalIncludingVirtualCopies: 0,
 };
+
+export interface SavedDevelopCoverage {
+  stills: number;
+  complete: number;
+  partial: number;
+}
 
 export interface DevelopStats {
   total: number;
@@ -401,6 +479,7 @@ export interface DevelopStats {
   externalEdit: number;
   profileCorrections: number;
   caRemoval: number;
+  savedDevelopCoverage: SavedDevelopCoverage | null;
 }
 
 export interface DevelopTimelineRow {
@@ -502,6 +581,7 @@ export class DuckDbEngine {
 
   private initPromise: Promise<void> | null = null;
   private hasData = false;
+  private rawColumns = new Set<string>();
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
   private needs = buildCleanupNeeds();
@@ -641,6 +721,7 @@ export class DuckDbEngine {
       this.clear();
       this.session = candidate.session;
       this.hasData = candidate.hasData;
+      this.rawColumns = candidate.rawColumns;
       this.brandIndex = candidate.brandIndex;
       this.needs = candidate.needs;
       this.lensLookup = candidate.lensLookup;
@@ -684,8 +765,8 @@ export class DuckDbEngine {
     videoCount: number;
     withGpsCount: number;
     withoutGpsCount: number;
-    lightroomLocationCount: number;
-    offlineGpsFilled: number;
+    lightroomLocationCount?: number;
+    offlineGpsFilled?: number;
     embeddedMetadata: EmbeddedSnapshotMetadata | null;
   }> {
     return perfMonitor.measureAsync('duckdb', 'duckdb:loadFromParquet', async () => {
@@ -740,6 +821,7 @@ export class DuckDbEngine {
           without_gps_count: number;
           lightroom_location_count: number;
           offline_gps_filled: number;
+          location_source_count: number;
         }>(
           `
         SELECT
@@ -749,8 +831,12 @@ export class DuckDbEngine {
           COUNT(*) FILTER (WHERE ${buildGpsPresenceSql()}) AS with_gps_count,
           COUNT(*) FILTER (WHERE NOT ${buildGpsPresenceSql()}) AS without_gps_count,
           SUM(CASE WHEN location_source = 'lightroom' THEN 1 ELSE 0 END) AS lightroom_location_count,
-          COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled
-        FROM photos_raw
+          COUNT(*) FILTER (WHERE ${OFFLINE_GPS_SQL}) AS offline_gps_filled,
+          COUNT(*) FILTER (WHERE location_source IN ('lightroom', 'none') OR ${OFFLINE_GPS_SQL})
+            AS location_source_count
+        FROM ${this.rawColumns.has('location_source')
+          ? 'photos_raw'
+          : '(SELECT *, NULL::VARCHAR AS location_source FROM photos_raw)'}
       `,
           'parquet:countRaw'
         )
@@ -764,7 +850,9 @@ export class DuckDbEngine {
         without_gps_count: 0,
         lightroom_location_count: 0,
         offline_gps_filled: 0,
+        location_source_count: 0,
       };
+      const hasLocationBreakdown = Number(c.location_source_count) === Number(c.total_rows);
       onProgress?.('finalizing', 100, 'Ready');
       return {
         totalRows: Number(c.total_rows ?? 0),
@@ -772,8 +860,12 @@ export class DuckDbEngine {
         videoCount: Number(c.video_count ?? 0),
         withGpsCount: Number(c.with_gps_count ?? 0),
         withoutGpsCount: Number(c.without_gps_count ?? 0),
-        lightroomLocationCount: Number(c.lightroom_location_count ?? 0),
-        offlineGpsFilled: Number(c.offline_gps_filled ?? 0),
+        lightroomLocationCount: hasLocationBreakdown
+          ? Number(c.lightroom_location_count ?? 0)
+          : embeddedMetadata?.lightroomLocationCount,
+        offlineGpsFilled: hasLocationBreakdown
+          ? Number(c.offline_gps_filled ?? 0)
+          : embeddedMetadata?.offlineGpsFilled,
         embeddedMetadata,
       };
     });
@@ -785,6 +877,7 @@ export class DuckDbEngine {
     this.lastFacets.clear();
     this.session = null;
     this.hasData = false;
+    this.rawColumns = new Set();
     this.brandIndex = indexGearBrands([]);
     this.needs = buildCleanupNeeds();
     this.lensLookup = undefined;
@@ -826,7 +919,7 @@ export class DuckDbEngine {
   ): Promise<void> {
     await conn.query('BEGIN TRANSACTION');
     try {
-      const { cameras, lenses } = await this.materializeCleanup(rules, decisions, overrides);
+      const { cameras, lenses, rawColumns } = await this.materializeCleanup(rules, decisions, overrides);
       const { identities, lensSpecsByKey } = lenses;
       // Both lookups already cover the full snapshot, including undated
       // items and copies excluded from facets. Reuse them instead of two
@@ -847,6 +940,7 @@ export class DuckDbEngine {
       this.brandIndex = brands;
       this.needs = needs;
       this.lensLookup = lenses;
+      this.rawColumns = rawColumns;
     } catch (error) {
       await conn.query('ROLLBACK').catch(() => {});
       throw error;
@@ -894,9 +988,8 @@ export class DuckDbEngine {
         this.getLensDb(),
       ]);
 
-      const hasNativeFocal35 = schemaRows.some(
-        (r) => r.column_name === 'focal_length_35mm_raw'
-      );
+      const rawColumns = new Set(schemaRows.map(row => row.column_name));
+      const hasNativeFocal35 = rawColumns.has('focal_length_35mm_raw');
 
       await conn.query(
         `CREATE OR REPLACE TABLE camera_metadata (
@@ -925,8 +1018,8 @@ export class DuckDbEngine {
         ? this.lensLookup
         : await this.buildLensLookup(conn, rules, decisions, overrides, cameraMountsByRaw, lensDb, signature);
 
-      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, decisions }));
-      return { cameras, lenses };
+      await conn.query(buildCleanupViewSql(rules, { hasNativeFocal35, rawColumns, decisions }));
+      return { cameras, lenses, rawColumns };
     });
   }
 
@@ -1001,6 +1094,64 @@ export class DuckDbEngine {
     }
   }
 
+  async querySourceSizeCoverage(filters?: GlobalFilters): Promise<SourceSizeCoverage | null> {
+    if (!this.hasData || !this.rawColumns.has('source_file_id') || !this.rawColumns.has('file_size_bytes')) {
+      return null;
+    }
+    const [row] = await this.runRows<{ known_files: number; measured_files: number; bytes: number | null }>(`
+      WITH files AS (${sourceFileSizesSql(filters ? buildWhereClause(filters) : '')})
+      -- Use a display value after summing the exact integer sizes.
+      SELECT COUNT(*) AS known_files, COUNT(bytes) AS measured_files, SUM(bytes)::DOUBLE AS bytes
+      FROM files
+    `, 'sourceSizeCoverage');
+    return {
+      knownFiles: Number(row.known_files),
+      measuredFiles: Number(row.measured_files),
+      bytes: row.bytes === null ? null : Number(row.bytes),
+    };
+  }
+
+  async queryCatalogDiagnostics(): Promise<CatalogDiagnostics | null> {
+    if (!this.hasData) return null;
+    // Count all entries as in Items, including virtual copies and undated photos.
+    // Use the original dimensions before rounding the catalog total to MP.
+    const columns = this.rawColumns;
+    const megapixels = columns.has('width') && columns.has('height')
+      ? 'CASE WHEN width > 0 AND height > 0 THEN width::DOUBLE * height / 1000000 ELSE megapixels END'
+      : 'megapixels';
+    const history = (column: string) => columns.has('develop_history_steps') && columns.has(column)
+      ? `CASE WHEN NOT is_video AND develop_history_steps IS NOT NULL THEN ${column} END` : 'NULL::DOUBLE';
+    const [items] = await this.runRows<Omit<CatalogDiagnostics, 'recordedSourceBytes' | 'medianSourceBytes'>>(`
+      WITH entries AS (
+        SELECT ${columns.has('xmp_gps_altitude')
+          ? `(${buildGpsPresenceSql()}) AND isfinite(xmp_gps_altitude)` : 'NULL'} AS has_altitude,
+          CASE WHEN NOT is_video THEN ${megapixels} END AS mp,
+          ${columns.has('video_duration') ? 'CASE WHEN is_video THEN video_duration END' : 'NULL::DOUBLE'} AS duration,
+          ${history(`develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}`)} AS edit_time,
+          ${history('develop_history_tool_steps')} AS actions
+        FROM photos_raw
+      )
+      SELECT ${columns.has('xmp_gps_altitude') ? 'COUNT(*) FILTER (WHERE has_altitude)' : 'NULL'} AS "altitudeCount",
+        SUM(mp) FILTER (WHERE isfinite(mp) AND mp > 0) AS "totalMegapixels",
+        SUM(duration) FILTER (WHERE isfinite(duration) AND duration > 0) AS "videoSeconds",
+        SUM(edit_time) FILTER (WHERE isfinite(edit_time) AND edit_time >= 0) AS "editSeconds",
+        (SUM(actions) FILTER (WHERE actions >= 0))::BIGINT AS "toolActions"
+      FROM entries
+    `, 'catalogItems');
+    const hasFileSizes = this.rawColumns.has('source_file_id') && this.rawColumns.has('file_size_bytes');
+    const [sizes] = hasFileSizes ? await this.runRows<{
+      total_bytes: number | null; median_bytes: number | null;
+    }>(`
+      SELECT SUM(bytes)::DOUBLE AS total_bytes, MEDIAN(bytes::DOUBLE) AS median_bytes
+      FROM (${sourceFileSizesSql()}) AS files
+    `, 'catalogRecordedSize') : [];
+    return {
+      ...items,
+      recordedSourceBytes: sizes?.total_bytes == null ? null : Number(sizes.total_bytes),
+      medianSourceBytes: sizes?.median_bytes == null ? null : Number(sizes.median_bytes),
+    };
+  }
+
   async querySummaryKpis(filters: GlobalFilters): Promise<SummaryKpis> {
     if (!this.hasData) return { ...EMPTY_SUMMARY_KPIS };
     const whereSql = buildWhereClause(filters);
@@ -1017,7 +1168,18 @@ export class DuckDbEngine {
       shooting_days: number;
       dated_count: number;
       median_iso: number | null;
+      camera_model_count: number;
+      lens_label_count: number;
+      focal_length_count: number;
+      focal_length_35mm_count: number;
+      aperture_count: number;
+      shutter_count: number;
       iso_count: number;
+      clock_count: number;
+      gps_count: number;
+      exposure_bias_count: number | null;
+      still_count: number;
+      timed_edit_count: number | null;
       edited_count: number;
       edited_pct: number;
       min_year: number | null;
@@ -1036,7 +1198,19 @@ export class DuckDbEngine {
         ${metricSql('distinct_days')} AS shooting_days,
         COUNT(capture_date) AS dated_count,
         ${METRIC_DEFINITIONS.median_iso.aggregateSql} AS median_iso,
+        COUNT(NULLIF(camera, 'Unknown')) AS camera_model_count,
+        COUNT(NULLIF(lens_model, 'Unknown')) AS lens_label_count,
+        COUNT(focal_length) FILTER (WHERE focal_length > 0 AND isfinite(focal_length)) AS focal_length_count,
+        COUNT(focal_length_35mm) FILTER (WHERE focal_length_35mm > 0 AND isfinite(focal_length_35mm)) AS focal_length_35mm_count,
+        COUNT(aperture) FILTER (WHERE aperture > 0 AND isfinite(aperture)) AS aperture_count,
+        COUNT(shutter_seconds) FILTER (WHERE shutter_seconds > 0 AND isfinite(shutter_seconds)) AS shutter_count,
         COUNT(iso) AS iso_count,
+        COUNT(capture_seconds) AS clock_count,
+        COUNT(*) FILTER (WHERE has_gps) AS gps_count,
+        ${this.rawColumns.has('xmp_exposure_bias_ev') ? 'COUNT(exposure_bias_ev)' : 'NULL'} AS exposure_bias_count,
+        COUNT(*) FILTER (WHERE NOT is_video) AS still_count,
+        ${this.rawColumns.has('develop_history_steps') && this.rawColumns.has('develop_history_seconds_120')
+          ? 'COUNT(develop_history_seconds_120) FILTER (WHERE NOT is_video)' : 'NULL'} AS timed_edit_count,
         COUNT(*) FILTER (WHERE is_edited) AS edited_count,
         ROUND(100.0 * edited_count / NULLIF(total_shots, 0), 1) AS edited_pct,
         MIN(CASE WHEN date_valid THEN year END) AS min_year,
@@ -1061,7 +1235,18 @@ export class DuckDbEngine {
       shootingDays: Number(r?.shooting_days ?? 0),
       datedCount: Number(r?.dated_count ?? 0),
       medianIso: r?.median_iso !== null && r?.median_iso !== undefined ? Math.round(Number(r.median_iso)) : null,
+      cameraModelCount: Number(r?.camera_model_count ?? 0),
+      lensLabelCount: Number(r?.lens_label_count ?? 0),
+      focalLengthCount: Number(r?.focal_length_count ?? 0),
+      focalLength35mmCount: Number(r?.focal_length_35mm_count ?? 0),
+      apertureCount: Number(r?.aperture_count ?? 0),
+      shutterCount: Number(r?.shutter_count ?? 0),
       isoCount: Number(r?.iso_count ?? 0),
+      clockCount: Number(r?.clock_count ?? 0),
+      gpsCount: Number(r?.gps_count ?? 0),
+      exposureBiasCount: r?.exposure_bias_count == null ? null : Number(r.exposure_bias_count),
+      stillCount: Number(r?.still_count ?? 0),
+      timedEditCount: r?.timed_edit_count == null ? null : Number(r.timed_edit_count),
       editedCount: Number(r?.edited_count ?? 0),
       editedPct: Number(r?.edited_pct ?? 0),
       minYear: r?.min_year !== null && r?.min_year !== undefined ? Number(r.min_year) : null,
@@ -1202,6 +1387,30 @@ export class DuckDbEngine {
     );
   }
 
+  // Leave the two list expansions off the global refresh path.
+  async queryTagOptions(filters: GlobalFilters) {
+    if (!this.hasData) return { keywords: [], collections: [] };
+    const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
+    // Expand each membership list independently. Equal display names in
+    // different Lightroom hierarchies still match an item only once.
+    const membershipOptions = (field: 'keyword' | 'collection') => {
+      const column = field + 's';
+      const condition = buildFacetCondition(filters, { [field]: null });
+      return this.facetRows<{ value: string; count: number }>(
+        `SELECT value, COUNT(*) FILTER (WHERE matches) AS count
+         FROM (
+           SELECT UNNEST(list_distinct(${column})) AS value, ${condition} AS matches
+           FROM photos_clean WHERE ${baseScope} AND len(${column}) > 0
+         ) WHERE value != '' GROUP BY value ORDER BY count DESC, value ASC`,
+        'filterOpts:' + column
+      );
+    };
+    const [keywords, collections] = await Promise.all([
+      membershipOptions('keyword'), membershipOptions('collection'),
+    ]);
+    return { keywords, collections };
+  }
+
   async queryFilterOptions(
     filters: GlobalFilters = createDefaultFilters()
   ): Promise<FilterOptions> {
@@ -1255,24 +1464,30 @@ export class DuckDbEngine {
         colorLabels: [],
         colorLabelsMatchNone: false,
       });
+      const legacyStyle = singleFeatureStyle(filters);
       const editCond = buildFacetCondition(filters, {
-        onlyEdited: false,
         editStatus: 'all',
         editFeatures: [],
         editFeaturesMatchNone: false,
+        onlyHdr: filters.onlyHdr || legacyStyle === 'hdr_edit',
+        onlyBw: filters.onlyBw || legacyStyle === 'bw',
       });
-      // Keep rows that the Media draft can bring back. The date validity
-      // policy still applies to the whole distribution.
-      const mediaScope = filters.excludeInvalidDates ? 'date_valid = TRUE' : 'TRUE';
+      const styleCond = buildFacetCondition(filters, {
+        onlyHdr: false,
+        onlyBw: false,
+        editFeatures: legacyStyle ? [] : filters.editFeatures,
+      });
+      // Keep every row the Media draft can bring back.
       const mediaCond = buildFacetCondition(filters, {
         media: 'all',
         excludeInvalidDates: false,
         excludeVirtualCopies: false,
         fileFormats: [],
         fileFormatsMatchNone: false,
+        shootName: null,
       });
 
-      const featureSelectSql = EDIT_FEATURE_DEFS.map(
+      const featureSelectSql = EDIT_FEATURE_DEFS.filter(d => !d.sourceColumn || this.rawColumns.has(d.sourceColumn)).map(
         (d) => `SUM(CASE WHEN (${editCond}) AND ${d.column} THEN 1 ELSE 0 END) AS feat_${d.key}`
       ).join(',\n        ');
 
@@ -1322,11 +1537,12 @@ export class DuckDbEngine {
           'filterOpts:countries'
         ),
         this.facetRows<MediaFacetRow>(
-          `SELECT file_format AS format, is_video AS isVideo,
-                  is_virtual_copy AS isVirtualCopy, suspected_clock_reset AS clockReset,
+          `SELECT file_format AS format, shoot_name AS shootName, is_video AS isVideo,
+                  is_virtual_copy AS isVirtualCopy, date_valid AS dateValid,
+                  suspected_clock_reset AS clockReset,
                   COUNT(*) FILTER (WHERE ${mediaCond}) AS count
-           FROM photos_clean WHERE ${mediaScope}
-           GROUP BY file_format, is_video, is_virtual_copy, suspected_clock_reset`,
+           FROM photos_clean
+           GROUP BY file_format, shoot_name, is_video, is_virtual_copy, date_valid, suspected_clock_reset`,
           'filterOpts:fileFormats'
         ),
         this.facetRows<{ value: string; count: number }>(
@@ -1354,6 +1570,9 @@ export class DuckDbEngine {
           SUM(CASE WHEN (${pickCond}) AND pick = -1 THEN 1 ELSE 0 END) AS pick_rejected,
           SUM(CASE WHEN (${editCond}) AND is_edited THEN 1 ELSE 0 END) AS edited_count,
           SUM(CASE WHEN (${editCond}) AND NOT is_edited THEN 1 ELSE 0 END) AS unedited_count,
+          COUNT(*) FILTER (WHERE (${styleCond}) AND is_hdr) AS style_hdr,
+          COUNT(*) FILTER (WHERE (${styleCond}) AND is_bw) AS style_bw,
+          COUNT(*) FILTER (WHERE (${styleCond}) AND is_hdr AND is_bw) AS style_both,
           ${featureSelectSql}
         FROM photos_clean
         WHERE ${baseScope}
@@ -1417,6 +1636,7 @@ export class DuckDbEngine {
         lensTypes: sortByCanonicalOrder(lensOptions('lensTypes'), LENS_TYPE_ORDER),
         lensSpeedClasses: sortByCanonicalOrder(lensOptions('lensSpeedClasses'), LENS_SPEED_ORDER),
         lensApertureTypes: sortByCanonicalOrder(lensOptions('lensApertureTypes'), LENS_APERTURE_TYPE_ORDER),
+        focalLength35mmBuckets: sortByCanonicalOrder(lensOptions('focalLength35mmBuckets'), FOCAL_LENGTH_BUCKET_ORDER),
         lensFocalClasses: sortByCanonicalOrder(lensOptions('lensFocalClasses'), LENS_FOCAL_CLASS_ORDER),
         lensFocalCoverages: sortByCanonicalOrder(lensOptions('lensFocalCoverages'), LENS_FOCAL_CLASS_ORDER),
         lensTraits: lensOptions('lensTraits'),
@@ -1453,12 +1673,39 @@ export class DuckDbEngine {
           edited: editedCount,
           unedited: uneditedCount,
           features,
+          styles: { hdr_edit: Number(s.style_hdr ?? 0), bw: Number(s.style_bw ?? 0), both: Number(s.style_both ?? 0) },
         },
       };
     });
   }
 
+  // Read the catalog's actual tools once, on demand. A saved choice must
+  // remain selectable even if a global filter removes every matching photo.
+  async queryDevelopTools(): Promise<string[]> {
+    if (!this.hasData || !this.hasDatedDevelopTools()) return [];
+    const rows = await this.facetRows<{ tool: string }>(`
+      SELECT DISTINCT entry.tool AS tool
+      FROM (SELECT UNNEST(develop_tool_hours) AS entry FROM photos_raw)
+      WHERE entry.actions > 0 ORDER BY tool
+    `, 'explorer:developTools');
+    const tools = rows.map(row => row.tool).filter(validDevelopTool);
+    // Masking is a picker shortcut. Each underlying action has just one key.
+    const firstMask = tools.findIndex(tool => tool.startsWith('mask_'));
+    if (firstMask >= 0 && !tools.includes('masking')) tools.splice(firstMask, 0, 'masking');
+    return tools;
+  }
+
+  private checkActivitySource({ metric, xDim, breakdownDim, developTool }:
+    Pick<ExplorerChartConfig, 'metric' | 'xDim' | 'breakdownDim' | 'developTool'>) {
+    if (!isActivityMetric(metric)) return;
+    const tools = developTool || xDim === 'develop_tool' || breakdownDim === 'develop_tool';
+    if (tools ? !this.hasDatedDevelopTools() : !this.rawColumns.has('activity_hours')) {
+      throw new Error(`Reimport the Lightroom catalog to include ${tools ? 'dated Develop tools' : 'recorded activity'}.`);
+    }
+  }
+
   async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number) {
+    if (this.hasData) this.checkActivitySource(config);
     const rows = this.hasData
       ? await this.runRows<ExplorerSqlRow & { total_rows: number }>(
           buildExplorerQuery(config, filters, pageIndex), 'explorer:tablePage'
@@ -1472,6 +1719,7 @@ export class DuckDbEngine {
     filters: GlobalFilters
   ): Promise<ExplorerRow[]> {
     if (!this.hasData) return [];
+    this.checkActivitySource(config);
     const sql = buildExplorerQuery(config, filters);
     const label = config.chartType === 'scatter' ? `explorer:scatter:${config.xDim}:${config.metric}×${config.yMetric ?? 'count'}`
       : `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
@@ -1520,15 +1768,48 @@ export class DuckDbEngine {
     });
   }
 
+  activityCapabilities(): Record<ActivityType, boolean> {
+    const hasHistory = this.rawColumns.has('activity_hours');
+    return { captures: true, develop: hasHistory, exports: hasHistory };
+  }
+
+  hasDatedDevelopTools(): boolean {
+    return this.rawColumns.has('develop_tool_hours');
+  }
+
+  async queryActivityCalendar(metric: ActivityType, filters: GlobalFilters, day?: string): Promise<CalendarRow[]> {
+    if (!this.hasData) return [];
+    const rows = await this.runRows<CalendarRow>(
+      buildActivityCalendarQuery(metric, filters, day), `calendar:${metric}:${day ? 'hours' : 'dates'}`,
+    );
+    return rows.map(row => ({
+      date: row.date, hour: row.hour === null ? null : Number(row.hour),
+      count: Number(row.count), catalog_count: Number(row.catalog_count),
+    }));
+  }
+
+  async queryActivityCalendarBreakdown(
+    metric: ActivityType, filters: GlobalFilters, period: string, breakdown: Exclude<CalendarBreakdown, 'none'>,
+  ): Promise<CalendarBreakdownRow[]> {
+    if (!this.hasData || !this.activityCapabilities()[metric]) return [];
+    if (breakdown === 'develop_tool' && (metric !== 'develop' || !this.hasDatedDevelopTools())) return [];
+    const rows = await this.runRows<CalendarBreakdownRow>(
+      buildActivityCalendarBreakdownQuery(metric, filters, period, breakdown), `calendar:${metric}:breakdown:${breakdown}`,
+    );
+    return rows.map(row => ({ ...row, count: Number(row.count) }));
+  }
+
   async queryHeatmap(
     xDim: DimensionKey,
     yDim: DimensionKey,
     metric: MetricKey,
     filters: GlobalFilters,
-    hideUnknown = true
+    hideUnknown = true,
+    developTool?: string
   ): Promise<HeatmapResult[]> {
     if (!this.hasData) return [];
-    const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown);
+    this.checkActivitySource({ metric, xDim, breakdownDim: yDim, developTool });
+    const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown, developTool);
     const rows = await this.runRows<HeatmapResult>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
     return rows.map((r) => ({
       x_val: String(r.x_val ?? 'Unknown'),
@@ -1887,9 +2168,12 @@ export class DuckDbEngine {
 
   async queryCullingKpis(filters: GlobalFilters): Promise<CullingKpis> {
     if (!this.hasData) return { ...EMPTY_CULLING_KPIS };
-    const [row] = await this.runRows<Record<string, number>>(`
+    const [row] = await this.runRows<Record<string, number | string | null>>(`
       SELECT
         COUNT(*) AS total,
+        COUNT(DISTINCT source_file_id) AS source_files,
+        COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL) AS sized_files,
+        MAX(last_export_date)::VARCHAR AS last_export_date,
         ${CULLING_RATES.pick_rate.countSql} AS picked_count,
         COUNT(*) FILTER (WHERE pick = -1) AS rejected_count,
         ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
@@ -1904,6 +2188,9 @@ export class DuckDbEngine {
     const virtualCopies = Number(row.virtual_copies);
     return {
       totalShots,
+      sourceFiles: Number(row.source_files),
+      sizedFiles: Number(row.sized_files),
+      lastExportDate: row.last_export_date == null ? null : String(row.last_export_date),
       pickedCount: Number(row.picked_count),
       rejectedCount: Number(row.rejected_count),
       rated3PlusCount: Number(row.rated_3_plus_count),
@@ -1943,9 +2230,16 @@ export class DuckDbEngine {
         externalEdit: 0,
         profileCorrections: 0,
         caRemoval: 0,
+        savedDevelopCoverage: null,
       };
     }
     const whereSql = buildWhereClause(filters);
+    const hasSavedDevelop = SAVED_DEVELOP_COLUMNS.some(column => this.rawColumns.has(column));
+    const anySavedDevelop = SAVED_DEVELOP_COLUMNS.map(column => `${column} IS NOT NULL`).join(' OR ');
+    const savedDevelopCoverage = hasSavedDevelop ? `,
+        COUNT(*) FILTER (WHERE NOT is_video) AS saved_develop_stills,
+        COUNT(*) FILTER (WHERE ${SAVED_DEVELOP_COMPLETE_SQL}) AS saved_develop_complete,
+        COUNT(*) FILTER (WHERE (${anySavedDevelop}) AND NOT (${SAVED_DEVELOP_COMPLETE_SQL})) AS saved_develop_partial` : '';
     const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
@@ -1972,7 +2266,7 @@ export class DuckDbEngine {
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
         SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
-        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal
+        SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal${savedDevelopCoverage}
       FROM photos_clean
       ${whereSql}
     `,
@@ -2006,6 +2300,11 @@ export class DuckDbEngine {
       externalEdit: num('external_edit'),
       profileCorrections: num('profile_corrections'),
       caRemoval: num('ca_removal'),
+      savedDevelopCoverage: hasSavedDevelop ? {
+        stills: num('saved_develop_stills'),
+        complete: num('saved_develop_complete'),
+        partial: num('saved_develop_partial'),
+      } : null,
     };
   }
 
@@ -2042,6 +2341,15 @@ export class DuckDbEngine {
       aiDenoise: Number(r.ai_denoise ?? 0),
       cropped: Number(r.cropped ?? 0),
     }));
+  }
+
+  async queryDevelopActivity(filters: GlobalFilters): Promise<DevelopActivity | null> {
+    if (!this.hasData) return null;
+    const [schema] = await this.runRows<{ available: boolean }>(DEVELOP_HISTORY_AVAILABLE_SQL, 'developHistory:schema');
+    if (!schema?.available) return null;
+    return collectDevelopActivity(await this.runRows<DevelopActivityRow>(
+      buildDevelopActivityQuery(filters), 'developHistory:activity',
+    ));
   }
 
 }

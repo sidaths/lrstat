@@ -15,10 +15,33 @@ clear which entries it describes.
 | How many shots are in the default view? | Dated original photos | 3,415 |
 | How many matching photo entries are copies? | Dated virtual photos divided by all dated photo entries | 53 / 3,468 (1.5%) |
 
-- The header and catalog information describe the whole snapshot. Filter
-  changes leave those numbers alone. GPS presence and the source of location
-  names are separate attributes. The percentage labelled “without GPS” uses
-  entries without coordinates divided by all catalog entries.
+- Catalog Info describes the whole snapshot. Its altitude percentage uses
+  entries with coordinates as the denominator. Included Locations combines
+  names supplied by Lightroom and LRStat. Its percentage is the share of
+  named entries filled by LRStat. Scan rates divide all entries or the
+  catalog reader's bytes by the scan duration before snapshot compression.
+  Catalog Scan Date comes from the Lightroom scan timestamp embedded in the
+  snapshot. Its subtext identifies how the snapshot was opened for this session.
+  A legacy snapshot without that timestamp displays an unavailable scan date.
+  Recorded Source Size totals the known file sizes with one reading per
+  distinct source file. It shows the median of those same readings.
+  Item Stats sums photo dimensions before Develop cropping, including
+  virtual copies and undated photos. It uses stored megapixels if dimensions
+  are missing. The video total sums recorded positive durations.
+  Editing Time sums the available edit intervals at the
+  two-minute cutoff and counts recognized tool actions outside likely
+  batches for all photo entries. An action can be counted even when there
+  is too little timing evidence to estimate an interval.
+- Data completeness on Overview shows the selected population once and uses it
+  for the coverage percentages unless a tile gives a different denominator.
+  Camera and lens coverage use the names after cleanup. Focal length, 35 mm equivalent,
+  aperture and shutter speed each count selected entries with a positive
+  finite value. The 35 mm equivalent can come from the catalog or a crop-factor
+  calculation. Estimated edit time coverage counts stills with a qualifying
+  interval at the 120-second cutoff and gives the photo denominator when
+  the selection also contains videos. Recorded size uses distinct identified
+  source files as its denominator and loads when the panel is visible. Missing
+  columns in an older snapshot appear as unavailable.
 - The filter preview counts the proposed selection. After Apply, its total
   should agree with Overview, Culling, Develop and Travel for the same filters.
   The default view uses validated capture dates, excludes copies and
@@ -85,6 +108,269 @@ clear which entries it describes.
   The snapshot retains that flag and the file format. Neither identifies
   the editing application, so the percentage cannot measure Photoshop use.
 
+## Orientation, source files and exports
+
+Lightroom stores the original pixel dimensions before applying orientation.
+On import, swap width and height for quarter turns (`BC`, `DA`) and their
+mirrored equivalents (`AD`, `CB`). Keep the stored axes for missing or
+unrecognized codes. Orientation and aspect ratio describe the displayed
+original before cropping. Rotation preserves pixel area and crop retention.
+
+**File Extension** groups by the uppercase source extension, such as ARW
+or NEF. **File Format** keeps Lightroom's broader photo categories such as
+RAW. For videos, Media and the charts use the recorded extension, such as
+MP4, MOV or MTS. These identify containers. LRStat does not read codecs.
+An older snapshot may already have a specific video format. Where neither
+field identifies the container, **Video (extension unavailable)** keeps
+those entries selectable. Reimport the catalog to add extensions to older
+snapshots. Saved `file=VIDEO` selections still include every video format.
+
+Culling's **Recorded Size by Extension** includes unknown extensions.
+Use a positive byte count from the asset metadata when present, then the
+trailing byte count in the import hash. The snapshot omits the hash itself.
+The recorded size can be stale. LRStat does not inspect the files on disk
+or measure how much space deleting catalog entries would free.
+
+**Recorded File Size (MB)** sums known sizes once per source file within
+each group after filtering. A virtual copy contributes its source even
+if the original is filtered out. The same file can belong to several
+keywords or export months, so avoid adding overlapping groups. Culling
+shows coverage by distinct source file. Explorer's measured counts refer
+to entries or memberships with known sizes. An entirely unmeasured group
+has a missing total. Tables and CSV use decimal MB (1,000,000 bytes).
+Catalog, snapshot and transfer sizes use the same decimal scale throughout
+the app, from kB (1,000 bytes) to GB (1,000,000,000 bytes) and above.
+
+**Last Export by Month** counts each item with a recorded last export
+once, including virtual copies when selected. Explorer offers the month
+and date in UTC. These describe the latest catalog timestamp per item,
+so repeated exports do not increase the count. A missing timestamp leaves
+export history unknown. Date filters still apply to capture dates.
+
+Older snapshots open with their original orientation values and missing
+file and export fields. Reimport the Lightroom catalog to refresh them.
+
+## Capture settings from XMP
+
+Fresh Lightroom imports read up to 4 KiB of the stored packet for each
+image, virtual copy or video. LRStat matches the packet by image ID.
+Each decoder retains up to 256 KiB of expanded XML per packet and accepts complete
+EXIF attributes and scalar child elements in top-level RDF descriptions
+of the same image. Nested settings are ignored. The snapshot records
+six nullable numbers and a status. It discards XML and unrelated fields.
+
+| Snapshot field | Interpretation |
+| --- | --- |
+| `xmp_exposure_bias_ev` | Camera exposure compensation in stops. Zero is a reading. Develop exposure adjustments are separate. |
+| `xmp_exposure_program` | Raw unsigned EXIF exposure program code. Unrecognized codes carry no inferred mode. |
+| `xmp_metering_mode` | EXIF metering mode code. |
+| `xmp_focal_length_35mm` | Recorded 35 mm equivalent in mm. Existing charts still use harvested EXIF and the camera crop factor. |
+| `xmp_gps_altitude` | Unsigned altitude magnitude in metres. |
+| `xmp_gps_altitude_ref` | Reference code 0 for above sea level or 1 for below. A missing reference leaves the sign unknown. |
+
+`xmp_status` is `complete` for a complete supported packet with verified
+frame length and checksum, or `partial` when a read limit interrupted it.
+A reading from a partial packet has no checksum guarantee. A null field
+in a partial packet could still occur later. `invalid` indicates malformed
+data and `unsupported` covers unrecognized formats, unsupported property
+layouts and browsers without the required decompressor. Individual
+invalid numbers remain null. No unique packet or no usable catalog table
+leaves all seven fields null.
+
+Older snapshots open unchanged. Reimport the source catalog to add these
+fields. **Gear & Optics → Exposure Compensation at Capture** compares
+negative, zero and positive readings within a capture year, exposure
+program or metering mode. Each bar includes only rows with both a
+compensation reading and a usable grouping value. The subtitle reports
+their coverage across the filtered selection. Chart Explorer also offers
+these three exposure dimensions separately.
+
+Following [Adobe's EXIF definitions](https://developer.adobe.com/xmp/docs/xmp-namespaces/exif/),
+program 0 is labeled Undefined and meter 255 is Other metering. Meter 0,
+unrecognized codes and missing fields fall under Unknown. Turn off
+**Hide Unknown / Empty** in Explorer to include those rows. Program
+refers to the EXIF shooting program, distinct from the exposure mode
+or any adjustment in Develop.
+
+## Saved Develop tools
+
+The Edits dashboard and **Saved Develop Tools** Explorer preset count still
+photos by adjustments present in their current saved Develop settings at
+import. **By Tool** ranks the twelve most common assignments, **All Tools**
+shows every available category and **By Year** initially groups photos by
+capture year. Switching to Develop or Exports groups actions or exports
+by event year. The saved tools still describe the photo at scan time.
+The preset and the Edits filter respect the selected population,
+including the virtual copy setting. Each photo contributes at most once to each tool. A photo with global Exposure and two enabled
+masks that use Local Texture contributes once to each of those tools.
+Percentages use tool assignments. Filtering to Global Exposure keeps
+every assignment on the matching photos.
+
+The [saved field mapping](../src/lib/savedDevelopTools.ts) distinguishes
+global and local controls, individual HSL colors, curves, grading,
+Point Color, and detail, optics and effects controls. Existing snapshot
+features such as Crop, Masks, Lens Blur, AI Denoise, retouch and lens
+profiles remain separately available in the Edits filter. Lightroom can
+set the existing Point Color feature flag when a swatch is present.
+Saved Global Point Color identifies evidence of a nonzero change.
+
+The [settings reader](../src/workers/developSettings.ts) inspects known
+fields in the root settings and enabled mask corrections. Inactive
+process families, nested profile parameters, disabled panels and local
+groups, zero amounts, and subtractive-only groups cannot supply tool
+assignments. A mask needs at least one enabled positive component in the
+observed mask representation. It can still require Lightroom to update
+the mask or load auxiliary data before rendering. The reader uses known
+factory defaults, such as the raw legacy curve and common raw sharpening
+values. Camera-specific defaults and custom import presets can differ.
+Adjustment presence describes the saved configuration and cannot establish
+the affected pixels, user intent, slider magnitude or edit sequence.
+
+Readable neutral settings contribute no tool membership. Missing, oversized
+and malformed settings contribute **Unknown** when it is shown. The
+dashboard reports how many selected stills have readable settings. An
+older snapshot without the fields needs a Lightroom reimport to obtain
+saved tools. Grouping Develop actions or exports by Saved Develop Tool
+groups their associated photos by the state at scan time. The **Develop Tool**
+history dimension describes recorded operations and uses the event time.
+
+## Recorded Develop activity
+
+Fresh Lightroom imports summarize the history of each still image, including
+virtual copies, before any dashboard filters apply. The snapshot stores
+counts, occupied UTC hours and estimated elapsed seconds. Action labels,
+preset names, exact event times and the Develop settings text stay out of the summary. The existing
+Develop adjustment flags still describe the current state of the photo.
+A recorded action can have been undone or reset since it occurred.
+
+All field names below start with `develop_history_`. Videos and catalogs
+without the required history columns have null summaries. A still with a
+readable history table but no recorded rows has zero counts and an empty
+tool list. Its session count and durations are unavailable. Earlier snapshots
+open without these columns. Reimport the source catalog to collect them.
+
+| Field suffix | Interpretation |
+| --- | --- |
+| `steps` | All recorded rows for the photo, including workflow events such as import and export |
+| `unknown_steps` | Rows that the English action rules cannot classify |
+| `undated_steps` | Rows without a usable timestamp, which can overlap the other counts |
+| `tool_steps` | Recognized tool actions outside detected batches |
+| `settings_steps` | Settings operations such as presets, sync and paste outside detected batches |
+| `batch_steps` | Likely batch actions across tools and settings operations |
+| `tool_counts` | One entry per recognized tool with `tool`, `individual_count` and `batch_count` |
+| `sessions` | Runs of eligible tool activity at the 120-second threshold, including isolated actions |
+| `intervals` | Positive gaps contributing to the 120-second estimate |
+| `seconds_60`, `seconds_120`, `seconds_300` | Sums of eligible gaps using each threshold independently |
+
+The separate `activity_hours` list groups each still's dated tool actions
+outside detected batches and its recorded exports by UTC hour. Each occupied
+hour holds `epoch_hour` (hours since 1970-01-01 UTC), `develop_actions` and
+`export_events`. The importer uses the same ordered history scan and discards
+the precise times. An empty list means no eligible events were found.
+Videos and catalogs without readable history have null lists. Older snapshots
+may have tool totals without this column.
+
+The `develop_tool_hours` list breaks down those dated Develop
+actions by recognized tool. A row holds `epoch_hour`, `tool` and `actions`
+for one occupied photo, hour and tool combination. The counts sum to
+`develop_actions` for that hour. Tools are stored alphabetically within
+each hour. An empty list indicates no eligible actions. Missing history
+and videos use null. The same pass over the history supplies both lists.
+
+An export label is the English word “Export” followed by a space, a colon
+or the end of the label, ignoring case and surrounding whitespace. Count
+each matching row on each photo. One export of a hundred photos can add a
+hundred events. Localized or removed history can leave gaps. Undated actions
+can contribute to the lifetime totals but cannot be assigned to an hour.
+The separate last export attribute still counts each item at most once.
+
+The [action rules](../src/workers/developHistory.ts) distinguish global
+sliders, local adjustments and tool families. For example, `exposure` and
+`local_exposure` count different actions. A photo with five Exposure entries
+contributes five actions but only one photo with that tool. The counts cannot
+establish the direction of the change or its final value.
+
+Point Color distinguishes global and local edits and records resets separately.
+Per-color Hue, Saturation and Luminance shifts contribute to the respective
+HSL categories. Color Grading includes balance and blending. A recognized
+local adjustment can follow a custom mask name. Only the fixed tool key
+survives import. Preset names and arbitrary notes cannot supply new keys.
+
+Mask operations are classified by their explicit target where possible.
+Graduated and radial filters share categories with their modern gradients.
+An ambiguous mask operation counts once under Unspecified Mask. The
+**Masking** tool filter combines all these operations without adding an
+extra event. A change to Local Exposure remains a slider action, even
+when its history name also refers to a mask. Historical actions alone
+cannot identify which masks remain on an image.
+
+An action is a likely batch when at least five distinct catalog items have
+the exact same label within one second either side of its timestamp, including
+the item itself. Apply this test before grouping labels by tool. Timing cannot
+identify every batch. An undated tool action still counts outside detected
+batches but contributes no timing information.
+
+Use a timestamp for timing only when all rows at that instant are eligible
+tool actions on the same still. Link consecutive eligible timestamps for that
+photo in the catalog-wide timeline. Activity on another item, a settings
+operation, an unknown label or another ineligible timestamp breaks the run.
+Take the entire gap when it fits the threshold and skip longer gaps. For
+example, gaps of 10, 80 and 210 seconds on one photo give estimates of
+10, 90 and 300 seconds. At 120 seconds there are two intervals and two runs.
+
+Leave a duration null if no gap qualifies. Time spent deciding what to do
+before the first action, after the last one, or in another application is
+unobserved. Short idle periods can also be counted. The three thresholds
+show sensitivity to inactivity assumptions. They cannot supply statistical
+confidence intervals or strict bounds on human editing time.
+
+### Saved mask types
+
+The **Saved Mask Types** Explorer preset counts items by type or by
+capture year and type. These are the mask types recorded in the current
+Develop settings. A photo with two Sky masks and a Subject mask contributes
+once to Sky and once to Subject. Percentages use type assignments.
+Applying the Sky Mask filter selects that photo, so the Subject category
+still includes it. Multiple edit types in the Edits filter match any of
+the selections. **Unknown** includes only masked items with missing or
+unmapped type information. A photo can have known and unknown types.
+
+The [position mapping](../src/lib/savedMaskTypes.ts) was inferred by
+comparing the 14-character Lightroom status with saved corrections on
+database version 1504001. Positions 5, 12 and 14 remain unidentified.
+The overall Masks count includes any recorded mask type or general
+mask flag. AI Masks includes the AI flag or any recognized AI type.
+The raw flags remain separate in the snapshot. Older files without
+type information retain general flags and yield Unknown for masked items.
+
+The type indicator alone cannot establish whether each component was
+enabled, how many instances were applied or which sliders they affected.
+Grouping Develop actions or exports by Saved Mask Type describes the
+photo at scan time. Use Develop Tool for the historical operation.
+
+### Develop dashboard history views
+
+**Recorded Develop Tool Use by Capture Year** ranks the six most frequent
+recognized tools by distinct photos across the displayed capture years.
+Each rate uses matching photos with a readable history summary that year,
+including photos with a summary of zero steps. A photo can count under
+multiple tools. The batch toggle includes a photo if the tool appears in a
+likely batch or outside a detected batch. The photo still counts once for
+that tool. Capture years identify when those photos were taken. Edit
+hours are available in [Explorer](#explorer-event-types) and Calendar. Photos without a valid capture
+year stay out of the trend and count towards summary coverage if selected.
+
+**Estimated Edit Time** sums eligible gaps at the three cutoffs for the
+matching stills, including those without a capture date when the filters
+allow them. The table gives the total, median among photos with an estimate,
+and coverage at each cutoff. Each cutoff can have a different population.
+**By year** groups photos by capture year and shows the median among those
+with an estimate at 120 seconds. Its coverage uses all matching stills in
+each year. Years with zero measured photos have no median.
+Photos without an eligible gap or without a readable summary have unknown
+edit time. All views respect media, virtual copies and the other filters.
+Videos are outside the Develop history population.
+
 ## Filter options
 
 Each facet shows counts with its own selection removed and the other filters
@@ -94,12 +380,69 @@ facet such as Media can therefore show more items in total than the selected
 view. Year choices span the available years independently of the selected
 range.
 
+**Dates** uses inclusive capture dates. The first click starts a range
+and pauses the matching count and Apply until the second click. Selecting
+the same day twice chooses that day. Selecting an earlier day second puts
+the dates in chronological order.
+
+The picker and toolbar show shared months and years once, as in
+**1-4 Dec 2026** and **15 Feb → 3 Mar 2024**. When the range starts
+on the first of a month and ends on the last of a month, both labels
+omit the days. Examples include **Feb 2024**, **Jan → Aug 2026** and
+**Jan 2024 → Aug 2026**. Complete years use the year preset labels.
+The editable field and shared links keep the exact range.
+
+Click the month and year to scroll through years and choose one of the
+twelve months. The start stays selected while you navigate. Use the arrow
+keys to move between days, Page Up and Page Down to change months, and
+Shift with those keys to change years. Escape closes the month chooser
+first. Closing the calendar with an unfinished range restores the previous
+selection.
+
+**Whole month** replaces both dates with the first and last day of
+the displayed month, including 29 February in leap years.
+
+For **Years** and **Decades**, click a preset to select it alone.
+Clicking the sole selection again clears it. Cmd-click or Ctrl-click
+toggles individual presets. On touchscreens a tap toggles a preset.
+
+Shift-click selects the full span from the last preset clicked without
+Shift, including years with no photos. Repeat with Shift to adjust the
+end of the range. Cmd+Shift-click or Ctrl+Shift-click adds that range
+to the existing selection.
+
+The keyboard button accepts a single date as `YYYY-MM-DD` or eight digits
+in year, month, day order. Separate two dates with `..`, `->` or `→`.
+For an open-ended range, leave the first or last date blank, as in
+`..2024-01-31`. Incomplete, invalid and reversed typed dates block
+Apply and the matching count.
+
 Exposure supports any number of ISO, shot aperture and shutter speed ranges.
 A photo must match at least one selected range in each restricted field.
 Shot aperture is the setting used for the photo, distinct from the maximum
 aperture in Lens Specs. A Gear chart click narrows its field to one range.
 The original single-range links still work. Multiple selections use the
 standard comma-separated lists in `iso`, `ap` and `shutter`.
+
+**Lens Specs → Primary Focal Class (35mm equiv.)** uses the same per-shot
+ranges as Gear's focal length chart and heatmap. Each shot matches one
+range. Selecting several ranges includes any of them. `fl35` accepts
+both single values and comma-separated lists. The heatmap also selects
+the shot aperture in Exposure. The lens summary groups each lens by its
+shots' equivalent ranges before counting optical attributes, so a zoom
+can contribute to several ranges without counting a shot twice.
+
+Older links may restrict the actual focal length (`fl`) or the optical
+class of the lens (`lfocal`). Lens Specs shows those selections only when
+present. Clearing them leaves the 35mm-equivalent selection intact.
+[Focal Coverage](#optical-specifications) still describes the lens's range.
+
+**Edits → Edit style** offers **HDR Edit** and **B&W**. Checking
+both requires both styles. The style choices also apply alongside the
+selected status or edit types. HDR Merge remains a separate edit type.
+Single-style links open in Edit style. Older selections that combine
+styles and other types as alternatives stay together under **Edit Types
+(any match)** so restoring them preserves the original results.
 
 Checkbox groups offer **All** before a search. It removes one field's
 restriction, including rows with no recorded value. Unticking the last
@@ -166,17 +509,37 @@ use the same shorthand.
 
 The timestamp rules apply separately. **Media** shows the number each
 checkbox would add or remove given the other draft choices. Group file
-formats by media type, copy status and clock-reset status once, then
-recompute the draft in memory. A flagged copy qualifies only when both
-boxes are checked and contributes once. Apply commits all Media choices
-together as one filter.
+formats by shoot, media type, copy status, date validity and clock-reset
+status once, then recompute the draft in memory. A flagged copy qualifies
+only if both the copy policy and the date policy admit it. It contributes
+once. Apply commits all Media choices together as one filter.
+
+**Shoots / Folders** uses the same shoot name as Travel. If a relative path
+ends in a date folder such as `2026-05-03`, LRStat uses its parent when
+available. Otherwise it uses the first path component, falling back to the
+root name for an empty path. Folders with the same shoot name count together.
+Choose **All shoots / folders** to keep the rest of the Media choices.
+
+**Ratings & Tags** accepts one keyword and one collection alongside the
+rating, flag and color choices. Each selected field must match. When the
+picker opens, count each item once per distinct name in each list. Show
+alternatives with the other filters applied. If another field changes
+during editing, hide the affected counts until Apply. The matching total
+continues to preview the whole draft.
+
+Search covers every shoot, keyword and collection, including names beyond
+the first page. Selecting a bar in Travel or Culling updates the same
+picker as an existing `shoot`, `kw` or `col` link. Use the corresponding
+**All** option to clear a single field, even for an unavailable name.
 
 The filter summary shows one icon per applied filter, in picker order.
 Use ` / ` between filters in both the row and its tooltip. A middle dot
 separates criteria within a picker, so `ISO 250–400 · f/4.5–5.6 / Picked`
 counts as two filters and shares one Exposure icon for ISO and aperture.
-A chart-only criterion counts separately unless a picker already represents
-it, as with an excluded camera. Editing a draft does not change the summary.
+Selections from charts or links appear in their matching pickers.
+Camera Models and Lenses each show the number of exclusions. Reopen the
+picker to undo an individual exclusion. Editing a draft leaves the applied
+summary unchanged.
 
 Collapsing the desktop panel leaves the applied summary, counts and
 Reset all available. Hide the extra filter controls with the pickers, but
@@ -191,8 +554,7 @@ Keep the pickers above the summary at every width. Pin the summary by
 default so active filters stay visible while browsing charts. Unpinning
 lasts until the panel unmounts. On phones the pinned
 row shows the applied labels. Show filters opens the full grid directly
-below the floating row so the buttons stay under the pointer. Include
-the chips for filters applied from charts, since some have no picker.
+below the floating row so the buttons stay under the pointer.
 Reuse the same controls and reserve their space in the page to keep the
 current chart in place and preserve draft selections.
 
@@ -339,6 +701,11 @@ The generated remainder always comes last, even when a real series
 is named Other. Changing the breakdown starts with its own default.
 Links and saved cards retain the override independently in each view.
 
+Hovering a bar or line highlights its series in the tooltip in chart order.
+When the highlighted row falls outside the visible list, the tooltip scrolls
+to it. The category heading and any stack total stay outside the scrolling
+list, which you can then scroll manually.
+
 Gear ranks known camera and lens names independently. Each top card shows
 the winner's share of all matching entries, including entries with missing
 names. Its stacked charts retain every known primary value up to the
@@ -409,8 +776,8 @@ the matching rows in that group. Four additional fields explain them.
 
 | Field | Meaning |
 | --- | --- |
-| `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments or pairs of these list values |
-| `eligible_count` | Non-null readings for a mean, median or megapixel sum, including zero if all are missing |
+| `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments, mask type assignments or pairs of these list values |
+| `eligible_count` | Rows with a measurement for a mean, median, megapixel sum or recorded size, including zero if all are missing |
 | `denominator_count` | Total used to compute a share or rate, before rounding |
 | `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
 
@@ -682,6 +1049,39 @@ See the query fixtures in `measurementMedians.test.ts`, rendered axis
 checks in `medianLines.test.ts` and browser coverage in `test-app-navigation.mjs`
 and `test-offline.mjs`.
 
+## Explorer event types
+
+Each Explorer view selects one event type. This determines what contributes
+to a count, the meaning of its time axes and which fields describe the event.
+
+| Event type | What contributes | Time fields | Event detail |
+| --- | --- | --- | --- |
+| Captures | One matching catalog item, including virtual copies if selected | Capture time on the camera clock | Exposure, camera, lens, focal length and other photo metadata |
+| Develop | Each dated, recognized tool action outside likely batches | UTC hour of the edit | Develop Tool, including separate global and local sliders |
+| Exports | Each recorded photo export, including repeats | UTC hour of the export | The photo being exported. A job with 20 photos can contribute 20 events. |
+
+All three views use the same photo selection. A global Dates filter for 2020
+can show edits in 2024 on 2020 captures. Use **Capture Year** alongside
+**Edit Year (UTC)** or **Export Year (UTC)** to compare them on one chart.
+Camera, country and lens describe the original photo. Rating, keywords and
+other changeable metadata reflect the catalog at scan time. They cannot
+establish what was true when an older edit happened. The explicit Last
+Export dimensions always describe the item's most recent recorded export.
+
+Activity queries expand only the relevant hourly lists and sum their
+counts. Top series, Other, percentage stacks and CSV use these same counts.
+Grouping by several keywords, collections or saved mask types can count
+the same action in several groups. The Tool picker lists the recorded
+tools across the catalog.
+When a single tool is selected on a Year or Year-Month timeline without
+a breakdown, a zero means other tools have recorded activity in that period.
+Periods with no dated Develop activity supply no observation.
+
+The two date bases remain explicit in activity CSV dimension labels.
+Activity charts skip the capture-year click filter and photo medians.
+Edit time estimates and the recorded export rate remain item measurements.
+One cannot allocate a lifetime duration to edit years using action counts.
+
 ## Explorer compatibility
 
 [Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on
@@ -694,9 +1094,9 @@ be summed to recover a year's value.
 | Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
 | Stacked bars | X and optional breakdown, required for 100% | Count or total megapixels. With a breakdown use the 100% scale for shares. Without one, % of total is available. |
 | Pie and treemap | One category | Count or total megapixels |
-| World map | Country, one value per country | All except cumulative |
+| World map | Country, one value per country | Capture metrics except cumulative |
 | GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
-| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct group metrics, excluding cumulative counts and shares of the selection |
+| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct capture metrics, excluding cumulative counts and shares of the selection |
 | Heatmap | Two different axes | All except cumulative |
 
 ### Metadata sources
@@ -861,14 +1261,24 @@ including `00:00:00.001`, unflagged. A timezone suffix does not shift the
 clock. Rebuild the date and hour from the capture string on snapshot reload
 so older snapshots with empty calendar fields work without a fresh import.
 
+Activity Calendar's Captures measure excludes flagged timestamps from
+the plotted counts, hourly drill-down and calendar range, including when
+the Media opt-in is active. The other calendar measures use independent
+Lightroom timestamps and follow the global filters.
+
 Dated views omit flagged videos by default. In **Media**, choosing
 **Videos only** or **Photos + Videos** reveals an unchecked option to
 include them (`resets=1`). Keep it available even with zero matches.
-Applying **Photos only** clears this choice. Reset clears both Media
-checkboxes. Included videos contribute to their recorded years, days,
-midnight hour and medians. Unrelated invalid dates stay excluded.
-A link including invalid dates (`invdate=1`) already includes flagged
-videos, so the checkbox is hidden.
+Applying **Photos only** clears this choice. Included videos contribute to
+their recorded years, days, midnight hour and medians. Unrelated invalid
+dates stay excluded.
+
+**Include invalid dates** (`invdate=1`) admits entries with missing or
+invalid capture dates. It also includes flagged videos when the selected
+media type includes videos, so Media hides the separate clock-reset
+checkbox. A capture date filter still requires a matching date. Reset
+restores the default date and copy exclusions.
+
 Whole-catalog counts and snapshot exports always retain these rows.
 
 ### Shutter speeds
@@ -999,10 +1409,11 @@ An existing card or link can still name this retired axis. Ask for a
 replacement in Explorer before querying it. Substituting Lens Trait
 would change which entries count and could count the same entry twice.
 
-**Class** assigns a lens to one band using the geometric mean of its
-focal endpoints. **Covers** includes every band touched by its range.
-A zoom can cover Wide even when its primary class is Standard. For the
-actual setting of an exposure, use the focal length from the photo.
+Explorer's **Primary Focal Class** and saved lens classes assign a lens to
+one band using the geometric mean of its focal endpoints. **Focal Coverage**
+includes every band touched by its range. A zoom can cover Wide even when
+its optical class is Standard. The [Lens Specs filter](#filter-options)
+uses the 35mm-equivalent focal length of each shot for its range choices.
 
 Converter specifications describe the combined optical system when supported.
 For a rear teleconverter, reference generation requires an identified bare
