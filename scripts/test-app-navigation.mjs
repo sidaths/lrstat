@@ -2771,11 +2771,11 @@ test('Back restores the preset warning only for entries with unsaved changes', a
 test('Forward to a saved panel stays clean after visiting an earlier draft', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const editor = page.getByRole('tablist', { name: 'Edit view' });
-  const selected = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true });
   await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
   const earlierDraft = hash(page);
   await button(page, 'Add view').click();
-  await selected('View 2');
+  await selectedTab('View 2').waitFor();
   const savedPanel = hash(page);
   await editor.getByRole('tab', { name: 'View 1', exact: true }).click();
   await button(page, 'Save').click();
@@ -2784,24 +2784,27 @@ test('Forward to a saved panel stays clean after visiting an earlier draft', asy
   // Saved tabs remain clean across a reload, even if an older entry
   // still carries the draft comparison from before the save.
   await page.reload();
-  await selected('View 1');
+  await selectedTab('View 1').waitFor();
   await page.goBack();
-  await selected('View 2');
+  await selectedTab('View 2').waitFor();
   assert.equal(hash(page), savedPanel);
   await page.goBack();
-  await selected('View 1');
+  await selectedTab('View 1').waitFor();
   assert.equal(hash(page), earlierDraft);
   await selectPreset(page, 'Photo Locations');
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
   await button(dialog, 'Keep editing').click();
-  await dialog.waitFor({ state: 'hidden' });
+  // Native close hides the dialog before React clears the pending preset.
+  await page.locator('dialog.preset-confirm').waitFor({ state: 'detached' });
   await page.goForward();
-  await selected('View 2');
+  await selectedTab('View 2').waitFor();
   assert.equal(hash(page), savedPanel);
 
   await selectPreset(page, 'Photo Locations');
-  await selected('World Map');
-  assert.equal(await dialog.count(), 0);
+  const worldMap = selectedTab('World Map');
+  await worldMap.or(dialog).waitFor();
+  assert.equal(await dialog.count(), 0, 'Forward treated a saved panel as an unsaved draft');
+  assert.ok(await worldMap.isVisible(), 'Photo Locations selects the World Map view');
 });
 
 for (const [description, edit] of [
