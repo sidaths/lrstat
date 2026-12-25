@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { attachActiveAxisTooltip, buildLegendOption, getThemeColors } from '../../lib/chartOptions';
 import { STANDARD_EDIT_GAP_SECONDS, topDevelopTools, type DevelopActivity } from '../../lib/developActivity';
 import { duckdbEngine } from '../../lib/duckdbEngine';
@@ -7,6 +7,7 @@ import { formatEditDuration } from '../../lib/snapshotMeta';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import type { DashboardProps } from './types';
+import { useDashboardQuery } from './useDashboardQuery';
 import './DevelopActivityCards.css';
 
 type Theme = DashboardProps['theme'];
@@ -298,24 +299,13 @@ function EditTimeCard({ activity, theme, view, setView }: ActivityCardProps & {
   );
 }
 
+const loadDevelopActivity = (filters: DashboardProps['filters']) => duckdbEngine.queryDevelopActivity(filters);
+
 export function DevelopActivityCards({ filters, theme }: Pick<DashboardProps, 'filters' | 'theme'>) {
   const [toolTable, setToolTable] = useState(false);
   const [timeView, setTimeView] = useState<TimeView>('By cutoff');
   const [includeBatches, setIncludeBatches] = useState(false);
-  const [result, setResult] = useState<{ filters: typeof filters; activity: DevelopActivity | null; error?: boolean }>();
-  useEffect(() => {
-    if (filters.media === 'videos') return;
-    let cancelled = false;
-    duckdbEngine.queryDevelopActivity(filters).then(activity => {
-      if (!cancelled) setResult({ filters, activity });
-    }).catch(() => {
-      if (!cancelled) setResult({ filters, activity: null, error: true });
-    });
-    return () => { cancelled = true; };
-  }, [filters]);
-
-  const current = result?.filters === filters ? result : undefined;
-  const activity = current?.activity;
+  const { data: activity, loading, failed } = useDashboardQuery(filters, loadDevelopActivity, filters.media !== 'videos');
   if (filters.media !== 'videos' && activity?.covered) {
     return (
       <>
@@ -327,8 +317,8 @@ export function DevelopActivityCards({ filters, theme }: Pick<DashboardProps, 'f
   }
 
   const message = filters.media === 'videos' ? 'Recorded Develop activity covers still photos.'
-    : !current ? 'Loading Develop history…'
-    : current.error ? 'Could not load Develop history.'
+    : loading ? 'Loading Develop history…'
+    : failed ? 'Could not load Develop history.'
     : activity?.matching === 0 ? 'No still photos match the current filters.'
     : activity ? 'No history summaries are available for the matching photos.'
     : 'Reimport the Lightroom catalog to add Develop tool activity and edit time estimates to this snapshot.';

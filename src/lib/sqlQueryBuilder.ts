@@ -1032,10 +1032,7 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
       };
     case 'country':
       return {
-        selectExpr:
-          dim === 'country'
-            ? 'CASE WHEN country_raw = country THEN country ELSE country END'
-            : 'country',
+        selectExpr: 'country',
         orderExpr: `${alias}`,
         unknownFilterExpr: "country != 'Unknown'",
       };

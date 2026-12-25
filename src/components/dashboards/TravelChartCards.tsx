@@ -14,7 +14,7 @@ import { useExplorerData } from '../useExplorerData';
 import { countryViews, gpsYearViews, LOCATION_BREAKDOWN_VIEWS } from './dashboardChartViews';
 import { DashboardScaleSwitch } from './DashboardScaleSwitch';
 import type { DashboardProps } from './types';
-import { useDashboardChart } from './useDashboardChart';
+import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
 import './TravelChartCards.css';
 
 type GpsYearScale = TravelState['gpsYearMode'];
@@ -157,13 +157,13 @@ function CountryTableCard({
 }
 
 export function TravelCountriesCard({
-  filters, theme, onCrossFilter, onOpenInExplorer, onAddToDashboard, viewSelections, onSelectView, photoRows, photoLoading,
-}: DashboardProps & { photoRows: ExplorerRow[]; photoLoading: boolean }) {
+  filters, theme, onCrossFilter, onOpenInExplorer, onAddToDashboard, viewSelections, onSelectView, photoRows, photoLoading, photoIssue,
+}: DashboardProps & { photoRows: ExplorerRow[]; photoLoading: boolean; photoIssue?: string }) {
   const active = viewSelections?.countries ?? 0;
   const config = useMemo(() => dashboardViews(countryViews(filters.media), active), [filters.media, active]);
   const isPhotoRanking = config.metric === 'count' && config.chartType === 'hbar';
   // The Photos view shares the ranking already needed by the Top Country KPI.
-  const { rows, issue, loading, pagination } = useExplorerData(config, filters, !isPhotoRanking);
+  const { rows, issue, loading, pagination } = useExplorerData(config, filters, !isPhotoRanking, DASHBOARD_CHART_ERROR);
   const fullscreen = usePanelFullscreen();
   const selectedCountry = filters.countries.length === 1 ? filters.countries[0] : undefined;
   const props: CountryCardProps = {
@@ -179,7 +179,7 @@ export function TravelCountriesCard({
       {config.chartType === 'table'
         ? <CountryTableCard {...props} rows={rows} issue={issue} loading={loading} pagination={pagination} />
         : <CountryRankChart {...props} rows={isPhotoRanking ? photoRows : rows}
-            loading={isPhotoRanking ? photoLoading : loading} issue={isPhotoRanking ? undefined : issue} />}
+            loading={isPhotoRanking ? photoLoading : loading} issue={isPhotoRanking ? photoIssue : issue} />}
     </div>
   );
 }

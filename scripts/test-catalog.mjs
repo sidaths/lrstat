@@ -1479,6 +1479,67 @@ test('oversized PNG legends report a limit and export after narrowing the breakd
   assert.equal((await readFile(await file.path())).subarray(1, 4).toString(), 'PNG');
 });
 
+test('shoot and collection bars and labels both toggle the same filter', async t => {
+  const page = await openApp(t, '#/travel', { viewport: { width: 390, height: 844 } });
+  const years = Array.from({ length: 11 }, (_, i) => 2014 + i);
+  await selectFile(page, snapshot('Shoots and collections.lrstat', years.length, {
+    capture_time: years.map(year => `${year}-01-01T12:00:00`),
+    shoot_name: years.map(() => 'Sample shoot'),
+    collections: years.map(() => ['Sample collection']),
+    is_video: years.map(() => false),
+    is_virtual_copy: years.map(() => false),
+  }));
+
+  async function toggle(title, label, key, value) {
+    const panel = page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    const host = panel.locator('.chart-host');
+    const png = panel.getByTitle('Save chart screenshot (PNG)');
+    await png.and(page.locator(':enabled')).waitFor();
+    const chartLabel = await host.evaluate(async (host, label) => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      const chart = echarts.getInstanceByDom(host);
+      const item = chart.getZr().storage.getDisplayList(true).find(item => item.style.text === label);
+      const rect = item.getBoundingRect().clone();
+      rect.applyTransform(item.getComputedTransform());
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    }, label);
+    await host.scrollIntoViewIfNeeded();
+    await host.click({ position: chartLabel });
+    await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get(key) === value);
+    await png.and(page.locator(':enabled')).waitFor();
+
+    const bar = await host.evaluate(async (host, label) => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      const chart = echarts.getInstanceByDom(host);
+      const options = chart.getOption();
+      const index = options.yAxis[0].data.indexOf(label);
+      const amount = options.series[0].data[index];
+      const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [amount / 2, label]);
+      return { x, y, enterable: options.tooltip[0].enterable };
+    }, label);
+    assert.equal(bar.enterable, key === 'col');
+    const { x, y } = await host.boundingBox();
+    await page.mouse.move(x + bar.x, y + bar.y);
+    assert.equal(await host.locator('canvas').evaluate(el => getComputedStyle(el.parentElement).cursor), 'pointer');
+    if (bar.enterable) {
+      const tooltip = panel.locator('.chart-axis-tooltip');
+      const seriesList = tooltip.getByRole('region', { name: 'Series values' });
+      await seriesList.waitFor();
+      const box = await tooltip.boundingBox();
+      assert.ok(y + bar.y < box.y || y + bar.y >= box.y + box.height, 'tooltip covers the hovered bar');
+      await seriesList.hover();
+      await page.mouse.wheel(0, 80);
+      await page.waitForFunction(el => el.scrollTop > 0, await seriesList.elementHandle());
+    }
+    await host.click({ position: { x: bar.x, y: bar.y } });
+    await page.waitForURL(url => !new URLSearchParams(url.hash.split('?')[1]).has(key));
+  }
+
+  await toggle('Top Shoots / Trips', 'Sample shoot', 'shoot', 'Sample shoot');
+  await page.evaluate(() => { location.hash = '#/culling'; });
+  await toggle('Top Collections', 'Sample collection', 'col', 'Sample collection');
+});
+
 test('Explorer separates literal Other from the remainder in the chart, table and CSV', async t => {
   const route = 'e.x=year&e.by=keyword&e.m=pct&e.top=2';
   const chartRoute = `#/explorer?e.type=stacked_bar_100&${route}`;

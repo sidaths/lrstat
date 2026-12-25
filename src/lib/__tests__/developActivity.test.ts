@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DevelopHistoryFields, DevelopHistoryToolCount } from '../../workers/photoSchema';
+import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { topDevelopTools } from '../developActivity';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -100,16 +101,25 @@ describe('recorded Develop activity', () => {
     });
   });
 
-  it('recognizes a snapshot that predates history summaries', async () => {
+  it('recognizes history availability after replacing the raw table', async () => {
     const encoder = createPhotoArrowAccumulator();
-    encoder.append(createAnalyticsCatalog()[0]);
-    const current = tableFromIPC(encoder.finish());
-    const names = current.schema.fields.map(field => field.name).filter(name => !name.startsWith('develop_history_'));
-    const legacy = await openAnalyticsCatalog(tableToIPC(current.select(names)));
+    encoder.append({ ...createAnalyticsCatalog()[0], ...history([]) });
+    const withHistory = encoder.finish();
+    const current = tableFromIPC(withHistory);
+    const names = current.schema.fields.map(field => field.name);
+    const legacy = tableToIPC(current.select(names.filter(name => !name.startsWith('develop_history_'))));
+    const incomplete = tableToIPC(current.select(names.filter(name => name !== 'develop_history_seconds_300')));
+    const { engine, close } = await openAnalyticsCatalog(withHistory);
     try {
-      expect(await legacy.engine.queryDevelopActivity(defaults)).toBeNull();
+      expect(await engine.queryDevelopActivity(defaults)).toMatchObject({ matching: 1, covered: 1 });
+      for (const bytes of [incomplete, legacy]) {
+        await engine.loadFromArrowIPC(bytes, createDefaultCleanupRules());
+        expect(await engine.queryDevelopActivity(defaults)).toBeNull();
+      }
+      await engine.loadFromArrowIPC(withHistory, createDefaultCleanupRules());
+      expect(await engine.queryDevelopActivity(defaults)).toMatchObject({ matching: 1, covered: 1 });
     } finally {
-      legacy.close();
+      close();
     }
   });
 });

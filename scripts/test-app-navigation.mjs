@@ -1450,10 +1450,12 @@ test('GPS captions distinguish applying the filter from clearing it', async t =>
   const missing = page.getByRole('button', { name: /^Without GPS / });
   await missing.click();
   await missing.getByText('100.0% · Clear').waitFor();
+  await captions.nth(5).filter({ hasText: /^No known country$/ }).waitFor();
   assert.deepEqual((await values.allTextContents()).slice(4), ['0', '—', '0', '0']);
   assert.equal(await captions.nth(5).innerText(), 'No known country');
   await page.goto(origin + '/#/travel?sample=1&country=Unavailable');
   await captions.last().filter({ hasText: 'No matches' }).waitFor();
+  await captions.nth(5).filter({ hasText: /^No matches$/ }).waitFor();
   assert.deepEqual((await captions.allTextContents()).slice(5), ['No matches', 'No matches', 'No matches']);
 });
 

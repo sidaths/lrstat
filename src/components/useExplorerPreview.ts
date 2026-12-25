@@ -70,9 +70,9 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
 
 // Preview and saved cards must agree about which groups are plotted.
 // Keep map rendering in the map card so changing modes preserves its camera.
-export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme) {
+export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme, failureMessage?: string) {
   const calendar = config.chartType === 'calendar';
-  const data = useExplorerData(config, filters, !calendar);
+  const data = useExplorerData(config, filters, !calendar, failureMessage);
   const { displayConfig, rows, heatCells, issue, limitNote, pagination, loading } = data;
   const { media } = filters;
   const scatter = config.chartType === 'scatter';

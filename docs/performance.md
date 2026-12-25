@@ -112,11 +112,12 @@ The median of five runs can vary by a few milliseconds between builds.
 ## When filter results are reusable
 
 The engine holds one result per menu query. Match the full SQL including
-the population and active predicates. A camera selection leaves two of ten
-queries unchanged because the camera menu omits its own selection and the
-year list depends only on the base population. Changing the copy exclusion
-invalidates all ten. Rejected queries must be retried. A late rejection must
-never evict a newer result.
+the population and active predicates. The analytics fixture runs 11 facet
+queries on the first selection. Adding a camera brand reuses the camera
+and year reads and runs nine queries. Repeating that selection runs none.
+Including virtual copies runs ten: the Media facet keeps the same rows so
+its draft can recalculate copy counts locally. Rejected queries must be
+retried. A late rejection must never evict a newer result.
 
 On each data revision the UI can start a refresh immediately. When several
 changes arrive during a refresh on the same revision, only the last pending
@@ -128,6 +129,20 @@ disabled. The worker connection sees its own uncommitted tables. Wait for
 commit or rollback before running dashboard or filter queries on it, and
 let only the transaction's own queries bypass that wait. See
 [cleanup safety](cleanup-safety.md), `test:catalog` and `test:navigation`.
+
+## Built-in dashboard refreshes
+
+Each card waits for the result for its current selection. Travel reads all
+ranked countries once for the choropleth, Top Country and the first 18
+bars. Clusters still needs the ranking and reads its own viewport. The
+shooting-days ranking and paged table have separate queries. Gear counts
+lens brand coverage in its existing summary. Develop checks the committed
+snapshot schema before opening the recorded history query. These changes
+each remove one read on the eligible dashboard refresh.
+
+Overview's source size coverage loads as its card approaches the viewport.
+Once requested, the read runs to completion and scrolling the card out
+of view does not start another query for the same selection.
 
 ## Welcome page
 

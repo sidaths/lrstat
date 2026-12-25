@@ -478,30 +478,31 @@ export function WorldPhotoCoverageCard({
     return buildGpsClusterOption(visiblePoints, theme, { map: 'world', center, zoom, dateLine });
   }, [visiblePoints, theme, useCanvas, mapMode, countryData, dateLine]);
 
+  const gpsFailed = gpsError?.filters === filters && gpsError.bounds === activeMapBounds;
   const mapLoading = mapMode === 'choropleth' ? countryLoading : gpsLoading;
   const ready = useCanvas ? renderedOption === fallbackOption : mapReady;
   const mapPngDisabled = !ready || mapLoading || (mapMode === 'choropleth'
     ? Boolean(countryIssue) || countryRows.length === 0
-    : !visibleGpsStats?.items);
+    : gpsFailed || !visibleGpsStats?.items);
   const countryMetric = countryConfig.metric === 'count' ? ''
     : `${metricLabel(countryConfig, filters.media, true)} · `;
   const countrySubtitle = countryIssue ?? (countryLoading ? 'Loading countries…'
     : countryRows.length === 0 ? 'No matching items with country names'
     : `${countryMetric}${countryRows.length.toLocaleString()} ${countryRows.length === 1 ? 'country' : 'countries'} · ` +
       (soleCountry ? 'click again to clear' : 'click a country to filter'));
-  const gpsFailed = gpsError?.filters === filters && gpsError.bounds === activeMapBounds;
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
       countrySubtitle
     ) : (
       <>
-        {visibleGpsStats?.items === 0 ? 'No matching items with GPS in this view' : visibleGpsStats ? (
+        {gpsFailed ? 'Unable to load GPS clusters in this view'
+          : visibleGpsStats?.items === 0 ? 'No matching items with GPS in this view' : visibleGpsStats ? (
           <>
             {visibleGpsStats.clusters.toLocaleString()} {visibleGpsStats.clusters === 1 ? 'cluster' : 'clusters'}
             {' · '}{visibleGpsStats.items.toLocaleString()} {visibleGpsStats.items === 1 ? 'item' : 'items'} in view
             {visibleGpsStats.dateRange ? ` · ${visibleGpsStats.dateRange}` : ''}
           </>
-        ) : gpsFailed ? 'Unable to load GPS clusters in this view' : 'Counting items in view…'}
+        ) : 'Counting items in view…'}
         {!basemap.style && (basemap.loading ? ' · Loading streets…' : ' · Offline vector map')}
         {basemap.canRetry && (
           <>

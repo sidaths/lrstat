@@ -46,7 +46,7 @@ import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
 import { singleFeatureStyle } from './editStyles';
 import {
-  DEVELOP_HISTORY_AVAILABLE_SQL, STANDARD_EDIT_GAP_SECONDS, buildDevelopActivityQuery, collectDevelopActivity,
+  STANDARD_EDIT_GAP_SECONDS, buildDevelopActivityQuery, collectDevelopActivity, hasDevelopHistory,
   type DevelopActivity, type DevelopActivityRow,
 } from './developActivity';
 import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
@@ -182,6 +182,8 @@ export interface GearKpis {
   lensesCount: number;
   cameraBrandsCount: number;
   lensBrandsCount: number;
+  unknownLensBrands: number;
+  inferredLensBrands: number;
   sensorFormatsCount: number;
   cameraMountsCount: number;
   focalCount: number;
@@ -200,6 +202,8 @@ export const EMPTY_GEAR_KPIS: GearKpis = {
   lensesCount: 0,
   cameraBrandsCount: 0,
   lensBrandsCount: 0,
+  unknownLensBrands: 0,
+  inferredLensBrands: 0,
   sensorFormatsCount: 0,
   cameraMountsCount: 0,
   focalCount: 0,
@@ -1274,6 +1278,8 @@ export class DuckDbEngine {
       lenses_count: number;
       camera_brands_count: number;
       lens_brands_count: number;
+      unknown_lens_brands: number;
+      inferred_lens_brands: number;
       sensor_formats_count: number;
       camera_mounts_count: number;
       focal_count: number;
@@ -1284,7 +1290,7 @@ export class DuckDbEngine {
       median_iso: number | null;
     }>(`
       WITH filtered AS (
-        SELECT camera, lens, camera_brand, lens_brand, sensor_format, camera_mount,
+        SELECT camera, lens, camera_brand, lens_brand, lens_brand_source, sensor_format, camera_mount,
           CASE WHEN focal_length_35mm > 0 THEN focal_length_35mm END AS focal,
           CASE WHEN aperture > 0 THEN aperture END AS aperture, iso
         FROM photos_clean
@@ -1316,6 +1322,8 @@ export class DuckDbEngine {
         COUNT(DISTINCT NULLIF(lens, 'Unknown')) AS lenses_count,
         COUNT(DISTINCT NULLIF(camera_brand, 'Unknown')) AS camera_brands_count,
         COUNT(DISTINCT NULLIF(lens_brand, 'Unknown')) AS lens_brands_count,
+        COUNT(*) FILTER (WHERE lens_brand = 'Unknown') AS unknown_lens_brands,
+        COUNT(*) FILTER (WHERE lens_brand_source = 'inferred') AS inferred_lens_brands,
         COUNT(DISTINCT NULLIF(sensor_format, 'Unknown')) AS sensor_formats_count,
         COUNT(DISTINCT NULLIF(camera_mount, 'Unknown')) AS camera_mounts_count,
         COUNT(focal) AS focal_count,
@@ -1341,6 +1349,8 @@ export class DuckDbEngine {
       lensesCount: Number(r?.lenses_count ?? 0),
       cameraBrandsCount: Number(r?.camera_brands_count ?? 0),
       lensBrandsCount: Number(r?.lens_brands_count ?? 0),
+      unknownLensBrands: Number(r?.unknown_lens_brands ?? 0),
+      inferredLensBrands: Number(r?.inferred_lens_brands ?? 0),
       sensorFormatsCount: Number(r?.sensor_formats_count ?? 0),
       cameraMountsCount: Number(r?.camera_mounts_count ?? 0),
       focalCount: Number(r?.focal_count ?? 0),
@@ -2011,16 +2021,6 @@ export class DuckDbEngine {
     };
   }
 
-  async queryLensCoverage(filters: GlobalFilters) {
-    const empty = { total: 0, unknown: 0, inferred: 0 };
-    if (!this.hasData) return empty;
-    const rows = await this.runRows<typeof empty>(`
-      SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE lens_brand = 'Unknown') AS "unknown",
-        COUNT(*) FILTER (WHERE lens_brand_source = 'inferred') AS inferred
-      FROM photos_clean ${buildWhereClause(filters)}`, 'lens:coverage');
-    return rows[0] ?? empty;
-  }
-
   labelLenses<T extends LensLabelInput>(rows: T[], rules: CleanupRules) {
     return this.resolveLensLabels(rows, rules, this.runRows.bind(this));
   }
@@ -2354,9 +2354,8 @@ export class DuckDbEngine {
   }
 
   async queryDevelopActivity(filters: GlobalFilters): Promise<DevelopActivity | null> {
-    if (!this.hasData) return null;
-    const [schema] = await this.runRows<{ available: boolean }>(DEVELOP_HISTORY_AVAILABLE_SQL, 'developHistory:schema');
-    if (!schema?.available) return null;
+    if (this.cleanupSettled) await this.cleanupSettled;
+    if (!this.hasData || !hasDevelopHistory(this.rawColumns)) return null;
     return collectDevelopActivity(await this.runRows<DevelopActivityRow>(
       buildDevelopActivityQuery(filters), 'developHistory:activity',
     ));

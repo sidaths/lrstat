@@ -130,7 +130,9 @@ it('previews whole scopes, rejects overlap and restores saved rules on undo', as
       modelSource: 'saved', brandSource: 'saved',
     }));
     await expect(engine.applyCleanupRules(rules, [choice, { ...decision, id: 'conflict' }])).rejects.toThrow(/overlap/i);
-    expect(await engine.queryFilterCount({ ...defaults, lensBrands: ['Brand A'] })).toBe(2);
+    expect(await engine.queryGearKpis({ ...defaults, lensBrands: ['Brand A'] })).toMatchObject({
+      totalShots: 2, unknownLensBrands: 0, inferredLensBrands: 0,
+    });
     await engine.applyCleanupRules(rules, [{ ...choice, enabled: false }]);
     expect(await engine.queryFilterCount({ ...defaults, lensBrands: ['Old'] })).toBe(5);
     await engine.applyCleanupRules(rules, [{ ...choice, model: undefined, brand: undefined, unresolved: true }]);
@@ -161,7 +163,9 @@ it('uses evidence without promoting guesses or rejecting adapted lenses', async 
     expect(new Set(builtIn.map(r => r.model)).size).toBe(1);
     expect(builtIn.every(r => r.brandSource === 'inferred' && r.brand === 'Zeiss')).toBe(true);
     expect(rows.find(r => r.cameraRaw === 'ILCE-7RM2' && r.lensRaw.startsWith('28-'))?.brand).toBe('Unknown');
-    expect(await engine.queryLensCoverage(defaults)).toMatchObject({ total: 13, unknown: 7, inferred: 2 });
+    expect(await engine.queryGearKpis(defaults)).toMatchObject({
+      totalShots: 13, unknownLensBrands: 7, inferredLensBrands: 2,
+    });
   } finally { close(); }
 });
 

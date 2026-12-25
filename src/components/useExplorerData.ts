@@ -53,7 +53,7 @@ function categoryLimitNote(config: ExplorerChartConfig, rows: ExplorerRow[]): st
 }
 
 /** Keep the chart, table and CSV tied to the same metric and filters. */
-export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters, enabled = true) {
+export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters, enabled = true, failureMessage?: string) {
   const config = useQueryConfig(view);
   const [result, setResult] = useState<Result | null>(null);
   const [page, setPage] = useState({ config, filters, index: 0 });
@@ -84,13 +84,13 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
           if (!cancelled) setResult({ config, filters, rows });
         }
       } catch (err) {
-        const error = err instanceof Error && err.message ? err.message : 'Unable to load chart data';
+        const error = failureMessage ?? (err instanceof Error && err.message ? err.message : 'Unable to load chart data');
         if (!cancelled) setResult({ config, filters, error });
       }
     }
     void load();
     return () => { cancelled = true; };
-  }, [config, enabled, filters, invalid, pageIndex]);
+  }, [config, enabled, failureMessage, filters, invalid, pageIndex]);
 
   // A changed metric is visible before effects run. Never pair its new
   // label with the last result, even if the replacement query fails.

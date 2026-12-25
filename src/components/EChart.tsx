@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { echarts, type ECharts, type EChartsOption } from '../lib/echartsCore';
+import { echarts, type ECharts, type EChartsOption, type XAXisComponentOption, type YAXisComponentOption } from '../lib/echartsCore';
 import { Camera, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { TooltipComponentOption } from 'echarts';
 import {
   applyResponsiveHeatmapGrid,
   buildActiveLegendPatch,
@@ -74,6 +75,56 @@ const inactiveBarFilter = { canSelect: () => false, select: () => {} };
 const MAX_PNG_PIXELS = 16_000_000;
 const MAX_PNG_EDGE = 8192;
 
+type BarFilter = NonNullable<EChartCardProps['barFilter']>;
+
+function chartItems<T>(option: T | T[] | undefined): T[] {
+  return Array.isArray(option) ? option : option ? [option] : [];
+}
+
+function hasSelectableBar(option: EChartsOption, filter?: BarFilter) {
+  return Boolean(filter && chartItems(option.series).some(series => series.type === 'bar') &&
+    [...chartItems(option.xAxis), ...chartItems(option.yAxis)].some(axis =>
+      axis.type === 'category' && axis.data?.some(name => typeof name === 'string' && filter.canSelect(name))));
+}
+
+function withClickableLabels(option: EChartsOption): EChartsOption {
+  function axisWithEvents<T extends XAXisComponentOption | YAXisComponentOption>(axis: T): T {
+    return axis.type === 'category' ? { ...axis, triggerEvent: true } : axis;
+  }
+  const { xAxis, yAxis, tooltip } = option;
+  const positionScrollableTooltip = (item: TooltipComponentOption): TooltipComponentOption => {
+    if (!item.enterable) return item;
+    return {
+      ...item,
+      position: ([x, y], _params, element, _rect, { contentSize, viewSize }) => {
+        const gap = 12;
+        const aboveSpace = y - gap;
+        const belowSpace = viewSize[1] - y - gap;
+        const above = aboveSpace > belowSpace;
+        const available = Math.max(aboveSpace, belowSpace);
+        // A confined tooltip can otherwise sit on top of the bar. Keep
+        // its scrolling region available on the other side of the pointer.
+        if (element instanceof HTMLElement) element.style.maxHeight = `${Math.min(360, available)}px`;
+        const height = element instanceof HTMLElement ? element.offsetHeight : Math.min(contentSize[1], available);
+        return [Math.max(0, Math.min(x + gap, viewSize[0] - contentSize[0])), above ? y - gap - height : y + gap];
+      },
+    };
+  };
+  return {
+    ...option,
+    xAxis: Array.isArray(xAxis) ? xAxis.map(axisWithEvents) : xAxis && axisWithEvents(xAxis),
+    yAxis: Array.isArray(yAxis) ? yAxis.map(axisWithEvents) : yAxis && axisWithEvents(yAxis),
+    tooltip: Array.isArray(tooltip) ? tooltip.map(positionScrollableTooltip)
+      : tooltip && positionScrollableTooltip(tooltip),
+  };
+}
+
+function barOrLabelName(params: unknown): string | undefined {
+  const event = params as { componentType?: string; seriesType?: string; targetType?: string; name?: string; value?: unknown };
+  if (event.componentType === 'series' && event.seriesType === 'bar') return event.name;
+  if (event.targetType === 'axisLabel' && typeof event.value === 'string') return event.value;
+}
+
 export function buildExplorerCardOptions(
   config: Parameters<typeof buildSeriesOption>[0],
   rows: ExplorerRow[],
@@ -115,6 +166,11 @@ function applyAnimationDefaults(opt: EChartsOption): EChartsOption {
     animationDurationUpdate: 200,
     ...opt,
   };
+}
+
+function prepareChartOption(option: EChartsOption, width: number, clickableLabels: boolean): EChartsOption {
+  const adaptive = applyResponsiveHeatmapGrid(option, width);
+  return applyAnimationDefaults(clickableLabels ? withClickableLabels(adaptive) : adaptive);
 }
 
 export function EChartCard({
@@ -159,8 +215,11 @@ export function EChartCard({
   const [renderedOption, setRenderedOption] = useState<EChartsOption | null>(null);
   const [pngError, setPngError] = useState<{ option: EChartsOption; message: string }>();
   const barFilterRef = useRef(barFilter);
+  const clickableLabels = hasSelectableBar(option, barFilter);
+  const clickableLabelsRef = useRef(clickableLabels);
+  clickableLabelsRef.current = clickableLabels;
   // The previous plot can still be on the canvas during an option change.
-  barFilterRef.current = option === renderedOption ? barFilter : barFilter && inactiveBarFilter;
+  barFilterRef.current = !loading && option === renderedOption ? barFilter : barFilter && inactiveBarFilter;
   const [legendPage, setLegendPage] = useState(0);
   const [legendTotalPages, setLegendTotalPages] = useState(1);
   const legendPageRef = useRef(0);
@@ -443,15 +502,15 @@ export function EChartCard({
       scheduleMedianClear();
     });
 
-    chart.on('mousemove', 'series.bar', (params: unknown) => {
+    chart.on('mousemove', (params: unknown) => {
       const filter = barFilterRef.current;
-      const { name } = params as { name?: string };
-      if (filter) chart.getZr().setCursorStyle(name && filter.canSelect(name) ? 'pointer' : 'default');
+      const name = barOrLabelName(params);
+      if (filter && name !== undefined) chart.getZr().setCursorStyle(filter.canSelect(name) ? 'pointer' : 'default');
     });
 
-    chart.on('click', 'series.bar', (params: unknown) => {
+    chart.on('click', (params: unknown) => {
       const filter = barFilterRef.current;
-      const { name } = params as { name?: string };
+      const name = barOrLabelName(params);
       if (name && filter?.canSelect(name)) filter.select(name);
     });
 
@@ -512,7 +571,7 @@ export function EChartCard({
             if (medianStatusRef.current) medianStatusRef.current.textContent = '';
             setRenderedOption(null);
             chart.setOption(
-              applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
+              prepareChartOption(resolved.option, w, clickableLabelsRef.current),
               mergeOptionRef.current
                 ? { notMerge: false, replaceMerge: ['legend'] }
                 : { notMerge: true }
@@ -525,7 +584,7 @@ export function EChartCard({
               activeMedianSeriesRef.current = null;
               setRenderedOption(null);
               chart.setOption(
-                applyAnimationDefaults(adapted),
+                prepareChartOption(adapted, w, clickableLabelsRef.current),
                 mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
               );
             }
@@ -605,7 +664,7 @@ export function EChartCard({
     lastMedianSeriesRef.current = null;
     if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     chartRef.current.setOption(
-      applyAnimationDefaults(applyResponsiveHeatmapGrid(resolved.option, w)),
+      prepareChartOption(resolved.option, w, clickableLabels),
       replaceOption
         ? { notMerge: true }
         : { notMerge: false, replaceMerge: ['legend'] }
@@ -621,7 +680,7 @@ export function EChartCard({
         cancelAnimationFrame(renderedRafId);
       }
     };
-  }, [option, bare, hasHost, mergeOption, optionResetKey, worldMapReady]);
+  }, [option, bare, hasHost, mergeOption, optionResetKey, worldMapReady, clickableLabels]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {
@@ -649,7 +708,8 @@ export function EChartCard({
     // ECharts also applies replaceMerge to the active media rule. A rule
     // that only sets tick spacing would then remove the new legend.
     if (resolved.option.media?.length) {
-      chartRef.current?.setOption({ ...resolved.option, animation: false }, { notMerge: true });
+      const next = prepareChartOption(resolved.option, hostWidthRef.current || 640, clickableLabels);
+      chartRef.current?.setOption({ ...next, animation: false }, { notMerge: true });
       return;
     }
     chartRef.current?.setOption(

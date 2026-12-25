@@ -1,6 +1,6 @@
 import type { GlobalFilters } from '../types/photo';
 import { developToolLabel } from './developToolLabels';
-import { buildWhereClause, sqlQuote } from './sqlQueryBuilder';
+import { buildWhereClause } from './sqlQueryBuilder';
 
 export const STANDARD_EDIT_GAP_SECONDS = 120;
 const CUTOFFS = [60, STANDARD_EDIT_GAP_SECONDS, 300] as const;
@@ -9,12 +9,9 @@ const HISTORY_COLUMNS = [
   ...CUTOFFS.map(cutoff => `develop_history_seconds_${cutoff}`),
 ];
 
-export const DEVELOP_HISTORY_AVAILABLE_SQL = `
-  SELECT COUNT(*) = ${HISTORY_COLUMNS.length} AS available
-  FROM duckdb_columns()
-  WHERE schema_name = 'main' AND table_name = 'photos_raw'
-    AND column_name IN (${HISTORY_COLUMNS.map(sqlQuote).join(', ')})
-`;
+export function hasDevelopHistory(columns: ReadonlySet<string>): boolean {
+  return HISTORY_COLUMNS.every(column => columns.has(column));
+}
 
 interface PhotoCoverage {
   matching: number;

@@ -34,10 +34,12 @@ describe('Overview population labels', () => {
 
   it.each<[MediaFilter, string]>([
     ['photos', 'Total Shots'], ['videos', 'Total Videos'], ['all', 'Total Items'],
-  ])('labels the headline count for %s and shows the ISO sample size', (media, label) => {
+  ])('labels the headline count for %s and leaves unpublished KPIs pending', (media, label) => {
     const html = renderOverview(media);
-    expect(html).toContain(label);
-    expect(html).toMatch(/Median ISO[^]*?0 readings/);
-    expect(html).toMatch(/Edited %[^]*?—[^]*?0 edited/);
+    expect(html).toContain('aria-label="Catalog Summary KPIs" aria-busy="true"');
+    for (const text of [label, 'Median ISO', 'Edited %']) {
+      expect(html).toContain(`<span class="kpi-label">${text}</span><span class="kpi-value">—</span><span class="kpi-sub">Loading…</span>`);
+    }
+    expect(html).not.toMatch(/0 readings|0 edited|No matching items/);
   });
 });

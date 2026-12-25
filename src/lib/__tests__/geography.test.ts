@@ -8,6 +8,8 @@ import { lookupCountryByCoords } from '../geoLookup';
 import { preloadTestCountryLookup } from './atlasFixture';
 import { clipEChartsViewportBounds, padBounds } from '../gpsMapUtils';
 import { createDefaultFilters } from '../sqlQueryBuilder';
+import { WORLD_PHOTO_MAP } from '../mapConfig';
+import { TOP_COUNTRIES_CONFIG } from '../../components/dashboards/dashboardChartViews';
 import { openAnalyticsCatalog } from './analyticsHarness';
 
 const lookups: CatalogLookups = {
@@ -64,6 +66,31 @@ it('preserves location evidence while filtering all GPS-inferred countries toget
     expect(await engine.queryLocationStats(excluded)).toMatchObject({
       total: 3, withGps: 2, offlineGpsFilled: 0, lightroomLocations: 1, noLocationName: 1,
     });
+  } finally {
+    close();
+  }
+});
+
+it('shares the full country population with the top 18 ranked bars', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  for (let country = 1; country <= 60; country++) {
+    encoder.append({
+      ...photo(country, null, null),
+      country_raw: `Country ${String(country).padStart(2, '0')}`,
+    });
+  }
+  encoder.append({ ...photo(61, null, null), country_raw: 'Country 60' });
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const filters = createDefaultFilters();
+    const full = await engine.queryExplorer(WORLD_PHOTO_MAP, filters);
+    const ranking = await engine.queryExplorer(TOP_COUNTRIES_CONFIG, filters);
+    expect(full).toHaveLength(60);
+    expect(full.slice(0, 18)).toEqual(ranking);
+    expect(ranking).toHaveLength(18);
+    expect(ranking[0]).toMatchObject({ x_val: 'Country 60', row_count: 2 });
+    expect(ranking.at(-1)).toMatchObject({ x_val: 'Country 17', row_count: 1 });
+    expect(full[18]).toMatchObject({ x_val: 'Country 18', row_count: 1 });
   } finally {
     close();
   }

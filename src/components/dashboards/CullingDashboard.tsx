@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { dashboardViews } from '../../lib/chartViews';
 import { formatPercentSigFigs } from '../../lib/snapshotMeta';
 import { filteredShare } from './kpiText';
@@ -11,14 +11,15 @@ import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { CULLING_RATES, formatStorageMb, type CullingRate } from '../../lib/metrics';
 import {
   duckdbEngine,
-  type ExplorerRow,
   EMPTY_CULLING_KPIS,
 } from '../../lib/duckdbEngine';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import { tagViews } from './dashboardChartViews';
 import type { DashboardProps } from './types';
-import { useDashboardChart } from './useDashboardChart';
+import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
+import { useDashboardQuery } from './useDashboardQuery';
+import { KpiDetail, KpiValue } from './DashboardKpi';
 
 const FILE_FORMAT_CONFIG: ExplorerChartConfig = {
   chartType: 'pie',
@@ -85,7 +86,7 @@ function CullingRateChart({
     chartType: 'hbar', xDim: dimension, yDim: 'month', breakdownDim: 'none',
     metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
   }), [dimension, metric]);
-  const { rows, issue, loading } = useExplorerData(config, filters);
+  const { rows, issue, loading } = useExplorerData(config, filters, true, DASHBOARD_CHART_ERROR);
   const option = useMemo(
     () => buildSeriesOption({ ...config, media: filters.media }, rows, theme),
     [config, rows, theme, filters.media]
@@ -126,7 +127,7 @@ function CullingTagChart({
     <EChartCard
       className="col-6"
       title={title}
-      subtitle={`Top 18 ${dimension}s by ${breakdown} · click a bar to filter`}
+      subtitle={`Top 18 ${dimension}s by ${breakdown} · select a bar or label to filter`}
       height={380}
       loading={loading}
       emptyMessage={issue ?? (!loading && rows.length === 0 ? `No ${dimension} data` : undefined)}
@@ -134,7 +135,10 @@ function CullingTagChart({
       headerRight={
         <ChartViewSwitch config={config} ariaLabel={`${title} breakdown`} onSelect={index => onSelectView?.(viewKey, index)} />
       }
-      onPointClick={({ name }) => onCrossFilter({ [dimension]: filters[dimension] === name ? null : name })}
+      barFilter={{
+        canSelect: name => Boolean(name),
+        select: name => onCrossFilter({ [dimension]: filters[dimension] === name ? null : name }),
+      }}
       onOpenInExplorer={() => onOpenInExplorer(config)}
       onAddToDashboard={onAddToDashboard?.(config)}
     />
@@ -142,17 +146,15 @@ function CullingTagChart({
 }
 
 function CullingFileCharts({
-  filters, theme, onOpenInExplorer, onAddToDashboard, kpis, loading,
+  filters, theme, onOpenInExplorer, onAddToDashboard, kpis, summaryLoading,
 }: Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> & {
   kpis: typeof EMPTY_CULLING_KPIS;
-  loading: boolean;
+  summaryLoading: boolean;
 }) {
   const storage = useDashboardChart(STORAGE_CONFIG, filters, theme);
   const exports = useDashboardChart(EXPORT_CONFIG, filters, theme);
   const { totalShots, sizedFiles, sourceFiles, lastExportDate } = kpis;
-  const storageLoading = storage.loading || loading;
-  const exportLoading = exports.loading || loading;
-  if (!storageLoading && !exportLoading && !storage.issue && !exports.issue &&
+  if (!summaryLoading && !storage.loading && !exports.loading && !storage.issue && !exports.issue &&
       totalShots > 0 && !sourceFiles && !lastExportDate) {
     return (
       <aside className="card col-12">
@@ -173,10 +175,10 @@ function CullingFileCharts({
       <EChartCard
         className="col-6"
         title="Recorded Size by Extension"
-        subtitle={storageLoading || storage.issue || !sizedFiles ? 'Source files counted once' : `${formatStorageMb(megabytes)} · ${sizeCoverage}`}
+        subtitle={storage.loading || storage.issue || !sizedFiles ? 'Source files counted once' : `${formatStorageMb(megabytes)} · ${sizeCoverage}`}
         height={320}
-        loading={storageLoading}
-        emptyMessage={storage.issue ?? (!storageLoading && !sizedFiles ? 'No recorded file sizes' : undefined)}
+        loading={storage.loading}
+        emptyMessage={storage.issue ?? (!storage.loading && !storage.rows.some(row => row.metric_val !== null) ? 'No recorded file sizes' : undefined)}
         option={storage.option}
         onOpenInExplorer={() => onOpenInExplorer(STORAGE_CONFIG)}
         onAddToDashboard={onAddToDashboard?.(STORAGE_CONFIG)}
@@ -184,11 +186,11 @@ function CullingFileCharts({
       <EChartCard
         className="col-6"
         title="Last Export by Month"
-        subtitle={exportLoading || exports.issue || !lastExportDate ? 'Latest recorded export per item · UTC' :
+        subtitle={exports.loading || exports.issue || !lastExportDate ? 'Latest recorded export per item · UTC' :
           `${exportCoverage} · Latest ${lastExportDate} UTC`}
         height={320}
-        loading={exportLoading}
-        emptyMessage={exports.issue ?? (!exportLoading && !exported ? 'No recorded export dates' : undefined)}
+        loading={exports.loading}
+        emptyMessage={exports.issue ?? (!exports.loading && !exported ? 'No recorded export dates' : undefined)}
         option={exports.option}
         onOpenInExplorer={() => onOpenInExplorer(EXPORT_CONFIG)}
         onAddToDashboard={onAddToDashboard?.(EXPORT_CONFIG)}
@@ -196,6 +198,8 @@ function CullingFileCharts({
     </>
   );
 }
+
+const loadCulling = (filters: DashboardProps['filters']) => duckdbEngine.queryCullingKpis(filters);
 
 export function CullingDashboard({
   cameraRate,
@@ -209,61 +213,11 @@ export function CullingDashboard({
   viewSelections,
   onSelectView,
 }: CullingDashboardProps) {
-  const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState(EMPTY_CULLING_KPIS);
-  const [fileFormatRows, setFileFormatRows] = useState<ExplorerRow[]>([]);
-  const [orientationRows, setOrientationRows] = useState<ExplorerRow[]>([]);
-  const [colorLabelRows, setColorLabelRows] = useState<ExplorerRow[]>([]);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-
-    Promise.all([
-      duckdbEngine.queryCullingKpis(filters),
-      duckdbEngine.queryExplorer(FILE_FORMAT_CONFIG, filters),
-      duckdbEngine.queryExplorer(ORIENTATION_CONFIG, filters),
-      duckdbEngine.queryExplorer(COLOR_LABEL_CONFIG, filters),
-    ])
-      .then(
-        ([
-          cullingKpis,
-          fmtRows,
-          orientRows,
-          colorRows,
-        ]) => {
-          if (!active) return;
-          setKpis(cullingKpis);
-          setFileFormatRows(fmtRows.slice(0, FILE_FORMAT_CONFIG.topN));
-          setOrientationRows(orientRows.slice(0, ORIENTATION_CONFIG.topN));
-          setColorLabelRows(colorRows.slice(0, COLOR_LABEL_CONFIG.topN));
-        }
-      )
-      .catch((err) => {
-        if (!active) return;
-        console.error('CullingDashboard query failed:', err);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [filters]);
-
-  const fileFormatOption = useMemo(
-    () => buildSeriesOption({ ...FILE_FORMAT_CONFIG, media: filters.media }, fileFormatRows, theme),
-    [fileFormatRows, theme, filters.media]
-  );
-  const orientationOption = useMemo(
-    () => buildSeriesOption({ ...ORIENTATION_CONFIG, media: filters.media }, orientationRows, theme),
-    [orientationRows, theme, filters.media]
-  );
-  const colorLabelOption = useMemo(
-    () => buildSeriesOption({ ...COLOR_LABEL_CONFIG, media: filters.media }, colorLabelRows, theme),
-    [colorLabelRows, theme, filters.media]
-  );
+  const summary = useDashboardQuery(filters, loadCulling);
+  const kpis = summary.data ?? EMPTY_CULLING_KPIS;
+  const fileFormats = useDashboardChart(FILE_FORMAT_CONFIG, filters, theme);
+  const orientations = useDashboardChart(ORIENTATION_CONFIG, filters, theme);
+  const colorLabels = useDashboardChart(COLOR_LABEL_CONFIG, filters, theme);
   const { virtualCopies, totalIncludingVirtualCopies: entries, withFaces } = kpis;
   const copyShare = formatPercentSigFigs(virtualCopies, entries);
   const faceShare = formatPercentSigFigs(withFaces, kpis.totalShots, 3);
@@ -315,12 +269,12 @@ export function CullingDashboard({
 
   return (
     <>
-      <section className="kpi-grid" aria-label="Curation KPIs">
+      <section className="kpi-grid" aria-label="Curation KPIs" aria-busy={summary.loading}>
         {kpiItems.map((item) => (
           <article key={item.label} className="kpi-card">
             <span className="kpi-label">{item.label}</span>
-            <span className="kpi-value">{item.value}</span>
-            <span className="kpi-sub" title={item.detail}>{item.sub}</span>
+            <KpiValue query={summary}>{item.value}</KpiValue>
+            <KpiDetail query={summary} title={item.detail}>{item.sub}</KpiDetail>
           </article>
         ))}
       </section>
@@ -354,9 +308,9 @@ export function CullingDashboard({
           title="File Formats"
           subtitle="Top 10 formats"
           height={300}
-          loading={loading}
-          emptyMessage={!loading && fileFormatRows.length === 0 ? 'No format data' : undefined}
-          option={fileFormatOption}
+          loading={fileFormats.loading}
+          emptyMessage={fileFormats.issue ?? (!fileFormats.loading && fileFormats.rows.length === 0 ? 'No format data' : undefined)}
+          option={fileFormats.option}
           onOpenInExplorer={() => onOpenInExplorer(FILE_FORMAT_CONFIG)}
           onAddToDashboard={onAddToDashboard?.(FILE_FORMAT_CONFIG)}
         />
@@ -366,11 +320,11 @@ export function CullingDashboard({
           title="Orientation Mix"
           subtitle="Frame aspect orientation"
           height={300}
-          loading={loading}
+          loading={orientations.loading}
           emptyMessage={
-            !loading && orientationRows.length === 0 ? 'No orientation data' : undefined
+            orientations.issue ?? (!orientations.loading && orientations.rows.length === 0 ? 'No orientation data' : undefined)
           }
-          option={orientationOption}
+          option={orientations.option}
           onOpenInExplorer={() => onOpenInExplorer(ORIENTATION_CONFIG)}
           onAddToDashboard={onAddToDashboard?.(ORIENTATION_CONFIG)}
         />
@@ -380,9 +334,9 @@ export function CullingDashboard({
           title="Color Labels"
           subtitle={COLOR_LABEL_FILTER_HINT}
           height={300}
-          loading={loading}
-          emptyMessage={!loading && colorLabelRows.length === 0 ? 'No color label data' : undefined}
-          option={colorLabelOption}
+          loading={colorLabels.loading}
+          emptyMessage={colorLabels.issue ?? (!colorLabels.loading && colorLabels.rows.length === 0 ? 'No color label data' : undefined)}
+          option={colorLabels.option}
           onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
           onAddToDashboard={onAddToDashboard?.(COLOR_LABEL_CONFIG)}
@@ -398,7 +352,7 @@ export function CullingDashboard({
           onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard} viewSelections={viewSelections} onSelectView={onSelectView}
         />
         <CullingFileCharts
-          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard} kpis={kpis} loading={loading}
+          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard} kpis={kpis} summaryLoading={summary.loading}
         />
       </div>
     </>
