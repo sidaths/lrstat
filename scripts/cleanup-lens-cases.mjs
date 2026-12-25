@@ -38,6 +38,106 @@ export function registerLensTests({
     return { page, panel };
   }
 
+  test('focal report groups keep raw scopes and preview one reversible batch', async t => {
+    const page = await openApp(t);
+    const camera = 'X2D 100C';
+    const name = 'XCD 20-35E';
+    const reports = [20, 21, 24, 35].map(n => name + '@' + n);
+    const otherCamera = 'X1D II 50C';
+    const file = snapshot('Focal reports.lrstat', 8, {
+      camera_raw: [camera, camera, camera, camera, camera, camera, camera, otherCamera],
+      lens_raw: [reports[0], reports[0], reports[1], reports[2], reports[2], reports[3], 'XCD 20-35F@20', reports[0]],
+      camera_sn: ['A', 'B', 'A', 'B', 'A', 'B', 'A', 'C'],
+      capture_time: [1, 2, 3, 1, 2, 1, 1, 1].map(day => '2022-01-0' + day + 'T12:00:00'),
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    const panel = await openLenses(page);
+    const family = panel.getByRole('row').filter({ has: button(page, /4 focal reports for/) });
+    const expand = button(family, /^Show 4 focal reports/);
+    const member = (lens, body = camera) => button(panel, 'Review ' + lens + ' · ' + body);
+    await expand.waitFor();
+    await member('XCD 20-35F@20').waitFor();
+    await member(reports[0], otherCamera).waitFor();
+    assert.equal(await member(reports[0]).count(), 0);
+    const original = await readWorkspace(page);
+    await button(family, 'Skip reports').click();
+    await panel.getByText('2 left now · 4 skipped', { exact: true }).waitFor();
+    assert.deepEqual(await readWorkspace(page), original);
+    await button(panel, 'Review skipped').click();
+    await expand.waitFor();
+    await button(panel, 'Restore skipped').click();
+    await expand.click();
+    await button(panel.getByRole('row').filter({ has: button(page, 'Review ' + reports[3] + ' · ' + camera) }), 'Skip for now').click();
+    await panel.getByText('5 left now · 1 skipped', { exact: true }).waitFor();
+    const category = button(page.getByRole('group', { name: 'Rule category' }), 'Lenses');
+    assert.match(await category.getAttribute('aria-description'), /^6 report rows for review, including skipped rows/);
+    await button(panel, 'Needs review (5)').waitFor();
+    await button(panel, 'Review skipped').click();
+    await member(reports[3]).waitFor();
+    await button(panel, 'Restore skipped').click();
+    await member(reports[0]).click();
+    const editor = panel.getByRole('form', { name: 'Snapshot decision' });
+    await button(editor, 'Edit scope').click();
+    await editor.getByLabel('Camera body').selectOption('A');
+    await editor.getByLabel('Through', { exact: true }).fill('2022-01-01');
+    await button(editor, 'Leave unresolved').click();
+    await editor.getByText('1 item of 2', { exact: true }).waitFor();
+    await button(editor, 'Save decision').click();
+    await panel.getByRole('button', { name: 'Decisions (1)' }).waitFor();
+    const beforeBatch = await readWorkspace(page);
+    await button(family, 'Review reports').click();
+    const batch = panel.getByRole('form', { name: 'Focal report decisions' });
+    await batch.getByText(/Existing decision · A · Through 2022-01-01/).waitFor();
+    assert.equal(await batch.getByRole('checkbox', { name: /XCD 20-35E@20/ }).isDisabled(), true);
+    await batch.getByText('4 items across 3 reports', { exact: true }).waitFor();
+    assert.equal(await batch.getByRole('checkbox', { name: /XCD 20-35E@24/ }).isEnabled(), true);
+    await batch.getByText('2 items · All bodies · All dates', { exact: true }).waitFor();
+    assert.deepEqual(await readWorkspace(page), beforeBatch);
+    await batch.getByRole('checkbox', { name: /XCD 20-35E@35/ }).uncheck();
+    await batch.getByText('3 items across 2 reports', { exact: true }).waitFor();
+    await batch.getByLabel('Lens model', { exact: true }).fill('Different model');
+    await batch.getByText('0 items across 0 reports', { exact: true }).waitFor();
+    await batch.getByLabel('Lens model', { exact: true }).fill(name);
+    await batch.getByText('3 items across 2 reports', { exact: true }).waitFor();
+    await button(batch, 'Cancel').click();
+    await button(panel.getByRole('dialog', { name: 'Discard lens draft?' }), 'Discard draft').click();
+    await button(family, 'Review reports').click();
+    const omittedReport = batch.getByRole('checkbox', { name: /XCD 20-35E@35/ });
+    // Before the new preview resolves, unchecked rows are unavailable and Playwright's uncheck can return without clicking.
+    await batch.getByText('4 items across 3 reports', { exact: true }).waitFor();
+    await omittedReport.uncheck();
+    const partialPreview = batch.getByText('3 items across 2 reports', { exact: true });
+    await partialPreview.waitFor();
+    await failNextWorkspaceWrite(page);
+    await button(batch, 'Save decisions').click();
+    await batch.getByRole('alert').waitFor();
+    assert.equal(await omittedReport.isChecked(), false);
+    await partialPreview.waitFor();
+    assert.deepEqual(await readWorkspace(page), beforeBatch);
+    await button(batch, 'Save decisions').click();
+    await button(panel, 'Decisions (3)').waitFor();
+    await button(panel, 'Needs review (6)').waitFor();
+    await button(family, 'Shared specs').click();
+    const specs = panel.getByRole('form', { name: 'Lens specifications' });
+    await specs.getByText('6 items on 2 camera models in this snapshot.', { exact: true }).waitFor();
+    await button(specs, 'Cancel').click();
+    const saved = await readWorkspace(page);
+    const scoped = saved.lensProfiles[0].decisions;
+    assert.deepEqual(scoped[0], beforeBatch.lensProfiles[0].decisions[0]);
+    assert.deepEqual(scoped.slice(1).map(d => [d.cameraRaw, d.lensRaw, d.body, d.model]).sort(),
+      [[camera, reports[1], 'A', name], [camera, reports[2], undefined, name]]);
+    await button(panel, 'Undo').click();
+    await button(panel, 'Decisions (1)').waitFor();
+    assert.deepEqual(await readWorkspace(page), beforeBatch);
+    await button(panel, 'Redo').click();
+    await button(panel, 'Decisions (3)').waitFor();
+    await page.reload();
+    await button(panel, 'Decisions (3)').click();
+    assert.deepEqual(await readWorkspace(page), saved);
+  });
+
   test('Cleanup distinguishes same-name lens sources by the saved snapshot details', async t => {
     const page = await openApp(t, '', { locale: 'en-US', timezoneId: 'UTC' });
     const catalogName = 'Studio Archive.lrcat';
@@ -150,6 +250,62 @@ export function registerLensTests({
     assert.deepEqual((await readWorkspace(page)).lensProfiles, saved);
   });
 
+  test('lens Save and next follows the filtered queue and protects a phone draft', async t => {
+    const page = await openApp(t, '', { viewport: { width: 390, height: 700 } });
+    const labels = ['Canon EF Studio 7', 'Canon EF Studio 8', 'Canon EF Studio 9', 'Other report'];
+    const file = snapshot('Lens review navigation.lrstat', 4, {
+      camera_raw: Array(4).fill('Canon EOS R5'),
+      camera_sn: Array(4).fill('A'),
+      lens_raw: labels,
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    const panel = await openLenses(page);
+    const search = panel.getByLabel('Search lenses', { exact: true });
+    const first = button(panel, 'Review ' + labels[0] + ' · Canon EOS R5');
+    await search.fill('Studio');
+    await button(panel.getByRole('row').filter({ hasText: labels[1] }), 'Skip for now').click();
+    await first.click();
+    const editor = panel.getByRole('form', { name: 'Snapshot decision' });
+    const model = editor.getByLabel('Lens model', { exact: true });
+    const back = button(editor, 'Back to lenses');
+    assert.equal(await search.inputValue(), 'Studio');
+    await back.waitFor();
+    await model.fill('Studio seven');
+    await back.click();
+    const discard = page.getByRole('dialog', { name: 'Discard lens draft?' });
+    await button(discard, 'Keep editing').and(page.locator(':focus')).waitFor();
+    await button(discard, 'Keep editing').click();
+    assert.equal(await model.inputValue(), 'Studio seven');
+    await button(page.getByRole('group', { name: 'Rule category' }), 'Camera Models').click();
+    await openLenses(page);
+    assert.equal(await model.inputValue(), 'Studio seven');
+    await button(editor, 'Save and next').click();
+    await editor.getByRole('heading', { name: labels[2], exact: true }).waitFor();
+    await model.and(page.locator(':focus')).waitFor();
+    assert.equal(await search.inputValue(), 'Studio');
+    assert.equal(await panel.getByLabel('Filter lenses').inputValue(), 'any');
+    assert.equal(await button(editor, 'Save and next').count(), 0);
+
+    // Suggestions are contained in the scrolling editor body and leave the footer accessible.
+    await model.fill('RF');
+    const completions = page.getByRole('listbox', { name: 'Suggestions' });
+    await completions.waitFor();
+    const footer = editor.locator('.lens-footer');
+    const menuBounds = await completions.boundingBox();
+    const footerBounds = await footer.boundingBox();
+    assert.ok(menuBounds.y + menuBounds.height <= footerBounds.y);
+    await model.press('Escape');
+    await completions.waitFor({ state: 'hidden' });
+    await model.press('Escape');
+    await button(discard, 'Discard draft').click();
+    await button(panel, 'Review ' + labels[2] + ' · Canon EOS R5').and(page.locator(':focus')).waitFor();
+    const [saved] = (await readWorkspace(page)).lensProfiles[0].decisions;
+    assert.equal(saved.lensRaw, labels[0]);
+    assert.equal(saved.model, 'Studio seven');
+  });
+
   test('Cleanup keeps the lens review queue across visits and resets it for a new snapshot', async t => {
     const page = await openApp(t);
     const label = 'Canon EF Studio 7';
@@ -180,7 +336,8 @@ export function registerLensTests({
     await page.getByRole('link', { name: 'Gear & Optics', exact: true }).click();
     await page.getByRole('heading', { name: 'Top Lenses', exact: true }).waitFor();
     await page.goBack();
-    await panel.getByRole('button', { name: 'Needs review (3)', pressed: true }).waitFor();
+    await panel.getByRole('button', { name: 'Needs review (2)', pressed: true }).waitFor();
+    await panel.getByText('2 left now · 1 skipped', { exact: true }).waitFor();
     assert.equal(await filter.inputValue(), 'skipped');
     assert.equal(await search.inputValue(), 'Studio 70');
     assert.equal(await source.getAttribute('aria-expanded'), 'true');
@@ -193,6 +350,8 @@ export function registerLensTests({
     await cleanup.click();
     await openLenses(page);
     await button(row, 'Skip for now').waitFor();
+    await panel.getByRole('button', { name: 'Needs review (1)', pressed: true }).waitFor();
+    assert.equal(await panel.getByRole('button', { name: 'Review skipped' }).count(), 0);
     assert.equal(await filter.inputValue(), 'any');
     assert.equal(await search.inputValue(), '');
     assert.equal(await source.getAttribute('aria-expanded'), 'false');
@@ -446,6 +605,7 @@ export function registerLensTests({
     await button(panel, /^Leave unresolved$/).click();
     await waitForEnabled(save);
     await button(panel, /^Cancel$/).click();
+    await button(page.getByRole('dialog', { name: 'Discard lens draft?' }), 'Discard draft').click();
     await undo.click();
     await redo.waitFor();
     assert.deepEqual(await readWorkspace(page), before);
@@ -496,6 +656,7 @@ export function registerLensTests({
     const lensSearch = editor.getByLabel(/^Search all lenses$/);
     await lensSearch.fill('Canon 70-200 f/4 IS');
     await button(results, /^Canon EF 70-200mm f\/4L IS USM/).click();
+    assert.equal(await editor.getByLabel(/^Lens model$/).inputValue(), 'Canon EF 70-200mm f/4L IS USM');
     assert.equal(await editor.getByLabel(/^Lens brand$/).inputValue(), 'Canon');
     const model = 'Canon EF 70-200mm f/4L IS';
     await editor.getByLabel(/^Lens model$/).fill(model);
@@ -548,10 +709,39 @@ export function registerLensTests({
     const panel = await openLenses(page);
     const row = panel.getByRole('row').filter({ hasText: '35mm F1.4' });
     await button(row, /^1 same-body match$/).waitFor();
-    assert.equal(await button(row, /^Decide now$/).count(), 0);
+    assert.equal(await button(row, /^Apply match/).count(), 0);
     await button(row, /^1 same-body match$/).click();
     await button(panel, /Sigma 35\/1.4 EX HSM.*S1/).waitFor();
     assert.deepEqual((await readWorkspace(page)).lensProfiles, []);
+  });
+
+  test('a same-body shortcut previews an exact count before applying the match', async t => {
+    const page = await openApp(t);
+    const file = snapshot('Same body.lrstat', 4, {
+      camera_raw: Array(4).fill('ILCE-7'),
+      lens_raw: ['35mm F1.4', '35mm F1.4', '35mm F1.4', 'Sigma 35/1.4 EX HSM'],
+      camera_sn: Array(4).fill('S1'),
+    });
+    await selectFile(page, file);
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
+    await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+    const panel = await openLenses(page);
+    const row = panel.getByRole('row').filter({ hasText: '35mm F1.4' });
+    const shortcut = button(row, /^Apply match \(3 items\)$/);
+    const before = await readWorkspace(page);
+    await shortcut.click();
+    const editor = panel.getByRole('form', { name: 'Snapshot decision' });
+    assert.equal(await editor.getByLabel(/^Lens model$/).inputValue(), 'Sigma 35/1.4 EX HSM');
+    await editor.getByText('3 items of 3', { exact: true }).waitFor();
+    assert.deepEqual(await readWorkspace(page), before);
+    await button(editor, 'Cancel').click();
+    assert.deepEqual(await readWorkspace(page), before);
+    await shortcut.click();
+    await button(editor, 'Save decision').click();
+    await button(panel, /^Decisions \(1\)$/).waitFor();
+    assert.deepEqual((await readWorkspace(page)).lensProfiles[0].decisions.map(decision =>
+      [decision.lensRaw, decision.cameraRaw, decision.body, decision.model]),
+      [['35mm F1.4', 'ILCE-7', 'S1', 'Sigma 35/1.4 EX HSM']]);
   });
 
   test('focal-only matches flag slower lenses using the widest valid shot across bodies', async t => {
@@ -586,6 +776,10 @@ export function registerLensTests({
     await button(row, /^Skip for now$/).click();
     assert.equal(await row.count(), 0);
     assert.deepEqual(await readWorkspace(page), before);
+    await button(panel, /^Needs review \(1\)$/).waitFor();
+    await panel.getByText('1 left now · 1 skipped', { exact: true }).waitFor();
+    await button(panel, /^Review skipped$/).click();
+    await row.waitFor();
     await button(panel, /^Restore skipped$/).click();
     await button(row, /^Already correct$/).click();
     await button(panel, /^Needs review \(1\)$/).waitFor();

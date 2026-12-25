@@ -39,12 +39,14 @@ export function identification(row: LensReviewRow, decision?: LensDecision) {
 }
 
 export function LensRow({ row, value, rules, shortcut, before, changed, selected, disabled, edit, rename,
-  open, toggle, inspect, quick, skip, personal, missing, editSpecs }: Actions & {
+  open, toggle, inspect, reviewMatch, keepName, skip, personal, missing, editSpecs, member }: Actions & {
   missing: string[]; editSpecs?: () => void;
+  member?: boolean;
   row: LensReviewRow; value: ReviewRow; rules: FieldCleanupRules;
   shortcut?: ReturnType<typeof lensShortcut>; before?: ReviewRow; personal: boolean;
   rename: () => void; open: boolean; toggle: () => void; inspect: (step: ReviewStep) => void;
-  quick?: (model: string, brand?: string) => void; skip?: () => void;
+  reviewMatch?: (model: string, brand?: string) => void;
+  keepName?: () => void; skip?: () => void;
 }) {
   const { raw, name, lens } = value;
   const decision = lens!.choice;
@@ -54,7 +56,8 @@ export function LensRow({ row, value, rules, shortcut, before, changed, selected
   const previousModel = before?.lens?.model;
   const modelChanged = previousModel && previousModel !== row.model;
   return <>
-    <tr className={changed ? 'camera-changed' : undefined} aria-current={selected} data-expanded={open || undefined}>
+    <tr className={[changed && 'camera-changed', member && 'lens-report-member'].filter(Boolean).join(' ') || undefined}
+      aria-current={selected} data-expanded={open || undefined}>
       <td>
         {changed && <span className="camera-change-label">Last edit</span>}
         <strong>{raw || 'Unknown'}</strong>
@@ -80,9 +83,9 @@ export function LensRow({ row, value, rules, shortcut, before, changed, selected
       <td className="num" data-unit={row.count === 1 ? 'item' : 'items'}>{row.count.toLocaleString()}</td>
       <td>
         <div className="lens-actions">
-          {quick && shortcut?.model && <button type="button" className="btn btn-sm btn-primary"
+          {reviewMatch && shortcut?.model && <button type="button" className="btn btn-sm btn-primary"
             title={shortcut.model + ' · ' + scope} disabled={disabled}
-            onClick={() => quick(shortcut.model!, shortcut.brand)}>Decide now</button>}
+            onClick={() => reviewMatch(shortcut.model!, shortcut.brand)}>Apply match ({items(row.count)})</button>}
           <div className="lens-common-actions">
             {editSpecs && <button type="button" className={'btn btn-sm' + (missing.length ? ' btn-primary' : '')}
               disabled={disabled} onClick={editSpecs} data-lens-specs={value.id}
@@ -91,9 +94,9 @@ export function LensRow({ row, value, rules, shortcut, before, changed, selected
             {canReview(row) && <button type="button" className="btn btn-sm" data-lens-row={value.id}
               aria-label={action + ' ' + identity} disabled={disabled || !personal} onClick={edit}
               title="Decide for this snapshot">{action}</button>}
-            {quick && <button type="button" className="btn btn-sm" disabled={disabled}
+            {keepName && <button type="button" className="btn btn-sm" disabled={disabled}
               title={'Keep the recorded name in this snapshot · ' + scope}
-              onClick={() => quick(raw.trim())}>Already correct</button>}
+              onClick={keepName}>Already correct</button>}
             {skip ? <button type="button" className="btn btn-sm btn-ghost" disabled={disabled} onClick={skip}>
               Skip for now
             </button> : !isMissingLens(raw) && value.key && value.key !== 'Unknown' &&
@@ -101,7 +104,7 @@ export function LensRow({ row, value, rules, shortcut, before, changed, selected
                 title="Rename in all catalogs" disabled={disabled} onClick={rename}>Rename</button>}
           </div>
         </div>
-        {quick && row.bodies.size > 1 && <small className="lens-reach">Shortcuts apply to all bodies</small>}
+        {keepName && row.bodies.size > 1 && <small className="lens-reach">Already correct applies to all bodies</small>}
       </td>
     </tr>
     {open && <tr><td colSpan={4}><LensNameSteps row={value} rules={rules} inspect={inspect} /></td></tr>}

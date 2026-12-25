@@ -1411,7 +1411,7 @@ test('Overview captions reflect the selected brands and fit each grid layout', a
   await total(page, '3,415');
   const captions = page.locator('.kpi-sub');
   assert.deepEqual(await captions.allTextContents(), [
-    '2019–2026', '23.9% pick rate', '7 brands', '8 brands',
+    '2019–2026', '23.9% pick rate', '7 brands', '9 brands',
     '26 city names', '1.8 shots/day', '3,415 readings', '1,938 edited',
   ]);
   await checkKpiGrid(page);
@@ -1421,6 +1421,9 @@ test('Overview captions reflect the selected brands and fit each grid layout', a
   await page.goto(origin + '/#/overview?sample=1&lbrand=Sigma');
   await total(page, '172');
   assert.deepEqual((await captions.allTextContents()).slice(2, 4), ['2 brands', '1 brand']);
+  await page.goto(origin + '/#/overview?sample=1&lbrand=Fujifilm');
+  await total(page, '582');
+  assert.deepEqual((await captions.allTextContents()).slice(2, 4), ['1 brand', '1 brand']);
 });
 
 test('Develop shows supporting counts in plain KPI captions', async t => {

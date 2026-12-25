@@ -46,6 +46,15 @@ describe('bundled sample snapshot', () => {
     return catalog.close;
   });
 
+  it('recognizes the Fujinon lens maker without renaming the recorded model', async () => {
+    const fujinon = { ...defaults, lenses: ['Fujinon 23mm f/2'] };
+    expect(await engine.queryFilterCount(fujinon)).toBe(582);
+    expect(await engine.queryExplorer({
+      chartType: 'bar', xDim: 'lens_brand', yDim: 'month', breakdownDim: 'none',
+      metric: 'count', topN: 10, sortOrder: 'dim_asc', hideUnknown: false,
+    }, fujinon)).toMatchObject([{ x_val: 'Fujifilm', row_count: 582 }]);
+  });
+
   it('accounts for the full catalog before applying the photo and original filters', async () => {
     expect(await engine.queryFilterCount(allEntries)).toBe(3600);
     expect(await engine.queryFilterCount({ ...allEntries, media: 'photos' })).toBe(3468);
@@ -57,7 +66,7 @@ describe('bundled sample snapshot', () => {
   it('reproduces the default Overview', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
       totalShots: 3415, pickedCount: 817, rated3PlusCount: 1129,
-      camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 8,
+      camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 9,
       countriesCount: 22, citiesCount: 26, shootingDays: 1913, datedCount: 3415,
       medianIso: 400, isoCount: 3415, editedCount: 1938, editedPct: 56.7, minYear: 2019, maxYear: 2026,
       clockCount: 3415, gpsCount: 3008, exposureBiasCount: 2887, stillCount: 3415, timedEditCount: 1665,

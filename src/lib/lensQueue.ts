@@ -75,3 +75,33 @@ export function canDecideNow(row: LensReviewRow, decisions: readonly LensDecisio
   return canReview(row) && !row.decisionId && !competingModels(row)
     && !decisions.some(d => d.enabled && sameReport(d, row));
 }
+
+type QueueGroup = { row: LensReviewRow; value: { key: string } };
+type FocalReportGroup<T> = { id: string; name: string; members: T[] };
+
+// Group only observed focal suffixes removed by the active name rules. An alias or coincidentally shared display name alone is insufficient.
+export function groupFocalReports<T extends QueueGroup>(visible: readonly T[]): (T | FocalReportGroup<T>)[] {
+  const groups = new Map<string, FocalReportGroup<T>>();
+  const ordered: (T | FocalReportGroup<T>)[] = [];
+  for (const member of visible) {
+    const { row, value } = member;
+    const base = row.lensRaw.replace(/@\d+(?:\.\d+)?$/, '');
+    if (base !== value.key || !canReview(row)) {
+      ordered.push(member);
+      continue;
+    }
+    const id = JSON.stringify([row.cameraRaw, base]);
+    const group = groups.get(id);
+    if (group) {
+      group.members.push(member);
+    } else {
+      const entry = { id, name: base, members: [member] };
+      groups.set(id, entry);
+      ordered.push(entry);
+    }
+  }
+  return ordered.flatMap<T | FocalReportGroup<T>>(entry => {
+    if (!('members' in entry)) return [entry];
+    return new Set(entry.members.map(member => member.row.lensRaw)).size > 1 ? [entry] : entry.members;
+  });
+}

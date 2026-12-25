@@ -78,6 +78,7 @@ export function createDefaultCleanupRules(): CleanupRules {
         { id: 'lens-brand-rx-13', pattern: '^XCD\\b|^Hasselblad\\b', replacement: 'Hasselblad', enabled: true },
         { id: 'lens-brand-rx-14', pattern: '^DJI\\b', replacement: 'DJI', enabled: true },
         { id: 'lens-brand-rx-15', pattern: '^iPhone|^iPad|^Apple\\b', replacement: 'Apple', enabled: true },
+        { id: 'lens-brand-rx-16', pattern: '^Fujinon\\b', replacement: 'Fujifilm', enabled: true },
       ],
     },
     cropFactor: {

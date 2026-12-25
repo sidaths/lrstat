@@ -164,7 +164,9 @@ function CleanupFieldEditor({
               type="button"
               disabled={applying}
               aria-pressed={field === f}
-              aria-description={needs[f].size ? `${needs[f].size} for review. ${reviewReasons[f]}` : undefined}
+              aria-description={needs[f].size ? (f === 'lens'
+                ? `${needs.lens.size} report rows for review, including skipped rows. ${reviewReasons.lens}`
+                : `${needs[f].size} for review. ${reviewReasons[f]}`) : undefined}
               title={needs[f].size ? reviewReasons[f] : undefined}
               onClick={({ currentTarget }) => {
                 if (f !== field && currentTarget === currentTarget.ownerDocument.activeElement) {

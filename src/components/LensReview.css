@@ -65,8 +65,58 @@
   margin-block-start: 4px;
 }
 
+.lens-report-family {
+  background: var(--bg-elevated);
+}
+
+.lens-report-family .btn-ghost {
+  justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+}
+
+.lens-report-family svg {
+  flex: none;
+}
+
+.lens-workspace .data-table .lens-report-member td:first-child {
+  padding-inline-start: 24px;
+}
+
+.lens-batch-members {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.lens-batch-members li + li {
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.lens-batch-members label {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding-block: 8px;
+}
+
 .lens-assignment {
   container-type: inline-size;
+}
+
+.lens-editor-back {
+  padding: 5px 9px;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.lens-assignment .camera-editor-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overscroll-behavior: contain;
+}
+
+.lens-assignment .lens-footer {
+  flex: none;
 }
 
 .lens-assignment .segmented {
@@ -205,6 +255,15 @@
 
   .lens-filters {
     gap: 5px;
+  }
+
+  .lens-assignment .camera-save {
+    gap: 4px;
+    padding: 7px;
+  }
+
+  .lens-assignment .camera-save .btn {
+    flex: 1 1 auto;
   }
 }
 

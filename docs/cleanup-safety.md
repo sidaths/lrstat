@@ -290,6 +290,12 @@ Check for overlap before saving and again in workspace validation. A
 remaining group after a partial decision cannot use a one-click shortcut
 because its visible count excludes part of the proposed scope.
 
+Focal reports such as `XCD 20-35E@20` and `XCD 20-35E@35` share an expandable family when the initial lens rules strip the suffix and the recorded camera is the same. Search and column filters still inspect each raw report. The category badge counts all pending report rows. The Needs review tab excludes skipped rows and All groups includes separate saved scopes. The table can show fewer groups than report rows.
+
+**Review reports** previews the item count and body scope of every eligible visible report. Each selected report gets its own decision and the batch produces one Undo. A report with an active body or date override, conflicting same-body evidence or mismatched scope remains visible and requires individual review. A report pending specifications can confirm its current identification, and its missing measurements stay in the queue. **Shared specs** opens the specification editor when all visible members share the same model and maker key. Its preview counts that lens across the entire snapshot. Skipping a family defers its visible report rows for this session without saving a decision.
+
+**Save and next** finishes the current decision and opens the next reviewable report in the filtered queue after the save commits. Search and the Skip queue stay in place. Back, Cancel and Edit existing ask before discarding changes. Visiting another category keeps the decision draft for the current catalog revision. Reloading, changing the active catalog or committing another cleanup revision retires it. The active body and date preview must still match before the draft can be saved.
+
 [Reuse](../src/lib/lensReuse.ts) compares active scopes against the new
 snapshot and keeps incompatible rows visible. Compatibility means a
 positive match count with no conflicting decision. The photographer must

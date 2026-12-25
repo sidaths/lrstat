@@ -432,10 +432,12 @@ panel opens **All groups**.
   recorded focal lengths and apertures intact.
 - **Edit scope** limits the decision by body and inclusive dates. Check
   the item count before saving. **Already correct** keeps the reported
-  model immediately. **Decide now** accepts a unique same-body model.
-  Both shortcuts cover the full report on that camera in this snapshot.
-- **Skip for now** hides a group until you restore skipped groups or leave
-  Lenses. **Leave unresolved** saves the reported label with unknown brand.
+  model immediately across the full report on that camera in this snapshot.
+  **Apply match** previews a unique same-body model with its affected items.
+  Choose **Save decision** to apply it.
+- **Skip for now** defers a group for this session. **Review skipped** opens
+  the deferred queue. **Leave unresolved** saves the reported label with
+  unknown brand.
   Use **Decisions** to edit, disable or delete a saved choice.
 - To change a spelling across catalogs, use **All groups → Rename**.
   Select the name source to see how a snapshot decision can override

@@ -1489,9 +1489,10 @@ Omit missing descriptions and respect deliberate unresolved decisions.
 **Same body** requires a named, confirmed lens on the same recorded
 camera and nonempty body serial, with matching focal and maximum aperture
 ranges. Show the dates and counts of those other items so a photographer
-can judge the match. **Decide now** would cover the whole report. Offer
-it only when every item has a known body serial and each body supports the
-same model and brand. Leave partial evidence available in the scope editor.
+can judge the match. **Apply match** proposes the whole report and opens
+the decision form with the affected scope and item count. Offer it only
+when every item has a known body serial and each body supports the same
+model and brand. Leave partial evidence available in the scope editor.
 Competing identities still matter when reopening a decision.
 
 **Possible matches** uses [optical comparisons](../src/lib/lensSuggestions.ts)
