@@ -87,3 +87,27 @@ it('keeps ambiguous format and folder search results open for an explicit choice
     applied: false, nextValue: picker.value,
   });
 });
+
+it('explains the gap in video counts and why invalid dates include clock resets', () => {
+  const row = { format: 'MP4', shootName: 'Root', isVideo: true, isVirtualCopy: false };
+  const picker = mediaPicker({ ...createDefaultFilters(), media: 'videos' }, {
+    ...createEmptyFilterOptions(),
+    mediaFacetRows: [
+      { ...row, dateValid: true, clockReset: false, count: 8 },
+      { ...row, dateValid: true, clockReset: true, count: 3 },
+      { ...row, dateValid: false, clockReset: false, count: 1 },
+      { ...row, dateValid: true, clockReset: true, isVirtualCopy: true, count: 1 },
+    ],
+  }, true);
+  expect(picker.deriveDraft(picker.value)).toMatchObject({
+    matching: 8, warning: 'Video counts exclude 3 possible clock resets and 1 invalid date.',
+  });
+  const clocks = { ...picker.value, clockResets: { kind: 'toggle' as const, checked: true } };
+  expect(picker.deriveDraft(clocks)).toMatchObject({
+    matching: 11, warning: 'Video counts exclude 1 invalid date.',
+  });
+  const invalid = { ...picker.value, invalidDates: { kind: 'toggle' as const, checked: true } };
+  expect(picker.deriveDraft(invalid)).toMatchObject({
+    matching: 12, warning: expect.stringContaining('Year charts can reach back to 1904 or 1970'),
+  });
+});

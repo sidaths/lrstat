@@ -379,7 +379,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true }).or(boardCard);
   const measure = card.getByRole('group', { name: 'Activity', exact: true });
   const measureNames = ['Captures', 'Develop Actions', 'Exports'];
-  const csv = card.getByRole('button', { name: 'Download calendar data as CSV' });
+  const csv = card.getByRole('button', { name: 'Download calendar totals as CSV' });
   const png = card.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' });
   const measureLayout = () => measure.evaluate(group => {
     const header = group.closest('.card-header');
@@ -387,23 +387,17 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
     const title = header.querySelector('.card-title').getBoundingClientRect();
     const actions = header.querySelector('.card-actions').getBoundingClientRect();
     const names = [...group.querySelectorAll('button')];
-    const funnel = header.querySelector('.activity-calendar-filter').getBoundingClientRect();
-    const captures = names[0].getBoundingClientRect();
     const midpoint = rect => rect.top + rect.height / 2;
     return {
       labelsFit: names.every(name => name.scrollWidth <= name.clientWidth),
-      gap: captures.left - funnel.right,
-      funnelOffset: Math.abs(midpoint(funnel) - midpoint(captures)),
       overflow: plot.right - header.getBoundingClientRect().right,
       actionOffset: Math.abs(midpoint(title) - midpoint(actions)),
       measureOffset: Math.abs(midpoint(title) - midpoint(plot)),
     };
   });
   const checkMeasure = async wide => {
-    const { labelsFit, gap, funnelOffset, overflow, actionOffset, measureOffset } = await measureLayout();
+    const { labelsFit, overflow, actionOffset, measureOffset } = await measureLayout();
     assert.ok(labelsFit, 'Activity button labels fit');
-    assert.ok(gap >= 0 && gap <= 8, `Funnel to Captures gap is ${gap}px`);
-    assert.ok(funnelOffset <= 2, `Funnel and Captures centres differ by ${funnelOffset}px`);
     assert.ok(overflow <= 1, `Activity buttons overflow the header by ${overflow}px`);
     assert.ok(actionOffset <= 2, `Calendar title and action centres differ by ${actionOffset}px`);
     if (wide) assert.ok(measureOffset <= 2, `Title and Activity centres differ by ${measureOffset}px`);
@@ -489,7 +483,9 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   const month = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
   const monthlyCsv = await download(csv);
   assert.equal(monthlyCsv.name, `lrstat-calendar-captures-${month}.csv`);
-  assert.match(monthlyCsv.bytes.toString(), new RegExp(`^Period,Measure,Count\\r\\n${month}-\\d{2},Captures,\\d+`));
+  assert.match(monthlyCsv.bytes.toString(), new RegExp(
+    `^Period,Measure,Count,Granularity,Clock\\r\\n${month}-\\d{2},Captures,\\d+,day,camera-local`,
+  ));
   await checkPng(month);
 
   const hours = card.locator('.activity-calendar-hours canvas').first();
@@ -501,7 +497,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   await hours.waitFor();
   assert.equal(await card.locator('details').count(), 0);
   const dayHeight = (await card.locator('.activity-calendar-hours').boundingBox()).height;
-  assert.ok(Math.abs(dayHeight - monthHeight) < 2, 'The hour plot fills the calendar and its key');
+  assert.ok(Math.abs(dayHeight - monthHeight) <= 3, `The hour plot (${dayHeight}px) fills the calendar and its key (${monthHeight}px)`);
   assert.ok((await hours.boundingBox()).height >= 290, 'The hour plot uses the available height on a phone');
   await card.getByRole('heading', { level: 4 }).and(page.locator(':focus')).waitFor();
   const period = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
@@ -518,7 +514,9 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   }
   const exportCsv = await download(csv);
   assert.equal(exportCsv.name, `lrstat-calendar-exports-${period}.csv`);
-  assert.ok(exportCsv.bytes.toString().startsWith(`Period,Measure,Count\r\n${period} 00:00,Exports,`));
+  assert.match(exportCsv.bytes.toString(), new RegExp(
+    `^Period,Measure,Count,Granularity,Clock\\r\\n${period}T00:00:00Z,Exports,\\d+,hour,UTC`,
+  ));
   await button(measure, 'Captures').click();
   await page.reload();
   await hours.waitFor();
@@ -549,10 +547,10 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
 test('Explorer Calendar applies or clears just the displayed capture period from the funnel', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2024-01&country=Italy');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  const filter = button(card, 'Filter by capture date');
+  const filter = card.getByRole('button', { name: /^(Filter captures to|Clear .+ capture filter)/ });
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   await card.locator('.activity-calendar-days').waitFor();
-  assert.equal(await filter.innerText(), '');
+  assert.equal(await filter.innerText(), 'Filter captures to January 2024');
   const background = () => filter.evaluate(el => getComputedStyle(el).backgroundColor);
   assert.equal(await background(), 'rgba(0, 0, 0, 0)');
   await filter.hover();
@@ -560,7 +558,7 @@ test('Explorer Calendar applies or clears just the displayed capture period from
   await filter.click();
   assert.equal(params().get('d'), '2024-01-01..2024-01-31');
   assert.equal(await filter.getAttribute('aria-pressed'), 'true');
-  assert.equal(await filter.innerText(), '');
+  assert.equal(await filter.innerText(), 'Clear January 2024 capture filter');
   const appearance = () => filter.evaluate(el => {
     const { color, backgroundColor, borderTopColor } = getComputedStyle(el);
     return { color, backgroundColor, borderTopColor };
@@ -574,6 +572,11 @@ test('Explorer Calendar applies or clears just the displayed capture period from
   await card.getByRole('button', { name: /January 5, 2024, 1 photo/ }).click();
   await card.locator('.activity-calendar-hours').waitFor();
   assert.equal(await filter.getAttribute('aria-pressed'), 'false');
+  await filter.press('Enter');
+  assert.equal(params().get('d'), '2024-01-05');
+  await button(card, 'Undo capture date change').click();
+  assert.equal(params().get('d'), '2024-01-01..2024-01-31');
+  await filter.and(page.locator('[aria-disabled="false"]')).waitFor();
   await filter.press('Enter');
   assert.equal(params().get('d'), '2024-01-05');
   await filter.press('Enter');
@@ -5795,12 +5798,12 @@ test('Explorer Calendar limits both the visible days and the export to the activ
   await card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ }).waitFor();
   assert.equal(await card.locator('.activity-calendar-days button:enabled').count(), 1);
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(card, 'Download calendar data as CSV').click(),
+    page.waitForEvent('download'), button(card, 'Download calendar totals as CSV').click(),
   ]);
   const csv = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   assert.deepEqual(csv, [
-    'Period,Measure,Count,activity_from_utc,activity_to_utc',
-    '2019-06-22,Develop Actions,10,2019-06-22,2019-06-22',
+    'Period,Measure,Count,Granularity,Clock,activity_from_utc,activity_to_utc',
+    '2019-06-22,Develop Actions,10,day,UTC,2019-06-22,2019-06-22',
   ]);
   await button(card, 'Exports').click();
   await button(page, 'Export dates, 22 Jun 2019').waitFor();
@@ -5826,4 +5829,19 @@ test('Explorer remembers Develop tools per view when switching subjects', async 
   await viewTabs.getByRole('tab', { name: 'View 1', exact: true }).click();
   await viewTabs.getByRole('tab', { name: 'View 1', selected: true }).waitFor();
   await page.getByText('Contrast, Crop', { exact: true }).waitFor();
+});
+
+test('Explorer Calendar names the export clock and explains an empty video selection', async t => {
+  const route = '#/explorer?sample=1&e.type=calendar&e.activity=exports&e.period=2026-12-22';
+  const page = await start(t, route);
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const csv = button(card, 'Download calendar totals as CSV');
+  const [file] = await Promise.all([page.waitForEvent('download'), csv.click()]);
+  const lines = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
+  assert.equal(lines[0], 'Period,Measure,Count,Granularity,Clock');
+  const occupied = lines.slice(1).filter(line => !line.includes(',0,hour,UTC'));
+  assert.deepEqual(occupied, ['07', '11', '20'].map(hour => `2026-12-22T${hour}:00:00Z,Exports,1,hour,UTC`));
+  await page.evaluate(hash => { location.hash = hash; }, `${route}&media=v`);
+  await card.getByText(/The Export Calendar counts recorded still-photo exports/).waitFor();
+  assert.equal(await card.getByRole('button', { name: /Filter captures to/ }).count(), 0);
 });

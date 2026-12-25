@@ -10,7 +10,7 @@ import { buildCalendarHourChart, calendarHourTotals } from '../lib/activityCalen
 import {
   buildHeatmapScale, getThemeColors, legendHoverRange, type ChartThemeColors,
 } from '../lib/chartOptions';
-import { activityDateSummary, createDateFilters, parseIsoDate } from '../lib/dateFilters';
+import { activityDateSummary, createDateFilters, hasDateFilter, parseIsoDate } from '../lib/dateFilters';
 import { developToolLabel } from '../lib/developToolLabels';
 import { duckdbEngine } from '../lib/duckdbEngine';
 import { echarts, type EChartsOption } from '../lib/echartsCore';
@@ -107,16 +107,32 @@ function cellTextColor(fill: string) {
 }
 
 function downloadCalendarCsv(metric: ActivityType, period: string, points: [string, number][], range?: ActivityDateRange) {
+  const isDay = period.length === 10;
+  const granularity = period === 'all' ? 'decade' : period.endsWith('s') ? 'year'
+    : isDay ? 'hour' : period.length === 7 ? 'day' : 'month';
+  const clock = metric === 'captures' ? 'camera-local' : 'UTC';
   const fields = range ? ',activity_from_utc,activity_to_utc' : '';
   const dates = range ? `,${range.from ?? ''},${range.to ?? ''}` : '';
-  const blob = new Blob([['Period,Measure,Count' + fields, ...points.map(([label, count]) =>
-    `${label},${ACTIVITIES[metric].label},${count}${dates}`)].join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+  const rows = points.map(([label, count]) => {
+    const timestamp = isDay && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(label)
+      ? `${label.replace(' ', 'T')}:00${clock === 'UTC' ? 'Z' : ''}` : label;
+    return `${timestamp},${ACTIVITIES[metric].label},${count},${granularity},${clock}${dates}`;
+  });
+  const blob = new Blob([['Period,Measure,Count,Granularity,Clock' + fields, ...rows].join('\r\n') + '\r\n'],
+    { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = `lrstat-calendar-${metric}-${period}.csv`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+type CaptureDates = ReturnType<typeof createDateFilters>;
+
+function captureDates(filters: GlobalFilters): CaptureDates {
+  const { yearFrom, yearTo, years, dateFrom, dateTo } = filters;
+  return createDateFilters({ yearFrom, yearTo, years, dateFrom, dateTo });
 }
 
 export function ActivityCalendarCard({
@@ -128,6 +144,8 @@ export function ActivityCalendarCard({
   const capabilities = duckdbEngine.activityCapabilities();
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const captureButton = useRef<HTMLButtonElement>(null);
+  const [captureUndo, setCaptureUndo] = useState<{ previous: CaptureDates; applied: CaptureDates }>();
 
   const available = capabilities[metric];
   const range = metric === 'captures' ? undefined : selection.activityRange;
@@ -233,15 +251,22 @@ export function ActivityCalendarCard({
   }
 
   const captureBounds = metric === 'captures' ? calendarPeriodBounds(period) : null;
-  const captureFilterApplied = captureBounds !== null && filters.years.length === 0
+  const captureFilterApplied = captureBounds !== null && filters.years.length === 0 &&
+    filters.yearFrom === null && filters.yearTo === null
     && filters.dateFrom === captureBounds[0] && filters.dateTo === captureBounds[1];
   const captureFilterDisabled = !captureBounds || (!captureFilterApplied && !intervalHasData(period));
   const CaptureFilterIcon = captureFilterApplied ? FilterX : Filter;
+  const captureAction = captureFilterApplied ? `Clear ${periodLabel} capture filter`
+    : captureBounds ? `Filter captures to ${periodLabel}` : 'Open a period to filter captures';
+  const undoAvailable = captureUndo && JSON.stringify(captureUndo.applied) === JSON.stringify(captureDates(filters));
 
   function filterCapturePeriod() {
     if (!captureBounds || captureFilterDisabled) return;
     const [dateFrom, dateTo] = captureBounds;
-    onCrossFilter(createDateFilters(captureFilterApplied ? {} : { dateFrom, dateTo }));
+    const applied = createDateFilters(captureFilterApplied ? {} : { dateFrom, dateTo });
+    // Keep only the immediate replacement and restore only the date fields.
+    setCaptureUndo(hasDateFilter(filters) ? { previous: captureDates(filters), applied } : undefined);
+    onCrossFilter(applied);
   }
 
   const monthOffset = isMonth && children.length
@@ -328,22 +353,11 @@ export function ActivityCalendarCard({
       ariaLabel={title}
       headerRight={
         <>
-          <div className="activity-calendar-controls">
-            {metric === 'captures' && (
-              <button type="button" className="btn btn-ghost btn-sm activity-calendar-filter"
-                aria-label="Filter by capture date" aria-pressed={captureFilterApplied} aria-disabled={captureFilterDisabled}
-                title={captureFilterApplied ? `Clear capture-date filter for ${periodLabel}`
-                  : captureBounds ? `Filter by capture date for ${periodLabel}` : 'Open a calendar period to filter by capture date'}
-                onClick={filterCapturePeriod}>
-                <CaptureFilterIcon size={16} aria-hidden="true" />
-              </button>
-            )}
-            <ActivitySwitch value={metric} available={capabilities}
-              onChange={key => update({
-                calendarMetric: key, calendarPeriod: selection.calendarPeriod ?? latest,
-                activityRange: key === 'captures' ? undefined : range,
-              })} />
-          </div>
+          <ActivitySwitch value={metric} available={capabilities}
+            onChange={key => update({
+              calendarMetric: key, calendarPeriod: selection.calendarPeriod ?? latest,
+              activityRange: key === 'captures' ? undefined : range,
+            })} />
           {headerRight && <div className="activity-calendar-panel-tools">{headerRight}</div>}
         </>
       }
@@ -351,7 +365,7 @@ export function ActivityCalendarCard({
       cornerActions={
         <>
           <button type="button" className="btn btn-ghost btn-sm"
-            aria-label="Download calendar data as CSV" title="Download current calendar period as CSV"
+            aria-label="Download calendar totals as CSV" title="Download current calendar totals as CSV"
             disabled={!canDownload}
             onClick={() => downloadCalendarCsv(metric, period, points, range)}>
             <Download size={14} aria-hidden="true" />
@@ -396,6 +410,19 @@ export function ActivityCalendarCard({
               onClick={() => latest && navigate(latest)}>Latest</button>
           </div>
         </div>
+        {metric === 'captures' && (
+          <div className="activity-calendar-date-action">
+            <button ref={captureButton} type="button" className="btn btn-ghost btn-sm activity-calendar-filter"
+              aria-pressed={captureFilterApplied} aria-disabled={captureFilterDisabled} onClick={filterCapturePeriod}>
+              <CaptureFilterIcon size={16} aria-hidden="true" />{captureAction}
+            </button>
+            {undoAvailable && <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+              onCrossFilter(captureUndo.previous);
+              setCaptureUndo(undefined);
+              captureButton.current?.focus({ preventScroll: true });
+            }}>Undo capture date change</button>}
+          </div>
+        )}
         {limited && !unavailable && <p className="card-subtitle">Reimport the Lightroom catalog to include unavailable activity measures.</p>}
         {issue ? <p className="error-banner" role="alert">Unable to load calendar data.</p>
           : loading ? <p className="activity-calendar-status" role="status">Loading activity…</p>
@@ -410,9 +437,15 @@ export function ActivityCalendarCard({
                     : ` · ${(counts?.activeDays ?? 0).toLocaleString()} active ${counts?.activeDays === 1 ? 'day' : 'days'}`}
                 </span>
                 <span className="card-subtitle" data-calendar-export-text>
-                  {ACTIVITIES[metric].summary}{range && ' · ' + activityDateSummary(ACTIVITIES[metric].axis, range, filters)}
+                  {ACTIVITIES[metric].summary}{metric !== 'captures' && ' · ' +
+                    activityDateSummary(`${ACTIVITIES[metric].axis} (UTC)`, range ?? { from: null, to: null }, filters)}
                 </span>
               </div>
+              {metric === 'exports' && filters.media === 'videos' && !counts?.count && (
+                <p className="card-subtitle" data-calendar-export-text>
+                  The Export Calendar counts recorded still-photo exports. Choose Photos to see them.
+                </p>
+              )}
               {missingTools && (
                 <p className="card-subtitle" data-calendar-export-text>This snapshot does not include tools by hour. Showing Country.</p>
               )}

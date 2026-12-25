@@ -34,6 +34,8 @@ export function deriveMediaCounts(
   let virtualCopyCount = 0;
   let invalidDateCount = 0;
   let allVideoFormatCount = 0;
+  let videosWithInvalidDatesExcluded = 0;
+  let videosWithClockResetsExcluded = 0;
 
   for (const row of rows) {
     const media = row.isVideo ? 'videos' : 'photos';
@@ -61,6 +63,10 @@ export function deriveMediaCounts(
     }
 
     if (!matchesFormat || !matchesShoot) continue;
+    if (row.isVideo && matchesCopyPolicy && !matchesDatePolicy) {
+      if (row.dateValid && row.clockReset) videosWithClockResetsExcluded += row.count;
+      else videosWithInvalidDatesExcluded += row.count;
+    }
     if (matchesCopyPolicy && matchesDatePolicy) mediaCounts[media] += row.count;
     if (matchesMedia && matchesDatePolicy && row.isVirtualCopy) virtualCopyCount += row.count;
     if (matchesMedia && matchesCopyPolicy && !matchesValidDatePolicy) invalidDateCount += row.count;
@@ -76,5 +82,6 @@ export function deriveMediaCounts(
     fileFormats: sortedOptions(formatCounts),
     shoots: sortedOptions(shootCounts),
     mediaCounts, suspectedClockResetCount, virtualCopyCount, invalidDateCount,
+    videosWithInvalidDatesExcluded, videosWithClockResetsExcluded,
   };
 }

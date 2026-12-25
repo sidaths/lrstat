@@ -39,28 +39,15 @@
   min-block-size: 32px;
 }
 
-/* Keep the activity buttons in place when the capture filter disappears. */
-.activity-calendar-controls {
-  --filter-size: 32px;
-  display: grid;
-  grid-template-columns: var(--filter-size) minmax(0, 1fr);
+.activity-calendar-date-action {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  max-inline-size: 100%;
-  min-block-size: var(--filter-size);
-}
-
-.activity-calendar-controls .activity-calendar-filter {
-  min-block-size: var(--filter-size);
-  padding-inline: 5px;
-}
-
-.activity-calendar-measure {
-  grid-column: 2;
+  gap: 0.35rem;
 }
 
 /* Keep the active period highlighted while the pointer is still over the funnel. */
-.activity-calendar-controls button.activity-calendar-filter[aria-pressed='true'] {
+.activity-calendar-date-action button.activity-calendar-filter[aria-pressed='true'] {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
@@ -362,8 +349,9 @@
 }
 
 @container (max-width: 540px) {
-  .activity-calendar-controls {
-    --filter-size: 44px;
+  .activity-calendar-date-action > button {
+    min-block-size: 44px;
+    white-space: normal;
   }
 
   /* The toolbar has its own row here. Centre the actions on wrapped titles. */

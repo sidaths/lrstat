@@ -31,6 +31,10 @@ import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection'
 import { editPicker } from './editPicker';
 import { mediaPicker } from './mediaPicker';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
+import {
+  describeCameraSpecs, describeGear, describeLensSpecs, describeLocation, describeRating,
+  PICK_OPTIONS, RATING_DEFAULT_SUMMARY,
+} from './filterDescriptions';
 
 interface GlobalFilterBarProps {
   revision: number;
@@ -45,17 +49,10 @@ interface GlobalFilterBarProps {
 }
 
 const STAR_VALUES = [5, 4, 3, 2, 1, 0] as const;
-const RATING_DEFAULT_SUMMARY = 'All ratings & tags';
 const TAG_FIELDS = [
   { id: 'keywords', label: 'Keywords' },
   { id: 'collections', label: 'Collections' },
 ] as const;
-
-const PICK_OPTIONS: { value: Exclude<PickFilter, 'all'>; label: string }[] = [
-  { value: 'picked', label: 'Picked' },
-  { value: 'unflagged', label: 'Unflagged' },
-  { value: 'rejected', label: 'Rejected' },
-];
 
 function gearPicker(
   gear: 'camera' | 'lens',
@@ -82,13 +79,7 @@ function gearPicker(
     brands: checkboxValue(brands, false),
     models: { ...checkboxValue(models, matchNone && models.length === 0), excluded },
   };
-  const noun = gear === 'camera' ? 'camera models' : 'lenses';
-  const parts = [];
-  if (brands.length) parts.push(brands.length === 1 ? brands[0] : `${brands.length} brands`);
-  if (models.length) parts.push(models.length === 1 ? models[0] : `${models.length} ${noun}`);
-  const defaultSummary = gear === 'camera' ? 'All cameras' : 'All lenses';
-  const included = matchNone ? `No ${noun} (0)` : parts.join(' + ') || defaultSummary;
-  const summary = excluded.length ? `${included} · ${excluded.length} excluded` : included;
+  const { summary, defaultSummary } = describeGear(gear, brands, models, excluded, matchNone);
   return { sections, value, summary, defaultSummary };
 }
 
@@ -291,30 +282,7 @@ export function GlobalFilterBar({
     };
   };
 
-  const cameraSpecsSummary = useMemo(() => {
-    if (
-      filters.sensorFormatsMatchNone ||
-      filters.cameraTypesMatchNone ||
-      filters.cameraMountsMatchNone
-    ) {
-      return 'No specs (0)';
-    }
-    const parts: string[] = [];
-    if (filters.sensorFormats.length === 1) parts.push(filters.sensorFormats[0]);
-    else if (filters.sensorFormats.length > 1) parts.push(`${filters.sensorFormats.length} formats`);
-    if (filters.cameraTypes.length === 1) parts.push(filters.cameraTypes[0]);
-    else if (filters.cameraTypes.length > 1) parts.push(`${filters.cameraTypes.length} types`);
-    if (filters.cameraMounts.length === 1) parts.push(filters.cameraMounts[0]);
-    else if (filters.cameraMounts.length > 1) parts.push(`${filters.cameraMounts.length} mounts`);
-    return parts.length > 0 ? parts.join(' · ') : 'All specs';
-  }, [
-    filters.cameraMounts,
-    filters.cameraMountsMatchNone,
-    filters.cameraTypes,
-    filters.cameraTypesMatchNone,
-    filters.sensorFormats,
-    filters.sensorFormatsMatchNone,
-  ]);
+  const cameraSpecsSummary = describeCameraSpecs(filters);
 
   // 3. Lens Specs
   const lensSpecsSections = useMemo<FilterSectionConfig[]>(
@@ -470,52 +438,7 @@ export function GlobalFilterBar({
     };
   };
 
-  const lensSpecsSummary = useMemo(() => {
-    if (
-      filters.lensTypesMatchNone ||
-      filters.lensSpeedClassesMatchNone ||
-      filters.lensApertureTypesMatchNone ||
-      filters.focalLength35mmBucketsMatchNone ||
-      filters.lensFocalClassesMatchNone ||
-      filters.lensFocalCoveragesMatchNone ||
-      filters.lensTraitsMatchNone
-    ) {
-      return 'No specs (0)';
-    }
-    const parts: string[] = [];
-    if (filters.lensTypes.length === 1) parts.push(filters.lensTypes[0]);
-    else if (filters.lensTypes.length > 1) parts.push(`${filters.lensTypes.length} types`);
-    if (filters.lensSpeedClasses.length === 1) parts.push(filters.lensSpeedClasses[0]);
-    else if (filters.lensSpeedClasses.length > 1) parts.push(`${filters.lensSpeedClasses.length} speeds`);
-    if (filters.lensApertureTypes.length === 1) parts.push(filters.lensApertureTypes[0]);
-    else if (filters.lensApertureTypes.length > 1) parts.push(`${filters.lensApertureTypes.length} aperture types`);
-    if (filters.focalLength35mmBuckets.length === 1) parts.push(`${filters.focalLength35mmBuckets[0]} equiv.`);
-    else if (filters.focalLength35mmBuckets.length > 1) parts.push(`${filters.focalLength35mmBuckets.length} equiv. ranges`);
-    if (filters.focalLengthBucket) parts.push(`Actual ${filters.focalLengthBucket}`);
-    if (filters.lensFocalClasses.length === 1) parts.push(`Class ${filters.lensFocalClasses[0]}`);
-    else if (filters.lensFocalClasses.length > 1) parts.push(`${filters.lensFocalClasses.length} lens classes`);
-    if (filters.lensFocalCoverages.length === 1) parts.push(`Covers ${filters.lensFocalCoverages[0]}`);
-    else if (filters.lensFocalCoverages.length > 1) parts.push(`Covers ${filters.lensFocalCoverages.length} bands`);
-    if (filters.lensTraits.length === 1) parts.push(filters.lensTraits[0]);
-    else if (filters.lensTraits.length > 1) parts.push(`${filters.lensTraits.length} traits`);
-    return parts.length > 0 ? parts.join(' · ') : 'All specs';
-  }, [
-    filters.focalLength35mmBuckets,
-    filters.focalLength35mmBucketsMatchNone,
-    filters.focalLengthBucket,
-    filters.lensApertureTypes,
-    filters.lensApertureTypesMatchNone,
-    filters.lensFocalClasses,
-    filters.lensFocalClassesMatchNone,
-    filters.lensFocalCoverages,
-    filters.lensFocalCoveragesMatchNone,
-    filters.lensSpeedClasses,
-    filters.lensSpeedClassesMatchNone,
-    filters.lensTraits,
-    filters.lensTraitsMatchNone,
-    filters.lensTypes,
-    filters.lensTypesMatchNone,
-  ]);
+  const lensSpecsSummary = describeLensSpecs(filters);
 
   // 4. A brand follows new catalog members. An explicit model list stays fixed.
   const { gearBrands } = duckdbEngine;
@@ -641,25 +564,7 @@ export function GlobalFilterBar({
     };
   };
 
-  const locationSummary = useMemo(() => {
-    const parts: string[] = [];
-    if (filters.locationBounds) parts.push('Custom area');
-    if (filters.gps === 'with_gps') parts.push('GPS available');
-    else if (filters.gps === 'without_gps') parts.push('No GPS');
-
-    if (filters.countriesMatchNone) parts.push('No countries (0)');
-    else if (filters.countries.length === 1) parts.push(filters.countries[0]);
-    else if (filters.countries.length > 1) parts.push(`${filters.countries.length} countries`);
-
-    if (!filters.includeOfflineGps) parts.push('Excl. offline GPS');
-    return parts.length > 0 ? parts.join(' · ') : 'All locations';
-  }, [
-    filters.countries,
-    filters.countriesMatchNone,
-    filters.gps,
-    filters.includeOfflineGps,
-    filters.locationBounds,
-  ]);
+  const locationSummary = describeLocation(filters);
 
   // 5. Ratings & Tags
   const showColors = options.colorLabels.length > 0 || filters.colorLabels.length > 0 || filters.colorLabelsMatchNone;
@@ -791,57 +696,7 @@ export function GlobalFilterBar({
     };
   };
 
-  const ratingSummary = useMemo(() => {
-    const parts: string[] = [];
-    if (filters.ratingsMatchNone) {
-      parts.push('No ratings (0)');
-    } else if (filters.ratings.length > 0) {
-      if (filters.ratings.length === 1) {
-        parts.push(filters.ratings[0] === 0 ? 'Unrated' : `${filters.ratings[0]} ★`);
-      } else {
-        parts.push(`${filters.ratings.length} ratings`);
-      }
-    } else if (filters.minRating > 0) {
-      parts.push(`≥ ${filters.minRating} ★`);
-    }
-
-    if (filters.picksMatchNone) {
-      parts.push('No flags (0)');
-    } else if (filters.picks.length > 0) {
-      if (filters.picks.length === 1) {
-        const lbl = PICK_OPTIONS.find((p) => p.value === filters.picks[0])?.label ?? filters.picks[0];
-        parts.push(lbl);
-      } else {
-        parts.push(`${filters.picks.length} flags`);
-      }
-    } else if (filters.pick !== 'all') {
-      const lbl = PICK_OPTIONS.find((p) => p.value === filters.pick)?.label ?? filters.pick;
-      parts.push(lbl);
-    }
-
-    if (filters.colorLabelsMatchNone) {
-      parts.push('No colors (0)');
-    } else if (filters.colorLabels.length === 1) {
-      parts.push(filters.colorLabels[0]);
-    } else if (filters.colorLabels.length > 1) {
-      parts.push(`${filters.colorLabels.length} colors`);
-    }
-    if (filters.keyword) parts.push(`Keyword: ${filters.keyword}`);
-    if (filters.collection) parts.push(`Collection: ${filters.collection}`);
-
-    return parts.length > 0 ? parts.join(' · ') : RATING_DEFAULT_SUMMARY;
-  }, [
-    filters.collection,
-    filters.colorLabels,
-    filters.colorLabelsMatchNone,
-    filters.keyword,
-    filters.minRating,
-    filters.pick,
-    filters.picks,
-    filters.picksMatchNone,
-    filters.ratings,
-    filters.ratingsMatchNone,
-  ]);
+  const ratingSummary = describeRating(filters);
 
   const edits = useMemo(
     () => editPicker(filters, options.editCounts, countsStatus === 'ready'),

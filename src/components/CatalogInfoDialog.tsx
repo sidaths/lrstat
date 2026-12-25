@@ -252,6 +252,9 @@ export function CatalogInfoDialog({
                 {toolActions != null && `${toolActions.toLocaleString()} ${toolActions === 1 ? 'action' : 'actions'} in Develop`}
               </InfoItem>
             </dl>
+            {metadata.videoCount > 0 && <p className="card-subtitle">
+              Item counts cover the full snapshot. Media filters can exclude copies, invalid dates and possible video clock resets.
+            </p>}
             <p className="card-subtitle catalog-provenance">
               The .lrstat download contains the full catalog snapshot and can include file paths.
             </p>

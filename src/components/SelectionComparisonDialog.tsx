@@ -1,12 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { formatDateFilter, hasDateFilter } from '../lib/dateFilters';
 import { duckdbEngine, type SummaryKpis } from '../lib/duckdbEngine';
-import { MEDIA_NOUNS } from '../lib/metricPresentation';
 import { countPercentage } from '../lib/metrics';
 import { readSelectionFilters } from '../lib/urlState';
 import type { GlobalFilters, SavedSelection } from '../types/photo';
 import { FilterSelectionModal } from './FilterSelectionModal';
 import { SavedFilterSelect } from './SavedFilterSelect';
+import { selectionScope } from './filterDescriptions';
 
 interface Props {
   selections: SavedSelection[];
@@ -18,11 +17,6 @@ interface Props {
 const number = new Intl.NumberFormat();
 const signed = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero', maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
-
-function selectionScope(filters: GlobalFilters) {
-  const media = MEDIA_NOUNS[filters.media];
-  return hasDateFilter(filters) ? `${media} · ${formatDateFilter(filters)}` : media;
-}
 
 function rateCell(count: number, total: number) {
   return total ? (

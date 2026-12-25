@@ -7,10 +7,31 @@ import {
 import { EDIT_FEATURE_DEFS } from '../lib/editFeatures';
 import type { EditFeatureKey, EditStatusFilter, GlobalFilters } from '../types/photo';
 
-export function editPicker(filters: GlobalFilters, counts: FilterOptions['editCounts'], countsReady: boolean) {
+function editStyleSelection(filters: GlobalFilters) {
   const legacyStyle = singleFeatureStyle(filters);
   const selectedStyles = EDIT_STYLES.filter(style => filters[style.field] || style.key === legacyStyle);
   const selectedFeatures = legacyStyle ? [] : filters.editFeatures;
+  return { legacyStyle, selectedStyles, selectedFeatures };
+}
+
+export function editSummary(filters: GlobalFilters) {
+  const { selectedStyles, selectedFeatures } = editStyleSelection(filters);
+  const parts: string[] = [];
+  if (filters.editFeaturesMatchNone) parts.push('No edit types (0)');
+  if (filters.editStatus === 'edited') parts.push('Edited only');
+  else if (filters.editStatus === 'unedited') parts.push('Not edited');
+  parts.push(...selectedStyles.map(style => style.label));
+  if (selectedFeatures.length === 1) {
+    const key = selectedFeatures[0];
+    parts.push(EDIT_FEATURE_DEFS.find(feature => feature.key === key)?.label ?? key);
+  } else if (selectedFeatures.length > 1) {
+    parts.push(`${selectedFeatures.length} edit types`);
+  }
+  return parts.join(' · ') || 'All edits';
+}
+
+export function editPicker(filters: GlobalFilters, counts: FilterOptions['editCounts'], countsReady: boolean) {
+  const { legacyStyle, selectedStyles, selectedFeatures } = editStyleSelection(filters);
   const mixedStyles = EDIT_STYLES.some(style => selectedFeatures.includes(style.key));
   const status = filters.editStatus;
   const value: FilterDropdownValue = {
@@ -89,16 +110,5 @@ export function editPicker(filters: GlobalFilters, counts: FilterOptions['editCo
     ];
   }
 
-  const parts: string[] = [];
-  if (filters.editFeaturesMatchNone) parts.push('No edit types (0)');
-  if (status === 'edited') parts.push('Edited only');
-  else if (status === 'unedited') parts.push('Not edited');
-  parts.push(...selectedStyles.map(style => style.label));
-  if (selectedFeatures.length === 1) {
-    const key = selectedFeatures[0];
-    parts.push(EDIT_FEATURE_DEFS.find(feature => feature.key === key)?.label ?? key);
-  } else if (selectedFeatures.length > 1) {
-    parts.push(`${selectedFeatures.length} edit types`);
-  }
-  return { value, sections: sectionsFor(value), sectionsFor, apply, summary: parts.join(' · ') || 'All edits' };
+  return { value, sections: sectionsFor(value), sectionsFor, apply, summary: editSummary(filters) };
 }

@@ -16,7 +16,7 @@ function formatLabel(value: string) {
   return value === ALL_VIDEO_FORMATS ? 'All video formats' : value;
 }
 
-function mediaSummary(filters: GlobalFilters) {
+export function mediaSummary(filters: GlobalFilters) {
   const parts = [];
   if (filters.media !== 'photos' || !filters.excludeVirtualCopies) parts.push(mediaLabels[filters.media]);
   if (!filters.excludeVirtualCopies) parts.push('Virtual copies');
@@ -59,7 +59,9 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     return canFilterClockResets(next) ? next : { ...next, includeSuspectedClockResets: false };
   }
 
-  function sectionsFor(next: GlobalFilters, counts: ReturnType<typeof deriveMediaCounts>) {
+  function sectionsFor(next: GlobalFilters, counts: Pick<FilterOptions,
+    'mediaCounts' | 'virtualCopyCount' | 'invalidDateCount' | 'suspectedClockResetCount' | 'fileFormats' | 'shoots'
+  >) {
     const sections: FilterSectionConfig[] = [
       {
         id: 'media', kind: 'radio', label: 'Media Type', defaultValue: 'photos',
@@ -103,7 +105,20 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     // A legacy "All video formats" choice remains available until Apply,
     // even if the draft has just unchecked it.
     const counts = deriveMediaCounts(options.mediaFacetRows, next, filters.fileFormats.includes(ALL_VIDEO_FORMATS));
+    const exclusions = [];
+    if (countsReady && counts.videosWithClockResetsExcluded) {
+      const n = counts.videosWithClockResetsExcluded;
+      exclusions.push(`${n.toLocaleString()} possible clock ${n === 1 ? 'reset' : 'resets'}`);
+    }
+    if (countsReady && counts.videosWithInvalidDatesExcluded) {
+      const n = counts.videosWithInvalidDatesExcluded;
+      exclusions.push(`${n.toLocaleString()} invalid ${n === 1 ? 'date' : 'dates'}`);
+    }
+    const warning = !next.excludeInvalidDates && next.media !== 'photos'
+      ? 'This also includes videos with possible clock resets. Year charts can reach back to 1904 or 1970.'
+      : exclusions.length ? `Video counts exclude ${exclusions.join(' and ')}.` : undefined;
     return {
+      warning,
       // Keep any format or shoot selected earlier in the draft editable.
       sections: withMissingSelections(sectionsFor(next, counts), draft),
       matching: countsReady ? counts.mediaCounts[next.media] : undefined,

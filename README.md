@@ -216,12 +216,16 @@ Search **Quick Presets** for **Activity Calendar** or select **Calendar**
 under **Chart Settings**. Choose Captures, Develop Actions or Exports.
 Select a day to see individual hours, or use the links
 above the calendar to step back to months, years and decades. Switching
-activity in the chart header keeps the displayed period. Use the download
-and camera buttons to save the period's counts as CSV or the chart as a
-PNG. Use the funnel to the left of **Captures** to filter the catalog to
-the displayed period. Select it again to clear that date filter.
-Global date filters select photos by capture date even when viewing
-edits and exports.
+activity in the chart header keeps the displayed period. **Download calendar
+totals as CSV** exports counts for the period, with the granularity and clock
+in each row. UTC hour timestamps include a `Z` suffix. Use the camera button
+to save the displayed chart as PNG.
+
+In Captures, use **Filter captures to** beside the calendar to apply the named
+period to the catalog. The button names the filter it will clear. If an
+existing date filter is changed, **Undo capture date change** restores it.
+Global date filters select items by capture date even when viewing edits and
+exports. Activity date ranges use UTC.
 
 Calendar grids use the same color scale as a 2D heatmap. **Adaptive**
 makes quieter days easier to distinguish when a few days dominate. Choose

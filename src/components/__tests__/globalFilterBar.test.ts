@@ -5,6 +5,7 @@ import { createEmptyFilterOptions } from '../../lib/duckdbEngine';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import type { GlobalFilters } from '../../types/photo';
 import { GlobalFilterBar } from '../GlobalFilterBar';
+import { selectionScope } from '../filterDescriptions';
 
 function render(filters: Partial<GlobalFilters>) {
   return renderToStaticMarkup(createElement(GlobalFilterBar, {
@@ -101,5 +102,20 @@ it('shows each global filter in one panel with one summary and a reset action', 
       expect(html, key).toContain('1 active filter</strong>');
       expect(html, key).not.toContain('filter-chips');
     }
+  }
+});
+
+it('describes saved selection scope with the same labels as the active filters', () => {
+  const filters = {
+    ...createDefaultFilters(), years: [2023], isoBuckets: ['≤100'], countries: ['Japan', 'France'],
+    ratings: [5], pick: 'picked' as const, cameraBrands: ['Sony'], excludedCameras: ['Cyber-shot'],
+    editFeatures: ['masks' as const], sensorFormats: ['Full Frame'], lensTypes: ['Zoom'],
+  };
+  const bar = render(filters);
+  const scope = selectionScope(filters);
+  for (const summary of ['2023', 'ISO ≤100', '2 countries', '5 ★ · Picked', 'Sony · 1 excluded',
+    'Masks', 'Full Frame', 'Zoom']) {
+    expect(bar).toContain(summary);
+    expect(scope).toContain(summary);
   }
 });
