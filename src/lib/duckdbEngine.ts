@@ -49,7 +49,11 @@ import {
   STANDARD_EDIT_GAP_SECONDS, buildDevelopActivityQuery, collectDevelopActivity, hasDevelopHistory,
   type DevelopActivity, type DevelopActivityRow,
 } from './developActivity';
-import { trackFilterGains, type FilterGain } from './cleanupFilterImpact';
+import {
+  StaleRenameFilterCheck, type FilterGain, type RenameFilterCheck,
+  type RenameFilterCounts, type RenameFilterPlan,
+} from './cleanupFilterImpact';
+import { renameFilterCheckSql, trackFilterGains } from './cleanupFilterQueries';
 import type { ReviewField } from './cleanupReview';
 import { buildCleanupNeeds } from './cleanupNeeds';
 import { projectCountryAliases, type CountryValue } from './countryPreview';
@@ -590,6 +594,8 @@ export class DuckDbEngine {
   private rawColumns = new Set<string>();
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
+  private countryNames: ReadonlySet<string> = new Set();
+  get catalogCountries() { return this.countryNames; }
   private needs = buildCleanupNeeds();
   private lensLookup?: Awaited<ReturnType<DuckDbEngine['buildLensLookup']>>;
   get cleanupNeeds() { return this.needs; }
@@ -678,7 +684,7 @@ export class DuckDbEngine {
   private async runRows<T = Record<string, unknown>>(sql: string, label = 'sql'): Promise<T[]> {
     // Views share the transaction's connection. A history change can
     // request fresh rows even while editing controls are disabled.
-    if (this.cleanupSettled) await this.cleanupSettled;
+    while (this.cleanupSettled) await this.cleanupSettled;
     return this.executeRows<T>(sql, label);
   }
 
@@ -729,6 +735,7 @@ export class DuckDbEngine {
       this.hasData = candidate.hasData;
       this.rawColumns = candidate.rawColumns;
       this.brandIndex = candidate.brandIndex;
+      this.countryNames = candidate.countryNames;
       this.needs = candidate.needs;
       this.lensLookup = candidate.lensLookup;
       this.lastEmbeddedMetadata = candidate.lastEmbeddedMetadata;
@@ -885,6 +892,7 @@ export class DuckDbEngine {
     this.hasData = false;
     this.rawColumns = new Set();
     this.brandIndex = indexGearBrands([]);
+    this.countryNames = new Set();
     this.needs = buildCleanupNeeds();
     this.lensLookup = undefined;
     this.lastEmbeddedMetadata = null;
@@ -904,33 +912,78 @@ export class DuckDbEngine {
 
   async applyCleanupRules(
     rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void,
-    overrides: readonly LensSpecOverride[] = []
+    overrides: readonly LensSpecOverride[] = [], filterCheck?: RenameFilterCheck,
   ): Promise<void> {
-    await this.validateWorkspaceRules(rules, decisions);
-    const { conn } = await this.ensureConn();
-    if (!this.hasData) {
-      persist?.();
-      return;
-    }
-    this.lastFacets.clear();
-    const update = this.commitCleanup(conn, rules, decisions, overrides, persist);
+    return this.queueCleanup(async () => {
+      await this.validateWorkspaceRules(rules, decisions);
+      const { conn } = await this.ensureConn();
+      if (!this.hasData) {
+        persist?.();
+        return;
+      }
+      this.lastFacets.clear();
+      await this.commitCleanup(conn, rules, decisions, overrides, persist, filterCheck);
+    });
+  }
+
+  async checkRenameFilterMatches(
+    rules: CleanupRules, decisions: readonly LensDecision[], overrides: readonly LensSpecOverride[], plan: RenameFilterPlan,
+  ): Promise<RenameFilterCounts[]> {
+    if (!plan.scopes.length) return [];
+    return this.queueCleanup(async () => {
+      if (!this.hasData) throw new Error('Open a catalog to check filter matches.');
+      await this.validateWorkspaceRules(rules, decisions);
+      const { conn } = await this.ensureConn();
+      const { before, after } = renameFilterCheckSql({
+        mapping: plan.mapping,
+        scopes: plan.scopes.map(({ filters, repair }) => ({
+          before: filters, repaired: repair && { ...filters, ...repair.after },
+        })),
+      });
+      await conn.query('BEGIN TRANSACTION');
+      try {
+        await conn.query(before);
+        await this.materializeCleanup(rules, decisions, overrides);
+        const [matches] = await this.executeRows<Record<string, number | null>>(after, 'cleanup:filterMatches');
+        return plan.scopes.map((_, i) => ({
+          before: Number(matches[`before${i}`]), after: Number(matches[`after${i}`]),
+          repaired: matches[`repaired${i}`] == null ? undefined : Number(matches[`repaired${i}`]),
+        }));
+      } finally {
+        await conn.query('ROLLBACK');
+      }
+    });
+  }
+
+  private async queueCleanup<T>(action: () => Promise<T>): Promise<T> {
+    const update = (this.cleanupSettled ?? Promise.resolve()).then(action);
     // Readers can proceed after either commit or rollback. Only the caller
-    // applying the change needs to handle a rejected edit.
-    this.cleanupSettled = update.catch(() => {});
+    // requesting the change needs to handle a rejected edit.
+    const settled = update.then(() => {}, () => {});
+    this.cleanupSettled = settled;
     try {
-      await update;
+      return await update;
     } finally {
-      this.cleanupSettled = null;
+      if (this.cleanupSettled === settled) this.cleanupSettled = null;
     }
   }
 
   private async commitCleanup(
     conn: EngineSession['conn'], rules: CleanupRules, decisions: readonly LensDecision[],
-    overrides: readonly LensSpecOverride[], persist?: () => void
+    overrides: readonly LensSpecOverride[], persist?: () => void, filterCheck?: RenameFilterCheck,
   ): Promise<void> {
+    const check = filterCheck?.scopes.length ? renameFilterCheckSql(filterCheck) : undefined;
     await conn.query('BEGIN TRANSACTION');
     try {
+      if (check) await conn.query(check.before);
       const { cameras, lenses, rawColumns } = await this.materializeCleanup(rules, decisions, overrides);
+      if (check) {
+        // Reference files may have become available since the user checked
+        // the preview. Verify the final tables before saving any settings.
+        const [matches] = await this.executeRows<Record<string, number | null>>(check.after, 'cleanup:verifyFilterMatches');
+        if (filterCheck!.scopes.some((_, i) => matches[`repaired${i}`] == null)) throw new StaleRenameFilterCheck();
+        await conn.query('DROP TABLE rename_filter_before');
+      }
       const { identities, lensSpecsByKey } = lenses;
       // Both lookups already cover the full snapshot, including undated
       // items and copies excluded from facets. Reuse them instead of two
@@ -949,6 +1002,7 @@ export class DuckDbEngine {
       persist?.();
       await conn.query('COMMIT');
       this.brandIndex = brands;
+      this.countryNames = new Set(countries.map(country => country.name));
       this.needs = needs;
       this.lensLookup = lenses;
       this.rawColumns = rawColumns;

@@ -138,8 +138,11 @@ export async function validateCleanupRules(
           // Worker, memory and connection failures do not identify a bad
           // pattern. DuckDB reports RE2 syntax failures as invalid input.
           const message = cause instanceof Error ? cause.message : String(cause);
-          if (!message.includes('Invalid Input Error:')) throw cause;
-          problems.push({ ...problem, diagnostic: message });
+          const marker = 'Invalid Input Error:';
+          const at = message.indexOf(marker);
+          if (at === -1) throw cause;
+          const [diagnostic] = message.slice(at + marker.length).trimStart().split(/\r?\n/);
+          problems.push({ ...problem, diagnostic: diagnostic.startsWith('LINE ') ? undefined : diagnostic });
         }
       }
       if (problems.length === previous) throw error;

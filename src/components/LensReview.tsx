@@ -337,7 +337,8 @@ export function LensReview({
           target={target} rows={rows} profile={profile} choices={choices}
           busy={busy} error={error} clearError={() => setError('')} cancel={close} save={saveProfile} edit={edit} />}
         {rename && <ExactEditor key={rename.id} field="lens" row={rename} values={values} decisions={review.decisions}
-          rules={rules} cancel={close} commit={async preview => { await review.save(preview.rules); close(); }} />}
+          rules={rules} selectionFilters={review.selectionFilters} checkFilterMatches={review.checkFilterMatches}
+          cancel={close} commit={async (preview, repair) => { await review.save(preview.rules, repair); close(); }} />}
       </div>
     </>}
   </PanelCard>;

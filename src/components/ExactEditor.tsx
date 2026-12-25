@@ -1,9 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CleanupRules, LensDecision } from '../types/photo';
+import {
+  planRenameFilterCheck, StaleRenameFilterCheck, type CleanupSelectionFilters, type FilterRepair,
+  type RenameFilterCounts, type RenameFilterPlan,
+} from '../lib/cleanupFilterImpact';
 import type { CameraValue } from '../lib/cameraPreview';
 import { previewReview, type ReviewField, type ReviewPreview, type ReviewRow } from '../lib/cleanupReview';
 import { editableAlias } from '../lib/defaultCleanupRules';
 import { duckdbEngine } from '../lib/duckdbEngine';
+import { filterKey } from '../lib/urlState';
 import { crop, items, lensScope, message, reviewLabels, source } from './reviewLabels';
 
 function Comparison({ before, after, field, multiple }: {
@@ -42,15 +47,17 @@ function Comparison({ before, after, field, multiple }: {
 
 interface EditorProps {
   rules: CleanupRules;
+  selectionFilters: CleanupSelectionFilters;
   field: ReviewField;
   decisions: readonly LensDecision[];
   values: ReviewRow[];
   row: ReviewRow;
   cancel: () => void;
-  commit: (preview: ReviewPreview) => Promise<void>;
+  commit: (preview: ReviewPreview, repair?: FilterRepair) => Promise<void>;
+  checkFilterMatches: (rules: CleanupRules, plan: RenameFilterPlan) => Promise<RenameFilterCounts[]>;
 }
 
-export function ExactEditor({ field, rules, decisions, values, row, cancel, commit }: EditorProps) {
+export function ExactEditor({ field, rules, decisions, values, row, selectionFilters, cancel, commit, checkFilterMatches }: EditorProps) {
   const labels = reviewLabels[field];
   const isName = field === 'camera' || field === 'country' || field === 'lens';
   const [key, setKey] = useState(row.key);
@@ -61,6 +68,9 @@ export function ExactEditor({ field, rules, decisions, values, row, cancel, comm
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
   const [approved, setApproved] = useState<ReviewPreview>();
+  const [checked, setChecked] = useState<{ plan: RenameFilterPlan; counts?: RenameFilterCounts[]; error?: string }>();
+  const [updateActive, setUpdateActive] = useState<RenameFilterPlan>();
+  const [updateSaved, setUpdateSaved] = useState<RenameFilterPlan>();
   // Object identity also invalidates an earlier request if the user types
   // A, B, then A again while a query is still running.
   const request = useMemo(() => ({ field, rules, values, decisions, key, name: name.trim() }),
@@ -85,6 +95,17 @@ export function ExactEditor({ field, rules, decisions, values, row, cancel, comm
 
   const current = result?.request === request ? result : undefined;
   const preview = current?.preview;
+  const { active, saved } = selectionFilters;
+  const plan = useMemo(() => preview && planRenameFilterCheck(field, preview, { active, saved }), [field, preview, active, saved]);
+  const filterCheck = checked?.plan === plan ? checked : undefined;
+  const activeScope = plan?.scopes.find(scope => !scope.saved);
+  const savedScopes = plan?.scopes.filter(scope => scope.saved) ?? [];
+  const eligible = plan?.scopes.flatMap((scope, i) => filterCheck?.counts?.[i].repaired === undefined ? [] : [scope]) ?? [];
+  const activeRepair = eligible.find(scope => !scope.saved)?.repair;
+  const savedRepairs = eligible.flatMap(scope => scope.saved && scope.repair ? [{
+    id: scope.saved.id, name: scope.saved.name, before: scope.saved.filterKey,
+    after: filterKey({ ...scope.filters, ...scope.repair.after }),
+  }] : []);
   const merged = preview?.merged.reduce((n, v) => n + v.count, 0) ?? 0;
   const canSave = preview && preview.changed > 0 && (!preview.willMerge || approved === preview) && !saving;
   const error = failure || current?.error;
@@ -100,8 +121,22 @@ export function ExactEditor({ field, rules, decisions, values, row, cancel, comm
       if (!canSave || !preview) return;
       setSaving(true);
       setFailure('');
-      try { await commit(preview); }
-      catch (err) { setFailure(message(err)); setSaving(false); }
+      const repair: FilterRepair | undefined = plan?.mapping && {
+        mapping: plan.mapping,
+        active: updateActive === plan ? activeRepair : undefined,
+        activeFilterKey: updateActive === plan && activeRepair ? filterKey(active) : undefined,
+        saved: updateSaved === plan ? savedRepairs : [],
+      };
+      try { await commit(preview, repair && (repair.active || repair.saved.length) ? repair : undefined); }
+      catch (err) {
+        if (err instanceof StaleRenameFilterCheck) {
+          setChecked(undefined);
+          setUpdateActive(undefined);
+          setUpdateSaved(undefined);
+        }
+        setFailure(message(err));
+        setSaving(false);
+      }
     }}>
     <div className="camera-editor-body">
       <div>
@@ -153,6 +188,46 @@ export function ExactEditor({ field, rules, decisions, values, row, cancel, comm
             {preview.changed === 0 && <p>The final values are unchanged. Check the rules and their order.</p>}
           </>}
       </div>
+      {plan && plan.scopes.length > 0 &&
+        <div className="camera-merge" aria-label="Filter matches">
+          <strong>This change can affect matching items.</strong>
+          {activeScope && <p>Current filters include {activeScope.labels.join(', ')}.</p>}
+          {savedScopes.length > 0 && <p>Saved selections affected include {savedScopes.map(scope => scope.saved!.name).join(', ')}.</p>}
+          {!filterCheck?.counts && <button type="button" className="btn" disabled={saving || (!!filterCheck && !filterCheck.error)}
+            onClick={async () => {
+              if (!preview) return;
+              setFailure('');
+              setChecked({ plan });
+              try {
+                const counts = await checkFilterMatches(preview.rules, plan);
+                setChecked(previous => previous?.plan === plan ? { plan, counts } : previous);
+              } catch (error) {
+                setChecked(previous => previous?.plan === plan ? { plan, error: message(error) } : previous);
+              }
+            }}>{filterCheck && !filterCheck.error ? 'Checking filter matches…' : 'Check filter matches'}</button>}
+          {filterCheck?.error && <p role="alert">{filterCheck.error}</p>}
+          {filterCheck?.counts && <>
+            <p role="status">Matching items in this snapshot</p>
+            <ul>{plan.scopes.map((scope, i) => {
+              const { before, after, repaired } = filterCheck.counts![i];
+              return <li key={scope.saved?.id ?? 'active'}>
+                <strong>{scope.saved ? `“${scope.saved.name}”` : 'Current filters'}</strong> · {scope.labels.join(', ')}
+                <div>{before.toLocaleString()} before · {after.toLocaleString()} after rename
+                  {repaired !== undefined ? ` · ${repaired.toLocaleString()} with repair` : ' · Review these filter names individually'}
+                </div>
+              </li>;
+            })}</ul>
+            {eligible.length > 0 && plan.mapping && <p>Replace “{plan.mapping.from}” with “{plan.mapping.to}” to keep the same matching items.</p>}
+            {activeRepair && <label>
+              <input type="checkbox" disabled={saving} checked={updateActive === plan}
+                onChange={event => setUpdateActive(event.target.checked ? plan : undefined)} /> Update current filters
+            </label>}
+            {savedRepairs.length > 0 && <label>
+              <input type="checkbox" disabled={saving} checked={updateSaved === plan}
+                onChange={event => setUpdateSaved(event.target.checked ? plan : undefined)} /> Update saved filters for {savedRepairs.map(repair => `“${repair.name}”`).join(', ')}
+            </label>}
+          </>}
+        </div>}
       {preview && <>
         {preview.changes.map(change =>
           <Comparison key={change.before.id} {...change} field={field} multiple={preview.changes.length > 1} />)}

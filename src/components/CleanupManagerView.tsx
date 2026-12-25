@@ -59,12 +59,14 @@ function ResetCleanupRules({ fields, disabled, reset }: {
 
 interface CleanupManagerViewProps {
   needs: CleanupNeeds;
+  selectionFilters: ReviewConfig['selectionFilters'];
   field: CleanupField;
   onChangeField: (field: CleanupField) => void;
   rules: CleanupRules;
   lensReview: LensReviewProps;
   cleanupVersion?: number;
-  onChangeRules: (next: CleanupRules, edit?: CleanupEdit) => Promise<void>;
+  onChangeRules: (next: CleanupRules, edit?: CleanupEdit, repair?: Parameters<ReviewConfig['save']>[1]) => Promise<void>;
+  checkFilterMatches: ReviewConfig['checkFilterMatches'];
   cleanupReceipt?: CleanupReceipt;
   reverseCleanupEdit: () => Promise<void>;
 }
@@ -78,12 +80,14 @@ export function CleanupManagerView(props: CleanupManagerViewProps) {
 
 function CleanupFieldEditor({
   needs,
+  selectionFilters,
   field,
   onChangeField,
   rules,
   lensReview,
   cleanupVersion = 0,
   onChangeRules,
+  checkFilterMatches,
   cleanupReceipt,
   reverseCleanupEdit,
   categoryToFocus,
@@ -130,9 +134,11 @@ function CleanupFieldEditor({
       busy={applying} apply={(build, fail) => applyRules(section, build, fail)} />;
   }
 
+  const historyCategory = cleanupReceipt?.edit.field ?? (lensReview.lensReceipt ? 'lens' : undefined);
+  const historyAction = (cleanupReceipt ?? lensReview.lensReceipt)?.action === 'redo' ? 'Redo' : 'Undo';
   const review: ReviewConfig = {
-    rules, revision: cleanupVersion, applying, decisions,
-    save: next => onChangeRules(next, { field, kind: 'rename' }),
+    rules, revision: cleanupVersion, applying, decisions, selectionFilters,
+    save: (next, repair) => onChangeRules(next, { field, kind: 'rename' }, repair), checkFilterMatches,
     receipt: cleanupReceipt?.edit.field === field ? cleanupReceipt : undefined,
     reverseEdit: async () => { await reverseCleanupEdit(); setResetError(''); },
     editors: {
@@ -172,6 +178,16 @@ function CleanupFieldEditor({
             </button>
           ))}
         </div>
+        {historyCategory && historyCategory !== field && (
+          <div className="camera-receipt" role="status">
+            <span>{historyAction} for the latest change is available in {categoryTitles[historyCategory]}.</span>
+            <button type="button" className="btn btn-sm" disabled={applying}
+              onClick={() => {
+                categoryToFocus.current = historyCategory;
+                onChangeField(historyCategory);
+              }}>Open {categoryTitles[historyCategory]}</button>
+          </div>
+        )}
         {resetError && <div className="error-banner" role="alert">{resetError}</div>}
       </section>
 

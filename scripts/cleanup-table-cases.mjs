@@ -52,6 +52,29 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
       a.from === 'FC7303' ? { ...a, enabled: false } : a));
   });
 
+  test('lens identification and countries fit at tablet width', async t => {
+    const { page } = await openSampleCameras(t);
+    await page.setViewportSize({ width: 768, height: 850 });
+    const categories = page.getByRole('group', { name: 'Rule category' });
+    await button(categories, 'Lenses').click();
+    const lenses = page.getByRole('region', { name: 'Lenses', exact: true });
+    const filter = lenses.getByLabel('Filter lenses', { exact: true });
+    await filter.waitFor();
+    assert.equal(await filter.evaluate(select => getComputedStyle(select).appearance), 'none');
+    await button(lenses, 'Lens rules').click();
+    await button(lenses, /Identification/).click();
+    await lenses.getByRole('table').waitFor();
+    for (const selector of ['html', 'main', '.cleanup-categories', '.lens-review']) {
+      assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector);
+    }
+    await button(categories, 'Countries').click();
+    const countries = page.getByRole('region', { name: 'Countries', exact: true });
+    await button(countries, 'Rename Japan').waitFor();
+    for (const selector of ['html', 'main', '.cleanup-categories', '.camera-review']) {
+      assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector);
+    }
+  });
+
   test('pending rows match the badge and resolving the last one clears the header indicator', async t => {
     const page = await openApp(t);
     const file = snapshot('Places.lrstat', 3, { country_raw: ['Türkiye', 'Türkiye', 'United Kingdom'] });

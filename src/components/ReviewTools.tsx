@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import { Redo2, Search, Undo2 } from 'lucide-react';
+import type { CleanupSelectionFilters, FilterRepair, RenameFilterCounts, RenameFilterPlan } from '../lib/cleanupFilterImpact';
 import { reviewChanged, type ReviewRow } from '../lib/cleanupReview';
 import type { CleanupReceipt } from '../lib/useCatalogSession';
 import type { CleanupRules, LensDecision } from '../types/photo';
@@ -8,9 +9,11 @@ import { reviewLabels } from './reviewLabels';
 
 export interface ReviewConfig {
   decisions: readonly LensDecision[];
+  selectionFilters: CleanupSelectionFilters;
   rules: CleanupRules;
   revision: number;
-  save: (rules: CleanupRules) => Promise<void>;
+  save: (rules: CleanupRules, repair?: FilterRepair) => Promise<void>;
+  checkFilterMatches: (rules: CleanupRules, plan: RenameFilterPlan) => Promise<RenameFilterCounts[]>;
   applying: boolean;
   editors: ReviewEditors;
   receipt?: CleanupReceipt;

@@ -529,6 +529,21 @@ export function App() {
             <button type="button" className="btn btn-sm" onClick={() => setNextCachedCatalog(undefined)}>Dismiss</button>
           </div>
         )}
+        {metadata && session.staleSavedFilters && (
+          <div className="sample-banner" role="status">
+            <span>Another tab updated Cleanup and saved filters. Reload to use the latest names and selections.</span>
+            <button type="button" className="btn btn-sm" onClick={() => location.reload()}>Reload</button>
+          </div>
+        )}
+        {activeTab === 'cleanup' && session.cleanupReceipt?.activeRepairSkipped && (
+          <div className="sample-banner" role="status">The current view or selection changed. Your later filter choices were kept.</div>
+        )}
+        {session.filterUrlUpdateFailed && (
+          <div className="sample-banner" role="status">
+            <span>The workspace change took effect. The browser could not update the current filter URL. Open a dashboard to review your filters or apply a saved selection.</span>
+            <button type="button" className="btn btn-sm" onClick={session.dismissFilterUrlNotice}>Dismiss</button>
+          </div>
+        )}
         {operation === 'boot' ? (
           <CacheBootPanel state={session.bootState} />
         ) : !metadata || !controls ? (
@@ -714,6 +729,7 @@ export function App() {
                 {activeTab === 'cleanup' && (
                   <CleanupManagerView
                     needs={controls.duckdbEngine.cleanupNeeds}
+                    selectionFilters={{ active: filters, saved: workspace.savedSelections ?? [] }}
                     field={navigation.cleanup}
                     onChangeField={cleanup => navigate({ cleanup })}
                     key={snapshotId}
@@ -727,6 +743,7 @@ export function App() {
                       ...lensReviewState,
                     }}
                     onChangeRules={session.changeRules}
+                    checkFilterMatches={session.checkFilterMatches}
                     cleanupReceipt={session.cleanupReceipt}
                     reverseCleanupEdit={session.reverseCleanupEdit}
                   />

@@ -151,11 +151,33 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   }, [source]);
 
   function refreshGear() {
-    const next = compact(current.current);
-    if (next === current.current) return;
-    history.replaceState(history.state, '', href(next, explicitOverview.current));
+    try {
+      const next = compact(current.current);
+      return next === current.current || replaceFilters(next.filters);
+    } catch {
+      return false;
+    }
+  }
+
+  function replaceFilters(filters: NavigationState['filters']) {
+    const next = { ...current.current, filters };
+    try {
+      history.replaceState(history.state, '', href(next, explicitOverview.current));
+    } catch {
+      // Cleanup may already have committed. Leave the navigation and its
+      // URL paired and let the caller report the skipped filter update.
+      return false;
+    }
     current.current = next;
     setState(next);
+    return true;
+  }
+
+  function captureFilterEntry() {
+    const entry = current.current;
+    const url = location.href;
+    // Check the URL as well, in case the history event is still queued.
+    return () => current.current === entry && location.href === url;
   }
 
   // Keep writes outside React updaters. Updates in one event see the last
@@ -372,7 +394,8 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   }
 
   return {
-    state, navigate, bindCatalog, refreshGear, configureDashboardRoutes, notice, restoredDashboard, dismissNotice,
+    state, navigate, bindCatalog, refreshGear, replaceFilters, captureFilterEntry, getFilters: () => current.current.filters,
+    configureDashboardRoutes, notice, restoredDashboard, dismissNotice,
     isExplorerEdited,
     markExplorerSaved,
     tabHref: (tab: ActiveTab) => href({ ...state, tab }, true),

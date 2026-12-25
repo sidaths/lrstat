@@ -48,6 +48,19 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => link(page.getByRole('banner'), name).and(page.locator('[aria-current="page"]')).waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
+async function failNextFilterUrl(page, fragment) {
+  await page.evaluate(fragment => {
+    const original = history.replaceState;
+    history.replaceState = function (...args) {
+      if (String(args[2]).includes(fragment)) {
+        history.replaceState = original;
+        throw new DOMException('Could not update the selected history entry', 'SecurityError');
+      }
+      return original.apply(this, args);
+    };
+  }, fragment);
+}
+
 async function trackExplorerQueries(page) {
   await page.evaluate(async () => {
     const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
@@ -2463,6 +2476,10 @@ test('renaming an excluded camera reveals the stale exclusion without changing t
   await link(page, 'Cleanup Rules').click();
   await button(page, 'Rename ILCE-7RM3').click();
   await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+  await page.getByText('Current filters include excluded camera Sony α7R III.', { exact: true }).waitFor();
+  await button(page, 'Check filter matches').click();
+  await page.getByText('2,812 before · 3,415 after rename · 2,812 with repair', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Update current filters').isChecked(), false);
   await button(page, 'Save global rename').click();
   await button(page, 'Undo').waitFor();
   await page.goBack();
@@ -2474,6 +2491,306 @@ test('renaming an excluded camera reveals the stale exclusion without changing t
   assert.equal(hash(page), '#/overview?sample=1');
   await page.goBack();
   await remove.waitFor();
+  assert.equal(hash(page), url);
+});
+
+test('a Sony rename repairs the current and saved scope with separate consent and restores them on Undo', async t => {
+  const page = await start(t, '#/overview?sample=1&cam=Sony+%CE%B17R+III');
+  await total(page, '603');
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await button(page, 'Saved filters').click();
+  await saved.getByLabel('Name for current filters').fill('Sony photos');
+  await button(saved, 'Save current filters').click();
+  await saved.getByText('Saved Sony photos.', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await total(other, '603');
+
+  await link(page, 'Cleanup Rules').click();
+  await button(page, 'Rename ILCE-7RM3').click();
+  await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+  await button(page, 'Check filter matches').click();
+  await page.getByLabel('Update current filters').waitFor();
+  assert.equal(await page.getByText('603 before · 0 after rename · 603 with repair', { exact: true }).count(), 2);
+  const preset = page.getByLabel('Update saved filters for “Sony photos”', { exact: true });
+  assert.equal(await preset.isChecked(), false);
+  await page.getByLabel('Update current filters', { exact: true }).check();
+  assert.equal(await preset.isChecked(), false);
+  await preset.check();
+
+  const save = button(page, 'Save global rename');
+  await page.evaluate(() => {
+    const key = 'lrstat.workspace.v1';
+    const original = localStorage.getItem(key);
+    const competing = JSON.parse(original);
+    competing.savedSelections[0].filterKey += '&y=2019';
+    localStorage.setItem(key, JSON.stringify(competing));
+    window.restoreSelection = () => localStorage.setItem(key, original);
+  });
+  await save.click();
+  await page.getByText('Saved filters for “Sony photos” changed.', { exact: false }).waitFor();
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  await page.evaluate(() => window.restoreSelection());
+
+  const workspaceBeforeFailure = await page.evaluate(() => localStorage.getItem('lrstat.workspace.v1'));
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'lrstat.workspace.v1') throw new Error('out of storage');
+      original.call(this, key, value);
+    };
+    window.restoreWrites = () => { Storage.prototype.setItem = original; };
+  });
+  await save.click();
+  await page.getByText('Could not save the workspace. Check available browser storage.', { exact: true }).waitFor();
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('lrstat.workspace.v1')), workspaceBeforeFailure);
+  assert.equal(await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+    return duckdbEngine.queryFilterCount({ ...createDefaultFilters(), cameras: ['Sony α7R III'] });
+  }), 603);
+  await page.evaluate(() => window.restoreWrites());
+  await save.click();
+  const undo = button(page, 'Undo');
+  await undo.waitFor();
+  assert.match(hash(page), /cam=My\+Sony/);
+  await other.getByText('Another tab updated Cleanup and saved filters.', { exact: false }).waitFor();
+
+  await page.goBack();
+  await active(page, 'Overview');
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  await total(page, '0');
+  await page.goForward();
+  await active(page, 'Cleanup Rules');
+  assert.match(hash(page), /cam=My\+Sony/);
+
+  await page.evaluate(() => { location.hash += '&y=2020'; });
+  await link(page, 'Overview').and(page.locator('a[href*="y=2020"]')).waitFor();
+  await undo.click();
+  await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('cam') === 'Sony α7R III');
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  assert.match(hash(page), /y=2020/);
+  await button(page, 'Redo').click();
+  await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('cam') === 'My Sony');
+  assert.match(hash(page), /cam=My\+Sony/);
+  assert.match(hash(page), /y=2020/);
+
+  await other.reload();
+  await button(other, 'Saved filters').click();
+  await button(other.getByRole('dialog', { name: 'Saved filters' }), 'Apply filters').click();
+  await total(other, '603');
+  assert.match(hash(other), /cam=My\+Sony/);
+  await other.reload();
+  await total(other, '603');
+
+  for (const change of ['edited', 'removed']) {
+    const { original, competing } = await other.evaluate(change => {
+      const key = 'lrstat.workspace.v1';
+      const original = localStorage.getItem(key);
+      const next = JSON.parse(original);
+      if (change === 'removed') next.savedSelections.pop();
+      else next.savedSelections[0].filterKey = 'y=2019&cam=My+Sony';
+      const competing = JSON.stringify(next);
+      localStorage.setItem(key, competing);
+      return { original, competing };
+    }, change);
+    await undo.click();
+    const expected = change === 'removed' ? 'were removed' : 'changed';
+    const alert = page.getByRole('alert').filter({ hasText: `Saved filters for “Sony photos” ${expected}.` });
+    await alert.waitFor();
+    assert.match(await alert.innerText(), /Review Saved filters on a dashboard before using Rename/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('lrstat.workspace.v1')), competing);
+    assert.match(hash(page), /cam=My\+Sony/);
+    await other.evaluate(value => localStorage.setItem('lrstat.workspace.v1', value), original);
+  }
+
+  await page.evaluate(() => { location.hash = '#/cleanup?sample=1&y=2020'; });
+  await link(page, 'Overview').and(page.locator('a:not([href*="cam="])')).waitFor();
+  await undo.click();
+  await page.getByText('Your later filter choices were kept.', { exact: false }).waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&y=2020');
+});
+
+test('URL write failures keep a committed rename or Undo and its saved filter repairs', async t => {
+  const oldKey = 'cam=Sony+%CE%B17R+III';
+  const repairedKey = 'cam=My+Sony';
+  const page = await start(t, '#/overview?sample=1&' + oldKey);
+  await total(page, '603');
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await button(page, 'Saved filters').click();
+  await saved.getByLabel('Name for current filters').fill('Sony photos');
+  await button(saved, 'Save current filters').click();
+  await saved.getByText('Saved Sony photos.', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await link(page, 'Cleanup Rules').click();
+
+  const urlIssue = page.getByText('The browser could not update the current filter URL.', { exact: false });
+  const rename = async () => {
+    await button(page, 'Rename ILCE-7RM3').click();
+    await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+    await button(page, 'Check filter matches').click();
+    await page.getByLabel('Update current filters', { exact: true }).check();
+    await page.getByLabel('Update saved filters for “Sony photos”', { exact: true }).check();
+  };
+  const readPublication = () => page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+    const workspace = JSON.parse(localStorage.getItem('lrstat.workspace.v1'));
+    const populations = await Promise.all(['Sony α7R III', 'My Sony'].map(camera =>
+      duckdbEngine.queryFilterCount({ ...createDefaultFilters(), cameras: [camera] })));
+    return {
+      savedKey: workspace.savedSelections[0].filterKey,
+      alias: workspace.cleanupRules.camera.aliases.find(a => a.from === 'ILCE-7RM3')?.to,
+      populations,
+    };
+  });
+  const original = await readPublication();
+  const repaired = { savedKey: repairedKey, alias: 'My Sony', populations: [0, 603] };
+  const undo = button(page, 'Undo');
+  const redo = button(page, 'Redo');
+  const ready = page.locator('button:enabled');
+
+  await rename();
+  await failNextFilterUrl(page, repairedKey);
+  await button(page, 'Save global rename').click();
+  await urlIssue.waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&' + oldKey);
+  assert.deepEqual(await readPublication(), repaired);
+  assert.equal(await page.getByText('Your later filter choices were kept.', { exact: false }).count(), 0);
+  await undo.click();
+  await redo.and(ready).waitFor();
+  await urlIssue.waitFor({ state: 'hidden' });
+  assert.deepEqual(await readPublication(), original);
+
+  await rename();
+  await button(page, 'Save global rename').click();
+  await undo.and(ready).waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&' + repairedKey);
+  await failNextFilterUrl(page, oldKey);
+  await undo.click();
+  await urlIssue.waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&' + repairedKey);
+  assert.deepEqual(await readPublication(), original);
+  await redo.click();
+  await undo.and(ready).waitFor();
+  await urlIssue.waitFor({ state: 'hidden' });
+  assert.deepEqual(await readPublication(), repaired);
+});
+
+test('a URL compaction failure keeps a committed brand mapping available to Undo', async t => {
+  const page = await start(t, '#/cleanup?sample=1&v.field=cbrand&cam=Sony+%CE%B17R+III&cbrand=Studio+equipment');
+  await button(page, 'Set brand ILCE-7RM3').click();
+  await page.getByLabel('Brand', { exact: true }).fill('Studio equipment');
+  const before = hash(page);
+  await failNextFilterUrl(page, 'v.field=cbrand');
+  await button(page, 'Save global mapping').click();
+  const issue = page.getByText('The browser could not update the current filter URL.', { exact: false });
+  await issue.waitFor();
+  assert.equal(hash(page), before);
+  const readBrand = () => page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('lrstat.workspace.v1'));
+    return workspace.cleanupRules.cameraBrand.aliases.find(a => a.from === 'Sony α7R III')?.to;
+  });
+  assert.equal(await readBrand(), 'Studio equipment');
+  await button(page, 'Undo').click();
+  await issue.waitFor({ state: 'hidden' });
+  assert.equal(await readBrand(), undefined);
+});
+
+for (const phase of ['before', 'after']) {
+  test(`Back ${phase} a rename commit keeps the earlier history entry with the same filters`, async t => {
+    const url = '#/overview?sample=1&cam=Sony+%CE%B17R+III';
+    const page = await start(t, url);
+    await total(page, '603');
+    const workspace = () => page.evaluate(() => localStorage.getItem('lrstat.workspace.v1'));
+    const before = await workspace();
+    await link(page, 'Cleanup Rules').click();
+    await button(page, 'Rename ILCE-7RM3').click();
+    await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+    await button(page, 'Check filter matches').click();
+    await page.getByLabel('Update current filters', { exact: true }).check();
+    await page.evaluate(async phase => {
+      const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+      const apply = db.applyCleanupRules.bind(db);
+      db.applyCleanupRules = async (...args) => {
+        if (phase === 'after') await apply(...args);
+        await new Promise(resolve => { window.continueRename = resolve; });
+        db.applyCleanupRules = apply;
+        if (phase === 'before') await apply(...args);
+      };
+    }, phase);
+    await button(page, 'Save global rename').click();
+    await page.waitForFunction(() => !!window.continueRename);
+    await page.goBack();
+    assert.equal(hash(page), url);
+    await active(page, 'Overview');
+    await page.evaluate(() => window.continueRename());
+    await page.locator('main:not([inert])').waitFor();
+    await total(page, phase === 'before' ? '603' : '0');
+    assert.equal(hash(page), url);
+    if (phase === 'before') {
+      assert.equal(await workspace(), before);
+    } else {
+      assert.notEqual(await workspace(), before);
+      await page.goForward();
+      await page.getByText('Your later filter choices were kept.', { exact: false }).waitFor();
+      assert.equal(hash(page), '#/cleanup?sample=1&cam=Sony+%CE%B17R+III');
+    }
+  });
+}
+
+test('renaming a country warns about current and saved selections and lets them be repaired', async t => {
+  const url = '#/overview?sample=1&country=Japan';
+  const page = await start(t, url);
+  await total(page, '418');
+  const openSaved = button(page, 'Saved filters');
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await openSaved.click();
+  await saved.getByLabel('Name for current filters').fill('Japan trip');
+  await button(saved, 'Save current filters').click();
+  await saved.getByText('Saved Japan trip.', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  await link(page, 'Cleanup Rules').click();
+  await button(page.getByRole('group', { name: 'Rule category' }), 'Countries').click();
+  const panel = page.getByRole('region', { name: 'Countries', exact: true });
+  await button(panel, 'Rename Japan').click();
+  await panel.getByLabel('Display name', { exact: true }).fill('Nippon');
+  await panel.getByText('Current filters include country Japan.', { exact: true }).waitFor();
+  await panel.getByText('Saved selections affected include Japan trip.', { exact: true }).waitFor();
+  await button(panel, 'Save global rename').click();
+  await button(panel, 'Undo').waitFor();
+  await link(page, 'Overview').click();
+  await total(page, '0');
+  const remove = button(page, 'Remove missing country filters');
+  await remove.waitFor();
+  assert.equal(hash(page), url);
+
+  await button(page, 'Locations: Japan').click();
+  const picker = page.getByRole('dialog', { name: 'Locations filter' });
+  await picker.getByRole('checkbox', { name: 'Japan (unavailable) 0', exact: true }).uncheck();
+  await countedCheckbox(picker, 'Nippon').check();
+  await button(picker, 'Apply').click();
+  await total(page, '418');
+  assert.equal(hash(page), '#/overview?sample=1&country=Nippon');
+  await remove.waitFor({ state: 'hidden' });
+
+  await openSaved.click();
+  await saved.getByLabel('Load saved filters').selectOption({ label: 'Japan trip' });
+  await button(saved, 'Apply filters').click();
+  await total(page, '0');
+  assert.equal(hash(page), url);
+  await remove.waitFor();
+
+  await link(page, 'Cleanup Rules').click();
+  await button(panel, 'Undo').click();
+  await button(panel, 'Redo').waitFor();
+  await link(page, 'Overview').click();
+  await total(page, '418');
+  await remove.waitFor({ state: 'hidden' });
   assert.equal(hash(page), url);
 });
 

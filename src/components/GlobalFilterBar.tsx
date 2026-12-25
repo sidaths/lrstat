@@ -122,6 +122,24 @@ function MissingGearFilters({ gear, filters, onChange }: Pick<GlobalFilterBarPro
   </div>;
 }
 
+function MissingCountryFilters({ filters, onChange }: Pick<GlobalFilterBarProps, 'filters' | 'onChange'>) {
+  const available = duckdbEngine.catalogCountries;
+  const missing = filters.countries.filter(country => !available.has(country));
+  if (!missing.length) return null;
+  const retained = filters.countries.filter(country => available.has(country));
+
+  return <div className="sample-banner" role="status">
+    <span style={{ overflowWrap: 'anywhere' }}>
+      {missing.join(', ')} {missing.length === 1 ? 'is' : 'are'} missing from this catalog.
+      {' '}Choose a replacement in Locations or remove {missing.length === 1 ? 'it' : 'them'}.
+      {!retained.length && ' Removing the missing filters selects all countries.'}
+    </span>
+    <button type="button" className="btn btn-sm" onClick={() => onChange({ ...filters, countries: retained })}>
+      Remove missing country filters
+    </button>
+  </div>;
+}
+
 function CleanupMergeFilterWarning({
   cleanupMergeImpact,
   onDismiss,
@@ -743,6 +761,7 @@ export function GlobalFilterBar({
         <>
           <MissingGearFilters gear="camera" filters={filters} onChange={onChange} />
           <MissingGearFilters gear="lens" filters={filters} onChange={onChange} />
+          <MissingCountryFilters filters={filters} onChange={onChange} />
           <CleanupMergeFilterWarning
             cleanupMergeImpact={cleanupMergeImpact}
             onDismiss={onDismissCleanupMergeImpact}

@@ -49,6 +49,22 @@ export function registerRuleEditTests({ test, openSampleCameras, readWorkspace, 
     assert.deepEqual(await readWorkspace(page), expected);
   });
 
+  test('switching categories keeps Undo available in the owning category', async t => {
+    const { page, cameras, undo } = await openSampleCameras(t);
+    const before = await readWorkspace(page);
+    await button(cameras, 'Rename ILCE-7RM3').click();
+    await cameras.getByLabel('Display name', { exact: true }).fill('Studio Sony');
+    await button(cameras, 'Save global rename').click();
+    await undo.and(page.locator(':enabled')).waitFor();
+    await button(page.getByRole('group', { name: 'Rule category' }), 'Countries').click();
+    await page.getByText('Undo for the latest change is available in Camera Models.', { exact: true }).waitFor();
+    assert.equal(await undo.count(), 0);
+    await button(page, 'Open Camera Models').click();
+    await undo.click();
+    await button(cameras, 'Redo').and(page.locator(':enabled')).waitFor();
+    assert.deepEqual(await readWorkspace(page), before);
+  });
+
   test('a conflicting match can be cancelled without losing the add draft or closing fullscreen', async t => {
     const { page, cameras, rules } = await openSampleCameras(t);
     await page.setViewportSize({ width: 320, height: 840 });
@@ -116,6 +132,7 @@ export function registerRuleEditTests({ test, openSampleCameras, readWorkspace, 
     await save.click();
     const error = cameras.getByRole('alert').filter({ hasText: /regex|pattern|expression/i });
     await error.waitFor();
+    assert.doesNotMatch(await cameras.getByRole('alert').innerText(), /Invalid Input Error|SELECT regexp_matches|LINE \d+/);
     assert.equal(await pattern.inputValue(), '(?=Sony)');
     assert.equal(await replacement.inputValue(), 'Unsaved');
     assert.deepEqual(await readWorkspace(page), expected);

@@ -673,6 +673,58 @@ test('sample actions cannot retire the worker during a pending cleanup edit', as
   await page.locator('.welcome-actions').waitFor();
 });
 
+for (const repair of ['current', 'saved']) {
+  test(`a lens reference arriving after preview blocks a stale ${repair} filter repair`, async t => {
+    const page = await openApp(t);
+    const button = name => page.getByRole('button', { name, exact: true });
+    const body = 'Test unknown body';
+    const lenses = ['LUMIX S 24-105/F4', 'Industar-50-2 3.5/50', 'ZEISS Batis 2/25', 'LEICA DG 10-25/F1.7', 'AF 56/1.4 XF'];
+    let available = false;
+    await page.route('**/lensfun.json*', route => available ? route.continue() : route.abort());
+    const file = snapshot('Reference retry.lrstat', lenses.length, { camera_raw: lenses.map(() => body), lens_raw: lenses });
+    await page.locator('input[accept*=".lrcat"]').first().setInputFiles(file);
+    const total = page.locator('.kpi-value').first();
+    await total.filter({ hasText: /^5$/ }).waitFor();
+    await page.evaluate(() => { location.hash = '#/overview?cam=Test+unknown+body&ltype=Unknown'; });
+    await total.filter({ hasText: /^2$/ }).waitFor();
+
+    if (repair === 'saved') {
+      await button('Saved filters').click();
+      const saved = page.getByRole('dialog', { name: 'Saved filters' });
+      await saved.getByLabel('Name for current filters').fill('Unknown lens type');
+      await saved.getByRole('button', { name: 'Save current filters', exact: true }).click();
+      await saved.getByText('Saved Unknown lens type.', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => { location.hash = '#/cleanup'; });
+    } else {
+      await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    }
+    await button('Rename ' + body).click();
+    await page.getByLabel('Display name', { exact: true }).fill('Test Body');
+    await button('Check filter matches').click();
+    await page.getByText('2 before · 0 after rename · 2 with repair', { exact: true }).waitFor();
+    const option = page.getByLabel(repair === 'current'
+      ? 'Update current filters' : 'Update saved filters for “Unknown lens type”', { exact: true });
+    await option.check();
+    const before = await readWorkspace(page);
+    const originalUrl = page.url();
+
+    available = true;
+    await button('Save global rename').click();
+    await page.getByRole('alert').filter({ hasText: 'The rename would now change the matching items.' }).waitFor();
+    assert.deepEqual(await readWorkspace(page), before);
+    assert.equal(page.url(), originalUrl);
+    assert.equal(await page.evaluate(async () => {
+      const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+      const { readSelectionFilters } = await import('/src/lib/urlState.ts');
+      return duckdbEngine.queryFilterCount(readSelectionFilters('cam=Test+unknown+body&ltype=Unknown'));
+    }), 2);
+    await button('Check filter matches').click();
+    await page.getByText('2 before · 0 after rename · Review these filter names individually', { exact: true }).waitFor();
+    assert.equal(await option.count(), 0);
+  });
+}
+
 test('a bad pattern or failed workspace write keeps the last good rules and rows', async t => {
   const page = await openApp(t);
   const a = snapshot('A.lrstat', 3);
