@@ -116,7 +116,7 @@ export function OverviewDashboard({
   );
   const activityChart = useDashboardChart(activityConfig, filters, theme);
 
-  const hours = useDashboardChart(HOUR_CONFIG, filters, theme);
+  const hours = useDashboardChart(HOUR_CONFIG, filters, theme, { fillClockHours: true });
   const ratings = useDashboardChart(RATING_CONFIG, filters, theme);
   const picks = useDashboardChart(PICK_CONFIG, filters, theme);
   const colors = useDashboardChart(COLOR_LABEL_CONFIG, filters, theme);

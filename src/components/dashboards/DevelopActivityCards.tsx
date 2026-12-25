@@ -24,11 +24,14 @@ function photoShare(count: number | null, covered: number): string {
 
 function durationAxis(maxSeconds: number, theme: Theme) {
   const tc = getThemeColors(theme);
-  const [unit, secondsPerUnit] = maxSeconds >= 3600 ? ['h', 3600] as const
-    : maxSeconds >= 60 ? ['min', 60] as const : ['s', 1] as const;
+  const secondsPerUnit = maxSeconds >= 3600 ? 3600 : maxSeconds >= 60 ? 60 : 1;
   const axis: YAXisComponentOption = {
     type: 'value', min: 0, splitNumber: 4,
-    axisLabel: { color: tc.text, formatter: value => value === 0 ? '0' : `${value} ${unit}` },
+    axisLabel: {
+      color: tc.text,
+      formatter: value => value === 0 ? '0s'
+        : formatEditDuration(value * secondsPerUnit).replace(/\.0s$/, 's').replace(/ 0[ms]$/, ''),
+    },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
   return { axis, secondsPerUnit };
@@ -38,9 +41,14 @@ function measuredShare(measured: number, matching: number): string {
   return `${measured.toLocaleString()} of ${matching.toLocaleString()} photos with an estimate`;
 }
 
-function toolOption(activity: DevelopActivity, tools: ToolSeries, theme: Theme): EChartsOption {
+function toolOption(activity: DevelopActivity, tools: ToolSeries, colorKeys: string[], theme: Theme): EChartsOption {
   const tc = getThemeColors(theme);
   const details = new Map<string, string>();
+  const coveredByYear = new Map(activity.years.map(year => [year.year, year.covered]));
+  const maxShare = activity.tools.reduce((max, usage) => {
+    const covered = coveredByYear.get(usage.year) ?? 0;
+    return covered ? Math.max(max, usage.includingBatches / covered * 100) : max;
+  }, 10);
   const option: EChartsOption = {
     color: tc.palette,
     grid: { left: 45, right: 14, top: 15, bottom: 30 },
@@ -59,12 +67,13 @@ function toolOption(activity: DevelopActivity, tools: ToolSeries, theme: Theme):
       axisLine: { lineStyle: { color: tc.axisLine } },
     },
     yAxis: {
-      type: 'value', min: 0, max: ({ max }) => Math.min(100, Math.max(10, Math.ceil(max / 10) * 10)),
+      type: 'value', min: 0, max: Math.min(100, Math.ceil(maxShare / 10) * 10),
       axisLabel: { color: tc.text, formatter: '{value}%' },
       splitLine: { lineStyle: { color: tc.splitLine } },
     },
     series: tools.map(tool => ({
       type: 'line', name: tool.name, symbolSize: 6, triggerEvent: true,
+      itemStyle: { color: tc.palette[colorKeys.indexOf(tool.key)] },
       emphasis: { focus: 'series' },
       data: activity.years.map(({ year, covered }, index) => {
         const count = tool.counts[index];
@@ -162,9 +171,16 @@ function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncl
   setIncludeBatches: (value: boolean) => void;
 }) {
   const fullscreen = usePanelFullscreen();
-  const tools = useMemo(() => topDevelopTools(activity, includeBatches, 6), [activity, includeBatches]);
-  const option = useMemo(() => toolOption(activity, tools, theme), [activity, tools, theme]);
-  const subtitle = `Top six tools as a share of photos with history summaries in each capture year. ` +
+  const ranked = useMemo(() => {
+    const outside = topDevelopTools(activity, false, 6);
+    const including = topDevelopTools(activity, true, 6);
+    const colorKeys = Array.from(new Set([...outside, ...including].map(tool => tool.key))).sort();
+    return { outside, including, colorKeys };
+  }, [activity]);
+  const tools = includeBatches ? ranked.including : ranked.outside;
+  const option = useMemo(() => toolOption(activity, tools, ranked.colorKeys, theme), [activity, tools, ranked, theme]);
+  const scope = tools.length > 0 ? `Top ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}` : 'Tool use';
+  const subtitle = `${scope} as a share of photos with history summaries in each capture year. ` +
     `${activity.covered.toLocaleString()} of ${activity.matching.toLocaleString()} photos have summaries.` +
     (activity.undated ? ` ${activity.undated.toLocaleString()} lack a capture year.` : '');
   const headerRight = (

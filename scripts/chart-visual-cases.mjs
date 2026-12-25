@@ -155,6 +155,17 @@ export function registerChartVisualTests(openApp) {
       assert.equal(ticks[0].color, theme === 'dark' ? '#cbd5e1' : '#334155');
       assert.equal(frame.labels.filter(l => /^(Jan|Dec)$/.test(l.text)).length, 2);
       await checkHeatmapPixels(plot, theme);
+      const cell = await plot.evaluate(async el => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const chart = echarts.getInstanceByDom(el);
+        const [column, row, count] = chart.getOption().series[0].data.find(([, , count]) => count > 0);
+        const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [column, row]);
+        return { x, y, label: count.toLocaleString('en-US') };
+      });
+      await plot.hover({ position: { x: cell.x, y: cell.y } });
+      const hovered = await painted(plot);
+      const indicator = hovered.labels.find(label => label.text === cell.label);
+      assert.ok(indicator && indicator.y >= Math.max(...ticks.map(tick => tick.bottom)), JSON.stringify(indicator));
     });
 
     visual('Explorer rotates month labels clear of the heatmap scale', async t => {
@@ -421,6 +432,28 @@ export function registerChartVisualTests(openApp) {
     await page.setViewportSize({ width: 1320, height: 900 });
     await next.waitFor({ state: 'hidden' });
     assert.deepEqual((await entries()).sort(), labels.sort());
+  });
+
+  test('chart visuals · Top Lenses keys stay within the plot in both breakdowns', async t => {
+    const page = await openApp(t, '#/gear?sample=1', { viewport: { width: 390, height: 844 } });
+    const panel = card(page, 'Top Lenses');
+    const plot = panel.locator('.chart-host');
+    const breakdown = panel.getByRole('group', { name: 'Top lenses breakdown' });
+    for (const width of [390, 1320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const mode of ['Camera', 'Focal range']) {
+        await breakdown.getByRole('button', { name: mode, exact: true }).click();
+        await panel.getByTitle('Save chart screenshot (PNG)').and(page.locator(':enabled')).waitFor();
+        const frame = await painted(plot);
+        const legend = await plot.evaluate(async el => {
+          const { echarts } = await import('/src/lib/echartsCore.ts');
+          return echarts.getInstanceByDom(el).getOption().legend.flatMap(row => row.data);
+        });
+        const labels = frame.labels.filter(({ text }) => legend.includes(text));
+        assert.equal(labels.length, legend.length);
+        inside(frame, labels);
+      }
+    }
   });
 
   test('chart visuals · mobile PNGs identify all series and preserve visibility across legend pages', async t => {

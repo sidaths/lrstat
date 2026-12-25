@@ -54,6 +54,50 @@ function contrastRatio(hexA: string, hexB: string): number {
 }
 
 describe('chartOptions theming', () => {
+  it.each(['dark', 'light'] as const)('keeps flag, label and brand colours tied to their names in %s mode', theme => {
+    const flags = ['Picked', 'Unflagged', 'Rejected'];
+    const flagRows = flags.map((name, i) => ({ x_val: name, series_val: 'Total', row_count: i + 1, metric_val: i + 1 }));
+    const pie = buildSeriesOption({ chartType: 'pie', xDim: 'pick_label', metric: 'count' }, flagRows, theme);
+    const slices = (pie.series as Array<{ data: Array<{ name: string; itemStyle: { color: string } }> }>)[0].data;
+    const byFlag = Object.fromEntries(slices.map(slice => [slice.name, slice.itemStyle]));
+    const stacked = buildSeriesOption({ chartType: 'stacked_hbar', xDim: 'collection', breakdownDim: 'pick_label', metric: 'count' },
+      flagRows.slice(1).reverse().map(row => ({ ...row, x_val: 'Collection', series_val: row.x_val })), theme);
+    expect(stacked.series).toMatchObject(['Unflagged', 'Rejected'].map(name => ({ name, itemStyle: byFlag[name] })));
+
+    const labels = buildSeriesOption({ chartType: 'hbar', xDim: 'color_label', metric: 'count' },
+      ['Green', 'Blue', 'Red'].map(x_val => ({ x_val, series_val: 'Total', metric_val: 2, row_count: 2 })), theme);
+    const bars = (labels.series as Array<{ data: Array<{ value: number; itemStyle: { color: string } }> }>)[0].data;
+    expect(new Set(bars.map(bar => bar.itemStyle.color)).size).toBe(3);
+    expect(bars.map(bar => bar.value)).toEqual([2, 2, 2]);
+
+    const brands = ['Fujifilm', 'Apple'].map((series_val, i) => ({ x_val: 'Camera', series_val, row_count: i + 1, metric_val: i + 1 }));
+    const config = { chartType: 'stacked_bar', breakdownDim: 'camera_brand', metric: 'count' } as const;
+    const first = buildSeriesOption(config, brands, theme);
+    const second = buildSeriesOption({ ...config, seriesOrder: 'dim_desc' }, brands, theme);
+    const colours = (option: typeof first) => Object.fromEntries((option.series as Array<{
+      name: string; itemStyle: { color: string };
+    }>).map(series => [series.name, series.itemStyle.color]));
+    expect(colours(first)).toEqual(colours(second));
+    expect(new Set(Object.values(colours(first))).size).toBe(2);
+  });
+
+  it.each(['dark', 'light'] as const)('selects readable text on every treemap colour in %s mode', theme => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ x_val: `City ${i}`, series_val: 'Total', metric_val: i + 1, row_count: i + 1 }));
+    const chart = buildSeriesOption({ chartType: 'treemap', metric: 'count' }, rows, theme);
+    const tiles = (chart.series as Array<{ data: Array<{ itemStyle: { color: string }; label: { color: string } }> }>)[0].data;
+    for (const tile of tiles) {
+      expect(contrastRatio(tile.itemStyle.color, tile.label.color)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('orders process versions numerically by default', () => {
+    const config = { chartType: 'stacked_bar', metric: 'count', breakdownDim: 'process_version' } as const;
+    const rows = ['15.4', '6.7', '11.0', '5.0', '5.7', '10.0'].map((series_val, i) => ({
+      x_val: '2026', series_val, metric_val: i + 1, row_count: i + 1,
+    }));
+    expect(extractLegendNames(buildSeriesOption(config, rows, 'light'))).toEqual(['5.0', '5.7', '6.7', '10.0', '11.0', '15.4']);
+  });
+
   it('reserves surviving and remainder colours before assigning newcomers', () => {
     const resolve = createSeriesColorResolver();
     const series = (names: string[], breakdownDim: 'keyword' | 'collection' = 'keyword') =>
@@ -802,7 +846,7 @@ describe('chartOptions theming', () => {
       x_val: `Camera ${i} with a very long lens description`, y_val: 'Jan', metric_val: 1,
     })), 'dark');
     expect(chart.xAxis).toMatchObject({ axisLabel: { rotate: 30, width: 84, overflow: 'truncate' } });
-    expect(chart.grid).toMatchObject({ bottom: 56 + 84 / 2 });
+    expect(chart.grid).toMatchObject({ bottom: 72 + 84 / 2 });
   });
 
   it('sizes heatmap left grid margin to Y-axis labels and caps long labels responsively', () => {
@@ -2078,7 +2122,8 @@ describe('chartOptions theming', () => {
     const config = { chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim } as const;
     expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_asc' }, rows, 'light'))).toEqual(labels);
     expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'dim_desc' }, rows, 'light'))).toEqual([...labels].reverse());
-    expect(extractLegendNames(buildSeriesOption(config, rows, 'light'))).toEqual([...labels].reverse());
+    expect(extractLegendNames(buildSeriesOption({ ...config, seriesOrder: 'frequency' }, rows, 'light')))
+      .toEqual([...labels].reverse());
   });
 
   it.each(['UNKNOWN', 'Unknown', 'Video (extension unavailable)'])('keeps file format %s after names and before the generated remainder', missing => {
@@ -2113,13 +2158,47 @@ describe('chartOptions theming', () => {
     ];
     const base = { metric: 'count', xDim: 'keyword', breakdownDim: 'year' } as const;
     const horizontal = buildSeriesOption({ ...base, chartType: 'stacked_hbar' }, rows, 'light', 320);
-    expect(horizontal.xAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: true } });
+    expect(horizontal.xAxis).toMatchObject({ type: 'value', minInterval: 1, axisLabel: { hideOverlap: true } });
     expect(horizontal.yAxis).not.toHaveProperty('axisLabel.hideOverlap');
 
     const vertical = buildSeriesOption({ ...base, chartType: 'stacked_bar' }, rows, 'light', 320);
-    expect(vertical.yAxis).toMatchObject({ type: 'value', axisLabel: { hideOverlap: false } });
+    expect(vertical.yAxis).toMatchObject({ type: 'value', minInterval: 1, axisLabel: { hideOverlap: false } });
     expect(vertical.xAxis).not.toHaveProperty('axisLabel.hideOverlap');
   });
+
+  it('uses an evenly spaced whole-count scale for horizontal colour label bars', () => {
+    const chart = buildSeriesOption({ chartType: 'hbar', metric: 'count', xDim: 'color_label' }, [
+      { x_val: 'Red', series_val: 'Total', metric_val: 2000, row_count: 2000 },
+    ], 'dark', 320);
+    expect(chart.xAxis).toMatchObject({ minInterval: 1, splitNumber: 3, axisLabel: { hideOverlap: false } });
+  });
+
+  it('retains all 24 clock hours around one populated shooting hour', () => {
+    const chart = buildSeriesOption({ chartType: 'area', metric: 'count', xDim: 'hour', fillClockHours: true }, [
+      { x_val: '14:00', series_val: 'Total', metric_val: 1, row_count: 1 },
+    ], 'light');
+    const axis = Array.isArray(chart.xAxis) ? chart.xAxis[0] : chart.xAxis;
+    const labels = axis?.type === 'category' ? axis.data : undefined;
+    expect(labels).toHaveLength(24);
+    expect(labels?.[0]).toBe('00:00');
+    expect(labels?.[23]).toBe('23:00');
+    const series = Array.isArray(chart.series) ? chart.series[0] : chart.series;
+    expect(series?.data).toEqual(Array.from({ length: 24 }, (_, i) => i === 14 ? 1 : 0));
+  });
+
+  it.each([['pick_rate', 'Pick rate'], ['rated_3_plus_rate', '3★+ rate']] as const)(
+    'labels %s tooltips and does not curve percentage lines outside their values', (metric, name) => {
+      const chart = buildSeriesOption({ chartType: 'line', metric, xDim: 'year' }, [
+        { x_val: '2026', series_val: 'Total', metric_val: 29.52, row_count: 100 },
+      ], 'dark');
+      const { formatter } = chart.tooltip as { formatter: (event: unknown) => string };
+      const html = formatter([{ axisValue: '2026', seriesName: 'Total', value: 29.52 }]);
+      expect(html).toContain(`${name}</span>`);
+      expect(html).toContain('29.52%');
+      expect(html).not.toContain('>Total<');
+      expect(chart.series).toMatchObject([{ smooth: undefined }]);
+    },
+  );
 
   it.each(['count', 'pct'] as const)('hides overlapping percentage ticks on a horizontal %s stack', metric => {
     const rows = [{ x_val: 'travel', series_val: '2025', metric_val: metric === 'count' ? 300 : 100, row_count: 300 }];

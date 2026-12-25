@@ -1039,6 +1039,7 @@ function seriesCellKey(category: string, seriesName: string): string {
 export interface StackedTooltipOptions {
   tc: ChartThemeColors;
   ySuffix?: string;
+  singleSeriesLabel?: string;
   percentStack?: {
     values: ReadonlyMap<string, number>;
     totals: ReadonlyMap<string, number>;
@@ -1090,7 +1091,8 @@ export function createSeriesColorResolver() {
     const palette = slots.map(slot => tc.palette[slot]);
     const series = option.series.slice(0, names.length);
     markers.forEach((marker, i) => {
-      series.push(medianSeries(marker, names.length > 1, i, categoryCount, theme, { ...tc, palette }));
+      const semanticColor = marker.name !== remainderName ? categoryColor(meta.dimension, marker.name, tc) : undefined;
+      series.push(medianSeries(marker, names.length > 1, i, categoryCount, theme, { ...tc, palette }, semanticColor));
     });
     const colored = { ...option, color: palette, series };
     axisSeries.set(colored, meta);
@@ -1236,7 +1238,7 @@ function createAxisTooltipFormatter(
             : baseRowStyle;
         return (
           `<div style="${rowStyle}">` +
-          `<span${isActive ? ' data-active-series' : ''}>${entry.marker}${escapeHtml(entry.seriesName)}</span>` +
+          `<span${isActive ? ' data-active-series' : ''}>${entry.marker}${escapeHtml(opts.singleSeriesLabel ?? entry.seriesName)}</span>` +
           `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
           '</div>' + (count ? '' : populationNote(detail))
         );
@@ -1875,7 +1877,7 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
 
 type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'yDim' | 'breakdownDim' | 'sortOrder' | 'seriesOrder' | 'median'>> &
-  { media?: MediaFilter };
+  { media?: MediaFilter; fillClockHours?: boolean };
 
 /** Both map renderers colour normalized values but report the original measurements. */
 export function buildCountryMapData(
@@ -2131,13 +2133,14 @@ function medianSeries(
   rank: number,
   categoryCount: number,
   theme: 'dark' | 'light',
-  tc: ChartThemeColors
+  tc: ChartThemeColors,
+  seriesColor?: string,
 ): SeriesOption {
   const { axis, value, label, name, index } = marker;
   const horizontal = axis === 'y';
   const lineOpacity = Number(rank < (horizontal ? 1 : MAX_MULTI_SERIES_MEDIANS));
   const blur = { lineStyle: { opacity: lineOpacity }, label: { opacity: Number(!multiple) } };
-  const color = tc.palette[index % tc.palette.length];
+  const color = seriesColor ?? tc.palette[index % tc.palette.length];
   const stroke = multiple ? deriveSeriesMedianColor(color, theme) : tc.medianLine;
   const relative = (value + 0.5) / categoryCount;
   const margin = 0.14;
@@ -2193,6 +2196,40 @@ function medianSeries(
 }
 
 const MONTH_ORDER = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const CLOCK_HOURS = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`);
+const FLAG_COLOR_SLOTS = new Map([['Picked', 3], ['Unflagged', 11], ['Rejected', 4]]);
+const LABEL_COLOR_SLOTS = new Map([['Red', 4], ['Yellow', 0], ['Green', 3], ['Blue', 8], ['Purple', 5], ['None', 11]]);
+const BRAND_COLOR_SLOTS = new Map([
+  ['canon', 4], ['nikon', 0], ['sony', 8], ['fujifilm', 3], ['apple', 11],
+  ['leica', 9], ['hasselblad', 5], ['olympus', 6], ['om system', 6],
+  ['panasonic', 1], ['pentax', 2], ['ricoh', 7], ['sigma', 10],
+]);
+
+function categoryColor(dimension: SeriesConfig['breakdownDim'], name: string, tc: ChartThemeColors): string | undefined {
+  if (dimension === 'lens_brand' || dimension === 'camera_brand') {
+    const brand = name.trim().toLowerCase();
+    if (brand === 'unknown') return tc.muted;
+    const slot = BRAND_COLOR_SLOTS.get(brand);
+    if (slot !== undefined) return tc.palette[slot];
+    let hash = 0;
+    for (const character of brand) hash = (hash * 31 + character.codePointAt(0)!) % tc.palette.length;
+    return tc.palette[hash];
+  }
+  const slots = dimension === 'pick_label' ? FLAG_COLOR_SLOTS : dimension === 'color_label' ? LABEL_COLOR_SLOTS : undefined;
+  const slot = slots?.get(name);
+  return slot === undefined ? undefined : tc.palette[slot];
+}
+
+function treemapLabelColor(hex: string) {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return '#ffffff';
+  const [r, g, b] = rgb.map(channel => {
+    const srgb = channel / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.179 ? '#000000' : '#ffffff';
+}
 
 const DEFAULT_BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly string[]>> = {
   month: MONTH_ORDER,
@@ -2208,6 +2245,7 @@ const DEFAULT_BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly strin
   lens_speed_class: LENS_SPEED_ORDER,
   lens_focal_class: LENS_FOCAL_CLASS_ORDER,
   lens_focal_coverage: LENS_FOCAL_CLASS_ORDER,
+  pick_label: [...FLAG_COLOR_SLOTS.keys()],
 };
 
 const BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly string[]>> = {
@@ -2217,7 +2255,6 @@ const BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly string[]>> = 
   lens_aperture_type: LENS_APERTURE_TYPE_ORDER,
   gps_status: ['With GPS', 'Without GPS'],
   location_source: Object.values(LOCATION_SOURCE_LABELS),
-  pick_label: ['Picked', 'Unflagged', 'Rejected'],
   edit_state: ['Adjusted', 'Reset', 'Untouched'],
 };
 
@@ -2227,7 +2264,7 @@ const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivi
 export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
   if (!dimension || dimension === 'none') return 'frequency';
   return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
-    dimension === 'last_export_month' || dimension === 'last_export_date' || dimension === 'hour'
+    dimension === 'last_export_month' || dimension === 'last_export_date' || dimension === 'hour' || dimension === 'process_version'
     ? 'dim_asc' : 'frequency';
 }
 
@@ -2281,7 +2318,9 @@ export function buildSeriesOption(
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
   if (isStacked100 && kind === 'count' && rows[0]?.denominator_count === undefined) rows = stackShareRows(rows);
-  const categories = Array.from(new Set(rows.map((r) => r.x_val)));
+  const categories = Array.from(new Set([
+    ...(config.fillClockHours && rows.length > 0 ? CLOCK_HOURS : []), ...rows.map(r => r.x_val),
+  ]));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
   const remainderName = rows.find(r => r.series_is_remainder)?.series_val;
 
@@ -2313,9 +2352,11 @@ export function buildSeriesOption(
   if (config.chartType === 'pie' || config.chartType === 'treemap') {
     // These queries already group by the displayed dimension. Pie shares
     // describe the displayed categories after any ranking limit.
-    const totals = rows.flatMap(r =>
-      r.metric_val === null ? [] : [{ name: r.x_val, value: r.metric_val }]
-    );
+    const totals = rows.flatMap(r => {
+      if (r.metric_val === null) return [];
+      const color = categoryColor(config.xDim, r.x_val, tc);
+      return [{ name: r.x_val, value: r.metric_val, ...(color ? { itemStyle: { color } } : {}) }];
+    });
     const formatSlice = (params: unknown) => {
       const { name, value, percent } = params as { name: string; value: number; percent?: number };
       const detail = details.get(seriesCellKey(name, seriesNames[0])) ?? '';
@@ -2348,7 +2389,13 @@ export function buildSeriesOption(
               textShadowColor: tc.treemapLabelShadow,
               textShadowBlur: 3,
             },
-            data: totals,
+            data: totals.map((item, index) => {
+              const color = item.itemStyle?.color ?? tc.palette[index % tc.palette.length];
+              return {
+                ...item, itemStyle: { color },
+                label: { color: treemapLabelColor(color), textShadowBlur: 0 },
+              };
+            }),
           },
         ],
       };
@@ -2438,16 +2485,19 @@ export function buildSeriesOption(
   const showFlagCoverage = config.chartType === 'bar' && config.xDim === 'pick_label' &&
     seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || config.metric.startsWith('median_edit_seconds_'));
   const flagCoverage = showFlagCoverage ? new Map(rows.map(row => [row.x_val, row])) : null;
+  const seriesColor = (name: string) => name === remainderName ? undefined : categoryColor(config.breakdownDim, name, tc);
+  const colorByCategory = seriesNames.length === 1 && (!config.breakdownDim || config.breakdownDim === 'none');
 
   const series: SeriesOption[] = seriesNames.map((name) => ({
     name,
     type: isLine ? 'line' : 'bar',
     stack: isStacked ? 'total' : undefined,
     symbolSize: isLine ? 4 : undefined,
-    smooth: isLine ? 0.25 : undefined,
+    smooth: isLine && unit !== '%' ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
     triggerEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
+    itemStyle: { color: seriesColor(name) },
     ...(flagCoverage && {
       label: {
         show: true,
@@ -2472,7 +2522,8 @@ export function buildSeriesOption(
       if (isStacked100 && !countShares) {
         return countPercentage(raw, colSums.get(cat) ?? 0);
       }
-      return raw;
+      const color = colorByCategory ? categoryColor(config.xDim, cat, tc) : undefined;
+      return color ? { value: raw, itemStyle: { color } } : raw;
     }),
   }));
 
@@ -2533,7 +2584,7 @@ export function buildSeriesOption(
     markers.sort((a, b) => namedSeriesFirst(a.name, b.name));
   }
   markers.forEach((marker, i) => {
-    series.push(medianSeries(marker, seriesNames.length > 1, i, orderedCategories.length, theme, tc));
+    series.push(medianSeries(marker, seriesNames.length > 1, i, orderedCategories.length, theme, tc, seriesColor(marker.name)));
   });
   const medianXAxis: XAXisComponentOption | null = axis === 'x' && markers.length
     ? {
@@ -2553,6 +2604,8 @@ export function buildSeriesOption(
       rotate: hasRotatedX ? 32 : 0,
       width: 130,
       overflow: 'truncate',
+      showMinLabel: true,
+      showMaxLabel: true,
     },
     axisLine: { lineStyle: { color: tc.axisLine } },
     axisTick: {
@@ -2563,13 +2616,18 @@ export function buildSeriesOption(
     },
   };
 
+  const integerTicks = !isStacked100 && (unit === 'entries' || unit === 'days');
+  const evenlySpacedCountTicks = integerTicks && isHorizontal && config.xDim === 'color_label';
   const valueAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'value',
     max: isStacked100 ? 100 : undefined,
+    minInterval: integerTicks ? 1 : undefined,
+    splitNumber: evenlySpacedCountTicks ? 3 : undefined,
     axisLabel: {
       color: tc.text,
       formatter: unit === 'MB' ? formatStorageMb : ySuffix ? `{value}${ySuffix}` : undefined,
-      hideOverlap: isHorizontal && (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB'),
+      hideOverlap: isHorizontal && !evenlySpacedCountTicks &&
+        (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB'),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
@@ -2588,9 +2646,12 @@ export function buildSeriesOption(
       ? 64
       : 34;
 
+  const rateLabel = config.metric === 'pick_rate' ? 'Pick rate'
+    : config.metric === 'rated_3_plus_rate' ? '3★+ rate' : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,
     ySuffix: memberships && !isStacked100 ? ` ${memberships}` : ySuffix,
+    singleSeriesLabel: rateLabel && seriesNames.length === 1 && seriesNames[0] === 'Total' ? rateLabel : undefined,
     percentStack: isStacked100 ? {
       values: countShares ? rowCountLookup : lookup,
       totals: colSums,
@@ -2598,7 +2659,7 @@ export function buildSeriesOption(
     } : undefined,
     seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };
-  const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1;
+  const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1 || Boolean(tooltipBaseOpts.singleSeriesLabel);
   const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS;
 
   const option: EChartsOption = {
@@ -2748,7 +2809,7 @@ export function buildHeatmapEChartOption(
         return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;
       },
     },
-    grid: { left, right: 20, top: 14, bottom: 56 + extraBottom },
+    grid: { left, right: 20, top: 14, bottom: 72 + extraBottom },
     xAxis: {
       type: 'category',
       data: xs,

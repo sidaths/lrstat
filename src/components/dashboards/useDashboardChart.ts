@@ -9,14 +9,15 @@ export const DASHBOARD_CHART_ERROR = 'Unable to load chart data';
 export function useDashboardChart(
   config: ExplorerChartConfig,
   filters: GlobalFilters,
-  theme: DashboardProps['theme']
+  theme: DashboardProps['theme'],
+  { fillClockHours }: Pick<Parameters<typeof buildExplorerCardOptions>[0], 'fillClockHours'> = {},
 ) {
   const data = useExplorerData(config, filters, true, DASHBOARD_CHART_ERROR);
   const { displayConfig, rows, heatCells } = data;
   const { media } = filters;
   const { option } = useMemo(
-    () => buildExplorerCardOptions({ ...displayConfig, media }, rows, heatCells, theme),
-    [displayConfig, media, rows, heatCells, theme]
+    () => buildExplorerCardOptions({ ...displayConfig, media, fillClockHours }, rows, heatCells, theme),
+    [displayConfig, media, rows, heatCells, theme, fillClockHours]
   );
   return { ...data, option };
 }

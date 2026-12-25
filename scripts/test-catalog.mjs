@@ -1479,6 +1479,48 @@ test('oversized PNG legends report a limit and export after narrowing the breakd
   assert.equal((await readFile(await file.path())).subarray(1, 4).toString(), 'PNG');
 });
 
+test('Develop tool colours and percentage scale persist when batches reorder tools', async t => {
+  const page = await openApp(t, '#/develop');
+  const count = 10;
+  const rows = Array.from({ length: count }, (_, i) => {
+    const tools = [];
+    if (i < 4) tools.push({ tool: 'exposure', individual_count: 1, batch_count: 0 });
+    if (i < 3) tools.push({ tool: 'contrast', individual_count: 1, batch_count: 0 });
+    if (i < 8) tools.push({ tool: 'temperature', individual_count: i < 2 ? 1 : 0, batch_count: 1 });
+    return tools;
+  });
+  await selectFile(page, snapshot('Develop batches.lrstat', count, {
+    capture_time: rows.map(() => '2024-01-01T12:00:00'),
+    is_video: rows.map(() => false),
+    is_virtual_copy: rows.map(() => false),
+    develop_history_steps: rows.map(tools => tools.length),
+    develop_history_tool_counts: rows,
+  }));
+
+  const tool = page.locator('.card').filter({
+    has: page.getByRole('heading', { name: 'Recorded Develop Tool Use by Capture Year', exact: true }),
+  });
+  await tool.getByText(/^Top 3 tools as a share/).waitFor();
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const read = async top => {
+    const handle = await page.waitForFunction(({ echarts, top }) => {
+      const host = document.querySelector('.develop-activity-card .chart-host');
+      const chart = host && echarts.getInstanceByDom(host);
+      const option = chart?.getOption();
+      if (option?.series?.[0]?.name !== top) return false;
+      return { max: option.yAxis[0].max, colours: Object.fromEntries(option.series.map((series, seriesIndex) =>
+        [series.name, chart.getVisual({ seriesIndex }, 'color')])) };
+    }, { echarts, top });
+    try { return await handle.jsonValue(); } finally { await handle.dispose(); }
+  };
+  const outside = await read('Exposure');
+  await tool.getByRole('checkbox', { name: 'Include likely batches' }).check();
+  assert.deepEqual(await read('Temperature'), outside);
+  assert.equal(outside.max, 80);
+  assert.equal(new Set(Object.values(outside.colours)).size, 3);
+  await echarts.dispose();
+});
+
 test('shoot and collection bars and labels both toggle the same filter', async t => {
   const page = await openApp(t, '#/travel', { viewport: { width: 390, height: 844 } });
   const years = Array.from({ length: 11 }, (_, i) => 2014 + i);
