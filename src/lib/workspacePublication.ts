@@ -7,6 +7,9 @@ import {
 } from './workspaceStore';
 
 const changed = 'The saved workspace changed in another tab. Keep a copy of your edits and reload before retrying.';
+export const WORKSPACE_REPLACEMENT_BACKUP_KEY = `${WORKSPACE_STORAGE_KEY}.before-replace`;
+export const WORKSPACE_BACKUP_FILENAME = 'lrstat-before-replace.lrstat-workspace';
+export const STALE_REPLACEMENT = 'The workspace changed after this preview. Review the latest workspace before replacing it.';
 const unavailable = 'Could not save the workspace. Check available browser storage.';
 
 // public/workspace-lock.js is also used by the standalone theme switch.
@@ -82,17 +85,19 @@ export function workspaceWrite() {
   const sourceVersion = workspaceSourceVersion(parsed);
   const current = restoreWorkspace(parsed);
   let written: string | undefined;
+  let previousBackup: string | null | undefined;
   return {
+    original,
     current,
     exportConfig() {
       assertDashboardsReadable(parsed, current);
       const { savedCharts: _legacy, ...extra } = parsed;
       return { ...extra, ...current };
     },
-    save(next: WorkspaceConfig) {
+    save(next: WorkspaceConfig, keepBackup = false) {
       // Another version of the app, or a browser without Web Locks, may
       // have changed storage during the asynchronous table rebuild.
-      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(changed);
+      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(keepBackup ? STALE_REPLACEMENT : changed);
       // Other app versions may know fields or charts that this one cannot
       // display. Keep untouched sections intact and refuse a lossy board edit.
       const dashboardsChanged = next.dashboards !== current.dashboards;
@@ -121,6 +126,16 @@ export function workspaceWrite() {
         if (next.cleanupRules === current.cleanupRules) output.cleanupRules = parsed.cleanupRules ?? next.cleanupRules;
       }
       const json = JSON.stringify(output);
+      if (keepBackup) {
+        try {
+          const backup = localStorage.getItem(WORKSPACE_REPLACEMENT_BACKUP_KEY);
+          localStorage.setItem(WORKSPACE_REPLACEMENT_BACKUP_KEY, original);
+          previousBackup = backup;
+        } catch {
+          throw new Error('Could not keep a workspace backup. Download a copy and free up browser storage before retrying.');
+        }
+        if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(STALE_REPLACEMENT);
+      }
       try {
         localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
         written = json;
@@ -129,9 +144,14 @@ export function workspaceWrite() {
       }
     },
     rollback() {
-      if (written === undefined) return;
-      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== written) throw new Error(changed);
-      localStorage.setItem(WORKSPACE_STORAGE_KEY, original);
+      if (written !== undefined) {
+        if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== written) throw new Error(changed);
+        localStorage.setItem(WORKSPACE_STORAGE_KEY, original);
+      }
+      if (previousBackup !== undefined && localStorage.getItem(WORKSPACE_REPLACEMENT_BACKUP_KEY) === original) {
+        if (previousBackup === null) localStorage.removeItem(WORKSPACE_REPLACEMENT_BACKUP_KEY);
+        else localStorage.setItem(WORKSPACE_REPLACEMENT_BACKUP_KEY, previousBackup);
+      }
     },
   };
 }

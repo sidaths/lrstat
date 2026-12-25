@@ -55,6 +55,7 @@ interface HeaderProps {
   onDownloadParquet: () => void;
   onClearSnapshot: () => void;
   onExportWorkspace: () => void;
+  onDownloadWorkspaceBackup?: () => void;
   onImportWorkspace: (file: File) => void;
   cloudConfigured: boolean;
   cloudDisconnecting: boolean;
@@ -115,6 +116,7 @@ export function Header({
   onDownloadParquet,
   onClearSnapshot,
   onExportWorkspace,
+  onDownloadWorkspaceBackup,
   onImportWorkspace,
   cloudConfigured,
   cloudDisconnecting,
@@ -390,6 +392,7 @@ export function Header({
                   role="menuitem"
                   tabIndex={-1}
                   className="header-menu-item"
+                  disabled={busy}
                   onClick={() => {
                     workspaceInputRef.current?.click();
                   }}
@@ -411,6 +414,15 @@ export function Header({
                   <SlidersHorizontal size={15} aria-hidden="true" />
                   <span>Export Workspace</span>
                 </button>
+                {onDownloadWorkspaceBackup && (
+                  <button type="button" role="menuitem" tabIndex={-1} className="header-menu-item" onClick={() => {
+                    closeMenu();
+                    onDownloadWorkspaceBackup();
+                  }}>
+                    <Download size={16} aria-hidden="true" />
+                    <span>Download previous workspace</span>
+                  </button>
+                )}
               </div>
 
               {cloudConfigured && <div className="header-menu-divider" role="separator" />}

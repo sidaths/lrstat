@@ -31,7 +31,7 @@ interface CloudStorageDialogProps {
   busy: boolean;
   progress: IngestProgress | null;
   onLoadSnapshotFile: (file: File, connection: DriveConnection) => Promise<void>;
-  onLoadWorkspaceFile: (file: File, connection: DriveConnection) => Promise<void>;
+  onLoadWorkspaceFile: (file: File, connection: DriveConnection) => Promise<boolean>;
 }
 
 const SECTIONS = [
@@ -227,7 +227,8 @@ function DriveDialog({
     void run(async () => {
       const { json, name } = await files.provider.loadWorkspace(item.id, connection);
       connection.check();
-      await onLoadWorkspaceFile(new File([json], name, { type: 'application/json' }), connection);
+      const replaced = await onLoadWorkspaceFile(new File([json], name, { type: 'application/json' }), connection);
+      if (!replaced) return;
       return `Loaded workspace "${item.workspaceName}" into this browser.`;
     });
   }

@@ -49,6 +49,11 @@ type Patch = Partial<NavigationState> | ((state: NavigationState) => Partial<Nav
 const INVALID_LINK = 'Some link settings were invalid or unsupported. Check the filters and chart before using these results.';
 const CHANGED_CATALOG = 'This history entry used a different catalog. Its filters now apply to the current catalog.';
 const MISSING_DASHBOARD = 'This dashboard is no longer available in this workspace. Your home dashboard is open.';
+const RESTORED_DASHBOARD = 'The requested dashboard is available in this workspace.';
+
+function dashboardRequest(value: unknown): ActiveTab | undefined {
+  return value === CUSTOM_DASHBOARD_ID || isNamedDashboardId(value) ? value : undefined;
+}
 
 interface DashboardRoutes {
   home: ActiveTab;
@@ -82,7 +87,9 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   // original panel for the same lifetime as the editable configuration.
   const [explorerBase, setExplorerBase] = useState(() => typeof history.state?.draftBase === 'string'
     ? history.state.draftBase : explorerPanelKey(initial.explorer));
-  const [notice, setNotice] = useState(warning ? INVALID_LINK : '');
+  const requestedBoard = useRef(dashboardRequest(history.state?.requestedBoard));
+  const [notice, setNotice] = useState(requestedBoard.current ? MISSING_DASHBOARD : warning ? INVALID_LINK : '');
+  const [restoredDashboard, setRestoredDashboard] = useState<ActiveTab>();
   const current = useRef(initial);
   const catalog = useRef('');
   const routes = useRef<DashboardRoutes>({ home: 'overview', boardIds: new Set(), ready: false });
@@ -116,7 +123,15 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const opening = patch.tab === 'explorer' && patch.explorer !== undefined;
     const key = next.tab === 'explorer' ? explorerPanelKey(next.explorer) : explorerBase;
     landingRequested.current = false;
-    if (patch.tab) explicitOverview.current = patch.tab === 'overview';
+    if (patch.tab) {
+      explicitOverview.current = patch.tab === 'overview';
+      if (requestedBoard.current) {
+        requestedBoard.current = undefined;
+        setRestoredDashboard(undefined);
+        setNotice('');
+        history.replaceState({ ...history.state, requestedBoard: undefined }, '', location.href);
+      }
+    }
     const url = href(next, explicitOverview.current);
     const explorerSource = next.tab === 'explorer' ? next.explorerSource : undefined;
     if (url === location.href) {
@@ -132,10 +147,10 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     // Back can revisit an edited panel after a preset replaced it. Keep
     // its comparison local to this entry, outside shared links.
     const draftBase = !opening && key !== explorerBase ? explorerBase : undefined;
-    history.pushState({ lrstat: catalog.current, draftBase, explorerSource }, '', url);
+    history.pushState({ lrstat: catalog.current, draftBase, explorerSource, requestedBoard: requestedBoard.current }, '', url);
     current.current = next;
     setState(next);
-    setNotice('');
+    if (!requestedBoard.current) setNotice('');
   }, [compact, explorerBase]);
 
   function markExplorerSaved(saved: NavigationState['explorer'], updatedCard?: SavedChart) {
@@ -172,11 +187,14 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     if (reset) {
       explicitOverview.current = false;
       setExplorerBase(explorerPanelKey(next.explorer));
+      requestedBoard.current = undefined;
+      setRestoredDashboard(undefined);
       setNotice('');
     }
     catalog.current = id;
     history.replaceState({
       lrstat: id,
+      requestedBoard: requestedBoard.current,
       draftBase: reset || stale ? undefined : history.state?.draftBase,
       explorerSource: next.tab === 'explorer' ? next.explorerSource : undefined,
     }, '', href(next, explicitOverview.current));
@@ -193,12 +211,17 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const useHome = landingRequested.current;
     const tab = resolvePage(previous.tab, pages, useHome);
     landingRequested.current = false;
+    if (tab !== previous.tab && !useHome) requestedBoard.current = dashboardRequest(previous.tab);
+    if (requestedBoard.current && ready) {
+      const restored = pages.boardIds.has(requestedBoard.current) ? requestedBoard.current : undefined;
+      setRestoredDashboard(restored);
+      setNotice(restored ? RESTORED_DASHBOARD : MISSING_DASHBOARD);
+    }
     if (tab === previous.tab) return;
-    if (!useHome) setNotice(MISSING_DASHBOARD);
     explicitOverview.current = tab === 'overview' && !useHome;
     const next = { ...previous, tab };
-    history.replaceState({ ...history.state, explorerSource: undefined, draftBase: undefined },
-      '', href(next, explicitOverview.current));
+    history.replaceState({ ...history.state, explorerSource: undefined, draftBase: undefined,
+      requestedBoard: requestedBoard.current }, '', href(next, explicitOverview.current));
     current.current = next;
     setState(next);
   }, []);
@@ -221,7 +244,12 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       const originalTab = incoming.state.tab;
       const tab = resolvePage(originalTab, routes.current, !incoming.explicitPage);
       const missing = incoming.explicitPage && tab !== originalTab;
-      setNotice(missing ? MISSING_DASHBOARD : incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
+      const requested = dashboardRequest(missing ? originalTab : history.state?.requestedBoard);
+      const restored = requested && routes.current.boardIds.has(requested) ? requested : undefined;
+      requestedBoard.current = requested;
+      setRestoredDashboard(restored);
+      setNotice(requested ? restored ? RESTORED_DASHBOARD : MISSING_DASHBOARD
+        : incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
       landingRequested.current = false;
       explicitOverview.current = incoming.explicitPage && tab === 'overview';
       const explorerSource = tab === 'explorer' && !stale ? readExplorerSource(history.state?.explorerSource) : undefined;
@@ -234,7 +262,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       setState(next);
       const canonical = href(next, explicitOverview.current);
       if (location.href !== canonical || !history.state?.lrstat) {
-        history.replaceState({ lrstat: catalog.current, draftBase, explorerSource }, '', canonical);
+        history.replaceState({ lrstat: catalog.current, draftBase, explorerSource, requestedBoard: requested }, '', canonical);
       }
     }
     window.addEventListener('popstate', readLocation);
@@ -252,8 +280,17 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     return key !== explorerBase && !charts.some(chart => explorerPanelKey(chart.config) === key);
   }
 
+  function dismissNotice() {
+    if (requestedBoard.current) {
+      requestedBoard.current = undefined;
+      setRestoredDashboard(undefined);
+      history.replaceState({ ...history.state, requestedBoard: undefined }, '', location.href);
+    }
+    setNotice('');
+  }
+
   return {
-    state, navigate, bindCatalog, refreshGear, configureDashboardRoutes, notice, dismissNotice: () => setNotice(''),
+    state, navigate, bindCatalog, refreshGear, configureDashboardRoutes, notice, restoredDashboard, dismissNotice,
     isExplorerEdited,
     markExplorerSaved,
     tabHref: (tab: ActiveTab) => href({ ...state, tab }, true),

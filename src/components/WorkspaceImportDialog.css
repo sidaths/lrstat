@@ -1,0 +1,15 @@
+.workspace-import-dialog .dialog-body {
+  overflow-wrap: anywhere;
+}
+
+.workspace-import-dialog ul {
+  padding-inline-start: 1.25rem;
+}
+
+.workspace-import-dialog .dialog-body {
+  gap: 10px;
+}
+
+.workspace-import-dialog :is(p, ul, h3) {
+  margin-block: 0;
+}

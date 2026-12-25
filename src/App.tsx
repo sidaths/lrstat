@@ -23,6 +23,9 @@ import { downloadBytesAsFile } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import { applyThemeToDocument, getSystemTheme, resolveTheme, subscribeSystemTheme } from './lib/theme';
 import { exportWorkspaceJson } from './lib/workspaceStore';
+import { WORKSPACE_BACKUP_FILENAME, WORKSPACE_REPLACEMENT_BACKUP_KEY } from './lib/workspacePublication';
+import type { WorkspaceImportRequest } from './components/WorkspaceImportDialog';
+import type { PublicationGuard } from './lib/snapshotStore';
 import type { ActiveTab } from './lib/urlState';
 import type {
   Dashboard, ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme, SavedChart,
@@ -51,6 +54,9 @@ const DashboardManager = lazy(() =>
 );
 const AddChartToDashboardDialog = lazy(() =>
   import('./components/DashboardDestination').then(m => ({ default: m.AddChartToDashboardDialog }))
+);
+const WorkspaceImportDialog = lazy(() =>
+  import('./components/WorkspaceImportDialog').then(m => ({ default: m.WorkspaceImportDialog }))
 );
 const CleanupManagerView = lazy(() =>
   import('./components/CleanupManagerView').then((m) => ({ default: m.CleanupManagerView }))
@@ -109,6 +115,18 @@ export function App() {
     title: string; config: ExplorerChartConfig; trigger: HTMLElement;
   } | null>(null);
   const [dashboardNotice, setDashboardNotice] = useState('');
+  const [workspaceImport, setWorkspaceImport] = useState<WorkspaceImportRequest>();
+  const [hasWorkspaceBackup, setHasWorkspaceBackup] = useState(() => {
+    try { return localStorage.getItem(WORKSPACE_REPLACEMENT_BACKUP_KEY) !== null; } catch { return false; }
+  });
+
+  useEffect(() => {
+    function updateBackup(event: StorageEvent) {
+      if (event.key === WORKSPACE_REPLACEMENT_BACKUP_KEY) setHasWorkspaceBackup(event.newValue !== null);
+    }
+    window.addEventListener('storage', updateBackup);
+    return () => window.removeEventListener('storage', updateBackup);
+  }, []);
   const [preferredBoardId, setPreferredBoardId] = useState<string | undefined>(() => {
     try { return localStorage.getItem(LAST_DASHBOARD_KEY) ?? undefined; } catch { return undefined; }
   });
@@ -208,13 +226,22 @@ export function App() {
     }
   };
 
-  const handleImportWorkspace = async (file: File) => {
+  function requestWorkspaceImport(file: File, guard?: PublicationGuard): Promise<boolean> {
+    return new Promise(finish => setWorkspaceImport({ file, guard, finish }));
+  }
+
+  function downloadWorkspaceBackup() {
     try {
-      await session.importWorkspace(file);
-    } catch (err) {
-      alert(`Failed to import workspace: ${err instanceof Error ? err.message : String(err)}`);
+      const backup = localStorage.getItem(WORKSPACE_REPLACEMENT_BACKUP_KEY);
+      if (backup !== null) {
+        exportWorkspaceJson(backup, WORKSPACE_BACKUP_FILENAME);
+        return;
+      }
+      setHasWorkspaceBackup(false);
+    } catch {
+      alert('Could not read the workspace backup.');
     }
-  };
+  }
 
   const handleExportWorkspace = async () => {
     try {
@@ -369,7 +396,8 @@ export function App() {
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
         onExportWorkspace={() => void handleExportWorkspace()}
-        onImportWorkspace={(f) => void handleImportWorkspace(f)}
+        onImportWorkspace={file => void requestWorkspaceImport(file)}
+        onDownloadWorkspaceBackup={hasWorkspaceBackup ? downloadWorkspaceBackup : undefined}
         cloudConfigured={cloud.isConfigured}
         cloudDisconnecting={cloud.disconnecting}
         cloudStatus={cloud.status}
@@ -418,6 +446,11 @@ export function App() {
         {notice && (
           <div className="sample-banner" role="status">
             {notice}
+            {routing.restoredDashboard && (
+              <button type="button" className="btn btn-sm" onClick={() => {
+                if (routing.restoredDashboard) selectDashboard(routing.restoredDashboard);
+              }}>Open restored dashboard</button>
+            )}
             <button type="button" className="btn btn-sm" onClick={dismissNotice}>Dismiss</button>
           </div>
         )}
@@ -723,8 +756,24 @@ export function App() {
               setIngestProgress(null);
             }
           }}
-          onLoadWorkspaceFile={(file, connection) => session.importWorkspace(file, connection)}
+          onLoadWorkspaceFile={requestWorkspaceImport}
         />
+      )}
+
+      {workspaceImport && (
+        <Suspense fallback={null}>
+          <WorkspaceImportDialog request={workspaceImport} prepare={session.prepareWorkspaceImport}
+            replace={session.importWorkspace}
+            onClose={() => {
+              workspaceImport.finish(false);
+              setWorkspaceImport(current => current === workspaceImport ? undefined : current);
+            }}
+            onReplaced={preview => {
+              if (!preview.temporary) setHasWorkspaceBackup(true);
+              workspaceImport.finish(true);
+            }}
+          />
+        </Suspense>
       )}
 
       {controls && (

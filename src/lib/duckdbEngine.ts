@@ -892,13 +892,18 @@ export class DuckDbEngine {
     return trackFilterGains(field, filters, sql => this.runRows<FilterGain>(sql, 'cleanup:filterGains'), apply);
   }
 
+  async validateWorkspaceRules(rules: CleanupRules, decisions: readonly LensDecision[]): Promise<void> {
+    validateLensDecisions(decisions);
+    const { conn } = await this.ensureConn();
+    await validateCleanupRules(rules, sql => conn.query(sql));
+  }
+
   async applyCleanupRules(
     rules: CleanupRules, decisions: readonly LensDecision[] = [], persist?: () => void,
     overrides: readonly LensSpecOverride[] = []
   ): Promise<void> {
-    validateLensDecisions(decisions);
+    await this.validateWorkspaceRules(rules, decisions);
     const { conn } = await this.ensureConn();
-    await validateCleanupRules(rules, sql => conn.query(sql));
     if (!this.hasData) {
       persist?.();
       return;

@@ -1,3 +1,4 @@
+import { confirmWorkspaceReplacement } from './workspace-restore.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -606,12 +607,14 @@ test('a workspace imported on the welcome screen must pass DuckDB validation', a
   const rules = structuredClone(previous.cleanupRules);
   // Valid in JavaScript but unsupported by DuckDB. No photos are loaded.
   rules.camera.regexes.push({ id: 'bad', pattern: '(?=Canon)', replacement: 'X', enabled: true });
-  const dialog = page.waitForEvent('dialog', { timeout: 8000 });
   await importWorkspace(page, rules);
-  const error = await dialog;
-  assert.match(error.message(), /camera/i);
-  assert.match(error.message(), /regex|pattern|expression/i);
-  await error.accept();
+  const preview = page.getByRole('dialog', { name: 'Replace workspace?' });
+  const error = preview.getByRole('alert');
+  await error.waitFor();
+  assert.match(await error.innerText(), /camera/i);
+  assert.match(await error.innerText(), /regex|pattern|expression/i);
+  assert.equal(await preview.getByRole('button', { name: 'Replace workspace', exact: true }).isDisabled(), true);
+  await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.reload();
   await page.locator('.welcome-actions').waitFor();
   assert.deepEqual(await readWorkspace(page), previous);
@@ -625,16 +628,18 @@ test('an incomplete import or a theme notification in another tab cannot reset r
   const rules = (await readWorkspace(page)).cleanupRules;
   rules.camera.regexes.push({ id: 'valid', pattern: '^Canon.*', replacement: 'Custom', enabled: true });
   await importWorkspace(page, rules, 'dark');
+  await confirmWorkspaceReplacement(page);
   await other.locator('html[data-theme="dark"]').waitFor();
   await page.reload();
   await page.locator('.welcome-actions').waitFor();
   const saved = await readWorkspace(page);
   assert.deepEqual(saved.cleanupRules.camera.regexes, rules.camera.regexes);
-  const dialog = page.waitForEvent('dialog', { timeout: 8000 });
   await importWorkspace(page, {});
-  const error = await dialog;
-  assert.match(error.message(), /camera|incomplete/i);
-  await error.accept();
+  const preview = page.getByRole('dialog', { name: 'Replace workspace?' });
+  const error = preview.getByRole('alert');
+  await error.waitFor();
+  assert.match(await error.innerText(), /camera|incomplete/i);
+  await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
   assert.deepEqual(await readWorkspace(page), saved);
 });
 
@@ -764,6 +769,7 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   const rules = (await readWorkspace(page)).cleanupRules;
   rules.camera.regexes.push({ id: 'one', pattern: '^.+$', replacement: 'One model', enabled: true });
   await importWorkspace(page, rules);
+  await confirmWorkspaceReplacement(page);
   const models = page.locator('.kpi-card').filter({ hasText: 'Camera Models' }).locator('.kpi-value');
   await models.filter({ hasText: /^1$/ }).waitFor();
   await page.evaluate(() => window.releaseOld());

@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
+import { confirmWorkspaceReplacement } from './workspace-restore.mjs';
 
 let browser, server, origin;
 before(async () => {
@@ -1054,4 +1055,130 @@ test('queued dashboard deletion stays visible and reports a storage failure', as
   await confirm.click();
   await dialog.getByRole('status').filter({ hasText: 'Deleted Queued board' }).waitFor();
   assert.ok(!(await storedWorkspace(page)).dashboards.some(board => board.name === 'Queued board'));
+});
+
+test('workspace replacement previews, refuses a stale base, and keeps a restorable backup', async t => {
+  const { page, context } = await session(t);
+  const key = 'lrstat.workspace.v1';
+  const raw = (tab, storageKey = key) => tab.evaluate(key => localStorage.getItem(key), storageKey);
+  const input = page.locator('input[accept*=".lrstat-workspace"]');
+  const preview = page.getByRole('dialog', { name: 'Replace workspace?' });
+  const complete = page.getByRole('dialog', { name: 'Workspace replaced' });
+  const replace = button(preview, 'Replace workspace');
+  await create(page, 'Family');
+  await link(page, 'Chart Explorer').click();
+  await page.getByLabel('Card title').fill('Family photos');
+  await button(page, 'Save').click();
+  await page.getByText('Saved "Family photos" to Family', { exact: true }).waitFor();
+  const original = await raw(page);
+  const before = JSON.parse(original);
+  const incoming = {
+    ...before, dashboards: [{ id: 'board-wildlife', name: 'Wildlife', icon: 'camera', charts: [] }],
+    savedSelections: [{ id: 'year', name: 'Travel year', filterKey: 'y=2023' }],
+  };
+  incoming.dashboardNavigation.order = [...before.dashboardNavigation.order.slice(0, -1), 'board-wildlife'];
+  const file = { name: 'Wildlife.lrstat-workspace', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(incoming)) };
+
+  await input.setInputFiles(file);
+  await preview.getByText('Family · 1 card', { exact: true }).waitFor();
+  await preview.getByText('Wildlife · 0 cards', { exact: true }).waitFor();
+  await preview.getByText('1 saved filter · Travel year', { exact: true }).waitFor();
+  const manual = page.waitForEvent('download');
+  await button(preview, 'Back up current workspace').click();
+  assert.equal(await readFile(await (await manual).path(), 'utf8'), original);
+  await button(preview, 'Cancel').click();
+  assert.equal(await raw(page), original);
+  assert.equal(await raw(page, key + '.before-replace'), null);
+
+  const other = await context.newPage();
+  await other.goto(origin);
+  await input.setInputFiles(file);
+  await preview.getByText('Family · 1 card', { exact: true }).waitFor();
+  await holdWorkspaceLock(page, async () => {
+    await replace.click();
+    await preview.getByText('Replacing the workspace…', { exact: true }).waitFor();
+    assert.equal(await button(preview, 'Cancel').isDisabled(), true);
+    // A writer that does not use our lock can change the saved bytes while the
+    // replacement waits. Keep even changes outside the normalized preview.
+    await other.evaluate(key => {
+      const workspace = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...workspace, futureField: 'keep this byte-for-byte' }));
+    }, key);
+  });
+  await preview.getByRole('alert').filter({ hasText: 'changed after this preview' }).waitFor();
+  const latest = await raw(page);
+  assert.notEqual(latest, original);
+  assert.equal(await raw(page, key + '.before-replace'), null);
+  await button(preview, 'Refresh preview').click();
+  await preview.getByText('Family · 1 card', { exact: true }).waitFor();
+
+  await page.evaluate(backupKey => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === backupKey) {
+        Storage.prototype.setItem = setItem;
+        throw new DOMException('Test storage failure', 'QuotaExceededError');
+      }
+      return setItem.call(this, key, value);
+    };
+  }, key + '.before-replace');
+  await replace.click();
+  await preview.getByRole('alert').filter({ hasText: 'Could not keep a workspace backup' }).waitFor();
+  assert.equal(await raw(page), latest);
+  assert.equal(await raw(page, key + '.before-replace'), null);
+  await replace.click();
+  await complete.getByRole('status').filter({ hasText: 'Loaded “Wildlife.lrstat-workspace”' }).waitFor();
+  assert.deepEqual((await storedWorkspace(page)).dashboards.map(board => board.name), ['Wildlife']);
+  assert.equal(await raw(page, key + '.before-replace'), latest);
+  await button(complete, 'Done').click();
+
+  await page.reload();
+  await button(page, 'More actions').click();
+  const recovered = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: 'Download previous workspace', exact: true }).click();
+  const backup = await recovered;
+  assert.equal(await readFile(await backup.path(), 'utf8'), latest);
+  await input.setInputFiles({
+    name: backup.suggestedFilename(), mimeType: 'application/json', buffer: await readFile(await backup.path()),
+  });
+  await confirmWorkspaceReplacement(page);
+  assert.deepEqual((await storedWorkspace(page)).dashboards.map(board => board.name), ['Family']);
+  assert.equal((await storedWorkspace(page)).dashboards[0].charts[0].title, 'Family photos');
+});
+
+test('a restored dashboard can reopen a link after falling back to Home', async t => {
+  const { page } = await session(t, { path: '#/board-wildlife?sample=1&y=2023' });
+  const missing = page.getByText(/This dashboard is no longer available in this workspace/);
+  const open = button(page, 'Open restored dashboard');
+  await missing.waitFor();
+  assert.equal(boardRoute(page), '#/overview');
+  const input = page.locator('input[accept*=".lrstat-workspace"]');
+  const restore = async id => {
+    await button(page, 'Exit Sample').and(page.locator(':enabled')).waitFor();
+    await input.setInputFiles({
+      name: 'Saved dashboard.lrstat-workspace', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        version: 5, dashboards: [{ id, name: 'Restored dashboard', icon: 'camera', charts: [] }],
+      })),
+    });
+    const preview = page.getByRole('dialog', { name: 'Replace workspace?' });
+    await button(preview, 'Replace workspace').click();
+    const error = preview.getByRole('alert');
+    const done = button(page.getByRole('dialog', { name: 'Workspace replaced' }), 'Done');
+    await error.or(done).waitFor();
+    if (await error.isVisible()) throw new Error(await error.innerText());
+    await done.click();
+  };
+  await restore('board-unrelated');
+  await missing.waitFor();
+  assert.equal(await open.count(), 0);
+  await page.reload();
+  await missing.waitFor();
+  await restore('board-wildlife');
+  await open.click();
+  await page.getByRole('heading', { name: 'Restored dashboard', exact: true }).waitFor();
+  assert.equal(boardRoute(page), '#/board-wildlife');
+  assert.match(fragment(page), /y=2023/);
+  assert.equal(await open.count(), 0);
 });

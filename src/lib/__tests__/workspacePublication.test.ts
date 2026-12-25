@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
 import { copiedDashboardName, createDashboard, isDashboardName, type DashboardAction } from '../dashboards';
 import { dashboardViews, selectChartView } from '../chartViews';
-import { mergeWorkspaceEdit, preferencePatch, workspaceWrite } from '../workspacePublication';
+import { mergeWorkspaceEdit, preferencePatch, WORKSPACE_REPLACEMENT_BACKUP_KEY, workspaceWrite } from '../workspacePublication';
+import { WORKSPACE_STORAGE_KEY } from '../theme';
 import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -318,4 +319,42 @@ it('keeps a duplicated name valid when each suffix reaches an emoji', () => {
     expect(isDashboardName(name)).toBe(true);
     expect(isDashboardName(copy)).toBe(true);
   }
+});
+
+it('keeps the old bytes and prior backup if replacement cannot finish', () => {
+  const original = JSON.stringify(createDefaultWorkspace(), null, 2);
+  const records = new Map([
+    [WORKSPACE_STORAGE_KEY, original],
+    [WORKSPACE_REPLACEMENT_BACKUP_KEY, 'prior backup'],
+  ]);
+  let failKey: string | undefined;
+  const setItem = vi.fn((key: string, value: string) => {
+    if (failKey === key) throw new Error('Storage failure');
+    records.set(key, value);
+  });
+  vi.stubGlobal('localStorage', { getItem: (key: string) => records.get(key) ?? null, setItem });
+
+  const unavailableBackup = workspaceWrite();
+  failKey = WORKSPACE_REPLACEMENT_BACKUP_KEY;
+  expect(() => unavailableBackup.save({ ...unavailableBackup.current, theme: 'dark' }, true)).toThrow(/keep a workspace backup/);
+  unavailableBackup.rollback();
+  expect(setItem).toHaveBeenCalledOnce();
+  expect(records.get(WORKSPACE_STORAGE_KEY)).toBe(original);
+  expect(records.get(WORKSPACE_REPLACEMENT_BACKUP_KEY)).toBe('prior backup');
+
+  const failedReplacement = workspaceWrite();
+  failKey = WORKSPACE_STORAGE_KEY;
+  expect(() => failedReplacement.save({ ...failedReplacement.current, theme: 'light' }, true)).toThrow(/storage/);
+  failedReplacement.rollback();
+  expect(records.get(WORKSPACE_STORAGE_KEY)).toBe(original);
+  expect(records.get(WORKSPACE_REPLACEMENT_BACKUP_KEY)).toBe('prior backup');
+
+  failKey = undefined;
+  const pendingCommit = workspaceWrite();
+  pendingCommit.save({ ...pendingCommit.current, theme: 'dark' }, true);
+  expect(JSON.parse(records.get(WORKSPACE_STORAGE_KEY)!).theme).toBe('dark');
+  expect(records.get(WORKSPACE_REPLACEMENT_BACKUP_KEY)).toBe(original);
+  pendingCommit.rollback();
+  expect(records.get(WORKSPACE_STORAGE_KEY)).toBe(original);
+  expect(records.get(WORKSPACE_REPLACEMENT_BACKUP_KEY)).toBe('prior backup');
 });

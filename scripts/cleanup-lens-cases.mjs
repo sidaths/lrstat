@@ -1,3 +1,4 @@
+import { confirmWorkspaceReplacement } from './workspace-restore.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { downloadSnapshot } from './browser/catalog-actions.mjs';
@@ -299,6 +300,7 @@ export function registerLensTests({
     await page.locator('input[accept*=".json"]').setInputFiles({
       name: 'settings.lrstat-workspace', mimeType: 'application/json', buffer,
     });
+    await confirmWorkspaceReplacement(page);
     await pending(1);
     await page.getByRole('link', { name: /^Gear & Optics$/ }).click();
     await button(page, /^Open Prime vs\. Zoom in Chart Explorer$/).click();
@@ -644,6 +646,7 @@ export function registerLensTests({
     await restored.locator('input[accept*=".json"]').setInputFiles({
       name: 'settings.lrstat-workspace', mimeType: 'application/json', buffer,
     });
+    await confirmWorkspaceReplacement(restored);
     await checkDecision(restoredPanel, '1');
     assert.deepEqual((await readWorkspace(restored)).lensProfiles, [source]);
 

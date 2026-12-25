@@ -1,3 +1,4 @@
+import { confirmWorkspaceReplacement } from './workspace-restore.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -839,6 +840,8 @@ test('a workspace download already preparing cleanup cannot publish after an acc
   await openDrive(page);
   await showWorkspaces(page);
   await page.getByRole('button', { name: 'Load', exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'Replace workspace?' });
+  await preview.getByRole('button', { name: 'Replace workspace', exact: true }).click();
   await page.waitForFunction(() => window.resumeCleanup);
   await replaceAccount(page, other);
   await page.evaluate(() => window.resumeCleanup());
@@ -1112,6 +1115,7 @@ test('Drive loads v4 and round-trips v5 dashboards, page choices and chart count
   async function load(name) {
     const row = page.getByRole('listitem').filter({ hasText: name });
     await row.getByRole('button', { name: 'Load', exact: true }).click();
+    await confirmWorkspaceReplacement(page);
     await page.getByText('Loaded workspace "' + name + '" into this browser.', { exact: true }).waitFor();
   }
 

@@ -14,7 +14,8 @@ import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } 
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
 import {
-  mergeWorkspaceEdit, preferencePatch, syncPreferences, withWorkspaceLock, workspaceWrite, type PreferenceUpdate,
+  mergeWorkspaceEdit, preferencePatch, STALE_REPLACEMENT, syncPreferences, withWorkspaceLock, workspaceWrite,
+  type PreferenceUpdate,
 } from './workspacePublication';
 import {
   loadWorkspace, parseWorkspaceImport, parseWorkspaceJson, recoverySource, restoreWorkspace, saveWorkspace,
@@ -87,6 +88,13 @@ export interface WorkspaceRecovery {
   error?: string;
 }
 
+export interface WorkspaceImportPreview {
+  current: WorkspaceConfig;
+  next: WorkspaceConfig;
+  original: string;
+  temporary: boolean;
+}
+
 // One session owns the live DuckDB worker, cache publication, workspace and
 // revision. Views read the engine, but only this hook replaces its contents.
 export function useCatalogSession(
@@ -121,12 +129,12 @@ export function useCatalogSession(
 
   // React disables controls on the next render. Also guard synchronous
   // re-entry, including actions in dialogs outside the inert page.
-  async function run(op: Operation, action: () => Promise<void>) {
+  async function run<T>(op: Operation, action: () => Promise<T>): Promise<T> {
     if (pending.current) throw new Error('Another catalog change is in progress.');
     pending.current = true;
     setOperation(op);
     try {
-      await action();
+      return await action();
     } finally {
       pending.current = false;
       setOperation(null);
@@ -290,12 +298,28 @@ export function useCatalogSession(
     });
   }
 
+  async function prepareWorkspaceImport(file: File, guard?: PublicationGuard): Promise<WorkspaceImportPreview> {
+    return run('workspace', async () => {
+      const json = await file.text();
+      guard?.check();
+      const temporary = Boolean(recovery && !recovery.source);
+      const { current, original } = temporary
+        ? { current: workspace, original: JSON.stringify(workspace) }
+        : await withWorkspaceLock(() => workspaceWrite());
+      const next = parseWorkspaceImport(json, current);
+      const engine = await loadCatalogEngine();
+      await engine.validateWorkspaceRules(next.cleanupRules, decisionsFor(catalog?.id ?? '', next.lensProfiles));
+      guard?.check();
+      return { current, next, original, temporary };
+    });
+  }
+
   function changeWorkspace(
     build: () => WorkspaceConfig | Promise<WorkspaceConfig>,
     edit?: CleanupEdit | LensEdit,
     action: HistoryStep['action'] = 'undo',
     guard?: PublicationGuard,
-    replace = false,
+    replacement?: WorkspaceImportPreview,
   ) {
     return run('workspace', async () => {
       const draft = await build();
@@ -303,12 +327,16 @@ export function useCatalogSession(
       // taking the cross-tab lock, then recheck ownership under it.
       const engine = await loadCatalogEngine();
       const temporary = recovery && !recovery.source;
+      if (replacement && (replacement.temporary !== Boolean(temporary) || (temporary && replacement.current !== workspace))) {
+        throw new Error(STALE_REPLACEMENT);
+      }
       if (temporary) return commit(engine, draft);
       return withWorkspaceLock(() => {
         guard?.check();
         const write = workspaceWrite();
-        const target = edit ? ('snapshotId' in edit ? 'profiles' : edit.field) : replace ? 'import' : 'reset';
-        return commit(engine, mergeWorkspaceEdit(workspace, draft, write.current, target), write);
+        if (replacement && replacement.original !== write.original) throw new Error(STALE_REPLACEMENT);
+        const target = edit ? ('snapshotId' in edit ? 'profiles' : edit.field) : replacement ? 'import' : 'reset';
+        return commit(engine, mergeWorkspaceEdit(replacement?.current ?? workspace, draft, write.current, target), write);
       });
     });
 
@@ -343,7 +371,7 @@ export function useCatalogSession(
       const decisions = decisionsFor(catalogId, next.lensProfiles);
       const apply = () => duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
         guard?.check();
-        write?.save(next);
+        write?.save(next, Boolean(replacement));
       }, next.lensSpecs);
       let gains: FilterGain[] = [];
       try {
@@ -470,12 +498,12 @@ export function useCatalogSession(
 
   return {
     workspace, catalog, revision, operation, bootState, sampleError, clear,
-    recovery, openTemporarily, saveRecoveredWorkspace, readWorkspaceForExport,
+    recovery, openTemporarily, saveRecoveredWorkspace, readWorkspaceForExport, prepareWorkspaceImport,
     importFile: (source: FileSource, guard?: PublicationGuard) =>
       run('import', () => requestOpen(source, guard?.signal, guard)),
     loadSample: () => run('sample', () => openSample()),
-    importWorkspace: (file: File, guard?: PublicationGuard) =>
-      changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace), undefined, 'undo', guard, true),
+    importWorkspace: (preview: WorkspaceImportPreview, guard?: PublicationGuard) =>
+      changeWorkspace(() => preview.next, undefined, 'undo', guard, preview),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
       changeWorkspace(() => ({ ...workspace, cleanupRules }), edit),
     cleanupReceipt, lensReceipt, cleanupMergeImpact, reverseCleanupEdit,

@@ -33,6 +33,24 @@ closes, the next load rebuilds from the saved workspace and raw snapshot.
 Only the theme is synchronized live across tabs. Receiving a theme change
 must never save a stale copy of another tab's rules.
 
+## Replacing a workspace
+
+A local or Drive file opens a preview before replacing the workspace.
+The preview validates the settings, shows the incoming dashboards and
+filters, and uses the most recent saved workspace. If those saved bytes
+change while the preview is open, refresh it before replacing anything.
+Omitted sections still keep their current values.
+
+A successful replacement keeps one copy of the exact previous workspace
+in the browser. Download it from the completion dialog or from **More
+actions → Download previous workspace** and load it like any other
+workspace file. You can also download the current workspace from the
+preview before deciding. If there is no room for the backup, the
+replacement does not proceed. In a temporary recovery session, the
+preview can download the staged workspace and the existing recovery
+banner retains the original. The replacement is only saved to the
+browser when you use **Save recovered workspace**.
+
 ## Editing from more than one tab
 
 The app and policy pages use a Web Lock named after the workspace storage
