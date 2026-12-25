@@ -801,7 +801,8 @@ async function openSampleCameras(t, overviewLink) {
   // Only the filtered navigation case needs to render Overview first.
   const page = await openApp(t, overviewLink ?? '#/cleanup?sample=1');
   if (overviewLink) await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
-  const cameras = page.getByRole('region', { name: 'Cameras', exact: true });
+  const cameras = page.getByRole('region', { name: 'Cameras', exact: true })
+    .or(page.getByRole('dialog', { name: /^Cameras(?: \(|$)/ }));
   const rename = cameras.getByRole('button', { name: 'Rename ILCE-7RM3', exact: true });
   await rename.waitFor({ timeout: 8000 });
   const search = cameras.getByRole('searchbox', { name: 'Search cameras', exact: true });
@@ -1203,6 +1204,31 @@ test('fullscreen camera editor keeps merge approval reachable and handles Escape
   await page.keyboard.press('Escape');
   await rename.and(page.locator(':focus')).waitFor();
   assert.ok(await exit.isVisible());
+});
+
+test('fullscreen chart keeps the background inert and restores focus after a nested dialog', async t => {
+  const page = await openApp(t, '#/overview?sample=1');
+  const title = 'Shots per Year by Camera Model';
+  const expand = page.getByRole('button', { name: `View ${title} full screen`, exact: true });
+  await expand.click();
+  const full = page.getByRole('dialog', { name: title, exact: true });
+  const exit = full.getByRole('button', { name: `Exit full screen for ${title}`, exact: true });
+  await exit.and(page.locator(':focus')).waitFor();
+  assert.equal(await full.getAttribute('aria-modal'), 'true');
+  const nav = page.locator('nav[aria-label="Primary views"]');
+  assert.equal(await nav.evaluate(el => Boolean(el.closest('[inert]'))), true);
+
+  const add = full.getByRole('button', { name: `Add ${title} to dashboard`, exact: true });
+  await add.click();
+  const nativeDialog = page.locator('dialog:modal');
+  await nativeDialog.waitFor();
+  await page.keyboard.press('Escape');
+  await nativeDialog.waitFor({ state: 'hidden' });
+  await add.and(page.locator(':focus')).waitFor();
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('Escape');
+  await expand.and(page.locator(':focus')).waitFor();
+  assert.equal(await nav.evaluate(el => Boolean(el.closest('[inert]'))), false);
 });
 
 test('a late camera preview cannot bypass the current merge warning', async t => {

@@ -381,7 +381,8 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   // Exercise a wrapped Board title even on systems with narrow fonts.
   const boardTitle = 'Daily Activity Calendar';
   const boardCard = page.getByRole('region', { name: boardTitle, exact: true });
-  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true }).or(boardCard);
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true }).or(boardCard)
+    .or(page.getByRole('dialog', { name: 'Activity Calendar', exact: true }));
   const measure = card.getByRole('group', { name: 'Activity', exact: true });
   const measureNames = ['Captures', 'Develop Actions', 'Exports'];
   const csv = card.getByRole('button', { name: 'Download calendar totals as CSV' });

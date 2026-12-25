@@ -581,6 +581,9 @@ export function WorldPhotoCoverageCard({
     <section
       ref={worldCardFullscreen.panelRef}
       className={`card world-map-card ${className} ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
+      role={worldCardFullscreen.isFullscreen ? 'dialog' : undefined}
+      aria-modal={worldCardFullscreen.isFullscreen || undefined}
+      aria-label={worldCardFullscreen.isFullscreen ? title : undefined}
     >
       <PanelHeader
         title={title}

@@ -372,6 +372,75 @@ test('a stale Explorer edit preserves the draft after another tab publishes a ca
   assert.equal((await dashboard(page, boardId)).charts[0].title, 'Saved by another tab');
 });
 
+test('a fullscreen chart can create a dashboard and save to an existing dashboard', async t => {
+  const page = await start(t, 'overview?sample=1');
+  const title = 'Shots per Year by Camera Model';
+  const expand = button(page, `View ${title} full screen`);
+  await expand.click();
+  const full = page.getByRole('dialog', { name: title, exact: true });
+  const shortcut = button(full, `Add ${title} to dashboard`);
+  const add = page.getByRole('dialog', { name: 'Add to dashboard', exact: true });
+  const titleInput = add.getByLabel('Card title', { exact: true });
+  const create = button(add, 'Create dashboard…');
+  const manager = dashboardManager(page);
+  const boardName = manager.getByLabel('Dashboard name', { exact: true });
+  const confirmation = page.getByText('Saved to Fullscreen board.', { exact: true });
+  const dismissConfirmation = button(full, 'Dismiss notification');
+
+  await shortcut.press('Enter');
+  await page.locator('dialog:modal').waitFor();
+  assert.equal(await page.locator('dialog:modal').evaluate(dialog => dialog.inert), false);
+  await button(add, 'Close dialog').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await titleInput.and(page.locator(':focus')).waitFor();
+  await titleInput.fill('First fullscreen card');
+  await page.keyboard.press('Tab');
+  await create.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await boardName.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await manager.waitFor({ state: 'hidden' });
+  await create.and(page.locator(':focus')).waitFor();
+
+  await create.click();
+  await boardName.and(page.locator(':focus')).waitFor();
+  await boardName.fill('Fullscreen board');
+  await boardName.press('Enter');
+  await manager.waitFor({ state: 'hidden' });
+  await add.waitFor({ state: 'hidden' });
+  await shortcut.and(page.locator(':focus')).waitFor();
+  const [board] = await savedDashboards(page);
+  assert.equal(board.name, 'Fullscreen board');
+  assert.deepEqual(board.charts.map(chart => chart.title), ['First fullscreen card']);
+  await confirmation.waitFor();
+  await dismissConfirmation.click();
+  await confirmation.waitFor({ state: 'detached' });
+  assert.ok(await full.isVisible());
+
+  await shortcut.click();
+  const destination = add.getByLabel('Dashboard', { exact: true });
+  assert.equal(await destination.inputValue(), board.id);
+  await page.keyboard.press('Escape');
+  await add.waitFor({ state: 'hidden' });
+  await shortcut.and(page.locator(':focus')).waitFor();
+
+  await shortcut.click();
+  await titleInput.click();
+  await titleInput.fill('Second fullscreen card');
+  await button(add, 'Add card').click();
+  await add.waitFor({ state: 'hidden' });
+  await shortcut.and(page.locator(':focus')).waitFor();
+  await dismissConfirmation.waitFor();
+  await page.keyboard.press('Escape');
+  await expand.and(page.locator(':focus')).waitFor();
+  await confirmation.waitFor({ state: 'detached', timeout: 2000 });
+  await openBoard(page, board.id);
+  await heading(page, 'First fullscreen card').waitFor();
+  await heading(page, 'Second fullscreen card').waitFor();
+  assert.deepEqual((await dashboard(page, board.id)).charts.map(chart => chart.title),
+    ['First fullscreen card', 'Second fullscreen card']);
+});
+
 test('an empty dashboard opens Explorer with that dashboard selected', async t => {
   const page = await start(t, 'overview?sample=1', { emptyBoard: true });
   async function manager() {

@@ -13,7 +13,8 @@ const button = (scope, name) => scope.getByRole('button', { name });
 
 async function openLenses(page) {
   await button(page.getByRole('group', { name: /^Rule category$/ }), /^Lenses$/).click();
-  return page.getByRole('region', { name: /^Lenses$/ });
+  return page.getByRole('region', { name: 'Lenses', exact: true })
+    .or(page.getByRole('dialog', { name: 'Lenses', exact: true }));
 }
 
 async function checkCatalogItems(page, name, count) {
@@ -82,6 +83,7 @@ export function registerLensTests({
     const { file, panel } = await openVersion(4, targetScan);
     await page.reload();
     await button(panel, 'View Lenses full screen').click();
+    assert.equal(await panel.getAttribute('aria-modal'), 'true');
     await button(panel, 'Reuse decisions').click();
     const picker = panel.getByRole('button', { name: /^Copy from/ });
     const search = page.getByPlaceholder('Search snapshots…');
@@ -104,6 +106,8 @@ export function registerLensTests({
 
     await page.setViewportSize({ width: 390, height: 840 });
     await picker.click();
+    await search.and(page.locator(':focus')).waitFor();
+    assert.equal(await picker.evaluate(el => Boolean(el.closest('[inert]'))), true);
     await search.fill('Jan 3');
     await search.press('Escape');
     assert.equal(await search.inputValue(), '');

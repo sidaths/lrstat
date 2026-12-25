@@ -822,7 +822,11 @@ export function EChartCard({
   if (bare) return <>{content}{legendPager}</>;
 
   const card = (
-    <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}>
+    <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}
+      role={isFullscreen ? 'dialog' : undefined}
+      aria-modal={isFullscreen || undefined}
+      aria-label={isFullscreen ? title : undefined}
+    >
       <PanelHeader
         title={title}
         subtitle={subtitle}

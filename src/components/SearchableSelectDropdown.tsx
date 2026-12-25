@@ -75,6 +75,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const listboxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -223,7 +224,7 @@ export function SearchableSelectDropdown<T extends string = string>({
 
   const isSheet = open && !disabled && coords?.placement === 'sheet';
   const isPositioned = coords !== null;
-  useDropdownSheet(isSheet);
+  useDropdownSheet(isSheet, backdropRef);
 
   useLayoutEffect(() => {
     const listbox = listboxRef.current;
@@ -535,6 +536,7 @@ export function SearchableSelectDropdown<T extends string = string>({
 
             return isSheetMode ? (
               <div
+                ref={backdropRef}
                 className={`sfd-sheet-backdrop ${popoverClassName}`}
                 onPointerDown={(e) => {
                   backdropPointerDownRef.current = e.target === e.currentTarget;
@@ -557,7 +559,7 @@ export function SearchableSelectDropdown<T extends string = string>({
               popoverNode
             );
           })(),
-          document.body
+          boxRef.current?.closest('dialog, .card.is-fullscreen') ?? document.body
         )}
     </div>
   );

@@ -111,6 +111,6 @@ export function CalendarCellDetails({
           ))}</dl>
         ) : <div>{emptyMessage}</div>}
       </>}
-    </div>, document.body,
+    </div>, anchor.closest('.card.is-fullscreen') ?? document.body,
   );
 }

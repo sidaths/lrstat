@@ -130,7 +130,7 @@ export function LensAutocomplete({ value, onChange, options, onSelect, required,
         {matches.map((option, i) => <div key={option} id={id + '-' + i}
           role="option" aria-selected={i === index} onClick={() => close(option)}>{option}</div>)}
       </div>,
-      input.current?.closest('dialog') ?? document.body
+      input.current?.closest('dialog, .card.is-fullscreen') ?? document.body
     )}
   </>;
 }
