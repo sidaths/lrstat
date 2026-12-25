@@ -6,6 +6,7 @@ import { formatViewLinkHash, type NavigationState } from '../lib/urlState';
 
 interface ViewLinkDialogProps {
   state: NavigationState;
+  catalogName: string;
   onClose: () => void;
 }
 
@@ -15,7 +16,7 @@ function outside(event: PointerEvent<HTMLDialogElement>) {
     event.clientY < r.top || event.clientY > r.bottom;
 }
 
-export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
+export function ViewLinkDialog({ state, catalogName, onClose }: ViewLinkDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pressedOutside = useRef(false);
@@ -55,7 +56,8 @@ export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
   }
 
   return (
-    <dialog ref={dialog} className="import-dialog" aria-labelledby="view-link-title"
+    <dialog ref={dialog} className="import-dialog"
+      aria-labelledby="view-link-title" aria-describedby="view-link-description"
       {...({ closedby: 'any' } as Record<string, string>)}
       onClose={onClose}
       onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(e); }}
@@ -67,8 +69,13 @@ export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
             <X size={18} aria-hidden="true" />
           </button>
         </div>
-        <p>
-          {state.sample ? 'This link opens the sample catalog.' : 'This link uses the catalog in the recipient’s browser.'}
+        <p id="view-link-description">
+          {!state.sample && (
+            <>This view uses <span className="view-link-catalog-name">{catalogName}</span>.{' '}</>
+          )}
+          {state.sample
+            ? 'The link shares settings only and opens the sample catalog.'
+            : 'The link shares settings only. Recipients use their own catalog.'}
           {' '}Your photos, catalog and workspace stay on this device.
           {isBoard && ' The recipient needs this dashboard in their workspace.'}
         </p>
@@ -93,7 +100,9 @@ export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
           {link.length > 2000 && <small>Some apps may shorten long links. Check the link after pasting.</small>}
         </div>
         <div className="dialog-header">
-          <span role="status">{status}</span>
+          <span role="status">{status || (full !== view && !includePrivateDetails
+            ? `This link excludes ${hasCustomViewNames ? 'filters, map area and custom view names' : 'filters and map area'}.`
+            : '')}</span>
           <button type="button" className="btn btn-primary" onClick={copy}>
             <Copy size={15} aria-hidden="true" /> Copy link
           </button>

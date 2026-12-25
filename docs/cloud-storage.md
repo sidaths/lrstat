@@ -15,9 +15,9 @@ The Drive group appears when the build has a Google OAuth client ID.
 - **Workspaces** save dashboards and chart layouts, dashboard navigation,
   saved selections, theme, cleanup rules, lens decisions and lens
   specifications in a `.lrstat-workspace` file. Dashboard and chart counts
-  in Drive include all saved custom boards. Loading a full workspace
-  replaces those settings in this browser. An omitted section keeps its
-  current settings. Importing a chart list from an older file updates the
+  in Drive include all saved custom boards. Loading shows a replacement
+  preview in the browser. Confirm to apply the file and keep a local copy
+  of the previous workspace. An omitted section keeps its current settings. Importing a chart list from an older file updates the
   original Custom Board and keeps other boards. Local import accepts
   `.lrstat-workspace` and legacy `.json` files, including
   `.lrstat-workspace.json`. The Drive picker lists legacy files that LRStat

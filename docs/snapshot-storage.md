@@ -44,7 +44,10 @@ the session and catalog details together and release the old worker.
 
 Replacement temporarily requires memory for two catalogs. Initial loads
 use only one worker. Opening the sample never saves it to the cache.
-Restore derives counts from the actual rows. A failed or unsupported
+A successful import changes what opens on reload. Other open tabs keep
+their own worker and show the new cache source when notified. Dashboards,
+saved filters and cleanup rules use the browser workspace, including
+while viewing the sample. Restore derives counts from the actual rows. A failed or unsupported
 restore must never clear a newer import made by a different tab.
 
 ## Drive ownership

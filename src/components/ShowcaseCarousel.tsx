@@ -6,6 +6,7 @@ import { buildWorldGeoJson } from '../lib/geoLookup';
 import { SHOWCASE_MAP, SHOWCASE_SLIDES as slides, showcaseHref, type ShowcaseSlide } from '../lib/showcaseSlides';
 import type { ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
+import { EXAMPLE_LINK_KEY } from './chartNavigation';
 
 const AUTO_ADVANCE_MS = 4000;
 const CHART_HEIGHT = 340;
@@ -97,20 +98,25 @@ function easeOutCubic(t: number): number {
 
 /** Accessible, continuous-loop full-bleed scroll-snap chart carousel. */
 export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [restoredSlide] = useState(() => typeof history === 'undefined' ? -1 :
+    slides.findIndex(slide => slide.id === history.state?.welcomeExample?.slide));
+  const initialSlide = Math.max(0, restoredSlide);
+  const [activeIdx, setActiveIdx] = useState(initialSlide);
   const previewStatus = usePreviewMap(activeIdx);
   const [outgoingNeighbour, setOutgoingNeighbour] = useState<number | null>(null);
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(() => typeof history !== 'undefined' && history.state?.welcomeExample?.paused === true);
+  const [markersFocused, setMarkersFocused] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(getInitialReducedMotion);
   const [announcement, setAnnouncement] = useState('');
   const [interactionTick, setInteractionTick] = useState(0);
 
+  const exploreLink = useRef<HTMLAnchorElement>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
   const activeIdxRef = useRef(activeIdx);
   activeIdxRef.current = activeIdx;
-  const anchorIdxRef = useRef(0);
+  const anchorIdxRef = useRef(initialSlide);
   const driftRef = useRef<Animation | null>(null);
   const tweenRafRef = useRef<number | null>(null);
   const overflowRestoreRafRef = useRef<number | null>(null);
@@ -239,16 +245,25 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     for (let i = 0; i < count; i++) {
       const slide = slideRefs.current[i];
       if (slide) {
-        slide.style.order = String(computeCyclicSlideOffset(i, 0, count));
+        slide.style.order = String(computeCyclicSlideOffset(i, initialSlide, count));
       }
     }
-    const initialLeft = getTargetScrollLeft(0);
+    const initialLeft = getTargetScrollLeft(initialSlide);
     if (initialLeft !== null) {
       lastProgrammaticLeftRef.current = initialLeft;
       track.scrollLeft = initialLeft;
     }
-    anchorIdxRef.current = 0;
-  }, [getTargetScrollLeft]);
+    anchorIdxRef.current = initialSlide;
+  }, [getTargetScrollLeft, initialSlide]);
+
+  useLayoutEffect(() => {
+    if (restoredSlide < 0) return;
+    const frame = requestAnimationFrame(() => {
+      exploreLink.current?.focus({ preventScroll: true });
+      exploreLink.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [restoredSlide]);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -459,11 +474,10 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     ]
   );
 
-  // Focus stays on the track or navigation buttons after an interaction.
-  // Only a pointer over the live chart should temporarily stop autoplay.
+  // Hold the active slide during chart inspection or keyboard selection.
   const chartHovered = hoveredIdx === activeIdx &&
     (!needsAtlas(slides[activeIdx]) || previewStatus === 'ready');
-  const autoplayPaused = paused || chartHovered;
+  const autoplayPaused = paused || chartHovered || markersFocused;
 
   // One browser animation supplies both the slow movement and the clock.
   // Translating the track leaves snap positions and chart canvases alone.
@@ -585,12 +599,31 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
             <ChevronLeft size={16} aria-hidden="true" />
           </button>
 
-          <nav className="carousel-markers" aria-label="Choose a chart slide">
+          <nav className="carousel-markers" aria-label="Choose a chart slide"
+            onFocus={event => {
+              if (event.target.matches(':focus-visible')) setMarkersFocused(true);
+            }}
+            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMarkersFocused(false); }}
+            onKeyDown={event => {
+              let next: number;
+              switch (event.key) {
+                case 'ArrowLeft': next = (activeIdx - 1 + slides.length) % slides.length; break;
+                case 'ArrowRight': next = (activeIdx + 1) % slides.length; break;
+                case 'Home': next = 0; break;
+                case 'End': next = slides.length - 1; break;
+                default: return;
+              }
+              event.preventDefault();
+              setMarkersFocused(true);
+              event.currentTarget.querySelectorAll('button')[next].focus();
+              goToSlide(next, 'user');
+            }}>
             {slides.map((slide, idx) => (
               <button
                 key={slide.id}
                 type="button"
                 className="carousel-marker"
+                tabIndex={activeIdx === idx ? 0 : -1}
                 aria-label={`Go to slide ${idx + 1}: ${slide.title}`}
                 aria-current={activeIdx === idx ? 'true' : undefined}
                 onClick={() => goToSlide(idx, 'user')}
@@ -621,9 +654,16 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         </div>
 
         <a
+          ref={exploreLink}
           className="carousel-nav-btn carousel-explore"
           href={showcaseHref(slides[activeIdx].id)}
           aria-label={`Explore this example: ${slides[activeIdx].title}`}
+          onClick={event => {
+            if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+            const slide = slides[activeIdx];
+            history.replaceState({ ...history.state, welcomeExample: { slide: slide.id, paused } }, '', location.href);
+            try { sessionStorage.setItem(EXAMPLE_LINK_KEY, showcaseHref(slide.id)); } catch { /* The link still works. */ }
+          }}
         >
           Explore this example <ArrowRight size={14} aria-hidden="true" />
         </a>

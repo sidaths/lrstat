@@ -44,6 +44,7 @@ interface ExplorerPresetsProps {
   unsaved: boolean;
   editingCard?: boolean;
   onLoad: (config: ExplorerChartConfig, keepCard?: boolean) => void;
+  onViewChart: () => void;
 }
 
 function outside(event: PointerEvent<HTMLDialogElement>) {
@@ -52,7 +53,7 @@ function outside(event: PointerEvent<HTMLDialogElement>) {
     event.clientY < bounds.top || event.clientY > bounds.bottom;
 }
 
-export function ExplorerPresets({ presets, recordedTools, active, unsaved, editingCard, onLoad }: ExplorerPresetsProps) {
+export function ExplorerPresets({ presets, recordedTools, active, unsaved, editingCard, onLoad, onViewChart }: ExplorerPresetsProps) {
   const id = useId();
   const [expanded, setExpanded] = useState(true);
   const [query, setQuery] = useState('');
@@ -190,6 +191,9 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, editi
           })}
         </div>
       </div>
+      {expanded && active >= 0 && (
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onViewChart}>View chart</button>
+      )}
       {pending && (
         <dialog ref={dialog} className="import-dialog preset-confirm" aria-labelledby="preset-confirm-title"
           aria-describedby="preset-confirm-detail" {...({ closedby: 'any' } as Record<string, string>)}

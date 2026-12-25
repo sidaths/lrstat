@@ -1,8 +1,11 @@
 import type { DashboardProps } from './components/dashboards/types';
+import { EXAMPLE_LINK_KEY, focusChartHeading } from './components/chartNavigation';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
+import { InfoToast } from './components/InfoToast';
 import type { FilterSelectionDialogKind } from './components/FilterBarLayout';
 import type { CreateDashboardForChart, DashboardDestination } from './components/DashboardDestination';
 import { ImportDialog } from './components/ImportDialog';
@@ -19,7 +22,7 @@ import { configureExplorer } from './lib/explorerRules';
 import { createDashboard, DASHBOARD_CHANGED, type DashboardAction } from './lib/dashboards';
 import { dashboardPages, dashboardTitle } from './lib/dashboardRoutes';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
-import { downloadBytesAsFile } from './lib/snapshotStore';
+import { downloadBytesAsFile, subscribeSnapshotCacheChanges } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import { applyThemeToDocument, getSystemTheme, resolveTheme, subscribeSystemTheme } from './lib/theme';
 import { exportWorkspaceJson } from './lib/workspaceStore';
@@ -69,6 +72,11 @@ const LAST_DASHBOARD_KEY = 'lrstat:last-dashboard';
 const ignoreDashboardError = () => { /* Dashboard controls show the failure next to the action. */ };
 
 export function App() {
+  const main = useRef<HTMLElement>(null);
+  const [exampleLink] = useState(() => {
+    try { return sessionStorage.getItem(EXAMPLE_LINK_KEY) === location.hash; } catch { return false; }
+  });
+  const exampleFocused = useRef(false);
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const routing = useNavigationState(catalogGearSource);
   const { state: navigation, navigate, notice, dismissNotice, tabHref, configureDashboardRoutes } = routing;
@@ -114,7 +122,24 @@ export function App() {
   const [dashboardCardDraft, setDashboardCardDraft] = useState<{
     title: string; config: ExplorerChartConfig; trigger: HTMLElement;
   } | null>(null);
-  const [dashboardNotice, setDashboardNotice] = useState('');
+  const [dashboardNotice, setDashboardNotice] = useState<{ boardName: string; panel: Element | null }>();
+  useEffect(() => {
+    const panel = dashboardNotice?.panel;
+    if (!panel) return;
+    // A toast scoped to a fullscreen card ends with that fullscreen session.
+    const dismissIfClosed = () => {
+      if (!panel.isConnected || !panel.classList.contains('is-fullscreen')) {
+        setDashboardNotice(current => current === dashboardNotice ? undefined : current);
+      }
+    };
+    const observer = new MutationObserver(dismissIfClosed);
+    observer.observe(panel, { attributes: true, attributeFilter: ['class'] });
+    for (let parent = panel.parentElement; parent; parent = parent.parentElement) {
+      observer.observe(parent, { childList: true });
+    }
+    dismissIfClosed();
+    return () => observer.disconnect();
+  }, [dashboardNotice]);
   const [workspaceImport, setWorkspaceImport] = useState<WorkspaceImportRequest>();
   const [hasWorkspaceBackup, setHasWorkspaceBackup] = useState(() => {
     try { return localStorage.getItem(WORKSPACE_REPLACEMENT_BACKUP_KEY) !== null; } catch { return false; }
@@ -144,6 +169,12 @@ export function App() {
   useEffect(() => {
     applyThemeToDocument(workspace.theme);
   }, [workspace.theme]);
+  const [nextCachedCatalog, setNextCachedCatalog] = useState<string | null>();
+  useEffect(() => {
+    setNextCachedCatalog(undefined);
+    return subscribeSnapshotCacheChanges(setNextCachedCatalog);
+  }, [catalog]);
+
   const routesReady = operation !== 'boot' && !(recovery?.source && !metadata);
   useLayoutEffect(() => {
     configureDashboardRoutes(dashboards, dashboardNavigation, routesReady);
@@ -151,6 +182,22 @@ export function App() {
   useEffect(() => {
     document.title = title + ' — LRStat';
   }, [title]);
+
+  useEffect(() => {
+    const activity = main.current;
+    if (!exampleLink || exampleFocused.current || !isSampleCatalog || !activity) return;
+    const selector = activeTab === 'explorer' ? '.explorer-preview .card-title' : '.dashboard-grid .card-title';
+    const observer = new MutationObserver(showChart);
+    function showChart() {
+      if (!activity || !focusChartHeading(activity.querySelector<HTMLElement>(selector))) return;
+      exampleFocused.current = true;
+      observer.disconnect();
+      try { sessionStorage.removeItem(EXAMPLE_LINK_KEY); } catch { /* Storage is optional for linked examples. */ }
+    }
+    observer.observe(activity, { childList: true, subtree: true });
+    showChart();
+    return () => observer.disconnect();
+  }, [activeTab, exampleLink, isSampleCatalog]);
 
   const inCleanup = activeTab === 'cleanup';
   const facetRefresh = useRef<{ revision: number; done: Promise<void> } | null>(null);
@@ -283,6 +330,13 @@ export function App() {
     return board;
   }
 
+  function reportDashboardSave(boardName: string) {
+    setDashboardNotice({
+      boardName,
+      panel: dashboardCardDraft?.trigger?.closest('.card.is-fullscreen') ?? null,
+    });
+  }
+
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
     navigate(({ filters }) => {
       const next = { ...filters, ...patch };
@@ -367,13 +421,21 @@ export function App() {
     viewSelections: navigation.viewSelections,
     onSelectView: (key, index) => navigate(s => ({ viewSelections: { ...s.viewSelections, [key]: index } })),
     onAddToDashboard: config => (title, trigger) => {
-      setDashboardNotice('');
+      setDashboardNotice(undefined);
       setDashboardCardDraft({ title, config: configureExplorer(config), trigger });
     },
   };
 
   const cleanupPending = !!metadata && !!controls &&
     Object.values(controls.duckdbEngine.cleanupNeeds).some(ids => ids.size > 0);
+
+  const dashboardToast = dashboardNotice && (
+    <InfoToast onDismiss={() => setDashboardNotice(undefined)}>
+      <span className="dashboard-save-message" title={dashboardNotice.boardName}>
+        Saved to {dashboardNotice.boardName}.
+      </span>
+    </InfoToast>
+  );
 
   return (
     <div className="app-shell">
@@ -391,7 +453,10 @@ export function App() {
         systemTheme={systemTheme}
         onChangeTheme={theme => updatePreferences({ theme })}
         onOpenImport={showImport}
-        onCopyViewLink={() => setViewLinkOpen(true)}
+        onCopyViewLink={() => {
+          setDashboardNotice(undefined);
+          setViewLinkOpen(true);
+        }}
         onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
@@ -425,7 +490,7 @@ export function App() {
         }}
       />
 
-      <main className="app-main" inert={operation === 'clear' || operation === 'workspace'}>
+      <main ref={main} className="app-main" inert={operation === 'clear' || operation === 'workspace'}>
         {cloud.message && !cloudDialog && (
           <div className="sample-banner" role={cloud.message.kind === 'error' ? 'alert' : 'status'}>
             <span>{cloud.message.text}</span>
@@ -454,10 +519,14 @@ export function App() {
             <button type="button" className="btn btn-sm" onClick={dismissNotice}>Dismiss</button>
           </div>
         )}
-        {dashboardNotice && (
+        {nextCachedCatalog !== undefined && metadata && !isSampleCatalog && (
           <div className="sample-banner" role="status">
-            {dashboardNotice}
-            <button type="button" className="btn btn-sm" onClick={() => setDashboardNotice('')}>Dismiss</button>
+            <span>
+              This tab is using {metadata.sourceFileName || 'its open catalog'}.
+              {nextCachedCatalog === null ? ' Another tab cleared the cache.'
+                : ` The next reload will open ${nextCachedCatalog || 'the newly cached catalog'}.`}
+            </span>
+            <button type="button" className="btn btn-sm" onClick={() => setNextCachedCatalog(undefined)}>Dismiss</button>
           </div>
         )}
         {operation === 'boot' ? (
@@ -473,14 +542,14 @@ export function App() {
         ) : (
           <>
             {isSampleCatalog && (
-              <div className="sample-banner" role="region" aria-label="Sample catalog notice">
-                <div className="sample-banner-text">
-                  <span className="badge badge-sample">Sample Catalog</span>
-                  <span>
-                    Exploring {metadata.totalRows.toLocaleString()} synthetic items. Your cached catalog
-                    stays intact.{!recovery && ' Global cleanup edits are saved across catalogs.'}
-                  </span>
-                </div>
+              <div className="sample-banner sample-banner-session" role="region" aria-label="Sample catalog notice">
+                <p className="sample-banner-text">
+                  Temporary sample data.{' '}
+                  {recovery
+                    ? 'Workspace changes are temporary until you save the recovered workspace.'
+                    : 'Dashboards, saved filters and cleanup rules stay in this browser.'}{' '}
+                  <span id="exit-sample-destination">Exit to your cached catalog or Welcome.</span>
+                </p>
                 <div className="sample-banner-actions">
                   <button
                     type="button"
@@ -492,6 +561,7 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-sm"
+                    aria-describedby="exit-sample-destination"
                     onClick={() => void handleClearCachedCatalog()}
                   >
                     Exit Sample
@@ -669,6 +739,8 @@ export function App() {
 
       <Footer />
 
+      {dashboardNotice?.panel ? createPortal(dashboardToast, dashboardNotice.panel) : dashboardToast}
+
       {dashboardManager && (
         <Suspense fallback={null}>
           <DashboardManager pages={pages} dashboards={dashboards} navigation={dashboardNavigation}
@@ -695,13 +767,11 @@ export function App() {
             dashboards={dashboards} preferredBoardId={preferredBoardId}
             onSaveChart={async (destination, chart) => {
               const saved = await saveDashboardChart(destination, chart);
-              if (saved) {
-                setDashboardNotice(`Saved “${chart.title}” to ${saved.name}.`);
-              }
+              if (saved) reportDashboardSave(saved.name);
               return Boolean(saved);
             }}
             onCreateDashboard={(chart, trigger, onSaved) => createDashboardForChart(chart, trigger, board => {
-              setDashboardNotice(`Saved “${chart.title}” to ${board.name}.`);
+              reportDashboardSave(board.name);
               onSaved(board);
             })}
             onDismiss={() => setDashboardCardDraft(null)}
@@ -716,10 +786,15 @@ export function App() {
         progress={ingestProgress}
         busy={operation === 'import'}
         error={ingestError}
+        hasOpenCatalog={Boolean(catalog)}
       />
 
       {viewLinkOpen && controls && (
-        <controls.ViewLinkDialog state={navigation} onClose={() => setViewLinkOpen(false)} />
+        <controls.ViewLinkDialog
+          state={navigation}
+          catalogName={isSampleCatalog ? 'the sample catalog' : metadata?.sourceFileName || 'the catalog open in this tab'}
+          onClose={() => setViewLinkOpen(false)}
+        />
       )}
       {selectionDialog === 'saved' && metadata && controls && (
         <controls.SavedFiltersDialog

@@ -536,7 +536,11 @@ test('a failed save leaves the live database, download and subsequent boot on A'
     };
   });
   await selectFile(page, b);
-  await page.getByText('Simulated storage failure', { exact: false }).waitFor();
+  const error = page.getByRole('alert').filter({ hasText: 'Couldn’t open B.lrstat.' });
+  await error.waitFor();
+  assert.match(await error.innerText(), /Your open catalog is unchanged/);
+  await page.getByText('Technical details', { exact: true }).click();
+  await page.getByText('Simulated storage failure', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Close dialog' }).click();
   assert.deepEqual(await page.evaluate(async () => [window.duringSave, await window.liveCount()]), [3, 3]);
   assert.equal(page.url(), before);
@@ -1724,4 +1728,62 @@ test('Cleanup warns only for the selection that gained entries when the edit was
   await page.goBack();
   await warning.getByRole('button', { name: 'Dismiss' }).click();
   await warning.waitFor({ state: 'detached' });
+});
+
+test('Copy view link identifies the open catalog even when another tab has replaced the cache', async t => {
+  const page = await openApp(t, '#/gear');
+  const toast = page.locator('.info-toast');
+  const moreActions = page.getByRole('button', { name: 'More actions', exact: true });
+  const copyViewLink = page.getByRole('menuitem', { name: 'Copy view link', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Copy view link', exact: true });
+  const explanation = file => dialog.getByText(`This view uses ${file.name}.`);
+  await page.locator('.welcome-actions').waitFor();
+  assert.equal(await toast.count(), 0);
+  await moreActions.click();
+  assert.equal(await copyViewLink.count(), 0);
+  await page.keyboard.press('Escape');
+
+  const a = snapshot('Local A.lrstat', 3);
+  const b = snapshot(`LocalB-${'Archive'.repeat(25)}.lrstat`, 7);
+  await selectFile(page, a);
+  const catalogName = (tab, file) => tab.locator('.brand-catalog-name').filter({ hasText: file.name });
+  await catalogName(page, a).waitFor();
+
+  const other = await page.context().newPage();
+  await other.goto(origin);
+  await catalogName(other, a).waitFor();
+  await selectFile(other, b);
+  const cacheNotice = page.getByText(`This tab is using ${a.name}. The next reload will open ${b.name}.`, { exact: true });
+  await cacheNotice.waitFor();
+  await moreActions.click();
+  await copyViewLink.click();
+  await explanation(a).waitFor();
+  assert.match(await explanation(a).innerText(), /The link shares settings only\. Recipients use their own catalog\./);
+  assert.equal(await toast.count(), 0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await cacheNotice.isVisible());
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.reload();
+  await catalogName(page, b).waitFor();
+  assert.equal(await toast.count(), 0);
+  assert.equal(await cacheNotice.count(), 0);
+  assert.equal(new URL(page.url()).hash, '#/gear');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async value => { window.copied = value; } },
+    });
+  });
+  await moreActions.click();
+  await copyViewLink.click();
+  await explanation(b).waitFor();
+  assert.ok((await dialog.ariaSnapshot()).includes(b.name));
+  assert.ok(await explanation(b).evaluate(el => el.scrollWidth <= el.clientWidth),
+    'the full catalog name and explanation fit at 320px');
+  assert.equal(await toast.count(), 0);
+  await dialog.getByRole('button', { name: 'Copy link', exact: true }).click();
+  await dialog.getByText('Link copied', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.copied), `${origin}/#/gear`);
+  assert.equal(await toast.count(), 0);
 });

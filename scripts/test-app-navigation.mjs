@@ -108,7 +108,12 @@ test('a welcome example opens its filtered chart and Exit Sample returns to the 
     return data?.length && data;
   }, core);
   assert.deepEqual(await bars.jsonValue(), [7.27, 33.15]);
-  await button(page, 'Exit Sample').click();
+  const sampleNotice = page.getByRole('region', { name: 'Sample catalog notice' });
+  const exitDestination = sampleNotice.getByText('Exit to your cached catalog or Welcome.');
+  const exitSample = button(page, 'Exit Sample');
+  assert.ok(await exitDestination.isVisible());
+  assert.equal(await exitSample.getAttribute('aria-describedby'), await exitDestination.getAttribute('id'));
+  await exitSample.click();
   await button(page, 'Try Sample Catalog').waitFor();
   assert.equal(hash(page), '');
 });
@@ -2206,9 +2211,12 @@ test('a map link preserves the applied date-line rectangle independently of the 
 
 test('copying a link omits private filters and viewport by default without changing history', async t => {
   const path = '#/travel?sample=1&bbox=-15,30,170,-170&kw=PRIVATE+label&v.view=-25,40,165,-165&v.by=source';
-  const page = await start(t, '?perf=1' + path);
+  const page = await start(t, '?perf=1' + path, { hasTouch: true });
   await active(page, 'Travel & Map');
+  await page.getByRole('region', { name: 'Sample catalog notice' }).waitFor();
   await page.setViewportSize({ width: 375, height: 720 });
+  const toast = page.locator('.info-toast');
+  assert.equal(await toast.count(), 0);
   const originalLength = await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: async value => { window.copied = value; } },
@@ -2217,24 +2225,169 @@ test('copying a link omits private filters and viewport by default without chang
   });
   await button(page, 'More actions').click();
   await page.getByRole('menuitem', { name: 'Copy view link' }).click();
-  const preview = page.getByRole('textbox', { name: /View link/ });
+  const dialog = page.getByRole('dialog', { name: 'Copy view link' });
+  const preview = dialog.getByRole('textbox', { name: /View link/ });
   const clean = origin + '/#/travel?sample=1&v.by=source';
   assert.equal(await preview.inputValue(), clean);
-  const dialog = page.getByRole('dialog', { name: 'Copy view link' });
+  await dialog.getByText(/^The link shares settings only and opens the sample catalog\./).waitFor();
+  assert.equal(await toast.count(), 0);
   assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
-  await button(page, 'Copy link').click();
+
+  await dialog.getByText('This link excludes filters and map area.', { exact: true }).waitFor();
+  await button(dialog, 'Copy link').tap();
   await dialog.getByText('Link copied').waitFor();
-  assert.equal(await page.evaluate(() => window.copied), clean);
-  await page.getByRole('checkbox', { name: 'Include filters and map area' }).check();
+  assert.equal(await toast.count(), 0);
+  const copied = await page.evaluate(() => window.copied);
+  assert.equal(copied, clean);
+  await dialog.getByRole('checkbox', { name: 'Include filters and map area' }).check();
   assert.equal(await preview.inputValue(), origin + '/' + path);
   assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), true);
-  await button(page, 'Copy link').click();
+  await button(dialog, 'Copy link').click();
   await dialog.getByText('Link copied').waitFor();
+  assert.equal(await toast.count(), 0);
   assert.equal(await page.evaluate(() => window.copied), origin + '/' + path);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => history.length), originalLength);
   assert.equal(page.url(), origin + '/?perf=1' + path);
+
+  await page.goto(copied);
+  await active(page, 'Travel & Map');
+  await page.getByRole('region', { name: 'Sample catalog notice' }).waitFor();
+  assert.equal(await toast.count(), 0);
+});
+
+test('Built-in chart save notices restart, pause for hover and focus, and respect reduced motion', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const title = 'Shots per Year by Camera Model';
+  const boardName = 'Analysis and charts for our complete travel photo archive';
+  const add = button(page, `Add ${title} to dashboard`);
+  const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
+  const toast = page.locator('.info-toast');
+  const message = toast.getByRole('status').filter({ hasText: `Saved to ${boardName}.` });
+  const dismiss = button(toast, 'Dismiss notification');
+  const ring = toast.locator('.info-toast-progress');
+  const save = async () => {
+    await add.click();
+    await button(dialog, 'Add card').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await message.waitFor();
+  };
+
+  await add.click();
+  await button(dialog, 'Create dashboard…').click();
+  const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
+  await manager.getByLabel('Dashboard name').fill(boardName);
+  await button(manager, 'Create dashboard and save chart').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await message.waitFor();
+  const countdown = await ring.evaluateHandle(el => el.getAnimations()[0]);
+  assert.equal(await countdown.evaluate(animation => animation.effect.getTiming().duration), 10_000);
+
+  const readCountdown = () => countdown.evaluate(async animation => {
+    await animation.ready;
+    return { time: animation.currentTime, state: animation.playState };
+  });
+  // Seek the actual countdown so the test needn't wait for it to drain.
+  await countdown.evaluate(animation => { animation.currentTime = 4000; });
+  const closeIcon = dismiss.locator('.info-toast-close-icon');
+  const buttonSize = await dismiss.boundingBox();
+  await dismiss.hover();
+  await closeIcon.waitFor();
+  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  await message.hover();
+  const paused = await readCountdown();
+  assert.equal(paused.state, 'paused');
+  const drain = await ring.evaluate(el => parseFloat(getComputedStyle(el).strokeDashoffset));
+  assert.ok(drain > 0 && drain < 1, 'the circle should be partially drained');
+
+  await closeIcon.waitFor({ state: 'hidden' });
+  await page.getByRole('contentinfo').getByRole('link').last().focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await dismiss.evaluate(el => el.matches(':focus-visible')), true);
+  assert.ok(await closeIcon.isVisible());
+  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  await page.mouse.move(1, 1);
+  assert.deepEqual(await readCountdown(), paused);
+  await message.hover();
+  await page.keyboard.press('Shift+Tab');
+  assert.deepEqual(await readCountdown(), paused);
+  await page.mouse.move(1, 1);
+  const resumed = await readCountdown();
+  assert.equal(resumed.state, 'running');
+  assert.ok(resumed.time >= paused.time && resumed.time < paused.time + 1000);
+
+  const exit = await toast.evaluate((el, animation) => {
+    const top = el.getBoundingClientRect().top;
+    return new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(null), 2000);
+      el.addEventListener('animationstart', event => {
+        if (event.target !== el) return;
+        const [leaving] = el.getAnimations();
+        leaving.pause();
+        leaving.currentTime = 100;
+        clearTimeout(timeout);
+        resolve({
+          duration: leaving.effect.getTiming().duration,
+          opacity: Number(getComputedStyle(el).opacity),
+          offset: el.getBoundingClientRect().top - top,
+        });
+        leaving.finish();
+      });
+      animation.finish();
+    });
+  }, countdown);
+  assert.ok(exit, 'the notice should animate its exit');
+  assert.equal(exit.duration, 200);
+  assert.ok(exit.opacity > 0 && exit.opacity < 1);
+  assert.ok(exit.offset < 0 && exit.offset >= -6);
+  await toast.waitFor({ state: 'detached' });
+
+  await save();
+  const restartedAt = await ring.evaluate(async el => {
+    const [animation] = el.getAnimations();
+    await animation.ready;
+    return animation.currentTime;
+  });
+  assert.ok(restartedAt >= 0 && restartedAt < paused.time);
+  await dismiss.click();
+  await toast.waitFor({ state: 'detached' });
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await save();
+  const exitAnimations = await toast.evaluateHandle(el => {
+    let started = 0;
+    el.addEventListener('animationstart', event => { if (event.target === el) started++; });
+    el.querySelector('.info-toast-progress').getAnimations()[0].finish();
+    return () => started;
+  });
+  await toast.waitFor({ state: 'detached' });
+  assert.equal(await exitAnimations.evaluate(count => count()), 0);
+
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const pageTops = () => page.evaluate(() =>
+    ['.brand-title', 'main'].map(selector => document.querySelector(selector).getBoundingClientRect().top + scrollY));
+  const beforeSave = await pageTops();
+  await save();
+  assert.ok(await toast.evaluate(el => {
+    const { top, left, right, bottom } = el.getBoundingClientRect();
+    return getComputedStyle(el).position === 'fixed' &&
+      top >= 0 && left >= 0 && right <= innerWidth && bottom <= innerHeight;
+  }), 'the notice stays fixed and fits the phone viewport');
+  assert.deepEqual(await pageTops(), beforeSave);
+
+  await button(page, 'More actions').click();
+  assert.ok(await message.isVisible());
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const sharing = page.getByRole('dialog', { name: 'Copy view link' });
+  await sharing.waitFor();
+  assert.equal(await toast.count(), 0);
+  await page.keyboard.press('Escape');
+  await sharing.waitFor({ state: 'hidden' });
+  assert.equal(await toast.count(), 0);
+  assert.deepEqual(await pageTops(), beforeSave);
 });
 
 test('long links remain selectable even when clipboard access is blocked', async t => {
@@ -5844,4 +5997,69 @@ test('Explorer Calendar names the export clock and explains an empty video selec
   await page.evaluate(hash => { location.hash = hash; }, `${route}&media=v`);
   await card.getByText(/The Export Calendar counts recorded still-photo exports/).waitFor();
   assert.equal(await card.getByRole('button', { name: /Filter captures to/ }).count(), 0);
+});
+
+for (const width of [320, 390]) {
+  test(`welcome chart focus clears the pinned filters at ${width}px and Back keeps the slide`, async t => {
+    const page = await start(t, '', { hasTouch: true });
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const pause = button(page, 'Pause auto-advance');
+    await pause.click();
+    const markers = page.getByRole('navigation', { name: 'Choose a chart slide' });
+    const activeMarker = markers.locator('button[aria-current="true"]');
+    await activeMarker.focus();
+    assert.equal(await markers.locator('button[tabindex="0"]').count(), 1);
+    await page.keyboard.press('Tab');
+    await button(page, 'Next chart').and(page.locator(':focus')).waitFor();
+    await activeMarker.focus();
+    await page.keyboard.press('ArrowRight');
+    await activeMarker.and(page.getByRole('button', { name: /ISO after 18:00/ })).and(page.locator(':focus')).waitFor();
+    await page.getByRole('link', { name: /Explore this example.*ISO after 18:00/ }).click();
+
+    const result = page.locator('.explorer-preview .card-title');
+    await result.and(page.locator(':focus')).waitFor();
+    await page.waitForFunction(() => {
+      const title = document.querySelector('.explorer-preview .card-title');
+      const pin = document.querySelector('.filter-surface[data-docked="true"]');
+      if (!title || !pin || document.activeElement !== title) return false;
+      const rect = title.getBoundingClientRect();
+      return rect.top >= pin.getBoundingClientRect().bottom && rect.bottom < innerHeight * 0.65;
+    }, undefined, { timeout: 3000 }).catch(async error => {
+      const geometry = await page.evaluate(() => {
+        const title = document.querySelector('.explorer-preview .card-title');
+        const pin = document.querySelector('.filter-surface');
+        return { title: title?.getBoundingClientRect().toJSON(), pin: pin?.getBoundingClientRect().toJSON(),
+          docked: pin?.dataset.docked, scroll: scrollY, focused: document.activeElement === title };
+      });
+      throw new Error(JSON.stringify(geometry), { cause: error });
+    });
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => Boolean(document.activeElement.closest('.explorer-preview .card-toolbar'))), true);
+    await page.goBack();
+    await activeMarker.and(page.getByRole('button', { name: /ISO after 18:00/ })).waitFor();
+    await button(page, 'Resume auto-advance').waitFor();
+    await page.getByRole('link', { name: /Explore this example.*ISO after 18:00/ }).and(page.locator(':focus')).waitFor();
+    await page.waitForFunction(() => {
+      const rect = document.querySelector('.carousel-marker[aria-current="true"]').getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= innerHeight;
+    });
+  });
+}
+
+test('View chart jumps from a mobile preset to its result without changing the link', async t => {
+  const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await selectPreset(page, 'Activity Calendar');
+  const selected = hash(page);
+  const presets = page.getByRole('region', { name: 'Quick Presets' });
+  await button(presets, 'View chart').tap();
+  const result = page.locator('.explorer-preview .card-title');
+  await result.and(page.locator(':focus')).waitFor();
+  await page.waitForFunction(() => {
+    const title = document.activeElement;
+    const pin = document.querySelector('.filter-surface[data-docked="true"]');
+    return pin && title.getBoundingClientRect().top >= pin.getBoundingClientRect().bottom;
+  });
+  assert.equal(hash(page), selected);
 });

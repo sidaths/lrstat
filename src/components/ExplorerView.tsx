@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } from 'lucide-react';
 import { ExplorerLimit } from './ExplorerLimit';
 import { ExplorerPresets } from './ExplorerPresets';
+import { focusChartHeading } from './chartNavigation';
 import { findMatchingPresetIndex, getSessionExplorerPresets } from '../lib/explorerPresets';
 import { EChartCard } from './EChart';
 import { ActivityDates } from './ActivityDates';
@@ -548,7 +549,8 @@ export function ExplorerView({
           </p>
         </section>
         <ExplorerPresets presets={presets} recordedTools={tools}
-          active={activePreset} unsaved={unsaved} editingCard={Boolean(editTarget)} onLoad={loadPreset} />
+          active={activePreset} unsaved={unsaved} editingCard={Boolean(editTarget)} onLoad={loadPreset}
+          onViewChart={() => focusChartHeading(preview.current?.querySelector<HTMLElement>('.card-title'))} />
 
         <section className="card explorer-settings" aria-label="Chart Settings">
           <ChartViewEditor config={config} onChange={changeView} />

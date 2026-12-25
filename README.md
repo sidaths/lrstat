@@ -68,6 +68,8 @@ Lightroom Classic catalog or an exported LRStat snapshot.
 
 LRStat can restore a cached catalog directly. To switch catalogs or snapshots
 while one is open, choose **More actions → Import catalog or snapshot…**.
+A successful import becomes the cached catalog for future visits. Other
+tabs keep using their open catalog until they reload.
 
 ### Save to Google Drive
 
@@ -80,20 +82,31 @@ workspace import, and how Sign out and Disconnect work.
 Bookmark the address bar to keep the current dashboard, filters and chart
 settings. Back and Forward revisit applied changes. To try an example, append
 `#/overview?sample=1&y=2023` to the app URL. That link opens the bundled
-sample and shows 532 photos without replacing your cached catalog.
+sample and shows 532 photos without replacing your cached catalog. Dashboards,
+saved filters and cleanup rules created while you use the sample are saved
+in this browser, unless you are working in a temporary recovery session.
 
 On the welcome screen, **Explore this example** opens the current chart
-with its sample filters applied. Both world maps open Travel & Map in the
+with its sample filters applied and focuses the result. Use Back to return
+to the same preview and pause setting. Use the arrow keys within the slide
+markers to select a preview. Both world maps open Travel & Map in the
 matching mode. In Clusters, zooming regroups the photos. The full camera
 history opens **Overview** and the editing timeline opens **Develop & AI**.
 The other eight charts open in Chart Explorer, including the two-camera
 comparison. **Try Sample Catalog** opens your Home dashboard from the welcome page.
 
-A regular link uses the catalog and workspace in the browser that opens it.
+A regular link carries settings and uses the catalog open in the recipient's tab.
 If the browser has no catalog, import one to continue from the bookmark.
 Custom dashboard links use the board's ID and survive renaming and reordering.
-The recipient needs the board in their workspace. Use **Export Workspace**
-and **Load Workspace** to transfer dashboards, layouts and cleanup rules.
+If the board is missing, LRStat opens Home. After restoring a workspace
+containing the board, choose **Open restored dashboard** to use the link.
+
+Use **Export Workspace** and **Load Workspace** to transfer dashboards,
+saved filters and cleanup rules. Loading opens a preview of the current
+and incoming settings. Choose **Back up current workspace** for a copy or
+**Replace workspace** to apply the file. A successful replacement keeps
+one previous workspace. Get it from **More actions → Download previous
+workspace** and load it the same way.
 
 ### Filter the catalog
 
@@ -156,14 +169,18 @@ home. The **Dashboards** action always stays last.
 To save your first chart from Chart Explorer, click **Save**. Dashboard
 Manager asks for a dashboard name and lets you pick an icon. Creating
 the dashboard also saves the chart. Later saves let you choose a dashboard
-or create another one. Supported built-in charts offer an **Add to dashboard**
-bookmark button. Upgraded workspaces keep their existing boards and cards.
+or create another one. Choose **Open dashboard** to visit the destination
+after saving. Cards follow the open catalog and its current dashboard filters.
+Supported built-in charts offer an **Add to dashboard** bookmark button. Upgraded workspaces keep their existing boards and cards.
 
 On a custom dashboard, select **Edit layout** to resize cards or reorder
 them with the drag handle or arrow buttons. You can rename or duplicate a
 card, or choose **Move or copy** to send it to another dashboard. After
-removing a card, choose **Undo removal** to restore it. Select **Done
-editing** when you finish.
+removing a card, choose **Undo removal** to restore it. If you remove
+several cards, each has its own restore button. Removals are available
+after switching dashboards within the same session. Reloading or
+replacing the workspace clears the list. Select **Done editing** when
+you finish.
 
 ### Build charts in Chart Explorer
 
@@ -178,7 +195,11 @@ when there are at least two.
 **Quick Presets** replaces the whole chart, including all its views.
 If you have unsaved edits, choose **Keep editing** and save the chart to
 a dashboard first, or choose **Load preset** to discard them. Your global
-filters stay in place. Presets match the subject you selected. Try
+filters stay in place. From a saved card, choose **Apply to card** or
+**Start new chart**. **Update card** commits changes to the original.
+Switching subjects remembers the settings for each subject in that view.
+Choose **View chart** from Quick Presets to jump to the result.
+Presets match the subject you selected. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
 

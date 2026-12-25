@@ -2549,6 +2549,18 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 16px;
 }
 
+.view-link-catalog-name {
+  overflow-wrap: anywhere;
+}
+
+.import-error {
+  overflow-wrap: anywhere;
+}
+
+.import-error pre {
+  white-space: pre-wrap;
+}
+
 .dialog-header {
   display: flex;
   align-items: center;
@@ -3752,6 +3764,13 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-secondary);
 }
 
+.dashboard-save-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
 /* Sample Catalog Banner */
 .sample-banner {
   display: flex;
@@ -3767,11 +3786,17 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-primary);
 }
 
+.sample-banner-session {
+  gap: 6px 16px;
+  padding: 8px 10px;
+  background: var(--bg-surface-focus);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
 .sample-banner-text {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  flex: 1 1 32rem;
 }
 
 .sample-banner-actions {
