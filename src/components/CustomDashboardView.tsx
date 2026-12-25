@@ -30,6 +30,7 @@ import {
   moveChartInBoard,
   packChartsIntoRows,
   reorderChartInBoard,
+  type RemovedDashboardCard,
 } from '../lib/customBoardLayout';
 import { CUSTOM_DASHBOARD_ID, DASHBOARD_CHANGED } from '../lib/dashboards';
 import { metricLabel } from '../lib/metricPresentation';
@@ -49,7 +50,8 @@ export interface CustomDashboardViewProps {
   theme: 'dark' | 'light';
   onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string) => Promise<boolean>;
   onRemoveCard: (card: SavedChart) => Promise<boolean>;
-  onRestoreCard: (card: SavedChart, beforeId?: string) => Promise<boolean>;
+  removedCards: readonly RemovedDashboardCard[];
+  onRestoreCard: (removed: RemovedDashboardCard) => Promise<boolean>;
   onTransferCard: (cardId: string, destinationId: string, copyId?: string) => Promise<boolean>;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
   onEditInExplorer: (chart: SavedChart, bounds?: GpsViewportBounds | null, draftConfig?: ExplorerChartConfig) => void;
@@ -261,7 +263,7 @@ function CardActionDialog({
 }
 
 export function CustomDashboardView({
-  dashboard, dashboards, filters, theme, onUpdateCharts, onRemoveCard, onRestoreCard, onTransferCard,
+  dashboard, dashboards, filters, theme, onUpdateCharts, onRemoveCard, removedCards, onRestoreCard, onTransferCard,
   onEditInExplorer, onCrossFilter, onOpenExplorer,
 }: CustomDashboardViewProps) {
   const { charts } = dashboard;
@@ -269,22 +271,20 @@ export function CustomDashboardView({
   const destinations = dashboards.filter(board => board.id !== dashboard.id);
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<{ chart: SavedChart; command: CardCommand }>();
-  const [removed, setRemoved] = useState<{ chart: SavedChart; beforeId?: string }>();
+  const removed = removedCards.filter(item => item.boardId === dashboard.id);
+  const [focusRemoval, setFocusRemoval] = useState('');
   const [notice, setNotice] = useState('');
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const gripRef = useRef<HTMLElement | null>(null);
-  const undoButton = useRef<HTMLButtonElement>(null);
-  const focusedRemoval = useRef<typeof removed>(undefined);
   useLayoutEffect(() => {
-    if (removed && !pending && focusedRemoval.current !== removed) {
-      focusedRemoval.current = removed;
-      undoButton.current?.focus();
+    if (focusRemoval && !pending) {
+      panel.current?.querySelector<HTMLButtonElement>(`[data-undo-removal="${CSS.escape(focusRemoval)}"]`)?.focus();
+      setFocusRemoval('');
     }
-  }, [removed, pending]);
-  // Grid row membership changes when a user moves or resizes a card.
-  // Keep positions through those remounts, outside the saved workspace.
+  }, [focusRemoval, pending]);
+  // Keep the map camera outside the saved configuration as views change.
   const [cameras, setCameras] = useState(() => new Map<string, GpsViewportBounds>());
   const rememberCamera = (id: string, bounds: GpsViewportBounds | null) => {
     setCameras(previous => {
@@ -320,7 +320,10 @@ export function CustomDashboardView({
 
   const drag = useCardLayoutDrag((chartId, target) => {
     void publish(
-      () => onUpdateCharts(current => reorderChartInBoard(current, chartId, target.id, target.position), chartId),
+      () => onUpdateCharts(current => {
+        if (!current.some(card => card.id === target.id)) throw new Error(DASHBOARD_CHANGED);
+        return reorderChartInBoard(current, chartId, target.id, target.position);
+      }, chartId),
       'Card moved', chartId,
     );
   });
@@ -335,16 +338,13 @@ export function CustomDashboardView({
   };
 
   async function remove(chart: SavedChart) {
-    const beforeId = charts[charts.findIndex(item => item.id === chart.id) + 1]?.id;
     if (await publish(() => onRemoveCard(chart), `Removed “${chart.title}”`)) {
-      setRemoved({ chart, beforeId });
+      setFocusRemoval(chart.id);
     }
   }
 
-  async function restore() {
-    if (removed && await publish(() => onRestoreCard(removed.chart, removed.beforeId), 'Card restored', removed.chart.id)) {
-      setRemoved(undefined);
-    }
+  function restore(item: RemovedDashboardCard) {
+    void publish(() => onRestoreCard(item), 'Card restored', item.chart.id);
   }
 
   function openDialog(chart: SavedChart, command: CardCommand, trigger: HTMLElement) {
@@ -356,19 +356,28 @@ export function CustomDashboardView({
     <div ref={panel} className="custom-board">
       <div className="custom-board-toolbar">
         <h2>{dashboard.name}</h2>
-        {(charts.length > 0 || editing || removed) && (
+        {(charts.length > 0 || editing || removed.length > 0) && (
           <button type="button" className={editing ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
             data-board-edit aria-pressed={editing} onClick={() => setEditing(current => !current)}>
             <Pencil size={14} aria-hidden="true" />
             {editing ? 'Done editing' : 'Edit layout'}
           </button>
         )}
-        {removed && (
-          <button type="button" className="btn btn-sm" ref={undoButton} disabled={pending} onClick={restore}>
-            Undo removal
-          </button>
-        )}
       </div>
+      {removed.length > 0 && (
+        <ul className="dashboard-recent-removals" aria-label={`Cards removed from ${dashboard.name}`}>
+          {removed.map(item => (
+            <li key={item.chart.id}>
+              <span>Removed “{item.chart.title}”</span>
+              <button type="button" className="btn btn-sm" data-undo-removal={item.chart.id} disabled={pending}
+                onClick={() => restore(item)}>
+                {removed.length === 1 ? 'Undo removal' : `Restore ${item.chart.title}`}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {charts.length > 0 && <small>Cards follow the current catalog and dashboard filters.</small>}
       {notice && <small role="status">{notice}</small>}
       {failed && <p className="error-banner" role="alert">Couldn’t update this dashboard. Check the latest board and try again.</p>}
       {charts.length === 0 ? (
@@ -380,69 +389,65 @@ export function CustomDashboardView({
           {onOpenExplorer && <button type="button" className="btn btn-primary" onClick={onOpenExplorer}>Open Chart Explorer</button>}
         </section>
       ) : (
-        <div className="custom-board-rows">
-          {rows.map((row, rowIdx) => (
-            <div key={row.map(card => card.id).join('|')} className="custom-board-row">
-              {computeRowPlacements(row).map(({ chart, colStart, colSpan }, colIdx) => (
-                <div key={chart.id} className="custom-board-slot" data-board-card={chart.id}
-                  data-board-drop={drag.target?.id === chart.id ? drag.target.position : undefined}
-                  data-drop-axis={drag.target?.id === chart.id ? drag.target.axis : undefined}
-                  style={{ '--card-col-start': colStart, '--card-col-span': colSpan } as CSSProperties}>
-                  {editing && (
-                    <div className="custom-card-tools" role="group" aria-label={`Layout for ${chart.title}`}>
-                      <button type="button" className="btn btn-ghost btn-sm custom-card-grip" data-card-grip
-                        aria-label={`Drag ${chart.title} to reorder. Use the move buttons to reorder with the keyboard.`}
-                        title="Drag to reorder" {...drag.handle(chart.id)}>
-                        <GripVertical size={15} aria-hidden="true" />
-                      </button>
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
-                        aria-label={`Switch ${chart.title} width`}
-                        onClick={() => publish(() =>
-                          onUpdateCharts(current => cycleChartWidthInBoard(current, chart.id), chart.id),
-                        'Width changed', chart.id)}>
-                        {formatWidthButtonLabel(chart.width)}
-                      </button>
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
-                        aria-label={`Switch ${chart.title} to ${chart.height === 'full' ? '1/2' : 'full'} height`}
-                        onClick={() => publish(() => onUpdateCharts(current => current.map(card =>
-                          card.id === chart.id ? { ...card, height: card.height === 'full' ? 'half' : 'full' } : card
-                        ), chart.id), 'Height changed', chart.id)}>
-                        {formatHeightButtonLabel(chart.height)}
-                      </button>
-                      {MOVE_DIRECTIONS.map(({ direction, Icon }) => (
-                        <button key={direction} type="button" className="btn btn-ghost btn-sm"
-                          aria-label={`Move ${chart.title} ${direction}`}
-                          title={`Move ${direction}`}
-                          disabled={pending || !canMoveChart(rows, rowIdx, colIdx, direction)}
-                          onClick={() => publish(() => onUpdateCharts(current => moveChartInBoard(current, chart.id, direction), chart.id),
-                            'Card moved', chart.id)}>
-                          <Icon size={14} aria-hidden="true" />
-                        </button>
-                      ))}
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
-                        onClick={event => openDialog(chart, 'rename', event.currentTarget)}>Rename</button>
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
-                        onClick={() => publish(() => onTransferCard(chart.id, dashboard.id, newDashboardChartId()),
-                          `Duplicated “${chart.title}”`, chart.id)}>Duplicate</button>
-                      {destinations.length > 0 && (
-                        <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
-                          onClick={event => openDialog(chart, 'transfer', event.currentTarget)}>Move or copy</button>
-                      )}
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
-                        title="Remove card" aria-label={`Delete ${chart.title}`} onClick={() => remove(chart)}>
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
-                    </div>
+        <div className="custom-board-grid">
+          {rows.flatMap((row, rowIdx) => computeRowPlacements(row).map(({ chart, colStart, colSpan }, colIdx) => (
+            <div key={chart.id} className="custom-board-slot" data-board-card={chart.id}
+              data-board-drop={drag.target?.id === chart.id ? drag.target.position : undefined}
+              data-drop-axis={drag.target?.id === chart.id ? drag.target.axis : undefined}
+              style={{ '--card-row': rowIdx + 1, '--card-col-start': colStart, '--card-col-span': colSpan } as CSSProperties}>
+              {editing && (
+                <div className="custom-card-tools" role="group" aria-label={`Layout for ${chart.title}`}>
+                  <button type="button" className="btn btn-ghost btn-sm custom-card-grip" data-card-grip
+                    aria-label={`Drag ${chart.title} to reorder. Use the move buttons to reorder with the keyboard.`}
+                    title="Drag to reorder" {...drag.handle(chart.id)}>
+                    <GripVertical size={15} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                    aria-label={`Switch ${chart.title} width`}
+                    onClick={() => publish(() =>
+                      onUpdateCharts(current => cycleChartWidthInBoard(current, chart.id), chart.id),
+                    'Width changed', chart.id)}>
+                    {formatWidthButtonLabel(chart.width)}
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                    aria-label={`Switch ${chart.title} to ${chart.height === 'full' ? '1/2' : 'full'} height`}
+                    onClick={() => publish(() => onUpdateCharts(current => current.map(card =>
+                      card.id === chart.id ? { ...card, height: card.height === 'full' ? 'half' : 'full' } : card
+                    ), chart.id), 'Height changed', chart.id)}>
+                    {formatHeightButtonLabel(chart.height)}
+                  </button>
+                  {MOVE_DIRECTIONS.map(({ direction, Icon }) => (
+                    <button key={direction} type="button" className="btn btn-ghost btn-sm"
+                      aria-label={`Move ${chart.title} ${direction}`}
+                      title={`Move ${direction}`}
+                      disabled={pending || !canMoveChart(rows, rowIdx, colIdx, direction)}
+                      onClick={() => publish(() => onUpdateCharts(current => moveChartInBoard(current, chart.id, direction), chart.id),
+                        'Card moved', chart.id)}>
+                      <Icon size={14} aria-hidden="true" />
+                    </button>
+                  ))}
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                    onClick={event => openDialog(chart, 'rename', event.currentTarget)}>Rename</button>
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                    onClick={() => publish(() => onTransferCard(chart.id, dashboard.id, newDashboardChartId()),
+                      `Duplicated “${chart.title}”`, chart.id)}>Duplicate</button>
+                  {destinations.length > 0 && (
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                      onClick={event => openDialog(chart, 'transfer', event.currentTarget)}>Move or copy</button>
                   )}
-                  <SavedChartCard chart={chart} camera={cameras.get(chart.id)}
-                    onCameraChange={bounds => rememberCamera(chart.id, bounds)}
-                    filters={filters} theme={theme}
-                    onChangeView={active => handleChangeView(chart.id, active)}
-                    onCrossFilter={onCrossFilter} onEditInExplorer={onEditInExplorer} />
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                    title="Remove card" aria-label={`Delete ${chart.title}`} onClick={() => remove(chart)}>
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
                 </div>
-              ))}
+              )}
+              <SavedChartCard chart={chart} camera={cameras.get(chart.id)}
+                onCameraChange={bounds => rememberCamera(chart.id, bounds)}
+                filters={filters} theme={theme}
+                onChangeView={active => handleChangeView(chart.id, active)}
+                onCrossFilter={onCrossFilter} onEditInExplorer={onEditInExplorer} />
             </div>
-          ))}
+          )))}
         </div>
       )}
       {dialog && (

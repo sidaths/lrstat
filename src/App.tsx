@@ -272,15 +272,15 @@ export function App() {
   async function saveDashboardChart(destination: DashboardDestination, chart: SavedChart) {
     if ('boardId' in destination) {
       const saved = await editDashboard({ type: 'add-card', boardId: destination.boardId, card: chart });
-      if (!saved) return false;
+      if (!saved) return undefined;
       rememberBoard(destination.boardId);
-      return true;
+      return { id: destination.boardId, name: dashboards.find(board => board.id === destination.boardId)?.name ?? 'your dashboard' };
     }
     const board = createDashboard(destination.name, undefined, [chart]);
     const saved = await editDashboard({ type: 'create', board });
-    if (!saved) return false;
+    if (!saved) return undefined;
     rememberBoard(board.id);
-    return true;
+    return board;
   }
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
@@ -569,7 +569,8 @@ export function App() {
                 )}
                 {activeTab === 'explorer' && (
                   <ExplorerView
-                    key={navigation.explorerSource ? navigation.explorerSource.boardId + ':' + navigation.explorerSource.card.id : 'new'}
+                    key={navigation.explorerSource?.sessionId ?? (navigation.explorerSource
+                      ? navigation.explorerSource.boardId + ':' + navigation.explorerSource.card.id : 'new')}
                     camera={navigation.explorerCamera}
                     onCrossFilter={handleCrossFilter}
                     filters={filters}
@@ -580,10 +581,11 @@ export function App() {
                     editTarget={navigation.explorerSource}
                     preferredBoardId={preferredBoardId}
                     onLoadPreset={handleOpenInExplorer}
+                    onOpenDashboard={id => selectDashboard(id as ActiveTab)}
                     onChangeConfig={explorer => navigate({ explorer })}
                     onSaveChart={async (destination, chart) => {
                       const saved = await saveDashboardChart(destination, chart);
-                      if (saved) routing.markExplorerSaved(navigation.explorer);
+                      if (saved && !navigation.explorerSource) routing.markExplorerSaved(navigation.explorer);
                       return saved;
                     }}
                     onCreateDashboard={(chart, trigger, onSaved) => createDashboardForChart(chart, trigger, board => {
@@ -591,8 +593,10 @@ export function App() {
                       onSaved(board);
                     })}
                     onUpdateCard={async (boardId, cardId, patch) => {
-                      const expected = navigation.explorerSource?.card;
-                      if (!expected || expected.id !== cardId) return false;
+                      const source = navigation.explorerSource;
+                      if (!source || source.card.id !== cardId || source.boardId !== boardId) return false;
+                      const expected = source.card;
+                      let committed: SavedChart | undefined;
                       const saved = await editDashboard({
                         type: 'edit-cards', boardId, targetId: cardId, expected,
                         update: cards => cards.map(card => {
@@ -601,10 +605,11 @@ export function App() {
                               ('height' in patch && (expected.height ?? 'half') !== (card.height ?? 'half'))) {
                             throw new Error(DASHBOARD_CHANGED);
                           }
-                          return { ...card, ...patch };
+                          committed = { ...card, ...patch };
+                          return committed;
                         }),
                       });
-                      if (saved) routing.markExplorerSaved(patch.config, { ...expected, ...patch });
+                      if (saved && committed) routing.markExplorerSaved(patch.config, { source, card: committed, durable: !recovery });
                       return saved;
                     }}
                   />
@@ -623,8 +628,9 @@ export function App() {
                       editDashboard({ type: 'transfer-card', boardId: activeDashboard.id, targetId, destinationId, copyId })}
                     onRemoveCard={card =>
                       editDashboard({ type: 'remove-card', boardId: activeDashboard.id, targetId: card.id, expected: card })}
-                    onRestoreCard={(card, beforeId) =>
-                      editDashboard({ type: 'restore-card', boardId: activeDashboard.id, card, beforeId })}
+                    removedCards={session.removedCards}
+                    onRestoreCard={({ boardId, chart, followingIds }) =>
+                      editDashboard({ type: 'restore-card', boardId, card: chart, followingIds })}
                     onEditInExplorer={(card, explorerCamera, draftConfig) => navigate({
                       tab: 'explorer', explorer: configureExplorer(draftConfig ?? card.config), explorerCamera,
                       explorerSource: { boardId: activeDashboard.id, card },
@@ -690,12 +696,9 @@ export function App() {
             onSaveChart={async (destination, chart) => {
               const saved = await saveDashboardChart(destination, chart);
               if (saved) {
-                const boardName = 'boardId' in destination
-                  ? dashboards.find(board => board.id === destination.boardId)?.name
-                  : destination.name;
-                setDashboardNotice(`Saved “${chart.title}” to ${boardName ?? 'your dashboard'}.`);
+                setDashboardNotice(`Saved “${chart.title}” to ${saved.name}.`);
               }
-              return saved;
+              return Boolean(saved);
             }}
             onCreateDashboard={(chart, trigger, onSaved) => createDashboardForChart(chart, trigger, board => {
               setDashboardNotice(`Saved “${chart.title}” to ${board.name}.`);

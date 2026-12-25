@@ -67,31 +67,78 @@ function resolvePage(tab: ActiveTab, routes: DashboardRoutes, useHome = false): 
   return isBoard && routes.ready && !routes.boardIds.has(tab) ? routes.home : tab;
 }
 
-function readExplorerSource(value: unknown): NavigationState['explorerSource'] {
-  const source = value as NavigationState['explorerSource'];
+type ExplorerSource = NonNullable<NavigationState['explorerSource']>;
+type ExplorerSaveReceipt = { catalogId: string; source: ExplorerSource };
+const EXPLORER_RECEIPTS_KEY = 'lrstat:explorer-edit-receipts';
+const MAX_EXPLORER_RECEIPTS = 32;
+
+function readExplorerSource(value: unknown): ExplorerSource | undefined {
+  const source = value as ExplorerSource | undefined;
   if (typeof source?.boardId !== 'string' || typeof source.card?.id !== 'string' ||
       typeof source.card.title !== 'string' || !source.card.config) return undefined;
   return source;
+}
+
+function readExplorerReceipts(): ExplorerSaveReceipt[] {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(EXPLORER_RECEIPTS_KEY) ?? '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved.slice(0, MAX_EXPLORER_RECEIPTS).flatMap(item => {
+      const source = readExplorerSource(item?.source);
+      const catalogId: unknown = item?.catalogId;
+      return typeof catalogId === 'string' && source?.sessionId && Number.isSafeInteger(source.saveSequence)
+        ? [{ catalogId, source }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function keepExplorerReceipt(receipts: ExplorerSaveReceipt[], latest: ExplorerSaveReceipt) {
+  return [latest, ...receipts.filter(item => item.source.sessionId !== latest.source.sessionId)]
+    .slice(0, MAX_EXPLORER_RECEIPTS);
+}
+
+function reconcileExplorerSource(
+  source: ExplorerSource | undefined, catalogId: unknown, known: ExplorerSaveReceipt[] = [],
+) {
+  if (!source?.sessionId || typeof catalogId !== 'string') return source;
+  const matches = (item: ExplorerSaveReceipt) => item.catalogId === catalogId &&
+    item.source.sessionId === source.sessionId && item.source.boardId === source.boardId &&
+    item.source.card.id === source.card.id;
+  const ownSave = (known.find(matches) ?? readExplorerReceipts().find(matches))?.source;
+  // Visited entries can already know a newer save than our optional cache.
+  return ownSave && (ownSave.saveSequence ?? 0) > (source.saveSequence ?? 0) ? ownSave : source;
+}
+
+function historyDraftBase(state: NavigationState, previous: unknown) {
+  if (state.tab === 'explorer' && state.explorerSource) {
+    const base = explorerPanelKey(state.explorerSource.card.config);
+    return base === explorerPanelKey(state.explorer) ? undefined : base;
+  }
+  return typeof previous === 'string' ? previous : undefined;
 }
 
 export function useNavigationState(source: { readonly gearBrands: GearBrands }) {
   const [{ state: initial, warning, explicitPage }] = useState(() => {
     const incoming = parseUrlState(location.hash);
     if (incoming.state.tab === 'explorer') {
-      incoming.state.explorerSource = readExplorerSource(history.state?.explorerSource);
+      const entry = history.state;
+      incoming.state.explorerSource = reconcileExplorerSource(readExplorerSource(entry?.explorerSource), entry?.lrstat);
     }
     return incoming;
   });
   const [state, setState] = useState(initial);
   // Explorer unmounts on a visit to another dashboard. Remember the
   // original panel for the same lifetime as the editable configuration.
-  const [explorerBase, setExplorerBase] = useState(() => typeof history.state?.draftBase === 'string'
-    ? history.state.draftBase : explorerPanelKey(initial.explorer));
+  const [explorerBase, setExplorerBase] = useState(() =>
+    historyDraftBase(initial, history.state?.draftBase) ?? explorerPanelKey(initial.explorer));
   const requestedBoard = useRef(dashboardRequest(history.state?.requestedBoard));
   const [notice, setNotice] = useState(requestedBoard.current ? MISSING_DASHBOARD : warning ? INVALID_LINK : '');
   const [restoredDashboard, setRestoredDashboard] = useState<ActiveTab>();
   const current = useRef(initial);
   const catalog = useRef('');
+  const savedCardEdits = useRef<ExplorerSaveReceipt[]>([]);
   const routes = useRef<DashboardRoutes>({ home: 'overview', boardIds: new Set(), ready: false });
   const landingRequested = useRef(!explicitPage);
   const explicitOverview = useRef(explicitPage && initial.tab === 'overview');
@@ -121,7 +168,14 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     // Opening a chart supplies both the destination and a complete panel.
     // Edits supply just the new config and keep the original comparison.
     const opening = patch.tab === 'explorer' && patch.explorer !== undefined;
+    if (opening && next.explorerSource) {
+      next.explorerSource = { ...next.explorerSource, sessionId: crypto.randomUUID(), saveSequence: undefined };
+    }
     const key = next.tab === 'explorer' ? explorerPanelKey(next.explorer) : explorerBase;
+    const base = opening
+      ? next.explorerSource ? explorerPanelKey(next.explorerSource.card.config) : key
+      : explorerBase;
+    const draftBase = key !== base ? base : undefined;
     landingRequested.current = false;
     if (patch.tab) {
       explicitOverview.current = patch.tab === 'overview';
@@ -136,37 +190,61 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     const explorerSource = next.tab === 'explorer' ? next.explorerSource : undefined;
     if (url === location.href) {
       if (opening) {
-        setExplorerBase(key);
-        history.replaceState({ ...history.state, draftBase: undefined, explorerSource }, '', url);
+        setExplorerBase(base);
+        history.replaceState({ ...history.state, draftBase, explorerSource }, '', url);
         current.current = next;
         setState(next);
       }
       return;
     }
-    if (opening) setExplorerBase(key);
+    if (opening) setExplorerBase(base);
     // Back can revisit an edited panel after a preset replaced it. Keep
     // its comparison local to this entry, outside shared links.
-    const draftBase = !opening && key !== explorerBase ? explorerBase : undefined;
     history.pushState({ lrstat: catalog.current, draftBase, explorerSource, requestedBoard: requestedBoard.current }, '', url);
     current.current = next;
     setState(next);
     if (!requestedBoard.current) setNotice('');
   }, [compact, explorerBase]);
 
-  function markExplorerSaved(saved: NavigationState['explorer'], updatedCard?: SavedChart) {
-    // A queued save can settle after a preset change or a history visit.
-    if (current.current.tab !== 'explorer' || current.current.explorer !== saved) return;
+  function markExplorerSaved(saved: NavigationState['explorer'], edit?: {
+    source: ExplorerSource;
+    card: SavedChart;
+    durable: boolean;
+  }) {
     const previous = current.current;
-    const explorerSource = updatedCard && previous.explorerSource
-      ? { boardId: previous.explorerSource.boardId, card: updatedCard }
-      : previous.explorerSource;
+    const { source, card, durable } = edit ?? {};
+    let committedSource = source && card ? { ...source, card } : undefined;
+    if (source?.sessionId && committedSource) {
+      const earlier = reconcileExplorerSource(source, catalog.current, savedCardEdits.current);
+      committedSource = { ...committedSource, saveSequence: (earlier?.saveSequence ?? 0) + 1 };
+      const receipt = { catalogId: catalog.current, source: committedSource };
+      savedCardEdits.current = keepExplorerReceipt(savedCardEdits.current, receipt);
+      // Reload can revisit entries this document never updated. Only this
+      // tab's own durable saves may advance their expected card.
+      if (durable) {
+        try {
+          const recent = keepExplorerReceipt(readExplorerReceipts(), receipt);
+          sessionStorage.setItem(EXPLORER_RECEIPTS_KEY, JSON.stringify(recent));
+        } catch { /* Visited history entries still carry the receipt. */ }
+      }
+    }
+    if (previous.tab !== 'explorer' && !card) return;
+    const sameSource = source?.sessionId
+      ? previous.explorerSource?.sessionId === source.sessionId : previous.explorerSource === source;
+    if (!sameSource || (!card && previous.explorer !== saved)) return;
+
+    const explorerSource = committedSource ?? previous.explorerSource;
+    const base = explorerPanelKey(card?.config ?? saved);
+    const draftBase = explorerPanelKey(previous.explorer) === base ? undefined : base;
     if (explorerSource !== previous.explorerSource) {
       const next = { ...previous, explorerSource };
       current.current = next;
       setState(next);
     }
-    setExplorerBase(explorerPanelKey(previous.explorer));
-    history.replaceState({ ...history.state, draftBase: undefined, explorerSource }, '', location.href);
+    setExplorerBase(base);
+    if (previous.tab === 'explorer') {
+      history.replaceState({ ...history.state, draftBase, explorerSource }, '', location.href);
+    }
   }
 
   // Called only after the worker and cache have been published. The fingerprint
@@ -195,7 +273,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     history.replaceState({
       lrstat: id,
       requestedBoard: requestedBoard.current,
-      draftBase: reset || stale ? undefined : history.state?.draftBase,
+      draftBase: reset || stale ? undefined : historyDraftBase(next, history.state?.draftBase),
       explorerSource: next.tab === 'explorer' ? next.explorerSource : undefined,
     }, '', href(next, explicitOverview.current));
     current.current = next;
@@ -232,7 +310,8 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     function readLocation(event: Event) {
       // A traversal can emit both events. Two different catalogs can have
       // identical fragments, so check the entry even when the hash is equal.
-      const stale = catalog.current && history.state?.lrstat && history.state.lrstat !== catalog.current;
+      const entry = history.state;
+      const stale = catalog.current && entry?.lrstat && entry.lrstat !== catalog.current;
       if (event.type === 'hashchange' && location.href === href(current.current, explicitOverview.current)) return;
       const incoming = parseUrlState(location.hash);
       if (incoming.state.sample !== current.current.sample) {
@@ -244,7 +323,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       const originalTab = incoming.state.tab;
       const tab = resolvePage(originalTab, routes.current, !incoming.explicitPage);
       const missing = incoming.explicitPage && tab !== originalTab;
-      const requested = dashboardRequest(missing ? originalTab : history.state?.requestedBoard);
+      const requested = dashboardRequest(missing ? originalTab : entry?.requestedBoard);
       const restored = requested && routes.current.boardIds.has(requested) ? requested : undefined;
       requestedBoard.current = requested;
       setRestoredDashboard(restored);
@@ -252,17 +331,19 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
         : incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
       landingRequested.current = false;
       explicitOverview.current = incoming.explicitPage && tab === 'overview';
-      const explorerSource = tab === 'explorer' && !stale ? readExplorerSource(history.state?.explorerSource) : undefined;
+      const storedSource = tab === 'explorer' && !stale ? readExplorerSource(entry?.explorerSource) : undefined;
+      const explorerSource = reconcileExplorerSource(storedSource, catalog.current, savedCardEdits.current);
       const next = restore(current.current, compact({ ...incoming.state, tab, explorerSource }));
-      const draftBase = !stale && typeof history.state?.draftBase === 'string' ? history.state.draftBase : undefined;
+      const draftBase = historyDraftBase(next, stale ? undefined : entry?.draftBase);
       if (next.tab === 'explorer') {
         setExplorerBase(draftBase ?? explorerPanelKey(next.explorer));
       }
       current.current = next;
       setState(next);
       const canonical = href(next, explicitOverview.current);
-      if (location.href !== canonical || !history.state?.lrstat) {
-        history.replaceState({ lrstat: catalog.current, draftBase, explorerSource, requestedBoard: requested }, '', canonical);
+      const reconciled = explorerSource && (explorerSource !== storedSource || draftBase !== entry?.draftBase);
+      if (location.href !== canonical || !entry?.lrstat || reconciled) {
+        history.replaceState({ ...entry, lrstat: catalog.current, draftBase, explorerSource, requestedBoard: requested }, '', canonical);
       }
     }
     window.addEventListener('popstate', readLocation);
@@ -273,10 +354,11 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     };
   }, [compact]);
 
-  // History entries from before a save still carry their draft comparison.
-  // Check the current board so a reload or a later deletion is reflected too.
+  // A dashboard edit compares with its own committed card. Standalone
+  // history entries can check whether their draft still matches a saved card.
   function isExplorerEdited(charts: readonly SavedChart[]) {
     const key = explorerPanelKey(state.explorer);
+    if (state.explorerSource) return key !== explorerPanelKey(state.explorerSource.card.config);
     return key !== explorerBase && !charts.some(chart => explorerPanelKey(chart.config) === key);
   }
 

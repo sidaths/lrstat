@@ -7,6 +7,7 @@ import { queryReviewValues, type ReviewField, type ReviewRow } from './cleanupRe
 import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation';
 import type { DuckDbEngine, ParquetLoadStage } from './duckdbEngine';
 import { loadCatalogEngine } from './catalogAnalytics';
+import { recordCardRemoval, type RemovedDashboardCard } from './customBoardLayout';
 import { lensSpecKey, normalizeLensSpecOverrides, type LensSpecOverride } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
@@ -102,6 +103,15 @@ export function useCatalogSession(
   loadCatalogControls: () => Promise<void>
 ) {
   const [workspace, setWorkspace] = useState(loadWorkspace);
+  const [removedCards, setRemovedCards] = useState<RemovedDashboardCard[]>([]);
+  useEffect(() => {
+    setRemovedCards(previous => {
+      const active = previous.filter(({ boardId, chart }) =>
+        workspace.dashboards.some(board => board.id === boardId) &&
+        !workspace.dashboards.some(board => board.charts.some(item => item.id === chart.id)));
+      return active.length === previous.length ? previous : active;
+    });
+  }, [workspace.dashboards]);
   const [recovery, setRecovery] = useState<WorkspaceRecovery>();
   const hasTemporaryWorkspace = Boolean(recovery);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -388,6 +398,7 @@ export function useCatalogSession(
       }
       if (receipt && gains.length) receipt.impact = { selection: filterKey(state.filters), gains };
       setWorkspace(next);
+      if (replacement) setRemovedCards([]);
       // A valid, explicitly imported JSON can replace broken settings
       // before the user chooses to open a temporary session.
       if (recovery?.source) setRecovery(undefined);
@@ -461,10 +472,18 @@ export function useCatalogSession(
   }, [hasTemporaryWorkspace]);
 
   async function updatePreferences(update: PreferenceUpdate): Promise<boolean> {
+    function rememberRemoval(current: WorkspaceConfig) {
+      if (!('dashboard' in update) || update.dashboard.type !== 'remove-card') return;
+      const { boardId, targetId } = update.dashboard;
+      const board = current.dashboards.find(item => item.id === boardId);
+      const card = board?.charts.find(item => item.id === targetId);
+      if (board && card) setRemovedCards(previous => recordCardRemoval(previous, boardId, board.charts, card));
+    }
     try {
       if (recovery) {
         const patch = preferencePatch(update, workspace, workspace);
         setWorkspace(prev => syncPreferences(prev, { ...prev, ...patch }));
+        rememberRemoval(workspace);
         return true;
       }
       await withWorkspaceLock(() => {
@@ -473,6 +492,7 @@ export function useCatalogSession(
           const patch = preferencePatch(update, workspace, write.current);
           const next = { ...write.current, ...patch };
           if (Object.keys(patch).length) write.save(next);
+          rememberRemoval(write.current);
           setWorkspace(prev => syncPreferences(prev, next));
         } catch (error) {
           setWorkspace(prev => syncPreferences(prev, write.current));
@@ -497,7 +517,7 @@ export function useCatalogSession(
     : undefined;
 
   return {
-    workspace, catalog, revision, operation, bootState, sampleError, clear,
+    workspace, catalog, revision, operation, bootState, sampleError, clear, removedCards,
     recovery, openTemporarily, saveRecoveredWorkspace, readWorkspaceForExport, prepareWorkspaceImport,
     importFile: (source: FileSource, guard?: PublicationGuard) =>
       run('import', () => requestOpen(source, guard?.signal, guard)),

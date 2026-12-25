@@ -188,3 +188,7 @@
   inline-size: max-content;
   padding-inline-end: var(--dashboard-nav-label-padding);
 }
+
+.dashboard-nav[data-repeated-labels='true'][data-overflow-open] .nav-tab[data-repeated-icon] {
+  --dashboard-label-open: 1;
+}

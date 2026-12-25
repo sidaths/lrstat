@@ -15,6 +15,7 @@ interface Props {
 
 const managerAction = { label: 'Dashboards', icon: 'layout-grid' };
 const pointerTolerance = 2;
+const repeatedLabelMax = 76;
 
 function headerContentBounds(header: HTMLElement, style = getComputedStyle(header)) {
   const { left, right } = header.getBoundingClientRect();
@@ -40,6 +41,8 @@ function tabContent(item: Pick<DashboardPage, 'icon' | 'label'>, overflowed = fa
 export function DashboardNav({
   pages, activeTab, tabHref, onSelectTab, onOpenDashboardManager,
 }: Props) {
+  const repeatedIcons = new Set(pages.filter(page =>
+    page.board && pages.some(other => other !== page && other.icon === page.icon)).map(page => page.icon));
   const nav = useRef<HTMLElement>(null);
   const sizingRow = useRef<HTMLDivElement>(null);
   const tail = useRef<HTMLDivElement>(null);
@@ -64,7 +67,9 @@ export function DashboardNav({
 
   function widthForLabel(control: HTMLElement) {
     const key = control.dataset.dashboardTab ?? managerAction.label;
-    return Math.min(labelLimit.current, labelWidths.current.get(key) ?? 0);
+    const maximum = nav.current?.dataset.repeatedLabels === 'true' && control.hasAttribute('data-repeated-icon')
+      ? repeatedLabelMax : labelLimit.current;
+    return Math.min(maximum, labelWidths.current.get(key) ?? 0);
   }
 
   function sizeLabels() {
@@ -187,6 +192,9 @@ export function DashboardNav({
       const cap = Math.max(0, Math.min(widestLabel, available - iconsWidth(minimumCount)));
       const count = iconsWidth(pages.length) + cap <= available ? pages.length :
         Math.max(minimumCount, Math.floor((available + gap - chevronWidth - cap) / tabWidth));
+      const repeatedWidth = pages.reduce((width, page) =>
+        width + (page.board && repeatedIcons.has(page.icon) ? Math.min(repeatedLabelMax, widths.get(page.id) ?? 0) : 0), 0);
+      container.dataset.repeatedLabels = String(count === pages.length && iconsWidth(count) + cap + repeatedWidth <= available);
       labelWidths.current = widths;
       labelLimit.current = cap;
       sizeLabels();
@@ -296,8 +304,9 @@ export function DashboardNav({
         href={tabHref(item.id)}
         className={overflowed ? 'header-menu-item' : 'nav-tab'}
         data-dashboard-tab={item.id}
-        aria-label={item.title}
-        title={item.title}
+        data-repeated-icon={!overflowed && item.board && repeatedIcons.has(item.icon) ? '' : undefined}
+        aria-label={item.board ? item.label : item.title}
+        title={item.board ? item.label : item.title}
         aria-current={activeTab === item.id ? 'page' : undefined}
         onClick={event => {
           if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;

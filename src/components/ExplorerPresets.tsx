@@ -42,7 +42,8 @@ interface ExplorerPresetsProps {
   recordedTools?: readonly string[];
   active: number;
   unsaved: boolean;
-  onLoad: (config: ExplorerChartConfig) => void;
+  editingCard?: boolean;
+  onLoad: (config: ExplorerChartConfig, keepCard?: boolean) => void;
 }
 
 function outside(event: PointerEvent<HTMLDialogElement>) {
@@ -51,7 +52,7 @@ function outside(event: PointerEvent<HTMLDialogElement>) {
     event.clientY < bounds.top || event.clientY > bounds.bottom;
 }
 
-export function ExplorerPresets({ presets, recordedTools, active, unsaved, onLoad }: ExplorerPresetsProps) {
+export function ExplorerPresets({ presets, recordedTools, active, unsaved, editingCard, onLoad }: ExplorerPresetsProps) {
   const id = useId();
   const [expanded, setExpanded] = useState(true);
   const [query, setQuery] = useState('');
@@ -176,10 +177,10 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, onLoa
                 className={`preset-chip${isActive ? ' is-active' : ''}`}
                 data-tone={getPresetChartTone(preset.config.chartType)}
                 aria-pressed={isActive}
-                aria-haspopup={unsaved ? 'dialog' : undefined}
+                aria-haspopup={unsaved || editingCard ? 'dialog' : undefined}
                 aria-description={views ? `${views.length} views: ${views.join(', ')}` : undefined}
                 title={views?.join(' · ')}
-                onClick={() => unsaved ? setPending(preset) : onLoad(preset.config)}
+                onClick={() => unsaved || editingCard ? setPending(preset) : onLoad(preset.config)}
               >
                 {views ? <Layers size={12} aria-hidden="true" /> : renderPresetIcon(preset.config.chartType)}
                 <span>{preset.label}</span>
@@ -196,15 +197,22 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, onLoa
           onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(e); }}
           onPointerUp={e => { if (pressedOutside.current && outside(e)) e.currentTarget.close(); }}>
           <div className="dialog-body">
-            <div className="dialog-header"><h1 id="preset-confirm-title">Replace unsaved chart?</h1></div>
+            <div className="dialog-header"><h1 id="preset-confirm-title">{unsaved ? 'Replace unsaved chart?' : 'Use this preset?'}</h1></div>
             <p id="preset-confirm-detail">
               Loading <strong>{pending.label}</strong> will replace this chart and all its views.
-              Use Save to Dashboard to keep your changes.
+              {editingCard ? ' Your saved card will only change after you choose Update card.'
+                : ' Use Save to Dashboard to keep your changes.'}
             </p>
             <div className="preset-actions">
               <button type="button" className="btn" onClick={() => dialog.current?.close()}>Keep editing</button>
+              {editingCard && (
+                <button type="button" className="btn"
+                  onClick={() => { dialog.current?.close(); onLoad(pending.config, true); }}>Apply to card</button>
+              )}
               <button type="button" className="btn btn-danger-ghost"
-                onClick={() => { dialog.current?.close(); onLoad(pending.config); }}>Load preset</button>
+                onClick={() => { dialog.current?.close(); onLoad(pending.config); }}>
+                {editingCard ? 'Start new chart' : 'Load preset'}
+              </button>
             </div>
           </div>
         </dialog>

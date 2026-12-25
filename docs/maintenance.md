@@ -25,7 +25,12 @@ Advance the revision after success. A failed edit must leave the existing
 results usable. Filters, charts and the cleanup audit use the revision to
 discard old results, including results for the same file under old rules.
 Navigation owns the URL and history. The session supplies the fingerprint
-locally and never adds it to a shared link.
+locally and never adds it to a shared link. Explorer checks an in-place
+edit against its own saved card. The tab remembers the latest durable
+receipt for up to 32 edit sessions so older history entries can recover
+the correct baseline on reload. Visiting an entry also records its
+reconciled baseline in browser history. Other tabs still conflict when
+they change the expected card.
 
 When adding an analytics query, use `runRows`. It waits for the current
 cleanup to commit or roll back. Only queries building the transaction itself

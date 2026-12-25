@@ -299,3 +299,23 @@ export function reorderChartInBoard(
     splitOverflowRow(row === destination ? withoutSource : row.filter(item => item.id !== chartId))
   ));
 }
+
+export interface RemovedDashboardCard {
+  boardId: string;
+  chart: SavedChart;
+  followingIds: string[];
+}
+
+export function recordCardRemoval(
+  previous: RemovedDashboardCard[], boardId: string, charts: SavedChart[], chart: SavedChart,
+): RemovedDashboardCard[] {
+  const order = charts.map(card => card.id);
+  // Insert older removals in reverse order to reconstruct the order before
+  // successive deletions. This lets either removal be undone first.
+  for (const removed of previous.toReversed()) {
+    if (removed.boardId !== boardId || order.includes(removed.chart.id)) continue;
+    const anchor = removed.followingIds.find(id => order.includes(id));
+    order.splice(anchor ? order.indexOf(anchor) : order.length, 0, removed.chart.id);
+  }
+  return [...previous, { boardId, chart, followingIds: order.slice(order.indexOf(chart.id) + 1) }];
+}

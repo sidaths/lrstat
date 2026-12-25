@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { holdWorkspaceLock } from './workspace-lock.mjs';
+import { selectPreset } from './explorer-preset.mjs';
 
 let server, browser, origin;
 before(async () => {
@@ -286,6 +288,30 @@ test('Custom Board supports keyboard and touch reordering', async t => {
   await cards.first().filter({ hasText: 'First travel chart' }).waitFor();
   assert.deepEqual((await dashboard(page, 'custom')).charts.slice(-2).map(card => card.title),
     ['First travel chart', 'Second travel chart']);
+
+  // A stale drop target can disappear while the chart write waits for the
+  // workspace lock. A no-op must report the conflict instead of a move.
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await secondTitle.scrollIntoViewIfNeeded();
+  const beforeDrop = (await dashboard(page, 'custom')).charts;
+  await holdWorkspaceLock(page, async () => {
+    const from = await grip.boundingBox();
+    const to = await secondTitle.boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await button(page, 'Switch First travel chart width').and(page.locator(':disabled')).waitFor();
+    await page.evaluate(() => {
+      const key = 'lrstat.workspace.v1';
+      const workspace = JSON.parse(localStorage.getItem(key));
+      workspace.dashboards[0].charts = workspace.dashboards[0].charts.filter(card => card.title !== 'Second travel chart');
+      localStorage.setItem(key, JSON.stringify(workspace));
+    });
+  });
+  await page.getByRole('alert').filter({ hasText: 'Couldn’t update this dashboard' }).waitFor();
+  assert.equal(await page.getByText('Card moved', { exact: true }).count(), 0);
+  assert.deepEqual((await dashboard(page, 'custom')).charts, [beforeDrop[0]]);
 });
 
 test('Explorer retains a draft when another tab deletes its destination', async t => {
@@ -382,4 +408,218 @@ test('an empty dashboard opens Explorer with that dashboard selected', async t =
   await openBoard(page, 'custom');
   await heading(page, 'Archive').waitFor();
   await heading(page, 'This dashboard is empty').waitFor();
+});
+
+test('a delayed in-place update advances the same card session without clearing its draft', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=bar');
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  const type = button(page, 'Chart Type');
+  const changeType = async label => {
+    await type.click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+  };
+  await save.getByLabel('Card title').fill('My chart');
+  await button(save, 'Save').click();
+  await dashboardManager(page).getByLabel('Dashboard name').fill('My board');
+  await createAndSave(page).click();
+  await save.getByText('Saved "My chart" to My board', { exact: true }).waitFor();
+  const boardId = await save.getByLabel('Dashboard', { exact: true }).inputValue();
+  await button(save, 'Open dashboard').click();
+  await heading(page, 'My board').waitFor();
+  await button(page, 'Open My chart in Chart Explorer').click();
+  await changeType('Line');
+  await holdWorkspaceLock(page, async () => {
+    await button(save, 'Update card').click();
+    await button(save, 'Update card').and(page.locator(':disabled')).waitFor();
+    await changeType('Area');
+  });
+  await save.getByText('Updated "My chart" on My board', { exact: true }).waitFor();
+  assert.equal(await type.innerText(), 'Area');
+  assert.equal((await dashboard(page, boardId)).charts[0].config.chartType, 'line');
+  await button(save, 'Update card').click();
+  await save.getByText('Updated "My chart" on My board', { exact: true }).waitFor();
+  assert.equal((await dashboard(page, boardId)).charts[0].config.chartType, 'area');
+
+  await page.goBack();
+  assert.equal(await type.innerText(), 'Line');
+  await selectPreset(page, 'Photo Locations');
+  const draft = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(draft, 'Keep editing').click();
+  assert.equal(await type.innerText(), 'Line');
+  await button(save, 'Update card').click();
+  await save.getByText('Updated "My chart" on My board', { exact: true }).waitFor();
+  assert.equal((await dashboard(page, boardId)).charts[0].config.chartType, 'line');
+
+  await selectPreset(page, 'Photo Locations');
+  const choice = page.getByRole('dialog', { name: 'Use this preset?' });
+  await button(choice, 'Apply to card').click();
+  await button(save, 'Update card').waitFor();
+  assert.equal(await save.getByLabel('Save as new to dashboard').inputValue(), boardId);
+  await page.getByText('Editing “My chart” on My board', { exact: true }).waitFor();
+  assert.equal((await dashboard(page, boardId)).charts.length, 1);
+  assert.equal((await dashboard(page, boardId)).charts[0].config.chartType, 'line');
+  const navigate = name => page.getByRole('link', { name, exact: true }).click();
+  await holdWorkspaceLock(page, async () => {
+    await button(save, 'Update card').click();
+    await button(save, 'Update card').and(page.locator(':disabled')).waitFor();
+    await navigate('Overview');
+  });
+  await page.waitForFunction(id => JSON.parse(localStorage.getItem('lrstat.workspace.v1'))
+    .dashboards.find(board => board.id === id).charts[0].config.chartType === 'world_map', boardId);
+  await navigate('Chart Explorer');
+  await save.getByLabel('Card title').fill('Reopened chart');
+  await button(save, 'Update card').click();
+  await save.getByText('Updated "Reopened chart" on My board', { exact: true }).waitFor();
+  await selectPreset(page, 'Pick Rate by Lens');
+  await button(choice, 'Start new chart').click();
+  await button(save, 'Save').waitFor();
+  assert.equal(await button(save, 'Update card').count(), 0);
+  assert.equal((await dashboard(page, boardId)).charts.length, 1);
+});
+
+test('regrouping dashboard cards preserves their queries and each removed card can be restored', async t => {
+  const page = await start(t, 'overview?sample=1', { emptyBoard: true });
+  await button(page, 'Exit Sample').waitFor();
+  await page.evaluate(async () => {
+    const { DEFAULT_EXPLORER_CONFIG } = await import('/src/lib/explorerOptions.ts');
+    const key = 'lrstat.workspace.v1';
+    const workspace = JSON.parse(localStorage.getItem(key));
+    workspace.dashboards[0].charts = [
+      { id: 'camera-card', title: 'Cameras', width: 'half', createdAt: '2026-01-01T00:00:00.000Z',
+        config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'camera', breakdownDim: 'none' } },
+      { id: 'year-card', title: 'Calendar years', width: 'half', createdAt: '2026-01-01T00:00:00.000Z',
+        config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'year_month', breakdownDim: 'none', topN: 200 } },
+      { id: 'lens-card', title: 'Lens history', width: 'full', createdAt: '2026-01-01T00:00:00.000Z',
+        config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'lens', breakdownDim: 'none' } },
+    ];
+    localStorage.setItem(key, JSON.stringify(workspace));
+  });
+  await page.goto(origin + '/#/custom?sample=1');
+  await page.reload();
+  await heading(page, 'Lens history').waitFor();
+  const table = page.getByRole('region', { name: 'Calendar years', exact: true }).getByRole('table');
+  await table.getByRole('row').nth(1).waitFor();
+  const firstRow = await table.getByRole('row').nth(1).innerText();
+  const original = (await dashboard(page, 'custom')).charts;
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const run = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    window.boardQueries = 0;
+    duckdbEngine.queryExplorer = (...args) => {
+      window.boardQueries++;
+      return run(...args);
+    };
+    window.boardSlots = [...document.querySelectorAll('[data-board-card]')];
+  });
+
+  await button(page, 'Edit layout').click();
+  await button(page, 'Switch Cameras width').click();
+  await page.getByRole('status').filter({ hasText: 'Width changed' }).waitFor();
+  const layout = await page.evaluate(() => ({
+    connected: window.boardSlots.every(slot => slot.isConnected),
+    queries: window.boardQueries,
+    rows: window.boardSlots.map(slot => getComputedStyle(slot).gridRowStart),
+  }));
+  assert.deepEqual(layout, { connected: true, queries: 0, rows: ['1', '2', '3'] });
+  assert.equal(await table.getByRole('row').nth(1).innerText(), firstRow);
+
+  await button(page, 'Delete Calendar years').click();
+  await button(page, 'Undo removal').and(page.locator(':focus')).waitFor();
+  await button(page, 'Delete Cameras').click();
+  await button(page, 'Restore Cameras').and(page.locator(':focus')).waitFor();
+  await page.getByRole('link', { name: 'Gear & Optics', exact: true }).click();
+  await page.getByRole('link', { name: 'Custom Board', exact: true }).click();
+  await button(page, 'Restore Calendar years').click();
+  await heading(page, 'Calendar years').waitFor();
+  await button(page, 'Undo removal').click();
+  await heading(page, 'Cameras').waitFor();
+  const restored = (await dashboard(page, 'custom')).charts;
+  assert.deepEqual(restored.map(card => card.id), original.map(card => card.id));
+  assert.deepEqual(restored.map(card => card.config), original.map(card => card.config));
+  assert.equal(restored[0].width, 'two_thirds');
+});
+
+test('Explorer remembers its own saved card on older history entries after reload', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=bar', { emptyBoard: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('History chart');
+  await button(save, 'Save').click();
+  await save.getByText('Saved "History chart" to Custom Board', { exact: true }).waitFor();
+  await button(save, 'Open dashboard').click();
+  await button(page, 'Open History chart in Chart Explorer').click();
+  const type = button(page, 'Chart Type');
+  for (const label of ['Line', 'Area']) {
+    await type.click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+  }
+  await button(save, 'Update card').click();
+  await save.getByText('Updated "History chart" on Custom Board', { exact: true }).waitFor();
+  assert.equal((await dashboard(page, 'custom')).charts[0].config.chartType, 'area');
+
+  await page.goBack();
+  assert.equal(await type.innerText(), 'Line');
+  const historyType = () => page.evaluate(() => history.state.explorerSource.card.config.chartType);
+  assert.equal(await historyType(), 'area');
+  assert.match(await page.evaluate(() => history.state.draftBase), /e\.type=area/);
+  await page.reload();
+  assert.equal(await type.innerText(), 'Line');
+  await selectPreset(page, 'Photo Locations');
+  const unsaved = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(unsaved, 'Keep editing').click();
+
+  // This earlier entry has not been revisited since Area was saved. The
+  // receipt must still be usable after reloading on the later Line entry.
+  await page.goBack();
+  assert.equal(await type.innerText(), 'Bar (Vertical)');
+  assert.equal(await historyType(), 'area');
+  await button(save, 'Update card').click();
+  await save.getByText('Updated "History chart" on Custom Board', { exact: true }).waitFor();
+  assert.equal((await dashboard(page, 'custom')).charts[0].config.chartType, 'bar');
+
+  // An outside save must keep its own title. Our receipt only authorizes
+  // the Bar version we committed in this editor session.
+  const other = await page.context().newPage();
+  await openBoard(other, 'custom');
+  await button(other, 'Open History chart in Chart Explorer').click();
+  await other.getByLabel('Card title').fill('Another tab’s version');
+  await button(other, 'Update card').click();
+  await other.getByText('Updated "Another tab’s version" on Custom Board', { exact: true }).waitFor();
+
+  await page.goForward();
+  assert.equal(await type.innerText(), 'Line');
+  await page.reload();
+  await button(save, 'Update card').click();
+  await save.getByRole('alert').filter({ hasText: 'Couldn’t save the card' }).waitFor();
+  assert.equal(await type.innerText(), 'Line');
+  assert.equal((await dashboard(page, 'custom')).charts[0].title, 'Another tab’s version');
+});
+
+test('visited Explorer history retains the save receipt when session storage is unavailable', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=bar', { emptyBoard: true });
+  const denySessionStorage = () => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get: () => { throw new DOMException('Session storage unavailable in this test', 'SecurityError'); },
+    });
+  };
+  await page.addInitScript(denySessionStorage);
+  await page.evaluate(denySessionStorage);
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Visited history');
+  await button(save, 'Save').click();
+  await save.getByText('Saved "Visited history" to Custom Board', { exact: true }).waitFor();
+  await button(save, 'Open dashboard').click();
+  await button(page, 'Open Visited history in Chart Explorer').click();
+  const type = button(page, 'Chart Type');
+  await type.click();
+  await page.getByRole('option', { name: 'Line', exact: true }).click();
+  await button(save, 'Update card').click();
+  await save.getByText('Updated "Visited history" on Custom Board', { exact: true }).waitFor();
+
+  await page.goBack();
+  assert.equal(await type.innerText(), 'Bar (Vertical)');
+  await page.reload();
+  assert.equal(await type.innerText(), 'Bar (Vertical)');
+  await button(save, 'Update card').click();
+  await save.getByText('Updated "Visited history" on Custom Board', { exact: true }).waitFor();
+  assert.equal((await dashboard(page, 'custom')).charts[0].config.chartType, 'bar');
 });

@@ -62,7 +62,7 @@ it('opens the requested Cleanup field without editing any rules', () => {
 
 const explorerProps = {
   ...shared, edited: false, onLoadPreset: () => {},
-  onChangeConfig: () => {}, onSaveChart: async () => true, onCreateDashboard: () => {},
+  onChangeConfig: () => {}, onSaveChart: async () => undefined, onOpenDashboard: () => {}, onCreateDashboard: () => {},
   onUpdateCard: async () => true, dashboards: [],
 };
 

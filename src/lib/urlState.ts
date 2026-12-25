@@ -4,7 +4,7 @@ import type {
 import { ACTIVITY_TYPES } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
-import { isNamedDashboardId } from './dashboards';
+import { BUILT_IN_DASHBOARDS, isNamedDashboardId } from './dashboards';
 import { EDIT_FEATURE_DEFS } from './editFeatures';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import {
@@ -22,8 +22,8 @@ import { isMedianChoice } from './medianRules';
 import { isActivityMetric, type CullingRate } from './metrics';
 
 export const TAB_TITLES = {
-  overview: 'Overview', gear: 'Gear & Optics', travel: 'Travel & Map',
-  culling: 'Culling & Tags', develop: 'Develop & AI', explorer: 'Chart Explorer',
+  overview: BUILT_IN_DASHBOARDS.overview.title, gear: BUILT_IN_DASHBOARDS.gear.title, travel: BUILT_IN_DASHBOARDS.travel.title,
+  culling: BUILT_IN_DASHBOARDS.culling.title, develop: BUILT_IN_DASHBOARDS.develop.title, explorer: 'Chart Explorer',
   custom: 'Custom Board', cleanup: 'Cleanup Rules',
 };
 export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
@@ -73,7 +73,7 @@ export interface NavigationState {
   filters: GlobalFilters;
   explorer: ExplorerChartConfig;
   // Browser history may remember which card was opened for editing.
-  explorerSource?: { boardId: string; card: SavedChart };
+  explorerSource?: { boardId: string; card: SavedChart; sessionId?: string; saveSequence?: number };
   // A dashboard can seed the live Explorer camera. Never put this in a
   // hash, shared link or saved chart. Only explicit area filters travel.
   explorerCamera?: GpsViewportBounds | null;

@@ -10,7 +10,7 @@ import { CullingRateSwitch } from './CullingRateSwitch';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
 import {
   DashboardDestinationFields, newDashboardChart, useDashboardDestination,
-  type CreateDashboardForChart, type SaveDashboardChart,
+  type CreateDashboardForChart, type DashboardDestination,
 } from './DashboardDestination';
 import { DEFAULT_VIEW_LABELS, selectChartView } from '../lib/chartViews';
 import { ExplorerTable } from './ExplorerTable';
@@ -57,8 +57,10 @@ import { ScatterControls, ScatterRanking } from './ScatterControls';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
 import { ACTIVITY_TYPES } from '../types/photo';
 import type {
+  ActivityType,
   Dashboard,
   ExplorerChartConfig,
+  ExplorerViewConfig,
   GlobalFilters,
   GpsViewportBounds,
   SavedChart,
@@ -78,7 +80,8 @@ interface ExplorerViewProps {
   preferredBoardId?: string;
   onLoadPreset: (config: ExplorerChartConfig) => void;
   onChangeConfig: (config: ExplorerChartConfig) => void;
-  onSaveChart: SaveDashboardChart;
+  onSaveChart: (destination: DashboardDestination, card: SavedChart) => Promise<Pick<Dashboard, 'id' | 'name'> | undefined>;
+  onOpenDashboard: (boardId: string) => void;
   onCreateDashboard: CreateDashboardForChart;
   onUpdateCard: (
     boardId: string, cardId: string,
@@ -132,6 +135,7 @@ export function ExplorerView({
   preferredBoardId,
   onSaveChart,
   onCreateDashboard,
+  onOpenDashboard,
   onUpdateCard,
 }: ExplorerViewProps) {
   const [showTable, setShowTable] = useState(false);
@@ -144,7 +148,9 @@ export function ExplorerView({
   const [baseSize, setBaseSize] = useState<Pick<SavedChart, 'width' | 'height'>>({ width: saveWidth, height: saveHeight });
   const [saving, setSaving] = useState(false);
   const presetGeneration = useRef(0);
-  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<{ message: string; boardId: string } | null>(null);
+  const saveFeedback = useRef<HTMLDivElement>(null);
+  const subjectDrafts = useRef(new Map<string, Partial<Record<ActivityType, ExplorerViewConfig>>>());
   const [saveFailed, setSaveFailed] = useState<'update' | 'insert' | null>(null);
   const picker = useDashboardDestination(dashboards, editTarget?.boardId ?? preferredBoardId);
   const firstSave = dashboards.length === 0;
@@ -153,21 +159,33 @@ export function ExplorerView({
   const unsaved = edited || !!saveTitle.trim() || saveWidth !== baseSize.width || saveHeight !== baseSize.height;
 
   useEffect(() => {
-    if (!saveNotice) return;
-    const timer = setTimeout(() => setSaveNotice(null), 3000);
-    return () => clearTimeout(timer);
+    if (saveNotice) saveFeedback.current?.scrollIntoView({ block: 'nearest' });
   }, [saveNotice]);
 
-  function loadPreset(next: ExplorerChartConfig) {
+  useEffect(() => {
+    const resetDrafts = () => subjectDrafts.current.clear();
+    window.addEventListener('popstate', resetDrafts);
+    window.addEventListener('hashchange', resetDrafts);
+    return () => {
+      window.removeEventListener('popstate', resetDrafts);
+      window.removeEventListener('hashchange', resetDrafts);
+    };
+  }, []);
+
+  function loadPreset(next: ExplorerChartConfig, keepCard = false) {
     presetGeneration.current++;
+    subjectDrafts.current.clear();
     setShowTable(false);
     setSaveTitle('');
-    setSaveWidth(DEFAULT_SIZE.width);
-    setSaveHeight(DEFAULT_SIZE.height);
-    setBaseSize(DEFAULT_SIZE);
+    const width = keepCard ? editTarget?.card.width ?? DEFAULT_SIZE.width : DEFAULT_SIZE.width;
+    const height = keepCard ? editTarget?.card.height ?? DEFAULT_SIZE.height : DEFAULT_SIZE.height;
+    setSaveWidth(width);
+    setSaveHeight(height);
+    setBaseSize({ width, height });
     setSaveNotice(null);
     setSaveFailed(null);
-    onLoadPreset(next);
+    if (keepCard) onChangeConfig(next);
+    else onLoadPreset(next);
   }
 
   const stack = stackScales(config);
@@ -204,7 +222,7 @@ export function ExplorerView({
   const viewSwitch = multiple && (
     <ChartViewSwitch config={config} onSelect={index => {
       if (!fullscreen.isFullscreen) previousTop.current = preview.current?.getBoundingClientRect().top;
-      onChangeConfig(selectChartView(config, index));
+      changeConfig(selectChartView(config, index));
     }} />
   );
 
@@ -346,7 +364,7 @@ export function ExplorerView({
         fullscreen={table ? fullscreen : undefined}
         title={`${autoTitle} — Underlying Data`}
         subtitle={scatter ? summary
-          : [`${pagination.total.toLocaleString()} rows${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
+          : [`${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'row' : 'rows'}${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
         headerRight={
           <>
             {table && viewSwitch}
@@ -377,56 +395,91 @@ export function ExplorerView({
   const handleSave = async (update: boolean, trigger?: HTMLElement) => {
     const title = saveTitle.trim() || suggestedTitle;
     const generation = presetGeneration.current;
-    const { destination, label } = picker;
+    const { destination } = picker;
     if (saving || (update ? !editCard || !editBoard : !firstSave && !destination)) return;
     setSaveNotice(null);
     setSaveFailed(null);
     const makeChart = () => ({ ...newDashboardChart(title, config), width: saveWidth, height: saveHeight });
-    const finishSave = (boardName?: string) => {
+    const finishSave = (board: Pick<Dashboard, 'id' | 'name'>) => {
       setSaveTitle(current => current === saveTitle ? '' : current);
       if (update || !editTarget) setBaseSize({ width: saveWidth, height: saveHeight });
-      setSaveNotice(update ? `Updated "${title}" on ${editBoard?.name}` : `Saved "${title}" to ${boardName}`);
+      setSaveNotice({
+        boardId: board.id,
+        message: update ? `Updated "${title}" on ${board.name}` : `Saved "${title}" to ${board.name}`,
+      });
     };
     if (firstSave && !update) {
       onCreateDashboard(makeChart(), trigger, board => {
         if (generation !== presetGeneration.current) return;
         picker.setSelected(board.id);
-        finishSave(board.name);
+        finishSave(board);
       });
       return;
     }
 
     setSaving(true);
-    const saved = update && editCard && editBoard
-      ? await onUpdateCard(editBoard.id, editCard.id, {
+    let board: Pick<Dashboard, 'id' | 'name'> | undefined;
+    if (update && editCard && editBoard) {
+      const saved = await onUpdateCard(editBoard.id, editCard.id, {
           config,
           ...(saveTitle.trim() && { title }),
           ...(saveWidth !== baseSize.width && { width: saveWidth }),
           ...(saveHeight !== baseSize.height && { height: saveHeight }),
-        })
-      : await onSaveChart(destination!, makeChart());
+      });
+      if (saved) board = editBoard;
+    } else {
+      board = await onSaveChart(destination!, makeChart());
+    }
     setSaving(false);
     if (generation !== presetGeneration.current) return;
-    if (!saved) {
+    if (!board) {
       setSaveFailed(update ? 'update' : 'insert');
       return;
     }
-    if (!update && picker.create) picker.resetAfterCreation();
-    finishSave(label);
+    if (!update && picker.create) {
+      picker.setName('');
+      picker.setSelected(board.id);
+    }
+    finishSave(board);
   };
 
+  function changeConfig(next: ExplorerChartConfig) {
+    setSaveNotice(null);
+    onChangeConfig(next);
+  }
+
+  function changeView(next: ExplorerChartConfig) {
+    const previousLabels = views?.labels ?? [DEFAULT_VIEW_LABELS[0]];
+    const nextLabels = next.viewSwitch?.labels ?? [DEFAULT_VIEW_LABELS[0]];
+    const removed = previousLabels.find(label => !nextLabels.includes(label));
+    if (removed) {
+      const newLabel = nextLabels.find(label => !previousLabels.includes(label));
+      const drafts = subjectDrafts.current.get(removed);
+      subjectDrafts.current.delete(removed);
+      if (newLabel && drafts) subjectDrafts.current.set(newLabel, drafts);
+    }
+    changeConfig(next);
+  }
+
   const patch = (change: Partial<ExplorerChartConfig>) =>
-    onChangeConfig(editExplorer(config, change));
+    changeConfig(editExplorer(config, change));
 
   function changeSubject(key: typeof subject) {
     if (key === subject) return;
+    const label = views ? views.labels[views.active] : DEFAULT_VIEW_LABELS[0];
+    const drafts = subjectDrafts.current.get(label) ?? {};
+    const { viewSwitch, ...activeView } = config;
+    drafts[subject] = activeView;
+    subjectDrafts.current.set(label, drafts);
     // The starting camera comparison is a preset. Start the other subjects
     // with their own overview when that comparison has not been edited.
     const startingView = !unsaved && presets[activePreset]?.config === DEFAULT_EXPLORER_CONFIG;
-    const next = startingView ? getSessionExplorerPresets(key)[0].config : selectExplorerSubject(config, key);
-    // A clean single view can browse the subjects and their presets without
-    // a discard prompt. Custom view names and drafts still count as edits.
-    if (unsaved || views) onChangeConfig(next);
+    const recalled = drafts[key];
+    const next = recalled ? { ...recalled, viewSwitch }
+      : startingView ? getSessionExplorerPresets(key)[0].config : selectExplorerSubject(config, key);
+    setSaveNotice(null);
+    // A clean single view can browse subjects without a discard prompt.
+    if (unsaved || views || editTarget) changeConfig(next);
     else onLoadPreset(next);
   }
 
@@ -490,21 +543,24 @@ export function ExplorerView({
             })}
           </div>
           <p id="exp-subject-detail" className="explorer-subject-detail">
-            {SUBJECTS[subject].detail}
+            {multiple && views && <strong>{views.labels[views.active]} · </strong>}{SUBJECTS[subject].detail}
             {subject !== 'captures' && !capabilities[subject] && ' Reimport the Lightroom catalog to include dated activity.'}
           </p>
         </section>
         <ExplorerPresets presets={presets} recordedTools={tools}
-          active={activePreset} unsaved={unsaved} onLoad={loadPreset} />
+          active={activePreset} unsaved={unsaved} editingCard={Boolean(editTarget)} onLoad={loadPreset} />
 
         <section className="card explorer-settings" aria-label="Chart Settings">
-          <ChartViewEditor config={config} onChange={onChangeConfig} />
+          <ChartViewEditor config={config} onChange={changeView} />
+          {editTarget && (
+            <p className="explorer-edit-target">Editing “{editTarget.card.title}” on {editBoard?.name ?? 'a removed dashboard'}</p>
+          )}
           <div
             className="explorer-fields" role="tabpanel" id="exp-view-panel"
             aria-labelledby={`exp-view-${views?.active ?? 0}`}
           >
             <div className="explorer-field-group">
-              <ViewName key={views?.labels[views.active]} config={config} onChange={onChangeConfig} />
+              <ViewName key={views?.labels[views.active]} config={config} onChange={changeView} />
               <div className="form-group explorer-setting-row">
                 <label htmlFor="exp-chart-type">Chart Type</label>
                 <SearchableSelectDropdown
@@ -514,7 +570,7 @@ export function ExplorerView({
                   value={config.chartType}
                   searchPlaceholder="Search chart types..."
                   popoverWidth={330}
-                  onChange={chartType => onChangeConfig(editExplorerChartType(config, chartType))}
+                  onChange={chartType => changeConfig(editExplorerChartType(config, chartType))}
                 />
               </div>
               {showToolPicker && (
@@ -770,6 +826,7 @@ export function ExplorerView({
               </span>
             )}
           </div>
+          <p>This card follows the current catalog and dashboard filters.</p>
           {editTarget && !editCard && (
             <small role="alert">This card has been removed. Save as new to keep your changes.</small>
           )}
@@ -781,7 +838,7 @@ export function ExplorerView({
                 type="text"
                 placeholder={suggestedTitle}
                 value={saveTitle}
-                onChange={(e) => setSaveTitle(e.target.value)}
+                onChange={(e) => { setSaveNotice(null); setSaveTitle(e.target.value); }}
               />
             </div>
             <div className="explorer-card-size">
@@ -792,7 +849,7 @@ export function ExplorerView({
                 value={saveWidth}
                 searchable={false}
                 popoverWidth={180}
-                onChange={setSaveWidth}
+                onChange={value => { setSaveNotice(null); setSaveWidth(value); }}
               />
               <SearchableSelectDropdown
                 id="exp-save-height"
@@ -801,7 +858,7 @@ export function ExplorerView({
                 value={saveHeight}
                 searchable={false}
                 popoverWidth={180}
-                onChange={setSaveHeight}
+                onChange={value => { setSaveNotice(null); setSaveHeight(value); }}
               />
             </div>
           </div>
@@ -831,7 +888,12 @@ export function ExplorerView({
           {saveFailed === 'insert' && !picker.missing && (
             <small role="alert">Couldn’t save the card. Try again or choose another dashboard.</small>
           )}
-          {saveNotice && <span className="explorer-save-notice" role="status">{saveNotice}</span>}
+          {saveNotice && (
+            <div className="dashboard-save-actions" ref={saveFeedback}>
+              <span className="explorer-save-notice" role="status">{saveNotice.message}</span>
+              <button type="button" className="btn btn-sm" onClick={() => onOpenDashboard(saveNotice.boardId)}>Open dashboard</button>
+            </div>
+          )}
         </section>
       </div>
     </div>

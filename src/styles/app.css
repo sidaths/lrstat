@@ -1781,13 +1781,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 }
 
-.custom-board-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.custom-board-row {
+.custom-board-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
@@ -1795,6 +1789,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .custom-board-slot {
+  grid-row: var(--card-row);
   grid-column: var(--card-col-start, 1) / span var(--card-col-span, 12);
   min-inline-size: 0;
 }
@@ -1818,6 +1813,20 @@ html:has(.filter-pin[aria-pressed='true']) {
   flex: 1 1 120px;
   min-inline-size: 0;
   font-size: 19px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-recent-removals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-recent-removals li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
   overflow-wrap: anywhere;
 }
 
@@ -1886,6 +1895,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 @media (max-width: 1100px) {
   .custom-board-slot {
+    grid-row: auto;
     grid-column: 1 / -1;
   }
 }

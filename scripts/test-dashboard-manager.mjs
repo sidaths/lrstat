@@ -1182,3 +1182,38 @@ test('a restored dashboard can reopen a link after falling back to Home', async 
   assert.match(fragment(page), /y=2023/);
   assert.equal(await open.count(), 0);
 });
+
+test('dashboard names distinguish existing custom collisions and repeated icons', async t => {
+  const workspace = pickerWorkspace(3);
+  workspace.dashboards = [
+    { id: 'board-overview', name: 'Overview', icon: 'chart-no-axes-combined', charts: [] },
+    { id: 'board-wildlife', name: 'Wildlife', icon: 'chart-no-axes-combined', charts: [] },
+    { id: 'board-family', name: 'Family', icon: 'chart-no-axes-combined', charts: [] },
+  ];
+  workspace.dashboardNavigation.order = workspace.dashboardNavigation.order.slice(0, 5)
+    .concat(workspace.dashboards.map(board => board.id));
+  workspace.dashboardNavigation.hidden = [];
+  const { page } = await session(t, { width: 1440, touch: true, workspace });
+  const nav = page.getByRole('navigation', { name: 'Primary views' });
+  await link(nav, 'Overview').waitFor();
+  const custom = link(nav, 'Overview (custom)');
+  await custom.waitFor();
+  assert.notEqual(await custom.getAttribute('href'), await link(nav, 'Overview').getAttribute('href'));
+  for (const name of ['Wildlife', 'Family']) {
+    const label = link(nav, name).locator('.nav-tab-label');
+    await label.waitFor();
+    assert.ok((await label.boundingBox()).width > 0, name);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(nav, 'More dashboards').tap();
+  const list = nav.locator('.dashboard-overflow-panel');
+  await link(list, 'Overview (custom)').waitFor();
+  await link(list, 'Family').tap();
+  await page.getByRole('heading', { name: 'Family', exact: true }).waitFor();
+
+  const dialog = await manager(page);
+  await button(dialog, 'New dashboard').click();
+  await dialog.getByLabel('Dashboard name').fill('Travel & Map');
+  await dialog.getByRole('alert').filter({ hasText: 'A built-in dashboard uses this name.' }).waitFor();
+  assert.equal(await button(dialog, 'Create dashboard').isDisabled(), true);
+});

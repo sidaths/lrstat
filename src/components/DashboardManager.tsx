@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import {
   copiedDashboardName, createDashboard, createDashboardId, createDashboardNavigation, DASHBOARD_NAME_LENGTH,
-  DEFAULT_DASHBOARD_ICON, isDashboardName, type DashboardAction,
+  DEFAULT_DASHBOARD_ICON, isBuiltInDashboardName, isDashboardName, type DashboardAction,
 } from '../lib/dashboards';
 import { createTemplateCards, DASHBOARD_TEMPLATES } from '../lib/dashboardTemplates';
 import type { DashboardPage } from '../lib/dashboardRoutes';
@@ -228,7 +228,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
 
   async function saveEditor() {
     const title = name.trim();
-    if (!editor || !isDashboardName(title) || pending.current) return;
+    if (!editor || !isDashboardName(title) || builtInName || pending.current) return;
     if (editor.type === 'edit') {
       const { board } = editor;
       if (await save({ type: 'edit', boardId: board.id, name: title, icon, expected: board }, `Updated ${title}.`)) {
@@ -268,6 +268,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
   const gripTitle = busy ? 'Wait for the current change to save'
     : gripDisabled ? 'Add another dashboard to reorder' : 'Drag to reorder';
 
+  const builtInName = name.trim() !== (editor?.type === 'edit' ? editor.board.name : undefined) && isBuiltInDashboardName(name);
   const actionLabel = firstChart ? 'Create dashboard and save chart' : editor?.type === 'create' ? 'Create dashboard' : 'Save changes';
   const visibleActionLabel = firstChart ? 'Create & save' : actionLabel;
   const shortActionLabel = !firstChart && editor?.type === 'create' ? 'Create' : 'Save';
@@ -290,14 +291,18 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
           <div className="form-group">
             <label htmlFor={formId + '-name'}>Dashboard name</label>
             <input ref={nameInput} id={formId + '-name'} type="text" required maxLength={DASHBOARD_NAME_LENGTH}
-              value={name} disabled={busy} onChange={event => setName(event.target.value)} />
+              value={name} disabled={busy} onChange={event => setName(event.target.value)}
+              aria-invalid={builtInName || undefined} aria-describedby={builtInName ? formId + '-name-error' : undefined} />
+            {builtInName && (
+              <small role="alert" id={formId + '-name-error'}>A built-in dashboard uses this name.</small>
+            )}
           </div>
         </div>
         <div className="dashboard-manager-form-actions">
           <button type="button" className="btn btn-sm" onClick={firstChart ? onClose : closeEditor} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={!isDashboardName(name.trim()) || busy}
+          <button type="submit" className="btn btn-primary btn-sm" disabled={!isDashboardName(name.trim()) || builtInName || busy}
             aria-label={actionLabel}>
             <span className="dashboard-editor-action-label">{visibleActionLabel}</span>
             <span className="dashboard-editor-action-short">{shortActionLabel}</span>

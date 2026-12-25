@@ -936,6 +936,7 @@ async function chooseTools(page, ...names) {
 
 test('Explorer Exports by Year counts repeat exports and switches between subjects', async t => {
   const page = await start(t, '#/explorer?sample=1');
+  const captureDraft = hash(page);
   const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
   await button(subjects, 'Exports').click();
   await page.getByRole('button', { name: 'Exports by Year', exact: true, pressed: true }).waitFor();
@@ -976,7 +977,16 @@ test('Explorer Exports by Year counts repeat exports and switches between subjec
   assert.equal(params().has('e.tool'), false);
   assert.deepEqual(await readExplorerYearSeries(page, 1), { years, series });
 
+  await switchSubject('Develop');
+  await heading('Exposure Actions by Edit Year (UTC)').waitFor();
+  assert.equal(params().get('e.tool'), 'exposure');
   await switchSubject('Captures');
+  assert.equal(params().has('e.tool'), false);
+  assert.equal(hash(page), captureDraft);
+  await button(page, 'Chart Type').click();
+  await page.getByRole('option', { name: 'Bar (Vertical)', exact: true }).click();
+  await button(page, 'Breakdown').click();
+  await page.getByRole('option', { name: 'None (Single Series)', exact: true }).click();
   await heading('Photo Count by Year').waitFor();
   await table.getByRole('columnheader', { name: 'Year', exact: true }).waitFor();
   const captures = await readExplorerYearSeries(page, 1);
@@ -2064,6 +2074,8 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   assert.equal(await iso.isChecked(), true);
   assert.equal(hash(page), saved);
   await selectPreset(page, 'Pick Rate by Lens');
+  await button(page.getByRole('dialog', { name: 'Use this preset?' }), 'Apply to card').click();
+  await button(page, 'Update card').waitFor();
   assert.equal(await page.locator('#exp-median').count(), 0);
   assert.doesNotMatch(hash(page), /e\.median/);
 });
@@ -5794,4 +5806,22 @@ test('Explorer Calendar limits both the visible days and the export to the activ
   assert.doesNotMatch(hash(page), /e\.(from|to)=/);
   await button(card, 'Develop Actions').click();
   await button(page, 'Edit dates, All dates').waitFor();
+});
+
+test('Explorer remembers Develop tools per view when switching subjects', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2026');
+  const subjects = page.getByRole('group', { name: 'Explore by' });
+  const viewTabs = page.getByRole('tablist', { name: 'Edit view' });
+  await button(subjects, 'Develop').click();
+  await selectPreset(page, 'Compare Develop Tools');
+  await chooseTools(page, 'Contrast', 'Crop');
+  await button(page, 'Add view').click();
+  await viewTabs.getByRole('tab', { name: 'View 2', selected: true }).waitFor();
+  const developHash = hash(page);
+  await button(subjects, 'Exports').click();
+  await button(subjects, 'Develop').click();
+  assert.equal(hash(page), developHash);
+  await viewTabs.getByRole('tab', { name: 'View 1', exact: true }).click();
+  await viewTabs.getByRole('tab', { name: 'View 1', selected: true }).waitFor();
+  await page.getByText('Contrast, Crop', { exact: true }).waitFor();
 });

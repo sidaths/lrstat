@@ -18,7 +18,7 @@ function render(changes: Partial<ExplorerChartConfig>) {
   return renderToStaticMarkup(createElement(ExplorerView, {
     ...shared, config: configureExplorer({ ...base, ...changes }),
     edited: false, onLoadPreset: () => {},
-    onChangeConfig: () => {}, onSaveChart: async () => true, onCreateDashboard: () => {},
+    onChangeConfig: () => {}, onSaveChart: async () => undefined, onOpenDashboard: () => {}, onCreateDashboard: () => {},
     onUpdateCard: async () => true, dashboards: [],
   }));
 }
@@ -95,7 +95,7 @@ describe('Explorer compatibility', () => {
     const config = { ...base, chartType, metric: 'keeper_rate' as MetricKey };
     const html = renderToStaticMarkup(createElement(CustomDashboardView, {
       ...shared, onUpdateCharts: async () => true, onEditInExplorer: () => {},
-      onRemoveCard: async () => true, onRestoreCard: async () => true, onTransferCard: async () => true, dashboards: [],
+      onRemoveCard: async () => true, removedCards: [], onRestoreCard: async () => true, onTransferCard: async () => true, dashboards: [],
       dashboard: { id: 'custom', name: 'Custom Board', icon: 'layout-grid', charts: [{ id: 'old', title: 'My old chart', config, width: 'full', createdAt: '2026-01-01' }] },
     }));
     for (const view of [html, render(config)]) {
@@ -167,7 +167,7 @@ describe('Explorer compatibility', () => {
   it('explains an invalid saved chart without silently changing its metric', () => {
     const html = renderToStaticMarkup(createElement(CustomDashboardView, {
       ...shared, onUpdateCharts: async () => true, onEditInExplorer: () => {},
-      onRemoveCard: async () => true, onRestoreCard: async () => true, onTransferCard: async () => true, dashboards: [],
+      onRemoveCard: async () => true, removedCards: [], onRestoreCard: async () => true, onTransferCard: async () => true, dashboards: [],
       dashboard: { id: 'custom', name: 'Custom Board', icon: 'layout-grid', charts: [{ id: 'test', title: 'Old chart', config: base, width: 'full', createdAt: '2026-01-01' }] },
     }));
     expect(html).toContain('additive');

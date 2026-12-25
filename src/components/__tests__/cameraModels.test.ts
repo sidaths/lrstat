@@ -39,7 +39,7 @@ it('names the same model dimension in a saved chart and Explorer', () => {
   expect(chart.title).toContain('by Camera Model');
   const html = renderToStaticMarkup(createElement(ExplorerView, {
     ...shared, config: chart.config, edited: false, onLoadPreset: () => {},
-    onChangeConfig: () => {}, onSaveChart: async () => true, onCreateDashboard: () => {},
+    onChangeConfig: () => {}, onSaveChart: async () => undefined, onOpenDashboard: () => {}, onCreateDashboard: () => {},
     onUpdateCard: async () => true, dashboards: [],
   }));
   expect(html).toContain('>Camera Model<');

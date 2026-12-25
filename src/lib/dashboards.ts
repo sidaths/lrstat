@@ -2,6 +2,20 @@ import type { Dashboard, DashboardNavigation, SavedChart, WorkspaceConfig } from
 import { selectChartView } from './chartViews';
 
 export const BUILT_IN_DASHBOARD_IDS = ['overview', 'gear', 'travel', 'culling', 'develop'] as const;
+export const BUILT_IN_DASHBOARDS = {
+  overview: { label: 'Overview', title: 'Overview', icon: 'layout-dashboard' },
+  gear: { label: 'Gear', title: 'Gear & Optics', icon: 'camera' },
+  travel: { label: 'Travel', title: 'Travel & Map', icon: 'globe' },
+  culling: { label: 'Culling', title: 'Culling & Tags', icon: 'tags' },
+  develop: { label: 'Develop', title: 'Develop & AI', icon: 'wand-2' },
+} as const;
+
+export function isBuiltInDashboardName(name: string) {
+  const key = name.trim().toLowerCase();
+  return Object.values(BUILT_IN_DASHBOARDS).some(page =>
+    key === page.label.toLowerCase() || key === page.title.toLowerCase());
+}
+
 export const CUSTOM_DASHBOARD_ID = 'custom';
 export const DEFAULT_DASHBOARD_ICON = 'chart-no-axes-combined';
 export const DASHBOARD_NAME_LENGTH = 80;
@@ -76,7 +90,7 @@ export type DashboardAction =
   | { type: 'add-card'; boardId: string; card: SavedChart }
   | { type: 'edit-cards'; boardId: string; update: (cards: SavedChart[]) => SavedChart[]; targetId: string; expected?: SavedChart }
   | { type: 'remove-card'; boardId: string; targetId: string; expected?: SavedChart }
-  | { type: 'restore-card'; boardId: string; card: SavedChart; beforeId?: string }
+  | { type: 'restore-card'; boardId: string; card: SavedChart; beforeId?: string; followingIds?: string[] }
   | { type: 'transfer-card'; boardId: string; targetId: string; destinationId: string; copyId?: string };
 
 export type DashboardPreferences = Pick<WorkspaceConfig, 'dashboards' | 'dashboardNavigation'>;
@@ -119,6 +133,10 @@ function checkNewCards(boards: Dashboard[], newCards: SavedChart[]) {
 function checkName(name: string, dashboards: Dashboard[], ownId?: string): string {
   const trimmed = name.trim();
   if (!isDashboardName(trimmed)) throw new Error(`Enter a dashboard name of 1 to ${DASHBOARD_NAME_LENGTH} characters.`);
+  const oldName = dashboards.find(board => board.id === ownId)?.name;
+  if (trimmed !== oldName && isBuiltInDashboardName(trimmed)) {
+    throw new Error('A built-in dashboard uses this name. Choose a different name.');
+  }
   if (dashboards.some(board => board.id !== ownId && board.name.toLowerCase() === trimmed.toLowerCase())) {
     throw new Error('A dashboard already uses this name. Choose a different name.');
   }
@@ -209,7 +227,8 @@ export function applyDashboardAction(
     case 'restore-card': {
       checkNewCards(dashboards, [action.card]);
       const charts = [...board.charts];
-      const before = charts.findIndex(card => card.id === action.beforeId);
+      const anchor = action.followingIds?.find(id => charts.some(card => card.id === id)) ?? action.beforeId;
+      const before = charts.findIndex(card => card.id === anchor);
       charts.splice(before < 0 ? charts.length : before, 0, action.card);
       return replaceBoard({ ...board, charts });
     }

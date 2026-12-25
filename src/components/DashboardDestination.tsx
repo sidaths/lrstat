@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
 import { DashboardSelect } from './DashboardSelect';
-import { DASHBOARD_NAME_LENGTH, isDashboardName } from '../lib/dashboards';
+import { DASHBOARD_NAME_LENGTH, isBuiltInDashboardName, isDashboardName } from '../lib/dashboards';
 import type { Dashboard, ExplorerChartConfig, SavedChart } from '../types/photo';
 
 const CREATE = '@create';
@@ -37,8 +37,10 @@ export function useDashboardDestination(dashboards: readonly Dashboard[], prefer
   const missing = !create && !board;
   const trimmedName = name.trim();
   const duplicate = create && dashboards.some(board => board.name.toLowerCase() === trimmedName.toLowerCase());
-  const nameError = create && name.length > 0 && (!isDashboardName(trimmedName) || duplicate)
-    ? duplicate ? 'A dashboard with this name already exists.' : 'Enter a dashboard name.'
+  const nameError = create && name.length > 0
+    ? duplicate ? 'A dashboard with this name already exists.'
+      : isBuiltInDashboardName(trimmedName) ? 'A built-in dashboard uses this name.'
+      : !isDashboardName(trimmedName) ? 'Enter a dashboard name.' : undefined
     : undefined;
   const destination: DashboardDestination | undefined = create
     ? trimmedName && !nameError ? { name: trimmedName } : undefined
@@ -193,6 +195,7 @@ export function AddChartToDashboardDialog({
 
   return (
     <DashboardActionDialog title="Add to dashboard" busy={saving} onDismiss={onDismiss} trigger={draft.trigger}>
+      <p>This card follows the current catalog and dashboard filters.</p>
       <form className="dashboard-action-form" onSubmit={async event => {
         event.preventDefault();
         if (saving || !title.trim()) return;
