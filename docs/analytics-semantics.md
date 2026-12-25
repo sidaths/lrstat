@@ -132,7 +132,8 @@ The recorded size can be stale. LRStat does not inspect the files on disk
 or measure how much space deleting catalog entries would free.
 
 **Recorded File Size (MB)** sums known sizes once per source file within
-each group after filtering. A virtual copy contributes its source even
+each group after filtering. If copies disagree, each group uses the largest
+positive reading for that file. A virtual copy contributes its source even
 if the original is filtered out. The same file can belong to several
 keywords or export months, so avoid adding overlapping groups. Culling
 shows coverage by distinct source file. Explorer's measured counts refer

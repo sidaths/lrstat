@@ -96,7 +96,16 @@ const sortedMeasuredFiles = `list(DISTINCT (source_file_id, file_size_bytes)
 // Zip each file with its successor so the filter reads only two records
 // per iteration. Indexing the aggregate inside a lambda repeats the list
 // for each element, which becomes expensive for large extension groups.
-const adjacentMeasuredFiles = `list_zip(${sortedMeasuredFiles}, list_slice(${sortedMeasuredFiles}, 2, -1))`;
+const adjacentMeasuredFiles = `list_zip(
+  ${sortedMeasuredFiles}, list_slice(list_append(${sortedMeasuredFiles}, NULL), 2, -1)
+)`;
+
+// Copies can disagree about the original file's size. Sorting by ID and
+// bytes lets us keep the largest reading for each ID in the displayed group.
+const largestSizesByFile = `list_transform(
+  list_filter(${adjacentMeasuredFiles}, pair -> pair[1][1] IS DISTINCT FROM pair[2][1]),
+  pair -> pair[1][2]
+)`;
 
 function estimatedEditTime(gap: number): MetricDefinition {
   const column = `develop_history_seconds_${gap}`;
@@ -139,24 +148,14 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   total_file_size_mb: {
     label: 'Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
     inputs: ['file_size_bytes', 'source_file_id'],
-    // Copies and repeated tag assignments can share a file, even within
-    // the Other series. Equal byte counts on different files still add up.
-    aggregateSql: `list_sum(list_transform(
-      list(DISTINCT (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL),
-      file_record -> file_record[2]
-    )) / 1000000.0`,
+    aggregateSql: `list_sum(${largestSizesByFile}) / 1000000.0`,
   },
   median_file_size_mb: {
     label: 'Median Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
     inputs: ['file_size_bytes', 'source_file_id'],
     rowCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE source_file_id > 0)',
     eligibleCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)',
-    // Copies share the original's ID. Keep one reading per ID, using the
-    // largest recorded size if a restored snapshot disagrees across copies.
-    aggregateSql: `list_aggregate(list_transform(
-      list_filter(${adjacentMeasuredFiles}, pair -> pair[1][1] IS DISTINCT FROM pair[2][1]),
-      pair -> pair[1][2]
-    ), 'median') / 1000000.0`,
+    aggregateSql: `list_aggregate(${largestSizesByFile}, 'median') / 1000000.0`,
     decimalPlaces: 2,
   },
   pick_rate: rate('pick_rate'),
