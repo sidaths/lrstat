@@ -10,8 +10,8 @@ export function registerWorkspaceRecoveryTests({
   // Persist a rule from an earlier workspace, bypassing today's editor validation.
   async function seed(page, withLensError = false) {
     const original = await readWorkspace(page);
-    assert.equal(original.version, 4);
-    original.savedCharts[0].title = 'Personal chart';
+    assert.equal(original.version, 5);
+    original.dashboards[0].charts[0].title = 'Personal chart';
     original.lensProfiles.push({
       snapshotId: 'a'.repeat(64), name: 'Other catalog',
       decisions: [{ id: 'kept', cameraRaw: 'A', lensRaw: '35mm', model: 'Prime', enabled: true }],
@@ -26,7 +26,9 @@ export function registerWorkspaceRecoveryTests({
     if (withLensError) {
       lens.regexes.splice(1, 0, { id: 'broken', pattern: '[', replacement: 'Y', enabled: true });
     }
-    const raw = JSON.stringify(original, null, 2);
+    const { dashboards, dashboardNavigation, ...settings } = original;
+    assert.equal(dashboardNavigation.home, 'overview');
+    const raw = JSON.stringify({ ...settings, version: 4, savedCharts: dashboards[0].charts }, null, 2);
     await page.evaluate(value => localStorage.setItem('lrstat.workspace.v1', value), raw);
     await page.reload();
     return { raw, original };
@@ -45,8 +47,7 @@ export function registerWorkspaceRecoveryTests({
     assert.equal(await stored(page), raw);
   }
 
-  // Only theme changes are applied live in other tabs. Keep the invalid
-  // rules identical to check that recovery also protects unrelated edits.
+  // Keep the invalid rule identical while editing the stored v4 chart list.
   async function renameChartInOtherTab(page) {
     const other = await page.context().newPage();
     await other.goto(new URL(page.url()).origin);
@@ -70,7 +71,8 @@ export function registerWorkspaceRecoveryTests({
     await save.click();
     await save.waitFor({ state: 'hidden' });
     const saved = await readWorkspace(page);
-    assert.deepEqual(saved.savedCharts, JSON.parse(raw).savedCharts);
+    assert.equal(saved.version, 5);
+    assert.deepEqual(saved.dashboards[0].charts, JSON.parse(raw).savedCharts);
     assert.equal(saved.cleanupRules.camera.regexes[1].enabled, false);
   });
 
@@ -157,6 +159,17 @@ export function registerWorkspaceRecoveryTests({
     // A preference edit usually saves the entire workspace immediately.
     await page.getByRole('button', { name: /^Theme: System/ }).click();
     await page.locator('html[data-theme="dark"]').waitFor();
+    assert.equal(await stored(page), raw);
+    await page.getByRole('button', { name: /More actions/ }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('menuitem', { name: 'Export Workspace', exact: true }).click(),
+    ]);
+    const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.equal(exported.version, 5);
+    assert.equal(exported.theme, 'dark');
+    assert.equal(exported.dashboards[0].charts[0].title, 'Personal chart');
+    assert.equal(exported.cleanupRules.camera.regexes[1].enabled, false);
     assert.equal(await stored(page), raw);
     // Exit Sample reloads the app. Cancel it and verify the unsaved edit
     // remains available before choosing to reload the page explicitly.

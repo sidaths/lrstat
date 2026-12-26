@@ -374,6 +374,19 @@ export interface SavedSelection {
   filterKey: string;
 }
 
+export interface Dashboard {
+  id: string;
+  name: string;
+  icon: string;
+  charts: SavedChart[];
+}
+
+export interface DashboardNavigation {
+  order: string[];
+  hidden: string[];
+  home: string;
+}
+
 export interface WorkspaceConfig {
   version: number;
   theme: ThemePreference;
@@ -381,7 +394,8 @@ export interface WorkspaceConfig {
   lensProfiles?: LensProfile[];
   // User-supplied optical data belongs to a model across catalogs and bodies.
   lensSpecs?: LensSpecOverride[];
-  savedCharts: SavedChart[];
+  dashboards: Dashboard[];
+  dashboardNavigation: DashboardNavigation;
   savedSelections?: SavedSelection[];
 }
 

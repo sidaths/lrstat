@@ -493,8 +493,8 @@ test('a failed Custom Board save keeps the Explorer draft available for retry', 
   await save.click();
   await page.getByText('Saved "Camera history" to Custom Board').waitFor();
   assert.equal(await title.inputValue(), '');
-  const charts = (await readWorkspace(page)).savedCharts;
-  assert.equal(charts.length, previous.savedCharts.length + 1);
+  const charts = (await readWorkspace(page)).dashboards[0].charts;
+  assert.equal(charts.length, previous.dashboards[0].charts.length + 1);
   assert.equal(charts.at(-1).title, 'Camera history');
 });
 

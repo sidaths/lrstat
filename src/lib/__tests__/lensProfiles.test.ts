@@ -87,7 +87,7 @@ it('round-trips profiles alongside existing aliases, including disabled assignme
   const restored = loadWorkspace();
   expect(restored.lensProfiles).toEqual([]);
   expect(restored.cleanupRules).toEqual(workspace.cleanupRules);
-  expect(restored.savedCharts).toEqual(workspace.savedCharts);
+  expect(restored.dashboards[0].charts).toEqual(workspace.dashboards[0].charts);
 });
 
 it('ignores invalid scan details while keeping valid legacy decisions', () => {

@@ -1,7 +1,10 @@
-import type { CleanupRules, SavedChart, SavedSelection, WorkspaceConfig } from '../types/photo';
-import { selectChartView } from './chartViews';
+import type { CleanupRules, Dashboard, SavedSelection, WorkspaceConfig } from '../types/photo';
+import { applyDashboardAction, type DashboardAction } from './dashboards';
 import { WORKSPACE_STORAGE_KEY } from './theme';
-import { restoreWorkspace, WORKSPACE_VERSION } from './workspaceStore';
+import {
+  assertDashboardsReadable, CLEANUP_RULES_VERSION, parseWorkspaceJson, restoreDashboard, restoreSavedChart,
+  restoreWorkspace, workspaceSourceVersion, WORKSPACE_VERSION,
+} from './workspaceStore';
 
 const changed = 'The saved workspace changed in another tab. Keep a copy of your edits and reload before retrying.';
 const unavailable = 'Could not save the workspace. Check available browser storage.';
@@ -22,35 +25,93 @@ function checkBase(expected: unknown, current: unknown) {
   if (JSON.stringify(expected) !== JSON.stringify(current)) throw new Error(changed);
 }
 
+// Reuse chart configs across tab notifications and saves. Chart queries and
+// table paging depend on their identity even when an unrelated board changed.
+export function syncPreferences(previous: WorkspaceConfig, latest: WorkspaceConfig): WorkspaceConfig {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const dashboards = same(previous.dashboards, latest.dashboards) ? previous.dashboards
+    : latest.dashboards.map(board => {
+      const old = previous.dashboards.find(item => item.id === board.id);
+      if (same(old, board)) return old!;
+      const charts = board.charts.map(card => {
+        const oldCard = old?.charts.find(item => item.id === card.id);
+        if (same(oldCard, card)) return oldCard!;
+        return oldCard && same(oldCard.config, card.config) ? { ...card, config: oldCard.config } : card;
+      });
+      return { ...board, charts };
+    });
+  const dashboardNavigation = same(previous.dashboardNavigation, latest.dashboardNavigation)
+    ? previous.dashboardNavigation : latest.dashboardNavigation;
+  const savedSelections = same(previous.savedSelections, latest.savedSelections) ? previous.savedSelections : latest.savedSelections;
+  return dashboards === previous.dashboards && dashboardNavigation === previous.dashboardNavigation &&
+    savedSelections === previous.savedSelections && latest.theme === previous.theme ? previous
+    : { ...previous, dashboards, dashboardNavigation, savedSelections, theme: latest.theme };
+}
+
+function preserveUntouchedBoards(raw: Dashboard[], current: Dashboard[], next: Dashboard[]) {
+  const originals = new Map(raw.map(board => [board.id, board]));
+  const restored = new Map(current.map(board => [board.id, board]));
+  return next.map(board => {
+    const previous = restored.get(board.id);
+    const original = originals.get(board.id);
+    if (!previous || !original) return board;
+    if (board === previous) return original;
+    const originalCards = new Map(original.charts.map(card => [card.id, card]));
+    const previousCards = new Map(previous.charts.map(card => [card.id, card]));
+    return { ...board, charts: board.charts.map(card => {
+      const previousCard = previousCards.get(card.id);
+      const originalCard = originalCards.get(card.id);
+      if (!previousCard || !originalCard) return card;
+      if (previousCard === card) return originalCard;
+      return previousCard.config === card.config ? { ...card, config: originalCard.config } : card;
+    }) };
+  });
+}
+
 // A failed read must not turn a fresh default workspace into a replacement
 // for the user's saved data. Hold the exact bytes for recovery and rollback.
 export function workspaceWrite() {
   let original: string | null;
-  let parsed: Partial<WorkspaceConfig>;
   try {
     original = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    parsed = original === null ? {} : JSON.parse(original);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
   } catch {
     throw new Error(unavailable);
   }
-  if (original === null || (parsed.version ?? 0) > WORKSPACE_VERSION) throw new Error(changed);
+  if (original === null) throw new Error(changed);
+  const parsed = parseWorkspaceJson(original);
+  const sourceVersion = workspaceSourceVersion(parsed);
   const current = restoreWorkspace(parsed);
   let written: string | undefined;
   return {
     current,
+    exportConfig() {
+      assertDashboardsReadable(parsed, current);
+      const { savedCharts: _legacy, ...extra } = parsed;
+      return { ...extra, ...current };
+    },
     save(next: WorkspaceConfig) {
       // Another version of the app, or a browser without Web Locks, may
       // have changed storage during the asynchronous table rebuild.
       if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(changed);
       // Other app versions may know fields or charts that this one cannot
       // display. Keep untouched sections intact and refuse a lossy board edit.
-      const output = { ...parsed, ...next };
-      if (parsed.version === WORKSPACE_VERSION) {
-        if (next.savedCharts === current.savedCharts) output.savedCharts = parsed.savedCharts ?? next.savedCharts;
-        else if (Array.isArray(parsed.savedCharts) && parsed.savedCharts.length !== current.savedCharts.length) {
-          throw new Error('This board contains unreadable cards. Export the workspace before replacing it.');
-        }
+      const dashboardsChanged = next.dashboards !== current.dashboards;
+      const navigationChanged = next.dashboardNavigation !== current.dashboardNavigation;
+      if (sourceVersion < WORKSPACE_VERSION || dashboardsChanged || navigationChanged) {
+        assertDashboardsReadable(parsed, current);
+      }
+      const { savedCharts: _legacy, ...persisted } = parsed;
+      const output = { ...persisted, ...next };
+      if (sourceVersion === WORKSPACE_VERSION) {
+        Object.assign(output, {
+          dashboards: dashboardsChanged
+            ? preserveUntouchedBoards(parsed.dashboards as Dashboard[], current.dashboards, next.dashboards)
+            : parsed.dashboards,
+          dashboardNavigation: navigationChanged ? next.dashboardNavigation : parsed.dashboardNavigation,
+          savedCharts: parsed.savedCharts,
+        });
+      }
+      if (sourceVersion >= CLEANUP_RULES_VERSION) {
         if (next.savedSelections === current.savedSelections) output.savedSelections = parsed.savedSelections;
         else if (Array.isArray(parsed.savedSelections) && parsed.savedSelections.length !== current.savedSelections?.length) {
           throw new Error('This workspace contains unreadable selections. Export it before replacing them.');
@@ -84,9 +145,19 @@ export function mergeWorkspaceEdit(
   // Defaults and saved cards can use a different key order before restore.
   const expected = restoreWorkspace(base);
   if (target === 'import') {
-    // Explicit replacement can affect every section, including the board.
+    // Explicit replacement can affect every section. Reuse the saved
+    // sections that the incoming file omits so their raw data is retained.
     checkBase(expected, current);
-    return next;
+    return {
+      ...next,
+      dashboards: base.dashboards === next.dashboards ? current.dashboards : next.dashboards,
+      dashboardNavigation: base.dashboardNavigation === next.dashboardNavigation
+        ? current.dashboardNavigation : next.dashboardNavigation,
+      savedSelections: base.savedSelections === next.savedSelections ? current.savedSelections : next.savedSelections,
+      lensProfiles: base.lensProfiles === next.lensProfiles ? current.lensProfiles : next.lensProfiles,
+      lensSpecs: base.lensSpecs === next.lensSpecs ? current.lensSpecs : next.lensSpecs,
+      cleanupRules: base.cleanupRules === next.cleanupRules ? current.cleanupRules : next.cleanupRules,
+    };
   }
   if (target === 'profiles') {
     checkBase(expected.lensProfiles, current.lensProfiles);
@@ -103,20 +174,14 @@ export function mergeWorkspaceEdit(
 }
 
 export type PreferenceUpdate = Pick<WorkspaceConfig, 'theme'> | {
-  savedCharts: (current: SavedChart[]) => SavedChart[];
-  targetId?: string;
+  dashboard: DashboardAction;
+  onError?: (message: string) => void;
 } | {
   savedSelections: (current: SavedSelection[]) => SavedSelection[];
   targetSelection?: SavedSelection;
 };
 
-// Board layout is applied to the latest card. Protect the underlying
-// analysis from a stale edit after a workspace replacement.
-function cardContent(card: SavedChart) {
-  return [card.createdAt, card.title, selectChartView(card.config, 0)];
-}
-
-export function preferencePatch(update: PreferenceUpdate, base: WorkspaceConfig, current: WorkspaceConfig) {
+export function preferencePatch(update: PreferenceUpdate, base: WorkspaceConfig, current: WorkspaceConfig): Partial<WorkspaceConfig> {
   if ('theme' in update) return update;
   if ('savedSelections' in update) {
     const selections = current.savedSelections ?? [];
@@ -126,20 +191,10 @@ export function preferencePatch(update: PreferenceUpdate, base: WorkspaceConfig,
     }
     return { savedSelections: update.savedSelections(selections) };
   }
-  const { targetId } = update;
-  if (targetId) {
-    const target = current.savedCharts.find(card => card.id === targetId);
-    // A removed card stays removed. An edit to a newer version needs review.
-    if (!target) return { savedCharts: current.savedCharts };
-    const expected = restoreWorkspace(base).savedCharts.find(card => card.id === targetId);
-    if (!expected) throw new Error(changed);
-    checkBase(cardContent(expected), cardContent(target));
+  let action = update.dashboard;
+  if (action.type === 'delete' && action.expected) action = { ...action, expected: restoreDashboard(action.expected) };
+  if ((action.type === 'edit-cards' || action.type === 'remove-card') && action.expected) {
+    action = { ...action, expected: restoreSavedChart(action.expected) };
   }
-  // Keep unchanged configurations stable for chart queries and table pages.
-  const visible = new Map(base.savedCharts.map(card => [card.id, card.config]));
-  for (const card of current.savedCharts) {
-    const config = visible.get(card.id);
-    if (config && JSON.stringify(config) === JSON.stringify(card.config)) card.config = config;
-  }
-  return { savedCharts: update.savedCharts(current.savedCharts) };
+  return applyDashboardAction(action, restoreWorkspace(base), current);
 }

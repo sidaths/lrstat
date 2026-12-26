@@ -14,9 +14,11 @@ import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } 
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
 import {
-  mergeWorkspaceEdit, preferencePatch, withWorkspaceLock, workspaceWrite, type PreferenceUpdate,
+  mergeWorkspaceEdit, preferencePatch, syncPreferences, withWorkspaceLock, workspaceWrite, type PreferenceUpdate,
 } from './workspacePublication';
-import { loadWorkspace, parseWorkspaceImport, readSavedSelections, recoverySource, saveWorkspace } from './workspaceStore';
+import {
+  loadWorkspace, parseWorkspaceImport, parseWorkspaceJson, recoverySource, restoreWorkspace, saveWorkspace,
+} from './workspaceStore';
 
 export interface BootLoadState {
   phase: 'sample' | 'searching' | 'found' | 'reading_cache' | ParquetLoadStage;
@@ -230,7 +232,7 @@ export function useCatalogSession(
           setRecovery({ ...recovery, error: 'The saved workspace changed in another tab. Export your edits before reloading.' });
           return;
         }
-        if (!saveWorkspace(workspace)) throw new Error();
+        workspaceWrite().save(workspace);
         setRecovery(undefined);
       }));
       return;
@@ -415,15 +417,13 @@ export function useCatalogSession(
         // This event can arrive after a newer write to the same workspace.
         const latest = localStorage.getItem(WORKSPACE_STORAGE_KEY);
         if (!latest) return;
-        const saved = JSON.parse(latest) as Partial<WorkspaceConfig>;
+        const saved = parseWorkspaceJson(latest);
         const theme = parseThemePreference(saved.theme, 'system');
-        const selections = hasTemporaryWorkspace ? undefined : readSavedSelections(saved.savedSelections, 'restore');
-        setWorkspace(prev => {
-          const savedSelections = selections && JSON.stringify(selections) !== JSON.stringify(prev.savedSelections)
-            ? selections : prev.savedSelections;
-          return prev.theme === theme && prev.savedSelections === savedSelections
-            ? prev : { ...prev, theme, savedSelections };
-        });
+        if (hasTemporaryWorkspace) setWorkspace(prev => prev.theme === theme ? prev : { ...prev, theme });
+        else {
+          const latestWorkspace = restoreWorkspace(saved);
+          setWorkspace(prev => syncPreferences(prev, latestWorkspace));
+        }
       } catch {
         // Ignore malformed storage updates.
       }
@@ -433,27 +433,35 @@ export function useCatalogSession(
   }, [hasTemporaryWorkspace]);
 
   async function updatePreferences(update: PreferenceUpdate): Promise<boolean> {
-    if (recovery) {
-      setWorkspace(prev => ({ ...prev, ...('theme' in update
-        ? update : 'savedSelections' in update
-          ? { savedSelections: update.savedSelections(prev.savedSelections ?? []) }
-          : { savedCharts: update.savedCharts(prev.savedCharts) }) }));
-      return true;
-    }
     try {
+      if (recovery) {
+        const patch = preferencePatch(update, workspace, workspace);
+        setWorkspace(prev => syncPreferences(prev, { ...prev, ...patch }));
+        return true;
+      }
       await withWorkspaceLock(() => {
         const write = workspaceWrite();
-        const patch = preferencePatch(update, workspace, write.current);
-        if (!('savedCharts' in patch) || patch.savedCharts !== write.current.savedCharts) {
-          write.save({ ...write.current, ...patch });
+        try {
+          const patch = preferencePatch(update, workspace, write.current);
+          const next = { ...write.current, ...patch };
+          if (Object.keys(patch).length) write.save(next);
+          setWorkspace(prev => syncPreferences(prev, next));
+        } catch (error) {
+          setWorkspace(prev => syncPreferences(prev, write.current));
+          throw error;
         }
-        setWorkspace(prev => ({ ...prev, ...patch }));
       });
       return true;
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Could not save the workspace.');
+      const message = error instanceof Error ? error.message : 'Could not save the workspace.';
+      if ('dashboard' in update && update.onError) update.onError(message);
+      else alert(message);
       return false;
     }
+  }
+
+  async function readWorkspaceForExport(): Promise<WorkspaceConfig> {
+    return recovery && !recovery.source ? workspace : withWorkspaceLock(() => workspaceWrite().exportConfig());
   }
 
   const cleanupMergeImpact = history?.impact && history.impact.selection === filterKey(state.filters)
@@ -462,7 +470,7 @@ export function useCatalogSession(
 
   return {
     workspace, catalog, revision, operation, bootState, sampleError, clear,
-    recovery, openTemporarily, saveRecoveredWorkspace,
+    recovery, openTemporarily, saveRecoveredWorkspace, readWorkspaceForExport,
     importFile: (source: FileSource, guard?: PublicationGuard) =>
       run('import', () => requestOpen(source, guard?.signal, guard)),
     loadSample: () => run('sample', () => openSample()),

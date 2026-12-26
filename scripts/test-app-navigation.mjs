@@ -2801,7 +2801,7 @@ test('a delayed Explorer save leaves a replacement preset and its new title alon
     await title.fill('My comparison');
   });
   await save.and(page.locator(':enabled')).waitFor();
-  const card = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).savedCharts.at(-1));
+  const card = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).dashboards[0].charts.at(-1));
   assert.equal(card.title, 'My comparison');
   assert.equal(card.width, 'two_thirds');
   assert.equal(await title.inputValue(), 'My comparison');

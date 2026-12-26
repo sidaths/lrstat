@@ -1,4 +1,5 @@
 import type { SnapshotMetadata, WorkspaceConfig } from '../../types/photo';
+import { WORKSPACE_VERSION } from '../workspaceStore';
 import {
   CloudAuthExpiredError,
   CloudMutationUnconfirmedError,
@@ -142,6 +143,7 @@ function mapWorkspaceRecord(file: DriveFileRecord): CloudWorkspaceItem {
     modifiedTime: file.modifiedTime ?? '',
     workspaceName: defaultDisplayWorkspaceName(file.name),
     workspaceVersion: parseOptionalInt(props.workspaceVersion),
+    dashboardCount: parseOptionalInt(props.dashboardCount),
     savedChartsCount: parseOptionalInt(props.savedChartsCount),
     lensProfilesCount: parseOptionalInt(props.lensProfilesCount),
   };
@@ -501,7 +503,8 @@ export class GoogleDriveProvider {
     const appProperties: Record<string, string> = {
       lrstatKind: 'workspace',
       workspaceVersion: String(input.config.version),
-      savedChartsCount: String(input.config.savedCharts.length),
+      dashboardCount: String(input.config.dashboards.length),
+      savedChartsCount: String(input.config.dashboards.reduce((count, board) => count + board.charts.length, 0)),
       lensProfilesCount: String(input.config.lensProfiles?.length ?? 0),
     };
 
@@ -513,7 +516,10 @@ export class GoogleDriveProvider {
     let method: 'POST' | 'PATCH' = 'POST';
 
     if (input.replace) {
-      await this.checkVersion(input.replace, auth);
+      const current = await this.checkVersion(input.replace, auth);
+      if ((parseOptionalInt(current.appProperties?.workspaceVersion) ?? 0) > WORKSPACE_VERSION) {
+        throw new Error('This Drive workspace requires a newer version of LRStat. Save a new file to keep both workspaces.');
+      }
       url = `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(input.replace.id)}?uploadType=multipart&fields=${encodeURIComponent(FILE_FIELDS)}`;
       method = 'PATCH';
     } else {
@@ -685,6 +691,7 @@ export class GoogleDriveProvider {
     if (!file.version || current.version !== file.version || current.trashed) {
       throw new Error('This file changed in Google Drive. Refresh the list and review it before trying again.');
     }
+    return current;
   }
 
   private async ensureChildFolder(role: 'snapshots' | 'workspaces', name: string, auth: Authorization) {

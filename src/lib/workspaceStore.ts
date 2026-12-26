@@ -1,5 +1,7 @@
 import type {
   CleanupRules,
+  Dashboard,
+  DashboardNavigation,
   ExplorerChartConfig,
   ExplorerViewConfig,
   SavedChart,
@@ -12,6 +14,10 @@ import { validCalendarPeriod } from './activityCalendar';
 import { ACTIVITY_TYPES } from '../types/photo';
 import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
+import {
+  createDashboardNavigation, CUSTOM_DASHBOARD_ID, dashboardIds, DEFAULT_DASHBOARD_ICON,
+  isDashboardIcon, isDashboardName, isNamedDashboardId, reconcileDashboardNavigation,
+} from './dashboards';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { validDevelopTool, validDevelopTools } from './developToolSelection';
@@ -22,8 +28,40 @@ import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import { filterKey, readSelectionFilters } from './urlState';
 
-export const WORKSPACE_VERSION = 4;
+// This schema changed independently of board preferences.
+export const CLEANUP_RULES_VERSION = 4;
+const LEGACY_CHART_CREATED_AT = '1970-01-01T00:00:00.000Z';
+export const WORKSPACE_VERSION = 5;
 export const SELECTION_NAME_LENGTH = 80;
+
+type ReadMode = 'restore' | 'import';
+export type StoredWorkspace = Partial<Omit<WorkspaceConfig, 'version' | 'dashboards' | 'dashboardNavigation'>> & {
+  version?: unknown;
+  savedCharts?: unknown;
+  dashboards?: unknown;
+  dashboardNavigation?: unknown;
+};
+
+export function parseWorkspaceJson(json: string): StoredWorkspace {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (error) {
+    throw new Error('Could not read the workspace JSON.', { cause: error });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected a workspace object.');
+  workspaceSourceVersion(parsed);
+  return parsed;
+}
+
+export function workspaceSourceVersion(parsed: StoredWorkspace): number {
+  const version = parsed.version === undefined ? 0 : parsed.version;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) {
+    throw new Error('Invalid workspace version.');
+  }
+  if (version > WORKSPACE_VERSION) throw new Error('This workspace requires a newer version of LRStat.');
+  return version;
+}
 
 export function createDefaultSavedCharts(): SavedChart[] {
   return [
@@ -32,7 +70,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
       title: 'Shots per Year by Camera Model',
       width: 'full',
       height: 'half',
-      createdAt: new Date().toISOString(),
+      createdAt: LEGACY_CHART_CREATED_AT,
       config: {
         chartType: 'stacked_bar',
         xDim: 'year',
@@ -49,7 +87,7 @@ export function createDefaultSavedCharts(): SavedChart[] {
       title: 'Focal Length (35mm) Distribution',
       width: 'half',
       height: 'half',
-      createdAt: new Date().toISOString(),
+      createdAt: LEGACY_CHART_CREATED_AT,
       config: {
         chartType: 'bar',
         xDim: 'focal_length_35mm_bucket',
@@ -65,13 +103,15 @@ export function createDefaultSavedCharts(): SavedChart[] {
 }
 
 export function createDefaultWorkspace(): WorkspaceConfig {
+  const dashboards = [legacyDashboard(createDefaultSavedCharts())];
   return {
     version: WORKSPACE_VERSION,
     theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
     lensProfiles: [],
     lensSpecs: [],
-    savedCharts: createDefaultSavedCharts(),
+    dashboards,
+    dashboardNavigation: createDashboardNavigation(dashboards),
     savedSelections: [],
   };
 }
@@ -163,16 +203,19 @@ function readChartConfig(chart: SavedChart, mode: 'restore' | 'import'): Explore
   };
 }
 
-function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'import'): SavedChart[] {
+function readSavedCharts(raw: unknown, version: number, mode: ReadMode, ids = new Set<string>()): SavedChart[] {
   if (!Array.isArray(raw)) {
-    if (mode === 'restore') return createDefaultSavedCharts();
+    if (mode === 'restore') return [];
     throw new Error('Expected a list of saved charts.');
   }
   const charts: SavedChart[] = [];
-  const ids = new Set<string>();
   for (const [index, entry] of raw.entries()) {
     const config = readChartConfig(entry, mode);
-    if (!config || ids.has(entry.id)) {
+    const validLayout = version < WORKSPACE_VERSION || mode === 'restore' ||
+      (typeof entry?.createdAt === 'string' && ['third', 'half', 'two_thirds', 'full'].includes(entry.width) &&
+        (entry.height === undefined || ['half', 'full'].includes(entry.height)) &&
+        (entry.row === undefined || (Number.isInteger(entry.row) && entry.row >= 0)));
+    if (!config || !validLayout || ids.has(entry.id)) {
       // Reject a whole import, but recover the other cards in an existing workspace.
       if (mode === 'restore') continue;
       throw new Error(`Invalid or duplicate saved chart at position ${index + 1}.`);
@@ -187,6 +230,7 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
     }
     charts.push({
       ...card,
+      createdAt: typeof card.createdAt === 'string' ? card.createdAt : LEGACY_CHART_CREATED_AT,
       config: normalizeExplorerView(card.config),
       width: width === 'third' || width === 'two_thirds' || width === 'full' ? width : 'half',
       height: height === 'full' ? 'full' : 'half',
@@ -194,6 +238,86 @@ function readSavedCharts(raw: unknown, version: number, mode: 'restore' | 'impor
     });
   }
   return charts;
+}
+
+function legacyDashboard(charts: SavedChart[]): Dashboard {
+  return { id: CUSTOM_DASHBOARD_ID, name: 'Custom Board', icon: DEFAULT_DASHBOARD_ICON, charts };
+}
+
+function importLegacyCharts(charts: SavedChart[], current: Dashboard[]): Dashboard[] {
+  const otherBoards = current.filter(board => board.id !== CUSTOM_DASHBOARD_ID);
+  const occupiedIds = new Set(otherBoards.flatMap(board => board.charts.map(card => card.id)));
+  if (charts.some(card => occupiedIds.has(card.id))) {
+    throw new Error('A chart in this workspace file already belongs to a different dashboard.');
+  }
+  if (current.some(board => board.id === CUSTOM_DASHBOARD_ID)) {
+    return current.map(board => board.id === CUSTOM_DASHBOARD_ID ? { ...board, charts } : board);
+  }
+  const board = legacyDashboard(charts);
+  const names = new Set(otherBoards.map(item => item.name.toLowerCase()));
+  for (let suffix = 2; names.has(board.name.toLowerCase()); suffix++) board.name = `Custom Board (${suffix})`;
+  return [...current, board];
+}
+
+function readDashboards(raw: unknown, mode: ReadMode): Dashboard[] {
+  if (!Array.isArray(raw)) {
+    if (mode === 'restore') return [];
+    throw new Error('Expected a list of dashboards.');
+  }
+  const boards: Dashboard[] = [];
+  const boardIds = new Set<string>();
+  const names = new Set<string>();
+  const chartIds = new Set<string>();
+  for (const [index, entry] of raw.entries()) {
+    if ((!isNamedDashboardId(entry?.id) && entry?.id !== CUSTOM_DASHBOARD_ID) || boardIds.has(entry.id) ||
+        !isDashboardName(entry.name) || !isDashboardIcon(entry.icon) || !Array.isArray(entry.charts)) {
+      if (mode === 'restore') continue;
+      throw new Error(`Invalid or duplicate dashboard at position ${index + 1}.`);
+    }
+    const name = entry.name.toLowerCase();
+    if (mode === 'import' && names.has(name)) throw new Error(`Duplicate dashboard name at position ${index + 1}.`);
+    names.add(name);
+    boardIds.add(entry.id);
+    boards.push({ ...entry, charts: readSavedCharts(entry.charts, WORKSPACE_VERSION, mode, chartIds) });
+  }
+  return boards;
+}
+
+export function restoreDashboard(dashboard: Dashboard): Dashboard {
+  return readDashboards([dashboard], 'restore')[0];
+}
+
+export function restoreSavedChart(card: SavedChart): SavedChart {
+  return readSavedCharts([card], WORKSPACE_VERSION, 'restore')[0];
+}
+
+function readDashboardNavigation(raw: unknown, dashboards: Dashboard[], mode: ReadMode): DashboardNavigation {
+  const ids = dashboardIds(dashboards);
+  const navigation = raw as Partial<DashboardNavigation> | undefined;
+  const validList = (list: unknown): list is string[] => Array.isArray(list) &&
+    list.every(id => typeof id === 'string' && ids.includes(id)) && new Set(list).size === list.length;
+  if (navigation && validList(navigation.order) && validList(navigation.hidden) &&
+      typeof navigation.home === 'string' && ids.includes(navigation.home) && !navigation.hidden.includes(navigation.home)) {
+    return reconcileDashboardNavigation({ order: navigation.order, hidden: navigation.hidden, home: navigation.home }, dashboards);
+  }
+  if (mode === 'import') throw new Error('Invalid dashboard navigation. Home must be visible and all page IDs must exist.');
+  return createDashboardNavigation(dashboards);
+}
+
+// Restore can display valid boards and cards from a damaged workspace. A
+// dashboard save or upgrade may never discard the parts it could not load.
+export function assertDashboardsReadable(parsed: StoredWorkspace, current: WorkspaceConfig): void {
+  const unreadable = () => new Error('This workspace contains unreadable dashboards or cards. Back up the original before replacing it.');
+  if (workspaceSourceVersion(parsed) < WORKSPACE_VERSION) {
+    if (parsed.dashboards !== undefined || parsed.dashboardNavigation !== undefined ||
+        (parsed.savedCharts !== undefined && (!Array.isArray(parsed.savedCharts) ||
+          parsed.savedCharts.length !== current.dashboards[0]?.charts.length))) throw unreadable();
+    return;
+  }
+  if (parsed.savedCharts !== undefined || !Array.isArray(parsed.dashboards) ||
+      parsed.dashboards.length !== current.dashboards.length || parsed.dashboards.some((board, index) =>
+        board.charts.length !== current.dashboards[index].charts.length)) throw unreadable();
+  readDashboardNavigation(parsed.dashboardNavigation, current.dashboards, 'import');
 }
 
 export function readSavedSelections(raw: unknown, mode: 'restore' | 'import'): SavedSelection[] {
@@ -217,18 +341,25 @@ export function readSavedSelections(raw: unknown, mode: 'restore' | 'import'): S
   return selections;
 }
 
-export function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceConfig {
-  const sourceVersion = parsed.version ?? 0;
+export function restoreWorkspace(parsed: StoredWorkspace): WorkspaceConfig {
+  const sourceVersion = workspaceSourceVersion(parsed);
+  // Preserve the old board ID and exact empty state. A missing legacy
+  // chart section still opens the starter cards used by earlier versions.
+  const dashboards = sourceVersion < WORKSPACE_VERSION
+    ? [legacyDashboard(parsed.savedCharts === undefined
+      ? createDefaultSavedCharts() : readSavedCharts(parsed.savedCharts, sourceVersion, 'restore'))]
+    : readDashboards(parsed.dashboards, 'restore');
   return {
     version: WORKSPACE_VERSION,
     theme: parseThemePreference(parsed.theme, 'system'),
     lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
     lensSpecs: normalizeLensSpecOverrides(parsed.lensSpecs, 'restore'),
     cleanupRules:
-      sourceVersion < WORKSPACE_VERSION
+      sourceVersion < CLEANUP_RULES_VERSION
         ? createDefaultCleanupRules()
         : normalizeCleanupRules(parsed.cleanupRules),
-    savedCharts: readSavedCharts(parsed.savedCharts, sourceVersion, 'restore'),
+    dashboards,
+    dashboardNavigation: readDashboardNavigation(parsed.dashboardNavigation, dashboards, 'restore'),
     savedSelections: readSavedSelections(parsed.savedSelections, 'restore'),
   };
 }
@@ -236,7 +367,7 @@ export function restoreWorkspace(parsed: Partial<WorkspaceConfig>): WorkspaceCon
 export function loadWorkspace(): WorkspaceConfig {
   try {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    return raw ? restoreWorkspace(JSON.parse(raw)) : createDefaultWorkspace();
+    return raw ? restoreWorkspace(parseWorkspaceJson(raw)) : createDefaultWorkspace();
   } catch {
     return createDefaultWorkspace();
   }
@@ -245,24 +376,39 @@ export function loadWorkspace(): WorkspaceConfig {
 // Imports must be validated before normalization. A missing section
 // keeps current settings, whereas a malformed one rejects the whole edit.
 export function parseWorkspaceImport(json: string, current: WorkspaceConfig): WorkspaceConfig {
-  const parsed = JSON.parse(json) as Partial<WorkspaceConfig>;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Expected a workspace object.');
-  }
+  const parsed = parseWorkspaceJson(json);
+  const version = workspaceSourceVersion(parsed);
   if (parsed.cleanupRules !== undefined) {
-    if (parsed.version !== WORKSPACE_VERSION) throw new Error('Unsupported cleanup rules version.');
+    if (version < CLEANUP_RULES_VERSION) throw new Error('Unsupported cleanup rules version.');
     checkCleanupInput(parsed.cleanupRules);
   }
+  const hasLegacyCharts = parsed.savedCharts !== undefined;
+  const hasBoardData = parsed.dashboards !== undefined || parsed.dashboardNavigation !== undefined;
+  if ((hasLegacyCharts && (hasBoardData || version >= WORKSPACE_VERSION)) ||
+      (hasBoardData && parsed.version !== undefined && version < WORKSPACE_VERSION)) {
+    throw new Error('Dashboard data does not match its workspace version.');
+  }
+  const dashboards = hasLegacyCharts
+    ? importLegacyCharts(
+      readSavedCharts(parsed.savedCharts, parsed.version === undefined ? WORKSPACE_VERSION - 1 : version, 'import'),
+      current.dashboards,
+    )
+    : parsed.dashboards === undefined ? current.dashboards : readDashboards(parsed.dashboards, 'import');
+  const dashboardNavigation = parsed.dashboardNavigation !== undefined
+    ? readDashboardNavigation(parsed.dashboardNavigation, dashboards, 'import')
+    : dashboards === current.dashboards ? current.dashboardNavigation
+      : reconcileDashboardNavigation(current.dashboardNavigation, dashboards);
   return {
     ...current,
+    version: WORKSPACE_VERSION,
     lensProfiles: parsed.lensProfiles === undefined
       ? current.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
     lensSpecs: parsed.lensSpecs === undefined
       ? current.lensSpecs : normalizeLensSpecOverrides(parsed.lensSpecs),
     theme: parseThemePreference(parsed.theme, current.theme),
     cleanupRules: parsed.cleanupRules ? normalizeCleanupRules(parsed.cleanupRules) : current.cleanupRules,
-    savedCharts: parsed.savedCharts === undefined
-      ? current.savedCharts : readSavedCharts(parsed.savedCharts, parsed.version ?? WORKSPACE_VERSION, 'import'),
+    dashboards,
+    dashboardNavigation,
     savedSelections: parsed.savedSelections === undefined
       ? current.savedSelections : readSavedSelections(parsed.savedSelections, 'import'),
   };
@@ -283,8 +429,8 @@ export function recoverySource(rules: CleanupRules) {
   try {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (!raw) return null;
-    const saved = JSON.parse(raw) as WorkspaceConfig;
-    if (saved.version !== WORKSPACE_VERSION) return null;
+    const saved = parseWorkspaceJson(raw);
+    if (workspaceSourceVersion(saved) < CLEANUP_RULES_VERSION) return null;
     const workspace = restoreWorkspace(saved);
     // Another tab might have changed charts or lens decisions before the
     // validation error. Use the same revision for the download and retry.

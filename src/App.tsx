@@ -20,6 +20,7 @@ import { downloadBytesAsFile } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import { applyThemeToDocument, getSystemTheme, resolveTheme, subscribeSystemTheme } from './lib/theme';
 import { exportWorkspaceJson } from './lib/workspaceStore';
+import { createDashboard, CUSTOM_DASHBOARD_ID } from './lib/dashboards';
 import type { ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme } from './types/photo';
 
 const GearDashboard = lazy(() =>
@@ -61,7 +62,9 @@ export function App() {
       throw new Error('Could not load catalog controls. Please try again.', { cause });
     }
   });
-  const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
+  const { workspace, catalog, revision, operation, updatePreferences, recovery, readWorkspaceForExport } = session;
+  const primaryBoard = workspace.dashboards.find(board => board.id === CUSTOM_DASHBOARD_ID) ?? workspace.dashboards[0];
+  const primaryCards = primaryBoard?.charts ?? [];
   const metadata = catalog?.metadata ?? null;
   const snapshotId = catalog?.id ?? '';
   const lensReviewState = useLensReviewState(snapshotId);
@@ -286,7 +289,9 @@ export function App() {
         onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
-        onExportWorkspace={() => exportWorkspaceJson(workspace)}
+        onExportWorkspace={() => void readWorkspaceForExport().then(exportWorkspaceJson).catch(error => {
+          alert(error instanceof Error ? error.message : 'Could not export the workspace.');
+        })}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
         cloudConfigured={cloud.isConfigured}
         cloudDisconnecting={cloud.disconnecting}
@@ -453,11 +458,13 @@ export function App() {
                     filters={filters}
                     theme={resolvedTheme}
                     config={navigation.explorer}
-                    edited={routing.isExplorerEdited(workspace.savedCharts)}
+                    edited={routing.isExplorerEdited(primaryCards)}
                     onLoadPreset={handleOpenInExplorer}
                     onChangeConfig={explorer => navigate({ explorer })}
                     onSaveChart={async chart => {
-                      const saved = await updatePreferences({ savedCharts: charts => [...charts, chart] });
+                      const saved = await updatePreferences({ dashboard: primaryBoard
+                        ? { type: 'add-card', boardId: primaryBoard.id, card: chart }
+                        : { type: 'create', board: createDashboard('Custom Board', undefined, [chart]) } });
                       if (saved) routing.markExplorerSaved(navigation.explorer);
                       return saved;
                     }}
@@ -466,10 +473,12 @@ export function App() {
                 {activeTab === 'custom' && (
                   <CustomDashboardView
                     onCrossFilter={handleCrossFilter}
-                    charts={workspace.savedCharts}
+                    charts={primaryCards}
                     filters={filters}
                     theme={resolvedTheme}
-                    onUpdateCharts={(savedCharts, targetId) => updatePreferences({ savedCharts, targetId })}
+                    onUpdateCharts={(update, targetId) => primaryBoard && updatePreferences({
+                      dashboard: { type: 'edit-cards', boardId: primaryBoard.id, update, targetId },
+                    })}
                     onEditInExplorer={handleOpenInExplorer}
                   />
                 )}
@@ -539,7 +548,7 @@ export function App() {
           onClose={() => setCloudDialog(null)}
           cloud={cloud}
           catalog={catalog}
-          workspace={workspace}
+          readWorkspaceForExport={readWorkspaceForExport}
           busy={operation !== null}
           onLoadSnapshotFile={async (file, connection) => {
             try {

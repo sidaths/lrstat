@@ -206,9 +206,9 @@ it.each(['develop_actions', 'export_events'] as const)('restores activity median
   expect(restored.state.explorer.median).toBe('x');
   expect(selectChartView(restored.state.explorer, 0).median).toBe('off');
   const workspace = createDefaultWorkspace();
-  const board = { ...workspace, savedCharts: [{ ...workspace.savedCharts[0], config: comparison }] };
-  expect(restoreWorkspace(board).savedCharts[0].config).toEqual(comparison);
-  expect(parseWorkspaceImport(JSON.stringify(board), workspace).savedCharts[0].config).toEqual(comparison);
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config: comparison }] }] };
+  expect(restoreWorkspace(board).dashboards[0].charts[0].config).toEqual(comparison);
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts[0].config).toEqual(comparison);
   expect(editExplorer(comparison, { sortOrder: 'metric_desc' }).median).toBeUndefined();
 });
 
@@ -276,10 +276,10 @@ it('keeps the event and tool in board views and links, and clears incompatible c
     metric: 'develop_actions', developTool: 'clarity', xDim: 'year', yDim: 'capture_year',
   });
   const workspace = createDefaultWorkspace();
-  const saved = { ...workspace.savedCharts[0], config: views };
-  const board = { ...workspace, savedCharts: [saved] };
-  expect(restoreWorkspace(board).savedCharts).toEqual([saved]);
-  expect(parseWorkspaceImport(JSON.stringify(board), workspace).savedCharts).toEqual([saved]);
+  const saved = { ...workspace.dashboards[0].charts[0], config: views };
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [saved] }] };
+  expect(restoreWorkspace(board).dashboards[0].charts).toEqual([saved]);
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts).toEqual([saved]);
   expect(parseUrlState('#/explorer?e.m=develop_actions&e.tool=some%20label').warning).toBe(true);
   expect(() => parseWorkspaceImport(JSON.stringify(board).replace('"clarity"', '"invalid!"'), workspace))
     .toThrow('Invalid or duplicate saved chart');
@@ -367,9 +367,9 @@ it('normalizes tool comparisons and persists them in independent views and links
   expect(parseUrlState('#/explorer?e.m=develop_actions&e.tools=masking,mask_sky').warning).toBe(true);
   expect(parseUrlState('#/explorer?e.m=develop_actions&e.tools=clarity,invalid!').warning).toBe(true);
   const workspace = createDefaultWorkspace();
-  const board = { ...workspace, savedCharts: [{ ...workspace.savedCharts[0], config: alternate }] };
-  expect(restoreWorkspace(board).savedCharts).toEqual(board.savedCharts);
-  expect(parseWorkspaceImport(JSON.stringify(board), workspace).savedCharts).toEqual(board.savedCharts);
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config: alternate }] }] };
+  expect(restoreWorkspace(board).dashboards[0].charts).toEqual(board.dashboards[0].charts);
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts).toEqual(board.dashboards[0].charts);
   expect(() => parseWorkspaceImport(JSON.stringify(board).replace('"clarity","texture"', '"masking","mask_sky"'), workspace))
     .toThrow('Invalid or duplicate saved chart');
   expect(editExplorer(line, { metric: 'export_events' }).developTools).toBeUndefined();
@@ -484,9 +484,9 @@ it('stores each activity range on its own view and excludes private ranges from 
   expect(formatViewLinkHash(state)).not.toMatch(/2024-01-01|2022-01-02/);
   expect(formatViewLinkHash(state, true)).toBe(hash);
   const workspace = createDefaultWorkspace();
-  const board = { ...workspace, savedCharts: [{ ...workspace.savedCharts[0], config }] };
-  expect(parseWorkspaceImport(JSON.stringify(board), workspace).savedCharts[0].config).toEqual(config);
-  expect(restoreWorkspace(board).savedCharts[0].config).toEqual(config);
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config }] }] };
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts[0].config).toEqual(config);
+  expect(restoreWorkspace(board).dashboards[0].charts[0].config).toEqual(config);
   for (const invalid of ['2024-02-30', '2023-13-01', '2024-12-12junk']) {
     expect(parseUrlState(hash.replace('2024-01-01', invalid)).warning).toBe(true);
     expect(() => parseWorkspaceImport(JSON.stringify(board).replace('2024-01-01', invalid), workspace))

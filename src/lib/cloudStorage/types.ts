@@ -36,6 +36,7 @@ export interface CloudWorkspaceItem extends CloudFileVersion {
   modifiedTime: string;
   workspaceName: string;
   workspaceVersion?: number;
+  dashboardCount?: number;
   savedChartsCount?: number;
   lensProfilesCount?: number;
 }

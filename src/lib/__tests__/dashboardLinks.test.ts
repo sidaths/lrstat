@@ -54,8 +54,8 @@ it('round-trips scatter and map views in one workspace without retaining stale c
   ], 2);
   const current = createDefaultWorkspace();
   const load = (config: unknown) => parseWorkspaceImport(JSON.stringify({
-    savedCharts: [{ ...current.savedCharts[0], config }],
-  }), current).savedCharts[0].config;
+    savedCharts: [{ ...current.dashboards[0].charts[0], config }],
+  }), current).dashboards[0].charts[0].config;
   expect(load(mixed)).toEqual(mixed);
   const scatter = selectChartView(mixed, 1);
   expect(explorerPanelKey(load(scatter))).toBe(explorerPanelKey(mixed));

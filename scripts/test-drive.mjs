@@ -415,7 +415,7 @@ test('a stale workspace response from another tab cannot replace persisted setti
   await page.waitForFunction(key => !!localStorage.getItem(key), workspaceKey);
   const storage = () => page.evaluate(key => localStorage.getItem(key), workspaceKey);
   const before = await storage();
-  assert.ok(JSON.parse(before).savedCharts.length);
+  assert.ok(JSON.parse(before).dashboards[0].charts.length);
   await openDrive(page);
   await showWorkspaces(page);
   await page.getByRole('button', { name: 'Load', exact: true }).click();
@@ -621,7 +621,14 @@ test('Replace and Trash detect changes and content replacement preserves a Drive
   await page.getByText(/Updated workspace "Renamed outside LRStat"/).waitFor();
   const [patch] = requests.filter(request => request.method === 'PATCH');
   assert.ok(patch);
-  assert.doesNotMatch(patch.body, /"name":|"workspaceName":/);
+  const [boundary] = patch.body.split('\r\n', 1);
+  const [, rawMetadata, rawWorkspace] = patch.body.split(boundary);
+  const metadata = JSON.parse(rawMetadata.split('\r\n\r\n')[1]);
+  const workspace = JSON.parse(rawWorkspace.split('\r\n\r\n')[1]);
+  assert.equal(Object.hasOwn(metadata, 'name'), false);
+  assert.equal(Object.hasOwn(metadata.appProperties, 'workspaceName'), false);
+  assert.equal(workspace.version, 5);
+  assert.deepEqual(workspace.dashboards.map(board => board.name), ['Custom Board']);
 });
 
 async function openLocalSnapshot(page) {
@@ -816,7 +823,7 @@ test('a workspace download already preparing cleanup cannot publish after an acc
   });
   const storage = () => other.evaluate(key => localStorage.getItem(key), workspaceKey);
   const before = await storage();
-  assert.ok(JSON.parse(before).savedCharts.length);
+  assert.ok(JSON.parse(before).dashboards[0].charts.length);
   await openDrive(page);
   await showWorkspaces(page);
   await page.getByRole('button', { name: 'Load', exact: true }).click();
@@ -1043,4 +1050,77 @@ test('open dialogs distinguish an expired session from a successful empty list',
     await dialog.getByRole('tab', { name: 'Snapshots', exact: true, selected: true }).waitFor();
     assert.equal(await dialog.locator('.cloud-empty, .cloud-item, .cloud-dialog-account').count(), 0);
   }
+});
+
+test('Drive loads v4 and round-trips v5 dashboards, page choices and chart counts', { timeout: 35_000 }, async t => {
+  const { tab, mock } = await setup(t);
+  const witness = await tab('/mock-session');
+  await seed(witness, 'A');
+  const page = await tab();
+  const local = () => witness.evaluate(key => JSON.parse(localStorage.getItem(key)), workspaceKey);
+  await page.waitForFunction(key => !!localStorage.getItem(key), workspaceKey);
+  const defaults = await local();
+  const [custom] = defaults.dashboards;
+  const legacy = workspaceFile('Previous version');
+  const future = { ...workspaceFile('Future format'), appProperties: { workspaceVersion: '6' } };
+  const legacyConfig = {
+    version: 4, theme: 'dark', cleanupRules: defaults.cleanupRules,
+    savedCharts: [], savedSelections: [{ id: 'years', name: 'Travel year', filterKey: 'y=2023' }],
+  };
+  let uploaded;
+  let modern;
+  const reply = mock.reply;
+  mock.reply = async (route, url, token, method) => {
+    if (url.searchParams.get('q')?.includes("'workspace'")) {
+      return route.fulfill({ json: { files: [legacy, future, ...(modern ? [modern] : [])] } });
+    }
+    if (url.pathname.endsWith('/Previous%20version')) {
+      return route.fulfill({ json: url.searchParams.has('alt') ? legacyConfig : legacy });
+    }
+    if (url.searchParams.get('uploadType') === 'multipart' && method === 'POST') {
+      const boundary = route.request().headers()['content-type'].split('boundary=')[1];
+      const [, metadata, body] = route.request().postData().split('--' + boundary);
+      const { appProperties } = JSON.parse(metadata.split('\r\n\r\n')[1]);
+      uploaded = JSON.parse(body.split('\r\n\r\n')[1]);
+      modern = { ...workspaceFile('Dashboard backup'), appProperties };
+      return route.fulfill({ json: modern });
+    }
+    if (url.pathname.endsWith('/Dashboard%20backup')) {
+      return route.fulfill({ json: url.searchParams.has('alt') ? uploaded : modern });
+    }
+    return reply(route, url, token, method);
+  };
+
+  async function load(name) {
+    const row = page.getByRole('listitem').filter({ hasText: name });
+    await row.getByRole('button', { name: 'Load', exact: true }).click();
+    await page.getByText('Loaded workspace "' + name + '" into this browser.', { exact: true }).waitFor();
+  }
+
+  await openDrive(page);
+  await showWorkspaces(page);
+  await load('Previous version');
+  const converted = await local();
+  assert.equal(converted.version, 5);
+  assert.equal(converted.theme, 'dark');
+  assert.deepEqual(converted.dashboards, [{ ...custom, charts: [] }]);
+  assert.deepEqual(converted.savedSelections, legacyConfig.savedSelections);
+  const board = { id: 'board-travel-photos', name: 'Travel Photos', icon: 'camera', charts: custom.charts };
+  const latest = {
+    ...converted, dashboards: [...converted.dashboards, board],
+    dashboardNavigation: { order: [board.id, ...converted.dashboardNavigation.order], home: board.id, hidden: ['gear'] },
+  };
+  await witness.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [workspaceKey, latest]);
+  await page.getByRole('button', { name: 'Save workspace', exact: true }).click();
+  await page.getByText('Saved workspace "Dashboard backup" in Google Drive.', { exact: true }).waitFor();
+  assert.deepEqual(uploaded, latest);
+  const row = page.getByRole('listitem').filter({ hasText: 'Dashboard backup' });
+  await row.getByText('2 dashboards', { exact: true }).waitFor();
+  await row.getByText('2 charts', { exact: true }).waitFor();
+  const futureRow = page.getByRole('listitem').filter({ hasText: 'Future format' });
+  assert.equal(await futureRow.getByRole('button', { name: 'Replace', exact: true }).count(), 0);
+
+  await load('Previous version');
+  await load('Dashboard backup');
+  assert.deepEqual(await local(), latest);
 });

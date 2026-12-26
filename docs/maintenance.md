@@ -58,6 +58,30 @@ explain which results are safe to reuse.
    known Canon photos from a year containing five photos. Exercise extra
    populations, missing values or non-additive behavior separately.
 
+## Dashboard workspace
+
+Workspace v5 keeps ordered `dashboards` and separate `dashboardNavigation`
+in the same local settings record. Board and card IDs survive renames and
+moves. Copies get new IDs. Older chart lists migrate to `custom` in the
+[workspace store](../src/lib/workspaceStore.ts), including empty lists and
+earlier card migrations. The first durable save writes the new format.
+Cleanup rule compatibility starts at version 4. The workspace version is
+independent of the Parquet snapshot schema.
+
+For partial imports, omitted sections keep their current values. An older
+chart list only changes the original Custom Board. If that board was
+deleted, the import recreates it under a unique name. An import is rejected
+if a legacy card already belongs to another board.
+
+[Workspace publication](../src/lib/workspacePublication.ts) rereads the
+latest saved record under the lock. Board actions apply to current IDs,
+guard captured edit targets, and save card transfers in one write. Other
+tabs pick up changes to dashboards and navigation. Local and Drive exports
+read the latest locked workspace. Recovery keeps the original bytes until
+an explicit save and exports the staged edits while the temporary catalog
+is open. Run the workspace cases in `scripts/test-catalog.mjs` and
+`scripts/test-drive.mjs` with Chrome to exercise those paths.
+
 ## Dashboard views and maps
 
 Define related dashboard analyses together and pack them with

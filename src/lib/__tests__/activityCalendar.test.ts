@@ -333,10 +333,10 @@ it('restores saved Calendar breakdowns from both views and rejects invalid impor
     colorScale: 'linear',
   });
   const config = editExplorer(addChartView(main), { calendarBreakdowns: { develop: 'camera' } });
-  const saved = { ...current.savedCharts[0], config };
-  const workspace = { ...current, savedCharts: [saved] };
-  expect(restoreWorkspace(workspace).savedCharts).toEqual([saved]);
-  expect(parseWorkspaceImport(JSON.stringify(workspace), current).savedCharts).toEqual([saved]);
+  const saved = { ...current.dashboards[0].charts[0], config };
+  const workspace = { ...current, dashboards: [{ ...current.dashboards[0], charts: [saved] }] };
+  expect(restoreWorkspace(workspace).dashboards[0].charts).toEqual([saved]);
+  expect(parseWorkspaceImport(JSON.stringify(workspace), current).dashboards[0].charts).toEqual([saved]);
   for (const patch of [
     { calendarPeriod: '2024-13' }, { calendarBreakdowns: null }, { calendarBreakdowns: ['camera'] },
     { calendarBreakdowns: { capture: 'country' } }, { calendarBreakdowns: { captures: 'develop_tool' } },
@@ -349,7 +349,7 @@ it('restores saved Calendar breakdowns from both views and rejects invalid impor
 
 it('migrates a saved legacy breakdown in each view independently', () => {
   const current = createDefaultWorkspace();
-  const card = current.savedCharts[0];
+  const card = current.dashboards[0].charts[0];
   const calendar = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar' as const };
   const config = {
     ...calendar, calendarBreakdown: 'lens',
@@ -358,9 +358,9 @@ it('migrates a saved legacy breakdown in each view independently', () => {
       { ...calendar, calendarMetric: 'develop' as const, calendarBreakdown: 'auto' },
     ] },
   };
-  const workspace = { ...current, savedCharts: [{ ...card, config }] };
+  const workspace = { ...current, dashboards: [{ ...current.dashboards[0], charts: [{ ...card, config }] }] };
   for (const loaded of [restoreWorkspace(workspace), parseWorkspaceImport(JSON.stringify(workspace), current)]) {
-    const restored = loaded.savedCharts[0].config;
+    const restored = loaded.dashboards[0].charts[0].config;
     expect(restored.calendarBreakdowns).toEqual({ captures: 'lens' });
     expect(restored).not.toHaveProperty('calendarBreakdown');
     expect(selectChartView(restored, 1).calendarBreakdowns).toEqual({ exports: 'camera' });

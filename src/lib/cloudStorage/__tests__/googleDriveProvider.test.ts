@@ -261,6 +261,7 @@ describe('GoogleDriveProvider', () => {
               appProperties: {
                 lrstatKind: 'workspace',
                 workspaceName: 'Travel Rules',
+                dashboardCount: '2',
                 savedChartsCount: '4',
                 lensProfilesCount: '2',
               },
@@ -301,6 +302,7 @@ describe('GoogleDriveProvider', () => {
     expect(workspaces[0]).toMatchObject({
       id: 'ws-1',
       workspaceName: 'Travel',
+      dashboardCount: 2,
       savedChartsCount: 4,
       lensProfilesCount: 2,
     });
@@ -466,7 +468,12 @@ describe('GoogleDriveProvider', () => {
 
     const { revoke } = installMockGis({ access_token: 'tok-ws', expires_in: 3600 });
     const config: WorkspaceConfig = createDefaultWorkspace();
+    config.dashboards.push({ id: 'board-studio', name: 'Studio', icon: 'camera', charts: [
+      { ...config.dashboards[0].charts[0], id: 'another-card' },
+    ] });
+    config.dashboardNavigation.order.unshift('board-studio');
     let fail401 = false;
+    let future = false;
 
     const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       if (fail401) {
@@ -480,6 +487,7 @@ describe('GoogleDriveProvider', () => {
         expect(method).toBe('PATCH');
         expect(String(init?.body)).not.toContain('"name":"Studio.lrstat-workspace"');
         expect(String(init?.body)).not.toContain('"workspaceName":"Studio"');
+        expect(String(init?.body)).toContain('"workspaceVersion":"5","dashboardCount":"2","savedChartsCount":"3"');
         return new Response(
           JSON.stringify({
             id: 'ws-9',
@@ -492,7 +500,9 @@ describe('GoogleDriveProvider', () => {
         );
       }
       if (method === 'GET' && href.includes('/files/ws-9?fields=')) {
-        return new Response(JSON.stringify({ id: 'ws-9', name: 'Studio.lrstat-workspace', version: '7' }));
+        return new Response(JSON.stringify({ id: 'ws-9', name: 'Studio.lrstat-workspace', version: '7',
+          appProperties: { workspaceVersion: future ? '6' : '4' },
+        }));
       }
       if (method === 'PATCH' && href.endsWith('/files/ws-9?fields=id,trashed')) {
         expect(init?.body).toBe(JSON.stringify({ trashed: true }));
@@ -515,6 +525,11 @@ describe('GoogleDriveProvider', () => {
       replace: { id: 'ws-9', version: '7' },
     });
     expect(saved.workspaceName).toBe('Studio');
+
+    future = true;
+    await expect(provider.saveWorkspace({ name: 'Studio', config, replace: { id: 'ws-9', version: '7' } }))
+      .rejects.toThrow(/newer version/);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('uploadType=multipart'))).toHaveLength(1);
 
     await provider.deleteFile({ id: 'ws-9', version: '7' });
 
