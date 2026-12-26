@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { pointerOutsideDialog } from '../lib/useModalDialog';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   BarChart3, BarChartHorizontal, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
   ChartScatter, Earth, Grid2x2, Layers, PieChart, Search, Table2, TrendingUp, X,
@@ -45,12 +46,6 @@ interface ExplorerPresetsProps {
   editingCard?: boolean;
   onLoad: (config: ExplorerChartConfig, keepCard?: boolean) => void;
   onViewChart: () => void;
-}
-
-function outside(event: PointerEvent<HTMLDialogElement>) {
-  const bounds = event.currentTarget.getBoundingClientRect();
-  return event.clientX < bounds.left || event.clientX > bounds.right ||
-    event.clientY < bounds.top || event.clientY > bounds.bottom;
 }
 
 export function ExplorerPresets({ presets, recordedTools, active, unsaved, editingCard, onLoad, onViewChart }: ExplorerPresetsProps) {
@@ -198,8 +193,8 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, editi
         <dialog ref={dialog} className="import-dialog preset-confirm" aria-labelledby="preset-confirm-title"
           aria-describedby="preset-confirm-detail" {...({ closedby: 'any' } as Record<string, string>)}
           onClose={() => setPending(undefined)}
-          onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(e); }}
-          onPointerUp={e => { if (pressedOutside.current && outside(e)) e.currentTarget.close(); }}>
+          onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && pointerOutsideDialog(e.currentTarget, e); }}
+          onPointerUp={e => { if (pressedOutside.current && pointerOutsideDialog(e.currentTarget, e)) e.currentTarget.close(); }}>
           <div className="dialog-body">
             <div className="dialog-header"><h1 id="preset-confirm-title">{unsaved ? 'Replace unsaved chart?' : 'Use this preset?'}</h1></div>
             <p id="preset-confirm-detail">

@@ -1,3 +1,4 @@
+import { useModalDialog } from '../lib/useModalDialog';
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileSpreadsheet, Loader2, ShieldCheck, Upload, X } from 'lucide-react';
 import type { IngestProgress } from '../types/photo';
@@ -56,48 +57,7 @@ export function ImportDialog({
     return () => window.clearTimeout(timer);
   }, [open, busy, progress]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  // Fallback light-dismiss for browsers without `closedBy` on HTMLDialogElement
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
-
-    const outside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const onDown = (e: PointerEvent) => {
-      pressedOutside = outside(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      if (!busy && pressedOutside && outside(e)) {
-        dialog.close();
-      }
-    };
-
-    dialog.addEventListener('pointerdown', onDown);
-    dialog.addEventListener('pointerup', onUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', onDown);
-      dialog.removeEventListener('pointerup', onUp);
-    };
-  }, [busy]);
+  useModalDialog(dialogRef, open, !busy);
 
   const handleFile = async (file: File | undefined) => {
     if (!file || busy) return;

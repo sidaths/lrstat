@@ -545,6 +545,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
     page.on('worker', worker => {
       if (worker.url().includes('lrcatWorker')) scans.push(worker.url());
     });
+    if (path === catalog && !recover) {
+      await page.addInitScript(() => { delete HTMLDialogElement.prototype.closedBy; });
+    }
     await page.goto(origin);
     if (recover) {
       await page.locator('.welcome-actions').waitFor();
@@ -579,6 +582,13 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
         page.waitForFunction(() => typeof window.resumeScan === 'function'),
       ]);
       assert.equal(await dialog.locator('[aria-current="step"]').innerText(), 'Opening Lightroom catalog');
+      await dialog.evaluate(el => {
+        const { left, top } = el.getBoundingClientRect();
+        for (const type of ['pointerdown', 'pointerup']) {
+          el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: left - 1, clientY: top }));
+        }
+      });
+      assert.equal(await dialog.isVisible(), true, 'an active import ignores backdrop dismissal');
       const desktop = page.viewportSize();
       await page.setViewportSize({ width: 375, height: 720 });
       const sampleProgress = {

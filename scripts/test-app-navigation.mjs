@@ -314,6 +314,41 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await trigger.and(page.locator(':focus')).waitFor();
 });
 
+test('the modal dismissal fallback checks both pointer endpoints and returns focus', async t => {
+  const page = await start(t, '');
+  await page.addInitScript(() => { delete HTMLDialogElement.prototype.closedBy; });
+  await page.reload();
+  const outsideGesture = (dialog, startOutside, endOutside) => dialog.evaluate((el, endpoints) => {
+    const { left, top } = el.getBoundingClientRect();
+    for (const [index, event] of ['pointerdown', 'pointerup'].entries()) {
+      el.dispatchEvent(new PointerEvent(event, {
+        bubbles: true, clientX: left + (endpoints[index] ? -1 : 1), clientY: top + 1,
+      }));
+    }
+  }, [startOutside, endOutside]);
+  const dismiss = async (dialog, focus) => {
+    await dialog.waitFor();
+    await outsideGesture(dialog, true, false);
+    assert.equal(await dialog.isVisible(), true);
+    await outsideGesture(dialog, false, true);
+    assert.equal(await dialog.isVisible(), true);
+    await outsideGesture(dialog, true, true);
+    await dialog.waitFor({ state: 'hidden' });
+    await focus.and(page.locator(':focus')).waitFor();
+  };
+
+  const importButton = button(page, 'Import .lrcat or Open .lrstat');
+  await importButton.press('Enter');
+  await dismiss(page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' }), importButton);
+
+  await button(page, 'Try Sample Catalog').click();
+  await total(page, '3,415');
+  const more = button(page, 'More actions');
+  await more.press('Enter');
+  await page.getByRole('menuitem', { name: 'Catalog Info' }).press('Enter');
+  await dismiss(page.getByRole('dialog', { name: 'Catalog & Snapshot Info' }), more);
+});
+
 test('the mobile filter sheet contains focus and restores it on dismissal', async t => {
   const page = await start(t, '#/overview?sample=1');
   await page.setViewportSize({ width: 390, height: 844 });
