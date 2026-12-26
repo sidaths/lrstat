@@ -111,6 +111,10 @@ it('writes new selections against the latest workspace without replacing other s
     targetSelection: { ...previous, filterKey: 'y=2022' },
     savedSelections: current => current.filter(selection => selection.id !== previous.id),
   }, base, next.current)).toThrow(/another tab/);
+  expect(() => preferencePatch({
+    targetSelection: previous,
+    savedSelections: current => [...current.filter(item => item.id !== previous.id), previous],
+  }, base, { ...next.current, savedSelections: [added] })).toThrow(/another tab/);
 });
 
 it('keeps newer lens specifications on rule edits and protects them from stale lens Undo', () => {

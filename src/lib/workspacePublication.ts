@@ -24,8 +24,8 @@ export async function withWorkspaceLock<T>(action: () => T | Promise<T>): Promis
   return window.withWorkspaceLock(action);
 }
 
-function checkBase(expected: unknown, current: unknown) {
-  if (JSON.stringify(expected) !== JSON.stringify(current)) throw new Error(changed);
+function checkBase(expected: unknown, current: unknown, message = changed) {
+  if (JSON.stringify(expected) !== JSON.stringify(current)) throw new Error(message);
 }
 
 // Reuse chart configs across tab notifications and saves. Chart queries and
@@ -199,6 +199,7 @@ export type PreferenceUpdate = Pick<WorkspaceConfig, 'theme'> | {
 } | {
   savedSelections: (current: SavedSelection[]) => SavedSelection[];
   targetSelection?: SavedSelection;
+  onError?: (message: string) => void;
 };
 
 export function preferencePatch(update: PreferenceUpdate, base: WorkspaceConfig, current: WorkspaceConfig): Partial<WorkspaceConfig> {
@@ -207,7 +208,7 @@ export function preferencePatch(update: PreferenceUpdate, base: WorkspaceConfig,
     const selections = current.savedSelections ?? [];
     if (update.targetSelection) {
       const target = selections.find(selection => selection.id === update.targetSelection?.id);
-      if (target) checkBase(update.targetSelection, target);
+      checkBase(update.targetSelection, target, 'This saved filter changed in another tab. Review it before retrying.');
     }
     return { savedSelections: update.savedSelections(selections) };
   }

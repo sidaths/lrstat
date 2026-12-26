@@ -618,7 +618,7 @@ export function useCatalogSession(
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save the workspace.';
-      if ('dashboard' in update && update.onError) update.onError(message);
+      if ('onError' in update && update.onError) update.onError(message);
       else alert(message);
       return false;
     }

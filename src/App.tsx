@@ -820,7 +820,7 @@ export function App() {
         <controls.SavedFiltersDialog
           selections={workspace.savedSelections ?? []}
           currentFilters={filters}
-          onUpdate={(savedSelections, targetSelection) => updatePreferences({ savedSelections, targetSelection })}
+          onUpdate={(savedSelections, targetSelection, onError) => updatePreferences({ savedSelections, targetSelection, onError })}
           onApply={filters => navigate({ filters })}
           onClose={() => setSelectionDialog(null)}
         />

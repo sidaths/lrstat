@@ -139,7 +139,7 @@ open-ended range.
 
 Open **Saved filters** in the catalog filter bar to name and save the current
 filters. To reuse a set, choose it under **Load saved filters** and click
-**Apply filters**. On a phone, **Saved filters** is below the filter controls.
+**Apply filters**. Expand **Manage saved filters** to rename, replace with the current selection, reorder or remove the selected entry. On a phone, **Saved filters** is below the filter controls.
 
 To compare two sets on the open catalog, open **Compare** and choose them from
 the saved list. The comparison shows the matching population and separate pick
