@@ -30,7 +30,7 @@ import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind }
 import { catalogCheckboxSection, catalogRadioSection, resolveCatalogRadio } from './catalogSections';
 import { editPicker } from './editPicker';
 import { mediaPicker } from './mediaPicker';
-import { SearchableFilterDropdown } from './SearchableFilterDropdown';
+import { SearchableFilterDropdown, type DraftOptions } from './SearchableFilterDropdown';
 import {
   describeCameraSpecs, describeGear, describeLensSpecs, describeLocation, describeRating,
   PICK_OPTIONS, RATING_DEFAULT_SUMMARY,
@@ -576,19 +576,19 @@ export function GlobalFilterBar({
     filters.locationBounds,
   ]);
 
-  const loadLocationOptions = useCallback(async () => {
+  const loadLocationOptions = useCallback<() => Promise<DraftOptions>>(async () => {
     const cities = (await duckdbEngine.queryCityOptions(filters))
       .map(city => ({ ...city, label: city.value }));
-    return (draft: FilterDropdownValue) => ({
-      sections: locationSections.map(section => {
+    return (draft, base) => ({
+      sections: base.sections.map(section => {
         if (section.kind !== 'checkbox' && section.kind !== 'radio') return section;
         const options = section.id === 'cities' ? cities : section.options;
-        const current = (section.id === 'cities' || countsStatus === 'ready') &&
-          sectionCountsCurrent(section, draft, locationValue);
+        const current = (section.id === 'cities' || base.countsReady) &&
+          sectionCountsCurrent(section, draft, base.applied);
         return { ...section, options: current ? options : options.map(({ count, ...option }) => option) };
       }),
     });
-  }, [countsStatus, filters, locationSections, locationValue]);
+  }, [filters, revision]);
 
   const applyLocationDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const g = draft.gps;
@@ -660,11 +660,11 @@ export function GlobalFilterBar({
   }, [options.colorLabels, options.pickCounts, options.ratingCounts, showColors]);
 
   // Inline reset and the active summary work before opening the picker.
-  const ratingSections = [
+  const ratingSections = useMemo(() => [
     ...ratingCheckboxes,
     catalogCheckboxSection('keywords', 'Keywords', [], false),
     catalogRadioSection('collections', 'Collections', [], false),
-  ];
+  ], [ratingCheckboxes]);
 
   const ratingValue = useMemo<FilterDropdownValue>(() => {
     const hasMinimum = filters.ratings.length === 0 && filters.minRating > 0;
@@ -697,27 +697,30 @@ export function GlobalFilterBar({
     showColors,
   ]);
 
-  const loadRatingOptions = useCallback(async () => {
+  const loadRatingOptions = useCallback<() => Promise<DraftOptions>>(async () => {
     // Ratings and existing choices remain editable if the tag lists fail.
     const tags = await duckdbEngine.queryTagOptions(filters).catch(() => null);
-    return (draft: FilterDropdownValue) => {
+    return (draft, base) => {
       // The footer previews the whole draft. Suppress counts for a field
       // when a sibling changed since the options were queried.
-      const sections: FilterSectionConfig[] = ratingCheckboxes.map(section =>
-        countsStatus === 'ready' && sectionCountsCurrent(section, draft, ratingValue)
-          ? section
-          : { ...section, options: section.options.map(opt => ({ ...opt, count: undefined })) }
-      );
+      const sections = base.sections
+        .filter(section => section.id !== 'keywords' && section.id !== 'collections')
+        .map(section => {
+          if (section.kind !== 'checkbox' || (base.countsReady && sectionCountsCurrent(section, draft, base.applied))) {
+            return section;
+          }
+          return { ...section, options: section.options.map(opt => ({ ...opt, count: undefined })) };
+        });
       if (tags?.keywords.length || filters.keywords.length) {
         sections.push(catalogCheckboxSection(
           'keywords', 'Keywords', tags?.keywords ?? filters.keywords.map(value => ({ value })),
-          sectionCountsCurrent({ id: 'keywords' }, draft, ratingValue),
+          sectionCountsCurrent({ id: 'keywords' }, draft, base.applied),
         ));
       }
       if (tags?.collections.length || filters.collection) {
         sections.push(catalogRadioSection(
           'collections', 'Collections', tags?.collections ?? (filters.collection ? [{ value: filters.collection }] : []),
-          sectionCountsCurrent({ id: 'collections' }, draft, ratingValue),
+          sectionCountsCurrent({ id: 'collections' }, draft, base.applied),
         ));
       }
       return {
@@ -725,7 +728,7 @@ export function GlobalFilterBar({
         warning: tags ? undefined : 'Could not load keywords and collections. Reopen the filter to try again.',
       };
     };
-  }, [countsStatus, filters, ratingCheckboxes, ratingValue]);
+  }, [filters]);
 
   const applyRatingDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const stars = resolveCheckbox(draft.stars);

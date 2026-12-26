@@ -459,7 +459,7 @@ Single-style links open in Edit style. Older selections that combine
 styles and other types as alternatives stay together under **Edit Types
 (any match)** so restoring them preserves the original results.
 
-**Edit Types** groups adjustments by tool, including global Basic controls, Masks and Local Adjustments. An item can match any selected type across the groups. Search shows matching options in folded groups and accepts full labels such as “Local Exposure”.
+**Edit Types** groups adjustments by tool, including global Basic controls and Local Adjustments. **Masks** contains the option for any mask, manual mask types and **Unknown Mask Type**. **AI Masks** contains the option for any AI mask and known AI mask types. An item can match any selected type across the groups. Search shows matching options in folded groups and accepts full labels such as “Local Exposure”.
 
 Checkbox groups offer **All** before a search. It removes one field's
 restriction, including rows with no recorded value. Unticking the last
@@ -470,7 +470,7 @@ The picker offers no action to deliberately empty the whole result.
 Brands and models share the same inclusion rule, so clearing the final
 inclusion across both restores All. Explicit model exclusions stay in effect.
 
-Every named group in the global filter pickers can fold independently. When the picker opens, groups with more than 20 choices start folded. Count the full list before paging and skip unchecked zero-count choices already folded by the control below. Folded headings summarize selections, and search temporarily shows matches from any group. Clearing search restores the previous expansion state. Folding leaves the draft and applied filters intact.
+Every named group in the global filter pickers can fold independently. When the picker opens, groups with more than 20 choices start folded. Count the full list before paging and skip unchecked zero-count choices already folded by the control below. In a picker with several groups, scroll up past the first group to reveal **Collapse all** and **Expand all**. Their counts include nested groups. Folded headings summarize selections, and search temporarily shows matches from any group. Clearing search restores the previous expansion state. Folding leaves the draft and applied filters intact.
 
 When a checkbox list has matches, collapse groups of two or more unchecked zero-count options behind one control in its heading. Reveal them in their original positions so numerical ranges keep their order. Keep checked values, models included by a brand, and exclusions visible in the expanded group so each can be undone. Search always uses the full list.
 
@@ -540,14 +540,7 @@ Camera Models and Lenses each show the number of exclusions. Reopen the
 picker to undo an individual exclusion. Editing a draft leaves the applied
 summary unchanged.
 
-Collapsing the desktop panel leaves the applied summary, counts and
-Reset all available. Hide the extra filter controls with the pickers, but
-keep catalog warnings visible so an ineffective exclusion is still clear.
-Phones keep the active groups handy, or Dates and Camera Models by default.
-The two layouts remember their expansion choices separately while mounted.
-When changing layouts mid-edit, expand the destination so the picker stays
-attached to its button and keeps the draft. These choices leave the filter
-link and browser history untouched.
+Collapsing the desktop panel leaves the applied summary, counts and **Reset** available. Hide the extra filter controls with the pickers, but keep catalog warnings visible so an ineffective exclusion is still clear. Phones keep the active groups handy, or Dates and Camera Models by default. The two layouts remember their expansion choices separately while mounted. When changing layouts mid-edit, expand the destination so the picker stays attached to its button and keeps the draft. These choices leave the filter link and browser history untouched.
 
 Keep the pickers above the summary at every width. Pin the summary by
 default so active filters stay visible while browsing charts. Unpinning

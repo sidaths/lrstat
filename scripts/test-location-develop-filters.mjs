@@ -117,13 +117,18 @@ test('desktop Locations opens small groups and keeps large country and city list
   const offlineDisclosure = dialog.getByRole('button', { name: 'Offline Lookup', exact: true });
   const offline = dialog.getByRole('checkbox', { name: /^Include offline GPS countries/ });
   const search = dialog.getByRole('textbox', { name: 'Search locations options' });
+  const collapse = dialog.getByRole('button', { name: 'Collapse all 4 groups', exact: true });
+  const expand = dialog.getByRole('button', { name: 'Expand all 4 groups', exact: true });
+  const body = dialog.locator('.sfd-body');
   await trigger.press('Enter');
   await cities.waitFor();
-  const body = await dialog.locator('.sfd-body').boundingBox();
+  const bodyBounds = await body.boundingBox();
+  const collapseBounds = await collapse.boundingBox();
+  assert.ok(collapseBounds.y + collapseBounds.height <= bodyBounds.y);
   for (const disclosure of [countryDisclosure, cityDisclosure]) {
     assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
     const bounds = await disclosure.boundingBox();
-    assert.ok(bounds.y >= body.y && bounds.y + bounds.height <= body.y + body.height);
+    assert.ok(bounds.y >= bodyBounds.y && bounds.y + bounds.height <= bodyBounds.y + bodyBounds.height);
   }
   assert.equal(await countries.getByRole('checkbox').count(), 0);
   assert.equal(await cities.getByRole('checkbox').count(), 0);
@@ -133,6 +138,24 @@ test('desktop Locations opens small groups and keeps large country and city list
   assert.ok(await offline.isChecked());
 
   await search.press('Tab');
+  await collapse.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  for (const disclosure of [countryDisclosure, cityDisclosure, gpsDisclosure, offlineDisclosure]) {
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  }
+  const collapsedBody = await body.boundingBox();
+  const lastHeading = await offlineDisclosure.boundingBox();
+  assert.ok(lastHeading.y + lastHeading.height <= collapsedBody.y + collapsedBody.height);
+  const expandedByScroll = await expand.boundingBox();
+  assert.ok(expandedByScroll.y >= (await body.boundingBox()).y);
+  await page.keyboard.press('Tab');
+  await expand.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Space');
+  for (const disclosure of [countryDisclosure, cityDisclosure, gpsDisclosure, offlineDisclosure]) {
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  }
+  await collapse.click();
+  await expand.press('Tab');
   await countryDisclosure.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Space');
   assert.equal(await countryDisclosure.getAttribute('aria-expanded'), 'true');
@@ -155,9 +178,7 @@ test('desktop Locations opens small groups and keeps large country and city list
   assert.equal(await countryDisclosure.getAttribute('aria-expanded'), 'false');
   assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'true');
 
-  await gpsDisclosure.press('Enter');
   await gps.waitFor({ state: 'hidden' });
-  await offlineDisclosure.press('Enter');
   await offline.waitFor({ state: 'hidden' });
   await search.fill('Offline Lookup');
   await offlineDisclosure.waitFor({ state: 'hidden' });
@@ -169,6 +190,53 @@ test('desktop Locations opens small groups and keeps large country and city list
   await offlineDisclosure.press('Space');
   assert.ok(await offline.isChecked());
   assert.equal(await cityQueries(), 1);
+});
+
+test('Locations keeps bulk button focus when counts arrive after reopening', async t => {
+  const page = await openSample(t, 'overview?sample=1&country=Japan');
+  const trigger = page.locator('[data-filter-id="location"] .sfd-trigger');
+  const dialog = page.getByRole('dialog', { name: 'Locations filter' });
+  const search = dialog.getByRole('textbox', { name: 'Search locations options' });
+  const collapse = dialog.getByRole('button', { name: 'Collapse all 4 groups', exact: true });
+  const gps = dialog.getByRole('radio', { name: /^Any GPS status \d/ });
+  const focus = page.locator(':focus');
+  await page.locator('.filter-summary-count').filter({ hasText: /^418 of/ }).waitFor();
+  await trigger.click();
+  await search.fill('Tokyo');
+  await dialog.getByRole('checkbox', { name: /^Tokyo\b/ }).check();
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const queryFilters = duckdbEngine.queryFilterOptions.bind(duckdbEngine);
+    const queryCities = duckdbEngine.queryCityOptions.bind(duckdbEngine);
+    window.linkedCityReads = 0;
+    duckdbEngine.queryCityOptions = filters => {
+      window.linkedCityReads++;
+      return queryCities(filters);
+    };
+    duckdbEngine.queryFilterOptions = async filters => {
+      const options = await queryFilters(filters);
+      await new Promise(resolve => { window.releaseFilterCounts = resolve; });
+      return options;
+    };
+  });
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.waitForURL(url => url.hash.endsWith('country=Japan&city=Tokyo'));
+  await page.waitForFunction(() => typeof window.releaseFilterCounts === 'function');
+  await trigger.press('Enter');
+  await collapse.waitFor();
+  await search.press('Tab');
+  await collapse.and(focus).waitFor();
+  const bodyScroll = () => dialog.locator('.sfd-body').evaluate(body => body.scrollTop);
+  const revealedScroll = await bodyScroll();
+  assert.equal(await gps.count(), 0);
+
+  await page.evaluate(() => window.releaseFilterCounts());
+  await gps.waitFor();
+  assert.equal(await page.evaluate(() => window.linkedCityReads), 1);
+  assert.equal(await collapse.and(focus).count(), 1);
+  assert.equal(await bodyScroll(), revealedScroll);
+  await page.keyboard.press('Space');
+  assert.equal(await dialog.locator('.sfd-section-disclosure[aria-expanded="false"]').count(), 4);
 });
 
 test('Develop tile clicks narrow the displayed population and can be cleared in Edits', async t => {

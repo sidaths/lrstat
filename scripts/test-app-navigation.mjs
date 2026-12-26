@@ -418,7 +418,8 @@ test('clearing a populated filter search keeps the pending selection', async t =
   await search.and(page.locator(':focus')).waitFor();
   assert.equal(await search.inputValue(), '');
   assert.equal(await canon.isChecked(), true);
-  assert.equal(await picker.locator('.sfd-body').evaluate(body => body.scrollTop), 0);
+  assert.ok(await picker.locator('.sfd-body').evaluate(body =>
+    body.scrollTop === body.querySelector('.sfd-group-actions').offsetHeight));
   await picker.getByRole('button', { name: 'Apply', exact: true }).click();
   assert.match(hash(page), /cbrand=Canon/);
 });
@@ -5877,6 +5878,72 @@ for (const width of [320, 1440]) {
     await total(page, brushCount);
   });
 }
+
+test('phone Edits bulk disclosures collapse and expand nested groups without changing the draft', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 840 });
+  await total(page, '3,415');
+  await button(page, 'Show filters').tap();
+  const trigger = button(page, 'Edits: All edits');
+  await trigger.tap();
+  const picker = page.getByRole('dialog', { name: 'Edits filter' });
+  const types = picker.getByRole('group', { name: 'Edit Types', exact: true });
+  const local = types.getByRole('group', { name: 'Local Adjustments', exact: true });
+  const localDisclosure = button(local, 'Local Adjustments');
+  const basic = types.getByRole('group', { name: 'Basic (Global)', exact: true });
+  const exposure = basic.getByRole('checkbox', { name: /^Global Exposure(?: |$)/ });
+  const body = picker.locator('.sfd-body');
+  const atOptions = () => body.evaluate(body => {
+    const actions = body.querySelector('.sfd-group-actions');
+    return actions && body.scrollTop === actions.offsetHeight;
+  });
+  assert.equal(await atOptions(), true);
+  assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
+  await exposure.check();
+  const count = picker.locator('.sfd-footer-meta');
+  await count.filter({ hasText: /\d matching/ }).waitFor();
+  const matching = await count.innerText();
+
+  // Drag down to reveal the row above the first group using a touch gesture.
+  const { x, y, width } = await body.boundingBox();
+  const client = await page.context().newCDPSession(page);
+  await client.send('Input.synthesizeScrollGesture', {
+    x: Math.round(x + width / 2), y: Math.round(y + 48), yDistance: 800, gestureSourceType: 'touch',
+  });
+  assert.equal(await body.evaluate(body => body.scrollTop), 0);
+  const collapse = picker.getByRole('button', { name: /^Collapse all \d+ groups$/ });
+  const expand = picker.getByRole('button', { name: /^Expand all \d+ groups$/ });
+  await collapse.tap();
+  const typesDisclosure = button(types, 'Edit Types');
+  assert.equal(await typesDisclosure.getAttribute('aria-expanded'), 'false');
+  assert.equal(await typesDisclosure.locator('.sfd-count').innerText(), 'Exposure');
+  assert.equal(await count.innerText(), matching);
+  assert.ok(await body.evaluate(el => el.scrollHeight === el.clientHeight));
+  const collapsedBounds = await body.boundingBox();
+  const lastHeading = await typesDisclosure.boundingBox();
+  assert.ok(lastHeading.y + lastHeading.height <= collapsedBounds.y + collapsedBounds.height);
+  await expand.tap();
+  const disclosures = picker.locator('.sfd-section-disclosure');
+  assert.equal(await disclosures.count(), Number((await expand.innerText()).match(/\d+/)[0]));
+  assert.equal(await disclosures.and(page.locator('[aria-expanded="false"]')).count(), 0);
+  assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await exposure.isChecked(), true);
+
+  await collapse.tap();
+  await picker.getByRole('textbox', { name: 'Search edits options' }).fill('exposure');
+  await exposure.waitFor();
+  assert.equal(await expand.count(), 0);
+  assert.equal(await exposure.isChecked(), true);
+  await button(picker, 'Clear search').tap();
+  assert.equal(await atOptions(), true);
+  assert.equal(await typesDisclosure.getAttribute('aria-expanded'), 'false');
+  await button(picker, 'Cancel').tap();
+  await trigger.tap();
+  assert.equal(await atOptions(), true);
+  assert.equal(await typesDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await exposure.isChecked(), false);
+  assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
+});
 
 test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.xtop=3' +

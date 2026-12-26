@@ -112,12 +112,16 @@ workspace** and load it the same way.
 
 Choose one or more shoots under **Media → Shoots / Folders**. To filter videos by extension, choose **Videos only** or **Photos + Videos** and select formats such as MP4 or MOV. **Ratings & Tags** lets you select several keywords along with a collection, ratings, flags and color labels. An item can match any selected keyword and any selected shoot. Search finds names beyond the first page. Selections from Travel and Culling appear in the same filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
 
+In a picker with several groups, scroll up past the first group to reveal **Collapse all** and **Expand all**. Each action shows how many groups it controls.
+
 In **Lens Specs**, select one or more **Primary Focal Class (35mm equiv.)**
 ranges to match the settings used for each shot. Gear chart clicks select
 the same ranges. Undo model exclusions in **Camera Models** or **Lenses**.
 Under **Edits → Edit style**, select **HDR Edit** or **B&W**.
 Checking both requires both styles. **Media → Include invalid dates**
 includes missing capture dates and suspected video clock resets.
+
+**Edits → Edit Types** has separate **Masks** and **AI Masks** groups. Choose a specific mask type or the broader **Masks** or **AI Masks** option.
 
 In **Dates**, open the calendar and choose a start and end day. Choose
 the same day twice for a single day. Use the arrows to move between months,
@@ -132,15 +136,9 @@ Use the keyboard button to type a date such as `2024-02-15` or a range
 such as `2024-02-15..2024-03-03`. Leave either side of `..` empty for an
 open-ended range.
 
-Open **Saved filters** in the catalog filter bar to name and save the current
-filters. To reuse a set, choose it under **Load saved filters** and click
-**Apply filters**. Expand **Manage saved filters** to rename, replace with the current selection, reorder or remove the selected entry. On a phone, **Saved filters** is below the filter controls.
+Choose **Saved** in the catalog filter bar to open the **Saved filters** dialog and save the current filters by name. On a phone, use the bookmark icon. To reuse a set, choose it under **Load saved filters** and click **Apply filters**. Expand **Manage saved filters** to rename, replace with the current selection, reorder or remove the selected entry.
 
-To compare two sets on the open catalog, open **Compare** and choose them from
-the saved list. The comparison shows the matching population and separate pick
-and rating counts and rates. You can apply either selection from Compare.
-Workspace exports include saved filters, which can contain private labels or
-coordinates.
+To compare two sets on the open catalog, choose **Compare** or the side-by-side columns icon on a phone, then choose the sets from the saved list. The comparison shows the matching population and separate pick and rating counts and rates. You can apply either selection from Compare. Workspace exports include saved filters, which can contain private labels or coordinates.
 
 ### Organise dashboards
 
