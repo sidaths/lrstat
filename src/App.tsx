@@ -485,6 +485,7 @@ export function App() {
                       snapshotId, profiles: workspace.lensProfiles ?? [], lensReceipt: session.lensReceipt,
                       specifications: workspace.lensSpecs ?? [], onChangeSpecs: session.changeLensSpecs,
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
+                      scanAt: catalog?.scanAt, itemCount: metadata.totalRows,
                       ...lensReviewState,
                     }}
                     onChangeRules={session.changeRules}

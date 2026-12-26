@@ -25,6 +25,8 @@ export interface LensReviewProps {
   state: LensReviewState;
   updateState: (patch: Partial<LensReviewState>) => void;
   defaultName: string;
+  scanAt?: string;
+  itemCount: number;
   profiles: LensProfile[];
   lensReceipt?: LensReceipt;
   specifications: readonly LensSpecOverride[];
@@ -40,12 +42,16 @@ const filters = {
 };
 
 export function LensReview({
-  snapshotId, defaultName, profiles, onChange, lensReceipt, review, specifications, onChangeSpecs,
+  snapshotId, defaultName, scanAt, itemCount, profiles, onChange, lensReceipt, review, specifications, onChangeSpecs,
   state, updateState,
 }:
   LensReviewProps & { review: ReviewConfig }) {
   const { receipt, revision, rules, applying } = review;
-  const profile = profiles.find(p => p.snapshotId === snapshotId) ?? { name: defaultName, snapshotId, decisions: [] };
+  const saved = profiles.find(p => p.snapshotId === snapshotId);
+  const profile: LensProfile = {
+    snapshotId, name: saved?.name ?? defaultName, decisions: saved?.decisions ?? [],
+    scanAt: scanAt ?? saved?.scanAt, itemCount,
+  };
   const { decisions } = profile;
   const { rows, values, groups, pending, assigned, choices, loading, failure, retry } = useLensGroups(review, profiles);
   const { tab, step, search, filter, expanded, skipped } = state;
@@ -173,7 +179,7 @@ export function LensReview({
     if (busy) return;
     setSaving(true); setError(''); update({ tab: view });
     try {
-      await onChange({ snapshotId, decisions: next, name }, label);
+      await onChange({ ...profile, decisions: next, name }, label);
       if (selection === 'reuse') changeView('decisions');
       close();
     } catch (err) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { tableFromIPC, tableToIPC, vectorFromArray } from 'apache-arrow';
-import { readParquet, Table, writeParquet } from 'parquet-wasm/node';
+import { readParquet, Table, writeParquet, WriterPropertiesBuilder } from 'parquet-wasm/node';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { registerChartVisualTests } from './chart-visual-cases.mjs';
@@ -47,18 +47,21 @@ async function openApp(t, fragment = '', options = {}) {
   return page;
 }
 
-function snapshot(name, count, columns = {}) {
+function snapshot(name, count, columns = {}, metadata) {
   let rows = photos.slice(0, count);
   for (const [key, values] of Object.entries(columns)) {
     assert.equal(values.length, count, key);
     rows = rows.setChild(key, vectorFromArray(values, rows.getChild(key).type));
   }
-  return snapshotFile(name, rows);
+  return snapshotFile(name, rows, metadata);
 }
 
-function snapshotFile(name, rows) {
+function snapshotFile(name, rows, metadata) {
   const ipc = tableToIPC(rows, 'stream');
-  const buffer = Buffer.from(writeParquet(Table.fromIPCStream(ipc)));
+  const properties = metadata ? new WriterPropertiesBuilder()
+    .setKeyValueMetadata(new Map([['lrstat_meta', JSON.stringify(metadata)]]))
+    .build() : undefined;
+  const buffer = Buffer.from(writeParquet(Table.fromIPCStream(ipc), properties));
   return { name, mimeType: 'application/octet-stream', buffer };
 }
 

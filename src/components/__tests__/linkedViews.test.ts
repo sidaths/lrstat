@@ -47,7 +47,7 @@ it('opens the requested Cleanup field without editing any rules', () => {
     rules: createDefaultCleanupRules(),
     needs: buildCleanupNeeds([], [], [{ raw: 'Atlantis', name: 'Atlantis' }]),
     lensReview: {
-      snapshotId: '', defaultName: '', profiles: [], specifications: [],
+      snapshotId: '', defaultName: '', itemCount: 0, profiles: [], specifications: [],
       state: createLensReviewState(), updateState: () => {},
       onChange: async () => {}, onChangeSpecs: async () => {},
     },

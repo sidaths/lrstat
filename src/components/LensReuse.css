@@ -15,17 +15,40 @@
   color: var(--text-secondary);
 }
 
-.lens-reuse-profiles label {
+.lens-reuse-source {
   min-inline-size: 0;
 }
 
-.lens-reuse-profiles :is(.select, strong) {
+.lens-reuse-profiles :is(.ssd-box, strong) {
   display: block;
   inline-size: 100%;
   margin-block-start: 3px;
   min-block-size: 28px;
-  padding-block: 4px;
   color: var(--text-primary);
+}
+
+.lens-reuse-profiles strong {
+  padding-block: 8px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.lens-reuse-source .ssd-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.lens-reuse-source-menu :is(.sfd-option-label, .ssd-option-desc) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+body:has(.lens-review.is-fullscreen) > .lens-reuse-source-menu {
+  z-index: 110;
+}
+
+.lens-reuse-profiles small {
+  margin-block-start: 4px;
 }
 
 .lens-reuse-controls,

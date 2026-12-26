@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { holdWorkspaceLock } from './workspace-lock.mjs';
 
 const reported = 'Sigma 85mm F1.4 DG HSM Art';
 const camera = 'ILCE-7RM3';
@@ -25,6 +26,115 @@ export function registerLensTests({
     await button(panel, review).waitFor();
     return { page, panel };
   }
+
+  test('Cleanup distinguishes same-name lens sources by the saved snapshot details', async t => {
+    const page = await openApp(t, '', { locale: 'en-US', timezoneId: 'UTC' });
+    const catalogName = 'Studio Archive.lrcat';
+    const lens = 'Canon EF Studio 7';
+    const body = 'Canon EOS R5';
+    const legacy = {
+      name: catalogName, snapshotId: 'a'.repeat(64),
+      decisions: [{ id: 'legacy', cameraRaw: body, lensRaw: lens, model: 'Legacy prime', enabled: true }],
+    };
+    await page.evaluate(legacy => {
+      const key = 'lrstat.workspace.v1';
+      const workspace = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...workspace, lensProfiles: [legacy] }));
+    }, legacy);
+    await page.reload();
+
+    async function openVersion(count, ingestedAt) {
+      const file = snapshot('Studio Archive.lrstat', count, {
+        camera_raw: Array(count).fill(body), camera_sn: Array(count).fill('A'), lens_raw: Array(count).fill(lens),
+      }, { schemaVersion: 2, sourceFileName: catalogName, ingestedAt });
+      await selectFile(page, file);
+      await page.locator('.brand-sub span').first().filter({ hasText: new RegExp('^' + count + ' items$') }).waitFor();
+      await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+      return { file, panel: await openLenses(page) };
+    }
+
+    async function saveVersion(count, scanAt, model) {
+      const { panel } = await openVersion(count, scanAt);
+      await button(panel, /^Review Canon EF Studio 7 · Canon EOS R5$/).click();
+      await panel.getByLabel('Lens model', { exact: true }).fill(model);
+      await button(panel, /^Save decision$/).click();
+      await button(panel, /^Undo$/).waitFor();
+      const saved = (await readWorkspace(page)).lensProfiles.find(p => p.decisions.some(d => d.model === model));
+      assert.equal(saved.name, catalogName);
+      assert.equal(saved.scanAt, scanAt);
+      assert.equal(saved.itemCount, count);
+      return saved;
+    }
+
+    const older = await saveVersion(2, '2026-01-03T14:18:09.000Z', 'Older studio prime');
+    const newer = await saveVersion(3, '2026-01-05T09:41:00.000Z', 'Newer studio prime');
+    const targetScan = '2026-01-08T09:41:00.000Z';
+    const { file, panel } = await openVersion(4, targetScan);
+    await page.reload();
+    await button(panel, 'View Lenses full screen').click();
+    await button(panel, 'Reuse decisions').click();
+    const picker = panel.getByRole('button', { name: /^Copy from/ });
+    const search = page.getByPlaceholder('Search snapshots…');
+    const options = page.getByRole('listbox', { name: /^Copy from/ }).getByRole('option');
+    assert.equal(await picker.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('ArrowDown');
+    await options.last().waitFor();
+    const entries = await options.allInnerTexts();
+    assert.equal(entries.length, 3);
+    assert.match(entries[0], /^Studio Archive\.lrcat\nScanned Jan 5, 2026.* · 3 items · 1 active decision · ID /);
+    assert.match(entries[1], /^Studio Archive\.lrcat\nScanned Jan 3, 2026.* · 2 items · 1 active decision · ID /);
+    assert.match(entries[2], /Scan date unavailable · 1 active decision · ID aaaaaaaa$/);
+    await search.fill(newer.snapshotId.slice(0, 8));
+    assert.equal(await options.count(), 1);
+    await search.press('Enter');
+    await panel.getByRole('table', { name: 'Decisions to reuse' }).getByText('Newer studio prime').waitFor();
+    assert.equal(await picker.innerText(), catalogName);
+    assert.match(await picker.getAttribute('aria-describedby'), /./);
+    await button(panel, 'Select compatible').click();
+
+    await page.setViewportSize({ width: 390, height: 840 });
+    await picker.click();
+    await search.fill('Jan 3');
+    await search.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    await search.press('Escape');
+    await page.locator('.sfd-sheet-backdrop').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.matches('.lens-reuse-source button'));
+    await picker.click();
+    const olderOption = options.filter({ hasText: /Jan 3/ });
+    await olderOption.waitFor();
+    assert.equal(await olderOption.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await olderOption.click();
+    const row = panel.getByRole('row').filter({ hasText: 'Older studio prime' });
+    await row.getByText('Compatible', { exact: true }).waitFor();
+    assert.equal(await row.getByRole('checkbox').isChecked(), false);
+    await row.getByRole('checkbox').check();
+    await holdWorkspaceLock(page, async () => {
+      await button(panel, 'Copy selected (1)').click();
+      await panel.getByRole('button', { name: /^Copy from/, disabled: true }).waitFor();
+    });
+    await button(panel, /^Undo$/).waitFor();
+    const saved = (await readWorkspace(page)).lensProfiles;
+    assert.deepEqual(saved.slice(0, 3), [legacy, older, newer]);
+    const destination = saved[3];
+    assert.equal(destination.scanAt, targetScan);
+    assert.equal(destination.itemCount, 4);
+    assert.equal(destination.decisions[0].model, 'Older studio prime');
+    assert.notEqual(destination.decisions[0].id, older.decisions[0].id);
+
+    // An exact reimport, including under a different filename, keeps the
+    // destination decisions and the original scan time.
+    await button(panel, 'Exit full screen for Lenses').click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await selectFile(page, { ...file, name: 'Reimported Studio Archive.lrstat' });
+    await page.locator('input[accept*=".lrcat"]').waitFor({ state: 'hidden' });
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    await openLenses(page);
+    await button(panel, /^Decisions \(1\)$/).click();
+    await panel.getByRole('row').filter({ hasText: 'Older studio prime' })
+      .getByRole('cell', { name: '4', exact: true }).waitFor();
+    assert.deepEqual((await readWorkspace(page)).lensProfiles, saved);
+  });
 
   test('Cleanup keeps the lens review queue across visits and resets it for a new snapshot', async t => {
     const page = await openApp(t);
@@ -301,6 +411,8 @@ export function registerLensTests({
     assert.equal(saved.lensProfiles.length, 1);
     const [profile] = saved.lensProfiles;
     assert.match(profile.snapshotId, /^[a-f0-9]{64}$/);
+    assert.equal(profile.scanAt, '2026-12-13T12:00:00.000Z');
+    assert.ok(profile.itemCount > 0);
     assert.equal(profile.decisions.length, 1);
     const [choice] = profile.decisions;
     assert.ok(choice.id && choice.enabled);
@@ -472,6 +584,85 @@ export function registerLensTests({
     await button(panel, /^Undo$/).click();
     await row.waitFor();
     assert.deepEqual(await readWorkspace(page), before);
+  });
+
+  test('Already correct survives reload, workspace restore and reuse in a newer snapshot', async t => {
+    const page = await openApp(t);
+    const lens = 'Mandler 35mm f/2';
+    const camera = 'NIKON Z6_3';
+    const name = 'Manual lens.lrstat';
+    const original = snapshot(name, 2, {
+      camera_raw: [camera, camera], camera_sn: ['A', 'A'], lens_raw: [lens, '50mm'],
+    });
+    const newer = snapshot(name, 3, {
+      camera_raw: [camera, camera, camera], camera_sn: ['A', 'A', 'B'], lens_raw: [lens, lens, lens],
+    });
+    async function openSnapshot(tab, file, count) {
+      await selectFile(tab, file);
+      await tab.locator('.brand-title').filter({ hasText: name }).waitFor();
+      await tab.getByRole('button', { name: `${count} items`, exact: true }).waitFor();
+      await tab.getByRole('link', { name: /^Cleanup Rules$/ }).click();
+      return openLenses(tab);
+    }
+    const lensRow = panel => panel.getByRole('row').filter({ hasText: lens });
+    async function checkDecision(panel, items) {
+      await button(panel, /^Decisions \(1\)$/).click();
+      const row = lensRow(panel);
+      await row.getByRole('cell', { name: items, exact: true }).waitFor();
+      assert.match(await row.innerText(), /A · All dates/);
+      assert.doesNotMatch(await row.innerText(), /Left unresolved/);
+    }
+
+    const panel = await openSnapshot(page, original, 2);
+    await button(lensRow(panel), /^Already correct$/).click();
+    await button(panel, /^Needs review \(1\)$/).waitFor();
+    assert.equal(await lensRow(panel).count(), 0);
+    await checkDecision(panel, '1');
+    const [source] = (await readWorkspace(page)).lensProfiles;
+    await page.reload();
+    await checkDecision(panel, '1');
+    await button(panel, /^All groups \(2\)$/).click();
+    await lensRow(panel).getByText('Snapshot decision', { exact: true }).waitFor();
+
+    await page.setViewportSize({ width: 1320, height: 900 });
+    await button(page, /^More actions$/).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Export Workspace' }).click();
+    const buffer = await readFile(await (await download).path());
+    assert.deepEqual(JSON.parse(buffer).lensProfiles, [source]);
+
+    const restored = await openApp(t);
+    const restoredPanel = await openSnapshot(restored, original, 2);
+    await button(restoredPanel, /^Decisions \(0\)$/).waitFor();
+    await restored.locator('input[accept*=".json"]').setInputFiles({
+      name: 'settings.lrstat-workspace', mimeType: 'application/json', buffer,
+    });
+    await checkDecision(restoredPanel, '1');
+    assert.deepEqual((await readWorkspace(restored)).lensProfiles, [source]);
+
+    await openSnapshot(restored, newer, 3);
+    await button(restoredPanel, /^Decisions \(0\)$/).waitFor();
+    await button(restoredPanel, /^Reuse decisions$/).click();
+    const candidate = restoredPanel.getByRole('table', { name: 'Decisions to reuse' }).getByRole('row')
+      .filter({ hasText: lens });
+    await candidate.getByText('Compatible', { exact: true }).waitFor();
+    await candidate.getByRole('cell', { name: '2', exact: true }).waitFor();
+    await candidate.getByRole('checkbox').check();
+    await button(restoredPanel, /^Copy selected \(1\)$/).click();
+    await checkDecision(restoredPanel, '2');
+    const [savedSource, destination] = (await readWorkspace(restored)).lensProfiles;
+    assert.deepEqual(savedSource, source);
+    assert.notEqual(destination.snapshotId, source.snapshotId);
+    assert.notEqual(destination.decisions[0].id, source.decisions[0].id);
+    assert.deepEqual(destination.decisions, [{ ...source.decisions[0], id: destination.decisions[0].id }]);
+
+    await restored.reload();
+    await checkDecision(restoredPanel, '2');
+    await button(restoredPanel, /^All groups \(2\)$/).click();
+    await lensRow(restoredPanel).getByText('Snapshot decision', { exact: true }).waitFor();
+    await button(restoredPanel, /^Needs review \(1\)$/).click();
+    await lensRow(restoredPanel).getByRole('cell', { name: '1', exact: true }).waitFor();
+    assert.equal(await button(lensRow(restoredPanel), /^Already correct$/).count(), 0);
   });
 
   test('a global lens rename highlights the affected row and can be undone from Lens rules', async t => {
