@@ -37,13 +37,26 @@ jobs:
           cache-dependency-path: |
             base/package-lock.json
             candidate/package-lock.json
-      - run: node --version && google-chrome --version
-      - name: Build both revisions
+      - name: Check comparison inputs
+        id: inputs
+        run: |
+          skip=$(node candidate/scripts/report-performance.mjs preflight base candidate)
+          if [ -n "$skip" ]; then
+            printf '%s\n' "$skip" >> "$GITHUB_STEP_SUMMARY"
+            echo 'comparable=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'comparable=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.inputs.outputs.comparable == 'true'
+        run: node --version && google-chrome --version
+      - name: Bundle both revisions
+        if: steps.inputs.outputs.comparable == 'true'
         run: |
           for dir in base candidate; do
-            (cd "$dir" && npm ci && npm run build)
+            (cd "$dir" && npm ci && ./node_modules/.bin/vite build)
           done
       - name: Measure both builds with the same harness
+        if: steps.inputs.outputs.comparable == 'true'
         run: |
           node candidate/scripts/report-performance.mjs measure --root base > base.json
           node candidate/scripts/report-performance.mjs measure --root candidate > candidate.json

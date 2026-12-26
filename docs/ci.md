@@ -101,8 +101,15 @@ of the selected revision to estimate normal variation. Read the job
 summary for raw and gzipped initial JavaScript bytes, browser timings,
 query timings and changes in sample counts.
 
-To repeat locally, build each checkout with `npm ci` and `npm run build`.
-Set `BASE_DIR` to the other checkout and run from the candidate checkout.
+The advisory job compares the tracked sample bytes, benchmark command and analytics driver before installing dependencies or building. It reports a skip when these inputs differ, including any change to the benchmark entry point, even a change to an optional scenario. Changes to the queried implementation and Node adapter can still be measured. For matching revisions the job bundles each checkout with its locked Vite. Build and correctness still runs the type checker and Vite.
+
+To repeat locally, set `BASE_DIR` to the other checkout and run from the candidate checkout. Start with the preflight and continue if it prints no skip reason.
+
+```sh
+node scripts/report-performance.mjs preflight "${BASE_DIR:?set BASE_DIR}" .
+```
+
+Install each checkout with `npm ci` and bundle it with `./node_modules/.bin/vite build`.
 
 ```sh
 results=$(mktemp -d)
@@ -116,10 +123,7 @@ sample. Gzip sizes are calculated locally. Timings cover navigation to the
 welcome controls and the sample click to the expected Overview count.
 Each observation starts in a fresh browser context. The
 [analytics benchmark](../src/benchmarks/analytics.ts) runs independently.
-Both report five measurements after a warm-up. Different sample hashes
-or runtime versions prevent comparison. Check any population change before
-interpreting timings. This job remains advisory because runner load and
-sub-millisecond queries can produce large percentage swings.
+Both report five measurements after a warm-up. Measurement verifies the bundled sample matches the source. Comparison checks the measured sample, analytics workload and runtime versions again. Check population changes before interpreting timings. This job remains advisory because runner load and sub-millisecond queries can produce large percentage swings.
 
 ## Configure GitHub
 
