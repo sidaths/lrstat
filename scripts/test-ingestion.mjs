@@ -422,7 +422,9 @@ async function checkCatalog(page, {
   await menu.getByText('7 matching', { exact: true }).waitFor();
   await apply.click();
   await page.locator('.kpi-card').filter({ hasText: 'Total Items' }).getByText('7', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '8 items' }).waitFor();
+  await page.getByRole('button', { name: 'Catalog info for Tiny.lrcat', exact: true }).click();
+  assert.equal(await valueFor(info, 'Items').innerText(), '8');
+  await info.getByRole('button', { name: 'Close dialog' }).click();
   await summary.filter({ hasText: '7 of 7 items (100%)' }).waitFor();
   if (hasHistory) {
     await detailFor(coverage, 'Estimated edit time').getByText(/ of 4 photos · ≤2 min gaps$/).waitFor();
@@ -603,7 +605,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
       assert.equal(scans.length, 1, 'scan the selected catalog once');
     }
     const error = dialog.locator('.error-banner');
-    await page.locator('.brand-title').or(error).waitFor();
+    await page.locator('.brand-catalog-name').or(error).waitFor();
     if (await error.isVisible()) assert.fail(await error.innerText());
     return page;
   }

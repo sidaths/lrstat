@@ -636,7 +636,7 @@ async function openLocalSnapshot(page) {
   await page.locator('input[accept*=".lrcat"]').setInputFiles({
     name: 'Local baseline.lrstat', mimeType: 'application/octet-stream', buffer: parquet,
   });
-  await page.locator('.brand-title').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
+  await page.locator('.brand-catalog-name').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
 }
 
 function offerSnapshot(mock) {
@@ -685,9 +685,10 @@ test('snapshot recovery belongs to the Drive connection that requested it', { ti
   await tryOpen();
   await retry.click();
   await page.getByRole('button', { name: 'Save recovered workspace' }).waitFor();
-  await page.locator('.brand-title').filter({ hasText: 'Cloud replacement.lrstat' }).waitFor();
-  await page.getByRole('button', { name: '5 items', exact: true }).click();
+  await page.getByRole('button', { name: 'Catalog info for Cloud replacement.lrstat', exact: true }).click();
   const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  const items = info.locator('.catalog-info-item').filter({ has: page.getByText('Items', { exact: true }) });
+  assert.equal(await items.locator('.catalog-info-value').innerText(), '5');
   const scanDate = info.locator('.catalog-info-item').filter({ hasText: 'Catalog Scan Date' });
   await scanDate.getByText('Google Drive', { exact: true }).waitFor();
   await scanDate.getByText('Unavailable', { exact: true }).waitFor();
@@ -723,9 +724,9 @@ test('an account change during snapshot staging leaves the active catalog intact
   assert.equal(await page.locator('.cloud-transfer').count(), 0);
   await page.evaluate(() => window.resumeStage());
   await page.getByRole('button', { name: 'Close dialog' }).click();
-  await page.locator('.brand-title').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
+  await page.locator('.brand-catalog-name').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
   await page.reload();
-  await page.locator('.brand-title').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
+  await page.locator('.brand-catalog-name').filter({ hasText: 'Local baseline.lrstat' }).waitFor();
 });
 
 test('a malformed, aborted or timed-out snapshot PUT always frees the dialog', {

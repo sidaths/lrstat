@@ -87,7 +87,7 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
       lens_raw: ['70-200mm F4 OSS', '70-200mm F4 OSS', '70-200mm F4 OSS', 'Mandler 35mm f/2', 'Mandler 35mm f/2'],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     const link = page.getByRole('link', { name: 'Cleanup Rules', exact: true });
     await link.locator('.cleanup-dot').waitFor();
     await link.click();

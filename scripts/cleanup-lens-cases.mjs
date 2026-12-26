@@ -14,6 +14,14 @@ async function openLenses(page) {
   return page.getByRole('region', { name: /^Lenses$/ });
 }
 
+async function checkCatalogItems(page, name, count) {
+  await button(page, `Catalog info for ${name}`).click();
+  const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  const items = info.locator('.catalog-info-item').filter({ has: page.getByText('Items', { exact: true }) });
+  assert.equal(await items.locator('.catalog-info-value').innerText(), String(count));
+  await button(info, 'Close dialog').click();
+}
+
 export function registerLensTests({
   test, openSampleCameras, readWorkspace, failNextWorkspaceWrite, openApp, selectFile, snapshot,
   waitForEnabled,
@@ -48,7 +56,7 @@ export function registerLensTests({
         camera_raw: Array(count).fill(body), camera_sn: Array(count).fill('A'), lens_raw: Array(count).fill(lens),
       }, { schemaVersion: 2, sourceFileName: catalogName, ingestedAt });
       await selectFile(page, file);
-      await page.locator('.brand-sub span').first().filter({ hasText: new RegExp('^' + count + ' items$') }).waitFor();
+      await checkCatalogItems(page, catalogName, count);
       await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
       return { file, panel: await openLenses(page) };
     }
@@ -146,7 +154,7 @@ export function registerLensTests({
       lens_raw: [label, label, other],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     const cleanup = page.getByRole('link', { name: 'Cleanup Rules', exact: true });
     await cleanup.click();
     const panel = await openLenses(page);
@@ -175,7 +183,7 @@ export function registerLensTests({
       camera_raw: ['Canon EOS R5'], camera_sn: ['A'], lens_raw: [other],
     });
     await selectFile(page, replacement);
-    await page.locator('.brand-title').filter({ hasText: replacement.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: replacement.name }).waitFor();
     await cleanup.click();
     await openLenses(page);
     await button(row, 'Skip for now').waitFor();
@@ -194,7 +202,7 @@ export function registerLensTests({
       lens_raw: [label, label, 'Canon EF Studio 70'],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
     const panel = await openLenses(page);
     const all = panel.getByRole('status').filter({ hasText: /^3 groups · 3 items$/ });
@@ -225,7 +233,7 @@ export function registerLensTests({
       focal_length: [28, 30, 35],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     const panel = await openLenses(page);
     const before = await readWorkspace(page);
@@ -311,7 +319,7 @@ export function registerLensTests({
       camera_raw: ['Canon EOS R3'], camera_sn: ['C'], lens_raw: ['Canon EF STUDIO 7'],
     });
     await selectFile(page, another);
-    await page.locator('.brand-title').filter({ hasText: another.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: another.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     await openLenses(page);
     await pending(0);
@@ -326,7 +334,7 @@ export function registerLensTests({
       camera_raw: ['Canon EOS R5'], lens_raw: ['Canon EF Studio 20-35mm f/3.2-4.5'],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     const panel = await openLenses(page);
     await button(panel, /^Specifications for .*Studio/).click();
@@ -344,7 +352,7 @@ export function registerLensTests({
     const page = await openApp(t);
     const file = snapshot('Unresolved optics.lrstat', 1, { camera_raw: ['Canon EOS R5'], lens_raw: ['50mm'] });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     const panel = await openLenses(page);
     await panel.getByText(/Identify the model and maker first/).waitFor();
@@ -454,7 +462,7 @@ export function registerLensTests({
       capture_time: [1, 2, 3, 1, 2].map(day => '2022-01-0' + day + 'T12:00:00'),
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     const panel = await openLenses(page);
     const pending = button(panel, /^Needs review \(1\)$/);
@@ -529,7 +537,7 @@ export function registerLensTests({
       camera_sn: ['S1', 'S2', '', 'S1'],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     const panel = await openLenses(page);
     const row = panel.getByRole('row').filter({ hasText: '35mm F1.4' });
@@ -547,7 +555,7 @@ export function registerLensTests({
       camera_sn: ['S1', 'S2', 'S2', 'S2'], aperture: [4, 1.4, 0, null],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     const panel = await openLenses(page);
     await button(panel, /^Review 50mm/).click();
@@ -564,7 +572,7 @@ export function registerLensTests({
       lens_raw: ['Mandler 35mm f/2', 'Mandler 35mm f/2', '50mm'],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     await page.getByRole('link', { name: /^Cleanup Rules$/ }).click();
     const panel = await openLenses(page);
     const row = panel.getByRole('row').filter({ hasText: 'Mandler' });
@@ -599,8 +607,7 @@ export function registerLensTests({
     });
     async function openSnapshot(tab, file, count) {
       await selectFile(tab, file);
-      await tab.locator('.brand-title').filter({ hasText: name }).waitFor();
-      await tab.getByRole('button', { name: `${count} items`, exact: true }).waitFor();
+      await checkCatalogItems(tab, name, count);
       await tab.getByRole('link', { name: /^Cleanup Rules$/ }).click();
       return openLenses(tab);
     }

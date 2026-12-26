@@ -2446,7 +2446,7 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
     }
   }
 
-  await page.locator('.brand-sub-btn').focus();
+  await page.getByRole('button', { name: /^Catalog info for / }).focus();
   for (const tab of tabs) {
     await page.keyboard.press('Tab');
     await tab.and(page.locator(':focus-visible')).waitFor();
@@ -2457,7 +2457,7 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
   assert.deepEqual(await labels.allTextContents(), ['Overview']);
 
   await page.setViewportSize({ width: 375, height: 740 });
-  await page.locator('.brand-sub-btn').click();
+  await page.getByRole('button', { name: /^Catalog info for / }).click();
   const dialog = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await dialog.getByRole('button', { name: 'Exit Sample Catalog' }).scrollIntoViewIfNeeded();
   const clipped = await dialog.evaluate(el => {

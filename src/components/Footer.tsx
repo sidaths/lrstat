@@ -32,7 +32,7 @@ export function Footer() {
           target="_blank"
           rel="noopener noreferrer"
         >
-          Privacy Policy
+          Privacy
         </a>
         <span className="footer-sep" aria-hidden="true">·</span>
         <a
@@ -41,8 +41,10 @@ export function Footer() {
           target="_blank"
           rel="noopener noreferrer"
         >
-          Terms of Service
+          Terms
         </a>
+        <span className="footer-sep" aria-hidden="true">·</span>
+        <span>© 2006 LRStat</span>
         <span className="footer-sep" aria-hidden="true">·</span>
         <span className="footer-version">
           {commit ? (

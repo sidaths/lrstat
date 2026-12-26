@@ -73,13 +73,100 @@ async function selectFile(page, file) {
 }
 
 async function checkCatalog(page, file, count) {
-  await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+  await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
   await page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + count + '$') }).waitFor();
-  assert.equal(await page.locator('.brand-sub span').first().innerText(), count + ' items');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download .lrstat snapshot' }).click();
   assert.deepEqual(await readFile(await (await download).path()), file.buffer);
 }
+
+async function brandInkTops(page, width) {
+  const png = await page.screenshot({ clip: { x: 0, y: 0, width, height: 100 }, scale: 'css' });
+  return page.evaluate(async png => {
+    const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+
+    function firstPaint(selector, matches) {
+      const { top, bottom, left, width } = document.querySelector(selector).getBoundingClientRect();
+      for (let y = Math.floor(top); y < Math.ceil(bottom); y++) {
+        const { data } = ctx.getImageData(Math.ceil(left), y, Math.floor(width), 1);
+        for (let i = 0; i < data.length; i += 4) {
+          if (matches(data[i], data[i + 1], data[i + 2])) return y;
+        }
+      }
+      return null;
+    }
+
+    const title = document.querySelector('.brand-title');
+    const color = getComputedStyle(title).color.match(/\d+/g).slice(0, 3).map(Number);
+    return {
+      emblem: firstPaint('.brand-mark', (r, g, b) => r > 190 && g > 100 && g < 190 && b < 80),
+      title: firstPaint('.brand-title', (...pixel) => color.every((v, i) => Math.abs(v - pixel[i]) < 30)),
+    };
+  }, png.toString('base64'));
+}
+
+test('LRStat brand aligns with its emblem and keeps catalog info visible for long names', async t => {
+  const page = await openApp(t);
+  const header = page.getByRole('banner');
+  const brand = header.locator('.brand');
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  assert.equal(await brand.count(), 0);
+  await page.getByRole('button', { name: 'Try Sample Catalog' }).click();
+  const sampleName = 'LRStat-Sample-Catalog.lrcat';
+  await brand.getByRole('button', { name: `Catalog info for ${sampleName}` }).waitFor();
+  assert.equal(await brand.locator('.brand-title').innerText(), 'LRStat');
+  assert.equal(await brand.locator('.badge-sample').innerText(), 'Sample');
+  assert.equal(await brand.locator('.brand-catalog-name').innerText(), sampleName);
+  assert.doesNotMatch(await brand.innerText(), /\d items/);
+  await page.setViewportSize({ width: 320, height: 844 });
+  const title = await brand.locator('.brand-title').boundingBox();
+  const subtitle = await brand.locator('.brand-catalog-name').boundingBox();
+  assert.ok(subtitle.y >= title.y + title.height && subtitle.y <= title.y + title.height + 5,
+    'the catalog stays directly below LRStat at 320px');
+  assert.ok(await page.getByRole('region', { name: 'Sample catalog notice' }).isVisible());
+
+  const name = 'Lightroom archive with a long catalog name for testing the dashboard header.lrcat';
+  await selectFile(page, snapshot('Archive.lrstat', 3, {}, {
+    schemaVersion: 2, sourceFileName: name, ingestedAt: '2026-01-03T14:18:09.000Z',
+  }));
+  const info = brand.getByRole('button', { name: `Catalog info for ${name}` });
+  await info.waitFor();
+  assert.equal(await brand.locator('.badge-sample').count(), 0);
+  assert.equal(await info.getAttribute('title'), name);
+  assert.equal(await info.locator('.brand-catalog-name').innerText(), name);
+
+  for (const width of [320, 375, 440, 900, 901, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const layout = await brand.evaluate(el => {
+      const name = el.querySelector('.brand-catalog-name');
+      const icon = el.querySelector('.brand-catalog-info svg');
+      const iconBox = icon.getBoundingClientRect();
+      return {
+        fits: iconBox.left >= name.getBoundingClientRect().right &&
+          iconBox.right <= el.getBoundingClientRect().right && iconBox.width === 12,
+        truncated: name.scrollWidth > name.clientWidth,
+      };
+    });
+    assert.ok(layout.fits, `catalog info fits at ${width}px`);
+    if (width <= 440) assert.ok(layout.truncated, `long name truncates at ${width}px`);
+
+    const { title, emblem } = await brandInkTops(page, width);
+    assert.ok(title !== null && emblem !== null, `visible title and emblem at ${width}px`);
+    assert.ok(title >= emblem && title <= emblem + 2,
+      `title ink at y=${title} aligns to the emblem at y=${emblem} at ${width}px`);
+  }
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await info.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await dialog.getByText(name, { exact: true }).waitFor();
+  const items = dialog.locator('.catalog-info-item').filter({ has: page.getByText('Items', { exact: true }) });
+  assert.equal(await items.locator('.catalog-info-value').innerText(), '3');
+});
 
 test('Culling explains how to refresh an older snapshot without recorded file metadata', async t => {
   const page = await openApp(t);
@@ -157,7 +244,7 @@ test('dashboard counts follow the media filter after reload', async t => {
     aperture: rows.map(() => 1.746),
   });
   await selectFile(page, file);
-  await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+  await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
 
   for (const [media, noun, count, percent] of [
     ['', 'Photos', 20, '50%'],
@@ -224,7 +311,7 @@ test('Develop reports crop rate and measured frame retention by lens', async t =
     crop_ratio: rows.map(row => row.ratio),
   });
   await selectFile(page, file);
-  await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+  await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
   const card = page.locator('section.card').filter({
     has: page.getByRole('heading', { name: 'Crop Aggressiveness by Lens', exact: true }),
   });
@@ -319,7 +406,7 @@ test('Develop describes related Explorer analyses for a photo with overlapping f
     is_super_res: [true],
     is_raw_details: [true],
   }));
-  await page.locator('.brand-title').filter({ hasText: 'Develop flags.lrstat' }).waitFor();
+  await page.locator('.brand-catalog-name').filter({ hasText: 'Develop flags.lrstat' }).waitFor();
   await page.goto(origin + '/#/develop?y=2019');
   const checks = [
     {
@@ -392,7 +479,7 @@ test('a pending clear blocks a second request and failure leaves the current vie
     messages.push(dialog.message());
     await dialog.accept();
   });
-  await page.locator('.brand-sub-btn').click();
+  await page.getByRole('button', { name: /^Catalog info for / }).click();
   const clear = page.getByRole('button', { name: 'Clear Cache', exact: true });
   await clear.click();
   await page.waitForFunction(() => !!window.failClear);

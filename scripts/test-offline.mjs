@@ -367,7 +367,11 @@ test('the offline build version has balanced spacing below the footer credit', a
   const label = footer.locator('.footer-version');
   const { version, commit } = buildVersion;
   assert.equal(await label.innerText(), version);
-  for (const width of [1280, 440, 320]) {
+  const meta = footer.locator('.footer-meta');
+  assert.deepEqual(await meta.locator(':scope > :not([aria-hidden])').allTextContents(), [
+    'Privacy', 'Terms', '© 2006 LRStat', version,
+  ]);
+  for (const width of [1280, 440, 375, 320]) {
     await page.setViewportSize({ width, height: 720 });
     const layout = await footer.evaluate(el => {
       const bounds = el.getBoundingClientRect();
@@ -417,21 +421,44 @@ test('the offline build version has balanced spacing below the footer credit', a
   } else {
     assert.equal(await link.count(), 0);
   }
-  const metaText = (await footer.locator('.footer-meta').innerText()).trim();
-  assert.ok(metaText.endsWith(version), `Expected footer meta to end with ${version}: ${metaText}`);
-  const privacy = footer.getByRole('link', { name: 'Privacy Policy' });
+  const privacy = footer.getByRole('link', { name: 'Privacy', exact: true });
   assert.equal(await privacy.getAttribute('href'), 'privacy.html');
   assert.equal(await privacy.getAttribute('target'), '_blank');
   const privacyResting = await privacy.evaluate(el => getComputedStyle(el).color);
   await privacy.hover();
   assert.notEqual(await privacy.evaluate(el => getComputedStyle(el).color), privacyResting);
-  const terms = footer.getByRole('link', { name: 'Terms of Service' });
+  const terms = footer.getByRole('link', { name: 'Terms', exact: true });
   assert.equal(await terms.getAttribute('href'), 'terms.html');
   assert.equal(await terms.getAttribute('target'), '_blank');
   const termsResting = await terms.evaluate(el => getComputedStyle(el).color);
   await terms.hover();
   assert.notEqual(await terms.evaluate(el => getComputedStyle(el).color), termsResting);
   await page.mouse.move(0, 0);
+  await label.evaluate(el => {
+    (el.querySelector('a') ?? el).textContent = 'v12.34.56+12345-dev';
+  });
+  assert.equal(await meta.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  assert.deepEqual(blocked, []);
+});
+
+test('the standalone legal pages use the same short footer labels and credit', async t => {
+  const { page, blocked } = await localPage(t);
+  await page.setViewportSize({ width: 320, height: 720 });
+  for (const [path, heading] of [
+    ['/privacy.html', 'Privacy Policy for LRStat'],
+    ['/terms.html', 'Terms of Service for LRStat'],
+  ]) {
+    await page.goto(origin + path);
+    assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), heading);
+    const footer = page.getByRole('contentinfo');
+    const meta = footer.locator('.footer-meta');
+    assert.deepEqual(await meta.locator(':scope > :not([aria-hidden])').allTextContents(), [
+      'Privacy', 'Terms', '© 2006 LRStat',
+    ]);
+    for (const [name, href] of [['Privacy', 'privacy.html'], ['Terms', 'terms.html']]) {
+      assert.equal(await footer.getByRole('link', { name, exact: true }).getAttribute('href'), href);
+    }
+  }
   assert.deepEqual(blocked, []);
 });
 

@@ -215,18 +215,18 @@ export function Header({
           <BrandLogo size={32} className="brand-mark" />
           <div className="brand-text">
             <div className="brand-title-row">
-              <div className="brand-title" title={metadata.sourceFileName}>
-                {metadata.sourceFileName}
-              </div>
+              <div className="brand-title">LRStat</div>
               {isSampleCatalog && <span className="badge badge-sample">Sample</span>}
             </div>
             <button
               type="button"
-              className="brand-sub brand-sub-btn"
+              className="brand-catalog-info"
               onClick={onOpenCatalogInfo}
-              title="View catalog scan stats & metadata"
+              aria-label={`Catalog info for ${metadata.sourceFileName}`}
+              aria-haspopup="dialog"
+              title={metadata.sourceFileName}
             >
-              <span>{metadata.totalRows.toLocaleString()} items</span>
+              <span className="brand-catalog-name">{metadata.sourceFileName}</span>
               <Info size={12} aria-hidden="true" />
             </button>
           </div>

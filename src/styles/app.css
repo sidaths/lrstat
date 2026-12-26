@@ -59,9 +59,10 @@
 }
 
 .brand {
+  container: brand / inline-size;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 8px;
   inline-size: 100%;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -70,18 +71,17 @@
 
 .brand-title-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
-  min-inline-size: 0;
 }
 
 .brand-text {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 2px;
   min-inline-size: 0;
   flex: 1;
+  padding-block-start: 1px;
 }
 
 .brand-mark {
@@ -92,22 +92,72 @@
 }
 
 .brand-title {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1;
   letter-spacing: -0.02em;
+}
+
+.brand-title-row .badge-sample {
+  margin-block-start: -2px;
+  padding-inline: 5px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+@container brand (width < 136px) {
+  /* The sample notice in the dashboard still identifies the catalog. */
+  .brand-title-row .badge-sample {
+    display: none;
+  }
+}
+
+/* The emblem starts 48 units down its 512-unit viewBox (3px at 32px).
+   Align the wordmark's cap edge with the visible emblem. */
+@supports (text-box-trim: trim-start) and (text-box-edge: cap alphabetic) {
+  .brand-text {
+    padding-block-start: 3px;
+  }
+
+  .brand-title {
+    text-box-trim: trim-start;
+    text-box-edge: cap alphabetic;
+  }
+}
+
+.brand-catalog-info {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: calc(100% + 10px);
+  padding: 1px 5px;
+  margin: -1px -5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  text-align: start;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.brand-catalog-name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.brand-sub {
-  font-size: 11px;
-  line-height: 1.2;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.brand-catalog-info svg {
+  flex: none;
+}
+
+.brand-catalog-info:hover,
+.brand-catalog-info:focus-visible {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
 }
 
 .main-nav {
@@ -1723,13 +1773,24 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .footer-meta {
   display: block;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 20px;
-  color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  color: color-mix(in srgb, var(--text-secondary) 85%, var(--text-muted));
 }
 
 .footer-sep {
   margin-inline: 5px;
+}
+
+.app-footer .footer-version {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+@media (max-width: 360px) {
+  .app-footer .footer-sep {
+    margin-inline: 0.15em;
+  }
 }
 
 @media (prefers-contrast: more) {
@@ -1745,6 +1806,11 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .app-footer a:is(:hover, :focus-visible) {
   color: var(--accent);
+}
+
+.app-footer .footer-meta a:is(:hover, :focus-visible) {
+  color: var(--accent-hover);
+  text-decoration: underline;
 }
 
 .kpi-grid {
@@ -4309,38 +4375,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-secondary);
 }
 
-.brand-sub-btn {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-inline-size: calc(100% + 10px);
-  padding: 1px 5px;
-  margin: -1px -5px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  overflow: visible;
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.brand-sub-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.brand-sub-btn svg {
-  flex-shrink: 0;
-}
-
-.brand-sub-btn:hover,
-.brand-sub-btn:focus-visible {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-  border-color: var(--border-subtle);
-}
-
 .catalog-info-dialog .dialog-body {
   padding: clamp(14px, 4vw, 22px);
 }
@@ -4854,6 +4888,10 @@ html:has(.filter-pin[aria-pressed='true']) {
 
   .app-footer {
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    font-size: 11px;
+  }
+
+  .footer-meta {
     font-size: 11px;
   }
 
