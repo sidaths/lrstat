@@ -5,7 +5,7 @@ import { filterKey, readSelectionFilters } from './urlState';
 // The same groups as the global filter bar. Keeping coupled fields together
 // preserves unions (brands and models), exclusions and explicit empty sets.
 export const CARD_FILTER_GROUPS = {
-  dates: ['years', 'yearFrom', 'yearTo', 'dateFrom', 'dateTo'],
+  dates: ['datePreset', 'years', 'yearFrom', 'yearTo', 'dateFrom', 'dateTo'],
   camera: ['cameraBrands', 'cameras', 'excludedCameras', 'camerasMatchNone'],
   cameraSpecs: ['sensorFormats', 'sensorFormatsMatchNone', 'cameraTypes', 'cameraTypesMatchNone',
     'cameraMounts', 'cameraMountsMatchNone'],

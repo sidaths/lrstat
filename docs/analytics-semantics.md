@@ -84,6 +84,7 @@ clear which entries it describes.
   count distinct known city names. Two places sharing a name count once.
   Ignore blank names and case variants of `Unknown` in city and country
   rankings. Keep the raw spelling for exports and country cleanup rules.
+- **Dates → Quick ranges** use the browser's local calendar. This year and Last year cover their full calendar years. Last 12 months starts the day after the prior year's anniversary and includes today. A leap-day anniversary uses the previous February's last day. The picker shows the calculated boundaries. Saved selections, fixed cards and links retain the range name and recalculate it when used.
 - Travel's **Top Country** shows the name and count from the first row of Top
   Countries, breaking ties alphabetically. **With City Tag** counts entries
   with a named city, even without GPS. **Days with GPS** counts distinct

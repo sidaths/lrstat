@@ -83,7 +83,10 @@ export type EditFeatureKey =
   | 'raw_details'
   | 'external_edit';
 
+export type DatePreset = 'this_year' | 'last_year' | 'last_12_months';
+
 export interface GlobalFilters {
+  datePreset: DatePreset | null;
   yearFrom: number | null;
   yearTo: number | null;
   dateFrom: string | null;

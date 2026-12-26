@@ -1,5 +1,6 @@
-import { isDateFilterYear } from '../lib/dateFilters';
+import { DATE_PRESET_LABELS, isDateFilterYear } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
+import { useLocalDay } from '../lib/useLocalDay';
 import {
   Fragment,
   createContext,
@@ -26,6 +27,7 @@ import {
   createDefaultDropdownValue,
   filterDatePresets,
   getDateDraftError,
+  matchingRelativePresets,
   selectedPresetYears,
   isDropdownValueActive,
   matchesSearch,
@@ -188,7 +190,9 @@ export function SearchableFilterDropdown({
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
   const [radioLimits, setRadioLimits] = useState<Record<string, number>>({});
-  const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
+  const [liveCount, setLiveCount] = useState<{
+    draft: FilterDropdownValue; day: string | undefined; count: number;
+  } | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -202,7 +206,10 @@ export function SearchableFilterDropdown({
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
   const draftError = getDraftError(draft);
-  const matching = draftOptions?.matching ?? (liveCount?.draft === draft ? liveCount.count : undefined);
+  const relativeDraft = draft.dates?.kind === 'date-range' && !!draft.dates.datePreset;
+  const draftDay = useLocalDay(open && relativeDraft);
+  const matching = draftOptions?.matching ??
+    (liveCount?.draft === draft && liveCount.day === draftDay ? liveCount.count : undefined);
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
@@ -418,7 +425,7 @@ export function SearchableFilterDropdown({
     let active = true;
     getDraftCount(draft)
       .then((count) => {
-        if (active) setLiveCount({ draft, count });
+        if (active) setLiveCount({ draft, day: draftDay, count });
       })
       .catch(() => {
         // Ignore transient query errors during rapid draft updates
@@ -426,7 +433,7 @@ export function SearchableFilterDropdown({
     return () => {
       active = false;
     };
-  }, [draft, draftError, getDraftCount, open]);
+  }, [draft, draftDay, draftError, getDraftCount, open]);
 
   const queryActive = searchQuery.trim().length > 0;
 
@@ -860,6 +867,7 @@ export function SearchableFilterDropdown({
                     const cur = draft[sec.id];
                     const range = cur?.kind === 'date-range' ? cur : undefined;
                     const { decades, years } = filterDatePresets(sec.availableYears, searchQuery);
+                    const relative = matchingRelativePresets(sec, searchQuery);
                     const selected = selectedPresetYears(range);
                     const isSelected = (preset: readonly number[]) => preset.every(year => selected.has(year));
                     const choosePreset = (event: React.MouseEvent, years: number[]) => {
@@ -903,6 +911,28 @@ export function SearchableFilterDropdown({
                             }}
                           />
                         </div>
+                        {relative.length > 0 && (
+                          <div className="sfd-section" role="group" aria-label="Quick ranges">
+                            <div className="sfd-section-header">
+                              <span className="sfd-section-title">Quick ranges</span>
+                            </div>
+                            <div className="sfd-year-presets">
+                              {relative.map(datePreset => (
+                                <button key={datePreset} type="button"
+                                  className={`sfd-year-pill${range?.datePreset === datePreset ? ' is-active' : ''}`}
+                                  aria-pressed={range?.datePreset === datePreset}
+                                  onClick={() => {
+                                    presetAnchor.current = undefined;
+                                    setDraft(prev => ({
+                                      ...prev, [sec.id]: { kind: 'date-range', from: null, to: null, datePreset },
+                                    }));
+                                  }}>
+                                  {DATE_PRESET_LABELS[datePreset]}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {decades.length > 0 && (
                           <div className="sfd-section" role="group" aria-label="Decades">
                             <div className="sfd-section-header">
@@ -938,7 +968,8 @@ export function SearchableFilterDropdown({
 
             <div className="sfd-footer">
               <span className="sfd-footer-meta" aria-live="polite">
-                {draftError ?? (matching !== undefined ? `${matching.toLocaleString()} matching` : '\u00A0')}
+                {draftError ?? (matching === 0 && relativeDraft
+                  ? 'No matching captures' : matching !== undefined ? `${matching.toLocaleString()} matching` : '\u00A0')}
               </span>
               <div className="sfd-footer-actions">
                 <button

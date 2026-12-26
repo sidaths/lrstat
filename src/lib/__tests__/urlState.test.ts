@@ -85,6 +85,14 @@ it('uses only fragments and keeps the default overview clean', () => {
     .toBe('#/gear?country=Iceland,Japan');
 });
 
+it('keeps relative dates through URL and saved filter round trips', () => {
+  const { filters } = roundTrip('#/overview?d.preset=last_12_months&country=Japan');
+  expect(filters).toMatchObject({ datePreset: 'last_12_months', dateFrom: null, dateTo: null });
+  expect(readSelectionFilters(filterKey(filters))).toEqual(filters);
+  expect(readSelectionFilters('d.preset=last_fortnight')).toBeNull();
+  expect(readSelectionFilters('d.preset=last_year&y=2025')).toBeNull();
+});
+
 it('encodes punctuation inside list atoms and preserves personal labels exactly', () => {
   const state = createNavigation();
   const lens = 'RF 50mm, v2 + 1/2 & #=100% 🇮🇸';

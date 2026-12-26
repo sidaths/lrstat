@@ -17,6 +17,7 @@ import { catalogGearSource } from './lib/catalogAnalytics';
 import { useCatalogSession } from './lib/useCatalogSession';
 import type { CatalogFile } from './lib/catalogSources';
 import { useNavigationState } from './lib/useNavigationState';
+import { useLocalDay } from './lib/useLocalDay';
 import { useLensReviewState } from './lib/lensReviewState';
 import { configureExplorer } from './lib/explorerRules';
 import { createDashboard, DASHBOARD_CHANGED, type DashboardAction } from './lib/dashboards';
@@ -80,7 +81,11 @@ export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const routing = useNavigationState(catalogGearSource);
   const { state: navigation, navigate, notice, dismissNotice, tabHref, configureDashboardRoutes } = routing;
-  const { tab: activeTab, filters } = navigation;
+  const { tab: activeTab } = navigation;
+  const captureDay = useLocalDay(!!navigation.filters.datePreset);
+  // Give current queries a fresh identity at midnight while keeping the URL relative.
+  const filters = useMemo(() => captureDay ? { ...navigation.filters } : navigation.filters,
+    [captureDay, navigation.filters]);
   const [controls, setControls] = useState<typeof import('./components/catalogControls')>();
   const session = useCatalogSession(routing, async () => {
     if (controls) return;

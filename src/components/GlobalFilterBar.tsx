@@ -189,12 +189,16 @@ export function GlobalFilterBar({
         minDate: options.minDate,
         maxDate: options.maxDate,
         availableYears: options.years,
+        relativePresets: true,
       },
     ],
     [options.minDate, options.maxDate, options.years]
   );
 
   const dateValue = useMemo<FilterDropdownValue>(() => {
+    if (filters.datePreset) {
+      return { dates: { kind: 'date-range', from: null, to: null, datePreset: filters.datePreset } };
+    }
     if (filters.years.length > 0) {
       return {
         dates: { kind: 'date-range', from: null, to: null, years: filters.years },
@@ -209,11 +213,12 @@ export function GlobalFilterBar({
     return {
       dates: { kind: 'date-range', from, to },
     };
-  }, [filters.dateFrom, filters.dateTo, filters.yearFrom, filters.yearTo, filters.years]);
+  }, [filters.datePreset, filters.dateFrom, filters.dateTo, filters.yearFrom, filters.yearTo, filters.years]);
 
   const applyDateDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const r = draft.dates;
     if (r?.kind !== 'date-range') return { ...filters, ...createDateFilters() };
+    if (r.datePreset) return { ...filters, ...createDateFilters({ datePreset: r.datePreset }) };
     if (r.years?.length) return { ...filters, ...yearSetFilter(r.years) };
     const { from, to } = r;
     const isFullYearSpan =
@@ -777,7 +782,7 @@ export function GlobalFilterBar({
         wrapSummaryAt=" → "
         sections={dateSections}
         value={dateValue}
-        searchPlaceholder="Search year or decade..."
+        searchPlaceholder="Search ranges, years or decades..."
         onApply={(d) => onChange(applyDateDraft(d))}
         getDraftCount={(d) => duckdbEngine.queryFilterCount(applyDateDraft(d))}
       />

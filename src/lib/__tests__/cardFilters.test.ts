@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   activeCardFilterGroups, canCrossFilterCard, CARD_FILTER_GROUPS, changeFixedFilterGroup, readCardFilters,
-  resolveCardFilters,
+  fixedFilterGroupKey, resolveCardFilters,
 } from '../cardFilters';
 import { createDefaultFilters } from '../catalogFilters';
 import { applyDashboardAction } from '../dashboards';
@@ -38,6 +38,18 @@ it('preserves explicit empty scopes and switches back to live filters when clear
   const cleared = readCardFilters(changeFixedFilterGroup(fixed, 'lens'));
   expect(resolveCardFilters(global, cleared)).toEqual({ ...global, countries: ['Australia'] });
   expect(resolveCardFilters(global, null)).toBe(global);
+});
+
+it('keeps a fixed Dates preset relative while replacing the global Dates group', () => {
+  const global = { ...createDefaultFilters(), yearFrom: 2024, yearTo: 2024, countries: ['Japan'] };
+  const fixed = readCardFilters(changeFixedFilterGroup(null, 'dates', {
+    ...createDefaultFilters(), datePreset: 'this_year',
+  }));
+  expect(fixedFilterGroupKey('dates', fixed!)).toBe('d.preset=this_year');
+  expect(resolveCardFilters(global, fixed)).toMatchObject({
+    datePreset: 'this_year', yearFrom: null, yearTo: null, countries: ['Japan'],
+  });
+  expect(canCrossFilterCard(fixed, { datePreset: 'last_year' })).toBe(false);
 });
 
 it('restores fixed and live cards without widening invalid selections', () => {

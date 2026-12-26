@@ -132,8 +132,8 @@ function downloadCalendarCsv(metric: ActivityType, period: string, points: [stri
 type CaptureDates = ReturnType<typeof createDateFilters>;
 
 function captureDates(filters: GlobalFilters): CaptureDates {
-  const { yearFrom, yearTo, years, dateFrom, dateTo } = filters;
-  return createDateFilters({ yearFrom, yearTo, years, dateFrom, dateTo });
+  const { datePreset, yearFrom, yearTo, years, dateFrom, dateTo } = filters;
+  return createDateFilters({ datePreset, yearFrom, yearTo, years, dateFrom, dateTo });
 }
 
 export function ActivityCalendarCard({
@@ -252,7 +252,7 @@ export function ActivityCalendarCard({
   }
 
   const captureBounds = metric === 'captures' ? calendarPeriodBounds(period) : null;
-  const captureFilterApplied = captureBounds !== null && filters.years.length === 0 &&
+  const captureFilterApplied = captureBounds !== null && !filters.datePreset && filters.years.length === 0 &&
     filters.yearFrom === null && filters.yearTo === null
     && filters.dateFrom === captureBounds[0] && filters.dateTo === captureBounds[1];
   const captureFilterDisabled = !captureBounds || (!captureFilterApplied && !intervalHasData(period));

@@ -4,7 +4,9 @@ import {
   activeCardFilterGroups, changeFixedFilterGroup, fixedFilterGroupKey, readCardFilters, resolveCardFilters,
   type CardFilterGroup,
 } from '../lib/cardFilters';
+import { resolveDatePreset } from '../lib/dateFilters';
 import { duckdbEngine } from '../lib/duckdbEngine';
+import { useLocalDay } from '../lib/useLocalDay';
 import type { GlobalFilters } from '../types/photo';
 import { describeFilterGroup } from './filterDescriptions';
 import './CardFilters.css';
@@ -33,10 +35,20 @@ export function useCardFilters(global: GlobalFilters, initialKey?: string) {
 // fields that the card overrides.
 export function useEffectiveCardFilters(global: GlobalFilters, fixed: GlobalFilters | null) {
   const effective = useMemo(() => resolveCardFilters(global, fixed), [global, fixed]);
-  const key = useMemo(() => fixed ? JSON.stringify(effective) : undefined, [fixed, effective]);
+  const captureDay = useLocalDay(!!fixed && !!effective.datePreset);
+  const key = useMemo(() => {
+    if (!fixed) return undefined;
+    const bounds = captureDay && effective.datePreset ? resolveDatePreset(effective.datePreset) : null;
+    return JSON.stringify([effective, bounds]);
+  }, [captureDay, effective, fixed]);
   const [last, setLast] = useState({ key, filters: effective });
-  if (key !== last.key) setLast({ key, filters: effective });
-  return key !== undefined && key === last.key ? last.filters : effective;
+  if (key === undefined) return effective;
+  if (key !== last.key) {
+    const filters = { ...effective };
+    setLast({ key, filters });
+    return filters;
+  }
+  return last.filters;
 }
 
 function unavailableLabels(fixed: GlobalFilters) {

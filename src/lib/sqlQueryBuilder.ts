@@ -27,7 +27,7 @@ import { DEVELOP_TOOL_LABELS } from './developToolLabels';
 import { selectedDevelopTools } from './developToolSelection';
 import { AI_MASK_BITS, SAVED_MASK_TYPES } from './savedMaskTypes';
 import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
-import { parseIsoDate } from './dateFilters';
+import { parseIsoDate, resolveDatePreset } from './dateFilters';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
@@ -610,7 +610,10 @@ export function buildWhereClause(filters: GlobalFilters): string {
   } else if (filters.media === 'videos') {
     clauses.push('is_video = TRUE');
   }
-  if (filters.years.length > 0) {
+  if (filters.datePreset) {
+    const { dateFrom, dateTo } = resolveDatePreset(filters.datePreset);
+    clauses.push(`capture_date BETWEEN DATE ${sqlQuote(dateFrom)} AND DATE ${sqlQuote(dateTo)}`);
+  } else if (filters.years.length > 0) {
     const uniqueYears = [...new Set(filters.years.map((y) => Math.trunc(y)).filter((y) => y > 0))];
     if (uniqueYears.length > 0) {
       clauses.push(`year IN (${uniqueYears.join(', ')})`);

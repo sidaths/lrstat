@@ -793,3 +793,48 @@ test('fixed camera cards keep separate populations while following the global ye
   await save.getByRole('status').filter({ hasText: 'Updated' }).waitFor();
   assert.equal((await dashboard(page, 'custom')).charts.find(card => card.title === 'Canon card').fixedFilterKey, undefined);
 });
+
+test('fixed and inherited relative card dates refresh at local midnight', async t => {
+  const page = await start(t, 'explorer?sample=1&y=2024&e.type=table&e.x=year_month', {
+    emptyBoard: true, timezoneId: 'UTC',
+  });
+  await page.locator('tbody tr').first().waitFor();
+  await page.clock.install({ time: new Date('2024-12-31T23:57:00Z') });
+  const relative = origin + '/#/explorer?sample=1&d.preset=this_year&e.type=table&e.x=year_month';
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+
+  async function pin(name, group) {
+    await save.getByLabel('Card title').fill(name);
+    await save.locator('summary').click();
+    await save.getByRole('checkbox', { name: group }).check();
+    await button(save, 'Save').click();
+    await save.getByRole('status').filter({ hasText: name }).waitFor();
+  }
+
+  await page.goto(relative);
+  await pin('Fixed Dates', 'Dates · This year');
+  await page.goto(relative + '&cbrand=Canon');
+  await page.reload();
+  await pin('Inherited Dates', 'Cameras · Canon');
+  assert.deepEqual((await dashboard(page, 'custom')).charts.map(card => card.fixedFilterKey),
+    ['d.preset=this_year', 'cbrand=Canon']);
+  const board = origin + '/#/custom?sample=1';
+  await page.goto(board + '&d.preset=this_year&country=Japan');
+  const rows = name => page.locator('.custom-board-slot').filter({ has: heading(page, name) }).locator('tbody tr');
+  const year = (name, label) => rows(name).filter({ hasText: label }).first().waitFor();
+  await Promise.all([year('Fixed Dates', '2024'), year('Inherited Dates', '2024')]);
+  await page.clock.fastForward(4 * 60_000);
+  await Promise.all([year('Fixed Dates', '2025'), year('Inherited Dates', '2025')]);
+  const japan = await rows('Fixed Dates').allTextContents();
+  await page.goto(board + '&y=2023&country=Italy');
+  await Promise.all([year('Fixed Dates', '2025'), year('Inherited Dates', '2023')]);
+  assert.notDeepEqual(await rows('Fixed Dates').allTextContents(), japan);
+  const inherited = await rows('Inherited Dates').allTextContents();
+  await page.clock.setSystemTime(new Date('2025-12-31T23:57:00Z'));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.clock.fastForward(4 * 60_000);
+  // The bundled sample has no Italy photos in 2026.
+  await page.locator('.custom-board-slot').filter({ has: heading(page, 'Fixed Dates') })
+    .getByText('No matching data', { exact: true }).waitFor();
+  assert.deepEqual(await rows('Inherited Dates').allTextContents(), inherited);
+});

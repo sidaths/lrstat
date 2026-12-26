@@ -1,5 +1,8 @@
 import { coveredByBrand, uncoveredModels, type ModelBrands } from './gearBrands';
-import { dateBoundsError, formatIsoYear, isDateFilterYear, parseIsoDate, yearSetFilter } from './dateFilters';
+import {
+  DATE_PRESETS, DATE_PRESET_LABELS, dateBoundsError, formatIsoYear, isDateFilterYear, parseIsoDate, yearSetFilter,
+} from './dateFilters';
+import type { DatePreset } from '../types/photo';
 
 export interface FilterOptionItem {
   value: string;
@@ -41,6 +44,7 @@ export interface DateRangeSectionConfig {
   minDate?: string | null;
   maxDate?: string | null;
   availableYears: number[];
+  relativePresets?: boolean;
 }
 
 export interface ToggleSectionConfig {
@@ -76,6 +80,7 @@ export interface DateRangeSectionValue {
   to: string | null;
   pending?: boolean;
   years?: number[];
+  datePreset?: DatePreset;
 }
 
 export interface ToggleSectionValue {
@@ -238,7 +243,7 @@ export function isDropdownValueActive(
       case 'date-range':
         if (
           v.kind === 'date-range' &&
-          (v.from !== null || v.to !== null || (v.years?.length ?? 0) > 0)
+          (v.datePreset || v.from !== null || v.to !== null || (v.years?.length ?? 0) > 0)
         ) {
           return true;
         }
@@ -438,6 +443,12 @@ export function selectedPresetYears(range: SectionValue | undefined): Set<number
   return selected;
 }
 
+export function matchingRelativePresets(section: DateRangeSectionConfig, search: string): DatePreset[] {
+  return section.relativePresets
+    ? DATE_PRESETS.filter(value => matchesSearch({ value, label: DATE_PRESET_LABELS[value] }, search))
+    : [];
+}
+
 function datePresetRange(from: number, to: number): DateRangeSectionValue {
   return { kind: 'date-range', from: `${formatIsoYear(from)}-01-01`, to: `${formatIsoYear(to)}-12-31` };
 }
@@ -607,6 +618,15 @@ export function resolveSearchEnter(
   if (dateSection) {
     const preset = searchDatePreset(dateSection.availableYears, searchQuery);
     if (preset) return { applied: true, nextValue: { ...currentDraft, [dateSection.id]: preset } };
+    const relative = matchingRelativePresets(dateSection, searchQuery);
+    if (relative.length === 1) {
+      return {
+        applied: true,
+        nextValue: {
+          ...currentDraft, [dateSection.id]: { kind: 'date-range', from: null, to: null, datePreset: relative[0] },
+        },
+      };
+    }
   }
 
   return { applied: false, nextValue: currentDraft };

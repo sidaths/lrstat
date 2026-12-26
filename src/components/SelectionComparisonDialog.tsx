@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { duckdbEngine, type SummaryKpis } from '../lib/duckdbEngine';
 import { countPercentage } from '../lib/metrics';
 import { readSelectionFilters } from '../lib/urlState';
+import { useLocalDay } from '../lib/useLocalDay';
 import type { GlobalFilters, SavedSelection } from '../types/photo';
 import { FilterSelectionModal } from './FilterSelectionModal';
 import { SavedFilterSelect } from './SavedFilterSelect';
@@ -86,24 +87,24 @@ export function SelectionComparisonDialog({ selections, revision, onApply, onClo
   const right = chosenRight ?? selections.find(selection => selection.id !== left?.id);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ key: string; summaries: [SummaryKpis, SummaryKpis] | null }>();
-  const cache = useRef({ revision, retry, queries: new Map<string, Promise<SummaryKpis>>() });
   const aKey = left?.filterKey;
   const bKey = right?.filterKey;
-  const key = JSON.stringify([aKey, bKey, revision, retry]);
+  const a = useMemo(() => aKey === undefined ? null : readSelectionFilters(aKey), [aKey]);
+  const b = useMemo(() => bKey === undefined ? null : readSelectionFilters(bKey), [bKey]);
+  const captureDay = useLocalDay(!!(a?.datePreset || b?.datePreset));
+  const cache = useRef({ revision, retry, captureDay, queries: new Map<string, Promise<SummaryKpis>>() });
+  const key = JSON.stringify([aKey, bKey, revision, retry, captureDay]);
 
   useEffect(() => {
     // Keep only the active selections for this catalog revision and attempt.
-    if (cache.current.revision !== revision || cache.current.retry !== retry) {
-      cache.current = { revision, retry, queries: new Map() };
+    if (cache.current.revision !== revision || cache.current.retry !== retry || cache.current.captureDay !== captureDay) {
+      cache.current = { revision, retry, captureDay, queries: new Map() };
     }
     const { queries } = cache.current;
     for (const filterKey of queries.keys()) {
       if (filterKey !== aKey && filterKey !== bKey) queries.delete(filterKey);
     }
-    if (aKey === undefined || bKey === undefined) return;
-    const a = readSelectionFilters(aKey);
-    const b = readSelectionFilters(bKey);
-    if (!a || !b) return;
+    if (aKey === undefined || bKey === undefined || !a || !b) return;
 
     function query(filterKey: string, filters: GlobalFilters) {
       const previous = queries.get(filterKey);
@@ -122,7 +123,7 @@ export function SelectionComparisonDialog({ selections, revision, onApply, onClo
       () => { if (!cancelled) setResult({ key, summaries: null }); },
     );
     return () => { cancelled = true; };
-  }, [aKey, bKey, key, revision, retry]);
+  }, [a, aKey, b, bKey, key, revision, retry, captureDay]);
 
   function slot(label: 'A' | 'B', selection: SavedSelection, choose: (id: string) => void) {
     const filters = readSelectionFilters(selection.filterKey);

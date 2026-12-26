@@ -46,7 +46,7 @@ it('shows each global filter in one panel with one summary and a reset action', 
   const panels: Record<string, Partial<GlobalFilters>> = {
     Dates: {
       yearFrom: 2020, yearTo: 2025, years: [2021, 2023],
-      dateFrom: '2020-01-02', dateTo: '2025-12-30',
+      dateFrom: '2020-01-02', dateTo: '2025-12-30', datePreset: 'last_12_months',
     },
     'Camera Specs': {
       sensorFormats: ['Full Frame'], sensorFormatsMatchNone: true,

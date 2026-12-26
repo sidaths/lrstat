@@ -19,7 +19,7 @@ after(async () => {
   await server?.close();
 });
 
-async function openSample(t, path, options = {}) {
+async function openSample(t, path, options = {}, localTime) {
   const context = await browser.newContext({
     locale: 'en-US',
     serviceWorkers: 'block',
@@ -36,9 +36,56 @@ async function openSample(t, path, options = {}) {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => errors.push(error.message));
+  if (localTime) await page.clock.setFixedTime(new Date(localTime));
   await page.goto(origin + '/#/' + path);
   return page;
 }
+
+test('This year previews in the local calendar and refreshes across a year boundary', async t => {
+  const page = await openSample(t, 'overview?sample=1', {
+    timezoneId: 'America/Los_Angeles',
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
+  const picker = datesPicker(page);
+  const relativeHash = '#/overview?sample=1&d.preset=this_year';
+  await total(page, '3,415');
+  await page.clock.setFixedTime(new Date('2019-01-01T07:59:00Z'));
+  await picker.trigger.click();
+  await picker.dialog.getByRole('button', { name: 'This year', exact: true }).click();
+  await picker.status('No matching captures');
+  assert.equal(await picker.choose.innerText(), '2018');
+  assert.equal(hash(page), '#/overview?sample=1');
+  await picker.apply.click();
+  await waitForHash(page, relativeHash);
+  await total(page, '0');
+
+  await page.clock.setFixedTime(new Date('2019-01-01T08:01:00Z'));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await total(page, '296');
+  await waitForHash(page, relativeHash);
+  await page.reload();
+  await total(page, '296');
+  await picker.trigger.click();
+  assert.equal(await picker.dialog.getByRole('button', { name: 'This year', exact: true })
+    .getAttribute('aria-pressed'), 'true');
+  assert.equal(await picker.choose.innerText(), '2019');
+});
+
+test('Calendar capture filtering can undo a replacement of relative dates', async t => {
+  const page = await openSample(t,
+    'explorer?sample=1&e.type=calendar&e.period=2024-01&d.preset=last_year&country=Italy',
+    { timezoneId: 'Europe/Rome' }, '2025-07-01T10:00:00Z');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await card.locator('.activity-calendar-days').waitFor();
+  await card.getByRole('button', { name: 'Filter captures to January 2024' }).click();
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('d'), '2024-01-01..2024-01-31');
+  assert.equal(params().get('d.preset'), null);
+  await card.getByRole('button', { name: 'Undo capture date change' }).click();
+  assert.equal(params().get('country'), 'Italy');
+  assert.equal(params().get('d.preset'), 'last_year');
+  assert.equal(params().get('d'), null);
+});
 
 function datesPicker(page) {
   const dialog = page.getByRole('dialog');

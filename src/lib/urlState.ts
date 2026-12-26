@@ -16,7 +16,8 @@ import {
 } from './explorerRules';
 import { selectedDevelopTools, validDevelopTool, validDevelopTools } from './developToolSelection';
 import {
-  compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, validActivityRange, yearSetFilter,
+  DATE_PRESETS, compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear,
+  validActivityRange, yearSetFilter,
 } from './dateFilters';
 import { isMedianChoice } from './medianRules';
 import { isActivityMetric, type CullingRate } from './metrics';
@@ -150,7 +151,9 @@ class Writer {
 }
 
 function writeFilters(q: Writer, f: GlobalFilters) {
-  if (f.years.length > 0) {
+  if (f.datePreset) {
+    q.set('d.preset', f.datePreset);
+  } else if (f.years.length > 0) {
     const runs = compressYearRuns(f.years);
     if (runs.length > 0) {
       const tokens = runs.map(([start, end]) => (start === end ? String(start) : `${start}-${end}`));
@@ -472,6 +475,11 @@ function readFilters(q: Reader): GlobalFilters {
       if (hasDateFilter(f)) q.warning = true;
       Object.assign(f, createDateFilters({ dateFrom: from, dateTo: to }));
     }
+  }
+  const datePreset = q.choice('d.preset', DATE_PRESETS, '');
+  if (datePreset) {
+    if (hasDateFilter(f)) q.warning = true;
+    Object.assign(f, createDateFilters({ datePreset }));
   }
   for (const [key, field] of Object.entries(lists)) f[field] = canonical(q.take(key, true));
   const gps = q.choice('gps', ['yes', 'no'], '');

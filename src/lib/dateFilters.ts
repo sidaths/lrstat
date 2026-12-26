@@ -1,24 +1,58 @@
-import type { ActivityDateRange, GlobalFilters } from '../types/photo';
+import type { ActivityDateRange, DatePreset, GlobalFilters } from '../types/photo';
 
-type DateFilters = Pick<GlobalFilters, 'yearFrom' | 'yearTo' | 'dateFrom' | 'dateTo' | 'years'>;
+type DateFilters = Pick<GlobalFilters, 'datePreset' | 'yearFrom' | 'yearTo' | 'dateFrom' | 'dateTo' | 'years'>;
+
+export const DATE_PRESET_LABELS = {
+  this_year: 'This year',
+  last_year: 'Last year',
+  last_12_months: 'Last 12 months',
+} satisfies Record<DatePreset, string>;
+
+export const DATE_PRESETS = Object.keys(DATE_PRESET_LABELS) as DatePreset[];
 
 export function createDateFilters(overrides: Partial<DateFilters> = {}): DateFilters {
-  return { yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [], ...overrides };
+  return { datePreset: null, yearFrom: null, yearTo: null, dateFrom: null, dateTo: null, years: [], ...overrides };
 }
 
 export function hasDateFilter(filters: DateFilters): boolean {
-  return filters.years.length > 0 || filters.dateFrom !== null || filters.dateTo !== null
+  return !!filters.datePreset || filters.years.length > 0 || filters.dateFrom !== null || filters.dateTo !== null
     || filters.yearFrom !== null || filters.yearTo !== null;
 }
 
 export function toggleYearFilter(filters: DateFilters, year: number): DateFilters {
-  const sameYear = filters.yearFrom === year && filters.yearTo === year
+  const sameYear = !filters.datePreset && filters.yearFrom === year && filters.yearTo === year
     && filters.dateFrom === null && filters.dateTo === null && filters.years.length === 0;
   return createDateFilters(sameYear ? {} : { yearFrom: year, yearTo: year });
 }
 
 export function formatIsoYear(year: number): string {
   return String(year).padStart(4, '0');
+}
+
+function formatIsoDay(year: number, month: number, day: number): string {
+  return `${formatIsoYear(year)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function formatLocalDay(now: Date): string {
+  return formatIsoDay(now.getFullYear(), now.getMonth() + 1, now.getDate());
+}
+
+export function resolveDatePreset(preset: DatePreset, now = new Date()): { dateFrom: string; dateTo: string } {
+  const year = now.getFullYear();
+  const previous = formatIsoYear(year - 1);
+  if (preset === 'last_year') return { dateFrom: `${previous}-01-01`, dateTo: `${previous}-12-31` };
+  if (preset === 'this_year') {
+    const current = formatIsoYear(year);
+    return { dateFrom: `${current}-01-01`, dateTo: `${current}-12-31` };
+  }
+
+  const month = now.getMonth() + 1;
+  // Clamp the anniversary to the last day of the month on a leap-day rollover.
+  const end = new Date(0);
+  end.setUTCFullYear(year - 1, month, 0);
+  const start = new Date(end);
+  start.setUTCDate(Math.min(now.getDate(), end.getUTCDate()) + 1);
+  return { dateFrom: start.toISOString().slice(0, 10), dateTo: formatLocalDay(now) };
 }
 
 /** Activity medians retain fractions of a UTC day from recorded event hours. */
@@ -141,6 +175,7 @@ export function formatDateRange(dateFrom: string | null, dateTo: string | null):
 }
 
 export function formatDateFilter(filters: DateFilters): string {
+  if (filters.datePreset) return DATE_PRESET_LABELS[filters.datePreset];
   const { dateFrom, dateTo, yearFrom, yearTo, years } = filters;
   if (years.length > 0) {
     const runs = compressYearRuns(years);

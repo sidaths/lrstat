@@ -1,5 +1,5 @@
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
-import { createDateFilters, formatIsoYear, isDateFilterYear } from './dateFilters';
+import { createDateFilters, formatIsoYear, isDateFilterYear, resolveDatePreset } from './dateFilters';
 import type { ExplorerRow } from './duckdbEngine';
 import { coveredByBrand, type GearBrands } from './gearBrands';
 import { isActivityMetric, METRIC_DEFINITIONS } from './metrics';
@@ -10,12 +10,13 @@ const savedToolsByLabel = new Map(SAVED_DEVELOP_TOOLS.map(({ id, label }) => [la
 function narrowToYear(filters: GlobalFilters, label: string): Partial<GlobalFilters> | undefined {
   const year = Number(label);
   if (!isDateFilterYear(year) || String(year) !== label) return undefined;
-  if (filters.dateFrom !== null || filters.dateTo !== null) {
+  const dates = filters.datePreset ? resolveDatePreset(filters.datePreset) : filters;
+  if (dates.dateFrom !== null || dates.dateTo !== null) {
     const first = `${formatIsoYear(year)}-01-01`;
     const last = `${formatIsoYear(year)}-12-31`;
-    const dateFrom = filters.dateFrom && filters.dateFrom > first ? filters.dateFrom : first;
-    const dateTo = filters.dateTo && filters.dateTo < last ? filters.dateTo : last;
-    if (dateFrom > dateTo || (dateFrom === filters.dateFrom && dateTo === filters.dateTo)) return undefined;
+    const dateFrom = dates.dateFrom && dates.dateFrom > first ? dates.dateFrom : first;
+    const dateTo = dates.dateTo && dates.dateTo < last ? dates.dateTo : last;
+    if (dateFrom > dateTo || (dateFrom === dates.dateFrom && dateTo === dates.dateTo)) return undefined;
     return createDateFilters({ dateFrom, dateTo });
   }
   if (filters.yearFrom === year && filters.yearTo === year) return undefined;
