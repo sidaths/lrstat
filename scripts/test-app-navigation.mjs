@@ -3911,7 +3911,7 @@ test('desktop filters summarize the applied selection against the eligible media
     await result.filter({ hasText: count }).waitFor();
     assert.equal(await result.textContent(), count);
     const values = summary.locator('.filter-summary-values');
-    assert.equal(await values.textContent(), description);
+    assert.equal((await values.locator('.filter-summary-value').allTextContents()).join(''), description);
     assert.equal(await values.getAttribute('title'), description);
     const artwork = icons => icons.map(icon => icon.innerHTML);
     const icons = await values.locator('svg[aria-hidden="true"]').evaluateAll(artwork);
@@ -4010,6 +4010,39 @@ test('desktop filters summarize the applied selection against the eligible media
   await total(page, '3,415');
 });
 
+test('filter summary indicates extra groups and wheel scrolling stays inside a picker', async t => {
+  const page = await start(t, '#/overview?sample=1&y=2023&cam=Gone,Fujifilm+X100F&country=Japan' +
+    '&lens=Fujinon+23mm+f%2F2&iso=%3C%3D100&r=5&pick=picked&edit=1');
+  await page.setViewportSize({ width: 1040, height: 840 });
+  const summary = page.locator('.filter-summary-values');
+  const extra = summary.locator('.filter-summary-more:not([data-measure])');
+  await extra.waitFor();
+  const concealed = await summary.locator('.filter-summary-value[data-clipped="true"]').count();
+  assert.equal(await extra.innerText(), `+${concealed} more`);
+  assert.match(await summary.getAttribute('title'), /5 ★ · Picked/);
+  assert.match(await summary.getAttribute('title'), /Japan/);
+
+  await button(page, 'Locations: Japan').click();
+  const picker = page.getByRole('dialog', { name: 'Locations filter' });
+  await picker.waitFor();
+  for (const region of ['.sfd-search-wrap', '.sfd-footer']) {
+    await picker.locator(region).hover();
+    const before = await page.evaluate(() => window.scrollY);
+    await page.mouse.wheel(0, 700);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => window.scrollY), before);
+    assert.equal(await picker.isVisible(), true);
+  }
+
+  const search = picker.locator('.sfd-search-input');
+  await search.fill('Japan');
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await picker.isVisible(), true);
+  await search.press('Escape');
+  await picker.waitFor({ state: 'hidden' });
+});
+
 test('desktop filters collapse to the applied summary and keep their own disclosure state', async t => {
   const page = await start(t,
     '#/overview?sample=1&media=p,v&resets=1&kw=MissingKeyword&cam.exclude=MissingCamera');
@@ -4031,7 +4064,7 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   await warning.waitFor();
   const applied = hash(page);
   assert.equal(new URLSearchParams(applied.split('?')[1]).get('resets'), '1');
-  const description = await values.innerText();
+  const description = await values.getAttribute('title');
   const count = await result.innerText();
   assert.match(description, /Keyword: MissingKeyword/);
   assert.equal(await disclosure.getAttribute('aria-controls'), await controls.getAttribute('id'));
@@ -4043,7 +4076,6 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   await controls.waitFor({ state: 'hidden' });
   await keyword.waitFor({ state: 'hidden' });
   await warning.waitFor();
-  assert.equal(await values.innerText(), description);
   assert.equal(await values.getAttribute('title'), description);
   assert.equal(await result.innerText(), count);
   assert.equal(hash(page), applied);
@@ -4133,13 +4165,14 @@ for (const width of [320, 1440]) {
     await scrollPastFilters();
     await page.waitForFunction(() => {
       const row = document.querySelector('.filter-summary').getBoundingClientRect();
-      const grid = document.querySelector('.filter-controls').getBoundingClientRect();
-      return grid.height > 0 && grid.bottom < 0 && row.top > 0 && row.bottom < innerHeight / 4 &&
+      const editor = document.querySelector('.filter-editor');
+      return editor.inert && row.top > 0 && row.bottom < innerHeight / 4 &&
         row.left >= -1 && row.right <= innerWidth + 1;
     });
 
     await show.waitFor();
-    const floating = await summary.evaluate(el => {
+    const surface = bar.locator('.filter-surface');
+    const floating = await surface.evaluate(el => {
       const { top, bottom, left, width } = el.getBoundingClientRect();
       const { backdropFilter, backgroundColor } = getComputedStyle(el);
       const above = document.elementFromPoint(left + width / 2, top / 2);
@@ -4189,8 +4222,9 @@ for (const width of [320, 1440]) {
     await dates.waitFor();
     assert.equal(await controls.locator('.sfd-box:visible').count(), 10);
     const grid = await controls.boundingBox();
-    const editor = await bar.locator('.filter-editor').boundingBox();
-    assert.deepEqual([editor.x, editor.width], [floating.left, floating.width]);
+    const openSurface = await surface.boundingBox();
+    assert.deepEqual([openSurface.x, openSurface.y, openSurface.width], [floating.left, floating.top, floating.width]);
+    assert.ok(openSurface.height > floating.bottom - floating.top);
     assert.deepEqual([grid.x, grid.width], [inlineGrid.x, inlineGrid.width]);
     assert.ok(grid.y >= floating.bottom - 1 && grid.y + grid.height <= 700);
     assert.equal((await pin.boundingBox()).y, floatingPinTop);
@@ -4231,6 +4265,111 @@ for (const width of [320, 1440]) {
     await bar.locator('.filter-summary[data-docked="true"]').waitFor();
   });
 }
+
+test('pinned filters animate a shared surface and cancel closing when the pointer returns', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await total(page, '3,415');
+  const surface = page.locator('.filter-surface[data-docked="true"]');
+  const row = surface.locator('.filter-summary');
+  const disclosure = row.locator('.filter-disclosure');
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }));
+  await button(row, 'Show filters').waitFor();
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+
+  const probe = await surface.evaluateHandle(el => {
+    const bounds = selector => {
+      const { top, height } = el.querySelector(selector).getBoundingClientRect();
+      return { top, height };
+    };
+    const layout = () => ({
+      height: el.getBoundingClientRect().height,
+      summary: {
+        row: bounds('.filter-summary'),
+        pin: bounds('.filter-pin'),
+        disclosure: bounds('.filter-disclosure'),
+      },
+    });
+    const resize = () => el.getAnimations({ subtree: true })
+      .find(animation => animation.transitionProperty === 'grid-template-rows');
+    // Pause at the first frame so test runner timing cannot skip a short transition.
+    el.addEventListener('transitionrun', event => {
+      if (event.propertyName === 'grid-template-rows') resize()?.pause();
+    });
+    return { layout, resize };
+  });
+  const readLayout = () => probe.evaluate(({ layout }) => layout());
+  const measure = () => probe.evaluate(async ({ layout, resize }) => {
+    const transition = resize();
+    if (!transition) throw new Error('The pinned editor did not animate its height');
+    transition.pause();
+    await transition.ready;
+    const duration = transition.effect.getTiming().duration;
+    const frames = [0, 0.25, 0.5, 0.9].map(progress => {
+      transition.currentTime = duration * progress;
+      return layout();
+    });
+    transition.finish();
+    return { frames, end: layout() };
+  });
+  const closed = await readLayout();
+  const checkSummary = ({ frames, end }, phase) => {
+    for (const layout of [...frames, end]) {
+      assert.deepEqual(layout.summary, closed.summary, `the summary stays fixed while ${phase}`);
+    }
+  };
+  await row.hover();
+  await page.clock.fastForward(400);
+  await button(row, 'Hide filters').waitFor();
+  const opening = await measure();
+  checkSummary(opening, 'opening');
+  const openingHeight = opening.frames[2].height;
+  assert.ok(closed.height < openingHeight && openingHeight < opening.end.height, 'the editor opens through a partial height');
+  const [shadow, ...joins] = await surface.evaluate(el => [
+    getComputedStyle(el).boxShadow,
+    ...['.filter-summary', '.filter-editor-slot', '.filter-editor'].map(selector => {
+      const style = getComputedStyle(el.querySelector(selector));
+      return [style.backgroundColor, style.backdropFilter, style.boxShadow, style.borderBlockStartWidth, style.borderBlockEndWidth];
+    }),
+  ]);
+  assert.notEqual(shadow, 'none');
+  for (const join of joins) assert.deepEqual(join, ['rgba(0, 0, 0, 0)', 'none', 'none', '0px', '0px']);
+
+  const closeDelay = 600;
+  const leave = async () => {
+    await page.mouse.move(1, 1);
+    await page.clock.fastForward(closeDelay - 1);
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'the editor stays open through the leave delay');
+    assert.deepEqual(await readLayout(), opening.end);
+  };
+  await leave();
+  await row.hover();
+  await page.clock.fastForward(closeDelay);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'returning cancels the pending close');
+  assert.deepEqual(await readLayout(), opening.end);
+  await leave();
+  await page.clock.fastForward(1);
+  await button(row, 'Show filters').waitFor();
+  const closing = await measure();
+  checkSummary(closing, 'closing');
+  const closingHeight = closing.frames[2].height;
+  assert.ok(closing.end.height < closingHeight && closingHeight < opening.end.height, 'the editor closes through a partial height');
+  assert.deepEqual(closing.end, closed);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await row.hover();
+  await page.clock.fastForward(400);
+  await button(row, 'Hide filters').waitFor();
+  assert.equal(await surface.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  assert.deepEqual(await readLayout(), opening.end);
+  await page.mouse.move(1, 1);
+  await page.clock.fastForward(closeDelay);
+  await button(row, 'Show filters').waitFor();
+  assert.equal(await surface.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  assert.deepEqual(await readLayout(), closed);
+});
 
 test('pinned filters open on hover and let the pointer reach the picker without losing the chart', async t => {
   const page = await start(t, '#/overview?sample=1&fl35=50%E2%80%9369+mm&pick=picked');

@@ -397,8 +397,7 @@ button.dashboard-manager-action:enabled:is(:hover, :focus-visible),
 
 /* Global Filter Bar & Cleanup Category Panel */
 .filter-bar,
-.filter-summary[data-docked='true'],
-.filter-editor[data-location='docked'],
+.filter-surface[data-docked='true'],
 .card.cleanup-categories {
   background: var(--bg-elevated);
   background: var(--filter-bar-bg);
@@ -440,10 +439,14 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .filter-bar {
   padding: var(--filter-padding);
-  display: flex;
-  flex-direction: column;
+  position: relative;
   container-type: inline-size;
   min-inline-size: 0;
+}
+
+.filter-surface {
+  display: flex;
+  flex-direction: column;
 }
 
 /* Give each visible row its gap before the summary. When every row is
@@ -454,7 +457,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   grid-auto-rows: max-content;
 }
 
-.filter-editor:not([data-location='docked']) > * {
+.filter-editor[data-location='inline'] > * {
   margin-block-end: 8px;
 }
 
@@ -484,54 +487,56 @@ html:has(.filter-pin[aria-pressed='true']) {
   display: none;
 }
 
-/* Keep the disclosure first in tab order. Reserve the original row while
-   pinned so scrolling past it never moves the content underneath. */
-.filter-summary-slot {
-  order: 1;
-  min-block-size: var(--filter-action-size);
-}
-
-.filter-editor-slot {
-  position: relative;
+/* Keep the disclosure first in tab order while the inline grid sits above it. */
+.filter-surface[data-docked='false'] > .filter-editor-slot {
+  order: -1;
 }
 
 /* End the marker at the handoff and span the whole inline grid. A jump
    from a chart to the top of a tall grid can skip a one-pixel marker. */
 .filter-pin-marker {
   position: absolute;
-  inset-block-end: calc(var(--filter-inset) + var(--filter-float-top));
+  inset-block-start: calc(-1px - var(--filter-float-top));
+  inset-block-end: calc(var(--pinned-filter-height) - 1px);
   inline-size: 1px;
-  block-size: max(1px, 100%);
+  min-block-size: 1px;
   pointer-events: none;
 }
 
-.filter-summary[data-docked='true'],
-.filter-editor[data-location='docked'] {
+.filter-surface[data-docked='true'] {
   position: fixed;
   z-index: 15;
+  inset-block-start: var(--filter-float-top);
   --filter-float-inset: calc(var(--filter-inset) + var(--filter-float-overhang));
+  --filter-float-padding: calc(var(--filter-padding) + var(--filter-float-overhang));
   inline-size: calc(100cqi + 2 * var(--filter-float-inset));
   margin-inline-start: calc(-1 * var(--filter-float-inset));
-  padding: var(--filter-padding) calc(var(--filter-padding) + var(--filter-float-overhang));
+  display: grid;
+  /* Keep the summary at its natural height as the editor track animates. */
+  grid-template-rows: max-content 0fr;
+  /* Clip the editor at the moving panel edge. The fractional grid track
+     can be shorter than the visible panel while it animates. */
+  overflow: clip;
   box-shadow: var(--filter-float-shadow);
   pointer-events: auto;
 }
 
-.filter-summary[data-docked='true'] {
-  inset-block-start: var(--filter-float-top);
+.filter-surface[data-docked='true'][data-open='true'] {
+  grid-template-rows: max-content 1fr;
 }
 
-/* The open summary and editor meet at their border boxes. Clip each
-   shadow across that edge so it stays outside the joined surface. */
-.filter-summary[data-docked='true'][data-open='true'] {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
-  clip-path: inset(-32px -32px 0);
+.filter-surface[data-docked='true'] > .filter-summary,
+.filter-editor:not([data-location='inline']) {
+  padding: var(--filter-padding) var(--filter-float-padding);
+}
+
+.filter-surface[data-docked='true'] > .filter-editor-slot {
+  min-block-size: 0;
 }
 
 /* Keep the space in the page without leaving a second outline or a strip
    of clickable pickers in the gap above the floating row. */
-.filter-bar:has(.filter-summary[data-docked='true']) {
+.filter-bar:has(> .filter-surface[data-docked='true']) {
   background-color: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -544,22 +549,17 @@ html:has(.filter-pin[aria-pressed='true']) {
   pointer-events: none;
 }
 
-.filter-editor[data-location='docked'] {
-  inset-block-start: var(--pinned-filter-height);
+.filter-editor:not([data-location='inline']) {
+  padding-block-start: 4px;
   gap: 8px;
   max-block-size: calc(100dvh - var(--pinned-filter-height) - max(12px, env(safe-area-inset-bottom)));
-  border-block-start: 0;
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
-  clip-path: inset(0 -32px -32px);
   overflow: auto;
   overscroll-behavior: contain;
 }
 
 /* Only tint the surface. Labels and actions remain fully opaque. */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .filter-summary[data-docked='true'],
-  .filter-editor[data-location='docked'] {
+  .filter-surface[data-docked='true'] {
     background-color: color-mix(in srgb, var(--filter-bar-bg) 78%, transparent);
     -webkit-backdrop-filter: blur(14px) saturate(115%);
     backdrop-filter: blur(14px) saturate(115%);
@@ -567,8 +567,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .filter-summary[data-docked='true'],
-  .filter-editor[data-location='docked'] {
+  .filter-surface[data-docked='true'] {
     background-color: var(--filter-bar-bg);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -593,6 +592,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .filter-summary-values {
+  position: relative;
   flex: 1;
   min-inline-size: 0;
   white-space: nowrap;
@@ -605,9 +605,29 @@ html:has(.filter-pin[aria-pressed='true']) {
   margin-inline-end: 4px;
 }
 
-.filter-summary-values > span + span,
-.filter-summary-values > span + span .sfd-field-icon {
+.filter-summary-value {
+  display: inline-block;
+}
+
+.filter-summary-value + .filter-summary-value,
+.filter-summary-value + .filter-summary-value .sfd-field-icon {
   margin-inline-start: 4px;
+}
+
+.filter-summary-value[data-clipped='true'] {
+  clip-path: inset(100%);
+}
+
+.filter-summary-more {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 0;
+  padding-inline-start: 6px;
+  color: var(--text-secondary);
+}
+
+.filter-summary-more[data-measure] {
+  visibility: hidden;
 }
 
 .filter-summary-count {
@@ -653,12 +673,12 @@ html:has(.filter-pin[aria-pressed='true']) {
     transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
   }
 
-  .filter-bar:has(.filter-pin[aria-pressed='true']) .filter-editor {
-    transition: opacity 140ms ease, visibility 140ms;
+  .filter-surface[data-docked='true'][data-animate='true'] {
+    transition: grid-template-rows 190ms cubic-bezier(.3,0,.2,1);
   }
 
-  .filter-summary {
-    transition: box-shadow 140ms ease;
+  .filter-surface[data-docked='true'][data-animate='true'] .filter-editor {
+    transition: opacity 160ms ease, visibility 190ms;
   }
 
   .filter-bar-actions button {
@@ -995,8 +1015,6 @@ html:has(.filter-pin[aria-pressed='true']) {
 
   .filter-summary[data-docked='true'] .filter-summary-values:not(:empty) {
     display: block;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
 
   .filter-summary[data-docked='true'] .filter-bar-heading:has(.filter-bar-count) {

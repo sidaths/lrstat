@@ -312,6 +312,23 @@ export function SearchableFilterDropdown({
   }, [isHidden, open, updatePosition]);
 
   const isSheet = open && !isHidden && coords?.placement === 'sheet';
+  const hasPopover = open && !isHidden && coords !== null;
+  useEffect(() => {
+    const panel = popoverRef.current;
+    const body = bodyRef.current;
+    if (!hasPopover || !panel || !body) return;
+    const stopChaining = (event: WheelEvent) => {
+      if (event.ctrlKey || !event.deltaY) return;
+      if (body.contains(event.target as Node) && body.scrollHeight > body.clientHeight) return;
+      // Fixed controls do not scroll. Keep a wheel gesture over them in
+      // the picker, where the normal body boundary behavior still applies.
+      event.preventDefault();
+      const deltaUnit = event.deltaMode === 2 ? body.clientHeight : event.deltaMode === 1 ? 16 : 1;
+      body.scrollTop += event.deltaY * deltaUnit;
+    };
+    panel.addEventListener('wheel', stopChaining, { passive: false });
+    return () => panel.removeEventListener('wheel', stopChaining);
+  }, [hasPopover, isSheet]);
   useDropdownSheet(isSheet);
 
   useLayoutEffect(() => {

@@ -167,7 +167,7 @@ export function SelectionComparisonDialog({ selections, revision, onApply, onClo
         </div>
       )}
       {!left || !right ? (
-        <p>Save two sets of filters using <strong>Saved filters</strong> to compare them here.</p>
+        <p>Save two sets of filters using <strong>Saved</strong> to compare them here.</p>
       ) : results === undefined ? (
         <p role="status">Calculating comparison…</p>
       ) : results === null ? (

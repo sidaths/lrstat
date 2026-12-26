@@ -185,7 +185,7 @@ test('restoring all former chip filters activates only their six panels', async 
     assert.equal(await active.count(), labels.length);
     for (const name of labels) await active.getByRole('button', { name, exact: true }).waitFor();
     assert.equal(await bar.locator('.filter-chips, .chip').count(), 0);
-    assert.equal(await bar.locator('.filter-summary-values > span').count(), labels.length);
+    assert.equal(await bar.locator('.filter-summary-values .filter-summary-value').count(), labels.length);
   }
   await bar.getByRole('button', { name: 'Reset all filters' }).click();
   await page.waitForURL('**/#/overview?sample=1');
@@ -388,9 +388,9 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
   const heading = summary.locator('.filter-bar-heading');
   const headingLabel = heading.getByText('Filters', { exact: true });
   const activeCount = heading.getByText('3 active', { exact: true });
-  assert.equal(await openSaved.innerText(), 'Saved filters');
+  assert.equal(await openSaved.innerText(), 'Saved');
   assert.equal(await compare.innerText(), 'Compare');
-  assert.equal(await reset.innerText(), 'Reset all');
+  assert.equal(await reset.innerText(), 'Reset');
   assert.equal(await hide.innerText(), 'Hide filters');
 
   // Match a 320 px window with a 15 px classic scrollbar on overlay-scrollbar hosts too.
@@ -449,8 +449,9 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
 
   const show = bar.getByRole('button', { name: 'Show filters', exact: true });
   await openSaved.and(page.locator(':focus')).waitFor();
-  await docked.and(page.locator('[data-open="false"]')).waitFor();
+  await docked.waitFor();
   await show.waitFor();
+  assert.equal(await show.getAttribute('aria-expanded'), 'false');
   assert.equal(await show.innerText(), '');
   assert.equal(await reset.innerText(), '');
   await compare.waitFor();
@@ -461,7 +462,7 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
   await hide.waitFor();
   await page.setViewportSize({ width: 761, height: 700 });
   await summary.getByRole('button', { name: 'Saved filters', exact: true }).waitFor();
-  assert.equal(await reset.innerText(), 'Reset all');
+  assert.equal(await reset.innerText(), 'Reset');
   assert.equal(await compare.innerText(), '');
   assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth));
   const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
