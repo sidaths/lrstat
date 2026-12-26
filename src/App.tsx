@@ -113,6 +113,7 @@ export function App() {
     : currentFacets.failed ? 'failed' : 'ready';
   const [importOpen, setImportOpen] = useState(false);
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
+  const explorerLinkFilters = useRef<GlobalFilters | null>(null);
   const [selectionDialog, setSelectionDialog] = useState<FilterSelectionDialogKind | null>(null);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
   const [dashboardManager, setDashboardManager] = useState<true | {
@@ -657,6 +658,7 @@ export function App() {
                     key={navigation.explorerSource?.sessionId ?? (navigation.explorerSource
                       ? navigation.explorerSource.boardId + ':' + navigation.explorerSource.card.id : 'new')}
                     camera={navigation.explorerCamera}
+                    linkFilters={explorerLinkFilters}
                     onCrossFilter={handleCrossFilter}
                     filters={filters}
                     theme={resolvedTheme}
@@ -780,7 +782,7 @@ export function App() {
       )}
       {dashboardCardDraft && (
         <Suspense fallback={null}>
-          <AddChartToDashboardDialog draft={dashboardCardDraft}
+          <AddChartToDashboardDialog draft={dashboardCardDraft} filters={filters}
             dashboards={dashboards} preferredBoardId={preferredBoardId}
             onSaveChart={async (destination, chart) => {
               const saved = await saveDashboardChart(destination, chart);
@@ -808,7 +810,8 @@ export function App() {
 
       {viewLinkOpen && controls && (
         <controls.ViewLinkDialog
-          state={navigation}
+          state={activeTab === 'explorer' && explorerLinkFilters.current
+            ? { ...navigation, filters: explorerLinkFilters.current } : navigation}
           catalogName={isSampleCatalog ? 'the sample catalog' : metadata?.sourceFileName || 'the catalog open in this tab'}
           onClose={() => setViewLinkOpen(false)}
         />

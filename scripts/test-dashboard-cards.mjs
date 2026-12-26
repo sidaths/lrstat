@@ -692,3 +692,104 @@ test('visited Explorer history retains the save receipt when session storage is 
   await save.getByText('Updated "Visited history" on Custom Board', { exact: true }).waitFor();
   assert.equal((await dashboard(page, 'custom')).charts[0].config.chartType, 'bar');
 });
+
+test('fixed camera cards keep separate populations while following the global year', async t => {
+  const page = await start(t, 'explorer?sample=1&cbrand=Canon&e.type=table&e.x=camera', { emptyBoard: true });
+  const explorer = '#/explorer?sample=1&e.type=table&e.x=camera';
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  const board = new URL('/#/custom?sample=1&y=2023&cbrand=Sony', origin);
+  const box = name => page.locator('.custom-board-slot').filter({ has: heading(page, name) });
+
+  async function pin(name, brand) {
+    await save.getByLabel('Card title').fill(name);
+    await save.locator('summary').click();
+    await save.getByRole('checkbox', { name: `Cameras · ${brand}` }).check();
+    await button(save, 'Save').click();
+    await save.getByRole('status').filter({ hasText: name }).waitFor();
+  }
+
+  await pin('Canon card', 'Canon');
+  await page.goto(origin + explorer.replace('sample=1', 'sample=1&cbrand=Sony'));
+  // A fresh card starts with live scope even if the prior saved card was fixed.
+  await page.reload();
+  await pin('Sony card', 'Sony');
+  await page.goto(origin + '/#/explorer?sample=1&cbrand=Canon&e.type=table&e.x=year_month&e.by=hour');
+  await page.reload();
+  await pin('Canon by hour', 'Canon');
+  await page.goto(origin + '/#/custom?sample=1&cbrand=Sony');
+  const hours = box('Canon by hour');
+  const pager = hours.getByRole('group', { name: 'Canon by hour pages' });
+  await button(pager, 'Next page').click();
+  await pager.getByRole('status').filter({ hasText: /^201–/ }).waitFor();
+  await button(page, 'Edit layout').click();
+  await hours.getByRole('button', { name: 'Switch Canon by hour to full height' }).click();
+  await hours.getByRole('button', { name: 'Switch Canon by hour to 1/2 height' }).waitFor();
+  assert.match(await pager.getByRole('status').textContent(), /^201–/);
+  await page.goto(origin + '/#/custom?sample=1&cbrand=Fujifilm');
+  await page.waitForURL('**/#/custom?sample=1&cbrand=Fujifilm');
+  assert.match(await pager.getByRole('status').textContent(), /^201–/);
+  await page.goto(board.href);
+
+  const canon = box('Canon card');
+  const sony = box('Sony card');
+  await canon.getByText('Fixed · Cameras: Canon', { exact: true }).waitFor();
+  await sony.getByText('Fixed · Cameras: Sony', { exact: true }).waitFor();
+  const dataRows = card => card.locator('tbody tr');
+  await dataRows(canon).first().waitFor();
+  await dataRows(sony).first().waitFor();
+  assert.match((await dataRows(canon).allTextContents()).join(' '), /Canon/);
+  assert.match((await dataRows(sony).allTextContents()).join(' '), /Sony/);
+  const canon2023 = await dataRows(canon).allTextContents();
+  const open = button(canon, 'Open Canon card in Chart Explorer');
+  await canon.locator('[data-fullscreen-toggle]').click();
+  await canon.getByRole('dialog', { name: 'Canon card' }).getByText('Fixed · Cameras: Canon').waitFor();
+  await page.keyboard.press('Escape');
+  board.hash = '#/custom?sample=1&y=2023&cbrand=Fujifilm';
+  await page.goto(board.href);
+  assert.deepEqual(await dataRows(canon).allTextContents(), canon2023);
+  board.hash = '#/custom?sample=1&y=2024&cbrand=Fujifilm';
+  await page.goto(board.href);
+  await page.waitForFunction(previous => {
+    const rows = [...document.querySelectorAll('.custom-board-slot:first-child tbody tr')].map(row => row.textContent);
+    return rows.length && JSON.stringify(rows) !== JSON.stringify(previous);
+  }, canon2023);
+  await open.click();
+  assert.match(new URL(page.url()).hash, /cbrand=Fujifilm/);
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Copy view link', exact: true }).click();
+  const share = page.getByRole('dialog', { name: 'Copy view link' });
+  const link = share.locator('textarea');
+  assert.doesNotMatch(await link.inputValue(), /cbrand/);
+  await share.getByRole('checkbox').check();
+  assert.match(await link.inputValue(), /cbrand=Canon/);
+  assert.match(await link.inputValue(), /y=2024/);
+  assert.doesNotMatch(await link.inputValue(), /Fujifilm/);
+  await page.keyboard.press('Escape');
+
+  await save.getByLabel('Card title').fill('Canon copy');
+  await button(save, 'Save as new').click();
+  await save.getByRole('status').filter({ hasText: 'Canon copy' }).waitFor();
+  const copied = (await dashboard(page, 'custom')).charts.find(card => card.title === 'Canon copy');
+  assert.equal(copied.fixedFilterKey, 'cbrand=Canon');
+
+  const disclosure = save.locator('summary');
+  await disclosure.getByText('Fixed · Cameras: Canon', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await disclosure.click();
+  const date = save.getByRole('checkbox', { name: 'Dates · 2024' });
+  const camera = save.getByRole('checkbox', { name: 'Cameras · Canon' });
+  const datePosition = await date.boundingBox();
+  const cameraPosition = await camera.boundingBox();
+  assert.ok(datePosition.x < cameraPosition.x && Math.abs(datePosition.y - cameraPosition.y) < 2);
+  const replacement = save.getByRole('button', { name: 'Use Fujifilm for fixed Cameras' });
+  const replacementPosition = await replacement.boundingBox();
+  assert.ok(Math.abs(replacementPosition.x - cameraPosition.x) < 16 && replacementPosition.y > cameraPosition.y);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.ok((await replacement.boundingBox()).x - (await camera.boundingBox()).x < 180);
+  await replacement.click();
+  await disclosure.getByText('Fixed · Cameras: Fujifilm', { exact: true }).waitFor();
+  await save.getByRole('checkbox', { name: 'Cameras · Fujifilm' }).uncheck();
+  await button(save, 'Update card').click();
+  await save.getByRole('status').filter({ hasText: 'Updated' }).waitFor();
+  assert.equal((await dashboard(page, 'custom')).charts.find(card => card.title === 'Canon card').fixedFilterKey, undefined);
+});

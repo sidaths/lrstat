@@ -1,3 +1,4 @@
+import { readCardFilters } from './cardFilters';
 import type {
   CleanupRules,
   Dashboard,
@@ -177,17 +178,19 @@ function readSavedCharts(raw: unknown, version: number, mode: ReadMode, ids = ne
   const charts: SavedChart[] = [];
   for (const [index, entry] of raw.entries()) {
     const config = readChartConfig(entry, mode);
+    const fixed = readCardFilters(entry?.fixedFilterKey);
+    const validFilters = entry?.fixedFilterKey === undefined || (fixed && filterKey(fixed));
     const validLayout = version < WORKSPACE_VERSION || mode === 'restore' ||
       (typeof entry?.createdAt === 'string' && ['third', 'half', 'two_thirds', 'full'].includes(entry.width) &&
         (entry.height === undefined || ['half', 'full'].includes(entry.height)) &&
         (entry.row === undefined || (Number.isInteger(entry.row) && entry.row >= 0)));
-    if (!config || !validLayout || ids.has(entry.id)) {
+    if (!config || !validLayout || !validFilters || ids.has(entry.id)) {
       // Reject a whole import, but recover the other cards in an existing workspace.
       if (mode === 'restore') continue;
       throw new Error(`Invalid or duplicate saved chart at position ${index + 1}.`);
     }
     ids.add(entry.id);
-    const { width, height, row, ...card } = entry as SavedChart;
+    const { width, height, row, fixedFilterKey: _fixed, ...card } = entry as SavedChart;
     card.config = config;
     if (version < 3 && card.id === 'preset-focal-buckets'
         && card.config.xDim === 'focal_length_bucket' && card.title === 'Focal Length Distribution') {
@@ -196,6 +199,7 @@ function readSavedCharts(raw: unknown, version: number, mode: ReadMode, ids = ne
     }
     charts.push({
       ...card,
+      ...(fixed && { fixedFilterKey: filterKey(fixed) }),
       createdAt: typeof card.createdAt === 'string' ? card.createdAt : LEGACY_CHART_CREATED_AT,
       config: normalizeExplorerView(card.config),
       width: width === 'third' || width === 'two_thirds' || width === 'full' ? width : 'half',

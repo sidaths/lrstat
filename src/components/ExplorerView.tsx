@@ -1,3 +1,5 @@
+import { CardFilters, FixedFilterScope, useCardFilters } from './CardFilters';
+import { canCrossFilterCard } from '../lib/cardFilters';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } from 'lucide-react';
 import { ExplorerLimit } from './ExplorerLimit';
@@ -72,6 +74,7 @@ import type {
 interface ExplorerViewProps {
   camera?: GpsViewportBounds | null;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
+  linkFilters?: { current: GlobalFilters | null };
   filters: GlobalFilters;
   theme: 'dark' | 'light';
   config: ExplorerChartConfig;
@@ -86,7 +89,7 @@ interface ExplorerViewProps {
   onCreateDashboard: CreateDashboardForChart;
   onUpdateCard: (
     boardId: string, cardId: string,
-    update: Pick<SavedChart, 'config'> & Partial<Pick<SavedChart, 'title' | 'width' | 'height'>>,
+    update: Pick<SavedChart, 'config'> & Partial<Pick<SavedChart, 'title' | 'width' | 'height' | 'fixedFilterKey'>>,
   ) => Promise<boolean>;
 }
 
@@ -150,7 +153,8 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
 ];
 
 export function ExplorerView({
-  filters,
+  filters: globalFilters,
+  linkFilters,
   theme,
   config,
   camera,
@@ -184,7 +188,15 @@ export function ExplorerView({
   const firstSave = dashboards.length === 0;
   const editBoard = dashboards.find(board => board.id === editTarget?.boardId);
   const editCard = editBoard?.charts.find(card => card.id === editTarget?.card.id);
-  const unsaved = edited || !!saveTitle.trim() || saveWidth !== baseSize.width || saveHeight !== baseSize.height;
+  const { key: fixedFilterKey, setKey: setFixedFilterKey, fixed, effective: filters } =
+    useCardFilters(globalFilters, editTarget?.card.fixedFilterKey);
+  useLayoutEffect(() => {
+    if (!linkFilters) return;
+    linkFilters.current = fixed ? filters : null;
+    return () => { linkFilters.current = null; };
+  }, [linkFilters, fixed, filters]);
+  const [baseFixedKey, setBaseFixedKey] = useState(editTarget?.card.fixedFilterKey);
+  const unsaved = fixedFilterKey !== baseFixedKey || edited || !!saveTitle.trim() || saveWidth !== baseSize.width || saveHeight !== baseSize.height;
 
   useEffect(() => {
     if (saveNotice) saveFeedback.current?.scrollIntoView({ block: 'nearest' });
@@ -213,9 +225,14 @@ export function ExplorerView({
     setSaveNotice(null);
     setSaveFailed(null);
     if (keepCard) onChangeConfig(next);
-    else onLoadPreset(next);
+    else {
+      setFixedFilterKey(undefined);
+      setBaseFixedKey(undefined);
+      onLoadPreset(next);
+    }
   }
 
+  const scope = fixed && <FixedFilterScope fixed={fixed} />;
   const stack = stackScales(config);
   const scale = config.metric === 'count' || isActivityMetric(config.metric) ? stack : undefined;
   const {
@@ -226,8 +243,13 @@ export function ExplorerView({
     ? Math.max(440, 90 + 17 * (heatmap?.ys.length ?? 0))
     : 440;
   const brands = duckdbEngine.gearBrands;
-  const pointFilters = useMemo(() => explorerPointFilters(displayConfig, rows, filters, brands),
-    [displayConfig, rows, filters, brands]);
+  const pointFilters = useMemo(() => {
+    const points = explorerPointFilters(displayConfig, rows, filters, brands);
+    if (!points || !fixed) return points;
+    return new Map([...points].filter(([, patch]) => canCrossFilterCard(fixed, patch)));
+  }, [displayConfig, rows, filters, brands, fixed]);
+  const filterMap = canCrossFilterCard(fixed, { locationBounds: null }) ? onCrossFilter : undefined;
+  const filterCalendar = canCrossFilterCard(fixed, { years: [] }) ? onCrossFilter : undefined;
   const tableToggle = useRef<HTMLButtonElement>(null);
   const fullscreen = usePanelFullscreen();
   const views = config.viewSwitch;
@@ -391,6 +413,7 @@ export function ExplorerView({
       <PanelCard
         fullscreen={table ? fullscreen : undefined}
         title={`${autoTitle} — Underlying Data`}
+        scope={table ? scope : undefined}
         subtitle={scatter ? summary
           : [`${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'row' : 'rows'}${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
         headerRight={
@@ -427,10 +450,13 @@ export function ExplorerView({
     if (saving || (update ? !editCard || !editBoard : !firstSave && !destination)) return;
     setSaveNotice(null);
     setSaveFailed(null);
-    const makeChart = () => ({ ...newDashboardChart(title, config), width: saveWidth, height: saveHeight });
+    const makeChart = () => ({ ...newDashboardChart(title, config), width: saveWidth, height: saveHeight, fixedFilterKey });
     const finishSave = (board: Pick<Dashboard, 'id' | 'name'>) => {
       setSaveTitle(current => current === saveTitle ? '' : current);
-      if (update || !editTarget) setBaseSize({ width: saveWidth, height: saveHeight });
+      if (update || !editTarget) {
+        setBaseSize({ width: saveWidth, height: saveHeight });
+        setBaseFixedKey(fixedFilterKey);
+      }
       setSaveNotice({
         boardId: board.id,
         message: update ? `Updated "${title}" on ${board.name}` : `Saved "${title}" to ${board.name}`,
@@ -453,6 +479,7 @@ export function ExplorerView({
           ...(saveTitle.trim() && { title }),
           ...(saveWidth !== baseSize.width && { width: saveWidth }),
           ...(saveHeight !== baseSize.height && { height: saveHeight }),
+          ...(fixedFilterKey !== editTarget?.card.fixedFilterKey && { fixedFilterKey }),
       });
       if (saved) board = editBoard;
     } else {
@@ -793,30 +820,31 @@ export function ExplorerView({
 
       <div className="explorer-preview" ref={preview} tabIndex={-1}>
         {issue && !map && (multiple || fullscreen.isFullscreen ? (
-          <PanelCard title={autoTitle} fullscreen={fullscreen} headerRight={viewSwitch}>
+          <PanelCard title={autoTitle} scope={scope} fullscreen={fullscreen} headerRight={viewSwitch}>
             <div className="error-banner" role="status">{issue}</div>
           </PanelCard>
         ) : <div className="error-banner" role="status">{issue}</div>)}
         {map && (
           <WorldPhotoCoverageCard
-            filters={filters} theme={theme} title={autoTitle} height={440}
+            filters={filters} theme={theme} title={autoTitle} scope={scope} height={440}
             mode={clusters ? 'gps' : 'choropleth'} camera={camera}
             countryConfig={issue ? undefined : displayConfig} countryRows={rows}
             countryLoading={loading} countryIssue={issue}
-            fullscreen={fullscreen} onCrossFilter={onCrossFilter}
+            fullscreen={fullscreen} onCrossFilter={filterMap}
             headerRight={(rateSwitch || viewSwitch) && <>{rateSwitch}{viewSwitch}</>}
             cornerActions={!issue && dataActions}
             renderDataTable={showTable && !clusters && !issue ? renderDataTable : undefined}
           />
         )}
         {calendar && (
-          <ActivityCalendarCard config={config} filters={filters} theme={theme} title={autoTitle}
-            fullscreen={fullscreen} headerRight={viewSwitch} onChange={patch} onCrossFilter={onCrossFilter} />
+          <ActivityCalendarCard config={config} filters={filters} theme={theme} title={autoTitle} scope={scope}
+            fullscreen={fullscreen} headerRight={viewSwitch} onChange={patch} onCrossFilter={filterCalendar} />
         )}
         {!issue && !map && !table && !calendar && (
           <EChartCard
             fullscreen={fullscreen}
             title={autoTitle}
+            scope={scope}
             subtitle={pointFilters?.size ? `${summary} · Select a bar or use the data table to filter` : summary}
             option={option}
             barFilter={{
@@ -868,7 +896,10 @@ export function ExplorerView({
               </span>
             )}
           </div>
-          <p>This card follows the current catalog and dashboard filters.</p>
+          <CardFilters global={globalFilters} fixed={fixed} onChange={key => {
+            setFixedFilterKey(key);
+            setSaveNotice(null);
+          }} />
           {editTarget && !editCard && (
             <small role="alert">This card has been removed. Save as new to keep your changes.</small>
           )}

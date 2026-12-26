@@ -38,10 +38,11 @@ interface Props {
   title: string;
   fullscreen: ReturnType<typeof usePanelFullscreen>;
   headerRight?: ReactNode;
+  scope?: ReactNode;
   height?: number;
   onChange?: (change: CalendarConfig) => void;
   onOpenInExplorer?: (change: CalendarConfig) => void;
-  onCrossFilter: (patch: Partial<GlobalFilters>) => void;
+  onCrossFilter?: (patch: Partial<GlobalFilters>) => void;
 }
 
 interface CalendarResult {
@@ -136,7 +137,7 @@ function captureDates(filters: GlobalFilters): CaptureDates {
 }
 
 export function ActivityCalendarCard({
-  config, filters, theme, title, fullscreen, headerRight, height = 440, onChange, onOpenInExplorer, onCrossFilter,
+  config, filters, theme, title, fullscreen, headerRight, scope, height = 440, onChange, onOpenInExplorer, onCrossFilter,
 }: Props) {
   const [local, setLocal] = useState<{ source: CalendarConfig; values: CalendarConfig }>();
   const selection = local?.source === config ? local.values : config;
@@ -261,7 +262,7 @@ export function ActivityCalendarCard({
   const undoAvailable = captureUndo && JSON.stringify(captureUndo.applied) === JSON.stringify(captureDates(filters));
 
   function filterCapturePeriod() {
-    if (!captureBounds || captureFilterDisabled) return;
+    if (!onCrossFilter || !captureBounds || captureFilterDisabled) return;
     const [dateFrom, dateTo] = captureBounds;
     const applied = createDateFilters(captureFilterApplied ? {} : { dateFrom, dateTo });
     // Keep only the immediate replacement and restore only the date fields.
@@ -348,7 +349,7 @@ export function ActivityCalendarCard({
 
   return (
     <PanelCard
-      fullscreen={fullscreen} title={title}
+      fullscreen={fullscreen} title={title} scope={scope}
       className="activity-calendar-card col-12"
       ariaLabel={title}
       headerRight={
@@ -410,7 +411,7 @@ export function ActivityCalendarCard({
               onClick={() => latest && navigate(latest)}>Latest</button>
           </div>
         </div>
-        {metric === 'captures' && (
+        {metric === 'captures' && onCrossFilter && (
           <div className="activity-calendar-date-action">
             <button ref={captureButton} type="button" className="btn btn-ghost btn-sm activity-calendar-filter"
               aria-pressed={captureFilterApplied} aria-disabled={captureFilterDisabled} onClick={filterCapturePeriod}>

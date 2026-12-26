@@ -1,8 +1,10 @@
+import { activeCardFilterGroups } from '../lib/cardFilters';
+import { CardFilters, useCardFilters } from './CardFilters';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
 import { DashboardSelect } from './DashboardSelect';
 import { DASHBOARD_NAME_LENGTH, isBuiltInDashboardName, isDashboardName } from '../lib/dashboards';
-import type { Dashboard, ExplorerChartConfig, SavedChart } from '../types/photo';
+import type { Dashboard, ExplorerChartConfig, GlobalFilters, SavedChart } from '../types/photo';
 
 const CREATE = '@create';
 
@@ -177,10 +179,11 @@ function pointerWithinDialog(dialog: HTMLDialogElement, x: number, y: number) {
 }
 
 export function AddChartToDashboardDialog({
-  draft, dashboards, preferredBoardId, onSaveChart, onCreateDashboard, onDismiss,
+  draft, dashboards, filters, preferredBoardId, onSaveChart, onCreateDashboard, onDismiss,
 }: {
   draft: { title: string; config: ExplorerChartConfig; trigger?: HTMLElement };
   dashboards: readonly Dashboard[];
+  filters: GlobalFilters;
   preferredBoardId?: string;
   onSaveChart: SaveDashboardChart;
   onCreateDashboard: CreateDashboardForChart;
@@ -191,24 +194,25 @@ export function AddChartToDashboardDialog({
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [title, setTitle] = useState(draft.title);
+  const { key: fixedFilterKey, setKey, fixed } = useCardFilters(filters);
+  const makeChart = () => ({ ...newDashboardChart(title.trim(), draft.config), fixedFilterKey });
   const titleId = useId();
 
   return (
     <DashboardActionDialog title="Add to dashboard" busy={saving} onDismiss={onDismiss} trigger={draft.trigger}>
-      <p>This card follows the current catalog and dashboard filters.</p>
       <form className="dashboard-action-form" onSubmit={async event => {
         event.preventDefault();
         if (saving || !title.trim()) return;
         if (firstSave) {
           const trigger = (event.nativeEvent as SubmitEvent).submitter;
-          onCreateDashboard(newDashboardChart(title.trim(), draft.config),
+          onCreateDashboard(makeChart(),
             trigger instanceof HTMLElement ? trigger : undefined, onDismiss);
           return;
         }
         if (!picker.destination) return;
         setSaving(true);
         setFailed(false);
-        const saved = await onSaveChart(picker.destination, newDashboardChart(title.trim(), draft.config));
+        const saved = await onSaveChart(picker.destination, makeChart());
         setSaving(false);
         if (saved) onDismiss();
         else setFailed(true);
@@ -218,6 +222,8 @@ export function AddChartToDashboardDialog({
           <input id={titleId} type="text" value={title} required disabled={saving}
             onChange={event => setTitle(event.target.value)} />
         </div>
+        {(fixed || activeCardFilterGroups(filters).length > 0) &&
+          <CardFilters global={filters} fixed={fixed} onChange={setKey} />}
         {!firstSave && <DashboardDestinationFields dashboards={dashboards} picker={picker} disabled={saving} />}
         {failed && !picker.missing && <small role="alert">Couldn’t add the card. Try again or choose another dashboard.</small>}
         <button type="submit" className="btn btn-primary"

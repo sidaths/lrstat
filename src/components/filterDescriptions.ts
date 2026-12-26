@@ -1,3 +1,5 @@
+import type { CardFilterGroup } from '../lib/cardFilters';
+
 import { formatDateFilter, hasDateFilter } from '../lib/dateFilters';
 import type { GlobalFilters, PickFilter } from '../types/photo';
 import { editSummary } from './editPicker';
@@ -147,4 +149,21 @@ export function selectionScope(filters: GlobalFilters) {
     ...(hasDateFilter(filters) ? [formatDateFilter(filters)] : []),
     ...details.flatMap(([label, fallback]) => label && label !== fallback ? [label] : []),
   ].join(' · ');
+}
+
+export function describeFilterGroup(group: CardFilterGroup, filters: GlobalFilters): string {
+  switch (group) {
+    case 'dates': return formatDateFilter(filters);
+    case 'camera': return describeGear('camera', filters.cameraBrands, filters.cameras,
+      filters.excludedCameras, filters.camerasMatchNone).summary;
+    case 'cameraSpecs': return describeCameraSpecs(filters);
+    case 'lens': return describeGear('lens', filters.lensBrands, filters.lenses,
+      filters.excludedLenses, filters.lensesMatchNone).summary;
+    case 'lensSpecs': return describeLensSpecs(filters);
+    case 'exposure': return exposureSummary(filters);
+    case 'locations': return describeLocation(filters);
+    case 'ratings': return describeRating(filters);
+    case 'edits': return editSummary(filters);
+    case 'media': return mediaSummary(filters);
+  }
 }

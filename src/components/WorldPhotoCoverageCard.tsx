@@ -50,13 +50,14 @@ interface WorldPhotoCoverageCardProps {
   mode: WorldPhotoCoverageMode;
   filters: GlobalFilters;
   theme: ResolvedTheme;
-  onCrossFilter: (patch: Partial<GlobalFilters>) => void;
+  onCrossFilter?: (patch: Partial<GlobalFilters>) => void;
   countryConfig?: ExplorerChartConfig;
   countryRows?: ExplorerRow[];
   countryLoading?: boolean;
   countryIssue?: string;
   title?: string;
   headerRight?: ReactNode;
+  scope?: ReactNode;
   cornerActions?: ReactNode;
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   className?: string;
@@ -109,6 +110,7 @@ export function WorldPhotoCoverageCard({
   countryIssue,
   title = 'World Photo Coverage',
   headerRight,
+  scope,
   cornerActions,
   fullscreen,
   className = 'col-12',
@@ -341,7 +343,7 @@ export function WorldPhotoCoverageCard({
   const soleCountry = filters.countries.length === 1 ? filters.countries[0] : null;
   const handleCountryClick = (country: string) => {
     if (!country || country === 'Unknown') return;
-    onCrossFilter({ countries: country === soleCountry ? [] : [country] });
+    onCrossFilter?.({ countries: country === soleCountry ? [] : [country] });
   };
 
   const handleDownloadMapPng = async () => {
@@ -445,11 +447,11 @@ export function WorldPhotoCoverageCard({
     // Back should remove the filter before undoing the preceding wheel gesture.
     pending.current?.commit();
     if (requested === null) {
-      onCrossFilter({ locationBounds: null });
+      onCrossFilter?.({ locationBounds: null });
       return;
     }
     const bounds = readCurrentBounds();
-    if (bounds && isSubGlobalBounds(bounds)) onCrossFilter({ locationBounds: bounds });
+    if (bounds && isSubGlobalBounds(bounds)) onCrossFilter?.({ locationBounds: bounds });
   };
 
   const visibleGpsStats = useMemo(() => {
@@ -506,8 +508,8 @@ export function WorldPhotoCoverageCard({
     : `${metricLabel(countryConfig, filters.media, true)} · `;
   const countrySubtitle = countryIssue ?? (countryLoading ? 'Loading countries…'
     : countryRows.length === 0 ? 'No matching items with country names'
-    : `${countryMetric}${countryRows.length.toLocaleString()} ${countryRows.length === 1 ? 'country' : 'countries'} · ` +
-      (soleCountry ? 'click again to clear' : 'click a country to filter'));
+    : `${countryMetric}${countryRows.length.toLocaleString()} ${countryRows.length === 1 ? 'country' : 'countries'}` +
+      (onCrossFilter ? (soleCountry ? ' · click again to clear' : ' · click a country to filter') : ''));
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
       countrySubtitle
@@ -538,7 +540,7 @@ export function WorldPhotoCoverageCard({
       <MapViewportFilter
         bounds={activeMapBounds}
         applied={filters.locationBounds}
-        onChange={applyViewport}
+        onChange={onCrossFilter ? applyViewport : undefined}
         onReturn={returnToArea}
       />
       <div className="segmented map-zoom-controls" role="group" aria-label="Map zoom controls">
@@ -606,6 +608,7 @@ export function WorldPhotoCoverageCard({
       <PanelHeader
         title={title}
         subtitle={worldSubtitle}
+        scope={scope}
         toolbar={worldHeaderRight}
         onOpenInExplorer={onOpenInExplorer && openInExplorer}
         onAddToDashboard={onAddToDashboard}
@@ -675,7 +678,7 @@ export function WorldPhotoCoverageCard({
               cooperativeTouch={cooperativeTouch}
               loading={mapLoading}
               onViewportChange={handleViewport}
-              onCountryClick={handleCountryClick}
+              onCountryClick={onCrossFilter ? handleCountryClick : undefined}
               onFallback={handleMapFallback}
               onReady={handle => {
                 mapRef.current = handle;

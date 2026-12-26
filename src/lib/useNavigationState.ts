@@ -1,3 +1,4 @@
+import { readCardFilters } from './cardFilters';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dashboard, DashboardNavigation, SavedChart } from '../types/photo';
 import { CUSTOM_DASHBOARD_ID, isNamedDashboardId } from './dashboards';
@@ -75,7 +76,8 @@ const MAX_EXPLORER_RECEIPTS = 32;
 function readExplorerSource(value: unknown): ExplorerSource | undefined {
   const source = value as ExplorerSource | undefined;
   if (typeof source?.boardId !== 'string' || typeof source.card?.id !== 'string' ||
-      typeof source.card.title !== 'string' || !source.card.config) return undefined;
+      typeof source.card.title !== 'string' || !source.card.config ||
+      (source.card.fixedFilterKey !== undefined && !readCardFilters(source.card.fixedFilterKey))) return undefined;
   return source;
 }
 

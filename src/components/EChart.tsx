@@ -52,6 +52,7 @@ export function clearZRenderHoverTarget(chart: ECharts): void {
 export interface EChartCardProps {
   title: string;
   subtitle?: ReactNode;
+  scope?: ReactNode;
   option: EChartsOption;
   height?: number;
   className?: string;
@@ -238,6 +239,7 @@ function moveBarWindow(chart: ECharts | null, range: BarWindow, start: number) {
 export function EChartCard({
   title,
   subtitle,
+  scope,
   option,
   height = 320,
   className = 'col-6',
@@ -944,6 +946,7 @@ export function EChartCard({
       <PanelHeader
         title={title}
         subtitle={subtitle}
+        scope={scope}
         toolbar={headerRight}
         onOpenInExplorer={onOpenInExplorer}
         onAddToDashboard={onAddToDashboard}

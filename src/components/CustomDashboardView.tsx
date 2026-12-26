@@ -1,3 +1,5 @@
+import { FixedFilterScope, useEffectiveCardFilters } from './CardFilters';
+import { canCrossFilterCard, readCardFilters } from '../lib/cardFilters';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowDown,
@@ -73,13 +75,16 @@ function SavedChartCard({
   camera,
   onCameraChange,
   chart,
-  filters,
+  filters: globalFilters,
   theme,
   onChangeView,
   onEditInExplorer,
   onCrossFilter,
 }: SavedChartCardProps) {
   const { config } = chart;
+  const fixed = useMemo(() => readCardFilters(chart.fixedFilterKey), [chart.fixedFilterKey]);
+  const filters = useEffectiveCardFilters(globalFilters, fixed);
+  const scope = fixed && <FixedFilterScope fixed={fixed} />;
   const activeView = config.viewSwitch?.active ?? 0;
   const [dataView, setDataView] = useState<number | null>(null);
   const showData = dataView === activeView;
@@ -101,10 +106,10 @@ function SavedChartCard({
   if (map) {
     return (
       <WorldPhotoCoverageCard
-        title={chart.title} filters={filters} theme={theme} className={gridClass} height={cardHeight}
+        title={chart.title} scope={scope} filters={filters} theme={theme} className={gridClass} height={cardHeight}
         mode={config.chartType === 'gps_clusters' ? 'gps' : 'choropleth'}
         countryConfig={issue ? undefined : displayConfig} countryRows={rows} countryLoading={loading} countryIssue={issue}
-        onCrossFilter={onCrossFilter} fullscreen={fullscreen}
+        onCrossFilter={canCrossFilterCard(fixed, { locationBounds: null }) ? onCrossFilter : undefined} fullscreen={fullscreen}
         camera={camera} onCameraChange={onCameraChange}
         headerRight={viewSwitch}
         onOpenInExplorer={(_, bounds) => onEditInExplorer(chart, bounds)}
@@ -130,8 +135,9 @@ function SavedChartCard({
   const headerButtons = <>{viewSwitch}{dataToggle}</>;
   if (calendar) {
     return (
-      <ActivityCalendarCard key={activeView} config={config} filters={filters} theme={theme} title={chart.title}
-        fullscreen={fullscreen} headerRight={headerButtons} onCrossFilter={onCrossFilter}
+      <ActivityCalendarCard key={activeView} config={config} filters={filters} theme={theme} title={chart.title} scope={scope}
+        fullscreen={fullscreen} headerRight={headerButtons}
+        onCrossFilter={canCrossFilterCard(fixed, { years: [] }) ? onCrossFilter : undefined}
         height={cardHeight}
         onOpenInExplorer={change => onEditInExplorer(chart, undefined, { ...config, ...change })} />
     );
@@ -142,6 +148,7 @@ function SavedChartCard({
         fullscreen={fullscreen}
         className={gridClass}
         title={chart.title}
+        scope={scope}
         subtitle={subtitle}
         headerRight={headerButtons}
         onOpenInExplorer={() => onEditInExplorer(chart)}
@@ -174,6 +181,7 @@ function SavedChartCard({
     <EChartCard
       fullscreen={fullscreen}
       title={chart.title}
+      scope={scope}
       subtitle={subtitle}
       option={option}
       height={cardHeight}
@@ -377,7 +385,7 @@ export function CustomDashboardView({
           ))}
         </ul>
       )}
-      {charts.length > 0 && <small>Cards follow the current catalog and dashboard filters.</small>}
+      {charts.some(card => card.fixedFilterKey) && <small>Fixed selections override the matching global filters.</small>}
       {notice && <small role="status">{notice}</small>}
       {failed && <p className="error-banner" role="alert">Couldn’t update this dashboard. Check the latest board and try again.</p>}
       {charts.length === 0 ? (

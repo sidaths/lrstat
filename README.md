@@ -170,7 +170,9 @@ To save your first chart from Chart Explorer, click **Save**. Dashboard
 Manager asks for a dashboard name and lets you pick an icon. Creating
 the dashboard also saves the chart. Later saves let you choose a dashboard
 or create another one. Choose **Open dashboard** to visit the destination
-after saving. Cards follow the open catalog and its current dashboard filters.
+after saving. Cards follow the open catalog and its global filters by default.
+
+Open **Card filters** before saving to fix selected groups from the global filters. For example, fix Cameras to Canon on one card and Sony on another, then use the global date filter to change the period on both. Each card lists its fixed selections. To change or clear them, open the card in Explorer, adjust **Card filters**, and choose **Update card**. Fixed values stay in the workspace after a catalog or Cleanup change. If a value has disappeared, set the new value in the global filters and choose **Use** beside the affected filter on the card. Workspace exports include fixed selections. A board view link relies on the recipient’s workspace. From Explorer, include filters when copying a view link to share the preview’s effective selection.
 Supported built-in charts offer an **Add to dashboard** bookmark button. Upgraded workspaces keep their existing boards and cards.
 
 On a custom dashboard, select **Edit layout** to resize cards or reorder

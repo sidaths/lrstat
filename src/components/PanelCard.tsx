@@ -123,6 +123,7 @@ export function FullscreenButton({ isFullscreen, onToggle, title }: FullscreenBu
 export interface PanelHeaderProps {
   title: string;
   subtitle?: ReactNode;
+  scope?: ReactNode;
   toolbar?: ReactNode;
   cornerActions?: ReactNode;
   onOpenInExplorer?: () => void;
@@ -136,6 +137,7 @@ export interface PanelHeaderProps {
 export function PanelHeader({
   title,
   subtitle,
+  scope,
   toolbar,
   cornerActions,
   onOpenInExplorer,
@@ -171,6 +173,7 @@ export function PanelHeader({
         </div>
       )}
       {subtitle && <p className="card-subtitle">{subtitle}</p>}
+      {scope}
     </div>
   );
 }
@@ -179,6 +182,7 @@ interface PanelCardProps {
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   title: string;
   subtitle?: ReactNode;
+  scope?: ReactNode;
   className?: string;
   headerRight?: ReactNode;
   cornerActions?: ReactNode;
@@ -197,6 +201,7 @@ export function PanelCard({
   fullscreen,
   title,
   subtitle,
+  scope,
   className = '',
   headerRight,
   cornerActions,
@@ -227,6 +232,7 @@ export function PanelCard({
       <PanelHeader
         title={title}
         subtitle={subtitle}
+        scope={scope}
         toolbar={headerRight}
         onOpenInExplorer={onOpenInExplorer}
         onAddToDashboard={onAddToDashboard}

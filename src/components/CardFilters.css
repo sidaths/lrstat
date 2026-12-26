@@ -1,0 +1,70 @@
+.card-filter-settings {
+  border-block: 1px solid var(--border-subtle);
+  padding-block: 8px;
+  color: var(--text-secondary);
+}
+
+.card-filter-settings summary {
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+.card-filter-settings summary span {
+  margin-inline-start: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.card-filter-settings p,
+.card-filter-settings ul {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.card-filter-settings ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.card-filter-settings li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.card-filter-settings li .btn {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .card-filter-settings li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.fixed-filter-scope {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.fixed-filter-scope svg {
+  align-self: center;
+  flex: none;
+  color: var(--accent);
+}

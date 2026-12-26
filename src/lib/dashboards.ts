@@ -112,7 +112,7 @@ function findBoard(dashboards: Dashboard[], id: string): Dashboard {
 }
 
 function cardContent(card: SavedChart | undefined) {
-  return card && [card.id, card.createdAt, card.title, selectChartView(card.config, 0)];
+  return card && [card.id, card.createdAt, card.title, card.fixedFilterKey, selectChartView(card.config, 0)];
 }
 
 function findCard(board: Dashboard, id: string, expected?: SavedChart): SavedChart {

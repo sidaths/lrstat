@@ -346,6 +346,7 @@ export interface SavedChart {
   height?: SavedChartHeight;
   row?: number;
   config: ExplorerChartConfig;
+  fixedFilterKey?: string;
   createdAt: string;
 }
 
