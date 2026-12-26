@@ -140,6 +140,15 @@ export function WorldPhotoCoverageCard({
   const mapStageRef = useRef<HTMLDivElement | null>(null);
   const localFullscreen = usePanelFullscreen();
   const worldCardFullscreen = fullscreen ?? localFullscreen;
+  const [primaryTouch, setPrimaryTouch] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
+  const cooperativeTouch = primaryTouch && !worldCardFullscreen.isFullscreen;
+  useEffect(() => {
+    const pointer = window.matchMedia('(pointer: coarse)');
+    const update = () => setPrimaryTouch(pointer.matches);
+    pointer.addEventListener('change', update);
+    return () => pointer.removeEventListener('change', update);
+  }, []);
   const basemap = useClusterBasemap(mapMode === 'gps' && !useCanvas, theme);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
   const [gpsCount, setGpsCount] = useState<{
@@ -478,6 +487,15 @@ export function WorldPhotoCoverageCard({
     return buildGpsClusterOption(visiblePoints, theme, { map: 'world', center, zoom, dateLine });
   }, [visiblePoints, theme, useCanvas, mapMode, countryData, dateLine]);
 
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!useCanvas || !chart || renderedOption !== fallbackOption) return;
+    // Keep zoom available on touch. Leave single-finger dragging to the
+    // page until fullscreen while preserving the current camera and legend.
+    const roam = cooperativeTouch ? 'scale' : true;
+    chart.setOption(mapMode === 'gps' ? { geo: { roam } } : { series: [{ type: 'map', roam }] });
+  }, [cooperativeTouch, fallbackOption, mapMode, renderedOption, useCanvas]);
+
   const gpsFailed = gpsError?.filters === filters && gpsError.bounds === activeMapBounds;
   const mapLoading = mapMode === 'choropleth' ? countryLoading : gpsLoading;
   const ready = useCanvas ? renderedOption === fallbackOption : mapReady;
@@ -616,6 +634,7 @@ export function WorldPhotoCoverageCard({
         ref={mapStageRef}
         onPointerDownCapture={() => { dragging.current = useCanvas; }}
         className="gps-map-stage"
+        data-cooperative-touch={cooperativeTouch || undefined}
         data-zoom={gpsZoom.toFixed(2)}
         style={{ blockSize: worldCardFullscreen.isFullscreen ? undefined : height }}
       >
@@ -653,6 +672,7 @@ export function WorldPhotoCoverageCard({
               theme={theme}
               height={0}
               isFullscreen={worldCardFullscreen.isFullscreen}
+              cooperativeTouch={cooperativeTouch}
               loading={mapLoading}
               onViewportChange={handleViewport}
               onCountryClick={handleCountryClick}
@@ -668,6 +688,9 @@ export function WorldPhotoCoverageCard({
             />
           </Suspense>
         )}
+        {cooperativeTouch && <span className="map-touch-hint">
+          {useCanvas ? 'Open full screen to pan' : 'Use two fingers to move the map'}
+        </span>}
       </div>
       {worldCardFullscreen.isFullscreen && renderDataTable?.(true)}
     </section>

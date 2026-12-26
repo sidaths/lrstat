@@ -1999,38 +1999,31 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 5px;
 }
 
-/* Let the label button hug its text while icon-only actions stay compact.
-   Narrow containers pin the mode switcher to a second row in every state so
-   toggling the filter cannot wrap the toolbar and resize a fullscreen map. */
-.map-controls .map-viewport-filter button {
-  padding-inline: 5px;
+.map-viewport-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.map-controls .map-viewport-filter .map-viewport-filter-btn {
-  grid-auto-flow: column;
-  justify-content: center;
-  padding-inline: 8px;
-  white-space: nowrap;
-}
-
-.map-controls .map-viewport-filter-btn[aria-pressed='true'],
-.map-controls .map-viewport-filter-clear {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+.map-viewport-filter .btn:is([aria-pressed='true'], .map-viewport-filter-clear) {
   color: var(--accent);
-  box-shadow: none;
+}
+
+.map-viewport-filter .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 @container (max-width: 440px) {
+  /* Reserve a second row so toggling the filter cannot resize a fullscreen map. */
   .map-controls {
     display: grid;
-    grid-template-columns: auto auto;
-    justify-content: start;
+    grid-template-columns: max-content minmax(0, 1fr);
+    justify-items: start;
   }
 
   .map-controls > :last-child {
     grid-column: 1 / -1;
-    justify-self: start;
   }
 }
 
@@ -2319,6 +2312,24 @@ html:has(.filter-pin[aria-pressed='true']) {
   flex: 1;
   min-block-size: 0;
   block-size: auto !important;
+}
+
+.gps-map-stage[data-cooperative-touch='true'] > .chart-host {
+  touch-action: pan-y;
+}
+
+.map-touch-hint {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline: 8px;
+  inline-size: fit-content;
+  margin-inline: auto;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  pointer-events: none;
 }
 
 .card.is-fullscreen .table-wrap {

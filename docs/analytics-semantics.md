@@ -1616,6 +1616,9 @@ Country tables and CSV use the same rows as the colors. Clusters have
 no stable row unit for export because their grid depends on the zoom
 and extends beyond the visible area. Use the exact viewport query for
 the count and date span. Both modes support PNG.
+Embedded maps on primary-touch devices allow a single-finger page scroll.
+MapLibre uses cooperative gestures. The ECharts fallback allows pinch zoom
+and the zoom controls while embedded, with drag panning in full screen.
 
 Selecting a country on a map, a single-country cluster or a
 **Top Countries** bar narrows the country filter to that name. Selecting

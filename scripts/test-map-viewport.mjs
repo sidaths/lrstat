@@ -117,7 +117,7 @@ for (const hasTouch of [false, true]) {
   test(`GPS Clusters starts with collapsed OpenFreeMap attribution on ${hasTouch ? 'phone' : 'desktop'}`, async t => {
     const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1440, height: 900 };
     const { page, errors, stage, button } = await openMap(t, false, '', {
-      pageOptions: { hasTouch, viewport },
+      pageOptions: { hasTouch, viewport, colorScheme: 'dark' },
       routeExternal: openFreeMapFixture,
     });
     const toggle = stage.getByLabel('Toggle attribution', { exact: true });
@@ -130,6 +130,13 @@ for (const hasTouch of [false, true]) {
       assert.equal(await attribution.evaluate(el => el.open), false);
       assert.equal(await credit.isVisible(), false);
       assert.equal(await osm.isVisible(), false);
+      assert.equal(await toggle.evaluate(el => {
+        const context = new OffscreenCanvas(1, 1).getContext('2d');
+        context.fillStyle = getComputedStyle(el).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+        return Math.max(r, g, b) < 85 && alpha >= 200;
+      }), true);
     };
 
     await button('Clusters').click();
@@ -171,6 +178,123 @@ for (const hasTouch of [false, true]) {
 }
 
 for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} embedded map lets a touch swipe scroll the page`, async t => {
+    const canvas = renderer === 'ECharts';
+    const { page, errors, stage, button } = await openMap(t, canvas, '/#/travel?sample=1', {
+      pageOptions: { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } },
+    });
+    const client = await page.context().newCDPSession(page);
+    const map = stage.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').first();
+    const drag = async (dx, dy) => {
+      await map.evaluate(async el => {
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      const { x, y, width, height } = await map.boundingBox();
+      const origin = { x: Math.round(x + width * 0.7), y: Math.round(y + height * 0.65) };
+      const details = await page.evaluate(point => {
+        const hit = document.elementFromPoint(point.x, point.y);
+        if (!hit?.closest('.gps-map-stage') || hit.closest('.country-map-legend')) {
+          throw new Error(`Touch gesture would start over ${hit?.className} at ${JSON.stringify(point)}`);
+        }
+        return { scroll: window.scrollY, hit: hit.className, touchAction: getComputedStyle(hit).touchAction,
+          documentHeight: document.documentElement.scrollHeight };
+      }, origin);
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
+      for (const fraction of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1]) {
+        await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{
+          x: origin.x + dx * fraction, y: origin.y + dy * fraction,
+        }] });
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      return details;
+    };
+    const roam = () => canvas ? page.evaluate(() => {
+      const option = window.getChart()?.getOption();
+      return (option?.geo?.[0] ?? option?.series?.[0])?.roam;
+    }) : stage.locator('.maplibregl-canvas-container').evaluate(el => el.classList.contains('maplibregl-cooperative-gestures'));
+    for (const mode of ['Countries', 'Clusters']) {
+      await button(mode).click();
+      await stage.locator(canvas ? '.chart-host' : '.maplibregl-cooperative-gestures').waitFor({ state: 'attached' });
+      if (!canvas) await stage.locator('.gps-map-host[aria-busy="false"]').waitFor();
+      const details = await drag(0, -130);
+      try {
+        await page.waitForFunction(before => window.scrollY > before + 20, details.scroll, { timeout: 5000 });
+      } catch {
+        assert.fail(`${mode} did not scroll from ${JSON.stringify(details)} to ${await page.evaluate(() => window.scrollY)}`);
+      }
+      assert.equal(await roam(), canvas ? 'scale' : true);
+    }
+    await button('View World Photo Coverage full screen').click();
+    assert.equal(await roam(), canvas ? true : false);
+    const initialCamera = page.url();
+    await button('Zoom in map').click();
+    await page.waitForURL(url => url.href !== initialCamera, { timeout: 5000 });
+    const previousCamera = page.url();
+    await drag(-80, 0);
+    await page.waitForURL(url => url.href !== previousCamera, { timeout: 5000 });
+    await button('Exit full screen for World Photo Coverage').click();
+    assert.equal(await roam(), canvas ? 'scale' : true);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} viewport filter shares the panel action hover and keeps keyboard focus`, async t => {
+    const { page, errors, button, waitForItems } =
+      await openMap(t, renderer === 'ECharts', '?dateline#bookmark');
+    const group = page.getByRole('group', { name: 'Map viewport filter' });
+    const filter = button('Filter catalog to items in current map view');
+    const clear = button('Clear map viewport location filter');
+    const fullscreen = button('View World Photo Coverage full screen');
+    const frame = locator => locator.evaluate(el => {
+      const style = getComputedStyle(el);
+      return {
+        background: style.backgroundColor,
+        border: style.borderTopColor,
+        radius: style.borderRadius,
+        shadow: style.boxShadow,
+      };
+    });
+    const transparent = 'rgba(0, 0, 0, 0)';
+    await waitForItems(2);
+    const rest = await frame(fullscreen);
+    assert.deepEqual(await frame(filter), rest);
+    const wrapper = await frame(group);
+    assert.equal(wrapper.background, transparent);
+    assert.equal(wrapper.shadow, 'none');
+    assert.equal(await group.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
+
+    const fullscreenBounds = await fullscreen.boundingBox();
+    const filterBounds = await filter.boundingBox();
+    assert.equal(filterBounds.y, fullscreenBounds.y);
+    assert.equal(filterBounds.height, fullscreenBounds.height);
+    await fullscreen.hover();
+    const hover = await frame(fullscreen);
+    assert.notEqual(hover.background, transparent);
+    await filter.hover();
+    assert.deepEqual(await frame(filter), hover);
+    assert.deepEqual(await frame(group), wrapper);
+
+    await page.mouse.move(0, 0);
+    await page.keyboard.press('Tab');
+    await filter.focus();
+    const focusColor = await filter.evaluate(el => {
+      const style = getComputedStyle(el);
+      return el.matches(':focus-visible') && style.outlineWidth !== '0px' && style.outlineColor;
+    });
+    assert.ok(focusColor);
+    await page.keyboard.press('Enter');
+    await clear.and(page.locator(':focus-visible')).waitFor();
+    assert.equal(await clear.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await frame(clear), rest);
+    assert.equal(await clear.evaluate(el => getComputedStyle(el).color), focusColor);
+    await clear.hover();
+    assert.deepEqual(await frame(clear), hover);
+    assert.deepEqual(await frame(group), wrapper);
+    assert.deepEqual(errors, []);
+  });
+
   test(`${renderer} zooms into a mixed GPS cluster without picking a country`, async t => {
     const { page, errors, stage, button, subtitle, waitForItems, clickMapCentre } =
       await openMap(t, renderer === 'ECharts', '?mixed');

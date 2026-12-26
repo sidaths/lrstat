@@ -293,6 +293,9 @@ Use **Filter view** to apply the area to the catalog. Pan and choose
 The zoom reset leaves the filter in place. Saving a card remembers the
 selected view. Each map has its own zoom and position while the board
 is open. Country data is available as a table and CSV in Explorer.
+On touch devices, swipe through the embedded map to scroll the page. Use
+two fingers to move a MapLibre map, or open the map in full screen to pan
+with one finger. The map controls also provide zoom and reset.
 
 Choose **Scatter Plot** to compare two metrics for each group. Try
 **Crop Aggressiveness by Lens** in Develop or Quick Presets. Lenses at
