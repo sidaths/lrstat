@@ -3,7 +3,7 @@ import type { DimensionKey } from '../../types/photo';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { ExplorerRow } from '../duckdbEngine';
 import { explorerCsv } from '../explorerCsv';
-import { buildScatterOption, hasScatterPoint, scatterAxisCoverage, scatterCoverageNote, scatterSummary } from '../scatter';
+import { buildScatterOption, hasScatterPoint, scatterAxisCoverage, scatterAxisCoverageCount, scatterCoverageNote, scatterSummary } from '../scatter';
 import { CROP_SCATTER_CONFIG } from '../scatterConfig';
 import { DIMENSIONS } from '../explorerOptions';
 import { chartIssue } from '../explorerRules';
@@ -13,6 +13,22 @@ import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
 describe('Explorer scatter', () => {
+  it('keeps neighboring storage ticks distinct on a tight scatter domain', () => {
+    const config = { ...CROP_SCATTER_CONFIG, metric: 'total_file_size_mb', yMetric: 'median_file_size_mb' } as const;
+    const rows = [
+      { x_val: 'A', series_val: 'Total', row_count: 4, metric_val: 2_000_000, metric_y_val: 75 },
+      { x_val: 'B', series_val: 'Total', row_count: 4, metric_val: 2_000_020, metric_y_val: 5000 },
+    ];
+    const option = buildScatterOption(config, rows, 'light');
+    const x = option.xAxis as { name: string; axisLabel: { formatter: (value: number) => string } };
+    const y = option.yAxis as typeof x;
+    expect(x.name).toBe('Recorded File Size');
+    expect(x.axisLabel.formatter(2_000_000)).toBe('2 TB');
+    expect(x.axisLabel.formatter(2_000_005)).toBe(`${(2.000005).toLocaleString(undefined, { maximumFractionDigits: 6 })} TB`);
+    expect(y.axisLabel.formatter(5000)).toBe('5 GB');
+    expect(option.series).toMatchObject([{ data: [{ value: [2_000_000, 75] }, { value: [2_000_020, 5000] }] }]);
+  });
+
   it('ranks crop groups by cropped count then crop rate, and keeps unmeasured crops', async () => {
     const photos = createPhotoArrowAccumulator();
     const base = createAnalyticsCatalog()[0];
@@ -86,6 +102,9 @@ describe('Explorer scatter', () => {
     const partial = { ...complete, measured_crops: 4, eligible_count: 4, denominator_count: 5 };
     expect(scatterAxisCoverage(reversed, complete, 'x', 'photos')).toBe('');
     expect(scatterAxisCoverage(reversed, partial, 'x', 'photos')).toBe('4 of 5 crops measured');
+    expect(scatterAxisCoverageCount(reversed, complete, 'x')).toBeNull();
+    expect(scatterAxisCoverageCount(reversed, partial, 'x')).toBe(4);
+    expect(scatterAxisCoverageCount(reversed, uncropped, 'x')).toBeNull();
     expect(scatterCoverageNote(reversed, [partial])).toBe('Frame retention uses measured crops only.');
     expect(scatterCoverageNote({ ...plot, yMetric: 'avg_iso' }, [partial])).toBe('');
     const csv = explorerCsv(plot, [complete], 'photos');

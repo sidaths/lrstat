@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { DEFAULT_TABLE_QUERY, type ChartTableQuery } from '../lib/chartTable';
 import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbEngine';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
@@ -13,6 +14,8 @@ interface Result {
   error?: string;
   pageIndex?: number;
   totalRows?: number;
+  unfilteredTotal?: number;
+  tableQuery?: ChartTableQuery;
 }
 
 const noRows: ExplorerRow[] = [];
@@ -62,13 +65,16 @@ function categoryLimitNote(config: ExplorerChartConfig, rows: ExplorerRow[]): st
 export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters, enabled = true, failureMessage?: string) {
   const config = useQueryConfig(view);
   const [result, setResult] = useState<Result | null>(null);
-  const [page, setPage] = useState({ config, filters, index: 0 });
-  if (page.config !== config || page.filters !== filters) {
-    setPage({ config, filters, index: 0 });
-  }
+  const viewKey = view.viewSwitch?.active;
+  const initialPage = { config, filters, viewKey, index: 0, query: DEFAULT_TABLE_QUERY };
+  const [savedPage, setPage] = useState(initialPage);
+  const page = savedPage.config === config && savedPage.filters === filters && savedPage.viewKey === viewKey
+    ? savedPage : initialPage;
+  if (page !== savedPage) setPage(initialPage);
   // Chart queries already need all plotted rows. Only a standalone table
   // asks DuckDB for another page when the user advances.
   const pageIndex = config.chartType === 'table' ? page.index : 0;
+  const tableQuery = config.chartType === 'table' ? page.query : DEFAULT_TABLE_QUERY;
   const invalid = chartIssue(config);
   useEffect(() => {
     // Clusters query the current padded map viewport, never country rows.
@@ -80,8 +86,12 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
           const heatmap = await duckdbEngine.queryExplorerHeatmap(config, filters);
           if (!cancelled) setResult({ config, filters, heatmap });
         } else if (config.chartType === 'table') {
-          const data = await duckdbEngine.queryExplorerPage(config, filters, pageIndex);
-          if (!cancelled) setResult({ config, filters, pageIndex, ...data });
+          const data = await duckdbEngine.queryExplorerPage(config, filters, pageIndex, tableQuery);
+          if (!cancelled) setResult(previous => ({
+            config, filters, pageIndex, tableQuery, ...data,
+            unfilteredTotal: tableQuery === DEFAULT_TABLE_QUERY ? data.totalRows
+              : previous?.config === config && previous.filters === filters ? previous.unfilteredTotal : undefined,
+          }));
         } else {
           const rows = await duckdbEngine.queryExplorer(config, filters);
           if (!cancelled) setResult({ config, filters, rows });
@@ -93,7 +103,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     }
     void load();
     return () => { cancelled = true; };
-  }, [config, enabled, failureMessage, filters, invalid, pageIndex]);
+  }, [config, enabled, failureMessage, filters, invalid, pageIndex, tableQuery]);
 
   // A changed metric is visible before effects run. Never pair its new
   // label with the last result, even if the replacement query fails.
@@ -113,9 +123,13 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     issue: invalid ?? current?.error,
     loading: enabled && config.chartType !== 'gps_clusters' && !invalid && !current,
     pagination: {
-      index: current?.pageIndex ?? page.index,
-      total: current?.totalRows ?? current?.rows?.length ?? current?.heatmap?.cells.length ?? 0,
-      onChange: (index: number) => setPage({ config, filters, index }),
+      index: current?.pageIndex ?? 0,
+      total: current?.unfilteredTotal ?? current?.rows?.length ?? current?.heatmap?.cells.length ?? 0,
+      matching: current?.totalRows ?? 0,
+      loading: config.chartType === 'table' && (current?.pageIndex !== pageIndex || current.tableQuery !== tableQuery) && !current?.error,
+      query: tableQuery,
+      onChange: (index: number) => setPage({ ...page, index }),
+      onQueryChange: (query: ChartTableQuery) => setPage({ ...page, index: 0, query }),
     },
   };
 }

@@ -132,7 +132,7 @@ function CountryTableCard({
   rows, issue, loading, pagination,
 }: CountryCardProps & Pick<ReturnType<typeof useExplorerData>, 'rows' | 'issue' | 'loading' | 'pagination'>) {
   const measure = MEDIA_NOUNS[filters.media].toLowerCase();
-  const emptyMessage = issue ?? (loading ? 'Loading countries…' : rows.length === 0 ? NO_COUNTRIES : undefined);
+  const emptyMessage = issue ?? (loading ? 'Loading countries…' : pagination.total === 0 ? NO_COUNTRIES : undefined);
   const clickLabel = selectedCountry ? 'select again to clear the country filter' : 'select a country to filter';
   return (
     <PanelCard

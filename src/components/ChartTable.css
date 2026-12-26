@@ -1,0 +1,112 @@
+.chart-table .data-table thead th {
+  padding-block: 2px;
+  padding-inline: 8px;
+  z-index: 1;
+  line-height: 1.25;
+}
+
+.chart-table-header,
+.chart-table-header button {
+  display: flex;
+  align-items: center;
+}
+
+.chart-table-header button {
+  gap: 4px;
+  padding: 3px 4px;
+  min-block-size: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.chart-table-header button:first-child {
+  overflow-wrap: normal;
+}
+
+.chart-table-header button[data-filter-column] {
+  justify-content: center;
+  min-inline-size: 28px;
+}
+
+.chart-table-header svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.chart-table .num .chart-table-header {
+  justify-content: flex-end;
+}
+
+.chart-table-header button:enabled:is(:hover, :focus-visible, .is-filtered, [aria-expanded="true"]),
+.chart-table th[aria-sort] button:first-child {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.chart-table-header button:is(.is-filtered, [aria-expanded="true"]) svg,
+.chart-table th[aria-sort] button:first-child svg {
+  color: inherit;
+}
+
+.chart-table-filter-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  margin-block-end: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.chart-table-filter-editor label {
+  font-weight: 600;
+}
+
+.chart-table-filter-editor .input {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+
+.chart-table .chart-table-empty,
+.chart-table-loading {
+  padding-block: 16px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.chart-table-loading {
+  margin: 0;
+}
+
+.chart-table[aria-busy="true"] tbody {
+  opacity: 0.65;
+}
+
+.chart-table-footer [aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .chart-table-header button {
+    min-block-size: 36px;
+  }
+
+  .chart-table-header button[data-filter-column] {
+    min-inline-size: 32px;
+  }
+}
+
+@media (max-width: 650px) {
+  .chart-table tbody .num {
+    white-space: nowrap;
+  }
+}

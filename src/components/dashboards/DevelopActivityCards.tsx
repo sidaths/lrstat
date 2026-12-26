@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
 import { attachActiveAxisTooltip, buildLegendOption, getThemeColors } from '../../lib/chartOptions';
+import type { ChartColumn } from '../../lib/chartTable';
 import { STANDARD_EDIT_GAP_SECONDS, topDevelopTools, type DevelopActivity } from '../../lib/developActivity';
 import { duckdbEngine } from '../../lib/duckdbEngine';
 import type { EChartsOption, YAXisComponentOption } from '../../lib/echartsCore';
 import { formatEditDuration } from '../../lib/snapshotMeta';
+import { ChartTable } from '../ChartTable';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import type { DashboardProps } from './types';
@@ -15,11 +17,117 @@ type ToolSeries = ReturnType<typeof topDevelopTools>;
 type TimeView = 'By cutoff' | 'By year' | 'Table';
 const TOOL_TITLE = 'Recorded Develop Tool Use by Capture Year';
 const TIME_TITLE = 'Estimated Edit Time';
+const CAPTURE_YEAR_COLUMN = {
+  id: 'year', label: 'Capture year', numeric: true, value: (row: { year: number }) => row.year,
+};
+const MEDIAN_TIME_COLUMN = {
+  id: 'median', label: 'Median per measured photo', numeric: true,
+  value: (row: { median: number | null }) => row.median,
+  filterHint: 'Compare seconds, for example >= 60. Enter — for missing values.',
+};
 
 function photoShare(count: number | null, covered: number): string {
   if (count === null || covered === 0) return '—';
   const percent = ((count / covered) * 100).toFixed(1);
   return `${count > 0 && percent === '0.0' ? '<0.1' : percent}% (${count.toLocaleString()} / ${covered.toLocaleString()})`;
+}
+
+function ToolUseTable({ activity, tools, includeBatches, empty }: {
+  activity: DevelopActivity;
+  tools: ToolSeries;
+  includeBatches: boolean;
+  empty?: string;
+}) {
+  const rows = activity.years.map((year, index) => ({ ...year, index }));
+  const columns: ChartColumn<(typeof rows)[number]>[] = [
+    CAPTURE_YEAR_COLUMN,
+    {
+      id: 'covered', label: 'Photos with summaries', shortLabel: 'With summaries', numeric: true, value: row => row.covered,
+      filterHint: 'Compare the number of photos with history summaries.',
+    },
+    ...tools.map((tool): ChartColumn<(typeof rows)[number]> => {
+      const share = ({ covered, index }: (typeof rows)[number]) => {
+        const count = tool.counts[index];
+        return count === null || covered === 0 ? null : count / covered * 100;
+      };
+      return {
+        id: `tool-${tool.key}`, label: tool.name, numeric: true, unit: '%', value: share,
+        filterValue: row => {
+          const actual = share(row);
+          return actual === null || (actual > 0 && actual < 0.05) ? actual : Number(actual.toFixed(1));
+        },
+        filterHint: 'Compare percentages, for example >= 50%. Enter — for missing values.',
+      };
+    }),
+  ];
+
+  return (
+    <ChartTable key={JSON.stringify([includeBatches, ...tools.map(tool => tool.key)])} label={TOOL_TITLE}
+      rows={rows} columns={columns} empty={empty}
+      renderRow={({ year, covered, matching, index }) => (
+        <tr key={year}>
+          <th scope="row">{year}</th>
+          <td className="num">{covered.toLocaleString()} / {matching.toLocaleString()}</td>
+          {tools.map(tool => <td className="num" key={tool.key}>{photoShare(tool.counts[index], covered)}</td>)}
+        </tr>
+      )}
+    />
+  );
+}
+
+function EditTimeTables({ activity }: { activity: DevelopActivity }) {
+  const cutoffColumns: ChartColumn<DevelopActivity['timing'][number]>[] = [
+    {
+      id: 'cutoff', label: 'Maximum gap', shortLabel: 'Max gap', numeric: true, value: row => row.cutoff,
+      filterHint: 'Compare the maximum gap in seconds.',
+    },
+    {
+      id: 'total', label: 'Estimated total', numeric: true, value: row => row.total,
+      filterHint: 'Compare seconds, for example >= 60. Enter — for missing values.',
+    },
+    MEDIAN_TIME_COLUMN,
+    { id: 'measured', label: 'Photos with an estimate', shortLabel: 'With estimate', numeric: true, value: row => row.measured },
+    {
+      id: 'unmeasured', label: 'Photos without an estimate', shortLabel: 'Without estimate', numeric: true,
+      value: row => activity.matching - row.measured,
+    },
+  ];
+  const yearColumns: ChartColumn<DevelopActivity['years'][number]>[] = [
+    CAPTURE_YEAR_COLUMN,
+    MEDIAN_TIME_COLUMN,
+    {
+      id: 'measured', label: 'Photos with an estimate', shortLabel: 'With estimate', numeric: true, value: row => row.measured,
+      filterHint: 'Compare the number of photos with a time estimate.',
+    },
+  ];
+
+  return (
+    <>
+      <ChartTable label={TIME_TITLE} rows={activity.timing} columns={cutoffColumns}
+        renderRow={({ cutoff, total, median, measured }) => (
+          <tr key={cutoff}>
+            <th scope="row">{cutoff} s</th>
+            <td className="num">{formatEditDuration(total)}</td>
+            <td className="num">{formatEditDuration(median)}</td>
+            <td className="num">{measured.toLocaleString()}</td>
+            <td className="num">{(activity.matching - measured).toLocaleString()}</td>
+          </tr>
+        )}
+      />
+      {activity.years.length > 0 && (
+        <ChartTable label="Edit time by capture year" caption={`Edit time by capture year at ${STANDARD_EDIT_GAP_SECONDS} s`}
+          rows={activity.years} columns={yearColumns}
+          renderRow={({ year, median, measured, matching }) => (
+            <tr key={year}>
+              <th scope="row">{year}</th>
+              <td className="num">{formatEditDuration(median)}</td>
+              <td className="num">{measured.toLocaleString()} / {matching.toLocaleString()}</td>
+            </tr>
+          )}
+        />
+      )}
+    </>
+  );
 }
 
 function durationAxis(maxSeconds: number, theme: Theme) {
@@ -199,30 +307,11 @@ function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncl
   return (
     <PanelCard {...card}>
       {table ? (
-        <div className="table-wrap" tabIndex={0} role="region" aria-label="Tool use data">
-          <table className="data-table" aria-label={TOOL_TITLE}>
-            <thead>
-              <tr>
-                <th scope="col">Capture year</th>
-                <th scope="col" className="num">Photos with summaries</th>
-                {tools.map(tool => <th scope="col" className="num" key={tool.key}>{tool.name}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {activity.years.map(({ year, covered, matching }, index) => (
-                <tr key={year}>
-                  <th scope="row">{year}</th>
-                  <td className="num">{covered.toLocaleString()} / {matching.toLocaleString()}</td>
-                  {tools.map(tool => <td className="num" key={tool.key}>{photoShare(tool.counts[index], covered)}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ToolUseTable activity={activity} tools={tools} includeBatches={includeBatches} empty={emptyMessage} />
       ) : (
         <EChartCard bare title={TOOL_TITLE} fullscreen={fullscreen} option={option} emptyMessage={emptyMessage} height={300} />
       )}
-      {table && emptyMessage && <p className="card-subtitle">{emptyMessage}</p>}
+      {table && activity.years.length > 0 && emptyMessage && <p className="card-subtitle">{emptyMessage}</p>}
     </PanelCard>
   );
 }
@@ -259,55 +348,7 @@ function EditTimeCard({ activity, theme, view, setView }: ActivityCardProps & {
   return (
     <PanelCard {...card}>
       {view === 'Table' ? (
-        <>
-          <div className="table-wrap" tabIndex={0} role="region" aria-label="Edit time data">
-            <table className="data-table" aria-label={TIME_TITLE}>
-              <thead>
-                <tr>
-                  <th scope="col">Maximum gap</th>
-                  <th scope="col" className="num">Estimated total</th>
-                  <th scope="col" className="num">Median per measured photo</th>
-                  <th scope="col" className="num">Photos with an estimate</th>
-                  <th scope="col" className="num">Photos without an estimate</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activity.timing.map(({ cutoff, total, median, measured }) => (
-                  <tr key={cutoff}>
-                    <th scope="row">{cutoff} s</th>
-                    <td className="num">{formatEditDuration(total)}</td>
-                    <td className="num">{formatEditDuration(median)}</td>
-                    <td className="num">{measured.toLocaleString()}</td>
-                    <td className="num">{(activity.matching - measured).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {activity.years.length > 0 && (
-            <div className="table-wrap" tabIndex={0} role="region" aria-label="Edit time by capture year data">
-              <table className="data-table" aria-label="Edit time by capture year">
-                <caption>Edit time by capture year at {STANDARD_EDIT_GAP_SECONDS} s</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Capture year</th>
-                    <th scope="col" className="num">Median per measured photo</th>
-                    <th scope="col" className="num">Photos with an estimate</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {activity.years.map(({ year, median, measured, matching }) => (
-                    <tr key={year}>
-                      <th scope="row">{year}</th>
-                      <td className="num">{formatEditDuration(median)}</td>
-                      <td className="num">{measured.toLocaleString()} / {matching.toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
+        <EditTimeTables activity={activity} />
       ) : (
         <EChartCard bare title={TIME_TITLE} fullscreen={fullscreen} option={option} height={300} emptyMessage={emptyMessage} />
       )}

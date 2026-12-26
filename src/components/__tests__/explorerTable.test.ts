@@ -6,9 +6,9 @@ import { ExplorerTable } from '../ExplorerTable';
 
 const config = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'table' as const, breakdownDim: 'none' as const };
 
-const firstPage = { label: 'Underlying data', pagination: { index: 0, total: 1, onChange: () => {} } };
+const firstPage = { label: 'Underlying data' };
 
-const headers = (html: string) => Array.from(html.matchAll(/<th[^>]*>([^<]*)<\/th>/g), match => match[1]);
+const headers = (html: string) => Array.from(html.matchAll(/<th [^>]*aria-label="([^"]+)"/g), match => match[1]);
 
 it.each([
   ['photos', 'Photo Count'],
@@ -32,6 +32,10 @@ it('renders a measurement and its media count using the shared headings', () => 
     rows: [{ x_val: 'January', series_val: 'Sony', metric_val: null, row_count: 4, eligible_count: 0 }],
   }));
   expect(headers(html)).toEqual(['Month of Year', 'Camera Brand', 'Average Focal Length (Actual)', 'Items measured']);
+  expect(html).toContain('aria-label="Sort by Avg Focal Length (Actual)" title="Sort Average Focal Length (Actual) ascending"');
+  expect(html).toContain('aria-label="Sort by Items measured"');
+  expect(html).toContain('>Avg Focal Length (Actual)<svg');
+  expect(html).toContain('>Measured<svg');
   expect(html).toContain('<td class="num">—</td><td class="num">0 of 4</td>');
 });
 

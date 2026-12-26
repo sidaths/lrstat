@@ -150,12 +150,12 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
   },
   total_file_size_mb: {
-    label: 'Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    label: 'Recorded File Size', kind: 'distinct', unit: 'MB',
     inputs: ['file_size_bytes', 'source_file_id'],
     aggregateSql: `list_sum(${largestSizesByFile}) / 1000000.0`,
   },
   median_file_size_mb: {
-    label: 'Median Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    label: 'Median Recorded File Size', kind: 'distinct', unit: 'MB',
     inputs: ['file_size_bytes', 'source_file_id'],
     rowCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE source_file_id > 0)',
     eligibleCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)',
@@ -256,17 +256,8 @@ export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder 
 
 export function metricSuffix(metric: MetricKey): string {
   const { unit } = METRIC_DEFINITIONS[metric];
-  if (unit === 'MB' || unit === 's') return ` ${unit}`;
+  if (unit === 's') return ' s';
   return unit === '%' ? '%' : '';
-}
-
-// Explorer exports decimal MB. Scale only the display on compact axes and cards.
-export function formatStorageMb(mb: number): string {
-  if (mb === 0) return '0';
-  if (mb < 1) return `${(mb * 1000).toLocaleString()} kB`;
-  const [amount, unit] = mb >= 1_000_000 ? [mb / 1_000_000, 'TB']
-    : mb >= 1000 ? [mb / 1000, 'GB'] : [mb, 'MB'];
-  return `${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit}`;
 }
 
 // Tables put units in column headings. CSV must keep the underlying numeric

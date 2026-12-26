@@ -1,3 +1,4 @@
+import type { ChartTableQuery } from './chartTable';
 import type { AsyncDuckDB, AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
 import type {
   ActivityDateRange,
@@ -18,7 +19,7 @@ import {
   buildAreaExactMedianQuery,
   buildCleanupViewSql,
   buildCountryInputsSql,
-  buildExplorerQuery,
+  buildExplorerQuery, buildExplorerTablePageQuery,
   buildFacetCondition,
   buildGpsBoundsClause,
   buildGpsPresenceSql,
@@ -1817,11 +1818,11 @@ export class DuckDbEngine {
     }
   }
 
-  async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number) {
+  async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number, query?: ChartTableQuery) {
     if (this.hasData) this.checkActivitySource(config);
     const rows = this.hasData
       ? await this.chartRows<ExplorerSqlRow & { total_rows: number }>(
-          buildExplorerQuery(config, filters, pageIndex), 'explorer:tablePage'
+          buildExplorerTablePageQuery(config, filters, pageIndex, query), 'explorer:tablePage'
         )
       : [];
     return { rows: rows.map(explorerRow), totalRows: Number(rows[0]?.total_rows ?? 0) };

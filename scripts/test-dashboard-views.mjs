@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
@@ -21,8 +22,8 @@ after(async () => {
   await server?.close();
 });
 
-async function openSample(t, path) {
-  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce' });
+async function openSample(t, path, options = {}) {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce', ...options });
   t.after(() => context.close());
   await context.route('**/*', route => new URL(route.request().url()).origin === origin
     ? route.continue() : route.abort());
@@ -549,6 +550,25 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
   const values = lines.map(line => line.split('",')[1].split(',').map(Number));
   assert.ok(values.every(([iso, aperture, count]) => iso > 0 && aperture > 0 && count >= 30));
   assert.deepEqual(values.map(([iso]) => iso), values.map(([iso]) => iso).sort((a, b) => b - a));
+  const sortIso = button(table, 'Sort by Avg ISO');
+  assert.equal(await sortIso.innerText(), 'Avg ISO');
+  await sortIso.press('Enter');
+  await table.locator('th[aria-sort="ascending"]').waitFor();
+  const isoCells = table.locator('tbody td:nth-child(3)');
+  const ascending = (await isoCells.allTextContents()).map(value => Number(value.replaceAll(',', '')));
+  assert.deepEqual(ascending, ascending.toSorted((a, b) => a - b));
+  await applyColumnFilter(preview, 'Average ISO', '> 999999');
+  await preview.getByText('No rows match the column filters.', { exact: true }).waitFor();
+  await button(preview, 'Reset table').press('Enter');
+  await table.locator('tbody tr').nth(lines.length - 1).waitFor();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    assert.ok(await table.locator('th button').evaluateAll(buttons =>
+      buttons.every(button => button.scrollWidth <= button.clientWidth + 1),
+    ));
+    await captureTable(preview.locator('section.card:has(.chart-table)'), `scatter-table-${width}`);
+  }
   await button(modes, 'Plot').click();
   await preview.locator('.chart-host canvas').first().waitFor();
   assert.equal(await page.evaluate(() => window.scatterReads), 0);
@@ -572,6 +592,137 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
   await button(saved, 'Show underlying data table').click();
   await saved.locator('tbody tr').first().waitFor();
   assert.equal(await saved.locator('tbody tr').count(), lines.length);
+  await applyColumnFilter(saved, 'Average ISO', '> 999999');
+  await saved.getByText('No rows match the column filters.', { exact: true }).waitFor();
   await button(saved, 'Hide underlying data table').click();
   await saved.locator('.chart-host canvas').first().waitFor();
+});
+
+
+async function applyColumnFilter(owner, label, value) {
+  const filter = owner.getByRole('button', { name: new RegExp(`^Filter ${label}(?:, applied .*)?$`) });
+  await filter.press('Enter');
+  const input = owner.getByRole('searchbox', { name: `Filter ${label}`, exact: true });
+  assert.equal(await input.evaluate(el => el === document.activeElement), true);
+  await input.fill(value);
+  await input.press('Enter');
+  assert.equal(await filter.evaluate(el => el === document.activeElement), true);
+}
+
+async function captureTable(owner, name) {
+  const folder = process.env.LRSTAT_TABLE_SCREENSHOTS;
+  if (folder) await owner.screenshot({ path: join(folder, name + '.png') });
+}
+
+test('Explorer table combines column filters, resets on chart changes and exports chart results', async t => {
+  const page = await openSample(t, 'explorer?e.type=table&e.x=year&e.by=none');
+  const preview = page.locator('.explorer-preview');
+  const table = preview.getByRole('table', { name: 'Underlying data' });
+  const data = table.locator('tbody > tr');
+  const sort = button(table, 'Sort by Photos');
+  await sort.waitFor();
+  assert.equal(await sort.innerText(), 'Photos');
+  await table.locator('tbody td.num').first().waitFor();
+  const original = await data.allTextContents();
+  assert.ok(original.length > 3);
+
+  await sort.press('Enter');
+  await table.locator('th[aria-sort="ascending"]').waitFor();
+  await preview.locator('.chart-table[aria-busy="false"]').waitFor();
+  const counts = (await table.locator('tbody td.num').allTextContents()).map(value => Number(value.replaceAll(',', '')));
+  assert.deepEqual(counts, counts.toSorted((a, b) => a - b));
+  const newest = await data.last().locator('td').first().textContent();
+  await applyColumnFilter(preview, 'Year', newest);
+  await preview.getByText(`1 of ${original.length} rows`, { exact: true }).waitFor();
+  await applyColumnFilter(preview, 'Photo Count', '> 999999999');
+  await preview.getByText('No rows match the column filters.', { exact: true }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
+  ]);
+  const [, ...csvRows] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+  assert.equal(csvRows.length, original.length);
+  await button(preview, 'Reset table').click();
+  await preview.locator('.chart-table[aria-busy="false"]').waitFor();
+  assert.deepEqual(await data.allTextContents(), original);
+  await applyColumnFilter(preview, 'Year', newest);
+  await preview.getByText(`1 of ${original.length} rows`, { exact: true }).waitFor();
+  await captureTable(preview, 'explorer-table-desktop');
+
+  await page.locator('#exp-x-dim').click();
+  await page.getByRole('option', { name: 'Camera Model', exact: true }).click();
+  await button(table, 'Sort by Camera Model').waitFor();
+  await preview.locator('.chart-table[aria-busy="false"]').waitFor();
+  assert.equal(await button(preview, 'Reset table').count(), 0);
+});
+
+test('Explorer CSV keeps chart order while a one-page table resets', async t => {
+  const page = await openSample(t, 'explorer?e.type=table&e.x=year&e.by=none');
+  const preview = page.locator('.explorer-preview');
+  const data = preview.getByRole('table', { name: 'Underlying data' }).locator('tbody td:first-child');
+  const tableReady = preview.locator('.chart-table[aria-busy="false"]');
+  const exportCsv = async () => {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
+    ]);
+    return readFile(await download.path(), 'utf8');
+  };
+
+  await tableReady.waitFor();
+  const original = await data.allTextContents();
+  const expected = await exportCsv();
+  await button(preview, 'Sort by Photos').click();
+  await tableReady.waitFor();
+  const sorted = await data.allTextContents();
+  assert.notDeepEqual(sorted, original);
+
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryExplorerPage.bind(duckdbEngine);
+    const pause = new Promise(resolve => { window.releaseTablePage = resolve; });
+    duckdbEngine.queryExplorerPage = async (...args) => {
+      await pause;
+      return query(...args);
+    };
+  });
+  try {
+    await button(preview, 'Reset table').click();
+    await preview.locator('.chart-table[aria-busy="true"]').waitFor();
+    assert.deepEqual(await data.allTextContents(), sorted);
+    assert.equal(await exportCsv(), expected);
+  } finally {
+    await page.evaluate(() => window.releaseTablePage());
+  }
+  await tableReady.waitFor();
+  assert.deepEqual(await data.allTextContents(), original);
+});
+
+test('Travel column filters fit and accept touch input on phones', async t => {
+  for (const width of [320, 390]) {
+    const page = await openSample(t, 'travel', { viewport: { width, height: 850 }, isMobile: true, hasTouch: true });
+    const countries = card(page, 'Top Countries');
+    await viewButton(countries, 'All countries').tap();
+    const table = countries.getByRole('table', { name: 'Top Countries' });
+    const firstCountry = table.locator('tbody button').first();
+    await firstCountry.waitFor();
+    const name = await firstCountry.textContent();
+    await button(table, 'Filter Country').tap();
+    const input = countries.getByRole('searchbox', { name: 'Filter Country', exact: true });
+    await input.fill(name);
+    await button(countries, 'Apply').tap();
+    await countries.getByText('1 of 22 rows', { exact: true }).waitFor();
+    await button(table, 'Sort by Photos').tap();
+    await table.locator('th[aria-sort="ascending"]').waitFor();
+    await countries.locator('.chart-table[aria-busy="false"]').waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    assert.ok(await table.locator('th').evaluateAll(headers =>
+      headers.every(header => header.scrollWidth <= header.clientWidth + 1),
+    ));
+    await table.getByRole('button', { name: /^Filter Country/ }).tap();
+    await captureTable(countries, `travel-table-${width}`);
+    await button(countries, 'Close filter').tap();
+    await button(countries, 'Reset table').tap();
+    await table.locator('tbody tr').nth(21).waitFor();
+    await firstCountry.tap();
+    await waitForPressed(button(table, name));
+  }
 });

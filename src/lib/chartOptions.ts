@@ -35,7 +35,8 @@ import {
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
 import { membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
-import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, formatStorageMb, isActivityMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { formatStorageMb, formatStorageTick } from './fileSize';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
 import {
@@ -1161,6 +1162,7 @@ function seriesCellKey(category: string, seriesName: string): string {
 export interface StackedTooltipOptions {
   tc: ChartThemeColors;
   ySuffix?: string;
+  storage?: boolean;
   singleSeriesLabel?: string;
   percentStack?: {
     values: ReadonlyMap<string, number>;
@@ -1339,7 +1341,7 @@ function createAxisTooltipFormatter(
         else if (Number.isFinite(entry.val)) {
           formattedVal = percentStack
             ? formatStackPercentage(entry.val, entry.rawVal, percentStack.amountUnit)
-            : formatTooltipNumber(entry.val) + ySuffix;
+            : opts.storage ? escapeHtml(formatStorageMb(entry.val)) : formatTooltipNumber(entry.val) + ySuffix;
         }
         const isActive = hasActive && entry.seriesName === opts.activeSeriesName;
         const baseRowStyle =
@@ -2020,8 +2022,8 @@ export function buildCountryMapData(
     return { name, rawValue, value, color: echarts.color.lerp(value, ramp) };
   });
   const suffix = metricSuffix(config.metric);
-  const formatValue = (raw: number) => `${raw.toLocaleString()}${suffix}`;
   const { unit } = METRIC_DEFINITIONS[config.metric];
+  const formatValue = unit === 'MB' ? formatStorageMb : (raw: number) => `${raw.toLocaleString()}${suffix}`;
   const integral = unit === 'entries' || unit === 'days';
   const formatScale = (scaled: number) => {
     const raw = unscale(scaled);
@@ -2091,9 +2093,9 @@ export function buildCountryMapOption(
         const label = escapeHtml(p.name || 'Unknown');
         const raw = p.data?.rawValue;
         const value = typeof raw === 'number' && Number.isFinite(raw)
-          ? `<b>${formatValue(raw)}</b>`
+          ? `<b>${escapeHtml(formatValue(raw))}</b>`
           : typeof p.value === 'number' && Number.isFinite(p.value)
-            ? `<b>${formatScale(p.value)}</b>`
+            ? `<b>${escapeHtml(formatScale(p.value))}</b>`
             : 'No data';
         return `${label}: ${value}${populationNote(data.detailByCountry.get(p.name ?? '') ?? '')}`;
       },
@@ -2385,7 +2387,7 @@ const BREAKDOWN_VALUE_ORDER: Partial<Record<DimensionKey, readonly string[]>> = 
   edit_state: ['Adjusted', 'Reset', 'Untouched'],
 };
 
-const UNRANKED_SERIES = Number.MAX_SAFE_INTEGER;
+export const UNRANKED_SERIES = Number.MAX_SAFE_INTEGER;
 const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
@@ -2395,7 +2397,7 @@ export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
     ? 'dim_asc' : 'frequency';
 }
 
-function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((name: string) => number) | undefined {
+export function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((name: string) => number) | undefined {
   if (!dimension || dimension === 'none') return;
   const order = BREAKDOWN_VALUE_ORDER[dimension];
   if (order) return name => {
@@ -2476,6 +2478,8 @@ export function buildSeriesOption(
 
   const memberships = kind === 'count' && membershipUnit(config);
   const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
+  const formatTooltipValue = unit === 'MB' ? formatStorageMb
+    : ySuffix ? (value: number) => `${value}${ySuffix}` : undefined;
 
   if (config.chartType === 'pie' || config.chartType === 'treemap') {
     // These queries already group by the displayed dimension. Pie shares
@@ -2763,7 +2767,7 @@ export function buildSeriesOption(
     splitNumber: evenlySpacedCountTicks ? 3 : undefined,
     axisLabel: {
       color: tc.text,
-      formatter: unit === 'MB' ? formatStorageMb : ySuffix ? `{value}${ySuffix}` : undefined,
+      formatter: unit === 'MB' ? value => formatStorageTick(Number(value)) : ySuffix ? `{value}${ySuffix}` : undefined,
       hideOverlap: isHorizontal && !evenlySpacedCountTicks &&
         (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB'),
     },
@@ -2788,6 +2792,7 @@ export function buildSeriesOption(
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate' : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,
+    storage: unit === 'MB',
     ySuffix: memberships && !isStacked100 ? ` ${memberships}` : ySuffix,
     singleSeriesLabel: rateLabel && seriesNames.length === 1 && seriesNames[0] === 'Total' ? rateLabel : undefined,
     percentStack: isStacked100 ? {
@@ -2804,8 +2809,8 @@ export function buildSeriesOption(
     color: tc.palette,
     tooltip: {
       trigger: 'axis',
-      valueFormatter: ySuffix
-        ? value => typeof value === 'number' ? `${value}${ySuffix}` : '—'
+      valueFormatter: formatTooltipValue
+        ? value => typeof value === 'number' ? formatTooltipValue(value) : '—'
         : undefined,
       axisPointer: {
         type: isLine ? 'line' : 'shadow',
@@ -2923,6 +2928,8 @@ export function buildHeatmapEChartOption(
   const tc = getThemeColors(theme);
   const suffix = (value: number) => metric === 'distinct_days'
     ? (value === 1 ? ' day' : ' days') : metricSuffix(metric);
+  const formatValue = METRIC_DEFINITIONS[metric].unit === 'MB' ? formatStorageMb
+    : (value: number, maximumFractionDigits = 3) => value.toLocaleString(undefined, { maximumFractionDigits }) + suffix(value);
   const xs = xOrder ?? heatmapAxisLabels(config.xDim, cells.map(cell => cell.x_val));
   const ys = yOrder ?? heatmapAxisLabels(config.yDim, cells.map(cell => cell.y_val));
   const xIdx = new Map(xs.map((v, i) => [v, i]));
@@ -2960,7 +2967,7 @@ export function buildHeatmapEChartOption(
             `${METRIC_DEFINITIONS[metric].label} · <b>${raw.toLocaleString()}</b>`;
         }
         const label = `${escapeHtml(xs[x])} × ${escapeHtml(ys[y])}`;
-        const value = detail && metric === 'count' ? escapeHtml(detail) : raw.toLocaleString() + suffix(raw);
+        const value = escapeHtml(detail && metric === 'count' ? detail : formatValue(raw));
         return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;
       },
     },
@@ -2997,11 +3004,8 @@ export function buildHeatmapEChartOption(
       orient: 'horizontal',
       left: 'center',
       bottom: 4,
-      text: [maxVal.toLocaleString() + suffix(maxVal), '0' + suffix(0)],
-      formatter: (val: unknown) => {
-        const value = unscale(Number(val ?? 0));
-        return value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix(value);
-      },
+      text: [formatValue(maxVal), formatValue(0)],
+      formatter: (val: unknown) => formatValue(unscale(Number(val ?? 0)), 2),
       inRange: { color: tc.heatmapRange },
       textStyle: { color: tc.text },
     },

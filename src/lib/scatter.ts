@@ -2,6 +2,7 @@ import type { ExplorerChartConfig, MediaFilter, MetricKey, ResolvedTheme } from 
 import { getThemeColors, mapTooltipStyle } from './chartOptions';
 import type { ExplorerRow } from './duckdbEngine';
 import { echarts, type EChartsOption } from './echartsCore';
+import { formatStorageMb, formatStorageTick } from './fileSize';
 import { countUnit, metricLabel } from './metricPresentation';
 import { METRIC_DEFINITIONS } from './metrics';
 
@@ -24,9 +25,14 @@ export function hasScatterPoint(row: ExplorerRow): row is ExplorerRow & { metric
 
 // The Lightroom importer detects crops from the retained area itself.
 // Only a snapshot with independently recorded flags can have a shortfall.
-export function cropMeasurementDetail({ measured_crops, cropped_count }: ExplorerRow): string {
-  if (measured_crops === undefined || cropped_count === undefined || measured_crops >= cropped_count) return '';
-  return `${measured_crops.toLocaleString()} of ${cropped_count.toLocaleString()} crops measured`;
+export function cropMeasurementDetail(row: ExplorerRow): string {
+  const gap = cropMeasurementGap(row);
+  return gap ? `${gap.measured.toLocaleString()} of ${gap.cropped.toLocaleString()} crops measured` : '';
+}
+
+function cropMeasurementGap({ measured_crops, cropped_count }: ExplorerRow) {
+  if (measured_crops === undefined || cropped_count === undefined || measured_crops >= cropped_count) return;
+  return { measured: measured_crops, cropped: cropped_count };
 }
 
 export function scatterCoverageNote(config: ExplorerChartConfig, rows: readonly ExplorerRow[]): string {
@@ -58,14 +64,15 @@ export function scatterSummary(config: ExplorerChartConfig, rows: readonly Explo
 export function formatScatterValue(metric: MetricKey, value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return 'Unavailable';
   const { decimalPlaces, unit } = METRIC_DEFINITIONS[metric];
+  if (unit === 'MB') return formatStorageMb(value);
   const number = value.toLocaleString(undefined, {
-    maximumFractionDigits: decimalPlaces ?? (unit === '%' || unit === 'MB' ? 2 : 0),
+    maximumFractionDigits: decimalPlaces ?? (unit === '%' ? 2 : 0),
     minimumFractionDigits: metric === 'crop_rate' || metric === 'avg_frame_retained_pct' ? 1 : 0,
   });
   switch (unit) {
     case '%': case '×': return `${number}${unit}`;
     case 'f/': return `f/${number}`;
-    case 'mm': case 'MP': case 'MB': case 's': return `${number} ${unit}`;
+    case 'mm': case 'MP': case 's': return `${number} ${unit}`;
     default: return number;
   }
 }
@@ -86,6 +93,14 @@ export function scatterAxisCoverage(
   if (eligible !== undefined) return `${eligible.toLocaleString()} of ${entries} ${unit} ${metric === 'distinct_days' ? 'dated' : 'measured'}`;
   if (denominator !== undefined) return `${denominator.toLocaleString()} ${unit} in group`;
   return '';
+}
+
+export function scatterAxisCoverageCount(config: ExplorerChartConfig, row: ExplorerRow, axis: 'x' | 'y'): number | null {
+  const metric = axis === 'x' ? config.metric : config.yMetric ?? 'count';
+  if (metric === 'crop_rate') return row.cropped_count ?? 0;
+  if (metric === 'avg_frame_retained_pct') return cropMeasurementGap(row)?.measured ?? null;
+  return axis === 'x' ? row.eligible_count ?? row.denominator_count ?? null
+    : row.eligible_y_count ?? row.denominator_y_count ?? null;
 }
 
 interface ScatterPoint {
@@ -146,13 +161,17 @@ function lensCropBubbles(points: ScatterPoint[]) {
   });
 }
 
-function percentageAxisDomain(points: ScatterPoint[], coordinate: 0 | 1, precision: number) {
+function scatterExtent(points: ScatterPoint[], coordinate: 0 | 1) {
   let min = Infinity;
   let max = -Infinity;
   for (const { value } of points) {
     min = Math.min(min, value[coordinate]);
     max = Math.max(max, value[coordinate]);
   }
+  return { min, max };
+}
+
+function percentageAxisDomain({ min, max }: { min: number; max: number }, precision: number) {
   // Keep out-of-range readings visible in existing snapshots.
   if (min > max || min < 0 || max > 100) return {};
   if (min === max) {
@@ -179,12 +198,13 @@ export function buildScatterOption(
   const yLabel = percentageLabel(metricLabel({ ...config, metric: yMetric }, media, true));
   const axis = (metric: MetricKey, name: string, nameGap: number, coordinate: 0 | 1) => {
     const { unit, decimalPlaces } = METRIC_DEFINITIONS[metric];
+    const extent = scatterExtent(points, coordinate);
     const compactTick = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
     const exactTick = new Intl.NumberFormat(undefined, { maximumFractionDigits: decimalPlaces ?? 2 });
     return {
       type: 'value' as const, scale: true, splitNumber: 5, name,
       nameLocation: 'middle' as const, nameGap,
-      ...(unit === '%' ? percentageAxisDomain(points, coordinate, decimalPlaces ?? 2) : {}),
+      ...(unit === '%' ? percentageAxisDomain(extent, decimalPlaces ?? 2) : {}),
       ...(unit === 'entries' || unit === 'days' ? { minInterval: 1 } : {}),
       nameTextStyle: { color: tc.text, fontSize: 12 },
       axisLine: { show: true, onZero: false, lineStyle: { color: tc.axisLine } },
@@ -194,6 +214,7 @@ export function buildScatterOption(
         color: tc.muted, hideOverlap: true,
         ...(unit === '%' ? { showMinLabel: true, showMaxLabel: true } : {}),
         formatter(value: number) {
+          if (unit === 'MB') return formatStorageTick(value, (extent.max - extent.min) / 10);
           const text = Math.abs(value) >= 100_000 ? compactTick.format(value) : exactTick.format(value);
           switch (unit) {
             case '%': case '×': return `${text}${unit}`;

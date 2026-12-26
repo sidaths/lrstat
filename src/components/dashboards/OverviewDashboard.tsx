@@ -5,7 +5,9 @@ import type { ExplorerChartConfig } from '../../types/photo';
 import {
   duckdbEngine,
   EMPTY_SUMMARY_KPIS,
+  type ParameterAverageRow,
 } from '../../lib/duckdbEngine';
+import type { ChartColumn } from '../../lib/chartTable';
 import { heatmapAxisLabels } from '../../lib/chartOptions';
 import { dashboardViews } from '../../lib/chartViews';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
@@ -13,6 +15,7 @@ import {
   formatBytes,
   formatPercentSigFigs,
 } from '../../lib/snapshotMeta';
+import { ChartTable } from '../ChartTable';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { PanelCard } from '../PanelCard';
@@ -26,6 +29,38 @@ import type { DashboardProps } from './types';
 import { useDashboardChart } from './useDashboardChart';
 import { useDashboardQuery } from './useDashboardQuery';
 import { KpiDetail, KpiValue } from './DashboardKpi';
+
+function ParameterAveragesTable({ rows, mediaLabel }: { rows: readonly ParameterAverageRow[]; mediaLabel: string }) {
+  const columns: ChartColumn<ParameterAverageRow>[] = [
+    { id: 'year', label: 'Year', numeric: true, value: row => Number(row.year) },
+    { id: 'items', label: mediaLabel, numeric: true, value: row => row.photos },
+    { id: 'aperture', label: 'Avg Aperture', numeric: true, value: row => row.avg_aperture },
+    { id: 'iso', label: 'Avg ISO', numeric: true, value: row => row.avg_iso },
+    { id: 'focal-length', label: 'Avg Focal Length (35mm)', numeric: true, value: row => row.avg_focal_length_35mm },
+    {
+      id: 'sources', label: '35mm sources (EXIF / Database / Override)', shortLabel: 'EXIF / Database / Override', numeric: true,
+      value: row => row.focal35Native + row.focal35Database + row.focal35Override,
+      filterHint: 'Compare the total across EXIF, Database and Override.',
+    },
+  ];
+  return (
+    <ChartTable key={mediaLabel} rows={rows} columns={columns} label="Parameter Averages by Year"
+      renderRow={row => (
+        <tr key={row.year}>
+          <td>{row.year}</td>
+          <td className="num">{row.photos.toLocaleString()}</td>
+          <td className="num">{row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}</td>
+          <td className="num">{row.avg_iso !== null ? row.avg_iso.toLocaleString() : '—'}</td>
+          <td className="num">{row.avg_focal_length_35mm !== null ? `${row.avg_focal_length_35mm.toFixed(1)} mm` : '—'}</td>
+          <td className="num">
+            {row.focal35Native.toLocaleString()} / {row.focal35Database.toLocaleString()} /{' '}
+            {row.focal35Override.toLocaleString()}
+          </td>
+        </tr>
+      )}
+    />
+  );
+}
 
 const HOUR_CONFIG: ExplorerChartConfig = {
   chartType: 'area',
@@ -354,44 +389,7 @@ export function OverviewDashboard({
                 ? 'Unable to load yearly parameter data.' : 'No yearly parameter data for the current filters.'}
             </div>
           ) : (
-            <div className="table-wrap" role="region" aria-label="Parameter Averages by Year"
-              tabIndex={0}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Year</th>
-                    <th className="num">{mediaLabel}</th>
-                    <th className="num">Avg Aperture</th>
-                    <th className="num">Avg ISO</th>
-                    <th className="num">Avg Focal Length (35mm)</th>
-                    <th className="num">35mm sources (EXIF / Database / Override)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paramRows.map((row) => (
-                    <tr key={row.year}>
-                      <td>{row.year}</td>
-                      <td className="num">{row.photos.toLocaleString()}</td>
-                      <td className="num">
-                        {row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}
-                      </td>
-                      <td className="num">
-                        {row.avg_iso !== null ? row.avg_iso.toLocaleString() : '—'}
-                      </td>
-                      <td className="num">
-                        {row.avg_focal_length_35mm !== null
-                          ? `${row.avg_focal_length_35mm.toFixed(1)} mm`
-                          : '—'}
-                      </td>
-                      <td className="num">
-                        {row.focal35Native.toLocaleString()} / {row.focal35Database.toLocaleString()} /{' '}
-                        {row.focal35Override.toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ParameterAveragesTable mediaLabel={mediaLabel} rows={paramRows} />
           )}
         </PanelCard>
 

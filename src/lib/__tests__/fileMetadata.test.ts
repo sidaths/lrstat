@@ -1,8 +1,10 @@
 import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
+import { selectChartTableRows, type ChartColumn } from '../chartTable';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { explorerCsv } from '../explorerCsv';
+import { formatStorageMb } from '../fileSize';
 import { createDefaultFilters, UNKNOWN_VIDEO_FORMAT } from '../sqlQueryBuilder';
 import { filterKey, parseUrlState, readSelectionFilters } from '../urlState';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -136,6 +138,8 @@ describe('recorded file sizes and last exports', () => {
       { x_val: 'Unknown', metric_val: null, row_count: 1, eligible_count: 0 },
     ]);
     expect(explorerCsv(storage, rows, 'photos')).toContain('"ARW","Total",10000,4,photos,3');
+    expect((await engine.queryExplorerPage(storage, filters, 0, { filters: { metric: '>= 10 GB' } })).rows).toEqual([rows[0]]);
+    expect((await engine.queryExplorerPage(storage, filters, 0, { filters: { metric: '—' } })).rows).toEqual([rows[1]]);
     const copyOnly = await engine.queryExplorer(storage, { ...filters, colorLabels: ['Red'] });
     expect(copyOnly).toMatchObject([{ metric_val: 5000, row_count: 1, eligible_count: 1 }]);
     expect(await engine.queryHeatmap('file_extension', 'year', storage.metric, filters))
@@ -182,6 +186,8 @@ it('totals and finds the median of known sizes once per source file', async () =
       { x_val: 'Unmeasured', metric_val: null, row_count: 1, eligible_count: 0 },
     ]);
     expect(explorerCsv(storage, rows, 'photos')).toContain('"ARW","Total",0.0014,6,photos,4');
+    expect((await engine.queryExplorerPage(storage, filters, 0, { filters: { metric: '= 0.001' } })).rows).toEqual([rows[0]]);
+    expect((await engine.queryExplorerPage(storage, filters, 0, { filters: { metric: '1.4 kB' } })).rows).toEqual([rows[0]]);
     expect(await engine.queryHeatmap('file_extension', 'year', storage.metric, filters)).toMatchObject([
       { x_val: 'ARW', y_val: '2022', metric_val: 0.0014, eligible_count: 4 },
       { x_val: 'Unmeasured', y_val: '2022', metric_val: null, eligible_count: 0 },
@@ -197,6 +203,43 @@ it('totals and finds the median of known sizes once per source file', async () =
     expect(await engine.queryExplorer(storage, copyOnly)).toMatchObject([
       { x_val: 'ARW', metric_val: 0.0002, row_count: 1, eligible_count: 1 },
     ]);
+  } finally {
+    close();
+  }
+});
+
+it('includes an exact storage rounding tie and excludes the next tie in both table filters', async () => {
+  const cases = [
+    { lower: 1125n, upper: 1135n, label: 1.13, unit: 'kB' },
+    { lower: 3925n, upper: 3935n, label: 3.93, unit: 'kB' },
+    { lower: 2_015_000_000n, upper: 2_025_000_000n, label: 2.02, unit: 'GB' },
+    { lower: 2_015_000_000_000n, upper: 2_025_000_000_000n, label: 2.02, unit: 'TB' },
+  ];
+  const encoder = createPhotoArrowAccumulator();
+  const [photo] = createAnalyticsCatalog();
+  for (const [group, { lower, upper }] of cases.entries()) {
+    [lower - 1n, lower, upper - 1n, upper].forEach((bytes, index) => {
+      const id = group * 4 + index + 1;
+      encoder.append({ ...photo, id, file_extension: `T${id}`, file_size_bytes: bytes, source_file_id: BigInt(id) });
+    });
+  }
+  const config = { ...storage, topMode: 'all' } as const;
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const { rows } = await engine.queryExplorerPage(config, filters, 0);
+    const columns: ChartColumn<(typeof rows)[number]>[] = [
+      { id: 'metric', label: 'Recorded File Size', numeric: true, unit: 'MB', value: row => row.metric_val },
+    ];
+    for (const { lower, upper, label, unit } of cases) {
+      const rawMb = Number(lower) / 1_000_000;
+      const shown = formatStorageMb(rawMb);
+      expect(shown).toBe(`${label.toLocaleString()} ${unit}`);
+      const query = { filters: { metric: shown }, sort: { column: 'metric', direction: 'ascending' } } as const;
+      const expected = [rawMb, Number(upper - 1n) / 1_000_000];
+      expect(selectChartTableRows(rows, columns, query).map(row => row.metric_val)).toEqual(expected);
+      const page = await engine.queryExplorerPage(config, filters, 0, query);
+      expect(page.rows.map(row => row.metric_val)).toEqual(expected);
+    }
   } finally {
     close();
   }

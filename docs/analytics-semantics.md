@@ -4,6 +4,10 @@ Use these rules when changing the SQL, filters, dashboard labels or sample.
 A single catalog can legitimately have several totals. Each number should make
 clear which entries it describes.
 
+## Recorded file sizes
+
+Catalog and chart displays use decimal units, with 1 GB equal to 1,000 MB and 1 TB equal to 1,000 GB. Explorer calculations, sort order and CSV values use decimal MB. Size column filters accept a bare number in MB, a comparison with a unit such as `>= 1.5 GB`, or `—` for a missing size. An explicit equality such as `1.5 GB` also matches readings rounded to that display value.
+
 ## Counting entries
 
 | Question | Population | Bundled sample |

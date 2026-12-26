@@ -136,9 +136,15 @@ function SavedChartCard({
       ref={dataButton} type="button" className="btn btn-ghost btn-sm" aria-pressed={showData}
       aria-label={showData ? 'Hide underlying data table' : 'Show underlying data table'}
       title={showData ? 'Hide data table' : 'Show data table'}
-      onClick={() => {
+      onClick={event => {
+        const trigger = event.currentTarget;
+        const document = trigger.ownerDocument;
         setDataView(showData ? null : activeView);
-        requestAnimationFrame(() => dataButton.current?.focus({ preventScroll: true }));
+        requestAnimationFrame(() => {
+          if (document.activeElement === trigger || document.activeElement === document.body) {
+            dataButton.current?.focus({ preventScroll: true });
+          }
+        });
       }}
     >
       <Table2 size={14} aria-hidden="true" />
@@ -177,7 +183,7 @@ function SavedChartCard({
       >
         {issue ? (
           <div className="error-banner">{issue}</div>
-        ) : rows.length === 0 && !loading ? (
+        ) : pagination.total === 0 && rows.length === 0 && !loading ? (
           <div
             style={{
               blockSize: cardHeight,
@@ -193,7 +199,7 @@ function SavedChartCard({
             label={chart.title} height={cardHeight} loading={loading} />
         ) : (
           <ExplorerTable config={config} rows={rows} media={filters.media}
-            label={chart.title} height={cardHeight} pagination={pagination} />
+            label={chart.title} height={cardHeight} pagination={pagination} loading={loading} />
         )}
       </PanelCard>
     );

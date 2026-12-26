@@ -314,6 +314,81 @@ test('dashboard counts follow the media filter after reload', async t => {
   }
 });
 
+test('Recorded storage charts and tables show decimal units and export raw MB', async t => {
+  const page = await openApp(t, '', { locale: 'en-US', viewport: { width: 390, height: 844 } });
+  const file = snapshot('Storage units.lrstat', 6, {
+    capture_time: Array(6).fill('2026-04-15T11:00:00'),
+    is_virtual_copy: Array(6).fill(false),
+    is_video: Array(6).fill(false),
+    source_file_id: [1n, 2n, 3n, 4n, 5n, 6n],
+    file_extension: ['CR3', 'DNG', 'JPEG', 'NEF', 'TIFF', 'ORF'],
+    file_size_bytes: [2_000_000_000_000n, 1_499_000_000n, 1_500_000_000n, 999_994_000n, 1n, null],
+  });
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+  await selectFile(page, file);
+  await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
+
+  await page.goto(origin + '/#/culling');
+  const storage = page.locator('section.card').filter({
+    has: page.getByRole('heading', { name: 'Recorded Size by Extension', exact: true }),
+  });
+  await storage.locator('.card-subtitle').filter({ hasText: /^2 TB · Sizes for 5 of 6 files$/ }).waitFor();
+  await button(storage, 'Open Recorded Size by Extension in Chart Explorer').click();
+  const preview = page.locator('.explorer-preview');
+  const chart = preview.locator('.chart-host').first();
+  await chart.locator('canvas').first().waitFor();
+  await chart.scrollIntoViewIfNeeded();
+  const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  try {
+    await page.waitForFunction(({ host, echarts }) => {
+      const plot = echarts.getInstanceByDom(host);
+      const index = plot?.getOption().yAxis[0].data.indexOf('CR3') ?? -1;
+      if (index < 0 || !plot.getZr().animation.isFinished()) return false;
+      plot.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: index });
+      return true;
+    }, { host: await chart.elementHandle(), echarts });
+    await chart.getByText('2 TB', { exact: true }).waitFor();
+  } finally {
+    await echarts.dispose();
+  }
+
+  const groups = 'e.x=file_extension&e.by=none&e.top=all';
+  await page.goto(origin + '/#/explorer?e.type=table&e.m=total_file_size_mb&' + groups);
+  const cell = (name, scope = preview) => scope.getByRole('cell', { name, exact: true });
+  for (const size of ['2 TB', '1.5 GB', '999.99 MB', '1 B', '—']) await cell(size).first().waitFor();
+  const column = preview.getByRole('columnheader', { name: 'Recorded File Size', exact: true });
+  await button(column, 'Sort by Recorded File Size').click();
+  await column.and(page.locator('[aria-sort="ascending"]')).waitFor();
+  await preview.locator('tbody tr').first().filter({ hasText: 'TIFF' }).waitFor();
+  const filter = async (value, expected) => {
+    await preview.getByRole('button', { name: /^Filter Recorded File Size(?:, applied .*)?$/ }).click();
+    const input = preview.getByRole('searchbox', { name: 'Filter Recorded File Size', exact: true });
+    assert.equal(await input.getAttribute('placeholder'), 'e.g. >= 1.5 GB');
+    await input.fill(value);
+    await input.press('Enter');
+    await page.waitForFunction(groups => {
+      const rows = document.querySelectorAll('.explorer-preview .chart-table[aria-busy="false"] tbody tr td:first-child');
+      return rows.length === groups.length && [...rows].every((cell, index) => cell.textContent === groups[index]);
+    }, expected);
+  };
+  await filter('1.5 GB', ['DNG', 'JPEG']);
+  await filter('>= 1.5 GB', ['JPEG', 'CR3']);
+  await filter('1499', ['DNG']);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
+  ]);
+  const csv = await readFile(await download.path(), 'utf8');
+  assert.match(csv, /"CR3","Total",2000000,/);
+  assert.match(csv, /"TIFF","Total",0\.000001,/);
+  assert.match(csv, /"ORF","Total",,/);
+
+  await page.goto(origin + '/#/explorer?e.type=scatter&e.m=total_file_size_mb&e.ym=median_file_size_mb&e.display=table&e.min=1&' + groups);
+  const cr3 = preview.getByRole('row').filter({ hasText: 'CR3' });
+  await cell('2 TB', cr3).first().waitFor();
+  assert.equal(await cell('2 TB', cr3).count(), 2);
+  await filter('2 TB', ['CR3']);
+});
+
 test('Develop reports crop rate and measured frame retention by lens', async t => {
   const page = await openApp(t);
   const groups = [
@@ -1522,13 +1597,25 @@ test('Tab reaches a scrollable table before wrapping in fullscreen', async t => 
   const title = 'Parameter Averages by Year';
   await page.getByRole('button', { name: 'View ' + title + ' full screen' }).click();
   const table = page.getByRole('region', { name: title });
+  const focused = page.locator(':focus');
   await table.locator('tbody tr').first().waitFor();
   await page.keyboard.press('Tab');
-  await table.and(page.locator(':focus')).waitFor();
+  await table.and(focused).waitFor();
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+  const columns = [
+    'Year', 'Photos', 'Avg Aperture', 'Avg ISO',
+    'Avg Focal Length (35mm)', '35mm sources (EXIF / Database / Override)',
+  ];
+  for (const column of columns) {
+    const header = table.getByRole('columnheader', { name: column, exact: true });
+    for (const name of [`Sort by ${column}`, `Filter ${column}`]) {
+      await page.keyboard.press('Tab');
+      await header.getByRole('button', { name, exact: true }).and(focused).waitFor();
+    }
+  }
   await page.keyboard.press('Tab');
-  await page.getByTitle('Exit full screen (Esc)').and(page.locator(':focus')).waitFor();
+  await page.getByTitle('Exit full screen (Esc)').and(focused).waitFor();
 });
 
 test('chart screenshots wait for the whole line to render', async t => {

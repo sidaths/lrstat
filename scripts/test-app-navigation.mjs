@@ -1778,8 +1778,27 @@ test('Overview opens with all years and an independent camera limit in Explorer'
   };
   const original = await displayed();
   assert.ok(original.length > 1);
-  await button(categories, 'Top N').click();
-  await years.press('Home');
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    const held = new Promise(resolve => { window.releaseOverviewRows = resolve; });
+    duckdbEngine.queryExplorer = async (config, ...args) => {
+      if (config.xTopN === 1) {
+        window.overviewRowsPaused = true;
+        await held;
+      }
+      return query(config, ...args);
+    };
+  });
+  try {
+    await button(categories, 'Top N').click();
+    await years.press('Home');
+    await page.waitForFunction(() => window.overviewRowsPaused);
+    assert.equal(await rows.count(), 0);
+    await page.locator('.explorer-preview').getByRole('status').filter({ hasText: 'Loading…' }).waitFor();
+  } finally {
+    await page.evaluate(() => window.releaseOverviewRows());
+  }
   assert.deepEqual(await displayed(), original.slice(0, 1));
   assert.equal(await series.inputValue(), '10');
   assert.match(hash(page), /e\.xtop=1(?:&|$)/);
@@ -6465,8 +6484,17 @@ test('Develop crop opens Plot first, shares rows with Table and restores the sel
   await table().waitFor();
   assert.equal(params().get('v.crop'), 'table');
   await card.locator('tbody tr').nth(14).waitFor();
+  for (const [full, short, sortName = full] of [
+    ['Total Photos', 'Total'], ['Cropped Photos', 'Cropped'],
+    ['Average Frame Retained (%)', 'Avg Frame Retained (%)', 'Avg Frame Retained (%)'],
+  ]) {
+    const header = card.getByRole('columnheader', { name: full, exact: true });
+    const sort = button(header, `Sort by ${sortName}`);
+    assert.equal(await sort.innerText(), short);
+    assert.equal(await sort.getAttribute('title'), `Sort ${full} ascending`);
+  }
   const expected = await card.getByRole('table').evaluate(el => {
-    const headers = [...el.tHead.rows[0].cells].map(cell => cell.textContent.trim());
+    const headers = [...el.tHead.rows[0].cells].map(cell => cell.getAttribute('aria-label'));
     const xIndex = headers.indexOf('Crop Rate (%)');
     const yIndex = headers.indexOf('Average Frame Retained (%)');
     const countIndex = headers.indexOf('Total Photos');

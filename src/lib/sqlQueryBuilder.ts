@@ -1,3 +1,4 @@
+import { parseChartNumber, type ChartTableQuery } from './chartTable';
 import {
   canLimitExplorerCategories,
   explorerLimitTarget,
@@ -1925,6 +1926,63 @@ SELECT b.x_val, b.series_val, b.remainder_label, b.metric_val, b.row_count,
 FROM displayed b
 JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
 ORDER BY ${orderBy}
+`.trim();
+}
+
+// Column controls operate on complete chart groups, after measures, limits
+// and remainder labels are resolved. Return only the requested page to React.
+export function buildExplorerTablePageQuery(
+  config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number, query?: ChartTableQuery,
+): string {
+  if (!query || (!query.sort && !Object.keys(query.filters).length)) return buildExplorerQuery(config, filters, pageIndex);
+  if (config.chartType !== 'table' || !Number.isSafeInteger(pageIndex) || pageIndex < 0) {
+    throw new Error('Expected a data table and a non-negative page index.');
+  }
+  const breakdown = config.breakdownDim !== 'none' && config.breakdownDim !== config.xDim
+    ? config.breakdownDim : undefined;
+  const x = "COALESCE(x_val, 'Unknown')";
+  const series = breakdown ? "COALESCE(series_val, remainder_label, 'Total')" : 'series_val';
+  const population = eligibleCountSql(config.metric) ? 'eligible_count' : 'row_count';
+  const values: Record<string, string> = {
+    category: x, series, metric: 'metric_val',
+    population: config.metric === 'recorded_export_rate'
+      ? `CASE WHEN metric_val IS NOT NULL THEN ${population} END` : population,
+  };
+  const dimensionOrder = (key: DimensionKey, value: string) => {
+    const expr = getDimensionSpec(key, value).orderExpr;
+    return expr === value ? `NULLIF(${value}, 'Unknown') COLLATE NOCASE`
+      : `CASE WHEN ${value} <> 'Unknown' THEN ${expr} END`;
+  };
+  const orders: Record<string, string> = {
+    ...values,
+    category: dimensionOrder(config.xDim, x),
+    series: breakdown ? dimensionOrder(breakdown, series) : series,
+  };
+  const predicates = Object.entries(query.filters).flatMap(([id, filter]) => {
+    const expr = Object.hasOwn(values, id) && values[id];
+    if (!expr || !filter.trim()) return [];
+    if (id === 'category' || id === 'series') {
+      return [`contains(lower(${expr}), lower(${sqlQuote(filter.trim())}))`];
+    }
+    if (filter === '—') return [`(${expr}) IS NULL`];
+    const comparison = parseChartNumber(filter, id === 'metric' ? METRIC_DEFINITIONS[config.metric].unit : undefined);
+    if (!comparison) return ['FALSE'];
+    if (comparison.bounds) return [`(${expr}) >= ${comparison.bounds[0]} AND (${expr}) < ${comparison.bounds[1]}`];
+    const value = !comparison.size && id === 'metric' && config.metric === 'total_file_size_mb' ? `ROUND(${expr}, 3)` : expr;
+    return [`(${value}) ${comparison.operator} ${comparison.value}`];
+  });
+  const sort = query.sort && Object.hasOwn(orders, query.sort.column) ? orders[query.sort.column] : undefined;
+  const direction = query.sort?.direction === 'descending' ? 'DESC' : 'ASC';
+  return `
+WITH chart_table AS (
+  SELECT *, ROW_NUMBER() OVER () AS display_order
+  FROM (${buildExplorerQuery(config, filters)})
+)
+SELECT * EXCLUDE (display_order), COUNT(*) OVER () AS total_rows
+FROM chart_table
+${predicates.length ? `WHERE ${predicates.join(' AND ')}` : ''}
+ORDER BY ${sort ? `(${sort}) ${direction} NULLS LAST, ` : ''}display_order
+LIMIT ${EXPLORER_PAGE_SIZE} OFFSET ${EXPLORER_PAGE_SIZE * pageIndex}
 `.trim();
 }
 

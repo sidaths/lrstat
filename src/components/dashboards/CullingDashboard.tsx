@@ -10,7 +10,8 @@ import { DEFAULT_GROUP_SIZE } from '../../lib/explorerRules';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
-import { CULLING_RATES, formatStorageMb, type CullingRate } from '../../lib/metrics';
+import { CULLING_RATES, type CullingRate } from '../../lib/metrics';
+import { formatStorageMb } from '../../lib/fileSize';
 import {
   duckdbEngine,
   EMPTY_CULLING_KPIS,

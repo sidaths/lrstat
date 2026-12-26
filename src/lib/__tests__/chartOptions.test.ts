@@ -2176,6 +2176,28 @@ describe('chartOptions theming', () => {
     const { formatter } = (chart.xAxis as { axisLabel: { formatter: (value: number) => string } }).axisLabel;
     expect([0, 0.25, 300, 210000, 2000000].map(formatter)).toEqual(['0', '250 kB', '300 MB', '210 GB', '2 TB']);
     expect(chart.series).toMatchObject([{ data: [210000] }]);
+    const tooltip = chart.tooltip as { valueFormatter: (value: number | string) => string };
+    expect(tooltip.valueFormatter(210000)).toBe('210 GB');
+    expect(tooltip.valueFormatter('-')).toBe('—');
+    const brokenDown = buildSeriesOption({ ...config, breakdownDim: 'year' }, [
+      ...rows, { ...rows[0], series_val: '2024', metric_val: 2_000_000 },
+    ], 'light');
+    const { formatter: formatGroups } = brokenDown.tooltip as { formatter: (points: unknown) => string };
+    expect(formatGroups([{ name: 'DNG', seriesName: '2024', value: 2_000_000 }])).toContain('2 TB');
+  });
+
+  it('formats recorded sizes in heatmaps and country maps while keeping raw scale values', () => {
+    const row = { x_val: 'USA', y_val: '2026', series_val: 'Total', metric_val: 2_000_000, row_count: 3000 };
+    const metric = 'total_file_size_mb';
+    const heatmap = buildHeatmapEChartOption([row], 'light', undefined, undefined, 640, 'linear', metric);
+    expect(heatmap.series).toMatchObject([{ data: [[0, 0, 2_000_000, 1]] }]);
+    expect(heatmap.visualMap).toMatchObject({ text: ['2 TB', '0 B'] });
+    const { formatter } = heatmap.tooltip as { formatter: (point: unknown) => string };
+    expect(formatter({ value: [0, 0, 2_000_000], dataIndex: 0 })).toContain('2 TB');
+    const map = buildCountryMapData({ chartType: 'world_map', metric }, [row], 'light');
+    expect(map.entries[0].rawValue).toBe(2_000_000);
+    expect(map.formatValue(2_000_000)).toBe('2 TB');
+    expect(map.formatScale(1)).toBe('2 TB');
   });
 
   it('hides overlapping count ticks only on horizontal value axes', () => {

@@ -1,4 +1,7 @@
 import type { EmbeddedSnapshotMetadata } from '../types/photo';
+import { formatBytes } from './fileSize';
+
+export { formatBytes } from './fileSize';
 
 /**
  * Formats a `.lrstat` download filename with the local YYYY-MM-DD date suffix.
@@ -25,8 +28,6 @@ export function buildLrstatDownloadFilename(
   return `${base}-${yyyy}-${mm}-${dd}.lrstat`;
 }
 
-// Keep displayed sizes on the same decimal scale as Explorer's MB metrics.
-const SIZE_UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
 const PIXEL_UNITS = ['megapixel', 'gigapixel', 'terapixel', 'petapixel'];
 
 export function formatPixelCount(megapixels: number): string {
@@ -40,18 +41,6 @@ export function formatPixelCount(megapixels: number): string {
   }
   const count = value.toLocaleString(undefined, { maximumSignificantDigits: 3 });
   return `${count} ${PIXEL_UNITS[unit]}${value === 1 ? '' : 's'}`;
-}
-
-export function formatBytes(bytes: number | undefined): string {
-  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—';
-  let unit = 0;
-  let size = bytes;
-  while (size >= 1000 && unit < SIZE_UNITS.length - 1) {
-    size /= 1000;
-    unit++;
-  }
-  const decimals = unit === 0 ? 0 : unit <= 2 ? 1 : 2;
-  return `${size.toFixed(decimals)} ${SIZE_UNITS[unit]}`;
 }
 
 /**

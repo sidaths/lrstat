@@ -1106,13 +1106,18 @@ test('fixed camera cards keep separate populations while following the global ye
   const pager = hours.getByRole('group', { name: 'Canon by hour pages' });
   await button(pager, 'Next page').click();
   await pager.getByRole('status').filter({ hasText: /^201–/ }).waitFor();
+  const hourRows = hours.locator('tbody tr');
+  const secondPage = await hourRows.allTextContents();
+  assert.ok(secondPage.length > 0);
   await button(page, 'Edit layout').click();
   await hours.getByRole('button', { name: 'Switch Canon by hour to full height' }).click();
   await hours.getByRole('button', { name: 'Switch Canon by hour to 1/2 height' }).waitFor();
   assert.match(await pager.getByRole('status').textContent(), /^201–/);
+  assert.deepEqual(await hourRows.allTextContents(), secondPage);
   await page.goto(origin + '/#/custom?sample=1&cbrand=Fujifilm');
   await page.waitForURL('**/#/custom?sample=1&cbrand=Fujifilm');
   assert.match(await pager.getByRole('status').textContent(), /^201–/);
+  assert.deepEqual(await hourRows.allTextContents(), secondPage);
   await page.goto(board.href);
 
   const canon = box('Canon card');

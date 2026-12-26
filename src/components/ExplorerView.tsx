@@ -385,9 +385,10 @@ export function ExplorerView({
   };
 
   const handleExportCsv = async () => {
-    // Charts and one-page tables already have the full result. Larger
-    // standalone tables fetch the unpaged groups only for a download.
-    if (pagination.total === tableRows.length) return downloadCsv(tableRows);
+    // CSV exports every chart result in chart order. Fetch the chart's
+    // complete result when a standalone table is paged, customized or updating.
+    const tableCustomized = pagination.query.sort || Object.keys(pagination.query.filters).length;
+    if (!pagination.loading && !tableCustomized && pagination.total === tableRows.length) return downloadCsv(tableRows);
     const id = ++exportId.current;
     setExporting(true);
     setExportError(false);
@@ -412,13 +413,13 @@ export function ExplorerView({
   }
 
   const renderDataTable = (inline: boolean) => {
-    const content = !tableRows.length && !loading ? (
+    const content = !pagination.total && !tableRows.length && !loading ? (
       <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>{emptyMessage ?? 'No matching data'}</div>
     ) : scatter ? (
       <ScatterTable config={config} rows={tableRows} media={filters.media} label="Underlying data" loading={loading} />
     ) : (
       <ExplorerTable config={displayConfig} rows={tableRows} media={filters.media}
-        label="Underlying data" pagination={pagination} filterCategory={filterFromTable} />
+        label="Underlying data" pagination={pagination} filterCategory={filterFromTable} loading={loading} />
     );
     if (inline) return content;
     return (
@@ -434,10 +435,10 @@ export function ExplorerView({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={exporting || loading || !tableRows.length}
+              disabled={exporting || loading || !(pagination.total || tableRows.length)}
               onClick={handleExportCsv}
-              title={exporting ? 'Preparing CSV…' : 'Download all result rows as CSV'}
-              aria-label="Download underlying data as CSV"
+              title={exporting ? 'Preparing CSV…' : 'Download all chart results as CSV'}
+              aria-label="Download underlying data as CSV" aria-description="Includes all chart result rows in chart order"
             >
               <Download size={14} aria-hidden="true" />
             </button>
@@ -564,10 +565,10 @@ export function ExplorerView({
       <button
         type="button"
         className="btn btn-ghost btn-sm"
-        disabled={exporting || loading || !tableRows.length}
+        disabled={exporting || loading || !(pagination.total || tableRows.length)}
         onClick={handleExportCsv}
-        title={exporting ? 'Preparing CSV…' : 'Download all result rows as CSV'}
-        aria-label="Download underlying data as CSV"
+        title={exporting ? 'Preparing CSV…' : 'Download all chart results as CSV'}
+        aria-label="Download underlying data as CSV" aria-description="Includes all chart result rows in chart order"
       >
         <Download size={14} aria-hidden="true" />
       </button>
