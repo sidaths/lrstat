@@ -10,6 +10,7 @@ function renderOverview(media: MediaFilter) {
     theme: 'light',
     yearCameraMode: 'stacked_bar',
     onChangeYearCameraMode: () => {},
+    onChangeExcludeUnrated: () => {},
     filters: { ...createDefaultFilters(), media },
     metadata: {
       sourceFileName: 'example.lrcat', ingestedAt: '2026-01-01T00:00:00Z', parquetBytes: 123,

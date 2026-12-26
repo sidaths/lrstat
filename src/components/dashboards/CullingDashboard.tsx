@@ -5,6 +5,8 @@ import { filteredShare } from './kpiText';
 import { EChartCard } from '../EChart';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { CullingRateSwitch } from '../CullingRateSwitch';
+import { ThresholdSelect } from '../ThresholdSelect';
+import { DEFAULT_GROUP_SIZE } from '../../lib/explorerRules';
 import { useExplorerData } from '../useExplorerData';
 import { buildSeriesOption } from '../../lib/chartOptions';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
@@ -16,6 +18,7 @@ import {
 import type { ExplorerChartConfig } from '../../types/photo';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import { tagViews } from './dashboardChartViews';
+import { RatingsDistributionCard, useRatingsDistribution, type RatingsDistributionSettings } from './RatingsDistributionCard';
 import type { DashboardProps } from './types';
 import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
 import { useDashboardQuery } from './useDashboardQuery';
@@ -65,27 +68,33 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
-interface CullingDashboardProps extends DashboardProps {
+interface CullingDashboardProps extends DashboardProps, RatingsDistributionSettings {
   cameraRate: CullingRate;
   lensRate: CullingRate;
+  cameraRateMinimum?: number;
+  lensRateMinimum?: number;
   onChangeCameraRate: (metric: CullingRate) => void;
   onChangeLensRate: (metric: CullingRate) => void;
+  onChangeCameraRateMinimum: (minimum: number) => void;
+  onChangeLensRateMinimum: (minimum: number) => void;
 }
 
 type RateChartProps = Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> & {
   dimension: 'camera' | 'lens';
   metric: CullingRate;
+  minimum?: number;
   onChangeMetric: (metric: CullingRate) => void;
+  onChangeMinimum: (minimum: number) => void;
   onSelect: (name: string) => void;
 };
 
 function CullingRateChart({
-  dimension, metric, onChangeMetric, filters, theme, onOpenInExplorer, onAddToDashboard, onSelect,
+  dimension, metric, minimum = DEFAULT_GROUP_SIZE, onChangeMetric, onChangeMinimum, filters, theme, onOpenInExplorer, onAddToDashboard, onSelect,
 }: RateChartProps) {
   const config = useMemo<ExplorerChartConfig>(() => ({
     chartType: 'hbar', xDim: dimension, yDim: 'month', breakdownDim: 'none',
-    metric, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
-  }), [dimension, metric]);
+    metric, minGroupSize: minimum, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
+  }), [dimension, metric, minimum]);
   const { rows, issue, loading } = useExplorerData(config, filters, true, DASHBOARD_CHART_ERROR);
   const option = useMemo(
     () => buildSeriesOption({ ...config, media: filters.media }, rows, theme),
@@ -100,12 +109,17 @@ function CullingRateChart({
       subtitle={picks ? 'Share flagged as picked, at any rating' : 'Share rated at least 3★, with any flag'}
       height={360}
       loading={loading}
-      emptyMessage={issue ?? (!loading && rows.length === 0 ? 'No matching data' : undefined)}
+      emptyMessage={issue ?? (!loading && rows.length === 0
+        ? minimum > 1 ? `No matching groups with at least ${minimum.toLocaleString()} observations` : 'No matching data'
+        : undefined)}
       option={option}
       headerRight={
-        <CullingRateSwitch
-          className="explorer-mode" label={`${label} rate`} metric={metric} onChange={onChangeMetric}
-        />
+        <>
+          <CullingRateSwitch
+            className="explorer-mode" label={`${label} rate`} metric={metric} onChange={onChangeMetric}
+          />
+          <ThresholdSelect label={`${label} threshold`} minimum={minimum} onChange={onChangeMinimum} />
+        </>
       }
       onPointClick={p => onSelect(p.name)}
       onOpenInExplorer={() => onOpenInExplorer(config)}
@@ -204,8 +218,14 @@ const loadCulling = (filters: DashboardProps['filters']) => duckdbEngine.queryCu
 export function CullingDashboard({
   cameraRate,
   lensRate,
+  cameraRateMinimum,
+  lensRateMinimum,
   onChangeCameraRate,
   onChangeLensRate,
+  onChangeCameraRateMinimum,
+  onChangeLensRateMinimum,
+  excludeUnrated,
+  onChangeExcludeUnrated,
   filters,
   theme,
   onCrossFilter,
@@ -215,6 +235,7 @@ export function CullingDashboard({
 }: CullingDashboardProps) {
   const summary = useDashboardQuery(filters, loadCulling);
   const kpis = summary.data ?? EMPTY_CULLING_KPIS;
+  const ratings = useRatingsDistribution({ filters, theme }, excludeUnrated);
   const fileFormats = useDashboardChart(FILE_FORMAT_CONFIG, filters, theme);
   const orientations = useDashboardChart(ORIENTATION_CONFIG, filters, theme);
   const colorLabels = useDashboardChart(COLOR_LABEL_CONFIG, filters, theme);
@@ -284,6 +305,8 @@ export function CullingDashboard({
           dimension="camera"
           metric={cameraRate}
           onChangeMetric={onChangeCameraRate}
+          minimum={cameraRateMinimum}
+          onChangeMinimum={onChangeCameraRateMinimum}
           filters={filters}
           theme={theme}
           onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
@@ -295,6 +318,8 @@ export function CullingDashboard({
           dimension="lens"
           metric={lensRate}
           onChangeMetric={onChangeLensRate}
+          minimum={lensRateMinimum}
+          onChangeMinimum={onChangeLensRateMinimum}
           filters={filters}
           theme={theme}
           onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
@@ -303,8 +328,28 @@ export function CullingDashboard({
           })}
         />
 
+        <RatingsDistributionCard
+          className="col-6"
+          filters={filters} ratings={ratings} onCrossFilter={onCrossFilter}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
+          onChangeExcludeUnrated={onChangeExcludeUnrated}
+        />
+
         <EChartCard
-          className="col-4"
+          className="col-6"
+          title="Color Labels"
+          subtitle={COLOR_LABEL_FILTER_HINT}
+          height={300}
+          loading={colorLabels.loading}
+          emptyMessage={colorLabels.issue ?? (!colorLabels.loading && colorLabels.rows.length === 0 ? 'No color label data' : undefined)}
+          option={colorLabels.option}
+          onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
+          onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(COLOR_LABEL_CONFIG)}
+        />
+
+        <EChartCard
+          className="col-6"
           title="File Formats"
           subtitle="Top 10 formats"
           height={300}
@@ -316,7 +361,7 @@ export function CullingDashboard({
         />
 
         <EChartCard
-          className="col-4"
+          className="col-6"
           title="Orientation Mix"
           subtitle="Frame aspect orientation"
           height={300}
@@ -327,19 +372,6 @@ export function CullingDashboard({
           option={orientations.option}
           onOpenInExplorer={() => onOpenInExplorer(ORIENTATION_CONFIG)}
           onAddToDashboard={onAddToDashboard?.(ORIENTATION_CONFIG)}
-        />
-
-        <EChartCard
-          className="col-4"
-          title="Color Labels"
-          subtitle={COLOR_LABEL_FILTER_HINT}
-          height={300}
-          loading={colorLabels.loading}
-          emptyMessage={colorLabels.issue ?? (!colorLabels.loading && colorLabels.rows.length === 0 ? 'No color label data' : undefined)}
-          option={colorLabels.option}
-          onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
-          onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
-          onAddToDashboard={onAddToDashboard?.(COLOR_LABEL_CONFIG)}
         />
 
         <CullingTagChart

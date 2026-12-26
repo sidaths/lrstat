@@ -557,11 +557,18 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
     assert.ok(await page.locator('.explorer-settings').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   }
   await page.setViewportSize({ width: 1280, height: 850 });
+  await page.getByRole('checkbox', { name: 'Show Threshold on chart' }).check();
+  const threshold = scope => scope.getByRole('combobox', { name: 'Threshold', exact: true });
+  assert.equal(await page.locator('#exp-min-group').count(), 0);
+  assert.equal(await threshold(preview).inputValue(), '30');
+  assert.deepEqual(await threshold(preview).locator('option').allTextContents(), ['None', '30+', '50+', '100+']);
+  assert.equal(await page.evaluate(() => window.scatterReads), 0);
   await page.locator('#exp-save-title').fill('Exposure comparison');
   await saveFirstChart(page, 'Exposure comparison');
   await openDashboard(page, 'My charts');
   await page.reload();
   const saved = card(page, 'Exposure comparison');
+  assert.equal(await threshold(saved).inputValue(), '30');
   await button(saved, 'Show underlying data table').click();
   await saved.locator('tbody tr').first().waitFor();
   assert.equal(await saved.locator('tbody tr').count(), lines.length);

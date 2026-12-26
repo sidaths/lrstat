@@ -80,7 +80,7 @@ describe('multi-view presets on the bundled sample', () => {
     );
     const focalTotals = countsByCategory(counts);
     expect(focalTotals.size).toBeGreaterThan(1);
-    expect(countsByCategory(picks)).toEqual(focalTotals);
+    expect(countsByCategory(picks)).toEqual(new Map([...focalTotals].filter(([, count]) => count >= 50)));
     expect(picks.some(row => (row.metric_val ?? 0) > 0)).toBe(true);
     expect(countsByCategory(cameras)).toEqual(focalTotals);
     expect(new Set(cameras.map(row => row.series_val)).size).toBeGreaterThan(1);
@@ -109,7 +109,7 @@ describe('multi-view presets on the bundled sample', () => {
     const hourTotals = countsByCategory(hourly);
     expect(hourTotals.size).toBeGreaterThan(1);
     expect(countsByCategory(cells)).toEqual(hourTotals);
-    expect(countsByCategory(rates)).toEqual(hourTotals);
+    expect(countsByCategory(rates)).toEqual(new Map([...hourTotals].filter(([, count]) => count >= 50)));
     expect(new Set(rates.map(row => row.metric_val)).size).toBeGreaterThan(1);
   });
 });

@@ -21,9 +21,31 @@ export function validCalendarBreakdown(activity: ActivityType, value: unknown): 
   return DIMENSIONS.some(dimension => dimension === value);
 }
 
+export const DEFAULT_GROUP_SIZE = 50;
 export const MAX_GROUP_SIZE = 1_000_000;
 export function validGroupSize(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_GROUP_SIZE;
+}
+
+export function supportsRateMinimum(config: ExplorerChartConfig): boolean {
+  return ['bar', 'hbar', 'line', 'area', 'table'].includes(config.chartType)
+    && (config.breakdownDim === 'none' || config.breakdownDim === config.xDim)
+    && METRIC_DEFINITIONS[config.metric]?.kind === 'rate' && !metricIssue(config, config.metric);
+}
+
+export function supportsGroupSize(config: ExplorerChartConfig): boolean {
+  return config.chartType === 'scatter' || supportsRateMinimum(config);
+}
+
+export function minimumRateGroupSize(config: ExplorerChartConfig): number | undefined {
+  const size = config.minGroupSize;
+  return supportsRateMinimum(config) && validGroupSize(size) && size > 1 ? size : undefined;
+}
+
+export function supportsUnratedExclusion(config: ExplorerChartConfig): boolean {
+  return config.xDim === 'rating' && config.metric === 'count'
+    && (config.breakdownDim === 'none' || config.breakdownDim === 'rating')
+    && ['bar', 'hbar', 'line', 'area', 'pie', 'treemap', 'table'].includes(config.chartType);
 }
 
 export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
@@ -85,11 +107,14 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   if ((xDim === 'develop_tool' || second === 'develop_tool') && config.metric !== 'develop_actions') {
     return 'Choose Develop Actions to group by Develop Tool.';
   }
+  if (supportsGroupSize(config) &&
+      config.minGroupSize !== undefined && !validGroupSize(config.minGroupSize)) {
+    return 'Choose a valid minimum group size.';
+  }
   if (chartType === 'scatter') {
     if (!config.yMetric || config.metric === config.yMetric) return 'Choose two different metrics for the scatter plot.';
     const yIssue = metricIssue(config, config.yMetric);
     if (yIssue) return yIssue;
-    if (config.minGroupSize !== undefined && !validGroupSize(config.minGroupSize)) return 'Choose a valid minimum group size.';
     if (config.topMode === 'percentile') return 'Choose All or Top N for scatter plots.';
   }
   if (chartType === 'world_map' && xDim !== 'country') return 'World maps require Country as the dimension.';
@@ -233,6 +258,10 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   const next = { ...config };
+  if (!supportsUnratedExclusion(next)) {
+    delete next.excludeUnrated;
+    delete next.showExcludeUnrated;
+  }
   if (next.chartType !== 'world_map' && next.colorScale === 'log') delete next.colorScale;
   if (!isActivityMetric(next.metric) || !validActivityRange(next.activityRange)) delete next.activityRange;
   delete next.calendarMetric;
@@ -243,6 +272,11 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   delete next.developTools;
   if (tools.length === 1) next.developTool = tools[0];
   if (tools.length > 1) next.developTools = [...tools];
+  if (supportsGroupSize(next)) next.minGroupSize ??= DEFAULT_GROUP_SIZE;
+  else {
+    delete next.minGroupSize;
+    delete next.showThreshold;
+  }
   if (next.chartType === 'scatter') {
     if (next.topMode === 'percentile') delete next.topMode;
     delete next.topPercentile;
@@ -250,7 +284,6 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     if (next.scatterRank === 'cropped') next.sortOrder = 'metric_desc';
   } else {
     delete next.yMetric;
-    delete next.minGroupSize;
     delete next.scatterRank;
     delete next.scatterView;
   }
@@ -314,6 +347,9 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   if (next.heatmapXOrder) next.heatmapXOrder = metricSortOrder(next.metric, next.heatmapXOrder);
   if (next.heatmapYOrder) next.heatmapYOrder = metricSortOrder(next.metric, next.heatmapYOrder);
   if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
+  if (next.viewSwitch) {
+    next.viewSwitch = { ...next.viewSwitch, alternates: next.viewSwitch.alternates.map(normalizeExplorerView) };
+  }
   return normalizeExplorerView(next);
 }
 
@@ -334,6 +370,11 @@ export function editExplorer(
     updated.sortOrder = patch.sortOrder ?? 'frequency_desc';
   } else if (config.chartType === 'scatter' && updated.chartType !== 'scatter') {
     if (metricIssue(updated, updated.metric)) updated.metric = 'count';
+  }
+  // Scatter's floor applies to the group as a whole; a rate's floor applies
+  // to its denominator. Switching between them starts with the new default.
+  if ((config.chartType === 'scatter') !== (updated.chartType === 'scatter')) {
+    updated.minGroupSize = patch.minGroupSize;
   }
   const changedTools = Object.hasOwn(patch, 'developTools') || Object.hasOwn(patch, 'developTool');
   if (changedTools && !Object.hasOwn(patch, 'developTools')) delete updated.developTools;

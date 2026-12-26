@@ -26,7 +26,7 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder,
+    pieRemainder, excludeUnrated,
   } = view;
   const chartType = metric === 'count' || isActivityMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
   return useMemo(() => ({
@@ -34,13 +34,13 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder,
+    pieRemainder, excludeUnrated,
   }), [
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder,
+    pieRemainder, excludeUnrated,
   ]);
 }
 

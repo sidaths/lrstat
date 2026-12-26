@@ -10,6 +10,9 @@ import { EChartCard } from './EChart';
 import { ActivityDates } from './ActivityDates';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { CullingRateSwitch } from './CullingRateSwitch';
+import { ThresholdSelect } from './ThresholdSelect';
+import { EXCLUDE_UNRATED_LABEL, EXCLUDE_UNRATED_SHORT_LABEL, ExcludeUnratedToggle } from './ExcludeUnratedToggle';
+import { ChartControlPlacement, ChartPopulationControls } from './ChartPopulationControls';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
 import {
   DashboardDestinationFields, newDashboardChart, useDashboardDestination,
@@ -35,11 +38,15 @@ import {
   canLimitExplorerCategories,
   canOrderExplorerSeries,
   chartIssue,
+  configureExplorer,
   editExplorer,
   explorerLimitTarget,
   metricIssue,
+  minimumRateGroupSize,
   stackScales,
   supportsBreakdown,
+  supportsRateMinimum,
+  supportsUnratedExclusion,
 } from '../lib/explorerRules';
 import {
   editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject,
@@ -224,7 +231,7 @@ export function ExplorerView({
     setBaseSize({ width, height });
     setSaveNotice(null);
     setSaveFailed(null);
-    if (keepCard) onChangeConfig(next);
+    if (keepCard) onChangeConfig(configureExplorer(next));
     else {
       setFixedFilterKey(undefined);
       setBaseFixedKey(undefined);
@@ -269,6 +276,11 @@ export function ExplorerView({
     const shift = preview.current.getBoundingClientRect().top - before;
     if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
   }, [views?.active]);
+  const patch = (change: Partial<ExplorerChartConfig>) =>
+    changeConfig(editExplorer(config, change));
+  const populationControls = (config.showThreshold || config.showExcludeUnrated) && (
+    <ChartPopulationControls config={config} onChange={patch} />
+  );
   const viewSwitch = multiple && (
     <ChartViewSwitch config={config} onSelect={index => {
       if (!fullscreen.isFullscreen) previousTop.current = preview.current?.getBoundingClientRect().top;
@@ -418,7 +430,7 @@ export function ExplorerView({
           : [`${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'row' : 'rows'}${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
         headerRight={
           <>
-            {table && viewSwitch}
+            {table && <>{viewSwitch}{populationControls}</>}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -440,7 +452,8 @@ export function ExplorerView({
 
   // A generated name such as "View 2" can survive removal of the first tab.
   // A pair of labels like Table / Plot does not identify the saved analysis.
-  const suggestedTitle = editCard?.title ?? editTarget?.card.title ?? (multiple && activePreset >= 0 ? presets[activePreset].label
+  const titlePreset = multiple && activePreset === -1 ? findMatchingPresetIndex(config, presets, { forTitle: true }) : activePreset;
+  const suggestedTitle = editCard?.title ?? editTarget?.card.title ?? (multiple && titlePreset >= 0 ? presets[titlePreset].label
     : views && (multiple || !DEFAULT_VIEW_LABELS.includes(views.labels[0]))
     ? views.labels.join(' / ') : autoTitle);
   const handleSave = async (update: boolean, trigger?: HTMLElement) => {
@@ -515,9 +528,6 @@ export function ExplorerView({
     }
     changeConfig(next);
   }
-
-  const patch = (change: Partial<ExplorerChartConfig>) =>
-    changeConfig(editExplorer(config, change));
 
   function changeSubject(key: typeof subject) {
     if (key === subject) return;
@@ -780,6 +790,12 @@ export function ExplorerView({
                   onChange={(metric) => patch({ metric })}
                 />
               </div>}
+              {supportsRateMinimum(config) && (
+                <ChartControlPlacement label="Threshold" shown={config.showThreshold}
+                  onChange={showThreshold => patch({ showThreshold })}>
+                  <ThresholdSelect minimum={minimumRateGroupSize(config)} onChange={minGroupSize => patch({ minGroupSize })} />
+                </ChartControlPlacement>
+              )}
               {reference && (
                 <label className="filter-toggle" title={referenceHelp}>
                   <input
@@ -795,6 +811,14 @@ export function ExplorerView({
             </div>}
 
             {!clusters && !calendar && <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
+              {supportsUnratedExclusion(config) && (
+                <ChartControlPlacement label={EXCLUDE_UNRATED_LABEL} shortLabel={EXCLUDE_UNRATED_SHORT_LABEL}
+                  shown={config.showExcludeUnrated}
+                  onChange={showExcludeUnrated => patch({ showExcludeUnrated })}>
+                  <ExcludeUnratedToggle checked={!!config.excludeUnrated}
+                    onChange={checked => patch({ excludeUnrated: checked || undefined })} />
+                </ChartControlPlacement>
+              )}
               <label className="filter-toggle">
                 <input
                   type="checkbox"
@@ -819,8 +843,8 @@ export function ExplorerView({
       </aside>
 
       <div className="explorer-preview" ref={preview} tabIndex={-1}>
-        {issue && !map && (multiple || fullscreen.isFullscreen ? (
-          <PanelCard title={autoTitle} scope={scope} fullscreen={fullscreen} headerRight={viewSwitch}>
+        {issue && !map && (multiple || fullscreen.isFullscreen || populationControls ? (
+          <PanelCard title={autoTitle} scope={scope} fullscreen={fullscreen} headerRight={<>{viewSwitch}{populationControls}</>}>
             <div className="error-banner" role="status">{issue}</div>
           </PanelCard>
         ) : <div className="error-banner" role="status">{issue}</div>)}
@@ -879,6 +903,7 @@ export function ExplorerView({
                 )}
                 {rateSwitch}
                 {viewSwitch}
+                {populationControls}
                 {dataActions}
               </>
             }

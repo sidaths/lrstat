@@ -21,6 +21,7 @@ import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFil
 import { activityViews, yearViews } from './dashboardChartViews';
 import { DashboardScaleSwitch } from './DashboardScaleSwitch';
 import { countLabel } from './kpiText';
+import { RatingsDistributionCard, useRatingsDistribution, type RatingsDistributionSettings } from './RatingsDistributionCard';
 import type { DashboardProps } from './types';
 import { useDashboardChart } from './useDashboardChart';
 import { useDashboardQuery } from './useDashboardQuery';
@@ -35,17 +36,6 @@ const HOUR_CONFIG: ExplorerChartConfig = {
   topN: 24,
   sortOrder: 'dim_asc',
   hideUnknown: true,
-};
-
-const RATING_CONFIG: ExplorerChartConfig = {
-  chartType: 'bar',
-  xDim: 'rating',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 10,
-  sortOrder: 'dim_asc',
-  hideUnknown: false,
 };
 
 const PICK_CONFIG: ExplorerChartConfig = {
@@ -72,7 +62,7 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
 
 type YearCameraMode = 'stacked_bar' | 'stacked_bar_100';
 
-interface OverviewDashboardProps extends DashboardProps {
+interface OverviewDashboardProps extends DashboardProps, RatingsDistributionSettings {
   yearCameraMode: YearCameraMode;
   onChangeYearCameraMode: (mode: YearCameraMode) => void;
   onOpenCatalogInfo: () => void;
@@ -86,6 +76,8 @@ const loadSourceSizes = (filters: DashboardProps['filters']) => duckdbEngine.que
 export function OverviewDashboard({
   yearCameraMode,
   onChangeYearCameraMode,
+  excludeUnrated,
+  onChangeExcludeUnrated,
   filters,
   theme,
   metadata,
@@ -117,7 +109,7 @@ export function OverviewDashboard({
   const activityChart = useDashboardChart(activityConfig, filters, theme);
 
   const hours = useDashboardChart(HOUR_CONFIG, filters, theme, { fillClockHours: true });
-  const ratings = useDashboardChart(RATING_CONFIG, filters, theme);
+  const ratings = useRatingsDistribution({ filters, theme }, excludeUnrated);
   const picks = useDashboardChart(PICK_CONFIG, filters, theme);
   const colors = useDashboardChart(COLOR_LABEL_CONFIG, filters, theme);
   const parameters = useDashboardQuery(filters, loadParameters);
@@ -186,17 +178,6 @@ export function OverviewDashboard({
     if (!Array.isArray(value) || value.length < 1) return;
     const years = heatmapAxisLabels('year', activityChart.heatCells.map(cell => cell.x_val));
     handleYearClick({ name: years[Number(value[0])] });
-  };
-
-  const handleRatingClick = ({ name }: { name: string }) => {
-    if (name === 'Unrated') {
-      onCrossFilter({ minRating: 0 });
-      return;
-    }
-    const match = /^([1-5])\b/.exec(name);
-    if (!match) return;
-    const rating = Number(match[1]);
-    onCrossFilter({ minRating: filters.minRating === rating ? 0 : rating });
   };
 
   const handlePickClick = ({ name }: { name: string }) => {
@@ -329,17 +310,11 @@ export function OverviewDashboard({
           onAddToDashboard={onAddToDashboard?.(HOUR_CONFIG)}
         />
 
-        <EChartCard
+        <RatingsDistributionCard
           className="col-4"
-          title="Ratings Distribution"
-          subtitle="Click a bar to set minimum star rating"
-          option={ratings.option}
-          height={300}
-          loading={ratings.loading}
-          emptyMessage={ratings.issue ?? (!ratings.loading && ratings.rows.length === 0 ? 'No rating data' : undefined)}
-          onPointClick={handleRatingClick}
-          onOpenInExplorer={() => onOpenInExplorer(RATING_CONFIG)}
-          onAddToDashboard={onAddToDashboard?.(RATING_CONFIG)}
+          filters={filters} ratings={ratings} onCrossFilter={onCrossFilter}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
+          onChangeExcludeUnrated={onChangeExcludeUnrated}
         />
 
         <EChartCard

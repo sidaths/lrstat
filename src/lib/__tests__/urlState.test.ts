@@ -539,6 +539,70 @@ it('distinguishes dashboard measures from temporary UI controls', () => {
   }
 });
 
+it('links individual Culling floors and shares a floor on supported Explorer rate views', () => {
+  expect(roundTrip('#/culling?v.cam=stars').cameraRateMinimum).toBeUndefined();
+  expect(roundTrip('#/culling?v.cam.min=1').cameraRateMinimum).toBe(1);
+  const culling = parseUrlState('#/culling?v.cam=stars&v.cam.min=50&v.lens.min=100').state;
+  expect(culling).toMatchObject({ cameraRate: 'rated_3_plus_rate', cameraRateMinimum: 50, lensRateMinimum: 100 });
+  const state = roundTrip('#/explorer?e.type=hbar&e.x=camera&e.by=none&e.m=pick_rate');
+  expect(state.explorer.minGroupSize).toBe(50);
+  for (const patch of [{ chartType: 'heatmap' }, { breakdownDim: 'year' }, { metric: 'count' }] as const) {
+    const explorer = editExplorer(state.explorer, patch);
+    expect(explorer.minGroupSize).toBeUndefined();
+    expect(formatHash({ ...state, explorer })).not.toContain('e.min');
+  }
+  for (const invalid of [
+    '#/culling?v.cam.min=0', '#/explorer?e.m=pick_rate&e.min=1.5', '#/explorer?e.type=heatmap&e.min=50',
+  ]) expect(parseUrlState(invalid).warning).toBe(true);
+});
+
+it('starts eligible Explorer views at 50 and preserves None in links and edits', () => {
+  const state = roundTrip('#/explorer?e.type=bar&e.x=city&e.by=none');
+  const rate = editExplorer(state.explorer, { metric: 'pick_rate' });
+  expect(rate.minGroupSize).toBe(50);
+  expect(roundTrip(formatHash({ ...state, explorer: rate })).explorer.minGroupSize).toBe(50);
+
+  const none = editExplorer(rate, { minGroupSize: 1 });
+  expect(editExplorer(none, { metric: 'rated_3_plus_rate' }).minGroupSize).toBe(1);
+  expect(roundTrip(formatHash({ ...state, explorer: none })).explorer.minGroupSize).toBe(1);
+  expect(formatHash({ ...state, explorer: none })).toContain('e.min=1');
+  expect(parseUrlState('#/explorer?e.type=scatter').state.explorer.minGroupSize).toBe(50);
+  expect(editExplorer(none, { chartType: 'scatter' }).minGroupSize).toBe(50);
+});
+
+it('keeps Unrated exclusion chart-local in Overview, Culling and Explorer links', () => {
+  for (const tab of ['overview', 'culling']) {
+    const state = roundTrip(`#/${tab}?r=0&v.rated=1`);
+    expect(state.ratingsExcludeUnrated).toBe(true);
+    expect(state.filters.ratings).toEqual([0]);
+  }
+  const state = roundTrip('#/explorer?e.type=bar&e.rated=1&e.x=rating&e.by=none');
+  expect(state.explorer.excludeUnrated).toBe(true);
+  expect(state.filters).toEqual(createDefaultFilters());
+  for (const patch of [{ xDim: 'camera' }, { breakdownDim: 'pick_label' }, { metric: 'pick_rate' }] as const) {
+    expect(editExplorer(state.explorer, patch).excludeUnrated).toBeUndefined();
+  }
+  expect(parseUrlState('#/explorer?e.rated=1&e.x=camera&e.by=none').warning).toBe(true);
+});
+
+it('keeps each Explorer view’s chart controls and their values in shared links', () => {
+  const rate = configureExplorer({ ...createNavigation().explorer,
+    chartType: 'bar', xDim: 'camera', breakdownDim: 'none', metric: 'pick_rate', minGroupSize: 1, showThreshold: true,
+  });
+  const rating = configureExplorer({ ...rate, xDim: 'rating', metric: 'count', excludeUnrated: true, showExcludeUnrated: true });
+  const nav = { ...createNavigation(), tab: 'explorer' as const, explorer: {
+    ...rate, viewSwitch: { active: 0, labels: ['Rate', 'Ratings'], alternates: [rating] },
+  } };
+  const { explorer } = roundTrip(formatViewLinkHash(nav));
+  expect(explorer).toMatchObject({ minGroupSize: 1, showThreshold: true });
+  expect(selectChartView(explorer, 1)).toMatchObject({ excludeUnrated: true, showExcludeUnrated: true });
+  expect(selectChartView(explorer, 1).showThreshold).toBeUndefined();
+  expect(editExplorer(explorer, { breakdownDim: 'lens' }).showThreshold).toBeUndefined();
+  expect(editExplorer(rating, { xDim: 'lens' }).showExcludeUnrated).toBeUndefined();
+  expect(parseUrlState('#/explorer?e.showmin=1').warning).toBe(true);
+  expect(parseUrlState('#/explorer?e.showrated=1').warning).toBe(true);
+});
+
 it('round trips Gear camera and lens modes independently', () => {
   const cameras = roundTrip('#/gear?v.cam=pct').gear;
   expect(cameras).toEqual({ cameraMode: 'stacked_hbar_100', lensMode: 'stacked_hbar' });

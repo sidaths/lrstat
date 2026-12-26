@@ -62,10 +62,12 @@ clear which entries it describes.
   and a four-star pick to both. The rates overlap and need not sum to 100%.
   Compare them independently in Culling or Explorer. A percentage for a group
   cannot serve as the number of observations for a median.
+- The **Threshold** control on each Culling camera and lens rate card and on single-axis rate bars, lines, areas and tables in Explorer defaults to **50+**. **None** disables the floor. A floor of **50+** or **100+** keeps groups with at least that many observations in the rate denominator after the global filters. Apply the floor before Top N or percentile selection. The rate and count of a retained group stay the same. Recorded Export Rate uses entries with available export metadata as its sample. Shared links and saved charts retain the choice. In Explorer, **Show on chart** adds the Threshold dropdown to that view’s header. The same option is available for **Exc. Unrated** on rating distributions. Each saved view retains its own settings, and changing a control directly on a custom dashboard saves the updated value.
 - The sample's default 3,415 photos include 817 picks and 1,129 rated at
   least three stars. The welcome lens ranking uses pick flags alone. Saved
   charts using the old combined `keeper_rate` ask for a new metric because
   either interpretation would change the meaning of the saved chart.
+- **Exc. Unrated** removes the zero-star group from Overview's Ratings Distribution and single-axis rating counts in Explorer. The one- to five-star counts stay literal, and the rest of the dashboard still uses the full global selection. The setting intersects active rating filters, applies to the median when shown, and carries into linked and saved views.
 - Culling counts rejected flags independently of stars. **With Keywords**
   and **In Collections** count entries with at least one recorded membership.
   A photo with two keywords and three collections adds one to each card.

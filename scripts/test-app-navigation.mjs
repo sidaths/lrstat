@@ -5903,6 +5903,12 @@ test('custom chart views keep independent edits, labels and the active view on a
   await pressed(rate, 'Picks');
   await button(rate, '3★+').click();
   await pressed(rate, '3★+');
+  const threshold = settings.getByRole('combobox', { name: 'Threshold', exact: true });
+  assert.equal(await threshold.inputValue(), '50');
+  await page.locator('.explorer-preview .card-subtitle')
+    .filter({ hasText: /At least 50 observations per group/ }).waitFor();
+  await threshold.selectOption({ label: 'None' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('e.min') === '1');
 
   await saveTitle.fill(title);
   const preview = page.locator('.explorer-preview .chart-host');
@@ -5944,6 +5950,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   await page.reload();
   await tab(second, true).waitFor();
   await pressed(rate, '3★+');
+  assert.equal(await threshold.inputValue(), '1');
 
   await tab(first).click();
   await button(page, 'Remove view').press('Enter');

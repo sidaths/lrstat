@@ -4,6 +4,7 @@ import { metricLabel } from '../lib/metricPresentation';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
 import type { ExplorerChartConfig, MediaFilter, SortOrder } from '../types/photo';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
+import { ChartControlPlacement } from './ChartPopulationControls';
 
 interface Props {
   config: ExplorerChartConfig;
@@ -34,22 +35,25 @@ export function ScatterRanking({ config, onChange }: Props) {
             : { scatterRank: undefined, sortOrder: value })}
         />
       </div>
-      <div className="form-group explorer-setting-row">
-        <label htmlFor="exp-min-group">Minimum group size</label>
-        <input
-          type="number" id="exp-min-group" key={minimum} min={1} max={MAX_GROUP_SIZE}
-          defaultValue={minimum}
-          onBlur={event => {
-            const value = event.currentTarget.valueAsNumber;
-            if (!validGroupSize(value)) event.currentTarget.value = String(minimum);
-            else if (value !== minimum) onChange({ minGroupSize: value });
-          }}
-          onKeyDown={event => {
-            if (event.key === 'Escape') event.currentTarget.value = String(minimum);
-            if (event.key === 'Enter') event.currentTarget.blur();
-          }}
-        />
-      </div>
+      <ChartControlPlacement label="Threshold" shown={config.showThreshold}
+        onChange={showThreshold => onChange({ showThreshold })}>
+        <div className="form-group explorer-setting-row">
+          <label htmlFor="exp-min-group">Threshold</label>
+          <input
+            type="number" id="exp-min-group" key={minimum} min={1} max={MAX_GROUP_SIZE}
+            defaultValue={minimum}
+            onBlur={event => {
+              const value = event.currentTarget.valueAsNumber;
+              if (!validGroupSize(value)) event.currentTarget.value = String(minimum);
+              else if (value !== minimum) onChange({ minGroupSize: value });
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Escape') event.currentTarget.value = String(minimum);
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+          />
+        </div>
+      </ChartControlPlacement>
     </>
   );
 }

@@ -22,7 +22,9 @@ import {
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { validDevelopTool, validDevelopTools } from './developToolSelection';
-import { normalizeExplorerView, SERIES_ORDERS, validCalendarBreakdown, validGroupSize, validHeatmapLimit } from './explorerRules';
+import {
+  normalizeExplorerView, SERIES_ORDERS, supportsGroupSize, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
+} from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
@@ -118,8 +120,9 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     && (config.developTool === undefined || (config.metric === 'develop_actions' && validDevelopTool(config.developTool)))
     && (config.developTools === undefined || (config.metric === 'develop_actions' && config.developTool === undefined
       && validDevelopTools(config.developTools)))
+    && (config.minGroupSize === undefined || !supportsGroupSize(config)
+      || validGroupSize(config.minGroupSize))
     && (config.chartType !== 'scatter' || (typeof config.yMetric === 'string'
-      && (config.minGroupSize === undefined || validGroupSize(config.minGroupSize))
       && (config.scatterRank === undefined || config.scatterRank === 'cropped')
       && (config.scatterView === undefined || config.scatterView === 'table' || config.scatterView === 'plot')
       && config.topMode !== 'percentile'))
@@ -130,6 +133,9 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     && (config.heatmapYOrder === undefined || SORT_ORDERS.includes(config.heatmapYOrder))
     && (config.median === undefined || isMedianChoice(config, config.median))
     && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)
+    && (config.excludeUnrated === undefined || config.excludeUnrated === true)
+    && (config.showThreshold === undefined || config.showThreshold === true)
+    && (config.showExcludeUnrated === undefined || config.showExcludeUnrated === true)
     && (config.showUnknownBreakdown === undefined || typeof config.showUnknownBreakdown === 'boolean')
     && (config.topMode === undefined || ['count', 'percentile', 'all'].includes(config.topMode))
     && (config.pieRemainder === undefined || config.pieRemainder === true)
@@ -137,6 +143,8 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     && (config.xTopN === undefined || Number.isFinite(config.xTopN))
     && (config.xTopMode === undefined || config.xTopMode === 'count' || config.xTopMode === 'percentile')
     && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile));
+  // Older saved charts omitted a threshold when no floor applied.
+  if (valid && supportsGroupSize(config)) config.minGroupSize ??= 1;
   return valid ? config : null;
 }
 

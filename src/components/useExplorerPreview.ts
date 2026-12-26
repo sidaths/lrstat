@@ -3,7 +3,10 @@ import { activityDateSummary } from '../lib/dateFilters';
 import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
 import { hasAlphabeticOrder } from '../lib/explorerOptions';
 import { ACTIVITIES, eventType, isActivityMetric } from '../lib/metrics';
-import { canLimitExplorerCategories, isMapChart, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
+import {
+  canLimitExplorerCategories, isMapChart, minimumRateGroupSize, supportsUnratedExclusion,
+  usesSeparateExplorerCategoryLimit,
+} from '../lib/explorerRules';
 import { buildScatterOption, hasScatterPoint, scatterSummary } from '../lib/scatter';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { buildExplorerCardOptions } from './EChart';
@@ -115,18 +118,24 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const emptyIntersection = heatmap && heatmap.xs.length > 0 && heatmap.ys.length > 0 && !heatCells.length;
   const empty = config.chartType === 'heatmap' ? !heatCells.length && !emptyIntersection : !rows.length;
   const measurements = config.chartType === 'heatmap' ? heatCells : rows;
+  const minimum = minimumRateGroupSize(config)?.toLocaleString();
+  const ratedOnly = config.excludeUnrated && supportsUnratedExclusion(config);
+  const noMatchingGroups = ratedOnly ? 'No rated entries match the current filters'
+    : minimum ? `No matching groups with at least ${minimum} observations` : 'No matching data';
   const emptyMessage = issue ?? plotMessage ?? (loading ? undefined
     : measurementMessage(config, empty, measurements.every(row => row.metric_val === null))
-      ?? (empty ? 'No matching data'
+      ?? (empty ? noMatchingGroups
         : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
   const note = [
     measurementNote(config, filters),
+    minimum ? `At least ${minimum} observations per group` : undefined,
+    ratedOnly ? 'Unrated excluded' : undefined,
     heatmap && config.metric === 'pct' ? 'Shares use the counts in cells retained by both axes' : undefined,
     emptyIntersection ? 'The selected X and Y categories have no matching cells' : undefined,
     'dataZoom' in option && option.dataZoom ? 'Browse the bars with the row controls, scrollbar or arrow keys' : undefined,
   ].filter(Boolean).join(' · ');
   const summary = scatter ? scatterSummary(config, rows, media)
-    : table ? `${pagination.total.toLocaleString()} rows` + (isActivityMetric(config.metric) ? ` · ${note}` : '')
+    : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)) ? ` · ${note}` : '')
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes) + limitNote + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);
   return { ...data, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note };

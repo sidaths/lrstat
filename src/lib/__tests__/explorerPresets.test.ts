@@ -18,6 +18,7 @@ import {
 import { chartIssue, metricIssue } from '../explorerRules';
 import { editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject } from '../explorerSubjects';
 import { selectChartView } from '../chartViews';
+import { CROP_SCATTER_CONFIG } from '../scatterConfig';
 import { createNavigation, explorerPanelKey, formatHash, parseUrlState } from '../urlState';
 import { ACTIVITY_TYPES, type ChartKind } from '../../types/photo';
 
@@ -195,6 +196,19 @@ describe('explorerPresets', () => {
     const alternates = views.alternates.map(view => ({ ...view, hideUnknown: false }));
     expect(findMatchingPresetIndex({ ...config, viewSwitch: { ...views, labels } }, presets)).toBe(-1);
     expect(findMatchingPresetIndex({ ...config, viewSwitch: { ...views, alternates } }, presets)).toBe(-1);
+  });
+
+  it('retains preset titles across thresholds and placement without ignoring Unrated exclusion', () => {
+    const crop = EXPLORER_PRESETS.find(preset => preset.label === 'Crop Aggressiveness by Lens')!;
+    expect(findMatchingPresetIndex(CROP_SCATTER_CONFIG, [crop])).toBe(-1);
+    expect(findMatchingPresetIndex(CROP_SCATTER_CONFIG, [crop], { forTitle: true })).toBe(0);
+
+    const rating = { label: 'Ratings', config: { ...createNavigation().explorer,
+      chartType: 'bar', xDim: 'rating', breakdownDim: 'none', metric: 'count',
+    } } as const;
+    const visible = { ...rating.config, showExcludeUnrated: true } as const;
+    expect(findMatchingPresetIndex(visible, [rating], { forTitle: true })).toBe(0);
+    expect(findMatchingPresetIndex({ ...visible, excludeUnrated: true }, [rating], { forTitle: true })).toBe(-1);
   });
 
   it('reopens every preset link with a valid panel and the same selected view', () => {

@@ -275,9 +275,18 @@ test('dashboard counts follow the media filter after reload', async t => {
     await page.reload();
     await page.locator('.kpi-card').filter({ hasText: `Total ${noun}` })
       .locator('.kpi-value').filter({ hasText: new RegExp(`^${count}$`) }).waitFor();
-    const plot = page.locator('section.card').filter({
+    const card = page.locator('section.card').filter({
       has: page.getByRole('heading', { name: 'Pick Rate by Camera Model', exact: true }),
-    }).locator('.chart-host');
+    });
+    const threshold = card.getByRole('combobox', { name: 'Camera Model threshold', exact: true });
+    assert.equal(await threshold.inputValue(), '50');
+    await card.getByText('No matching groups with at least 50 observations', { exact: true }).waitFor();
+    const plot = card.locator('.chart-host');
+    assert.equal(await plot.count(), 0);
+    await threshold.selectOption({ label: 'None' });
+    await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('v.cam.min') === '1');
+    await page.reload();
+    assert.equal(await threshold.inputValue(), '1');
     await plot.scrollIntoViewIfNeeded();
     const host = await plot.elementHandle();
     const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);

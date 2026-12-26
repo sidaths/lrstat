@@ -2042,9 +2042,25 @@ html:has(.filter-pin[aria-pressed='true']) {
   justify-self: end;
 }
 
-.card-header .segmented button {
-  padding: 3px 9px;
+.card-header .segmented button,
+.threshold-select .dashboard-select select {
+  padding-block: 3px;
   line-height: 1.25;
+}
+
+.card-header .segmented button {
+  padding-inline: 9px;
+}
+
+.threshold-select .dashboard-select select {
+  display: block;
+  appearance: none;
+  padding-inline-end: 23px;
+  cursor: inherit;
+}
+
+.threshold-select .dashboard-select svg {
+  inset-inline-end: 5px;
 }
 
 .card-actions .btn-sm,
@@ -2126,6 +2142,15 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 }
 
+.segmented,
+.threshold-select {
+  padding-block: 2px;
+}
+
+.threshold-select {
+  padding-inline: 8px 2px;
+}
+
 .segmented {
   display: inline-flex;
   gap: 4px;
@@ -2135,7 +2160,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 2px;
+  padding-inline: 2px;
 }
 
 .segmented::-webkit-scrollbar {
@@ -2283,6 +2308,24 @@ html:has(.filter-pin[aria-pressed='true']) {
   grid-column: 2;
 }
 
+.chart-population-controls {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.chart-population-controls:disabled .filter-toggle {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.explorer-preview .card-toolbar:has(.chart-view-switch) > .chart-population-controls {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: end;
+}
+
 @container (max-width: 460px) {
   /* Place the views above the variable-height title. The scale and the
      four actions can then share a single row below the subtitle. */
@@ -2321,6 +2364,11 @@ html:has(.filter-pin[aria-pressed='true']) {
 
   .explorer-preview .card-toolbar:has(.chart-view-switch) > button:last-of-type {
     grid-column: 3;
+  }
+
+  .explorer-preview .card-toolbar:has(.chart-view-switch) > .chart-population-controls {
+    grid-row: 5;
+    justify-self: start;
   }
 }
 
@@ -4074,6 +4122,19 @@ html:has(.filter-pin[aria-pressed='true']) {
   padding-block-start: 12px;
 }
 
+.explorer-chart-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.explorer-chart-control > .form-group {
+  flex: 1 0 100%;
+}
+
 .explorer-setting-row {
   font-size: 12px;
   color: var(--text-secondary);
@@ -4232,7 +4293,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 
   .explorer-field-group:first-child:has(#exp-view-name),
-  .explorer-missing:has(label + label) {
+  .explorer-missing:has(> label + label) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
   }

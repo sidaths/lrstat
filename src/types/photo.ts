@@ -307,7 +307,9 @@ export interface ExplorerViewConfig {
   activityRange?: ActivityDateRange;
   // Scatter groups by xDim, using metric and yMetric as coordinates.
   yMetric?: MetricKey;
+  // Denominator floor for single-axis rates, or minimum group count for scatter.
   minGroupSize?: number;
+  showThreshold?: true;
   scatterRank?: 'cropped';
   scatterView?: 'table' | 'plot';
   calendarMetric?: ActivityType;
@@ -328,6 +330,8 @@ export interface ExplorerViewConfig {
   heatmapYOrder?: SortOrder;
   seriesOrder?: SeriesOrder;
   hideUnknown: boolean;
+  excludeUnrated?: true;
+  showExcludeUnrated?: true;
   showUnknownBreakdown?: boolean;
   colorScale?: ColorScaleMode;
   median?: 'off' | 'x' | 'y';

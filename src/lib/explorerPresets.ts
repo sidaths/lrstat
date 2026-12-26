@@ -1,8 +1,9 @@
 import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
-import { CROP_SCATTER_CONFIG } from './scatterConfig';
+import { CROP_SCATTER_VIEWS } from './scatterConfig';
 import type { ActivityType, ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS } from './explorerOptions';
 import { dashboardViews } from './chartViews';
+import { DEFAULT_GROUP_SIZE } from './explorerRules';
 import { explorerPanelKey } from './urlState';
 import { explorerSubject } from './explorerSubjects';
 import { developToolLabel } from './developToolLabels';
@@ -46,6 +47,7 @@ const EQUIVALENT_FOCAL_LENGTH: ExplorerViewConfig = {
 const PICKS_BY_FOCAL_LENGTH: ExplorerViewConfig = {
   ...EQUIVALENT_FOCAL_LENGTH,
   metric: 'pick_rate',
+  minGroupSize: DEFAULT_GROUP_SIZE,
 };
 
 const FOCAL_LENGTH_BY_CAMERA: ExplorerViewConfig = {
@@ -63,15 +65,19 @@ const TOP_CITIES_TREEMAP: ExplorerViewConfig = {
   topN: 25,
 };
 
-const PICKS_BY_HOUR: ExplorerViewConfig = {
+const PHOTOS_BY_HOUR: ExplorerViewConfig = {
   chartType: 'line',
   xDim: 'hour',
   yDim: 'month',
   breakdownDim: 'none',
-  metric: 'pick_rate',
+  metric: 'count',
   topN: 24,
   sortOrder: 'dim_asc',
   hideUnknown: true,
+};
+
+const PICKS_BY_HOUR: ExplorerViewConfig = {
+  ...PHOTOS_BY_HOUR, metric: 'pick_rate', minGroupSize: DEFAULT_GROUP_SIZE,
 };
 
 const EXPORT_RATE_BY_FLAG: ExplorerViewConfig = {
@@ -268,6 +274,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'month',
       breakdownDim: 'none',
       metric: 'pick_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 15,
       sortOrder: 'metric_desc',
       hideUnknown: true,
@@ -389,6 +396,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'year',
       breakdownDim: 'none',
       metric: 'rated_3_plus_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 12,
       sortOrder: 'dim_asc',
       hideUnknown: true,
@@ -413,7 +421,9 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Crop Aggressiveness by Lens',
-    config: CROP_SCATTER_CONFIG,
+    config: dashboardViews(CROP_SCATTER_VIEWS.map(({ label, config }) => ({
+      label, config: { ...config, minGroupSize: undefined },
+    }))),
   },
   {
     label: 'World Photo Map',
@@ -586,6 +596,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'month',
       breakdownDim: 'none',
       metric: 'pick_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 15,
       sortOrder: 'metric_desc',
       hideUnknown: true,
@@ -664,6 +675,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'month',
       breakdownDim: 'none',
       metric: 'pick_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 10,
       sortOrder: 'dim_asc',
       hideUnknown: true,
@@ -742,7 +754,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
         active: 0,
         labels: ['Day × Hour', 'Photos by Hour', 'Pick Rate by Hour'],
         alternates: [
-          { ...PICKS_BY_HOUR, metric: 'count' },
+          PHOTOS_BY_HOUR,
           PICKS_BY_HOUR,
         ],
       },
@@ -883,13 +895,25 @@ export function paginatePresets<T>(
   };
 }
 
-/**
- * Returns the index of the first matching preset, or `-1` if none match.
- */
+// A chart can keep the preset title when its threshold or control placement changes.
+function presetTitleFields({ minGroupSize, showThreshold, showExcludeUnrated, ...view }: ExplorerViewConfig) {
+  return view;
+}
+
+function panelKeyForTitle({ viewSwitch, ...view }: ExplorerChartConfig) {
+  return explorerPanelKey({
+    ...presetTitleFields(view),
+    ...(viewSwitch && { viewSwitch: { ...viewSwitch, alternates: viewSwitch.alternates.map(presetTitleFields) } }),
+  });
+}
+
+/** Returns the index of the first matching preset, or `-1` if none match. */
 export function findMatchingPresetIndex(
   config: ExplorerChartConfig,
-  presets: readonly ExplorerPreset[]
+  presets: readonly ExplorerPreset[],
+  { forTitle = false }: { forTitle?: boolean } = {},
 ): number {
-  const key = explorerPanelKey(config);
-  return presets.findIndex(preset => explorerPanelKey(preset.config) === key);
+  const panelKey = forTitle ? panelKeyForTitle : explorerPanelKey;
+  const key = panelKey(config);
+  return presets.findIndex(preset => panelKey(preset.config) === key);
 }

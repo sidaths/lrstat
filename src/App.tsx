@@ -435,6 +435,11 @@ export function App() {
     },
   };
 
+  const ratingsDistribution = {
+    excludeUnrated: navigation.ratingsExcludeUnrated,
+    onChangeExcludeUnrated: (checked: boolean) => navigate({ ratingsExcludeUnrated: checked || undefined }),
+  };
+
   const cleanupPending = !!metadata && !!controls &&
     Object.values(controls.duckdbEngine.cleanupNeeds).some(ids => ids.size > 0);
 
@@ -615,6 +620,7 @@ export function App() {
               <controls.OverviewDashboard
                 yearCameraMode={navigation.yearCameraMode}
                 onChangeYearCameraMode={yearCameraMode => navigate({ yearCameraMode })}
+                {...ratingsDistribution}
                 key={revision}
                 {...dashboard}
                 metadata={metadata}
@@ -647,10 +653,15 @@ export function App() {
                 )}
                 {activeTab === 'culling' && (
                   <CullingDashboard
+                    {...ratingsDistribution}
                     cameraRate={navigation.cameraRate}
                     lensRate={navigation.lensRate}
+                    cameraRateMinimum={navigation.cameraRateMinimum}
+                    lensRateMinimum={navigation.lensRateMinimum}
                     onChangeCameraRate={cameraRate => navigate({ cameraRate })}
                     onChangeLensRate={lensRate => navigate({ lensRate })}
+                    onChangeCameraRateMinimum={cameraRateMinimum => navigate({ cameraRateMinimum })}
+                    onChangeLensRateMinimum={lensRateMinimum => navigate({ lensRateMinimum })}
                     {...dashboard}
                   />
                 )}
@@ -717,8 +728,8 @@ export function App() {
                     dashboards={dashboards}
                     filters={filters}
                     theme={resolvedTheme}
-                    onUpdateCharts={(update, targetId) =>
-                      editDashboard({ type: 'edit-cards', boardId: activeDashboard.id, targetId, update })}
+                    onUpdateCharts={(update, targetId, expected) =>
+                      editDashboard({ type: 'edit-cards', boardId: activeDashboard.id, targetId, expected, update })}
                     onTransferCard={(targetId, destinationId, copyId) =>
                       editDashboard({ type: 'transfer-card', boardId: activeDashboard.id, targetId, destinationId, copyId })}
                     onRemoveCard={card =>

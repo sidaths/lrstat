@@ -2750,17 +2750,21 @@ export function buildSeriesOption(
     : null;
 
   const hourly = isLine && config.xDim === 'hour';
+  const ratingAxis = !isHorizontal && config.xDim === 'rating';
   const hasRotatedX = !isHorizontal && !hourly && orderedCategories.length > 12;
   const categoryAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'category',
     data: orderedCategories,
     axisLabel: {
       color: tc.text,
-      fontSize: isHorizontal && orderedCategories.length > 20 ? 11 : 12,
+      fontSize: ratingAxis || (isHorizontal && orderedCategories.length > 20) ? 11 : 12,
       rotate: hasRotatedX ? 32 : 0,
       width: 130,
       overflow: 'truncate',
       ...(isHorizontal && { formatter: categoryLabelFormatter(orderedCategories, 130) }),
+      // There are at most six distinct ratings. The auto interval uses the
+      // width of “Unrated” for every step and can drop short star labels.
+      ...(ratingAxis && { interval: 0, formatter: (value: string) => value.replace(STAR_RATING_RE, '$1★') }),
       showMinLabel: true,
       showMaxLabel: true,
     },

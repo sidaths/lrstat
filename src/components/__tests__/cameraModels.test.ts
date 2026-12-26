@@ -14,6 +14,7 @@ const dashboardProps = { ...shared, onOpenInExplorer: () => {} };
 it('describes camera counts and groups as models across the dashboards', () => {
   const overview = renderToStaticMarkup(createElement(OverviewDashboard, {
     ...dashboardProps, yearCameraMode: 'stacked_bar', onChangeYearCameraMode: () => {},
+    onChangeExcludeUnrated: () => {},
     onOpenCatalogInfo: () => {}, tabHref: tab => '#/' + tab,
   }));
   expect(overview).toContain('class="kpi-label">Camera Models<');
@@ -28,7 +29,8 @@ it('describes camera counts and groups as models across the dashboards', () => {
   expect(gear).toContain('Photos by Camera Brand');
   const culling = renderToStaticMarkup(createElement(CullingDashboard, {
     ...dashboardProps, cameraRate: 'pick_rate', lensRate: 'pick_rate',
-    onChangeCameraRate: () => {}, onChangeLensRate: () => {},
+    onChangeCameraRate: () => {}, onChangeLensRate: () => {}, onChangeExcludeUnrated: () => {},
+    onChangeCameraRateMinimum: () => {}, onChangeLensRateMinimum: () => {},
   }));
   expect(culling).toContain('by Camera Model');
 });

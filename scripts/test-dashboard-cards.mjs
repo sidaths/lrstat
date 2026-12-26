@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { selectPreset } from './explorer-preset.mjs';
+import { openDashboard } from './browser/dashboard-navigation.mjs';
 
 let server, browser, origin;
 before(async () => {
@@ -61,6 +62,390 @@ async function openBoard(page, id) {
   await page.goto(origin + '/#/' + id + '?sample=1');
   await page.locator('.custom-board').waitFor();
 }
+
+async function assertThresholdSize(floor, chartSwitch) {
+  const dimensions = await floor.evaluate(select => {
+    const pill = select.closest('label');
+    const label = pill.firstElementChild.getBoundingClientRect();
+    const field = select.getBoundingClientRect();
+    const arrow = select.nextElementSibling.getBoundingClientRect();
+    const style = getComputedStyle(select);
+    const center = rect => rect.top + rect.height / 2;
+    const text = document.createElement('canvas').getContext('2d');
+    text.font = style.font;
+    const longestOption = Math.max(...Array.from(select.options, option => text.measureText(option.text).width));
+    return {
+      height: pill.getBoundingClientRect().height,
+      fieldHeight: field.height,
+      centered: [label, arrow].every(rect => Math.abs(center(rect) - center(field)) < 1),
+      textFits: field.left + parseFloat(style.paddingLeft) + longestOption < arrow.left && arrow.right < field.right,
+      balancedPadding: style.paddingTop === style.paddingBottom,
+    };
+  });
+  assert.equal(dimensions.height, (await chartSwitch.boundingBox()).height);
+  assert.equal(dimensions.fieldHeight, (await chartSwitch.getByRole('button').first().boundingBox()).height);
+  assert.ok(dimensions.centered, 'the label and chevron are vertically centered with the threshold select');
+  assert.ok(dimensions.balancedPadding, 'the selected text has equal vertical padding');
+  assert.ok(dimensions.textFits, 'threshold options fit before the chevron');
+}
+
+test('Culling rate floors carry into Explorer, exports, and saved cards', async t => {
+  const page = await start(t, 'culling?sample=1', {
+    emptyBoard: true, viewport: { width: 390, height: 844 }, locale: 'en-US',
+  });
+  const cameraFloor = page.getByLabel('Camera Model threshold', { exact: true });
+  const lensFloor = page.getByLabel('Lens threshold', { exact: true });
+  assert.equal(await cameraFloor.inputValue(), '50');
+  assert.equal(await lensFloor.inputValue(), '50');
+  await cameraFloor.selectOption({ label: 'None' });
+  await page.waitForURL('**/#/culling?sample=1&v.cam.min=1');
+  await page.reload();
+  assert.equal(await cameraFloor.inputValue(), '1');
+  await cameraFloor.selectOption('100');
+  await page.waitForURL('**/#/culling?sample=1&v.cam.min=100');
+  await page.reload();
+  assert.equal(await cameraFloor.inputValue(), '100');
+  assert.equal(await lensFloor.inputValue(), '50');
+
+  await button(page, 'Open Pick Rate by Camera Model in Chart Explorer').click();
+  const floor = page.getByLabel('Threshold', { exact: true });
+  assert.equal(await floor.inputValue(), '100');
+  await button(page, 'Show underlying data table').click();
+  const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
+  await table.getByRole('row').nth(1).waitFor();
+  const csvButton = button(page.locator('section.card').filter({ has: table }), 'Download underlying data as CSV');
+  const [download] = await Promise.all([page.waitForEvent('download'), csvButton.click()]);
+  const csvRows = (await readFile(await download.path(), 'utf8')).trim().split('\n').slice(1);
+  assert.equal(csvRows.length, await table.getByRole('row').count() - 1);
+  for (const row of csvRows) {
+    const [, denominator] = /,(\d+),group$/.exec(row) ?? [];
+    assert.ok(Number(denominator) >= 100);
+    assert.equal(Number(row.split(',').at(-5)), Number(denominator));
+  }
+
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Camera groups with 100 observations');
+  await button(save, 'Save').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1'))
+    .dashboards[0].charts.some(chart => chart.config.minGroupSize === 100));
+  await openBoard(page, 'custom');
+  await page.getByText(/At least 100 observations per group/).waitFor();
+  await button(page, 'Open Camera groups with 100 observations in Chart Explorer').click();
+  assert.equal(await floor.inputValue(), '100');
+  await floor.selectOption('1');
+  await page.waitForURL(url => url.hash.startsWith('#/explorer?') && new URLSearchParams(url.hash.split('?')[1]).get('e.min') === '1');
+  await page.reload();
+  assert.equal(await floor.inputValue(), '1');
+
+  await page.goto(origin + '/#/culling?sample=1&v.cam.min=1000000');
+  await page.getByText('No matching groups with at least 1,000,000 observations', { exact: true }).waitFor();
+});
+
+test('Explorer can expose population controls on individual views and save changes from the card', async t => {
+  const rateQuery = 'e.type=hbar&e.x=focal_length_35mm_bucket&e.by=none&e.m=pick_rate&e.top=all&e.min=1000000';
+  const viewsQuery = 'e.view=1&e.label1=Rate&e.label2=Ratings&e.alt.type=table&e.alt.x=rating&e.alt.by=none';
+  const page = await start(t, `explorer?sample=1&${rateQuery}&${viewsQuery}`, {
+    emptyBoard: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US',
+  });
+  const params = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  const preview = page.locator('.explorer-preview');
+  const sidebar = page.getByRole('complementary', { name: 'Chart configuration' });
+  const floor = scope => scope.getByRole('combobox', { name: 'Threshold', exact: true });
+  const rated = scope => scope.getByRole('checkbox', { name: 'Exc. Unrated', exact: true });
+  const switchTo = (scope, label) => button(scope.getByRole('group', { name: 'Chart view' }), label).click();
+
+  assert.equal(await floor(sidebar).inputValue(), '1000000');
+  assert.equal(await floor(preview).count(), 0);
+  await sidebar.getByRole('checkbox', { name: 'Show Threshold on chart' }).check();
+  await preview.getByText('No matching groups with at least 1,000,000 observations', { exact: true }).waitFor();
+  assert.equal(params().get('e.showmin'), '1');
+  assert.equal(await floor(sidebar).count(), 0);
+  await assertThresholdSize(floor(preview), preview.getByRole('group', { name: 'Chart view' }));
+  if (process.env.LRSTAT_THRESHOLD_SCREENSHOTS) {
+    await preview.locator('.card-header').screenshot({ path: process.env.LRSTAT_THRESHOLD_SCREENSHOTS + '/phone-empty-threshold.png' });
+  }
+  await floor(preview).selectOption({ label: 'None' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('e.min') === '1');
+  await page.reload();
+  await preview.locator('.chart-host canvas').first().waitFor();
+  assert.equal(await floor(preview).inputValue(), '1');
+  await button(preview, 'Show underlying data table').click();
+  const rateRows = preview.locator('tbody tr');
+  await rateRows.first().waitFor();
+  const allGroups = await rateRows.count();
+  await floor(preview).selectOption('50');
+  await page.waitForFunction(previous => {
+    const count = document.querySelectorAll('.explorer-preview tbody tr').length;
+    return count > 0 && count < previous;
+  }, allGroups);
+  const rateHeader = preview.locator('.card-header').filter({ has: floor(page) });
+  await rateHeader.getByText(/At least 50 observations per group/).waitFor();
+  if (process.env.LRSTAT_THRESHOLD_SCREENSHOTS) {
+    const rateCard = preview.locator('section.card').filter({ has: floor(page) });
+    await rateCard.locator('.chart-host canvas').first().waitFor();
+    await rateCard.screenshot({ path: process.env.LRSTAT_THRESHOLD_SCREENSHOTS + '/phone-threshold.png' });
+  }
+
+  await switchTo(preview, 'Ratings');
+  await sidebar.getByText('Exc. Unrated', { exact: true }).waitFor();
+  await rated(sidebar).check();
+  await sidebar.getByRole('checkbox', { name: 'Show Exclude Unrated on chart' }).check();
+  await rated(preview).and(page.locator(':checked')).waitFor();
+  assert.equal(await rated(preview).getAttribute('title'), 'Exclude unrated entries from this chart');
+  await preview.getByText('Exc. Unrated', { exact: true }).waitFor();
+  await sidebar.getByText('Exc. Unrated', { exact: true }).waitFor();
+  assert.equal(await rated(sidebar).count(), 0);
+  await preview.locator('tbody tr').first().waitFor();
+  assert.equal(await preview.getByText('Unrated', { exact: true }).count(), 0);
+  await page.reload();
+  await rated(preview).and(page.locator(':checked')).waitFor();
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Curation comparison');
+  await button(save, 'Save').click();
+  await save.getByRole('status').filter({ hasText: 'Curation comparison' }).waitFor();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin + '/#/custom?sample=1&r=0');
+  const card = page.locator('.custom-board-slot').filter({ has: heading(page, 'Curation comparison') });
+  await card.getByText('No rated entries match the current filters', { exact: true }).waitFor();
+  if (process.env.LRSTAT_THRESHOLD_SCREENSHOTS) {
+    await card.screenshot({ path: process.env.LRSTAT_THRESHOLD_SCREENSHOTS + '/desktop-unrated.png' });
+  }
+  await rated(card).click();
+  await rated(card).and(page.locator(':not(:checked)')).waitFor();
+  await card.getByText('Unrated', { exact: true }).waitFor();
+  if (process.env.LRSTAT_THRESHOLD_SCREENSHOTS) {
+    await card.screenshot({ path: process.env.LRSTAT_THRESHOLD_SCREENSHOTS + '/desktop-unrated-recovered.png' });
+  }
+  assert.equal(params().get('r'), '0');
+  await page.reload();
+  await rated(card).and(page.locator(':not(:checked)')).waitFor();
+  await card.getByText('Unrated', { exact: true }).waitFor();
+  await switchTo(card, 'Rate');
+  assert.equal(await floor(card).inputValue(), '50');
+  await assertThresholdSize(floor(card), card.getByRole('group', { name: 'Chart view' }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertThresholdSize(floor(card), card.getByRole('group', { name: 'Chart view' }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await floor(card).selectOption('100');
+  await card.getByText(/At least 100 observations per group/).waitFor();
+  await switchTo(card, 'Ratings');
+  await rated(card).and(page.locator(':not(:checked)')).waitFor();
+  await switchTo(card, 'Rate');
+  assert.equal(await floor(card).inputValue(), '100');
+  await button(card, 'Open Curation comparison in Chart Explorer').click();
+  assert.equal(await floor(preview).inputValue(), '100');
+  await sidebar.getByRole('checkbox', { name: 'Show Threshold on chart' }).uncheck();
+  assert.equal(await floor(sidebar).inputValue(), '100');
+  await button(save, 'Update card').click();
+  await save.getByRole('status').filter({ hasText: 'Updated' }).waitFor();
+  await openBoard(page, 'custom');
+  await card.getByText(/At least 100 observations per group/).waitFor();
+  assert.equal(await floor(card).count(), 0);
+});
+
+test('changing a saved chart control rejects a concurrent edit to that chart', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=hbar&e.showmin=1&e.x=camera&e.by=none&e.m=pick_rate', { emptyBoard: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Pick rate threshold');
+  await button(save, 'Save').click();
+  await save.getByRole('status').filter({ hasText: 'Pick rate threshold' }).waitFor();
+  await openBoard(page, 'custom');
+  const otherTab = await page.context().newPage();
+  await openBoard(otherTab, 'custom');
+  const floor = page.getByRole('combobox', { name: 'Threshold', exact: true });
+  await button(page, 'Edit layout').click();
+  await floor.focus();
+  await holdWorkspaceLock(page, async () => {
+    await floor.selectOption('100');
+    await floor.and(page.locator(':disabled')).waitFor();
+    await button(page, 'Switch Pick rate threshold width').and(page.locator(':disabled')).waitFor();
+    await otherTab.evaluate(() => {
+      const key = 'lrstat.workspace.v1';
+      const workspace = JSON.parse(localStorage.getItem(key));
+      workspace.dashboards[0].charts[0].config.minGroupSize = 10;
+      localStorage.setItem(key, JSON.stringify(workspace));
+    });
+  });
+  await page.getByRole('alert').filter({ hasText: 'Couldn’t update this dashboard' }).waitFor();
+  await floor.and(page.locator(':enabled:focus')).waitFor();
+  assert.equal((await dashboard(page, 'custom')).charts[0].config.minGroupSize, 10);
+  await page.reload();
+  assert.equal(await floor.inputValue(), '10');
+  const edit = button(page, 'Edit layout');
+  await floor.focus();
+  await holdWorkspaceLock(page, async () => {
+    await floor.selectOption('100');
+    await floor.and(page.locator(':disabled')).waitFor();
+    await edit.focus();
+  });
+  await page.getByText(/At least 100 observations per group/).waitFor();
+  assert.equal(await edit.and(page.locator(':focus')).count(), 1);
+  assert.equal((await dashboard(page, 'custom')).charts[0].config.minGroupSize, 100);
+});
+
+test('Overview and Culling share Ratings Distribution without changing the global rating scope', async t => {
+  const page = await start(t, 'overview?sample=1', { emptyBoard: true, locale: 'en-US' });
+  const title = 'Ratings Distribution';
+  const ratings = page.locator('section.card').filter({ has: heading(page, title) });
+  const toggle = ratings.getByRole('checkbox', { name: 'Exc. Unrated', exact: true });
+  const summary = page.getByRole('region', { name: 'Catalog Summary KPIs' });
+  const completePlot = button(ratings, 'Save Ratings Distribution screenshot as PNG').and(page.locator(':enabled'));
+  const overviewUrl = '**/#/overview?sample=1';
+  const ratedUrl = '**/#/overview?sample=1&v.rated=1';
+  const waitForToggle = (toggle, checked) => toggle.and(page.locator(checked ? ':checked' : ':not(:checked)')).waitFor();
+  const barCounts = async excluded => {
+    await completePlot.waitFor();
+    // Resolve the import before polling. A promise is truthy even if it
+    // resolves to false, so an async predicate can finish too early.
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    const host = await ratings.locator('.chart-host').elementHandle();
+    let counts;
+    try {
+      counts = await page.waitForFunction(({ host, excluded, core: { echarts } }) => {
+        const option = echarts.getInstanceByDom(host)?.getOption();
+        const labels = option?.xAxis?.[0]?.data;
+        const values = option?.series?.[0]?.data;
+        if (!labels?.length || !values?.length || labels.includes('Unrated') === excluded) return false;
+        return labels.map((label, index) => [label, values[index]?.value ?? values[index]]);
+      }, { host, excluded, core });
+      return await counts.jsonValue();
+    } finally {
+      await Promise.all([counts?.dispose(), host.dispose(), core.dispose()]);
+    }
+  };
+
+  await summary.and(page.locator('[aria-busy="false"]')).waitFor();
+  await waitForToggle(toggle, false);
+  const kpis = await summary.innerText();
+  const all = await barCounts(false);
+  const stars = all.filter(([label]) => label !== 'Unrated');
+  assert.ok(stars.length > 0 && all.length > stars.length);
+
+  await toggle.click();
+  await page.waitForURL(ratedUrl);
+  await waitForToggle(toggle, true);
+  assert.deepEqual(await barCounts(true), stars);
+  assert.equal(await summary.innerText(), kpis);
+  await page.goBack();
+  await page.waitForURL(overviewUrl);
+  await waitForToggle(toggle, false);
+  assert.deepEqual(await barCounts(false), all);
+  await page.goForward();
+  await page.waitForURL(ratedUrl);
+  await waitForToggle(toggle, true);
+  await page.reload();
+  await waitForToggle(toggle, true);
+  assert.deepEqual(await barCounts(true), stars);
+
+  await openDashboard(page, 'Culling & Tags');
+  const cullingRatedUrl = '**/#/culling?sample=1&v.rated=1';
+  await page.waitForURL(cullingRatedUrl);
+  await waitForToggle(toggle, true);
+  assert.deepEqual(await barCounts(true), stars);
+  const curation = page.getByRole('region', { name: 'Curation KPIs' }).and(page.locator('[aria-busy="false"]'));
+  const cullingKpis = await curation.innerText();
+  await toggle.click();
+  await waitForToggle(toggle, false);
+  assert.deepEqual(await barCounts(false), all);
+  assert.equal(await curation.innerText(), cullingKpis);
+  await page.goBack();
+  await page.waitForURL(cullingRatedUrl);
+  await page.reload();
+  await waitForToggle(toggle, true);
+  assert.deepEqual(await barCounts(true), stars);
+
+  await ratings.scrollIntoViewIfNeeded();
+  const hitRatedBar = await ratings.locator('.chart-host').evaluate(async el => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const chart = echarts.getInstanceByDom(el);
+    const option = chart.getOption();
+    const index = option.xAxis[0].data.length - 1;
+    const datum = option.series[0].data[index];
+    const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [index, (datum.value ?? datum) / 2]);
+    const bounds = el.getBoundingClientRect();
+    return { x: x + bounds.left, y: y + bounds.top, label: option.xAxis[0].data[index] };
+  });
+  await page.mouse.click(hitRatedBar.x, hitRatedBar.y);
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('r') === hitRatedBar.label[0] + '-');
+  await page.goBack();
+  await page.waitForURL(cullingRatedUrl);
+  assert.deepEqual(await barCounts(true), stars);
+
+  await button(ratings, 'Add Ratings Distribution to dashboard').click();
+  const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
+  await button(dialog, 'Add card').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal((await dashboard(page, 'custom')).charts[0].config.excludeUnrated, true);
+  await button(ratings, 'Open Ratings Distribution in Chart Explorer').click();
+  const explorerToggle = page.getByRole('checkbox', { name: 'Exc. Unrated', exact: true });
+  await waitForToggle(explorerToggle, true);
+  await button(page, 'Show underlying data table').click();
+  const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
+  await table.getByRole('row').nth(stars.length).waitFor();
+  assert.equal(await table.getByText('Unrated', { exact: true }).count(), 0);
+  await explorerToggle.click();
+  await waitForToggle(explorerToggle, false);
+  await table.getByText('Unrated', { exact: true }).waitFor();
+
+  await openBoard(page, 'custom');
+  await ratings.getByText('Unrated excluded', { exact: false }).waitFor();
+  assert.deepEqual(await barCounts(true), stars);
+  await page.goto(origin + '/#/overview?sample=1&r=0&v.rated=1');
+  await ratings.getByText('No rated entries match the current filters', { exact: true }).waitFor();
+});
+
+test('Ratings Distribution draws every rating label on narrow and third-width charts', async t => {
+  const page = await start(t, 'culling?sample=1', {
+    emptyBoard: true, viewport: { width: 320, height: 800 }, reducedMotion: 'reduce',
+  });
+  const title = 'Ratings Distribution';
+  const card = page.locator('section.card').filter({ has: heading(page, title) });
+  const ratings = ['Unrated', '1★', '2★', '3★', '4★', '5★'];
+  const charts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+  const renderedPlot = button(card, `Save ${title} screenshot as PNG`).and(page.locator(':enabled'));
+  async function checkLabels() {
+    await renderedPlot.waitFor();
+    const el = await card.locator('.chart-host').elementHandle();
+    const ready = await page.waitForFunction(({ el, charts, ratings }) => {
+      const chart = charts.getInstanceByDom(el);
+      if (!chart || chart.getWidth() !== el.clientWidth || !chart.getZr().animation.isFinished()) return false;
+      const labels = chart.getZr().storage.getDisplayList().filter(item => ratings.includes(item.style?.text)).map(item => {
+        const bounds = item.getBoundingRect().clone();
+        const transform = item.getComputedTransform();
+        if (transform) bounds.applyTransform(transform);
+        return { text: item.style.text, left: bounds.x, right: bounds.x + bounds.width };
+      });
+      return { labels: labels.sort((a, b) => a.left - b.left), width: chart.getWidth() };
+    }, { el, charts, ratings });
+    const { labels, width } = await ready.jsonValue();
+    assert.deepEqual(labels.map(label => label.text), ratings);
+    for (const [index, label] of labels.entries()) {
+      const left = index > 0 ? labels[index - 1].right + 2 : 0;
+      assert.ok(label.right <= width && label.left >= left, `${label.text} has room on the axis`);
+    }
+    await Promise.all([el.dispose(), ready.dispose()]);
+  }
+
+  await checkLabels();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkLabels();
+
+  await button(card, `Open ${title} in Chart Explorer`).click();
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await button(save, 'Saved card width').click();
+  await page.getByRole('option', { name: '1/3 Width', exact: true }).click();
+  await save.getByLabel('Card title').fill(title);
+  await button(save, 'Save').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1'))
+    .dashboards[0].charts.some(chart => chart.width === 'third'));
+
+  await page.setViewportSize({ width: 1101, height: 850 });
+  await openBoard(page, 'custom');
+  await checkLabels();
+  assert.equal(await card.locator('..').evaluate(el => el.style.getPropertyValue('--card-col-span')), '4');
+  await charts.dispose();
+});
 
 test('Explorer creates a destination and updates or copies a saved card', async t => {
   const page = await start(t, 'explorer?sample=1&e.view=2&e.type=line&e.alt.type=bar&e.label1=Counts&e.label2=Trend');

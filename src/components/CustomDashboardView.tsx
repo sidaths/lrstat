@@ -15,6 +15,7 @@ import {
 import { EChartCard } from './EChart';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { ChartViewSwitch } from './ChartViewSwitch';
+import { ChartPopulationControls, type ChartPopulationPatch } from './ChartPopulationControls';
 import { DashboardActionDialog, newDashboardChartId } from './DashboardDestination';
 import { DashboardSelect } from './DashboardSelect';
 import { useCardLayoutDrag } from './useCardLayoutDrag';
@@ -50,7 +51,7 @@ export interface CustomDashboardViewProps {
   dashboards: readonly Dashboard[];
   filters: GlobalFilters;
   theme: 'dark' | 'light';
-  onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string) => Promise<boolean>;
+  onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string, expected?: SavedChart) => Promise<boolean>;
   onRemoveCard: (card: SavedChart) => Promise<boolean>;
   removedCards: readonly RemovedDashboardCard[];
   onRestoreCard: (removed: RemovedDashboardCard) => Promise<boolean>;
@@ -67,6 +68,8 @@ interface SavedChartCardProps {
   filters: GlobalFilters;
   theme: 'dark' | 'light';
   onChangeView: (active: number) => void;
+  onChangePopulation: (patch: ChartPopulationPatch) => void;
+  populationPending: boolean;
   onCrossFilter: CustomDashboardViewProps['onCrossFilter'];
   onEditInExplorer: CustomDashboardViewProps['onEditInExplorer'];
 }
@@ -78,6 +81,8 @@ function SavedChartCard({
   filters: globalFilters,
   theme,
   onChangeView,
+  onChangePopulation,
+  populationPending,
   onEditInExplorer,
   onCrossFilter,
 }: SavedChartCardProps) {
@@ -91,6 +96,13 @@ function SavedChartCard({
   // Replace the table and its view switch together when the save commits.
   if (dataView !== null && !showData) setDataView(null);
   const dataButton = useRef<HTMLButtonElement>(null);
+  const populationFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const control = populationFocus.current;
+    if (populationPending || !control) return;
+    populationFocus.current = null;
+    if (control.isConnected && document.activeElement === document.body) control.focus({ preventScroll: true });
+  }, [populationPending]);
   const fullscreen = usePanelFullscreen();
   const { displayConfig, rows, issue, loading, pagination, scatter, table, map, calendar, option, summary, emptyMessage } =
     useExplorerPreview(config, filters, theme);
@@ -132,7 +144,17 @@ function SavedChartCard({
       <Table2 size={14} aria-hidden="true" />
     </button>
   );
-  const headerButtons = <>{viewSwitch}{dataToggle}</>;
+  const headerButtons = <>
+    {viewSwitch}
+    <ChartPopulationControls config={config} disabled={populationPending} onChange={patch => {
+      const control = document.activeElement;
+      if (control instanceof HTMLElement && control.matches('.chart-population-controls :is(select, input)')) {
+        populationFocus.current = control;
+      }
+      onChangePopulation(patch);
+    }} />
+    {dataToggle}
+  </>;
   if (calendar) {
     return (
       <ActivityCalendarCard key={activeView} config={config} filters={filters} theme={theme} title={chart.title} scope={scope}
@@ -164,7 +186,7 @@ function SavedChartCard({
               color: 'var(--text-muted)',
             }}
           >
-            No matching data
+            {emptyMessage ?? 'No matching data'}
           </div>
         ) : scatter ? (
           <ScatterTable config={config} rows={rows} media={filters.media}
@@ -345,6 +367,14 @@ export function CustomDashboardView({
     }, chartId));
   };
 
+  function changePopulation(expected: SavedChart, patch: ChartPopulationPatch) {
+    void publish(() => onUpdateCharts(current => current.map(chart => {
+      if (chart.id !== expected.id) return chart;
+      if (chart.config.viewSwitch?.active !== expected.config.viewSwitch?.active) throw new Error(DASHBOARD_CHANGED);
+      return { ...chart, config: { ...chart.config, ...patch } };
+    }), expected.id, expected));
+  }
+
   async function remove(chart: SavedChart) {
     if (await publish(() => onRemoveCard(chart), `Removed “${chart.title}”`)) {
       setFocusRemoval(chart.id);
@@ -453,6 +483,8 @@ export function CustomDashboardView({
                 onCameraChange={bounds => rememberCamera(chart.id, bounds)}
                 filters={filters} theme={theme}
                 onChangeView={active => handleChangeView(chart.id, active)}
+                populationPending={pending}
+                onChangePopulation={patch => changePopulation(chart, patch)}
                 onCrossFilter={onCrossFilter} onEditInExplorer={onEditInExplorer} />
             </div>
           )))}

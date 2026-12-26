@@ -27,8 +27,13 @@ function restore(previous: NavigationState, incoming: NavigationState): Navigati
   if (filterKey(previous.filters) !== filterKey(incoming.filters)) {
     next.filters = incoming.filters;
   }
+  if (incoming.tab === 'overview' || incoming.tab === 'culling') {
+    next.ratingsExcludeUnrated = incoming.ratingsExcludeUnrated;
+  }
   switch (incoming.tab) {
-    case 'overview': next.yearCameraMode = incoming.yearCameraMode; break;
+    case 'overview':
+      next.yearCameraMode = incoming.yearCameraMode;
+      break;
     case 'explorer':
       next.explorer = incoming.explorer;
       next.explorerCamera = undefined;
@@ -41,6 +46,8 @@ function restore(previous: NavigationState, incoming: NavigationState): Navigati
     case 'culling':
       next.cameraRate = incoming.cameraRate;
       next.lensRate = incoming.lensRate;
+      next.cameraRateMinimum = incoming.cameraRateMinimum;
+      next.lensRateMinimum = incoming.lensRateMinimum;
       break;
   }
   return next;

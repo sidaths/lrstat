@@ -2,8 +2,10 @@ import {
   canLimitExplorerCategories,
   explorerLimitTarget,
   MAX_GROUP_SIZE,
+  minimumRateGroupSize,
   normalizeLimitCount,
   normalizeLimitPercentile,
+  supportsUnratedExclusion,
   usesSeparateExplorerCategoryLimit,
   validHeatmapLimit,
 } from './explorerRules';
@@ -1589,7 +1591,7 @@ export function buildExplorerQuery(
   const source = explorerSource(filters, config.metric, breakdown ? [config.xDim, breakdown] : [config.xDim],
     tools, config.activityRange, breakdown === 'develop_tool');
   const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
-  const { kind, inputs, rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
+  const { kind, inputs, rowCountSql = 'COUNT(*)', rateSampleSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
   const reference = medianAxis(config);
   const measurement = reference === 'y' ? inputs[0] : undefined;
@@ -1607,7 +1609,9 @@ export function buildExplorerQuery(
   };
 
   if (!breakdown) {
-    const conditions = config.hideUnknown && xSpec.unknownFilterExpr ? [xSpec.unknownFilterExpr] : [];
+    const minimum = minimumRateGroupSize(config);
+    const conditions = config.excludeUnrated && supportsUnratedExclusion(config) ? ['rating > 0'] : [];
+    if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
     const fromSql = buildFromWithUnnest(source, [xSpec], conditions);
     const separate = usesSeparateExplorerCategoryLimit(config);
     const topMode = separate ? config.xTopMode : config.topMode;
@@ -1656,7 +1660,7 @@ WITH ${readings}agg AS (
     ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : metricExpr} AS metric_val,
     ${rowCountSql} AS row_count${eligibleCount}
   ${readings ? 'FROM readings' : fromSql}
-  GROUP BY 1
+  GROUP BY 1${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
     const percentile = usePercentile ? `,
 ranked AS (

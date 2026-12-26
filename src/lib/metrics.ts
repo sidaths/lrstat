@@ -16,6 +16,7 @@ type MetricDefinition = {
   rankSql?: string;
   rowCountSql?: string;
   eligibleCountSql?: string;
+  rateSampleSql?: string;
   decimalPlaces?: number;
 } & (
   // Breakdowns project these inputs before grouping. Each photographic
@@ -93,6 +94,7 @@ export const MEASURED_CROPS_SQL = 'COUNT(crop_ratio) FILTER (WHERE is_cropped)';
 export const DEVELOP_TOOL_ACTION_BUCKETS = ['0 actions', '1–4 actions', '5–19 actions', '20+ actions'] as const;
 
 const recordedExports = 'COUNT(*) FILTER (WHERE recorded_export)';
+const recordedExportSample = 'COUNT(recorded_export)';
 const sortedMeasuredFiles = `list(DISTINCT (source_file_id, file_size_bytes)
   ORDER BY (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)`;
 // Zip each file with its successor so the filter reads only two records
@@ -164,9 +166,10 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   rated_3_plus_rate: rate('rated_3_plus_rate'),
   recorded_export_rate: {
     label: 'Recorded Export Rate (%)', kind: 'rate', unit: '%', inputs: ['recorded_export'],
-    aggregateSql: percentageSql(recordedExports, 'COUNT(recorded_export)'),
-    rankSql: `${recordedExports}::DOUBLE / NULLIF(COUNT(recorded_export), 0)`,
-    eligibleCountSql: `CASE WHEN COUNT(recorded_export) > 0 THEN ${recordedExports} END`,
+    aggregateSql: percentageSql(recordedExports, recordedExportSample),
+    rankSql: `${recordedExports}::DOUBLE / NULLIF(${recordedExportSample}, 0)`,
+    eligibleCountSql: `CASE WHEN ${recordedExportSample} > 0 THEN ${recordedExports} END`,
+    rateSampleSql: recordedExportSample,
   },
   median_edit_seconds_60: estimatedEditTime(60),
   median_edit_seconds_120: estimatedEditTime(120),

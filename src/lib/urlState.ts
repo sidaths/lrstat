@@ -12,7 +12,8 @@ import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
-  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
+  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS,
+  DEFAULT_GROUP_SIZE, supportsBreakdown, supportsGroupSize, supportsUnratedExclusion,
   usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
 import { selectedDevelopTools, validDevelopTool, validDevelopTools } from './developToolSelection';
@@ -84,9 +85,12 @@ export interface NavigationState {
   gear: GearState;
   cleanup: keyof CleanupRules;
   yearCameraMode: 'stacked_bar' | 'stacked_bar_100';
+  ratingsExcludeUnrated?: true;
   timelineMode: 'line' | 'stacked_bar';
   cameraRate: CullingRate;
   lensRate: CullingRate;
+  cameraRateMinimum?: number;
+  lensRateMinimum?: number;
 }
 
 export function createNavigation(): NavigationState {
@@ -242,9 +246,18 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
   if (c.chartType === 'scatter') {
     const y = c.yMetric && linkMetrics.includes(c.yMetric) ? c.yMetric : markUnavailable ? unavailableMetric : null;
     q.set(`${prefix}.ym`, y);
-    if (validGroupSize(c.minGroupSize)) q.set(`${prefix}.min`, String(c.minGroupSize), '1');
+  }
+  if (supportsGroupSize(c) && (c.minGroupSize === undefined || validGroupSize(c.minGroupSize))) {
+    q.set(`${prefix}.min`, String(c.minGroupSize ?? DEFAULT_GROUP_SIZE), String(DEFAULT_GROUP_SIZE));
+    if (c.showThreshold) q.set(`${prefix}.showmin`, '1');
+  }
+  if (c.chartType === 'scatter') {
     if (c.scatterRank === 'cropped') q.set(`${prefix}.rank`, 'cropped');
     if (c.scatterView === 'table') q.set(`${prefix}.display`, 'table');
+  }
+  if (supportsUnratedExclusion(c)) {
+    if (c.excludeUnrated) q.set(`${prefix}.rated`, '1');
+    if (c.showExcludeUnrated) q.set(`${prefix}.showrated`, '1');
   }
   q.set(`${prefix}.x`, c.xDim, d.xDim);
   if (c.chartType === 'heatmap') {
@@ -331,12 +344,15 @@ export function formatHash(s: NavigationState, { markUnavailable = false, explic
     case 'culling':
       if (s.cameraRate === 'rated_3_plus_rate') q.set('v.cam', 'stars');
       if (s.lensRate === 'rated_3_plus_rate') q.set('v.lens', 'stars');
+      if (validGroupSize(s.cameraRateMinimum)) q.set('v.cam.min', String(s.cameraRateMinimum), String(DEFAULT_GROUP_SIZE));
+      if (validGroupSize(s.lensRateMinimum)) q.set('v.lens.min', String(s.lensRateMinimum), String(DEFAULT_GROUP_SIZE));
       break;
     case 'overview':
       if (s.yearCameraMode === 'stacked_bar_100') q.set('v.year', 'pct');
       break;
     case 'develop': q.set('v.timeline', s.timelineMode, 'line'); break;
   }
+  if ((s.tab === 'overview' || s.tab === 'culling') && s.ratingsExcludeUnrated) q.set('v.rated', '1');
   if (s.tab === 'overview' && !q.parts.length && !explicitOverview) return '';
   return '#/' + s.tab + (q.parts.length ? '?' + q.parts.join('&') : '');
 }
@@ -584,6 +600,10 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  if (supportsUnratedExclusion(c)) {
+    if (q.flag(`${prefix}.rated`)) c.excludeUnrated = true;
+    if (q.flag(`${prefix}.showrated`)) c.showExcludeUnrated = true;
+  }
   if (isActivityMetric(c.metric)) readActivityRange(q, prefix, c);
   if (c.metric === 'develop_actions') {
     const tool = q.one(`${prefix}.tool`);
@@ -597,11 +617,12 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
       } else q.warning = true;
     }
   }
+  if (supportsGroupSize(c)) {
+    c.minGroupSize = readMinimumGroupSize(q, `${prefix}.min`) ?? DEFAULT_GROUP_SIZE;
+    if (q.flag(`${prefix}.showmin`)) c.showThreshold = true;
+  }
   if (c.chartType === 'scatter') {
     c.yMetric = q.choice(`${prefix}.ym`, readableMetrics, c.metric === 'pick_rate' ? 'count' : 'pick_rate');
-    const size = q.one(`${prefix}.min`);
-    if (size && /^\d+$/.test(size) && validGroupSize(Number(size))) c.minGroupSize = Number(size);
-    else if (size) q.warning = true;
     if (q.flag(`${prefix}.rank`, 'cropped')) c.scatterRank = 'cropped';
     if (q.flag(`${prefix}.display`, 'table')) c.scatterView = 'table';
   }
@@ -640,6 +661,14 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     } else q.warning = true;
   }
   return config;
+}
+
+function readMinimumGroupSize(q: Reader, key: string): number | undefined {
+  const raw = q.one(key);
+  if (raw === null) return;
+  const size = Number(raw);
+  if (/^\d+$/.test(raw) && validGroupSize(size)) return size;
+  q.warning = true;
 }
 
 function readExplorer(q: Reader): ExplorerChartConfig {
@@ -710,6 +739,10 @@ export function parseUrlState(hash: string) {
     case 'culling':
       if (q.flag('v.cam', 'stars')) state.cameraRate = 'rated_3_plus_rate';
       if (q.flag('v.lens', 'stars')) state.lensRate = 'rated_3_plus_rate';
+      for (const [key, field] of [['v.cam.min', 'cameraRateMinimum'], ['v.lens.min', 'lensRateMinimum']] as const) {
+        const size = readMinimumGroupSize(q, key);
+        if (size !== undefined) state[field] = size;
+      }
       break;
     case 'overview':
       if (q.flag('v.year', 'pct')) state.yearCameraMode = 'stacked_bar_100';
@@ -718,5 +751,6 @@ export function parseUrlState(hash: string) {
       if (q.flag('v.timeline', 'stacked_bar')) state.timelineMode = 'stacked_bar';
       break;
   }
+  if ((state.tab === 'overview' || state.tab === 'culling') && q.flag('v.rated')) state.ratingsExcludeUnrated = true;
   return { state, explicitPage: Boolean(path), warning: q.warning || q.pending.size > 0 };
 }
