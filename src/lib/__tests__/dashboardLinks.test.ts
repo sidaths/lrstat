@@ -13,7 +13,7 @@ it.each([
   ['gear', 'v.lenses=focal&v.focal=pick'],
   ['travel', 'v.countries=all&v.gps=source'],
   ['culling', 'v.tags=flag&v.collections=flag'],
-  ['develop', 'v.crop=plot'],
+  ['develop', 'v.crop=table'],
 ])('restores only the selected dashboard views on %s', (tab, query) => {
   const hash = `#/${tab}?${query}`;
   const { state, warning } = parseUrlState(hash);
@@ -21,6 +21,13 @@ it.each([
   expect(formatHash(state)).toBe(hash);
   expect(formatHash({ ...state, tab: 'custom' })).toBe('#/custom');
   expect(parseUrlState(hash + '-bad').warning).toBe(true);
+});
+
+it('recognizes a previous crop plot link and omits it as the default', () => {
+  const { state, warning } = parseUrlState('#/develop?v.crop=plot');
+  expect(warning).toBe(false);
+  expect(state.viewSelections.crop ?? 0).toBe(0);
+  expect(formatHash(state)).toBe('#/develop');
 });
 
 it('rejects invalid panels and selects a safe default if a dashboard view disappears', () => {

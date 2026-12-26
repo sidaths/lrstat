@@ -13,7 +13,7 @@ import { SAVED_DEVELOP_TOOLS_CONFIG } from '../../lib/explorerPresets';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
 import { DEVELOP_KPIS } from '../../lib/developKpis';
-import { hasScatterPoint, scatterCoverageNote } from '../../lib/scatter';
+import { hasScatterPoint, scatterBubbleNote, scatterCoverageNote } from '../../lib/scatter';
 import { CROP_SCATTER_VIEWS } from '../../lib/scatterConfig';
 import {
   duckdbEngine,
@@ -174,9 +174,12 @@ function CropComparisonCard({
   const config = useMemo(() => dashboardViews(CROP_SCATTER_VIEWS, active), [active]);
   const { rows, option, loading, issue, table } = useExplorerPreview(config, filters, theme, DASHBOARD_CHART_ERROR);
   const title = 'Crop Aggressiveness by Lens';
+  const hasPoints = rows.some(hasScatterPoint);
+  const bubbleNote = hasPoints ? scatterBubbleNote(config, filters.media) : '';
   const media = MEDIA_NOUNS[filters.media].toLowerCase();
   const description = [
-    `Top 15 lenses by cropped count, with at least 10 matching ${media}. Crop rate uses all matching ${media}.`,
+    `Top 15 lenses by cropped count with at least 10 matching ${media} per lens.`,
+    table ? `Crop rate uses all matching ${media}.` : bubbleNote,
     scatterCoverageNote(config, rows),
   ].filter(Boolean).join(' ');
   const emptyMessage = 'No lens crop data for the current filters.';
@@ -199,7 +202,7 @@ function CropComparisonCard({
           onPointClick={onPointClick}
           loading={loading}
           height={390}
-          emptyMessage={issue ?? (!loading && !rows.some(hasScatterPoint)
+          emptyMessage={issue ?? (!loading && !hasPoints
             ? rows.length ? 'No lenses have a measured crop.' : emptyMessage : undefined)}
         />
       ) : (

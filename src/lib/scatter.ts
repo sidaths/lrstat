@@ -9,6 +9,15 @@ export function isCropComparison(config: ExplorerChartConfig) {
   return config.metric === 'crop_rate' && config.yMetric === 'avg_frame_retained_pct';
 }
 
+function isLensCropComparison(config: ExplorerChartConfig) {
+  return config.xDim === 'lens' && isCropComparison(config);
+}
+
+export function scatterBubbleNote(config: ExplorerChartConfig, media: MediaFilter): string {
+  if (config.scatterView === 'table' || !isLensCropComparison(config)) return '';
+  return `Size = matching ${countUnit(config, media)} · Unique extremes ↑ highest crop rate, ↓ lowest frame retention`;
+}
+
 export function hasScatterPoint(row: ExplorerRow): row is ExplorerRow & { metric_val: number; metric_y_val: number } {
   return Number.isFinite(row.metric_val) && Number.isFinite(row.metric_y_val);
 }
@@ -42,6 +51,7 @@ export function scatterSummary(config: ExplorerChartConfig, rows: readonly Explo
     config.scatterRank === 'cropped' ? `${ranked} by cropped count` : ranked,
     minimum > 1 ? `At least ${minimum.toLocaleString()} ${countUnit(config, media)} per group` : '',
     scatterCoverageNote(config, rows),
+    rows.some(hasScatterPoint) ? scatterBubbleNote(config, media) : '',
   ].filter(Boolean).join(' · ');
 }
 
@@ -96,22 +106,85 @@ function scatterPoints(rows: readonly ExplorerRow[]): ScatterPoint[] {
   return [...points.values()];
 }
 
+function uniqueExtreme(points: ScatterPoint[], axis: 0 | 1, direction: 1 | -1) {
+  let best = -Infinity;
+  let winner: ScatterPoint | undefined;
+  for (const point of points) {
+    const value = direction * point.value[axis];
+    if (value > best) {
+      best = value;
+      winner = point.groups.length === 1 ? point : undefined;
+    } else if (value === best) {
+      winner = undefined;
+    }
+  }
+  return winner;
+}
+
+function lensCropBubbles(points: ScatterPoint[]) {
+  // All groups are disjoint lenses. Exact coincidences retain one hit target
+  // and the bubble represents all matching entries at that position.
+  const counts = points.map(point => point.groups.reduce((sum, group) => sum + group.row_count, 0));
+  const maximum = counts.reduce((largest, count) => Math.max(largest, count), 1);
+  const highestRate = points.length > 1 ? uniqueExtreme(points, 0, 1) : undefined;
+  const lowestRetention = points.length > 1 ? uniqueExtreme(points, 1, -1) : undefined;
+  return points.map((point, index) => {
+    const high = point === highestRate;
+    const low = point === lowestRetention;
+    const marker = (high ? '↑' : '') + (low ? '↓' : '');
+    return {
+      count: counts[index],
+      low,
+      // Diameter grows with the square root of count, with a readable floor.
+      size: Math.max(13, 42 * Math.sqrt(counts[index] / maximum)),
+      label: marker ? `${marker} ${point.groups[0].x_val}` : '',
+      extreme: [
+        high ? 'Highest crop rate' : '',
+        low ? 'Lowest frame retention' : '',
+      ].filter(Boolean).join(' · '),
+    };
+  });
+}
+
+function percentageAxisDomain(points: ScatterPoint[], coordinate: 0 | 1, precision: number) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const { value } of points) {
+    min = Math.min(min, value[coordinate]);
+    max = Math.max(max, value[coordinate]);
+  }
+  // Keep out-of-range readings visible in existing snapshots.
+  if (min > max || min < 0 || max > 100) return {};
+  if (min === max) {
+    const start = Math.max(0, Math.min(90, Math.floor(min) - 5));
+    return { min: start, max: start + 10, interval: 2.5 };
+  }
+
+  // Use the renderer's normal tick spacing but bound the rounded extent.
+  const interval = Math.max(10 ** -precision, echarts.number.nice((max - min) / 5, true));
+  const lower = echarts.number.round(Math.floor(min / interval) * interval, precision);
+  const upper = echarts.number.round(Math.ceil(max / interval) * interval, precision);
+  return { min: Math.min(min, Math.max(0, lower)), max: Math.max(max, Math.min(100, upper)), interval };
+}
+
 export function buildScatterOption(
   config: ExplorerChartConfig, rows: readonly ExplorerRow[], theme: ResolvedTheme, media: MediaFilter = 'photos'
 ): EChartsOption {
   const yMetric = config.yMetric ?? 'count';
   const points = scatterPoints(rows);
+  const bubbles = isLensCropComparison(config) ? lensCropBubbles(points) : undefined;
   const tc = getThemeColors(theme);
   const percentageLabel = (label: string) => label.replace(/ \(%\)$/, '');
   const xLabel = percentageLabel(metricLabel(config, media, true));
   const yLabel = percentageLabel(metricLabel({ ...config, metric: yMetric }, media, true));
-  const axis = (metric: MetricKey, name: string, nameGap: number) => {
+  const axis = (metric: MetricKey, name: string, nameGap: number, coordinate: 0 | 1) => {
     const { unit, decimalPlaces } = METRIC_DEFINITIONS[metric];
     const compactTick = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
     const exactTick = new Intl.NumberFormat(undefined, { maximumFractionDigits: decimalPlaces ?? 2 });
     return {
       type: 'value' as const, scale: true, splitNumber: 5, name,
       nameLocation: 'middle' as const, nameGap,
+      ...(unit === '%' ? percentageAxisDomain(points, coordinate, decimalPlaces ?? 2) : {}),
       ...(unit === 'entries' || unit === 'days' ? { minInterval: 1 } : {}),
       nameTextStyle: { color: tc.text, fontSize: 12 },
       axisLine: { show: true, onZero: false, lineStyle: { color: tc.axisLine } },
@@ -119,6 +192,7 @@ export function buildScatterOption(
       splitLine: { show: true, lineStyle: { color: tc.splitLine } },
       axisLabel: {
         color: tc.muted, hideOverlap: true,
+        ...(unit === '%' ? { showMinLabel: true, showMaxLabel: true } : {}),
         formatter(value: number) {
           const text = Math.abs(value) >= 100_000 ? compactTick.format(value) : exactTick.format(value);
           switch (unit) {
@@ -131,19 +205,29 @@ export function buildScatterOption(
       },
     };
   };
+  const xAxis = axis(config.metric, xLabel, 31, 0);
+  const grid = {
+    left: 80, right: bubbles ? 30 : 25, top: bubbles ? 52 : 22, bottom: 56,
+    // Keep the grid origin fixed for the pixel calculations in the crop label layout.
+    ...(bubbles ? { outerBoundsMode: 'none' as const } : {}),
+  };
   const unit = countUnit(config, media);
   const escape = echarts.format.encodeHTML;
   const detail = (text: string) => text && `<div style="opacity:.8;font-size:12px">${escape(text)}</div>`;
   return {
     animation: false,
-    grid: { left: 80, right: 25, top: 22, bottom: 56 },
-    xAxis: axis(config.metric, xLabel, 31),
-    yAxis: axis(yMetric, yLabel, 62),
+    grid,
+    xAxis,
+    yAxis: axis(yMetric, yLabel, 62, 1),
     tooltip: {
       ...mapTooltipStyle(tc), confine: true,
-      extraCssText: `${tc.tooltipShadow}max-width:min(320px, 75vw);white-space:normal;`,
+      ...(bubbles ? { enterable: true } : {}),
+      extraCssText: `${tc.tooltipShadow}max-width:min(320px, 75vw);white-space:normal;` +
+        (bubbles ? 'overflow-wrap:anywhere;max-height:min(300px,65vh);overflow:auto;' : ''),
       formatter(params) {
-        const point = points[Array.isArray(params) ? params[0]?.dataIndex : params.dataIndex];
+        const index = Array.isArray(params) ? params[0]?.dataIndex : params.dataIndex;
+        const point = points[index];
+        const bubble = bubbles?.[index];
         if (!point) return '';
         const [x, y] = point.value;
         const xValue = `<div>${escape(xLabel)} · <b>${escape(formatScatterValue(config.metric, x))}</b></div>`;
@@ -157,7 +241,7 @@ export function buildScatterOption(
           const summary = shared ? detail(xCount || `${group.row_count.toLocaleString()} ${unit} in group`) : '';
           if (point.groups.length === 1) {
             const values = shared ? xValue + yValue : xValue + detail(xCount) + yValue + detail(yCount);
-            return name + summary + `<div style="margin-top:5px">${values}</div>`;
+            return name + detail(bubble?.extreme ?? '') + summary + `<div style="margin-top:5px">${values}</div>`;
           }
           // Coincident points share coordinates, but each group has its own coverage.
           if (shared) return name + summary;
@@ -165,7 +249,8 @@ export function buildScatterOption(
         });
         if (point.groups.length === 1) return details[0];
         const more = point.groups.length > shown.length ? ` · Showing ${shown.length}` : '';
-        return `<b>${point.groups.length.toLocaleString()} overlapping groups</b>${xValue}${yValue}` +
+        const combined = bubble ? detail(`${bubble.count.toLocaleString()} matching ${unit} across these groups`) : '';
+        return `<b>${point.groups.length.toLocaleString()} overlapping groups</b>${combined}${xValue}${yValue}` +
           details.map(detail => `<div style="margin-top:5px">${detail}</div>`).join('') +
           `<div style="margin-top:5px">See the table for all groups${more}.</div>`;
       },
@@ -175,15 +260,57 @@ export function buildScatterOption(
       clip: false,
       itemStyle: { color: tc.palette[1], opacity: 0.84, borderColor: tc.surface, borderWidth: 1 },
       emphasis: { scale: 1.18 },
-      data: points.map(({ value, groups }) => ({
-        value,
-        name: groups.length === 1 ? groups[0].x_val : '',
-        symbolSize: groups.length === 1 ? 12 : (groups.length < 100 ? 23 : 31),
-        ...(groups.length > 1 ? { label: {
-          show: true, formatter: groups.length < 1000 ? String(groups.length) : '999+',
-          color: tc.surface, fontWeight: 700, fontSize: 10,
-        } } : {}),
-      })),
+      ...(bubbles ? {
+        labelLayout: ({ dataIndex = -1, rect, labelRect }) => {
+          const bubble = bubbles[dataIndex];
+          if (!bubble?.label) return {};
+          const center = rect.x + rect.width / 2;
+          if (bubble.low && xAxis.min !== undefined && xAxis.max !== undefined) {
+            // Use the space beside the lowest bubble instead of the busier area above it.
+            // Recover the available space at the right from the current axis scale.
+            const rate = points[dataIndex].value[0];
+            const fraction = (rate - xAxis.min) / (xAxis.max - xAxis.min);
+            const offset = rect.width / 2 + 6;
+            const fromLeft = center - grid.left;
+            const leftRoom = fromLeft - offset - 4;
+            const rightRoom = fraction > 0
+              ? fromLeft * (1 - fraction) / fraction + grid.right - offset - 4
+              : 94;
+            const right = rightRoom > leftRoom;
+            return {
+              x: center + (right ? offset : -offset), y: rect.y + rect.height,
+              align: right ? 'left' : 'right', verticalAlign: 'bottom',
+              width: Math.min(labelRect.width, 144, Math.max(0, right ? rightRoom : leftRoom)),
+              hideOverlap: true,
+            };
+          }
+          // Keep the highest-rate label above its bubble and clear of the left axis.
+          const nearLeft = center < 130;
+          const x = nearLeft ? center : center + 24;
+          return {
+            x, y: rect.y - 5, align: nearLeft ? 'left' : 'right', verticalAlign: 'bottom',
+            width: Math.min(labelRect.width, nearLeft ? 94 : Math.min(144, x - grid.left - 8)),
+            hideOverlap: true,
+          };
+        },
+      } : {}),
+      data: points.map(({ value, groups }, index) => {
+        const bubble = bubbles?.[index];
+        const name = groups.length === 1 ? groups[0].x_val : '';
+        const size = bubble?.size ?? (groups.length === 1 ? 12 : groups.length < 100 ? 23 : 31);
+        return {
+          value, name, symbolSize: size,
+          ...(groups.length > 1 ? { label: {
+            show: true, formatter: groups.length < 1000 ? String(groups.length) : '999+',
+            color: tc.surface, fontWeight: 700,
+            fontSize: bubble ? Math.min(10, size / (groups.length < 10 ? 1 : groups.length < 100 ? 1.2 : 2.4)) : 10,
+          } } : bubble?.label ? { label: {
+            show: true, formatter: () => bubble.label, position: 'top', silent: true,
+            color: tc.text, textBorderColor: tc.surface, textBorderWidth: 2,
+            fontSize: 11, fontWeight: 600, overflow: 'truncate',
+          } } : {}),
+        };
+      }),
     }],
   };
 }

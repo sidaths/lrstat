@@ -358,7 +358,7 @@ test('Develop reports crop rate and measured frame retention by lens', async t =
     return plot.innerText();
   }
 
-  await page.goto(origin + '/#/develop?y=2024');
+  await page.goto(origin + '/#/develop?y=2024&v.crop=table');
   await table.getByRole('button', { name: 'Acme Measured Lens', exact: true }).waitFor();
   assert.equal(await measuredColumn.count(), 0);
   assert.doesNotMatch(await subtitle.innerText(), /measured crops/i);
@@ -370,7 +370,7 @@ test('Develop reports crop rate and measured frame retention by lens', async t =
   assert.doesNotMatch(await showLensTooltip('Acme Measured Lens'), /crops measured/);
   assert.doesNotMatch(await subtitle.innerText(), /measured crops/i);
 
-  await page.goto(origin + '/#/develop');
+  await page.goto(origin + '/#/develop?v.crop=table');
   await table.getByRole('button', { name: 'Acme Mixed Lens', exact: true }).waitFor();
   await measuredColumn.waitFor();
   assert.match(await subtitle.innerText(), coverageCaveat);

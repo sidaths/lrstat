@@ -42,7 +42,7 @@ const dashboardViews = {
   gps: ['travel', 'gps', 'source'],
   tags: ['culling', 'year', 'flag'],
   collections: ['culling', 'year', 'flag'],
-  crop: ['develop', 'table', 'plot'],
+  crop: ['develop', 'plot', 'table'],
 } satisfies Record<string, [ActiveTab, ...string[]]>;
 export type DashboardViewKey = keyof typeof dashboardViews;
 export type ViewSelections = Partial<Record<DashboardViewKey, number>>;

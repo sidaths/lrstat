@@ -419,6 +419,93 @@ test('Travel has independent location views and an exact country table with keyb
   assert.equal(hashParams(page).get('e.x'), 'gps_status');
 });
 
+test('lens crop labels leave nearby scatter bubbles visible and available to inspect', async t => {
+  const page = await openSample(t, 'overview');
+  const rows = [
+    ['Study Lens A with a long name', 27, 55, 150],
+    ['Study Lens B', 16, 61, 290],
+    ['Study Lens C', 100, 75, 500],
+    ['Study Lens D', 10, 95, 80],
+  ].map(([x_val, metric_val, metric_y_val, row_count]) => ({
+    x_val, series_val: 'Total', metric_val, metric_y_val, row_count,
+    cropped_count: Math.round(row_count * metric_val / 100),
+  }));
+  const route = '#/explorer?sample=1&e.type=scatter&e.ym=avg_frame_retained_pct&e.x=lens&e.m=crop_rate&e.top=15';
+  await page.evaluate(async ({ rows, route }) => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    const edgeRates = [20, 24, 100, 30];
+    const edgeRows = rows.map((row, index) => ({
+      ...row, metric_val: edgeRates[index], cropped_count: Math.round(row.row_count * edgeRates[index] / 100),
+    }));
+    duckdbEngine.queryExplorer = (config, ...args) =>
+      config.xDim === 'lens' && config.metric === 'crop_rate' && config.yMetric === 'avg_frame_retained_pct'
+        ? Promise.resolve(config.minGroupSize === 60 ? edgeRows : rows) : query(config, ...args);
+    location.hash = route;
+  }, { rows, route });
+
+  const preview = page.locator('.explorer-preview');
+  const plot = preview.locator('.chart-host');
+  await plot.locator('canvas').first().waitFor();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const host = await plot.elementHandle();
+  try {
+    const viewports = [[1280, 'light'], [1024, 'dark'], [390, 'light'], [320, 'dark'], [320, 'light', true]];
+    for (const [width, colorScheme, leftEdge] of viewports) {
+      if (leftEdge) await page.evaluate(hash => { location.hash = hash; }, route + '&e.min=60');
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width, height: 850 });
+      await plot.scrollIntoViewIfNeeded();
+      const active = await page.waitForFunction(({ host, core: { echarts }, leftEdge }) => {
+        const chart = echarts.getInstanceByDom(host);
+        if (chart?.getWidth() !== host.clientWidth) return false;
+        const series = chart.getModel().getSeriesByIndex(0);
+        const data = series.getData();
+        const isAtLeftEdge = data.getItemModel(0).option.value[0] === chart.getOption().xAxis[0].min;
+        if (Boolean(leftEdge) !== isAtLeftEdge) return false;
+        const point = index => data.getItemGraphicEl(index)?.getSymbolPath();
+        const marker = point(0)?.getTextContent();
+        const highMarker = point(2)?.getTextContent();
+        const nearby = point(1);
+        const surface = getComputedStyle(host).getPropertyValue('--bg-surface').trim();
+        if (!marker || !highMarker || !nearby) return false;
+        if (marker.style.stroke && marker.style.stroke !== surface) return false;
+        const bounds = element => {
+          const box = element.getBoundingRect().clone();
+          box.applyTransform(element.getComputedTransform());
+          return box;
+        };
+        const collision = bounds(marker).intersect(bounds(nearby)) ||
+          bounds(marker).intersect(bounds(point(0)));
+        const labels = [marker, highMarker].map(label => ({
+          text: label.style.text,
+          fill: label.style.fill,
+          outline: label.style.stroke,
+          background: label.childrenRef().some(part => part.type === 'rect'),
+          visible: !label.ignore && bounds(label).width > 0,
+          silent: label.silent,
+          inChart: bounds(label).x >= 0 && bounds(label).x + bounds(label).width <= chart.getWidth(),
+        }));
+        const box = host.getBoundingClientRect();
+        const [x, y] = chart.convertToPixel({ gridIndex: 0 }, data.getItemModel(1).option.value);
+        return { labels, collision, x: x + box.left, y: y + box.top };
+      }, { host, core, leftEdge });
+      const { labels, collision, x, y } = await active.jsonValue();
+      await active.dispose();
+      assert.equal(collision, false, `The marker must leave both bubbles visible at ${width}px`);
+      assert.deepEqual(labels.map(label => label.text[0]), ['↓', '↑']);
+      assert.ok(labels.every(label => label.visible && label.silent && label.inChart && !label.background &&
+        label.outline && label.outline !== label.fill), `Both outlined labels must fit the chart at ${width}px: ${JSON.stringify(labels)}`);
+      await page.mouse.move(x, y);
+      await preview.getByText('Study Lens B', { exact: true }).waitFor();
+      await page.mouse.move(1, 1);
+    }
+  } finally {
+    await core.dispose();
+    await host.dispose();
+  }
+});
+
 test('Explorer builds a two-metric scatter, reuses its rows, exports and saves the exact grouping', async t => {
   const page = await openSample(t, 'explorer');
   const preview = page.locator('.explorer-preview');

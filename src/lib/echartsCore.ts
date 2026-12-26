@@ -18,6 +18,7 @@ import {
   TooltipComponent,
   VisualMapContinuousComponent,
 } from 'echarts/components';
+import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 
 echarts.use([
@@ -36,6 +37,7 @@ echarts.use([
   MarkLineComponent,
   VisualMapContinuousComponent,
   GeoComponent,
+  LabelLayout,
   CanvasRenderer,
 ]);
 

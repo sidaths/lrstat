@@ -6374,21 +6374,29 @@ test('four custom views keep their limits, fit a half-width card, and save after
   }
 });
 
-test('Develop crop Table and Plot share rows and the selected view survives navigation', async t => {
+test('Develop crop opens Plot first, shares rows with Table and restores the selected view', async t => {
   const page = await start(t, '#/develop?sample=1');
   const title = 'Crop Aggressiveness by Lens';
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const plot = (pressed = true) => card.getByRole('button', { name: 'Plot', exact: true, pressed });
   const table = (pressed = true) => card.getByRole('button', { name: 'Table', exact: true, pressed });
+  await plot().waitFor();
+  assert.deepEqual(await card.locator('.chart-view-switch button').allTextContents(), ['Plot', 'Table']);
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params().get('v.crop'), null);
+  await table(false).click();
   await table().waitFor();
+  assert.equal(params().get('v.crop'), 'table');
   await card.locator('tbody tr').nth(14).waitFor();
   const expected = await card.getByRole('table').evaluate(el => {
     const headers = [...el.tHead.rows[0].cells].map(cell => cell.textContent.trim());
     const xIndex = headers.indexOf('Crop Rate (%)');
     const yIndex = headers.indexOf('Average Frame Retained (%)');
+    const countIndex = headers.indexOf('Total Photos');
     return [...el.tBodies[0].rows].map(row => ({
       name: row.cells[0].textContent.trim(),
       value: [Number.parseFloat(row.cells[xIndex].textContent), Number.parseFloat(row.cells[yIndex].textContent)],
+      count: Number(row.cells[countIndex].textContent.replaceAll(',', '')),
     }));
   });
   const queries = await trackExplorerQueries(page);
@@ -6400,16 +6408,22 @@ test('Develop crop Table and Plot share rows and the selected view survives navi
     const option = echarts.getInstanceByDom(el)?.getOption();
     return option?.series[0]?.data.length && {
       x: option.xAxis[0].name, y: option.yAxis[0].name,
-      data: option.series[0].data.map(({ name, value }) => ({ name, value })),
+      data: option.series[0].data.map(({ name, value, symbolSize }) => ({ name, value, symbolSize })),
     };
   }, { el: await host.elementHandle(), core });
   const option = await result.jsonValue();
   assert.match(option.x, /Crop Rate/i);
   assert.match(option.y, /Frame Retained/i);
-  assert.deepEqual(option.data, expected);
+  assert.deepEqual(option.data.map(({ name, value }) => ({ name, value })), expected.map(({ name, value }) => ({ name, value })));
+  const largest = Math.max(...expected.map(row => row.count));
+  const maxSize = Math.max(...option.data.map(point => point.symbolSize));
+  for (const [index, point] of option.data.entries()) {
+    const expectedSize = Math.max(13, maxSize * Math.sqrt(expected[index].count / largest));
+    assert.ok(Math.abs(point.symbolSize - expectedSize) < 0.001);
+  }
+  assert.ok(new Set(option.data.map(point => point.symbolSize)).size > 2);
   assert.equal(await queries(), 0);
-  const params = () => new URLSearchParams(hash(page).split('?')[1]);
-  assert.equal(params().get('v.crop'), 'plot');
+  assert.equal(params().get('v.crop'), null);
 
   await page.goBack();
   await table().waitFor();
@@ -6419,10 +6433,91 @@ test('Develop crop Table and Plot share rows and the selected view survives navi
   await plot().waitFor();
   await page.setViewportSize({ width: 320, height: 750 });
   assert.ok(await card.locator('.card-header').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  const resizedCore = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const chartInsets = await page.waitForFunction(({ el, core: { echarts } }) => {
+    const chart = echarts.getInstanceByDom(el);
+    if (!chart || chart.getWidth() !== el.clientWidth) return false;
+    const data = chart.getModel().getSeriesByIndex(0).getData();
+    if (data.count() !== 15) return false;
+    function fits(element) {
+      const bounds = element.getBoundingRect().clone();
+      const transform = element.getComputedTransform();
+      if (transform) bounds.applyTransform(transform);
+      return bounds.x >= 0 && bounds.y >= 0
+        && bounds.x + bounds.width <= chart.getWidth() && bounds.y + bounds.height <= chart.getHeight();
+    }
+    return {
+      width: chart.getWidth(), height: chart.getHeight(),
+      bubbles: Array.from({ length: data.count() }, (_, i) => fits(data.getItemGraphicEl(i).getSymbolPath())),
+      labels: Array.from({ length: data.count() }, (_, i) => data.getItemGraphicEl(i).getSymbolPath().getTextContent())
+        .filter(label => label && !label.ignore)
+        .map(label => ({ name: label.style.text, fits: fits(label) })),
+    };
+  }, { el: await host.elementHandle(), core: resizedCore });
+  const insets = await chartInsets.jsonValue();
+  assert.ok(insets.width < 320 && insets.bubbles.every(Boolean));
+  assert.deepEqual(insets.labels.map(label => label.name).sort(), ['↑ Nikkor Z 14-30mm f/4 S', '↓ FE 35mm F1.4 ZA']);
+  assert.ok(insets.labels.every(label => label.fits), 'extreme labels fit in the mobile canvas');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(card, `Save ${title} screenshot as PNG`).click(),
+  ]);
+  const png = await readFile(await download.path());
+  assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  assert.equal(png.readUInt32BE(16), 2 * insets.width);
+  assert.equal(png.readUInt32BE(20), 2 * insets.height);
   await button(card, `View ${title} full screen`).click();
   await card.and(page.locator('.is-fullscreen')).locator('.chart-host canvas').first().waitFor();
   await page.keyboard.press('Escape');
   await button(card, `View ${title} full screen`).waitFor();
+});
+
+test('Develop bounds a plot of cropped photos and keeps edge bubbles clickable', async t => {
+  const page = await start(t, '#/develop?sample=1&develop=cropped,ai_masks&v.crop=plot');
+  await page.setViewportSize({ width: 320, height: 800 });
+  const title = 'Crop Aggressiveness by Lens';
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const host = card.locator('.chart-host');
+  const ready = button(card, `Save ${title} screenshot as PNG`).and(page.locator(':enabled'));
+  const charts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+
+  async function readEdge(single = false) {
+    await ready.waitFor();
+    await host.scrollIntoViewIfNeeded();
+    const result = await page.waitForFunction(({ el, charts, single }) => {
+      const chart = charts.getInstanceByDom(el);
+      const plotted = chart?.getOption()?.series?.[0]?.data;
+      if (!plotted?.length || (single ? plotted.length !== 1 : plotted.length < 2)) return false;
+      const axis = chart.getModel().getComponent('xAxis').axis;
+      const [point] = plotted.filter(point => point.name).sort((a, b) => a.value[1] - b.value[1]);
+      const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, point.value);
+      const bounds = el.getBoundingClientRect();
+      return {
+        extent: axis.scale.getExtent(),
+        ticks: axis.scale.getTicks().map(tick => tick.value),
+        showsMaximum: chart.getZr().storage.getDisplayList().some(item => item.style?.text === '100%'),
+        rates: plotted.map(point => point.value[0]),
+        fits: x + point.symbolSize / 2 < chart.getWidth(),
+        name: point.name, x: x + bounds.left, y: y + bounds.top,
+      };
+    }, { el: await host.elementHandle(), charts, single });
+    const edge = await result.jsonValue();
+    assert.deepEqual(edge.extent, [90, 100]);
+    assert.ok(edge.ticks.every(tick => tick >= 90 && tick <= 100));
+    assert.ok(edge.showsMaximum, '100% is drawn at the right axis edge');
+    assert.ok(edge.rates.every(rate => rate === 100));
+    assert.ok(edge.fits, 'A complete bubble fits at the 100% edge');
+    return edge;
+  }
+
+  const point = await readEdge();
+  await page.mouse.click(point.x, point.y);
+  const params = url => new URLSearchParams(url.hash.split('?')[1]);
+  await page.waitForURL(url => params(url).get('lens') === point.name);
+  const selected = await readEdge(true);
+  assert.equal(selected.name, point.name);
+  await page.mouse.click(selected.x, selected.y);
+  await page.waitForURL(url => !params(url).has('lens'));
+  await readEdge();
 });
 
 test('Develop opens the selected crop scatter with both views and saves it to a custom dashboard', async t => {
@@ -6434,7 +6529,7 @@ test('Develop opens the selected crop scatter with both views and saves it to a 
   const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
   const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
   await tab('Plot', true).waitFor();
-  assert.deepEqual(await editor.getByRole('tab').allTextContents(), ['Table', 'Plot']);
+  assert.deepEqual(await editor.getByRole('tab').allTextContents(), ['Plot', 'Table']);
   const params = new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params.get('e.type'), 'scatter');
   assert.equal(params.get('e.m'), 'crop_rate');
@@ -6444,8 +6539,10 @@ test('Develop opens the selected crop scatter with both views and saves it to a 
   assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), cropTitle);
   const preview = page.locator('.explorer-preview');
   await preview.locator('.chart-host canvas').first().waitFor();
+  await preview.getByText(/Size = matching photos/).waitFor();
   await tab('Table').click();
   await preview.locator('tbody tr').nth(14).waitFor();
+  assert.equal(await preview.getByText(/Size = matching photos/).count(), 0);
   await tab('Plot').click();
   await tab('Plot', true).waitFor();
   const title = 'Lens crop comparison';
@@ -6457,6 +6554,7 @@ test('Develop opens the selected crop scatter with both views and saves it to a 
   await selected('Plot').waitFor();
   await page.reload();
   await selected('Plot').waitFor();
+  await card.getByText(/Size = matching photos/).waitFor();
   await button(card, 'Table').click();
   await selected('Table').waitFor();
   await card.locator('tbody tr').nth(14).waitFor();
