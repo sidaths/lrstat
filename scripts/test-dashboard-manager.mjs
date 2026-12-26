@@ -914,7 +914,7 @@ test('touch reorders by the grip at 320 px and swipes elsewhere scroll without p
   assert.deepEqual((await storedWorkspace(page)).dashboardNavigation.order.slice(0, 2), ['overview', moved]);
 });
 
-test('starter templates render on the sample and export editable chart configurations', async t => {
+test('starter templates show card headings and first-card PNG readiness, export chart lists, and duplicate chart configurations', async t => {
   const { page } = await session(t);
   const expected = [
     ['Year in Review', ['Shooting Days by Capture Month', 'Photo Locations', 'Camera Brands Share', 'Rating × Pick Table']],

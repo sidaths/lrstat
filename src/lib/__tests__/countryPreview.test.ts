@@ -7,6 +7,7 @@ import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
 let engine: DuckDbEngine;
+let rawValueAudit: Awaited<ReturnType<typeof openAnalyticsCatalog>>['rawValueAudit'];
 
 beforeAll(async () => {
   const encoder = createPhotoArrowAccumulator();
@@ -16,6 +17,7 @@ beforeAll(async () => {
   photos.forEach((photo, i) => encoder.append({ ...photo, country_raw: countries[i] ?? 'UK/England' }));
   const catalog = await openAnalyticsCatalog(encoder.finish());
   engine = catalog.engine;
+  rawValueAudit = catalog.rawValueAudit;
   return catalog.close;
 });
 
@@ -38,9 +40,9 @@ it('uses the DuckDB capture as the alias key and previews every spelling without
   const preview = projectCountryAliases(draft, current);
   expect(preview.filter(row => row.name === "King's land").map(row => row.raw)).toEqual(['UK/England', 'England']);
   expect(await engine.queryCountryValues(draft)).toEqual(preview);
-  expect((await engine.queryRawValueAudit('country'))[0].cleaned_value).toBe('United Kingdom');
+  expect(rawValueAudit('country')[0].cleaned_value).toBe('United Kingdom');
   await engine.applyCleanupRules(draft);
-  const saved = await engine.queryRawValueAudit('country');
+  const saved = rawValueAudit('country');
   for (const { raw, count, name } of preview) {
     expect(saved).toContainEqual({ raw_value: raw, photo_count: count, cleaned_value: name });
   }
@@ -59,7 +61,7 @@ it('excludes missing country spellings and empty replacement results from global
   const preview = await engine.queryCountryValues(rules);
   expect(preview.filter(row => !canRenameCountry(row)).map(row => row.raw)).toEqual(['', '  ', 'Drop', 'Unknown']);
   await engine.applyCleanupRules(rules);
-  const saved = await engine.queryRawValueAudit('country');
+  const saved = rawValueAudit('country');
   for (const raw of ['', '  ', 'Unknown', 'Drop']) {
     const expected = raw === 'Drop' ? 'Unknown' : 'Unspecified';
     expect(preview.find(row => row.raw === raw)?.name).toEqual(expected);
@@ -73,6 +75,6 @@ it('shows the same missing-country label in a draft and the saved rankings', asy
   const preview = await engine.queryCountryValues(rules);
   expect(preview.find(row => row.raw === 'England')?.name).toBe('Unknown');
   await engine.applyCleanupRules(rules);
-  const audit = await engine.queryRawValueAudit('country');
+  const audit = rawValueAudit('country');
   expect(audit.find(row => row.raw_value === 'England')?.cleaned_value).toBe('Unknown');
 });

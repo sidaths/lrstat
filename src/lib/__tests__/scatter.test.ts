@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { DimensionKey } from '../../types/photo';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { ExplorerRow } from '../duckdbEngine';
 import { explorerCsv } from '../explorerCsv';
@@ -102,45 +103,64 @@ describe('Explorer scatter', () => {
     expect(row).toBe('"Lens ""B""",0,,10,photos,,,0,0,0');
   });
 
-  it('can order groups by every available dimension before limiting', async () => {
-    const photos = createPhotoArrowAccumulator();
-    createAnalyticsCatalog().forEach(row => photos.append(row));
-    const { engine, close } = await openAnalyticsCatalog(photos.finish());
-    try {
+  describe('with the analytics fixture', () => {
+    let catalog: Awaited<ReturnType<typeof openAnalyticsCatalog>>;
+
+    beforeAll(async () => {
+      const photos = createPhotoArrowAccumulator();
+      createAnalyticsCatalog().forEach(row => photos.append(row));
+      catalog = await openAnalyticsCatalog(photos.finish());
+    });
+
+    afterAll(() => catalog?.close());
+
+    it('groups by every available dimension and orders groups before limiting', async () => {
+      const expected: Partial<Record<DimensionKey, [string, number][]>> = {
+        year: [['2022', 5], ['2023', 4]],
+        year_month: [['2022-01', 2], ['2022-03', 2]],
+        month: [['Jan', 4], ['Feb', 2]],
+        camera: [['Canon EOS R5', 6], ['Nikon Z 6', 5]],
+        focal_length_bucket: [['35–49 mm', 5], ['50–69 mm', 5]],
+        rating: [['Unrated', 3], ['1 ★', 1]],
+        keyword: [['Landscape', 1], ['Travel', 4]],
+      };
+      const filters = createDefaultFilters();
       for (const xDim of DIMENSIONS) {
         if (xDim === 'develop_tool') {
           expect(chartIssue({ ...CROP_SCATTER_CONFIG, xDim })).toMatch(/Develop Actions/);
           continue;
         }
-        const rows = await engine.queryExplorer({
+        const rows = await catalog.engine.queryExplorer({
           ...CROP_SCATTER_CONFIG, xDim, metric: 'count', yMetric: 'avg_iso',
           scatterRank: undefined, minGroupSize: 1, topN: 2, sortOrder: 'dim_asc', hideUnknown: false,
-        }, createDefaultFilters());
+        }, filters);
         expect(rows.length, xDim).toBeLessThanOrEqual(2);
-        for (const row of rows) expect(row.metric_val, xDim).toBe(row.row_count);
+        // The fixture has no lens traits or saved mask types to expand.
+        if (xDim !== 'lens_trait' && xDim !== 'saved_mask_type') {
+          expect(rows.length, xDim).toBeGreaterThan(0);
+        }
+        const groups = expected[xDim];
+        if (groups) {
+          expect(rows.map(row => [row.x_val, row.metric_val]), xDim).toEqual(groups);
+        }
+        for (const row of rows) {
+          expect(hasScatterPoint(row), xDim).toBe(true);
+          expect(row.metric_val, xDim).toBe(row.row_count);
+        }
       }
-    } finally {
-      close();
-    }
-  });
+    });
 
-  it('computes two independent measurements with coverage for each group', async () => {
-    const photos = createPhotoArrowAccumulator();
-    createAnalyticsCatalog().forEach(row => photos.append(row));
-    const { engine, close } = await openAnalyticsCatalog(photos.finish());
-    const config = {
-      ...CROP_SCATTER_CONFIG, xDim: 'year', metric: 'avg_iso', yMetric: 'avg_aperture',
-      scatterRank: undefined, minGroupSize: 3, topMode: 'all', sortOrder: 'dim_asc',
-    } as const;
-    try {
-      const rows = await engine.queryExplorer(config, createDefaultFilters());
+    it('computes two independent measurements with coverage for each group', async () => {
+      const config = {
+        ...CROP_SCATTER_CONFIG, xDim: 'year', metric: 'avg_iso', yMetric: 'avg_aperture',
+        scatterRank: undefined, minGroupSize: 3, topMode: 'all', sortOrder: 'dim_asc',
+      } as const;
+      const rows = await catalog.engine.queryExplorer(config, createDefaultFilters());
       expect(rows.map(row => row.x_val)).toEqual(['2022', '2023']);
       expect(rows[1]).toMatchObject({ row_count: 4, metric_val: 300, metric_y_val: 3.33, eligible_count: 3, eligible_y_count: 3 });
       expect(scatterAxisCoverage(config, rows[1], 'x', 'photos')).toBe('3 of 4 photos measured');
       expect(scatterAxisCoverage(config, rows[1], 'y', 'photos')).toBe('3 of 4 photos measured');
-    } finally {
-      close();
-    }
+    });
   });
 
   it('identifies the measurement behind each tooltip count, including overlapping groups', () => {

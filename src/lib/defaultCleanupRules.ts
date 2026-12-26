@@ -286,15 +286,6 @@ export function matchCropPattern(rawCamera: string, cleanedCamera: string, rules
   return null;
 }
 
-/** Exact aliases take priority over the first case-insensitive pattern. */
-export function applyCropFactorOverride(
-  rawCamera: string, cleanedCamera: string, rules?: FieldCleanupRules
-): number | null {
-  if (!rules) return null;
-  return matchCropAlias(rawCamera, cleanedCamera, rules)?.value ??
-    matchCropPattern(rawCamera, cleanedCamera, rules)?.value ?? null;
-}
-
 const CLEANUP_RULE_FIELDS = [
   'camera',
   'lens',

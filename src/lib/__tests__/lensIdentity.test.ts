@@ -64,7 +64,7 @@ async function fixture() {
 }
 
 it('isolates one brand per selection even for identical model labels in different scopes', async () => {
-  const { engine, close } = await fixture();
+  const { engine, rawValueAudit, close } = await fixture();
   try {
     const other = { ...decision, id: 'other', cameraRaw: 'NIKON D700', brand: 'Brand B' };
     await engine.applyCleanupRules(createDefaultCleanupRules(), [decision, other]);
@@ -100,7 +100,7 @@ it('isolates one brand per selection even for identical model labels in differen
     expect(options.cameras.find(c => c.value === d700.value)?.count).toBe(0);
     expect(options.lenses.find(l => l.value === b.value)?.count).toBe(1);
     expect(await engine.queryFilterCount(defaults)).toBe(13);
-    const audit = await engine.queryRawValueAudit('lensBrand');
+    const audit = rawValueAudit('lensBrand');
     expect(audit.filter(r => r.raw_value === raw).map(r => r.cleaned_value).sort()).toEqual(['Brand A', 'Brand B']);
     const chart = await engine.queryExplorer({
       chartType: 'table', xDim: 'lens', yDim: 'month', breakdownDim: 'lens_brand',

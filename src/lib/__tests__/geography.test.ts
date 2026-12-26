@@ -4,7 +4,7 @@ import { normalizeCatalogRow, type CatalogLookups } from '../../workers/lrcatSql
 import { catalogRow } from '../../workers/__tests__/catalogRow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { lookupCountryByCoords } from '../geoLookup';
+import { lookupCountryMatch } from '../geoLookup';
 import { preloadTestCountryLookup } from './atlasFixture';
 import { clipEChartsViewportBounds, padBounds } from '../gpsMapUtils';
 import { createDefaultFilters } from '../sqlQueryBuilder';
@@ -260,10 +260,10 @@ describe('GPS analytics across the antimeridian', () => {
   });
 
   it('infers names from local land or nearby coast and leaves open ocean unnamed', () => {
-    expect(lookupCountryByCoords(-17.75, 178.45)).toBe('Fiji');
-    expect(lookupCountryByCoords(-16.82, -179.99)).toBe('Fiji');
-    expect(lookupCountryByCoords(50.75, -0.14)).toBe('United Kingdom');
-    expect(lookupCountryByCoords(0, 179)).toBeNull();
+    expect(lookupCountryMatch(-17.75, 178.45)?.country).toBe('Fiji');
+    expect(lookupCountryMatch(-16.82, -179.99)?.country).toBe('Fiji');
+    expect(lookupCountryMatch(50.75, -0.14)?.country).toBe('United Kingdom');
+    expect(lookupCountryMatch(0, 179)).toBeNull();
     expect(photo(20, -17.75, 178.45, { offline: false })).toMatchObject({
       has_gps: true, country_raw: 'Unknown', location_source: 'none',
     });

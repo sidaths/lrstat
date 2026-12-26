@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   applyResponsiveHeatmapGrid,
   applyResponsiveHorizontalGrid,
-  applyResponsiveLegend,
   buildActiveLegendPatch,
   buildActiveMedianPatch,
   buildActiveTooltipPatch,
@@ -16,7 +15,6 @@ import {
   computeHeatmapLeftLayout,
   computeLegendLayout,
   createSeriesColorResolver,
-  createStackedTooltipFormatter,
   deriveSeriesMedianColor,
   deriveSeriesMedianLabelColor,
   extractLegendNames,
@@ -632,7 +630,7 @@ describe('chartOptions theming', () => {
 
     const mediumRes = resolveResponsiveLegend(baseOpt, 900);
     expect(mediumRes.totalPages).toBe(1);
-    const medium = applyResponsiveLegend(baseOpt, 900) as {
+    const medium = mediumRes.option as {
       legend: Array<{ type: string; left: string; bottom: number }>;
       grid: { bottom: number };
     };
@@ -643,7 +641,7 @@ describe('chartOptions theming', () => {
 
     const wideRes = resolveResponsiveLegend(baseOpt, 1800);
     expect(wideRes.totalPages).toBe(1);
-    const wide = applyResponsiveLegend(baseOpt, 1800) as {
+    const wide = wideRes.option as {
       legend: { type: string; left: string; bottom: number };
       grid: { bottom: number };
     };
@@ -656,8 +654,9 @@ describe('chartOptions theming', () => {
       [{ x_val: 'Japan', series_val: 'Total', metric_val: 10, row_count: 10 }],
       'dark'
     );
-    expect(applyResponsiveLegend(worldOpt, 500)).toBe(worldOpt);
-    expect(resolveResponsiveLegend(worldOpt, 500)).toEqual({
+    const world = resolveResponsiveLegend(worldOpt, 500);
+    expect(world.option).toBe(worldOpt);
+    expect(world).toEqual({
       option: worldOpt,
       page: 0,
       totalPages: 1,
@@ -2261,13 +2260,18 @@ describe('chartOptions theming', () => {
       { axisValueLabel: '2024', axisValue: '2024', seriesName: 'Leica Q3', marker: '', value: 40 },
     ];
 
+    const multiRows: ExplorerRow[] = [
+      { x_val: '2024', series_val: 'Sony A7 IV', metric_val: 60, row_count: 60 },
+      { x_val: '2024', series_val: 'Leica Q3', metric_val: 40, row_count: 40 },
+    ];
+
     for (const theme of ['dark', 'light'] as const) {
       const tc = getThemeColors(theme);
-      const activeFmt = createStackedTooltipFormatter({
-        tc,
-        activeSeriesName: 'Leica Q3',
-      });
-      const activeHtml = activeFmt(sampleParams);
+      const option = buildSeriesOption({ chartType: 'stacked_bar', metric: 'count', xDim: 'year' }, multiRows, theme);
+      const tooltip = (name: string | null) => (buildActiveTooltipPatch(option, name)!.tooltip as {
+        formatter: (params: unknown) => string;
+      }).formatter(sampleParams);
+      const activeHtml = tooltip('Leica Q3');
       const baseRowStyle =
         'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
       expect(activeHtml).toContain(
@@ -2281,10 +2285,7 @@ describe('chartOptions theming', () => {
 
       // null or absent activeSeriesName leaves all rows unhighlighted with identical geometry
       for (const inactiveName of [null, 'Missing Camera'] as const) {
-        const plainHtml = createStackedTooltipFormatter({
-          tc,
-          activeSeriesName: inactiveName,
-        })(sampleParams);
+        const plainHtml = tooltip(inactiveName);
         expect(plainHtml).toContain(`<div style="${baseRowStyle}">`);
         expect(plainHtml).not.toContain(tc.tooltipActiveBg);
         expect(plainHtml).not.toContain(tc.tooltipActiveBorder);
@@ -2293,11 +2294,6 @@ describe('chartOptions theming', () => {
         expect(plainHtml).toContain('font-weight:500">40<');
       }
     }
-
-    const multiRows: ExplorerRow[] = [
-      { x_val: '2024', series_val: 'Sony A7 IV', metric_val: 60, row_count: 60 },
-      { x_val: '2024', series_val: 'Leica Q3', metric_val: 40, row_count: 40 },
-    ];
 
     // All multi-series axis chart types support buildActiveTooltipPatch
     for (const chartType of [

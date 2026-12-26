@@ -427,15 +427,6 @@ export interface ParameterAverageRow {
   focal35Override: number;
 }
 
-export interface RawAuditRow {
-  raw_value: string;
-  camera_raw?: string;
-  cleaned_value: string;
-  photo_count: number;
-  crop_factor?: number | null;
-  source?: 'override' | 'database' | 'unmatched';
-}
-
 // A copy can match even when its original does not. Only Culling's
 // Virtual Copies card relaxes this exclusion. Keep all other filters.
 function copyCountSql(filters: GlobalFilters): string {
@@ -2245,59 +2236,6 @@ export class DuckDbEngine {
     // second group. Never replace tables or publish the draft during preview.
     const projected = await resolveCameras(draft, this.getSensorDb(), this.runRows.bind(this), values);
     return summarizeCameraRename(draft, values, key, projected);
-  }
-
-  async queryRawValueAudit(
-    field: 'camera' | 'lens' | 'country' | 'cameraBrand' | 'lensBrand' | 'cropFactor'
-  ): Promise<RawAuditRow[]> {
-    if (!this.hasData) return [];
-    if (field === 'cropFactor') {
-      // Several recorded cameras can share a label. Taking separate maxima
-      // for factor and source can report one body's factor as another's override.
-      return (await this.queryCameraValues()).map(row => ({
-        raw_value: row.name,
-        camera_raw: row.raw,
-        cleaned_value: row.crop === null ? 'Unmatched' : `${Number(row.crop.toFixed(3))}×`,
-        crop_factor: row.crop,
-        source: row.source,
-        photo_count: row.count,
-      }));
-    }
-    const rawCol =
-      field === 'camera'
-        ? 'camera_raw'
-        : field === 'lens'
-          ? 'lens_raw'
-          : field === 'country'
-            ? 'country_raw'
-            : field === 'cameraBrand'
-              ? 'camera'
-              : 'lens_model';
-    const cleanCol =
-      field === 'cameraBrand'
-        ? 'camera_brand'
-        : field === 'lensBrand'
-          ? 'lens_brand'
-          : field === 'lens' ? 'lens_model' : field;
-    const camera = field === 'lens' || field === 'lensBrand' ? 'camera_raw,' : '';
-    const rows = await this.runRows<RawAuditRow>(`
-      SELECT
-        ${camera}
-        ${rawCol} AS raw_value,
-        ${cleanCol} AS cleaned_value,
-        COUNT(*) AS photo_count
-      FROM photos_clean
-      GROUP BY ALL
-      ORDER BY photo_count DESC
-    `,
-      `rawAudit:${field}`
-    );
-    return rows.map((r) => ({
-      ...(camera ? { camera_raw: r.camera_raw } : {}),
-      raw_value: String(r.raw_value ?? 'Unknown'),
-      cleaned_value: String(r.cleaned_value ?? 'Unknown'),
-      photo_count: Number(r.photo_count ?? 0),
-    }));
   }
 
   async queryCullingKpis(filters: GlobalFilters): Promise<CullingKpis> {

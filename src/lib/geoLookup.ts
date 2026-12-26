@@ -535,7 +535,3 @@ export function lookupCountryMatch(lat: number, lon: number): CountryMatch | nul
   coordCache.set(cacheKey, matched);
   return matched;
 }
-
-export function lookupCountryByCoords(lat: number, lon: number): string | null {
-  return lookupCountryMatch(lat, lon)?.country ?? null;
-}

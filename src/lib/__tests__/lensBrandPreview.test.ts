@@ -12,7 +12,7 @@ it('previews a global lens brand without overwriting a scoped decision or losing
   for (const [index, serial] of ['A', 'B', 'B'].entries()) {
     encoder.append({ ...photo, id: index + 1, camera_raw: 'DSLR', lens_raw: raw, camera_sn: serial });
   }
-  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  const { engine, rawValueAudit, close } = await openAnalyticsCatalog(encoder.finish());
   try {
     const rules = createDefaultCleanupRules();
     const decisions = [{ id: 'brand', enabled: true, lensRaw: raw, cameraRaw: 'DSLR', body: 'A', brand: 'Personal' }];
@@ -33,7 +33,7 @@ it('previews a global lens brand without overwriting a scoped decision or losing
     expect(after[1].evidence).toMatchObject({ winner: 'decision', aliasId: 'exact', patternId: 'example' });
     expect(await engine.queryLensBrandInputs(rules)).toEqual(inputs);
     await engine.applyCleanupRules(draft, decisions);
-    const audit = await engine.queryRawValueAudit('lensBrand');
+    const audit = rawValueAudit('lensBrand');
     for (const { brand, input } of after) {
       expect(audit).toContainEqual(expect.objectContaining({ cleaned_value: brand, photo_count: input.count }));
     }

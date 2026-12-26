@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
-import type { DuckDbEngine } from '../duckdbEngine';
+import type { DevelopStats, DuckDbEngine, ExplorerRow, FilterOptions } from '../duckdbEngine';
 import { SAVED_MASK_TYPES } from '../savedMaskTypes';
 import {
   SAMPLE_COUNTRY_ROWS,
@@ -34,6 +34,12 @@ describe('bundled sample snapshot', () => {
   let columns: Awaited<ReturnType<typeof openSnapshot>>['columns'];
   let countMatching: Awaited<ReturnType<typeof openSnapshot>>['countMatching'];
   const defaults = createDefaultFilters();
+  // The fixture never changes the snapshot. Only read a shared result when a selected case needs it.
+  let focalComparison: ExplorerRow[] | undefined;
+  let defaultStats: DevelopStats | undefined;
+  let defaultOptions: FilterOptions | undefined;
+  const readDefaultOptions = async () => defaultOptions ??= await engine.queryFilterOptions(defaults);
+
   const allEntries = {
     ...defaults, media: 'all' as const, excludeVirtualCopies: false, excludeInvalidDates: false,
   };
@@ -323,7 +329,7 @@ describe('bundled sample snapshot', () => {
     [SONY, 35, 223, 603],
   ] as const)('matches the welcome focal chart, median and long shots for %s', async (camera, median, long, total) => {
     const { config, filters } = SHOWCASE_QUERIES.focal;
-    const rows = await engine.queryExplorer(config, filters);
+    const rows = focalComparison ??= await engine.queryExplorer(config, filters);
     expect(rows).toEqual(SAMPLE_FOCAL_BY_CAMERA_ROWS);
     const cameraRows = rows.filter(row => row.series_val === camera);
     expect(countRows(cameraRows)).toBe(total);
@@ -370,14 +376,16 @@ describe('bundled sample snapshot', () => {
   });
 
   it('reports all matching copies without changing the default Develop total', async () => {
-    expect((await engine.queryDevelopStats(defaults)).total).toBe(3415);
+    const stats = defaultStats ??= await engine.queryDevelopStats(defaults);
+    expect(stats.total).toBe(3415);
     expect(await engine.queryCullingKpis(defaults)).toMatchObject({
       totalShots: 3415, virtualCopies: 53, totalIncludingVirtualCopies: 3468,
     });
   });
 
   it('demonstrates saved global and local adjustments across capture years', async () => {
-    expect((await engine.queryDevelopStats(defaults)).savedDevelopCoverage).toEqual({
+    const stats = defaultStats ??= await engine.queryDevelopStats(defaults);
+    expect(stats.savedDevelopCoverage).toEqual({
       stills: 3415, complete: 3415, partial: 0,
     });
     const cells = await engine.queryHeatmap('year', 'saved_develop_tool', 'count', defaults, false);
@@ -413,14 +421,14 @@ describe('bundled sample snapshot', () => {
   it('keeps Lens Blur available as an edit filter for Develop', async () => {
     const blurred = countMatching(defaults, 'has_lens_blur');
     expect(blurred).toBeGreaterThan(0);
-    expect((await engine.queryFilterOptions(defaults)).editCounts.features.lens_blur).toBe(blurred);
+    expect((await readDefaultOptions()).editCounts.features.lens_blur).toBe(blurred);
     const stats = await engine.queryDevelopStats({ ...defaults, editFeatures: ['lens_blur'] });
     expect(stats.total).toBe(blurred);
   });
 
   it('counts Edit style intersections and restores older style alternatives', async () => {
     const styles = { hdr_edit: 278, bw: 187, both: 28 };
-    expect((await engine.queryFilterOptions(defaults)).editCounts.styles).toEqual(styles);
+    expect((await readDefaultOptions()).editCounts.styles).toEqual(styles);
     expect(await engine.queryFilterCount({ ...defaults, onlyHdr: true, onlyBw: true })).toBe(styles.both);
     expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['hdr_edit', 'bw'] }))
       .toBe(styles.hdr_edit + styles.bw - styles.both);
@@ -532,7 +540,7 @@ describe('bundled sample snapshot', () => {
       expect(cleanCols).toContain(col);
     }
 
-    const opts = await engine.queryFilterOptions(defaults);
+    const opts = await readDefaultOptions();
     expect(opts.lensTypes.length).toBeGreaterThan(0);
     expect(opts.lensSpeedClasses.length).toBeGreaterThan(0);
     expect(opts.lensApertureTypes.length).toBeGreaterThan(0);

@@ -716,19 +716,6 @@ export function resolveResponsiveLegend(
   };
 }
 
-/**
- * Adapts an existing EChartsOption's legend (`plain` 1/2 rows vs. unified 2-row
- * paged) and bottom spacing/pie center when the host container resizes.
- */
-export function applyResponsiveLegend(
-  option: EChartsOption,
-  containerWidth: number,
-  page = 0,
-  selected?: Record<string, boolean>
-): EChartsOption {
-  return resolveResponsiveLegend(option, containerWidth, page, selected).option;
-}
-
 /** Reuse the interactive row widths while giving every row its own space. */
 export function buildFullLegendExport(
   option: EChartsOption,
@@ -1277,16 +1264,6 @@ export function attachActiveAxisTooltip(
     );
   tooltipFormatterFactories.set(option, factory);
   return factory(null);
-}
-
-/**
- * Creates a stacked bar tooltip formatter that omits zero-valued series,
- * sorts non-zero items descending, and displays a bar Total footer row.
- */
-export function createStackedTooltipFormatter(
-  opts: StackedTooltipOptions
-): (params: unknown) => string {
-  return createAxisTooltipFormatter(opts, true);
 }
 
 function createAxisTooltipFormatter(

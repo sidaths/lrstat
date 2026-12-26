@@ -17,6 +17,7 @@ const canon = 'Canon 50mm';
 const zoom = '24.0-70.0 mm f/2.8';
 const tamron = 'TAMRON SP 24-70mm F2.8 Di VC USD A007N';
 let engine: DuckDbEngine;
+let rawValueAudit: Awaited<ReturnType<typeof openAnalyticsCatalog>>['rawValueAudit'];
 
 beforeAll(async () => {
   const encoder = createPhotoArrowAccumulator();
@@ -38,6 +39,7 @@ beforeAll(async () => {
   });
   const catalog = await openAnalyticsCatalog(encoder.finish());
   engine = catalog.engine;
+  rawValueAudit = catalog.rawValueAudit;
   return catalog.close;
 });
 
@@ -116,10 +118,10 @@ it('validates an enabled Lens Brands formatting rule even when no brand would ma
   const invalid = { id: 'future', enabled: false, pattern: '(?=FutureBrand)', replacement: 'Other' };
   rules.lensBrand.postRegexes = [invalid];
   await engine.applyCleanupRules(rules);
-  const current = await engine.queryRawValueAudit('lensBrand');
+  const current = rawValueAudit('lensBrand');
   invalid.enabled = true;
   await expect(engine.applyCleanupRules(rules)).rejects.toThrow(/lens brand.*pattern.*FutureBrand/i);
-  expect(await engine.queryRawValueAudit('lensBrand')).toEqual(current);
+  expect(rawValueAudit('lensBrand')).toEqual(current);
 });
 
 it('keeps reference suggestions when the observed maker has a different display label', async () => {
