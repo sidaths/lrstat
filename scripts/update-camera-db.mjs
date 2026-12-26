@@ -110,13 +110,16 @@ export function normalizeCameraKey(name) {
     .replace(/[^a-z0-9]+/g, '');
 }
 
+const XML_ENTITIES = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&apos;': "'",
+};
+
 function unescapeXml(str) {
-  return str
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+  return str.replace(/&(?:amp|lt|gt|quot|apos);/g, entity => XML_ENTITIES[entity]);
 }
 
 function readTarString(buf, start, len) {

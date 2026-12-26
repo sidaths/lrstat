@@ -7,6 +7,7 @@ import { parseLensSpecsFromName, readTeleconverter } from '../src/lib/lensSpecsP
 import {
   LENSFUN_TAR_URL, cleanMount, extractTarFiles, fetchBuffer, parseTagValues,
 } from './update-camera-db.mjs';
+import { lensXmlBlocks } from './lens-xml.mjs';
 
 const archive = process.argv[2]
   ? fs.readFileSync(process.argv[2]) : await fetchBuffer(LENSFUN_TAR_URL, 'lensfun');
@@ -73,9 +74,7 @@ const focalFromXml = new Set();
 const maxApFromName = new Set();
 for (const file of extractTarFiles(tar, name => /\/data\/db\/[^/]+\.xml$/.test(name))) {
   const category = file.name.split('/').pop().split('-')[0];
-  const xml = file.content.replace(/<!--[\s\S]*?-->/g, '');
-  for (const [, rawBlock] of xml.matchAll(/<lens\b[^>]*>([\s\S]*?)<\/lens>/gi)) {
-    const block = rawBlock.replace(/<calibration\b[^>]*>[\s\S]*?<\/calibration>/gi, '');
+  for (const block of lensXmlBlocks(file.content, file.name)) {
     const maker = parseTagValues(block, 'maker').all[0];
     const brand = makers.get(maker) ?? maker;
     const { all: [model], en: [english] } = parseTagValues(block, 'model');
