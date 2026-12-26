@@ -1452,6 +1452,27 @@ test('chart screenshots wait for the whole line to render', async t => {
   assert.match(file.suggestedFilename(), /\.png$/);
 });
 
+test('oversized PNG legends report a limit and export after narrowing the breakdown', async t => {
+  const route = '#/explorer?e.type=stacked_bar&e.x=year&e.by=city&e.top=';
+  const page = await openApp(t, `${route}50`, { viewport: { width: 390, height: 844 } });
+  const cities = Array.from({ length: 50 }, (_, i) => `${'The farthest destination on the map '.repeat(18)}${i + 1}`);
+  await selectFile(page, snapshot('Large breakdown.lrstat', cities.length, {
+    city: cities,
+    capture_time: cities.map(() => '2024-01-01T12:00:00'),
+    is_video: cities.map(() => false),
+    is_virtual_copy: cities.map(() => false),
+  }));
+  const png = page.getByTitle('Save chart screenshot (PNG)');
+  const pager = page.getByRole('button', { name: 'Next legend page' });
+  await pager.waitFor();
+  await png.click();
+  await page.getByText(/This chart is too large to save as PNG/).waitFor({ timeout: 5000 });
+  await page.evaluate(hash => { location.hash = hash; }, `${route}5`);
+  await page.getByText(/This chart is too large to save as PNG/).waitFor({ state: 'hidden' });
+  const [file] = await Promise.all([page.waitForEvent('download'), png.click()]);
+  assert.equal((await readFile(await file.path())).subarray(1, 4).toString(), 'PNG');
+});
+
 test('Explorer separates literal Other from the remainder in the chart, table and CSV', async t => {
   const route = 'e.x=year&e.by=keyword&e.m=pct&e.top=2';
   const chartRoute = `#/explorer?e.type=stacked_bar_100&${route}`;

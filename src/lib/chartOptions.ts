@@ -391,7 +391,8 @@ export function computeLegendLayout(names: string[], containerWidth = 640): Lege
     return { mode: 'single', rows: 1, bottomPadding: 46, pages: [[names]] };
   }
 
-  const twoRow = splitIntoTwoBalancedRows(names, itemWidths, maxRowWidth, itemGap);
+  const twoRow = totalWidth <= 2 * maxRowWidth + itemGap
+    ? splitIntoTwoBalancedRows(names, itemWidths, maxRowWidth, itemGap) : null;
   if (twoRow) {
     return {
       mode: 'two-row',
@@ -726,6 +727,60 @@ export function applyResponsiveLegend(
   selected?: Record<string, boolean>
 ): EChartsOption {
   return resolveResponsiveLegend(option, containerWidth, page, selected).option;
+}
+
+/** Reuse the interactive row widths while giving every row its own space. */
+export function buildFullLegendExport(
+  option: EChartsOption,
+  width: number,
+  height: number,
+  selected: Record<string, boolean>,
+  previousMedian: string | null,
+): { option: EChartsOption; height: number } | undefined {
+  const names = extractLegendNames(option);
+  const layout = computeLegendLayout(names, width);
+  const maxTextWidth = width - 56;
+  if (layout.mode !== 'paged' && !names.some(name => measureChartTextWidth(name) > maxTextWidth)) return;
+  const resolved = resolveResponsiveLegend(option, width, 0, selected, previousMedian).option;
+  const baseLegend = Array.isArray(resolved.legend) ? resolved.legend[0] : resolved.legend;
+  let legendHeight = 0;
+  const legend = layout.pages.flat().reverse().map(data => {
+    const labels = new Map(data.map(name => [name, wrapLegendLabel(name, maxTextWidth)]));
+    const bottom = legendHeight;
+    legendHeight += 24 + 16 * Math.max(0, ...Array.from(labels.values(), lines => lines.length - 1));
+    return {
+      ...baseLegend, data, bottom, selectedMode: false as const,
+      textStyle: { ...baseLegend?.textStyle, lineHeight: 16 },
+      formatter: (name: string) => labels.get(name)?.join('\n') ?? name,
+    };
+  }).reverse();
+  const extra = Math.max(0, legendHeight - layout.rows * 24);
+  const grid = resolved.grid;
+  const series = Array.isArray(resolved.series) ? resolved.series : [resolved.series];
+  return {
+    height: height + extra,
+    option: {
+      ...resolved, animation: false, legend,
+      grid: grid && !Array.isArray(grid) && typeof grid.bottom === 'number'
+        ? { ...grid, bottom: grid.bottom + extra } : grid,
+      series: series.map(item => item?.type === 'pie' ? { ...item, bottom: extra } : item)
+        .filter(item => item !== undefined),
+    },
+  };
+}
+
+function wrapLegendLabel(name: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const character of name) {
+    if (line && measureChartTextWidth(line + character) > maxWidth) {
+      const space = line.lastIndexOf(' ');
+      lines.push(space > 0 ? line.slice(0, space) : line);
+      line = space > 0 ? line.slice(space + 1) : '';
+    }
+    line += line || character !== ' ' ? character : '';
+  }
+  return [...lines, line];
 }
 
 const HEATMAP_LEFT_OVERHEAD = 16;

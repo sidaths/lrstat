@@ -6,6 +6,7 @@ import {
   buildActiveLegendPatch,
   buildActiveMedianPatch,
   buildActiveTooltipPatch,
+  buildFullLegendExport,
   buildHeatmapEChartOption,
   buildSeriesOption,
   createSeriesColorResolver,
@@ -70,6 +71,8 @@ export interface EChartCardProps {
 }
 
 const inactiveBarFilter = { canSelect: () => false, select: () => {} };
+const MAX_PNG_PIXELS = 16_000_000;
+const MAX_PNG_EDGE = 8192;
 
 export function buildExplorerCardOptions(
   config: Parameters<typeof buildSeriesOption>[0],
@@ -154,6 +157,7 @@ export function EChartCard({
   const appliedOptionRef = useRef<EChartsOption | null>(null);
   const appliedResetKeyRef = useRef(optionResetKey);
   const [renderedOption, setRenderedOption] = useState<EChartsOption | null>(null);
+  const [pngError, setPngError] = useState<{ option: EChartsOption; message: string }>();
   const barFilterRef = useRef(barFilter);
   // The previous plot can still be on the canvas during an option change.
   barFilterRef.current = option === renderedOption ? barFilter : barFilter && inactiveBarFilter;
@@ -661,17 +665,42 @@ export function EChartCard({
   };
 
   const handleDownloadPng = () => {
-    const url = chartRef.current?.getDataURL({
-      type: 'png',
+    const chart = chartRef.current;
+    if (!chart) return;
+    const exportSettings = {
+      type: 'png' as const,
       pixelRatio: 2,
       backgroundColor: getComputedStyle(hostRef.current ?? document.documentElement)
         .getPropertyValue('--bg-surface').trim() || '#151922',
-    });
-    if (!url) return;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
-    a.click();
+    };
+    const width = chart.getWidth();
+    const fullLegend = buildFullLegendExport(
+      optionRef.current, width, chart.getHeight(), legendSelectedRef.current, lastMedianSeriesRef.current,
+    );
+    const pixelWidth = width * exportSettings.pixelRatio;
+    const pixelHeight = (fullLegend?.height ?? chart.getHeight()) * exportSettings.pixelRatio;
+    if (pixelWidth > MAX_PNG_EDGE || pixelHeight > MAX_PNG_EDGE || pixelWidth * pixelHeight > MAX_PNG_PIXELS) {
+      setPngError({ option, message: 'This chart is too large to save as PNG. Use fewer series or categories in Chart Explorer.' });
+      return;
+    }
+    let exportChart: ECharts | undefined;
+    try {
+      if (fullLegend) {
+        exportChart = echarts.init(document.createElement('div'), undefined, { width, height: fullLegend.height });
+        exportChart.setOption(fullLegend.option);
+      }
+      const url = (exportChart ?? chart).getDataURL(exportSettings);
+      if (!url?.startsWith('data:image/png')) throw new Error('PNG rendering failed');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+      a.click();
+      setPngError(undefined);
+    } catch {
+      setPngError({ option, message: 'Could not save this chart as PNG. Try fewer series or categories in Chart Explorer.' });
+    } finally {
+      exportChart?.dispose();
+    }
   };
 
   const blockSize = bare ? (isFullscreen ? '100%' : height || '100%') : isFullscreen ? undefined : height;
@@ -761,6 +790,7 @@ export function EChartCard({
         }
       />
 
+      {pngError?.option === option && <p className="card-subtitle" role="status">{pngError.message}</p>}
       {content}
       {legendPager}
       {isFullscreen && renderDataTable?.(true)}
