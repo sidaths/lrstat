@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyResponsiveHeatmapGrid,
+  applyResponsiveHorizontalGrid,
   applyResponsiveLegend,
   buildActiveLegendPatch,
   buildActiveMedianPatch,
@@ -912,6 +913,32 @@ describe('chartOptions theming', () => {
       'dark'
     );
     expect(applyResponsiveHeatmapGrid(barOpt, 320)).toBe(barOpt);
+  });
+
+  it('keeps shared-prefix and shared-suffix labels distinct and widens the axis on large plots', () => {
+    const cities = [
+      'An unusually long shared city name in the Highlands West with an equally long suffix',
+      'An unusually long shared city name in the Highlands East with an equally long suffix',
+      'An unusually long shared lens name 24–70mm G Mark I',
+      'An unusually long shared lens name 24–70mm G Mark II',
+    ];
+    const config = { chartType: 'hbar', metric: 'count' } as const;
+    const option = buildSeriesOption(config, cities.map(x_val => ({
+      x_val, series_val: 'Total', row_count: 1, metric_val: 1,
+    })), 'light');
+    const responsive = (width: number) => applyResponsiveHorizontalGrid(option, width) as {
+      grid: { left: number };
+      yAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } };
+    };
+    const narrow = responsive(380);
+    const formatted = cities.map(narrow.yAxis.axisLabel.formatter);
+    expect(new Set(formatted).size).toBe(cities.length);
+    expect(formatted[0]).toContain('West');
+    expect(formatted[1]).toContain('East');
+    expect(formatted[2]).toMatch(/ I$/);
+    expect(formatted[3]).toMatch(/ II$/);
+    expect(narrow.yAxis.data).toEqual([...cities].reverse());
+    expect(responsive(1280).grid.left).toBeGreaterThan(narrow.grid.left);
   });
 
   it('places exact local clock medians on sparse and reversed hourly axes', () => {

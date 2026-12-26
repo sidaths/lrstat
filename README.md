@@ -297,6 +297,14 @@ On touch devices, swipe through the embedded map to scroll the page. Use
 two fingers to move a MapLibre map, or open the map in full screen to pan
 with one finger. The map controls also provide zoom and reset.
 
+Explorer and saved cards plot up to 40 doughnut slices. Heatmaps plot up to
+120 columns and 48 rows, with up to 3,000 row and column intersections. When
+a plot exceeds those limits, choose a smaller category list or narrower
+filters. Explorer's table and CSV keep the full query result. Chart PNGs can
+include legend entries from every page, with hidden series still hidden in
+the plot. For a PNG that exceeds the image size limit, reduce the category or
+series count in Explorer.
+
 Choose **Scatter Plot** to compare two metrics for each group. Try
 **Crop Aggressiveness by Lens** in Develop or Quick Presets. Lenses at
 the lower right are cropped frequently and retain less of the frame.

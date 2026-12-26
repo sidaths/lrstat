@@ -658,6 +658,8 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
+Changing a chart to Doughnut carries over the primary category limit and sort when the chart has an explicit category choice. Otherwise, it starts with the ten largest categories and groups the rest in Other. Category limits also work for fixed axes in a doughnut. Turn off **Group remaining categories in Other** to show only the selected categories. The legend, table and CSV use a distinct remainder label if the data already contain a category named Other. The remainder adds unrounded amounts of the displayed metric and preserves the count unit. For example, a photo with two omitted keywords contributes two keyword assignments. Existing doughnuts keep their saved selection.
+
 Choose the primary categories before ranking breakdown series. With cities
 on X and cameras in the breakdown, **All** ranks cameras across all matching
 cities. Select three cities and the series ranking, remainder and medians
@@ -806,6 +808,8 @@ may be smaller than the sum of the underlying counts.
 Month of Year, Focal Length (35mm) and Aperture Bucket retain their full
 axis order in dashboards, Explorer and saved cards. Empty buckets reserve
 space in the chart. Table and CSV rows describe cells with matching entries.
+A rendering limit checks both axes and their product, including empty
+intersections. The limit leaves query rows, summary counts and CSV intact.
 
 Each cell has a metric and a separate row count. For two entries at ISO 100
 and 300, the table and CSV must show an average of 200 and a count of 2.
@@ -818,6 +822,14 @@ the filters and Hide Unknown setting. This makes each percentage a share of
 the displayed grid. Rounding to two decimals may leave a small difference
 from 100%. On keyword and collection axes a photo can contribute to several
 cells, so these shares describe memberships.
+
+Each Explorer heatmap axis can show All categories or the first N in its own sort order. Frequency uses the observation counts across the full filtered grid. Metric order recomputes the measurement over those observations for each category, including rates, medians and distinct counts. For example, rank cameras by the median ISO of all their observations even when the other axis displays only the newest month. Membership axes account for every observed pair. Ties use the dimension’s natural ascending order, then the original label.
+
+The two limits intersect after ranking. An empty row or column remains visible if it earned its place on the axis, and the table and CSV list only populated intersections, including groups with missing measurements. Shares use the combined count in cells retained by both axes. An unlimited axis in dimension order keeps its standard empty buckets. Older heatmaps had no active axis limits, so an old link or saved card opens with All on both axes.
+
+When a heatmap or doughnut exceeds its plot limits, Explorer continues to offer the full result in its table and CSV. The suggested reduction applies only when selected. It limits large heatmap axes to 24 columns or 16 rows, keeping an existing axis sort where available. It limits a doughnut to the ten largest groups plus Other. Browser Back restores the previous selection.
+
+Long horizontal charts in Explorer and saved cards show 24 rows at a time. The row controls show which part of the chart is visible and move by a page. The last window stays full and can overlap the preceding page. Drag the chart’s scrollbar or focus the plot and use the arrow, Page Up, Page Down, Home and End keys to move within the result. The table and CSV retain the full selected result. Heatmap and horizontal axes shorten long labels in the middle or show the part that distinguishes otherwise identical labels. Wider plots, including fullscreen, give those labels more room. Tooltips, tables and CSV retain the full labels.
 
 ## How to verify changes
 

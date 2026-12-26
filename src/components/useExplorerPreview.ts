@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { activityDateSummary } from '../lib/dateFilters';
-import { formatChartDataSummary } from '../lib/chartOptions';
+import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
+import { hasAlphabeticOrder } from '../lib/explorerOptions';
 import { ACTIVITIES, eventType, isActivityMetric } from '../lib/metrics';
-import { isMapChart } from '../lib/explorerRules';
+import { canLimitExplorerCategories, isMapChart, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { buildScatterOption, hasScatterPoint, scatterSummary } from '../lib/scatter';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { buildExplorerCardOptions } from './EChart';
@@ -68,31 +69,65 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
   if (empty && config.xDim === 'nonzero_compensation_thirds') return 'No recorded readings outside the zero bin.';
 }
 
+function suggestPlotLimit(config: ExplorerChartConfig, columns: number, rows: number) {
+  if (config.chartType === 'pie' && canLimitExplorerCategories(config)) {
+    const patch: Partial<ExplorerChartConfig> = {
+      ...(usesSeparateExplorerCategoryLimit(config)
+        ? { xTopN: 10, xTopMode: undefined } : { topN: 10, topMode: 'count' }),
+      sortOrder: 'metric_desc', pieRemainder: true,
+    };
+    return { label: 'Show Top 10 + Other', patch };
+  }
+  if (config.chartType === 'heatmap') {
+    const patch: Partial<ExplorerChartConfig> = {};
+    const limits: string[] = [];
+    if (columns > 24) {
+      patch.heatmapXLimit = 24;
+      patch.heatmapXOrder = config.heatmapXOrder ?? (hasAlphabeticOrder(config.xDim) ? 'frequency_desc' : undefined);
+      limits.push('24 columns');
+    }
+    if (rows > 16) {
+      patch.heatmapYLimit = 16;
+      patch.heatmapYOrder = config.heatmapYOrder ?? (hasAlphabeticOrder(config.yDim) ? 'frequency_desc' : undefined);
+      limits.push('16 rows');
+    }
+    return { label: `Show up to ${limits.join(' and ')}`, patch };
+  }
+}
+
 // Preview and saved cards must agree about which groups are plotted.
 // Keep map rendering in the map card so changing modes preserves its camera.
 export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme, failureMessage?: string) {
   const calendar = config.chartType === 'calendar';
   const data = useExplorerData(config, filters, !calendar, failureMessage);
-  const { displayConfig, rows, heatCells, issue, limitNote, pagination, loading } = data;
+  const { displayConfig, rows, heatCells, heatmap, issue, limitNote, pagination, loading } = data;
   const { media } = filters;
   const scatter = config.chartType === 'scatter';
   const table = config.chartType === 'table' || (scatter && config.scatterView === 'table');
   const map = isMapChart(config.chartType);
-  const option = useMemo(() => {
-    if (issue || table || map || calendar) return {};
-    if (scatter) return buildScatterOption(displayConfig, rows, theme, media);
-    return buildExplorerCardOptions({ ...displayConfig, media }, rows, heatCells, theme).option;
-  }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter, calendar]);
+  const axes = useMemo(() => heatmap && heatmapDisplayAxes(displayConfig, heatmap), [displayConfig, heatmap]);
+  const { option, emptyMessage: plotMessage, plotLimit } = useMemo(() => {
+    if (issue || table || map || calendar) return { option: {} };
+    if (scatter) return { option: buildScatterOption(displayConfig, rows, theme, media) };
+    return buildExplorerCardOptions({ ...displayConfig, media, scrollLongBars: true }, rows, heatCells, theme, axes);
+  }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter, calendar, axes]);
 
-  const empty = config.chartType === 'heatmap' ? !heatCells.length : !rows.length;
+  const emptyIntersection = heatmap && heatmap.xs.length > 0 && heatmap.ys.length > 0 && !heatCells.length;
+  const empty = config.chartType === 'heatmap' ? !heatCells.length && !emptyIntersection : !rows.length;
   const measurements = config.chartType === 'heatmap' ? heatCells : rows;
-  const emptyMessage = issue ?? (loading ? undefined
+  const emptyMessage = issue ?? plotMessage ?? (loading ? undefined
     : measurementMessage(config, empty, measurements.every(row => row.metric_val === null))
       ?? (empty ? 'No matching data'
         : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
-  const note = measurementNote(config, filters);
+  const note = [
+    measurementNote(config, filters),
+    heatmap && config.metric === 'pct' ? 'Shares use the counts in cells retained by both axes' : undefined,
+    emptyIntersection ? 'The selected X and Y categories have no matching cells' : undefined,
+    'dataZoom' in option && option.dataZoom ? 'Browse the bars with the row controls, scrollbar or arrow keys' : undefined,
+  ].filter(Boolean).join(' · ');
   const summary = scatter ? scatterSummary(config, rows, media)
     : table ? `${pagination.total.toLocaleString()} rows` + (isActivityMetric(config.metric) ? ` · ${note}` : '')
-    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote + (note ? ` · ${note}` : '');
-  return { ...data, scatter, table, map, calendar, option, summary, emptyMessage, measurementNote: note };
+    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes) + limitNote + (note ? ` · ${note}` : '');
+  const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);
+  return { ...data, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note };
 }

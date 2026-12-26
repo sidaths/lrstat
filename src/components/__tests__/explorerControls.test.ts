@@ -49,6 +49,33 @@ describe('Explorer compatibility', () => {
     expect(html).toMatch(/<button[^>]*disabled[^>]*aria-label="Download underlying data as CSV"/);
   });
 
+  it('keeps a large doughnut out of the renderer without reducing its data', () => {
+    const config = { chartType: 'pie', xDim: 'city', metric: 'count' } as const;
+    const rows = Array.from({ length: 1256 }, (_, i) => ({
+      x_val: `City ${i + 1}`, series_val: 'Total', metric_val: i + 1, row_count: i + 1,
+    }));
+    expect(buildExplorerCardOptions(config, rows, [], 'light')).toMatchObject({
+      option: {}, emptyMessage: expect.stringMatching(/1,256 slices.*40 or fewer.*CSV/),
+    });
+    expect(rows).toHaveLength(1256);
+    expect(buildExplorerCardOptions(config, rows.slice(0, 40), [], 'light').option.series).toHaveLength(1);
+  });
+
+  it('checks both heatmap axes and their full matrix even when most cells are empty', () => {
+    const config = { chartType: 'heatmap', xDim: 'city', yDim: 'lens', metric: 'count' } as const;
+    const cells = (columns: number, rows: number) => Array.from({ length: columns }, (_, i) => ({
+      x_val: `City ${i + 1}`, y_val: `Lens ${i % rows + 1}`, metric_val: i + 1,
+    }));
+    for (const [columns, rows] of [[1254, 12], [50, 49], [120, 48]]) {
+      const data = cells(columns, rows);
+      expect(buildExplorerCardOptions(config, [], data, 'dark')).toMatchObject({
+        option: {}, emptyMessage: expect.stringContaining(`${columns.toLocaleString()} columns × ${rows} rows`),
+      });
+      expect(data).toHaveLength(columns);
+    }
+    expect(buildExplorerCardOptions(config, [], cells(120, 25), 'dark').option.series).toHaveLength(1);
+  });
+
   it.each([
     ['pick_rate', 'Pick Rate (%)'], ['rated_3_plus_rate', 'Rated 3★ or Higher (%)'],
   ] as const)('names %s in Explorer and treats it as a rate', (metric, label) => {

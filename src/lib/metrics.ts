@@ -13,6 +13,7 @@ type MetricDefinition = {
   compactLabel?: string;
   unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
   aggregateSql: string;
+  rankSql?: string;
   rowCountSql?: string;
   eligibleCountSql?: string;
   decimalPlaces?: number;
@@ -39,6 +40,7 @@ function rate(key: CullingRate): MetricDefinition {
   return {
     label: `${title} (%)`, kind: 'rate', unit: '%', inputs: [column],
     aggregateSql: percentageSql(countSql, 'COUNT(*)'),
+    rankSql: `${countSql}::DOUBLE / NULLIF(COUNT(*), 0)`,
   };
 }
 
@@ -163,6 +165,7 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   recorded_export_rate: {
     label: 'Recorded Export Rate (%)', kind: 'rate', unit: '%', inputs: ['recorded_export'],
     aggregateSql: percentageSql(recordedExports, 'COUNT(recorded_export)'),
+    rankSql: `${recordedExports}::DOUBLE / NULLIF(COUNT(recorded_export), 0)`,
     eligibleCountSql: `CASE WHEN COUNT(recorded_export) > 0 THEN ${recordedExports} END`,
   },
   median_edit_seconds_60: estimatedEditTime(60),
@@ -171,6 +174,7 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   edited_rate: {
     label: 'Edited Rate (%)', kind: 'rate', unit: '%', inputs: ['is_edited'],
     aggregateSql: percentageSql('COUNT(*) FILTER (WHERE is_edited)', 'COUNT(*)'),
+    rankSql: 'COUNT(*) FILTER (WHERE is_edited)::DOUBLE / NULLIF(COUNT(*), 0)',
   },
   avg_iso: {
     label: 'Average ISO', kind: 'measurement', unit: 'ISO',

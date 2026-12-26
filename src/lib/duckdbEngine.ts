@@ -23,6 +23,7 @@ import {
   buildGpsBoundsClause,
   buildGpsPresenceSql,
   buildHeatmapQuery,
+  buildExplorerHeatmapQuery,
   buildLensBrandNamesSql,
   buildLensContextSql,
   buildLensFacetOptionsSql,
@@ -373,7 +374,7 @@ interface ExplorerSqlRow extends Omit<ExplorerRow, 'series_val' | 'series_is_rem
 function explorerRow(row: ExplorerSqlRow): ExplorerRow {
   const result: ExplorerRow = {
     x_val: String(row.x_val ?? 'Unknown'),
-    series_val: String(row.remainder_label ?? row.series_val ?? 'Total'),
+    series_val: String(row.series_val ?? row.remainder_label ?? 'Total'),
     ...(row.remainder_label == null ? {} : { series_is_remainder: true }),
     metric_val: row.metric_val === null ? null : Number(row.metric_val),
     ...(row.x_median === undefined ? {} : { x_median: row.x_median === null ? null : Number(row.x_median) }),
@@ -396,6 +397,21 @@ export interface HeatmapCell extends Partial<PopulationCounts> {
 
 export interface HeatmapResult extends HeatmapCell {
   row_count: number;
+}
+
+export interface HeatmapGrid {
+  cells: HeatmapResult[];
+  xs: string[];
+  ys: string[];
+}
+
+function heatmapCell(row: HeatmapResult): HeatmapResult {
+  return {
+    x_val: String(row.x_val ?? 'Unknown'),
+    y_val: String(row.y_val ?? 'Unknown'),
+    metric_val: row.metric_val === null ? null : Number(row.metric_val),
+    ...populationCounts(row),
+  };
 }
 
 export interface ParameterAverageRow {
@@ -1885,12 +1901,31 @@ export class DuckDbEngine {
     this.checkActivitySource({ metric, xDim, breakdownDim: yDim, ...tools });
     const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown, developTool, range);
     const rows = await this.runRows<HeatmapResult>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
-    return rows.map((r) => ({
-      x_val: String(r.x_val ?? 'Unknown'),
-      y_val: String(r.y_val ?? 'Unknown'),
-      metric_val: r.metric_val === null ? null : Number(r.metric_val),
-      ...populationCounts(r),
-    }));
+    return rows.map(heatmapCell);
+  }
+
+  async queryExplorerHeatmap(config: ExplorerChartConfig, filters: GlobalFilters): Promise<HeatmapGrid> {
+    const grid: HeatmapGrid = { cells: [], xs: [], ys: [] };
+    if (!this.hasData) return grid;
+    const { xDim, yDim, metric } = config;
+    this.checkActivitySource({ ...config, breakdownDim: yDim });
+    const rows = await this.runRows<HeatmapResult & { kind: number; y_position: number | bigint }>(
+      buildExplorerHeatmapQuery(config, filters), `heatmap:${xDim}×${yDim}:${metric}`,
+    );
+    // A grid ordered only by its dimensions has no standalone axis rows.
+    // In that case every selected label occurs in at least one cell.
+    if (rows[0]?.kind === 2) {
+      grid.cells = rows.map(heatmapCell);
+      grid.xs = [...new Set(grid.cells.map(cell => cell.x_val))];
+      for (const row of rows) grid.ys[Number(row.y_position) - 1] = row.y_val;
+      return grid;
+    }
+    for (const row of rows) {
+      if (row.kind === 0) grid.xs.push(row.x_val);
+      else if (row.kind === 1) grid.ys.push(row.y_val);
+      else grid.cells.push(heatmapCell(row));
+    }
+    return grid;
   }
 
   async queryParameterAverages(filters: GlobalFilters): Promise<ParameterAverageRow[]> {

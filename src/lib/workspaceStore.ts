@@ -21,7 +21,7 @@ import {
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { validDevelopTool, validDevelopTools } from './developToolSelection';
-import { normalizeExplorerView, SERIES_ORDERS, validCalendarBreakdown, validGroupSize } from './explorerRules';
+import { normalizeExplorerView, SERIES_ORDERS, validCalendarBreakdown, validGroupSize, validHeatmapLimit } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
@@ -122,10 +122,15 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
       && (config.scatterView === undefined || config.scatterView === 'table' || config.scatterView === 'plot')
       && config.topMode !== 'percentile'))
     && (config.seriesOrder === undefined || SERIES_ORDERS.includes(config.seriesOrder))
+    && (config.heatmapXLimit === undefined || validHeatmapLimit(config.heatmapXLimit))
+    && (config.heatmapYLimit === undefined || validHeatmapLimit(config.heatmapYLimit))
+    && (config.heatmapXOrder === undefined || SORT_ORDERS.includes(config.heatmapXOrder))
+    && (config.heatmapYOrder === undefined || SORT_ORDERS.includes(config.heatmapYOrder))
     && (config.median === undefined || isMedianChoice(config, config.median))
     && typeof config.hideUnknown === 'boolean' && Number.isFinite(config.topN)
     && (config.showUnknownBreakdown === undefined || typeof config.showUnknownBreakdown === 'boolean')
     && (config.topMode === undefined || ['count', 'percentile', 'all'].includes(config.topMode))
+    && (config.pieRemainder === undefined || config.pieRemainder === true)
     && (config.topPercentile === undefined || Number.isFinite(config.topPercentile))
     && (config.xTopN === undefined || Number.isFinite(config.xTopN))
     && (config.xTopMode === undefined || config.xTopMode === 'count' || config.xTopMode === 'percentile')

@@ -1,6 +1,6 @@
 import type { ActivityType, ChartKind, ExplorerChartConfig } from '../types/photo';
-import { CHART_TYPE_GROUPS } from './explorerOptions';
-import { chartIssue, editExplorer, metricIssue } from './explorerRules';
+import { CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
+import { canLimitExplorerCategories, chartIssue, editExplorer, metricIssue, usesSeparateExplorerCategoryLimit } from './explorerRules';
 import { ACTIVITIES, eventType } from './metrics';
 
 export function explorerSubject(config: ExplorerChartConfig): ActivityType {
@@ -36,6 +36,28 @@ export function explorerChartTypeGroups(config: ExplorerChartConfig) {
 
 export function editExplorerChartType(config: ExplorerChartConfig, chartType: ChartKind) {
   const next = editExplorer(config, { chartType });
+  if (chartType === 'pie' && config.chartType !== 'pie' && canLimitExplorerCategories(next)) {
+    const separateBefore = usesSeparateExplorerCategoryLimit(config);
+    const separateAfter = usesSeparateExplorerCategoryLimit(next);
+    const choseCategoryLimit = canLimitExplorerCategories(config) && (separateBefore
+      ? config.xTopN !== undefined || config.xTopMode === 'percentile'
+      : config.topMode !== undefined || config.topN !== DEFAULT_EXPLORER_CONFIG.topN);
+    if (choseCategoryLimit) {
+      // editExplorer already carries the primary limit out of a breakdown.
+      // Scatter limits need moving into xTop for a doughnut on a fixed axis.
+      if (separateBefore || !separateAfter) return next;
+      return editExplorer(next, {
+        xTopN: config.topMode === 'all' || config.topMode === 'percentile' ? undefined : config.topN,
+        xTopMode: config.topMode === 'percentile' ? 'percentile' : undefined,
+        xTopPercentile: config.topPercentile,
+      });
+    }
+    return editExplorer(next, {
+      ...(separateAfter
+        ? { xTopN: 10, xTopMode: undefined } : { topN: 10, topMode: 'count' }),
+      sortOrder: 'metric_desc', pieRemainder: true,
+    });
+  }
   if (chartType === 'heatmap' && next.xDim === next.yDim) {
     return editExplorer(next, { yDim: next.xDim === 'month' ? 'hour' : 'month' });
   }

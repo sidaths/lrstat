@@ -1855,16 +1855,63 @@ test('Explorer preserves primary limits across controls and keyboard gestures', 
     await page.locator('#exp-' + id).click();
     await page.getByRole('option', { name, exact: true }).click();
   };
-  for (const [xtop, top] of [['3', '3'], ['70p', '70p'], [null, 'all']]) {
+  for (const [xtop, top] of [['3', '3'], ['70p', '70p'], [null, null]]) {
     const params = new URLSearchParams(url.split('?')[1]);
     params.set('e.top', '6');
+    params.set('e.sort', 'dim_desc');
     if (xtop) params.set('e.xtop', xtop);
     else params.delete('e.xtop');
     await page.goto(origin + '/#/explorer?' + params);
     await choose('chart-type', 'Donut / Pie');
+    await waitLimit('e.type', 'pie');
     await waitLimit('e.top', top);
     await waitLimit('e.xtop', null);
+    await waitLimit('e.other', xtop ? null : '1');
+    await waitLimit('e.sort', xtop ? 'dim_desc' : 'metric_desc');
+    if (!xtop) {
+      assert.equal(await page.locator('#exp-topn').inputValue(), '10');
+    }
   }
+
+  await page.goto(origin + '/#/explorer?sample=1&e.type=bar&e.x=camera&e.by=none&e.top=6');
+  await button(page.getByRole('group', { name: 'Category limit mode' }), 'All').click();
+  await waitLimit('e.top', 'all');
+  await choose('chart-type', 'Donut / Pie');
+  await waitLimit('e.type', 'pie');
+  await waitLimit('e.top', 'all');
+  await waitLimit('e.other', null);
+});
+
+test('Doughnut defaults apply on first use and keep a year limit chosen in Explorer', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const waitForField = (key, value) => page.waitForFunction(([key, value]) =>
+    new URLSearchParams(location.hash.split('?')[1]).get(key) === value, [key, value]);
+  const switchToPie = async () => {
+    await button(page, 'Chart Type').click();
+    await page.getByRole('option', { name: 'Donut / Pie', exact: true }).click();
+    await waitForField('e.type', 'pie');
+  };
+
+  await switchToPie();
+  await waitForField('e.xtop', '10');
+  await waitForField('e.other', '1');
+  await waitForField('e.sort', 'metric_desc');
+  await page.getByRole('checkbox', { name: 'Group remaining categories in Other', checked: true }).waitFor();
+  await page.goBack();
+  await waitForField('e.other', null);
+
+  await button(page.getByRole('group', { name: 'Category limit mode' }), 'Top N').click();
+  const years = page.locator('#exp-x-topn');
+  await years.press('Home');
+  await waitForField('e.xtop', '1');
+  await years.press('ArrowRight');
+  await waitForField('e.xtop', '2');
+  await years.press('ArrowRight');
+  await waitForField('e.xtop', '3');
+  await switchToPie();
+  await waitForField('e.xtop', '3');
+  await waitForField('e.other', null);
+  await waitForField('e.sort', null);
 });
 
 test('Gear primary clicks, 100% links and saved charts keep the same selection', async t => {

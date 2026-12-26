@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest';
-import { DEFAULT_VIEW_LABELS } from '../chartViews';
+import { DEFAULT_VIEW_LABELS, selectChartView } from '../chartViews';
 import {
   createNavigation, explorerPanelKey, filterKey, formatHash, formatViewLinkHash,
   parseUrlState, readSelectionFilters, type NavigationState,
 } from '../urlState';
-import { chartIssue, configureExplorer } from '../explorerRules';
+import { chartIssue, configureExplorer, editExplorer } from '../explorerRules';
+import { editExplorerChartType } from '../explorerSubjects';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 
 function roundTrip(hash: string) {
@@ -13,6 +14,68 @@ function roundTrip(hash: string) {
   expect(formatHash(state)).toBe(hash);
   return state;
 }
+
+it('keeps heatmap axis limits and sort order independent across named views and legacy links', () => {
+  const source = parseUrlState('#/explorer?e.type=heatmap&e.x=city&e.y=year&e.sort=metric_desc').state;
+  expect(source.explorer.heatmapXOrder).toBeUndefined();
+  expect(source.explorer.heatmapYLimit).toBeUndefined();
+  const state = createNavigation();
+  state.tab = 'explorer';
+  state.explorer = {
+    ...source.explorer, chartType: 'heatmap', xDim: 'city', yDim: 'year',
+    heatmapXLimit: 12, heatmapYLimit: 4, heatmapXOrder: 'metric_desc', heatmapYOrder: 'dim_desc',
+    viewSwitch: {
+      active: 0, labels: ['Popular cities', 'Recent models'],
+      alternates: [{ ...source.explorer, chartType: 'heatmap', xDim: 'camera', yDim: 'year', heatmapYLimit: 7 }],
+    },
+  };
+  const { explorer } = roundTrip(formatHash(state));
+  expect(explorer).toMatchObject({
+    heatmapXLimit: 12, heatmapYLimit: 4, heatmapXOrder: 'metric_desc', heatmapYOrder: 'dim_desc',
+  });
+  const alternate = selectChartView(explorer, 1);
+  expect(alternate.heatmapYLimit).toBe(7);
+  expect(alternate.heatmapXLimit).toBeUndefined();
+  expect(alternate.heatmapYOrder).toBeUndefined();
+});
+
+it('defaults new doughnuts to Top 10 and Other while keeping legacy limits', () => {
+  const legacy = roundTrip('#/explorer?e.type=pie&e.x=city&e.top=all');
+  expect(legacy.explorer.topMode).toBe('all');
+  expect(legacy.explorer.pieRemainder).toBeUndefined();
+  const source = roundTrip('#/explorer?e.type=bar&e.x=city&e.by=none');
+  const created = editExplorerChartType(source.explorer, 'pie');
+  const restored = roundTrip(formatHash({ ...legacy, explorer: created })).explorer;
+  expect(restored).toMatchObject({ topN: 10, pieRemainder: true, sortOrder: 'metric_desc' });
+  expect(restored.topMode).not.toBe('all');
+  const timeline = editExplorerChartType({ ...source.explorer, xDim: 'year_month' }, 'pie');
+  expect(timeline).toMatchObject({ xTopN: 10, pieRemainder: true, sortOrder: 'metric_desc' });
+  const olderTimeline = roundTrip('#/explorer?e.type=pie&e.x=year_month');
+  expect(olderTimeline.explorer.xTopN).toBeUndefined();
+  const fromMean = editExplorerChartType({ ...source.explorer, metric: 'avg_iso' }, 'pie');
+  expect(editExplorer(fromMean, { metric: 'count' })).toMatchObject({ topN: 10, pieRemainder: true });
+});
+
+it.each([
+  ['e.type=bar&e.x=camera&e.by=lens&e.top=6&e.xtop=3', { topN: 3 }],
+  ['e.type=bar&e.x=camera&e.by=lens&e.top=6&e.xtop=70p', { topMode: 'percentile', topPercentile: 70 }],
+  ['e.type=bar&e.x=city&e.by=none&e.top=all', { topMode: 'all' }],
+  ['e.type=bar&e.x=year&e.by=camera&e.xtop=3', { xTopN: 3 }],
+  ['e.type=scatter&e.x=year_month&e.top=3', { xTopN: 3 }],
+] as const)('retains an explicit doughnut source limit from %s', (fields, limit) => {
+  const { explorer } = parseUrlState('#/explorer?' + fields + '&e.sort=dim_desc').state;
+  const converted = editExplorerChartType(explorer, 'pie');
+  expect(converted).toMatchObject({ ...limit, sortOrder: 'dim_desc' });
+  expect(converted.pieRemainder).toBeUndefined();
+});
+
+it('keeps an explicitly chosen Top 10 as a limit without adding Other', () => {
+  const { explorer } = roundTrip('#/explorer?e.type=bar&e.x=city&e.by=none&e.top=all');
+  const chosen = editExplorer(explorer, { topMode: 'count' });
+  const converted = editExplorerChartType(chosen, 'pie');
+  expect(converted).toMatchObject({ topMode: 'count', topN: 10, sortOrder: 'dim_asc' });
+  expect(converted.pieRemainder).toBeUndefined();
+});
 
 it('uses only fragments and keeps the default overview clean', () => {
   expect(roundTrip('')).toEqual(createNavigation());

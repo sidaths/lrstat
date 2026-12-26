@@ -92,6 +92,33 @@ interface ExplorerViewProps {
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
 
+function HeatmapAxisControls({ axis, config, onChange }: {
+  axis: 'X' | 'Y';
+  config: ExplorerChartConfig;
+  onChange: (patch: Partial<ExplorerChartConfig>) => void;
+}) {
+  const orderKey = axis === 'X' ? 'heatmapXOrder' : 'heatmapYOrder';
+  const xDim = axis === 'X' ? config.xDim : config.yDim;
+  const id = `exp-heatmap-sort-${axis.toLowerCase()}`;
+  return (
+    <>
+      <ExplorerLimit config={config} target="categories" axis={axis} onChange={onChange} />
+      <div className="form-group explorer-setting-row">
+        <label htmlFor={id}>{axis} Axis Sort Order</label>
+        <SearchableSelectDropdown
+          id={id}
+          ariaLabel={`${axis} Axis Sort Order`}
+          groups={primaryOrderGroups({ ...config, xDim })}
+          value={config[orderKey] ?? 'dim_asc'}
+          searchPlaceholder="Search sort orders..."
+          popoverWidth={310}
+          onChange={order => onChange({ [orderKey]: order })}
+        />
+      </div>
+    </>
+  );
+}
+
 const SUBJECTS = {
   captures: { icon: Camera, detail: 'Catalog items by capture time. Explore camera settings, saved edits and editing effort.' },
   develop: { icon: SlidersHorizontal, detail: 'Recognized tool actions by edit time (UTC), excluding likely batches.' },
@@ -192,11 +219,11 @@ export function ExplorerView({
   const stack = stackScales(config);
   const scale = config.metric === 'count' || isActivityMetric(config.metric) ? stack : undefined;
   const {
-    queryConfig, displayConfig, rows, heatCells, issue, loading, pagination, limitNote,
-    scatter, table, map, calendar, option, summary, emptyMessage, measurementNote,
+    queryConfig, displayConfig, rows, heatCells, heatmap, issue, loading, pagination, limitNote,
+    scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote,
   } = useExplorerPreview(config, filters, theme);
-  const chartHeight = config.chartType === 'heatmap' && config.yDim === 'saved_develop_tool'
-    ? Math.max(440, 90 + 17 * new Set(heatCells.map(cell => cell.y_val)).size)
+  const chartHeight = !emptyMessage && config.chartType === 'heatmap' && config.yDim === 'saved_develop_tool'
+    ? Math.max(440, 90 + 17 * (heatmap?.ys.length ?? 0))
     : 440;
   const brands = duckdbEngine.gearBrands;
   const pointFilters = useMemo(() => explorerPointFilters(displayConfig, rows, filters, brands),
@@ -228,11 +255,11 @@ export function ExplorerView({
   );
 
   const metric = METRIC_DEFINITIONS[config.metric];
-  const heatmap = config.chartType === 'heatmap';
+  const isHeatmap = config.chartType === 'heatmap';
   const worldMap = config.chartType === 'world_map';
   const clusters = config.chartType === 'gps_clusters';
   const capabilities = duckdbEngine.activityCapabilities();
-  const primaryLabel = scatter ? 'Group by' : heatmap ? 'X Axis Dimension' : 'Primary Dimension';
+  const primaryLabel = scatter ? 'Group by' : isHeatmap ? 'X Axis Dimension' : 'Primary Dimension';
   const hasSeries = explorerLimitTarget(config) === 'series';
   const hasTools = duckdbEngine.hasDatedDevelopTools();
   const selectedTools = selectedDevelopTools(config);
@@ -637,7 +664,9 @@ export function ExplorerView({
                   )}
                   {scatter ? (
                     <ScatterRanking config={config} onChange={patch} />
-                  ) : !heatmap && (
+                  ) : isHeatmap ? (
+                    <HeatmapAxisControls axis="X" config={config} onChange={patch} />
+                  ) : (
                     <div className="form-group explorer-setting-row">
                       <label htmlFor="exp-sort">Sort Order</label>
                       <SearchableSelectDropdown
@@ -655,7 +684,7 @@ export function ExplorerView({
               )}
             </div>}
 
-            {heatmap ? (
+            {isHeatmap ? (
               <div className="explorer-field-group explorer-y" role="group" aria-label="Y Axis Dimension">
                 <div className="form-group">
                   <label htmlFor="exp-y-dim">Y Axis Dimension</label>
@@ -670,6 +699,7 @@ export function ExplorerView({
                     onChange={(yDim) => patch({ yDim })}
                   />
                 </div>
+                <HeatmapAxisControls axis="Y" config={config} onChange={patch} />
               </div>
             ) : supportsBreakdown(config.chartType) && (
               <div className="explorer-field-group explorer-breakdown" role="group" aria-label="Breakdown">
@@ -706,7 +736,7 @@ export function ExplorerView({
 
             {scatter ? (
               <ScatterControls config={config} media={filters.media} onChange={patch} />
-            ) : !clusters && !calendar && (subject === 'captures' || heatmap || worldMap || reference) &&
+            ) : !clusters && !calendar && (subject === 'captures' || isHeatmap || worldMap || reference) &&
             <div className="explorer-field-group explorer-metric" role="group"
               aria-label={subject === 'captures' ? 'Metric' : 'Chart reference'}>
               {subject === 'captures' && <div className="form-group">
@@ -732,7 +762,7 @@ export function ExplorerView({
                   <span>{referenceLabel} · {reference === 'x' ? 'vertical' : 'horizontal'} line</span>
                 </label>
               )}
-              {(heatmap || worldMap) && colorScaling}
+              {(isHeatmap || worldMap) && colorScaling}
             </div>}
 
             {!clusters && !calendar && <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
@@ -799,6 +829,14 @@ export function ExplorerView({
             className="col-12"
             loading={loading}
             emptyMessage={emptyMessage}
+            emptyAction={suggestion && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => {
+                patch(suggestion.patch);
+                requestAnimationFrame(() => focusChartHeading(preview.current?.querySelector<HTMLElement>('.card-title')));
+              }}>
+                {suggestion.label}
+              </button>
+            )}
             headerRight={
               <>
                 {scale && (

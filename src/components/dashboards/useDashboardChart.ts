@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import { heatmapDisplayAxes } from '../../lib/chartOptions';
 import { buildExplorerCardOptions } from '../EChart';
 import { useExplorerData } from '../useExplorerData';
 import type { DashboardProps } from './types';
@@ -13,11 +14,12 @@ export function useDashboardChart(
   { fillClockHours }: Pick<Parameters<typeof buildExplorerCardOptions>[0], 'fillClockHours'> = {},
 ) {
   const data = useExplorerData(config, filters, true, DASHBOARD_CHART_ERROR);
-  const { displayConfig, rows, heatCells } = data;
+  const { displayConfig, rows, heatCells, heatmap } = data;
   const { media } = filters;
-  const { option } = useMemo(
-    () => buildExplorerCardOptions({ ...displayConfig, media, fillClockHours }, rows, heatCells, theme),
-    [displayConfig, media, rows, heatCells, theme, fillClockHours]
+  const { option, emptyMessage } = useMemo(
+    () => buildExplorerCardOptions({ ...displayConfig, media, fillClockHours }, rows, heatCells, theme,
+      heatmap && heatmapDisplayAxes(displayConfig, heatmap)),
+    [displayConfig, media, rows, heatCells, heatmap, theme, fillClockHours]
   );
-  return { ...data, option };
+  return { ...data, option, issue: data.issue ?? emptyMessage };
 }

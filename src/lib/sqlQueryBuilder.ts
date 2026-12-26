@@ -5,6 +5,7 @@ import {
   normalizeLimitCount,
   normalizeLimitPercentile,
   usesSeparateExplorerCategoryLimit,
+  validHeatmapLimit,
 } from './explorerRules';
 import type {
   ActivityDateRange,
@@ -18,6 +19,7 @@ import type {
   GpsViewportBounds,
   MetricKey,
   RegexRule,
+  SortOrder,
 } from '../types/photo';
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { buildActivityEventSource } from './activityEventQuery';
@@ -1423,9 +1425,9 @@ ${bucketedSeriesSql(config)}`;
 
 // Label the remainder after grouping. Pick the first available label across
 // the filtered population, so page boundaries and absent cells cannot rename it.
-function remainderLabelCtes(dim: ExplorerChartConfig['breakdownDim']): string {
+function remainderLabelCtes(dim: ExplorerChartConfig['breakdownDim'], fallback = 'Remaining series'): string {
   const label = sqlQuote(dim === 'keyword' ? 'Remaining keywords'
-    : dim === 'collection' ? 'Remaining collections' : 'Remaining series');
+    : dim === 'collection' ? 'Remaining collections' : fallback);
   return `label_conflicts AS (
   SELECT b_raw FROM series_counts
   WHERE b_raw IN ('Other', ${label}) OR starts_with(b_raw, ${label} || ' (')
@@ -1604,6 +1606,9 @@ export function buildExplorerQuery(
     const topPercentile = separate ? config.xTopPercentile : config.topPercentile;
     const rankCategories =
       !isCumulative && explorerLimitTarget(config) === 'categories' && topMode !== 'all';
+    const usePieRemainder = config.chartType === 'pie' && config.pieRemainder === true
+      && rankCategories && (topN !== undefined || topMode === 'percentile')
+      && (kind === 'count' || kind === 'sum');
     const limitSql = rankCategories && topN !== undefined
       ? `LIMIT ${normalizeLimitCount(topN, 'categories')}`
       : pageLimit;
@@ -1639,7 +1644,7 @@ export function buildExplorerQuery(
 WITH ${readings}agg AS (
   SELECT
     ${readings ? 'x_val' : xSpec.selectExpr} AS x_val,
-    ${metricExpr} AS metric_val,
+    ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : metricExpr} AS metric_val,
     ${rowCountSql} AS row_count${eligibleCount}
   ${readings ? 'FROM readings' : fromSql}
   GROUP BY 1
@@ -1664,6 +1669,38 @@ filtered AS (
   ORDER BY row_count DESC, x_val ASC
   LIMIT 50
 )` : '';
+    if (usePieRemainder) {
+      // Roll up additive, unrounded group values. Memberships keep their
+      // original units, including several omitted memberships of one photo.
+      const precision = METRIC_DEFINITIONS[config.metric].decimalPlaces;
+      const rounded = precision === undefined ? 'metric_val' : `ROUND(metric_val, ${precision})`;
+      const eligibleColumn = eligibleCount ? ', eligible_count' : '';
+      return `
+${groups}${percentile},
+visible AS (
+  SELECT x_val, metric_val, row_count${eligibleColumn}
+  FROM ${usePercentile ? 'filtered' : 'agg'}
+  ORDER BY ${orderBy}
+  ${usePercentile ? '' : limitSql}
+),
+series_counts AS (SELECT x_val AS b_raw FROM agg WHERE x_val IS NOT NULL),
+${remainderLabelCtes(config.xDim, 'Remaining categories')},
+other AS (
+  SELECT label AS x_val, label AS remainder_label, SUM(metric_val) AS metric_val,
+    SUM(row_count) AS row_count${eligibleCount ? ', SUM(eligible_count) AS eligible_count' : ''}
+  FROM agg CROSS JOIN remainder_label
+  WHERE NOT EXISTS (SELECT 1 FROM visible WHERE visible.x_val IS NOT DISTINCT FROM agg.x_val)
+  GROUP BY label
+),
+slices AS (
+  SELECT *, NULL::VARCHAR AS remainder_label FROM visible
+  UNION ALL BY NAME SELECT * FROM other
+)
+SELECT x_val, 'Total' AS series_val, remainder_label, ${rounded} AS metric_val, row_count${eligibleColumn}
+FROM slices
+ORDER BY remainder_label IS NOT NULL, ${orderCategories(byFrequency ? 'row_count' : 'slices.metric_val', xSpec)}
+`.trim();
+    }
     const cells = `
 SELECT
   x_val,
@@ -1980,7 +2017,7 @@ GROUP BY series_val
 `.trim();
 }
 
-export function buildHeatmapQuery(
+function heatmapSource(
   xDim: DimensionKey,
   yDim: DimensionKey,
   metric: MetricKey,
@@ -1988,7 +2025,7 @@ export function buildHeatmapQuery(
   hideUnknown = true,
   developTool?: string | readonly string[],
   range?: ActivityDateRange,
-): string {
+) {
   const tools = typeof developTool === 'string' ? [developTool] : developTool ?? [];
   const source = explorerSource(filters, metric, [xDim, yDim], tools, range);
   const activity = isActivityMetric(metric);
@@ -1998,20 +2035,112 @@ export function buildHeatmapQuery(
   if (hideUnknown && xSpec.unknownFilterExpr) conds.push(xSpec.unknownFilterExpr);
   if (hideUnknown && ySpec.unknownFilterExpr) conds.push(ySpec.unknownFilterExpr);
   const fromSql = buildFromWithUnnest(source, [xSpec, ySpec], conds);
-  const share = METRIC_DEFINITIONS[metric].kind === 'share';
+  return { xSpec, ySpec, fromSql };
+}
+
+function heatmapCellMetrics(metric: MetricKey): string {
+  const { kind, rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[metric];
   const gridTotal = 'SUM(COUNT(*)) OVER ()';
-  const metricExpr = share
-    ? percentageSql('COUNT(*)', gridTotal)
-    : metricSql(metric);
+  const value = kind === 'share' ? percentageSql('COUNT(*)', gridTotal) : metricSql(metric);
+  return `${value} AS metric_val,
+  ${rowCountSql} AS row_count${eligibleCountSql(metric)}${denominatorSql(metric, gridTotal)}`;
+}
+
+export function buildHeatmapQuery(
+  xDim: DimensionKey,
+  yDim: DimensionKey,
+  metric: MetricKey,
+  filters: GlobalFilters,
+  hideUnknown = true,
+  developTool?: string | readonly string[],
+  range?: ActivityDateRange,
+): string {
+  const { xSpec, ySpec, fromSql } = heatmapSource(xDim, yDim, metric, filters, hideUnknown, developTool, range);
 
   return `
 SELECT
   ${xSpec.selectExpr} AS x_val,
   ${ySpec.selectExpr} AS y_val,
-  ${metricExpr} AS metric_val,
-  ${METRIC_DEFINITIONS[metric].rowCountSql ?? 'COUNT(*)'} AS row_count${eligibleCountSql(metric)}${denominatorSql(metric, gridTotal)}
+  ${heatmapCellMetrics(metric)}
 ${fromSql}
 GROUP BY 1, 2
 ORDER BY ${xSpec.orderExpr} ASC NULLS LAST, ${ySpec.orderExpr} ASC NULLS LAST
+`.trim();
+}
+
+export function buildExplorerHeatmapQuery(config: ExplorerChartConfig, filters: GlobalFilters): string {
+  const { xDim, yDim, metric, hideUnknown } = config;
+  const { xSpec, ySpec, fromSql } = heatmapSource(
+    xDim, yDim, metric, filters, hideUnknown, selectedDevelopTools(config), config.activityRange,
+  );
+  const { kind, aggregateSql, rankSql = aggregateSql, rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[metric];
+  const axisOrder = (axis: 'x' | 'y', dimension: DimensionKey, spec: DimensionSpec, order: SortOrder = 'dim_asc', limit?: number) => {
+    const label = `${axis}_val`;
+    const natural = hasAlphabeticOrder(dimension) ? `${label} COLLATE NOCASE` : spec.orderExpr;
+    // The original grid sorted its uncapped X axis with the dimension's SQL expression.
+    const capped = validHeatmapLimit(limit);
+    const legacyX = axis === 'x' && order === 'dim_asc' && !capped;
+    const tieBreak = `(${label} = 'Unknown') ASC, ${natural} ASC NULLS LAST, ${label} ASC`;
+    const frequency = order.startsWith('frequency_') || kind === 'count' || kind === 'share';
+    const direction = order.endsWith('_desc') ? 'DESC' : 'ASC';
+    const sort = legacyX ? `${spec.orderExpr} ASC NULLS LAST, ${label} ASC` : order.startsWith('dim_')
+      ? `(${label} = 'Unknown') ASC, ${natural} ${direction} NULLS LAST, ${label} ASC`
+      : `${frequency ? 'row_count' : 'rank_value'} ${direction} NULLS LAST, ${tieBreak}`;
+    return { sort, limit: capped ? limit : undefined, needsMargin: capped || !order.startsWith('dim_') };
+  };
+  const x = axisOrder('x', xDim, xSpec, config.heatmapXOrder, config.heatmapXLimit);
+  const y = axisOrder('y', yDim, ySpec, config.heatmapYOrder, config.heatmapYLimit);
+  const xValue = `COALESCE(${xSpec.selectExpr}, 'Unknown')`;
+  const yValue = `COALESCE(${ySpec.selectExpr}, 'Unknown')`;
+  // Without a cap or metric order, only the cells need to be aggregated.
+  // The position window orders the Y labels independently of their first X.
+  if (!x.needsMargin && !y.needsMargin) return `
+WITH cells AS (
+  SELECT ${xValue} AS x_val,
+    ${yValue} AS y_val,
+    ${heatmapCellMetrics(metric)}
+  ${fromSql}
+  GROUP BY 1, 2
+)
+SELECT 2 AS kind, *, DENSE_RANK() OVER (ORDER BY ${y.sort}) AS y_position
+FROM cells
+ORDER BY ${x.sort}, y_position
+`.trim();
+
+  const axisRank = (axis: 'x' | 'y', { sort, limit }: ReturnType<typeof axisOrder>) => {
+    const marginal = axis === 'x' ? 1 : 2;
+    return `
+ranked_${axis} AS (
+  SELECT ${axis}_val, ROW_NUMBER() OVER (ORDER BY ${sort}) AS ${axis}_position
+  FROM groups WHERE marginal = ${marginal}
+  ${limit !== undefined ? `ORDER BY ${axis}_position LIMIT ${limit}` : ''}
+)`;
+  };
+  const eligible = eligibleCountSql(metric);
+  const gridTotal = 'SUM(row_count) OVER ()';
+  const value = kind === 'share' ? percentageSql('row_count', gridTotal) : 'metric_val';
+  // Aggregate the same observations at three grains before applying either cap.
+  // Raw observations keep rates, medians and distinct counts valid at every grain.
+  // Send sparse axis labels separately so a selected row/column can be entirely empty.
+  return `
+WITH groups AS (
+  SELECT ${xValue} AS x_val,
+    ${yValue} AS y_val,
+    GROUPING_ID(x_val, y_val) AS marginal,
+    ${metricSql(metric)} AS metric_val,
+    ${rankSql} AS rank_value,
+    ${rowCountSql} AS row_count${eligible}
+  ${fromSql}
+  GROUP BY GROUPING SETS ((x_val, y_val), (x_val), (y_val))
+),${axisRank('x', x)},${axisRank('y', y)}
+SELECT 0 AS kind, x_val, x_position FROM ranked_x
+UNION ALL BY NAME
+SELECT 1 AS kind, y_val, y_position FROM ranked_y
+UNION ALL BY NAME
+SELECT 2 AS kind, x_val, y_val, x_position, y_position, ${value} AS metric_val,
+    row_count${eligible ? ', eligible_count' : ''}${denominatorSql(metric, gridTotal)}
+FROM groups JOIN ranked_x USING (x_val) JOIN ranked_y USING (y_val)
+WHERE marginal = 0
+ORDER BY kind, x_position, y_position
 `.trim();
 }

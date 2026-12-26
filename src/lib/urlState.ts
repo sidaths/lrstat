@@ -12,7 +12,7 @@ import {
 } from './explorerOptions';
 import {
   canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
-  usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize,
+  usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
 import { selectedDevelopTools, validDevelopTool, validDevelopTools } from './developToolSelection';
 import {
@@ -240,7 +240,13 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
     if (c.scatterView === 'table') q.set(`${prefix}.display`, 'table');
   }
   q.set(`${prefix}.x`, c.xDim, d.xDim);
-  if (c.chartType === 'heatmap') q.set(`${prefix}.y`, c.yDim, d.yDim);
+  if (c.chartType === 'heatmap') {
+    q.set(`${prefix}.y`, c.yDim, d.yDim);
+    if (validHeatmapLimit(c.heatmapXLimit)) q.set(`${prefix}.hx`, String(c.heatmapXLimit));
+    if (validHeatmapLimit(c.heatmapYLimit)) q.set(`${prefix}.hy`, String(c.heatmapYLimit));
+    q.set(`${prefix}.hxs`, c.heatmapXOrder ?? null, 'dim_asc');
+    q.set(`${prefix}.hys`, c.heatmapYOrder ?? null, 'dim_asc');
+  }
   else if (supportsBreakdown(c.chartType)) {
     q.set(`${prefix}.by`, c.breakdownDim, d.breakdownDim);
     if (target === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
@@ -261,6 +267,7 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
     if (c.xTopMode === 'percentile') q.set(`${prefix}.xtop`, (c.xTopPercentile ?? 90) + 'p');
     else if (c.xTopN !== undefined) q.set(`${prefix}.xtop`, String(c.xTopN));
   }
+  if (c.chartType === 'pie' && c.pieRemainder) q.set(`${prefix}.other`, '1');
   q.set(`${prefix}.sort`, c.sortOrder, d.sortOrder);
   if (c.seriesOrder && SERIES_ORDERS.includes(c.seriesOrder) && canOrderExplorerSeries(c)) {
     q.set(`${prefix}.series`, c.seriesOrder);
@@ -545,7 +552,17 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     return configureExplorer(c);
   }
   c.xDim = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
-  if (c.chartType === 'heatmap') c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
+  if (c.chartType === 'heatmap') {
+    c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
+    for (const [suffix, key] of [['hx', 'heatmapXLimit'], ['hy', 'heatmapYLimit']] as const) {
+      const value = q.one(`${prefix}.${suffix}`);
+      if (value === null) continue;
+      if (/^\d{1,2}$/.test(value) && validHeatmapLimit(Number(value))) c[key] = Number(value);
+      else q.warning = true;
+    }
+    c.heatmapXOrder = q.choice(`${prefix}.hxs`, SORT_ORDERS, 'dim_asc');
+    c.heatmapYOrder = q.choice(`${prefix}.hys`, SORT_ORDERS, 'dim_asc');
+  }
   else if (supportsBreakdown(c.chartType)) {
     c.breakdownDim = q.choice(`${prefix}.by`, [...READABLE_DIMENSIONS, 'none'] as const, c.breakdownDim);
     if (q.flag(`${prefix}.bunk`)) c.showUnknownBreakdown = true;
@@ -574,6 +591,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     if (q.flag(`${prefix}.display`, 'table')) c.scatterView = 'table';
   }
   c.sortOrder = q.choice(`${prefix}.sort`, SORT_ORDERS, c.sortOrder);
+  if (c.chartType === 'pie' && q.flag(`${prefix}.other`)) c.pieRemainder = true;
   c.hideUnknown = !q.flag(`${prefix}.unk`);
   const config = configureExplorer(c);
   const seriesOrder = q.choice(`${prefix}.series`, SERIES_ORDERS, '');

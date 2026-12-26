@@ -9,21 +9,23 @@ const RANGE_KEYS = [
 interface ExplorerLimitProps {
   config: ExplorerChartConfig;
   target: 'categories' | 'series';
+  axis?: 'X' | 'Y';
   onChange: (change: Partial<ExplorerChartConfig>) => void;
 }
 
-export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) {
+export function ExplorerLimit({ config, target, axis, onChange }: ExplorerLimitProps) {
   // Year retains its own optional limit even if the breakdown is removed.
   const categories = target === 'categories';
   const separate = categories && usesSeparateExplorerCategoryLimit(config);
-  const id = separate ? 'exp-x-topn' : 'exp-topn';
-  const count = separate ? config.xTopN : config.topN;
+  const limitKey = axis === 'X' ? 'heatmapXLimit' : 'heatmapYLimit';
+  const id = axis ? `exp-heatmap-top-${axis.toLowerCase()}` : separate ? 'exp-x-topn' : 'exp-topn';
+  const count = axis ? config[limitKey] : separate ? config.xTopN : config.topN;
   const coverage = (separate ? config.xTopPercentile : config.topPercentile) ?? 90;
-  const percentile = (separate ? config.xTopMode : config.topMode) === 'percentile';
-  const isAll = separate ? !percentile && count === undefined : config.topMode === 'all';
+  const percentile = !axis && (separate ? config.xTopMode : config.topMode) === 'percentile';
+  const isAll = axis || separate ? !percentile && count === undefined : config.topMode === 'all';
   const value = percentile ? coverage : count ?? 15;
   const label = config.chartType === 'scatter' ? 'Groups' : categories ? 'Categories' : 'Series';
-  const modeGroupLabel = categories ? 'Category limit mode' : 'Series limit mode';
+  const modeGroupLabel = axis ? `${axis} axis limit` : categories ? 'Category limit mode' : 'Series limit mode';
   const [preview, setPreview] = useState<number>();
   const gesture = useRef<'pointer' | 'keyboard' | 'cancelled' | null>(null);
   const shown = preview ?? value;
@@ -44,7 +46,9 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
   }, []);
 
   function onModeChange(mode: 'all' | 'count' | 'percentile') {
-    if (separate) {
+    if (axis) {
+      onChange({ [limitKey]: mode === 'count' ? count ?? 15 : undefined });
+    } else if (separate) {
       onChange({
         xTopMode: mode === 'all' ? undefined : mode,
         xTopN: mode === 'count' ? count ?? 15 : undefined,
@@ -57,7 +61,8 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
 
   function commit(next: number) {
     if (next === value) return;
-    if (separate) onChange(percentile ? { xTopPercentile: next } : { xTopN: next });
+    if (axis) onChange({ [limitKey]: next });
+    else if (separate) onChange(percentile ? { xTopPercentile: next } : { xTopN: next });
     else onChange(percentile ? { topPercentile: next } : { topN: next });
   }
 
@@ -78,7 +83,7 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
           <button type="button" aria-pressed={!isAll && !percentile} onClick={() => onModeChange('count')}>
             Top N
           </button>
-          {config.chartType !== 'scatter' && (
+          {!axis && config.chartType !== 'scatter' && (
             <button type="button" aria-pressed={percentile} onClick={() => onModeChange('percentile')}>
               Percentile
             </button>
@@ -90,7 +95,8 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
           <input
             id={id}
             type="range"
-            aria-label={percentile ? `${categories ? 'Category' : 'Series'} coverage` : `Top ${target}`}
+            aria-label={axis ? `Top categories on ${axis} axis`
+              : percentile ? `${categories ? 'Category' : 'Series'} coverage` : `Top ${target}`}
             aria-valuetext={percentile ? `${shown}% coverage` : undefined}
             min={percentile ? 50 : target === 'series' ? 2 : 1}
             max={percentile ? 99 : 50}
@@ -115,6 +121,13 @@ export function ExplorerLimit({ config, target, onChange }: ExplorerLimitProps) 
         </div>
       )}
       {percentile && <small>Target coverage by frequency, up to 50 {target}.</small>}
+      {config.chartType === 'pie' && !isAll && (
+        <label className="filter-toggle">
+          <input type="checkbox" checked={config.pieRemainder === true}
+            onChange={event => onChange({ pieRemainder: event.target.checked ? true : undefined })} />
+          <span>Group remaining categories in Other</span>
+        </label>
+      )}
     </div>
   );
 }

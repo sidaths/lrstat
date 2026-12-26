@@ -132,6 +132,10 @@ const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'is_virtual_copy',
 ]);
 
+function fixedCategoryDimension(dimension: DimensionKey): boolean {
+  return FIXED_CATEGORY_DIMS.has(dimension) || dimension.endsWith('_bucket');
+}
+
 /** Whether the primary (X) dimension supports Top N / Percentile limiting. */
 export function canLimitExplorerCategories(
   config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric' | 'developTool' | 'developTools'>
@@ -141,12 +145,13 @@ export function canLimitExplorerCategories(
   if (chartType === 'heatmap' || chartType === 'calendar' || isMapChart(chartType) || chartType === 'table') {
     return false;
   }
+  if (xDim === 'develop_tool' && selectedDevelopTools(config).length) return false;
+  if (chartType === 'pie') return true;
   if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
     return false;
   }
-  if (xDim === 'develop_tool' && selectedDevelopTools(config).length) return false;
   if (xDim === 'year') return chartType === 'bar' || chartType === 'hbar' || chartType.startsWith('stacked_');
-  if (FIXED_CATEGORY_DIMS.has(xDim) || xDim.endsWith('_bucket')) {
+  if (fixedCategoryDimension(xDim)) {
     return false;
   }
   return true;
@@ -169,11 +174,16 @@ export function canOrderExplorerSeries(config: ExplorerChartConfig): boolean {
 // explicit Year limits so those charts still include every year.
 export function usesSeparateExplorerCategoryLimit(config: ExplorerChartConfig): boolean {
   return config.chartType !== 'scatter' && canLimitExplorerCategories(config)
-    && (config.xDim === 'year' || explorerLimitTarget(config) === 'series');
+    && (config.xDim === 'year' || explorerLimitTarget(config) === 'series'
+      || (config.chartType === 'pie' && fixedCategoryDimension(config.xDim)));
 }
 
 export function normalizeLimitCount(value: number, target: 'series' | 'categories'): number {
   return Math.max(target === 'series' ? 2 : 1, Math.min(50, Math.trunc(value)));
+}
+
+export function validHeatmapLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 50;
 }
 
 export function normalizeLimitPercentile(value = 90): number {
@@ -255,6 +265,21 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     next.topPercentile = normalizeLimitPercentile(next.topPercentile);
   }
   if (next.topMode === 'all' && target === 'series') delete next.topMode;
+  if (next.chartType !== 'pie' || !canLimitExplorerCategories(next)) {
+    delete next.pieRemainder;
+  }
+
+  if (next.chartType === 'heatmap') {
+    if (!validHeatmapLimit(next.heatmapXLimit)) delete next.heatmapXLimit;
+    if (!validHeatmapLimit(next.heatmapYLimit)) delete next.heatmapYLimit;
+    if (next.heatmapXOrder === 'dim_asc') delete next.heatmapXOrder;
+    if (next.heatmapYOrder === 'dim_asc') delete next.heatmapYOrder;
+  } else {
+    delete next.heatmapXLimit;
+    delete next.heatmapYLimit;
+    delete next.heatmapXOrder;
+    delete next.heatmapYOrder;
+  }
 
   if (!usesSeparateExplorerCategoryLimit(next)) {
     delete next.xTopN;
@@ -285,6 +310,8 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   if (!supportsBreakdown(next.chartType) || next.breakdownDim === next.xDim) next.breakdownDim = 'none';
   if (next.breakdownDim === 'none') delete next.showUnknownBreakdown;
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
+  if (next.heatmapXOrder) next.heatmapXOrder = metricSortOrder(next.metric, next.heatmapXOrder);
+  if (next.heatmapYOrder) next.heatmapYOrder = metricSortOrder(next.metric, next.heatmapYOrder);
   if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
   return normalizeExplorerView(next);
 }
@@ -346,6 +373,13 @@ export function editExplorer(
       (config.metric === 'count' || config.metric === 'pct')) {
     if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
     if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
+  }
+  if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct')) {
+    for (const key of ['heatmapXOrder', 'heatmapYOrder'] as const) {
+      if (Object.hasOwn(patch, key)) continue;
+      if (config[key] === 'metric_desc') updated[key] = 'frequency_desc';
+      if (config[key] === 'metric_asc') updated[key] = 'frequency_asc';
+    }
   }
   if (updated.breakdownDim !== config.breakdownDim) delete updated.seriesOrder;
   // Scatter has a single group limit even for Year. Moving between

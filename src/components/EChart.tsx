@@ -4,6 +4,7 @@ import { Camera, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { TooltipComponentOption } from 'echarts';
 import {
   applyResponsiveHeatmapGrid,
+  applyResponsiveHorizontalGrid,
   buildActiveLegendPatch,
   buildActiveMedianPatch,
   buildActiveTooltipPatch,
@@ -16,6 +17,7 @@ import {
   getRemainderSeriesName,
   hasInteractiveSeriesLegend,
   hasSeriesMedians,
+  heatmapAxisLabels,
   isWorldMapRegistered,
   MEDIAN_SERIES_ID_PREFIX,
   resolveResponsiveLegend,
@@ -55,6 +57,7 @@ export interface EChartCardProps {
   className?: string;
   loading?: boolean;
   emptyMessage?: string;
+  emptyAction?: ReactNode;
   mergeOption?: boolean;
   /** Clear the old map layers when the coordinate system changes in place. */
   optionResetKey?: string;
@@ -129,13 +132,36 @@ export function buildExplorerCardOptions(
   config: Parameters<typeof buildSeriesOption>[0],
   rows: ExplorerRow[],
   heatCells: HeatmapCell[],
-  theme: ResolvedTheme
-): Pick<EChartCardProps, 'option'> {
+  theme: ResolvedTheme,
+  axes?: { xs: string[]; ys: string[] },
+): Pick<EChartCardProps, 'option' | 'emptyMessage'> & { plotLimit?: { columns: number; rows: number } } {
   if (config.chartType === 'heatmap') {
+    const xs = axes?.xs ?? heatmapAxisLabels(config.xDim, heatCells.map(cell => cell.x_val));
+    const ys = axes?.ys ?? heatmapAxisLabels(config.yDim, heatCells.map(cell => cell.y_val));
+    if (xs.length > 120 || ys.length > 48 || xs.length * ys.length > 3000) {
+      return {
+        option: {},
+        plotLimit: { columns: xs.length, rows: ys.length },
+        emptyMessage: `This heatmap has ${xs.length.toLocaleString()} ${xs.length === 1 ? 'column' : 'columns'} × ` +
+          `${ys.length.toLocaleString()} ${ys.length === 1 ? 'row' : 'rows'}. ` +
+          'Limit the X or Y axis, or narrow the filters to plot it. ' +
+          'The data table and CSV are available in Chart Explorer.',
+      };
+    }
     return {
       option: buildHeatmapEChartOption(
-        heatCells, theme, undefined, undefined, undefined, config.colorScale, config.metric, config
+        heatCells, theme, xs, ys, undefined, config.colorScale, config.metric, config
       ),
+    };
+  }
+  if (config.chartType === 'pie') {
+    const sliceCount = rows.filter(row => row.metric_val !== null).length;
+    if (sliceCount > 40) return {
+      option: {},
+      plotLimit: { columns: sliceCount, rows: 1 },
+      emptyMessage: `This doughnut has ${sliceCount.toLocaleString()} slices. ` +
+        'Show 40 or fewer slices, or narrow the filters. ' +
+        'The data table and CSV are available in Chart Explorer.',
     };
   }
   return { option: config.chartType === 'table' ? {} : buildSeriesOption(config, rows, theme) };
@@ -169,8 +195,44 @@ function applyAnimationDefaults(opt: EChartsOption): EChartsOption {
 }
 
 function prepareChartOption(option: EChartsOption, width: number, clickableLabels: boolean): EChartsOption {
-  const adaptive = applyResponsiveHeatmapGrid(option, width);
+  const adaptive = adaptChartGrid(option, width);
   return applyAnimationDefaults(clickableLabels ? withClickableLabels(adaptive) : adaptive);
+}
+
+function adaptChartGrid(option: EChartsOption, width: number): EChartsOption {
+  return applyResponsiveHorizontalGrid(applyResponsiveHeatmapGrid(option, width), width);
+}
+
+function preserveBarScroll(chart: ECharts | null, option: EChartsOption): EChartsOption {
+  if (!option.dataZoom || !chart) return option;
+  const dataZoom = chart.getOption().dataZoom as EChartsOption['dataZoom'];
+  return dataZoom ? { ...option, dataZoom } : option;
+}
+
+function readBarWindow(option: EChartsOption) {
+  const { yAxis, dataZoom } = option;
+  const axis = Array.isArray(yAxis) ? yAxis[0] : yAxis;
+  const total = axis?.type === 'category' ? axis.data?.length ?? 0 : 0;
+  const zoom = Array.isArray(dataZoom) ? dataZoom[0] : dataZoom;
+  const { startValue: start, endValue: end } = zoom ?? {};
+  if (total && typeof start === 'number' && typeof end === 'number') return { start, end, total };
+}
+
+type BarWindow = NonNullable<ReturnType<typeof readBarWindow>>;
+
+function barPageStart(range: BarWindow, direction: 'next' | 'previous'): number {
+  const size = range.end - range.start + 1;
+  const offset = range.total - range.end - 1;
+  // Page anchors run from the top of the reversed ECharts axis. Reuse
+  // those anchors when the final full window overlaps the previous page.
+  const page = direction === 'next' ? Math.floor(offset / size) + 1 : Math.ceil(offset / size) - 1;
+  return range.total - size - page * size;
+}
+
+function moveBarWindow(chart: ECharts | null, range: BarWindow, start: number) {
+  const span = range.end - range.start;
+  const next = Math.max(0, Math.min(range.total - span - 1, start));
+  chart?.dispatchAction({ type: 'dataZoom', startValue: next, endValue: next + span });
 }
 
 export function EChartCard({
@@ -181,6 +243,7 @@ export function EChartCard({
   className = 'col-6',
   loading = false,
   emptyMessage,
+  emptyAction,
   mergeOption = false,
   optionResetKey,
   bare = false,
@@ -214,6 +277,7 @@ export function EChartCard({
   const appliedResetKeyRef = useRef(optionResetKey);
   const [renderedOption, setRenderedOption] = useState<EChartsOption | null>(null);
   const [pngError, setPngError] = useState<{ option: EChartsOption; message: string }>();
+  const [barScroll, setBarScroll] = useState<{ option: EChartsOption; range: BarWindow }>();
   const barFilterRef = useRef(barFilter);
   const clickableLabels = hasSelectableBar(option, barFilter);
   const clickableLabelsRef = useRef(clickableLabels);
@@ -232,6 +296,8 @@ export function EChartCard({
   const internalHighlightRef = useRef(false);
   const hasHost = !emptyMessage;
   const inspectMedians = hasHost && hasSeriesMedians(option);
+  const scrollBars = hasHost && Boolean(option.dataZoom);
+  const barWindow = scrollBars && (barScroll?.option === option ? barScroll.range : readBarWindow(option));
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
   const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
@@ -388,7 +454,25 @@ export function EChartCard({
       if (el.matches(':focus-visible')) inspect(0);
     };
     const keyDown = (event: KeyboardEvent) => {
-      if (event.target !== el || !medianStatusRef.current || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.target !== el || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (optionRef.current.dataZoom) {
+        const range = readBarWindow(chart.getOption() as EChartsOption);
+        if (!range) return;
+        const span = range.end - range.start;
+        const nextStart = {
+          Home: range.total - span - 1,
+          End: 0,
+          ArrowUp: range.start + 1,
+          ArrowDown: range.start - 1,
+          PageUp: barPageStart(range, 'previous'),
+          PageDown: barPageStart(range, 'next'),
+        }[event.key];
+        if (nextStart === undefined) return;
+        event.preventDefault();
+        moveBarWindow(chart, range, nextStart);
+        return;
+      }
+      if (!medianStatusRef.current) return;
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
       event.preventDefault();
       inspect(event.key === 'ArrowDown' ? 1 : -1);
@@ -541,6 +625,12 @@ export function EChartCard({
     });
 
     chart.on('georoam', () => mapViewChangeRef.current?.('roam'));
+    chart.on('datazoom', () => {
+      const applied = appliedOptionRef.current;
+      if (!applied?.dataZoom) return;
+      const range = readBarWindow(chart.getOption() as EChartsOption);
+      if (range) setBarScroll({ option: applied, range });
+    });
 
     let resizeRafId: number | null = null;
     const ro = new ResizeObserver(() => {
@@ -571,20 +661,21 @@ export function EChartCard({
             if (medianStatusRef.current) medianStatusRef.current.textContent = '';
             setRenderedOption(null);
             chart.setOption(
-              prepareChartOption(resolved.option, w, clickableLabelsRef.current),
+              prepareChartOption(preserveBarScroll(chart, resolved.option), w, clickableLabelsRef.current),
               mergeOptionRef.current
                 ? { notMerge: false, replaceMerge: ['legend'] }
                 : { notMerge: true }
             );
           } else {
-            const adapted = applyResponsiveHeatmapGrid(optionRef.current, w);
+            const adapted = adaptChartGrid(optionRef.current, w);
             hostWidthRef.current = w;
             if (adapted !== optionRef.current) {
               cancelPendingMedianClear();
               activeMedianSeriesRef.current = null;
               setRenderedOption(null);
               chart.setOption(
-                prepareChartOption(adapted, w, clickableLabelsRef.current),
+                preserveBarScroll(chart,
+                  applyAnimationDefaults(clickableLabelsRef.current ? withClickableLabels(adapted) : adapted)),
                 mergeOptionRef.current ? { notMerge: false } : { notMerge: true }
               );
             }
@@ -708,7 +799,7 @@ export function EChartCard({
     // ECharts also applies replaceMerge to the active media rule. A rule
     // that only sets tick spacing would then remove the new legend.
     if (resolved.option.media?.length) {
-      const next = prepareChartOption(resolved.option, hostWidthRef.current || 640, clickableLabels);
+      const next = prepareChartOption(preserveBarScroll(chartRef.current, resolved.option), hostWidthRef.current || 640, clickableLabels);
       chartRef.current?.setOption({ ...next, animation: false }, { notMerge: true });
       return;
     }
@@ -747,7 +838,7 @@ export function EChartCard({
     try {
       if (fullLegend) {
         exportChart = echarts.init(document.createElement('div'), undefined, { width, height: fullLegend.height });
-        exportChart.setOption(fullLegend.option);
+        exportChart.setOption(adaptChartGrid(preserveBarScroll(chart, fullLegend.option), width));
       }
       const url = (exportChart ?? chart).getDataURL(exportSettings);
       if (!url?.startsWith('data:image/png')) throw new Error('PNG rendering failed');
@@ -767,16 +858,21 @@ export function EChartCard({
   let content: ReactNode;
   if (emptyMessage) {
     content = (
-      <div
+      <div role="status"
         style={{
           blockSize,
           flex: !bare && isFullscreen ? 1 : undefined,
           display: 'grid',
           placeItems: 'center',
+          textAlign: 'center',
+          paddingInline: 16,
           color: 'var(--text-muted)',
         }}
       >
-        {emptyMessage}
+        <div className="chart-empty">
+          <span>{emptyMessage}</span>
+          {emptyAction}
+        </div>
       </div>
     );
   } else {
@@ -785,9 +881,10 @@ export function EChartCard({
         <div
           ref={hostRef}
           className="chart-host"
-          tabIndex={inspectMedians ? 0 : undefined}
-          role={inspectMedians ? 'group' : undefined}
-          aria-label={inspectMedians ? `${title}. Use up and down arrows to inspect medians.` : undefined}
+          tabIndex={inspectMedians || scrollBars ? 0 : undefined}
+          role={inspectMedians || scrollBars ? 'group' : undefined}
+          aria-label={scrollBars ? `${title}. Use arrow keys to scroll the bars.`
+            : inspectMedians ? `${title}. Use up and down arrows to inspect medians.` : undefined}
           style={{ blockSize, opacity: loading ? 0.5 : 1 }}
         />
         {inspectMedians && <span ref={medianStatusRef} role="status" className="visually-hidden" />}
@@ -819,7 +916,24 @@ export function EChartCard({
       </button>
     </div>
   );
-  if (bare) return <>{content}{legendPager}</>;
+  const barPager = barWindow && (
+    <div className="chart-bar-pager" role="navigation" aria-label="Chart rows">
+      <button type="button" className="btn btn-ghost btn-sm" aria-label="Previous bars"
+        disabled={loading || option !== renderedOption || barWindow.end === barWindow.total - 1}
+        onClick={() => moveBarWindow(chartRef.current, barWindow, barPageStart(barWindow, 'previous'))}>
+        <ChevronLeft size={16} aria-hidden="true" />
+      </button>
+      <span role="status">
+        {`${(barWindow.total - barWindow.end).toLocaleString()}–${(barWindow.total - barWindow.start).toLocaleString()} of ${barWindow.total.toLocaleString()}`}
+      </span>
+      <button type="button" className="btn btn-ghost btn-sm" aria-label="Next bars"
+        disabled={loading || option !== renderedOption || barWindow.start === 0}
+        onClick={() => moveBarWindow(chartRef.current, barWindow, barPageStart(barWindow, 'next'))}>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
+  if (bare) return <>{content}{legendPager}{barPager}</>;
 
   const card = (
     <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}
@@ -857,6 +971,7 @@ export function EChartCard({
       {pngError?.option === option && <p className="card-subtitle" role="status">{pngError.message}</p>}
       {content}
       {legendPager}
+      {barPager}
       {isFullscreen && renderDataTable?.(true)}
     </section>
   );

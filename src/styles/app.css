@@ -2265,6 +2265,28 @@ html:has(.filter-pin[aria-pressed='true']) {
   outline-offset: 2px;
 }
 
+.chart-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.chart-bar-pager {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-bar-pager .btn {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  justify-content: center;
+}
+
 .card.is-fullscreen {
   position: fixed;
   inset: 0;

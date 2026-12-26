@@ -1605,16 +1605,18 @@ test('Develop tool colours and percentage scale persist when batches reorder too
 
 test('shoot and collection bars and labels both toggle the same filter', async t => {
   const page = await openApp(t, '#/travel', { viewport: { width: 390, height: 844 } });
-  const years = Array.from({ length: 11 }, (_, i) => 2014 + i);
-  await selectFile(page, snapshot('Shoots and collections.lrstat', years.length, {
-    capture_time: years.map(year => `${year}-01-01T12:00:00`),
-    shoot_name: years.map(() => 'Sample shoot'),
-    collections: years.map(() => ['Sample collection']),
-    is_video: years.map(() => false),
-    is_virtual_copy: years.map(() => false),
+  const longShoot = 'Winter shoot at the northern ridge & the village, first afternoon';
+  const longCollection = 'Prints for the summer exhibition + festival, selected photographs';
+  const count = 22;
+  await selectFile(page, snapshot('Shoots and collections.lrstat', count, {
+    capture_time: Array.from({ length: count }, (_, i) => `${2014 + i % 11}-01-01T12:00:00`),
+    shoot_name: Array.from({ length: count }, (_, i) => i < 11 ? 'Sample shoot' : longShoot),
+    collections: Array.from({ length: count }, (_, i) => [i < 11 ? 'Sample collection' : longCollection]),
+    is_video: Array(count).fill(false),
+    is_virtual_copy: Array(count).fill(false),
   }));
 
-  async function toggle(title, label, key, value) {
+  async function toggle(title, label, key, { compressed = false } = {}) {
     const panel = page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
     const host = panel.locator('.chart-host');
     const png = panel.getByTitle('Save chart screenshot (PNG)');
@@ -1622,14 +1624,26 @@ test('shoot and collection bars and labels both toggle the same filter', async t
     const chartLabel = await host.evaluate(async (host, label) => {
       const { echarts } = await import('/src/lib/echartsCore.ts');
       const chart = echarts.getInstanceByDom(host);
-      const item = chart.getZr().storage.getDisplayList(true).find(item => item.style.text === label);
+      const [axis] = chart.getOption().yAxis;
+      const display = axis.axisLabel.formatter?.(label) ?? label;
+      const item = chart.getZr().storage.getDisplayList(true).find(item => item.style.text === display);
+      if (!item) throw new Error(`Could not find the painted category label ${display}`);
       const rect = item.getBoundingRect().clone();
       rect.applyTransform(item.getComputedTransform());
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      return {
+        x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, display,
+        inside: rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= host.clientWidth
+          && rect.y + rect.height <= host.clientHeight,
+      };
     }, label);
+    assert.equal(chartLabel.inside, true);
+    if (compressed) {
+      assert.notEqual(chartLabel.display, label);
+      assert.match(chartLabel.display, /…/);
+    } else assert.equal(chartLabel.display, label);
     await host.scrollIntoViewIfNeeded();
-    await host.click({ position: chartLabel });
-    await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get(key) === value);
+    await host.click({ position: { x: chartLabel.x, y: chartLabel.y } });
+    await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get(key) === label);
     await png.and(page.locator(':enabled')).waitFor();
 
     const bar = await host.evaluate(async (host, label) => {
@@ -1659,9 +1673,11 @@ test('shoot and collection bars and labels both toggle the same filter', async t
     await page.waitForURL(url => !new URLSearchParams(url.hash.split('?')[1]).has(key));
   }
 
-  await toggle('Top Shoots / Trips', 'Sample shoot', 'shoot', 'Sample shoot');
+  await toggle('Top Shoots / Trips', 'Sample shoot', 'shoot');
+  await toggle('Top Shoots / Trips', longShoot, 'shoot', { compressed: true });
   await page.evaluate(() => { location.hash = '#/culling'; });
-  await toggle('Top Collections', 'Sample collection', 'col', 'Sample collection');
+  await toggle('Top Collections', 'Sample collection', 'col');
+  await toggle('Top Collections', longCollection, 'col', { compressed: true });
 });
 
 test('Explorer separates literal Other from the remainder in the chart, table and CSV', async t => {
@@ -1743,6 +1759,58 @@ test('Explorer separates literal Other from the remainder in the chart, table an
   assert.equal(selection['Remaining keywords'], false);
 });
 
+test('oversized Explorer plots keep the full table and CSV, including unmeasured cells', async t => {
+  const cities = Array.from({ length: 121 }, (_, i) => `City ${String(i + 1).padStart(3, '0')}`);
+  const page = await openApp(t, '#/explorer?e.type=pie&e.x=city&e.top=all');
+  await selectFile(page, snapshot('Many cities.lrstat', cities.length, {
+    city: cities,
+    iso: cities.map((_, i) => i === 0 ? null : 100),
+    capture_time: cities.map(() => '2024-01-01T12:00:00'),
+    is_video: cities.map(() => false),
+    is_virtual_copy: cities.map(() => false),
+  }));
+  const downloadCsv = async () => {
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('.explorer-preview > .card').filter({ has: page.getByTitle('Save chart screenshot (PNG)') })
+        .getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+    ]);
+    return (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/).slice(1);
+  };
+  const png = page.getByTitle('Save chart screenshot (PNG)');
+  await page.getByRole('status').getByText(/This doughnut has 121 slices/).waitFor();
+  assert.equal(await png.isDisabled(), true);
+  await page.getByRole('button', { name: 'Show underlying data table' }).click();
+  await page.getByRole('cell', { name: 'City 121', exact: true }).waitFor();
+  assert.equal((await downloadCsv()).length, 121);
+  await page.getByRole('button', { name: 'Show Top 10 + Other', exact: true }).click();
+  await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+  const reducedPie = await downloadCsv();
+  assert.equal(reducedPie.length, 11);
+  assert.ok(reducedPie.some(line => line.startsWith('"Other","Total",111,111,')));
+  await page.goBack();
+  await page.getByRole('status').getByText(/This doughnut has 121 slices/).waitFor();
+  await page.evaluate(() => { location.hash = '#/explorer?e.type=pie&e.x=city&e.top=40&e.other=1'; });
+  await page.getByRole('status').getByText(/This doughnut has 41 slices/).waitFor();
+  assert.equal(await png.isDisabled(), true);
+  await page.getByRole('button', { name: 'Show Top 10 + Other', exact: true }).click();
+  await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+
+  await page.evaluate(() => { location.hash = '#/explorer?e.type=heatmap&e.x=city&e.y=year&e.m=avg_iso'; });
+  await page.getByRole('status').getByText(/This heatmap has 121 columns × 1 row\./).waitFor();
+  assert.equal(await png.isDisabled(), true);
+  const show = page.getByRole('button', { name: 'Show underlying data table' });
+  if (await show.isVisible()) await show.click();
+  await page.getByRole('cell', { name: 'City 121', exact: true }).waitFor();
+  const csv = await downloadCsv();
+  assert.equal(csv.length, 121);
+  assert.match(csv.find(line => line.startsWith('"City 001"')), /^"City 001","2024",,/);
+  assert.match(csv.find(line => line.startsWith('"City 121"')), /^"City 121","2024",100,/);
+  await page.getByRole('button', { name: 'Show up to 24 columns', exact: true }).click();
+  await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+  assert.equal((await downloadCsv()).length, 24);
+});
+
 test('city tables page on screen and export the full selection from any page', async t => {
   const cities = Array.from({ length: 201 }, (_, i) => 'City ' + String(i + 1).padStart(3, '0'));
   const page = await openApp(t, '#/explorer?e.type=table&e.x=city&e.by=none');
@@ -1786,6 +1854,129 @@ test('city tables page on screen and export the full selection from any page', a
   await previous.click();
   await names.first().filter({ hasText: 'City 201' }).waitFor();
   assert.deepEqual(await names.allTextContents(), cities.slice(1).reverse());
+});
+
+test('grouped horizontal plots keep their row controls when series change order', async t => {
+  const cities = Array.from({ length: 64 }, (_, i) =>
+    `An unusually long city name North ${String(i + 1).padStart(2, '0')} with a shared long suffix`);
+  const route = '#/explorer?e.type=stacked_hbar&e.x=city&e.by=keyword';
+  const page = await openApp(t, route);
+  await selectFile(page, snapshot('Many city labels.lrstat', cities.length, {
+    city: cities,
+    keywords: cities.map((_, i) => [['Alpha', 'Beta', 'Gamma'][i % 3]]),
+    capture_time: cities.map(() => '2024-01-01T12:00:00'),
+    is_video: cities.map(() => false),
+    is_virtual_copy: cities.map(() => false),
+  }));
+  const host = page.getByRole('group', { name: /Use arrow keys to scroll the bars/ });
+  const state = () => host.evaluate(async el => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const chart = echarts.getInstanceByDom(el);
+    const { yAxis: [axis], dataZoom: [zoom], series } = chart.getOption();
+    return {
+      start: zoom.startValue, end: zoom.endValue, labels: axis.data.map(axis.axisLabel.formatter),
+      order: series.map(item => item.name),
+      colors: Object.fromEntries(series.map((item, seriesIndex) => [item.name, chart.getVisual({ seriesIndex }, 'color')])),
+    };
+  });
+  const png = page.locator('button[title="Save chart screenshot (PNG)"]:enabled');
+  await png.waitFor();
+  const first = await state();
+  assert.deepEqual([first.start, first.end], [40, 63]);
+  assert.equal(new Set(first.labels).size, 64);
+  assert.deepEqual(first.order, ['Alpha', 'Beta', 'Gamma']);
+  await page.evaluate(hash => { location.hash = hash; }, route + '&e.series=dim_desc');
+  await page.locator('#exp-series-order').getByText('Alphabetic Z–A', { exact: true }).waitFor();
+  await png.waitFor();
+  const sorted = await state();
+  assert.deepEqual(sorted.order, ['Gamma', 'Beta', 'Alpha']);
+  assert.deepEqual(sorted.colors, first.colors);
+  const rows = page.getByRole('navigation', { name: 'Chart rows', exact: true });
+  const next = rows.getByRole('button', { name: 'Next bars', exact: true });
+  const previous = rows.getByRole('button', { name: 'Previous bars', exact: true });
+  const showRows = label => rows.getByRole('status').getByText(label, { exact: true }).waitFor({ timeout: 5000 });
+  await next.click();
+  await showRows('25–48 of 64');
+  for (let i = 0; i < 2; i++) {
+    await next.click();
+    await showRows('41–64 of 64');
+    assert.equal(await next.isDisabled(), true);
+    await previous.click();
+    await showRows('25–48 of 64');
+  }
+  await host.press('PageDown');
+  await showRows('41–64 of 64');
+  await host.press('PageUp');
+  await showRows('25–48 of 64');
+  await host.press('End');
+  const last = await state();
+  assert.deepEqual([last.start, last.end], [0, 23]);
+  await page.getByRole('button', { name: /View .* full screen/ }).click();
+  await png.waitFor();
+  assert.equal((await state()).start, 0);
+  await host.press('Home');
+  assert.equal((await state()).start, first.start);
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download underlying data as CSV', exact: true }).click(),
+  ]);
+  const csv = await readFile(await file.path(), 'utf8');
+  assert.equal(csv.trim().split('\n').length, 65);
+  assert.ok(cities.every(label => csv.includes(label)));
+});
+
+test('phone row controls browse 1,256 bars and still filter the full category label', async t => {
+  const names = Array.from({ length: 1256 }, (_, i) =>
+    `An unusually long camera model ${String(i + 1).padStart(4, '0')} with a shared suffix`);
+  const route = '#/explorer?e.type=hbar&e.x=camera&e.top=all';
+  const page = await openApp(t, route, {
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'en-US',
+    reducedMotion: 'reduce',
+  });
+  await selectFile(page, snapshot('Many camera groups.lrstat', names.length, {
+    camera_raw: names,
+    capture_time: names.map(() => '2024-01-01T12:00:00'),
+    is_video: names.map(() => false),
+    is_virtual_copy: names.map(() => false),
+  }));
+  const pager = page.getByRole('navigation', { name: 'Chart rows', exact: true });
+  const host = page.getByRole('group', { name: /Use arrow keys to scroll the bars/ });
+  const png = page.locator('button[title="Save chart screenshot (PNG)"]:enabled');
+  const showRows = label => pager.getByRole('status').getByText(label, { exact: true }).waitFor();
+  await png.waitFor();
+  await showRows('1–24 of 1,256');
+  const next = pager.getByRole('button', { name: 'Next bars' });
+  const box = await next.boundingBox();
+  assert.ok(box.width >= 44 && box.height >= 44);
+  await next.tap();
+  await showRows('25–48 of 1,256');
+  await host.press('End');
+  await showRows('1,233–1,256 of 1,256');
+  const [screenshot] = await Promise.all([page.waitForEvent('download'), png.tap()]);
+  assert.equal((await readFile(await screenshot.path())).subarray(1, 4).toString(), 'PNG');
+  await page.evaluate(hash => { location.hash = hash; }, route + '&e.sort=dim_desc');
+  await png.waitFor();
+  await showRows('1–24 of 1,256');
+  await next.tap();
+  await showRows('25–48 of 1,256');
+  await host.scrollIntoViewIfNeeded();
+  const el = await host.elementHandle();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const located = await page.waitForFunction(({ el, core: { echarts } }) => {
+    const chart = echarts.getInstanceByDom(el);
+    if (!chart?.getZr().animation.isFinished()) return false;
+    const { yAxis: [axis], dataZoom: [zoom] } = chart.getOption();
+    const index = zoom.endValue - 2;
+    const shape = chart.getModel().getSeriesByIndex(0).getData().getItemGraphicEl(index)?.shape;
+    if (!shape) return false;
+    const rect = el.getBoundingClientRect();
+    return { x: rect.left + shape.x + shape.width / 2, y: rect.top + shape.y + shape.height / 2, label: axis.data[index] };
+  }, { el, core });
+  const point = await located.jsonValue();
+  assert.equal(point.label, names[names.length - 27]);
+  await page.touchscreen.tap(point.x, point.y);
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('cam') === point.label, { timeout: 5000 });
+  await pager.waitFor({ state: 'hidden' });
 });
 
 test('Cleanup warns only for the selection that gained entries when the edit was saved', async t => {

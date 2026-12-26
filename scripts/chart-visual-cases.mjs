@@ -140,6 +140,29 @@ async function checkExport(page, panel, frame, dark) {
 
 export function registerChartVisualTests(openApp) {
   const sample = '#/overview?sample=1';
+  test('chart visuals · twelve city labels fit on desktop and stay readable on a phone', async t => {
+    const route = '#/explorer?sample=1&e.type=heatmap&e.x=city&e.y=year&e.hx=12&e.hy=6&e.hxs=frequency_desc&e.hys=dim_desc';
+    const page = await openApp(t, route, { viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    const plot = page.locator('.explorer-layout .chart-host');
+    const cityTicks = async () => {
+      const frame = await painted(plot);
+      const expected = await plot.evaluate(async el => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const [axis] = echarts.getInstanceByDom(el).getOption().xAxis;
+        return axis.data.map(label => axis.axisLabel.formatter?.(label) ?? label);
+      });
+      const ticks = frame.labels.filter(label => expected.includes(label.text)).sort((a, b) => a.x - b.x);
+      inside(frame, ticks);
+      assert.ok(frame.scale.y - Math.max(...ticks.map(tick => tick.bottom)) >= 3);
+      assert.ok(ticks.every((tick, index) => index === 0 || tick.x >= ticks[index - 1].right - 1));
+      return ticks.map(tick => tick.text);
+    };
+    assert.equal((await cityTicks()).length, 12);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok((await cityTicks()).length < 12);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert.equal((await cityTicks()).length, 12);
+  });
   for (const [width, theme] of [[390, 'dark'], [1320, 'light']]) {
     const options = {
       viewport: { width, height: 900 }, colorScheme: theme, locale: 'en-US', reducedMotion: 'reduce',

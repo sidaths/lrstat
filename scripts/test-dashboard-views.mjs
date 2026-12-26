@@ -31,7 +31,7 @@ async function openSample(t, path) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
-  await page.goto(`${origin}/#/${path}?sample=1`);
+  await page.goto(`${origin}/#/${path}${path.includes('?') ? '&' : '?'}sample=1`);
   return page;
 }
 
@@ -118,16 +118,16 @@ async function recordQueries(page) {
   await page.evaluate(async () => {
     const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
     const explorer = duckdbEngine.queryExplorer.bind(duckdbEngine);
-    const heatmap = duckdbEngine.queryHeatmap.bind(duckdbEngine);
+    const heatmap = duckdbEngine.queryExplorerHeatmap.bind(duckdbEngine);
     const table = duckdbEngine.queryExplorerPage.bind(duckdbEngine);
     window.viewQueries = [];
     duckdbEngine.queryExplorer = (config, ...args) => {
       window.viewQueries.push([`explorer:${config.xDim}`, config.breakdownDim, config.metric]);
       return explorer(config, ...args);
     };
-    duckdbEngine.queryHeatmap = (x, y, metric, ...args) => {
-      window.viewQueries.push([`heatmap:${x}`, y, metric]);
-      return heatmap(x, y, metric, ...args);
+    duckdbEngine.queryExplorerHeatmap = (config, ...args) => {
+      window.viewQueries.push([`heatmap:${config.xDim}`, config.yDim, config.metric]);
+      return heatmap(config, ...args);
     };
     duckdbEngine.queryExplorerPage = (config, ...args) => {
       window.viewQueries.push([`table:${config.xDim}`, config.breakdownDim, config.metric]);
@@ -190,6 +190,54 @@ test('dashboard controls wrap before a title is squeezed and stay above the subt
       await checkHeader(card(page, 'Shooting Activity: Year × Month'));
     }
   }
+});
+
+test('heatmap axes keep their own rank and cap in the chart, saved card and CSV', async t => {
+  const page = await openSample(t, 'explorer?e.type=heatmap&e.x=year&e.y=month&e.m=pct');
+  const preview = page.locator('.explorer-preview').first();
+  const png = preview.getByTitle('Save chart screenshot (PNG)').and(page.locator(':enabled'));
+  await png.waitFor();
+  await button(page.getByRole('group', { name: 'X axis limit' }), 'Top N').click();
+  const x = page.getByRole('slider', { name: 'Top categories on X axis' });
+  await x.press('Home');
+  await x.press('ArrowRight');
+  await page.locator('#exp-heatmap-sort-x').click();
+  await page.getByRole('option', { name: 'Newest first' }).click();
+  await button(page.getByRole('group', { name: 'Y axis limit' }), 'Top N').click();
+  const y = page.getByRole('slider', { name: 'Top categories on Y axis' });
+  await y.press('Home');
+  await y.press('ArrowRight');
+  await y.press('ArrowRight');
+  await page.locator('#exp-heatmap-sort-y').click();
+  await page.getByRole('option', { name: 'Most frequent first' }).click();
+  assert.equal(hashParams(page).get('e.hx'), '2');
+  assert.equal(hashParams(page).get('e.hy'), '3');
+  assert.equal(hashParams(page).get('e.hxs'), 'dim_desc');
+  assert.equal(hashParams(page).get('e.hys'), 'metric_desc');
+  await page.reload();
+  await png.waitFor();
+  assert.equal(await x.inputValue(), '2');
+  assert.equal(await y.inputValue(), '3');
+  const downloadCsv = async () => {
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      button(preview, 'Download underlying data as CSV').click(),
+    ]);
+    return readFile(await file.path(), 'utf8');
+  };
+  const expected = await downloadCsv();
+  const lines = expected.trim().split('\n').slice(1);
+  assert.ok(lines.length > 0 && lines.length <= 6);
+  assert.ok(lines.every(line => line.endsWith(',all_cells')));
+  await page.locator('#exp-save-title').fill('Recent captures by month');
+  await saveFirstChart(page, 'Recent captures by month');
+  await openDashboard(page, 'My charts');
+  await page.reload();
+  const saved = card(page, 'Recent captures by month');
+  await waitForChart(page, 'Recent captures by month');
+  await button(saved, 'Open Recent captures by month in Chart Explorer').click();
+  await png.waitFor();
+  assert.equal(await downloadCsv(), expected);
 });
 
 test('Gear uses actual focal range for lens usage and an equivalent-focal pick rate line', async t => {

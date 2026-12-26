@@ -5,7 +5,7 @@ import {
   type XAXisComponentOption,
   type YAXisComponentOption,
 } from './echartsCore';
-import type { ExplorerRow, GpsPointRow, HeatmapCell } from './duckdbEngine';
+import type { ExplorerRow, GpsPointRow, HeatmapCell, HeatmapGrid } from './duckdbEngine';
 import {
   APERTURE_BUCKET_LIMITS,
   COMPENSATION_ORDER,
@@ -26,7 +26,7 @@ import {
 } from './exifFormat';
 import { UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
 import { metricIssue } from './explorerRules';
-import { dimensionLabel } from './explorerOptions';
+import { dimensionLabel, hasAlphabeticOrder } from './explorerOptions';
 import { formatActivityMedianDate } from './dateFilters';
 import {
   LENS_APERTURE_TYPE_ORDER,
@@ -787,6 +787,99 @@ const HEATMAP_LEFT_OVERHEAD = 16;
 const HEATMAP_MIN_LEFT = 28;
 const HEATMAP_MAX_LEFT = 140;
 const HEATMAP_NARROW_MIN_CAP = 72;
+const HEATMAP_RIGHT = 20;
+const HEATMAP_BOTTOM = 72;
+const nominalHeatmaps = new WeakMap<EChartsOption, readonly string[]>();
+
+function shortenAxisLabel(label: string, width: number): string {
+  if (measureChartTextWidth(label) <= width) return label;
+  const chars = Array.from(label);
+  let low = 0;
+  let high = chars.length - 1;
+  const middle = (keep: number) => {
+    const head = Math.ceil(keep / 2);
+    const tail = keep - head;
+    return chars.slice(0, head).join('') + '…' + (tail ? chars.slice(-tail).join('') : '');
+  };
+  while (low < high) {
+    const keep = Math.ceil((low + high) / 2);
+    if (measureChartTextWidth(middle(keep)) > width) high = keep - 1;
+    else low = keep;
+  }
+  return middle(low);
+}
+
+function categoryLabelFormatter(labels: readonly string[], width: number) {
+  const short = new Map(labels.map(label => [label, shortenAxisLabel(label, width)]));
+  const groups = new Map<string, string[]>();
+  for (const [label, display] of short) {
+    const group = groups.get(display) ?? [];
+    group.push(label);
+    groups.set(display, group);
+  }
+  const used = new Set(groups.keys());
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // If both ends are shared, show the part where the original labels differ.
+    const chars = group.map(label => Array.from(label));
+    const first = chars[0];
+    let head = 0;
+    while (head < first.length && chars.every(value => value[head] === first[head])) head++;
+    let tail = 0;
+    while (tail < first.length - head && chars.every(value => value.length - tail > head
+      && value.at(-tail - 1) === first.at(-tail - 1))) tail++;
+    while (head > 0 && !/\s/.test(first[head - 1])) head--;
+    while (tail > 0 && !/\s/.test(first[first.length - tail])) tail--;
+    for (const [index, label] of group.entries()) {
+      if (label === short.get(label)) continue;
+      const value = chars[index];
+      const uniquePart = value.slice(head, value.length - tail).join('');
+      const prefix = head ? '…' : '';
+      const suffix = tail ? '…' : '';
+      const concise = prefix + shortenAxisLabel(uniquePart, width - measureChartTextWidth(prefix + suffix)) + suffix;
+      let display = concise;
+      let ordinal = 1;
+      while (used.has(display)) {
+        const marker = ` #${ordinal++}`;
+        display = shortenAxisLabel(concise, width - measureChartTextWidth(marker)) + marker;
+      }
+      used.add(display);
+      short.set(label, display);
+    }
+  }
+  return (label: string) => short.get(label) ?? label;
+}
+
+function layoutHeatmapColumns(labels: readonly string[], left: number, availableWidth?: number) {
+  let rotate = labels.length > 12 ? 30 : 0;
+  let width = rotate ? 84 : undefined;
+  let interval: 0 | 'auto' = 'auto';
+  const longest = labels.reduce((max, label) => Math.max(max, measureChartTextWidth(label)), 0);
+  if (availableWidth && labels.length) {
+    const step = (availableWidth - left - HEATMAP_RIGHT) / labels.length;
+    const angle = longest <= step - 6 ? 0 : 35;
+    const radians = angle * Math.PI / 180;
+    // Allow for the horizontal projection of both the text and its line
+    // height. If the budget is too short to be readable, retain tick culling.
+    const budget = Math.floor((step - 6 - 14 * Math.sin(radians)) / Math.cos(radians));
+    if (budget >= Math.min(36, longest)) {
+      rotate = angle;
+      width = Math.min(130, budget);
+      interval = 0;
+    }
+  }
+  const bottom = HEATMAP_BOTTOM + (rotate && width !== undefined
+    ? Math.ceil(Math.min(width, longest) * (rotate === 30 ? 0.5 : Math.sin(rotate * Math.PI / 180)))
+    : 0);
+  return {
+    bottom,
+    axisLabel: {
+      rotate, interval, width, overflow: width === undefined ? undefined : 'truncate' as const,
+      hideOverlap: interval === 0,
+      formatter: width === undefined ? undefined : categoryLabelFormatter(labels, width),
+    },
+  };
+}
 
 /**
  * Computes the left grid margin and maximum Y-axis label width for a 2D
@@ -796,11 +889,19 @@ export function computeHeatmapLeftLayout(
   yLabels: readonly string[],
   containerWidth?: number
 ): { left: number; maxLabelWidth: number } {
+  return computeCategoryLeftLayout(yLabels, containerWidth, 0.3);
+}
+
+function computeCategoryLeftLayout(
+  yLabels: readonly string[],
+  containerWidth: number | undefined,
+  maxWidthShare: number
+): { left: number; maxLabelWidth: number } {
   const maxLeft =
     containerWidth && containerWidth > 0
       ? Math.min(
-          HEATMAP_MAX_LEFT,
-          Math.max(HEATMAP_NARROW_MIN_CAP, Math.floor(containerWidth * 0.3))
+          containerWidth >= 960 ? 300 : HEATMAP_MAX_LEFT,
+          Math.max(HEATMAP_NARROW_MIN_CAP, Math.floor(containerWidth * maxWidthShare))
         )
       : HEATMAP_MAX_LEFT;
   const maxMeasured = yLabels.reduce(
@@ -855,7 +956,11 @@ export function applyResponsiveHeatmapGrid(
 
   const currentGrid = option.grid as { left?: unknown };
   const currentAxisLabel = yAxisObj.axisLabel;
+  const nominal = nominalHeatmaps.get(option);
+  const xAxis = option.xAxis && !Array.isArray(option.xAxis) ? option.xAxis : undefined;
+  const columns = nominal && xAxis?.type === 'category' && layoutHeatmapColumns(nominal, left, containerWidth);
   if (
+    !columns &&
     currentGrid.left === left &&
     currentAxisLabel?.width === maxLabelWidth &&
     currentAxisLabel?.overflow === 'truncate'
@@ -863,20 +968,47 @@ export function applyResponsiveHeatmapGrid(
     return option;
   }
 
-  return {
+  const adjusted: EChartsOption = {
     ...option,
     grid: {
       ...option.grid,
       left,
+      ...(columns && { bottom: columns.bottom }),
     },
+    ...(columns && xAxis?.type === 'category' && { xAxis: { ...xAxis, axisLabel: { ...xAxis.axisLabel, ...columns.axisLabel } } }),
     yAxis: {
       ...option.yAxis,
       axisLabel: {
         ...(currentAxisLabel ?? {}),
+        formatter: categoryLabelFormatter(labels, maxLabelWidth),
         width: maxLabelWidth,
         overflow: 'truncate',
       },
     } as EChartsOption['yAxis'],
+  };
+  if (nominal) nominalHeatmaps.set(adjusted, nominal);
+  return adjusted;
+}
+
+export function applyResponsiveHorizontalGrid(option: EChartsOption, containerWidth: number): EChartsOption {
+  const series = Array.isArray(option.series) ? option.series[0] : option.series;
+  const { grid, yAxis } = option;
+  if (series?.type !== 'bar' || !grid || Array.isArray(grid) || !yAxis || Array.isArray(yAxis)
+    || yAxis.type !== 'category' || !yAxis.data) return option;
+  const labels = yAxis.data.map(value => String(value));
+  // Compact cards can devote more width to category labels while leaving
+  // most of the card available for the bars.
+  const layout = computeCategoryLeftLayout(labels, containerWidth, containerWidth < 480 ? 0.42 : 0.3);
+  const left = Math.max(48, layout.left);
+  return {
+    ...option,
+    grid: { ...grid, left },
+    yAxis: {
+      ...yAxis,
+      axisLabel: {
+        ...yAxis.axisLabel, formatter: categoryLabelFormatter(labels, layout.maxLabelWidth), width: layout.maxLabelWidth,
+      },
+    },
   };
 }
 
@@ -962,12 +1094,13 @@ export function formatChartDataSummary(
   config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'yDim' | 'breakdownDim'>
     & Partial<Pick<ExplorerChartConfig, 'metric'>>,
   rows: ExplorerRow[],
-  heatCells?: HeatmapCell[]
+  heatCells?: HeatmapCell[],
+  axes?: Pick<HeatmapGrid, 'xs' | 'ys'>
 ): string {
   if (config.chartType === 'heatmap') {
     const source = heatCells && heatCells.length > 0 ? heatCells : rows;
-    const xCount = new Set(source.map((c) => c.x_val)).size;
-    const yCount = new Set(
+    const xCount = axes?.xs.length ?? new Set(source.map((c) => c.x_val)).size;
+    const yCount = axes?.ys.length ?? new Set(
       source.map((c) => ('y_val' in c ? c.y_val : c.series_val))
     ).size;
     const cellCount = source.length;
@@ -975,6 +1108,8 @@ export function formatChartDataSummary(
   }
 
   const xCount = new Set(rows.map((r) => r.x_val)).size;
+  const pieOther = config.chartType === 'pie' && rows.find(row => row.series_is_remainder);
+  if (pieOther) return `${formatDimensionCount(config.xDim, xCount - 1)} + ${pieOther.x_val}`;
   const seriesCount = new Set(rows.map((r) => r.series_val)).size;
   const isStacked =
     config.chartType === 'stacked_bar' ||
@@ -1057,9 +1192,10 @@ const axisSeries = new WeakMap<EChartsOption, {
   categoryCount: number;
   theme: 'light' | 'dark';
 }>();
+const pieRemainders = new WeakMap<EChartsOption, string>();
 
 export function getRemainderSeriesName(option: EChartsOption): string | undefined {
-  return axisSeries.get(option)?.remainderName;
+  return axisSeries.get(option)?.remainderName ?? pieRemainders.get(option);
 }
 
 // Each mounted chart owns its assignments. Reserve the surviving series'
@@ -1876,8 +2012,11 @@ export function deriveSeriesMedianLabelColor(hex: string, theme: 'dark' | 'light
 }
 
 type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorScale'> &
-  Partial<Pick<ExplorerChartConfig, 'xDim' | 'yDim' | 'breakdownDim' | 'sortOrder' | 'seriesOrder' | 'median'>> &
-  { media?: MediaFilter; fillClockHours?: boolean };
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'yDim' | 'breakdownDim' | 'sortOrder' | 'seriesOrder' | 'median'
+    | 'heatmapYOrder' | 'heatmapYLimit'>> &
+  { media?: MediaFilter; fillClockHours?: boolean; scrollLongBars?: boolean };
+
+const VISIBLE_HORIZONTAL_CATEGORIES = 24;
 
 /** Both map renderers colour normalized values but report the original measurements. */
 export function buildCountryMapData(
@@ -2322,7 +2461,8 @@ export function buildSeriesOption(
     ...(config.fillClockHours && rows.length > 0 ? CLOCK_HOURS : []), ...rows.map(r => r.x_val),
   ]));
   const seriesNames = Array.from(new Set(rows.map((r) => r.series_val)));
-  const remainderName = rows.find(r => r.series_is_remainder)?.series_val;
+  const remainder = rows.find(r => r.series_is_remainder);
+  const remainderName = config.chartType === 'pie' ? remainder?.x_val : remainder?.series_val;
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
@@ -2354,7 +2494,7 @@ export function buildSeriesOption(
     // describe the displayed categories after any ranking limit.
     const totals = rows.flatMap(r => {
       if (r.metric_val === null) return [];
-      const color = categoryColor(config.xDim, r.x_val, tc);
+      const color = r.series_is_remainder ? tc.muted : categoryColor(config.xDim, r.x_val, tc);
       return [{ name: r.x_val, value: r.metric_val, ...(color ? { itemStyle: { color } } : {}) }];
     });
     const formatSlice = (params: unknown) => {
@@ -2401,7 +2541,7 @@ export function buildSeriesOption(
       };
     }
     const legendLayout = computeLegendLayout(categories, containerWidth);
-    return {
+    const option: EChartsOption = {
       color: tc.palette,
       tooltip: {
         trigger: 'item',
@@ -2419,11 +2559,15 @@ export function buildSeriesOption(
           center: legendLayout.rows === 2 ? ['50%', '41%'] : ['50%', '46%'],
           itemStyle: { borderRadius: 4, borderColor: tc.surface, borderWidth: 2 },
           label: { color: tc.text, formatter: '{b}: {d}%', bleedMargin: 10 },
+          minShowLabelAngle: 1.8,
+          stillShowZeroSum: false,
           labelLine: { length2: 15, lineStyle: { color: tc.muted } },
           data: totals,
         },
       ],
     };
+    if (remainderName) pieRemainders.set(option, remainderName);
+    return option;
   }
 
   const isHorizontal =
@@ -2482,6 +2626,7 @@ export function buildSeriesOption(
   }
 
   const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
+  const scrollBars = isHorizontal && config.scrollLongBars && orderedCategories.length > VISIBLE_HORIZONTAL_CATEGORIES;
   const showFlagCoverage = config.chartType === 'bar' && config.xDim === 'pick_label' &&
     seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || config.metric.startsWith('median_edit_seconds_'));
   const flagCoverage = showFlagCoverage ? new Map(rows.map(row => [row.x_val, row])) : null;
@@ -2604,6 +2749,7 @@ export function buildSeriesOption(
       rotate: hasRotatedX ? 32 : 0,
       width: 130,
       overflow: 'truncate',
+      ...(isHorizontal && { formatter: categoryLabelFormatter(orderedCategories, 130) }),
       showMinLabel: true,
       showMaxLabel: true,
     },
@@ -2699,10 +2845,18 @@ export function buildSeriesOption(
       left: isHorizontal && config.xDim === 'file_extension'
         ? computeHeatmapLeftLayout(orderedCategories, containerWidth).left
         : isHorizontal ? 140 : 52,
-      right: isHorizontal && unit === 'MB' ? 32 : 18,
+      right: scrollBars ? 40 : isHorizontal && unit === 'MB' ? 32 : 18,
       top: showFlagCoverage ? 45 : markers.length ? 30 : 18,
       bottom: gridBottom,
     },
+    ...(scrollBars && {
+      dataZoom: [{
+        type: 'slider', orient: 'vertical', yAxisIndex: 0, width: 12, right: 4, top: 18, bottom: gridBottom,
+        startValue: orderedCategories.length - VISIBLE_HORIZONTAL_CATEGORIES, endValue: orderedCategories.length - 1,
+        rangeMode: ['value', 'value'], zoomLock: true, brushSelect: false, filterMode: 'none',
+        showDetail: false, showDataShadow: false, fillerColor: tc.axisPointerLine,
+      }],
+    }),
     xAxis: isHorizontal
       ? (valueAxis as XAXisComponentOption)
       : medianXAxis
@@ -2732,6 +2886,20 @@ const HEATMAP_AXIS_ORDER: Partial<Record<DimensionKey, readonly string[]>> = {
   focal_length_35mm_bucket: FOCAL_LENGTH_BUCKET_LIMITS.map(([label]) => label),
   aperture_bucket: APERTURE_BUCKET_LIMITS.map(([label]) => label),
 };
+
+export function heatmapDisplayAxes(config: ExplorerChartConfig, grid: HeatmapGrid): Pick<HeatmapGrid, 'xs' | 'ys'> {
+  const includeEmptyBuckets = (dimension: DimensionKey, labels: string[], order?: SortOrder, limit?: number) => {
+    if (limit !== undefined || (order !== undefined && !order.startsWith('dim_'))) return labels;
+    const buckets = HEATMAP_AXIS_ORDER[dimension];
+    if (!buckets) return labels;
+    const ordered = order === 'dim_desc' ? [...buckets].reverse() : buckets;
+    return [...new Set([...ordered, ...labels])];
+  };
+  return {
+    xs: includeEmptyBuckets(config.xDim, grid.xs, config.heatmapXOrder, config.heatmapXLimit),
+    ys: includeEmptyBuckets(config.yDim, grid.ys, config.heatmapYOrder, config.heatmapYLimit),
+  };
+}
 
 /** Keep empty buckets visible and retain any additional labels in the data. */
 export function heatmapAxisLabels(
@@ -2768,13 +2936,8 @@ export function buildHeatmapEChartOption(
   const xIdx = new Map(xs.map((v, i) => [v, i]));
   const yIdx = new Map(ys.map((v, i) => [v, i]));
   const { left, maxLabelWidth } = computeHeatmapLeftLayout(ys, containerWidth);
-  // At 30 degrees half the label width projects down towards the scale.
-  // Cap long gear names so they cannot consume the plot on a small card.
-  const rotated = xs.length > 12;
-  const labelWidth = 84;
-  const extraBottom = rotated
-    ? Math.ceil(Math.min(labelWidth, xs.reduce((w, x) => Math.max(w, measureChartTextWidth(x)), 0)) / 2)
-    : 0;
+  const nominalColumns = config.xDim && hasAlphabeticOrder(config.xDim);
+  const columns = layoutHeatmapColumns(xs, left, nominalColumns ? containerWidth : undefined);
 
   // dataIndex follows the plotted points, skipping nulls and cells
   // excluded by the explicit axes. Keep the source cell with its point.
@@ -2790,7 +2953,7 @@ export function buildHeatmapEChartOption(
   const { maxVal, scale, unscale } = buildHeatmapScale(data.map(point => point[2]), colorScale);
   for (const point of data) point[3] = scale(point[2]);
 
-  return {
+  const option: EChartsOption = {
     tooltip: {
       position: 'top',
       ...chartTooltipStyle(tc),
@@ -2809,14 +2972,11 @@ export function buildHeatmapEChartOption(
         return `${label}: <b>${value}</b>${metric === 'count' ? '' : populationNote(detail)}`;
       },
     },
-    grid: { left, right: 20, top: 14, bottom: 72 + extraBottom },
+    grid: { left, right: HEATMAP_RIGHT, top: 14, bottom: columns.bottom },
     xAxis: {
       type: 'category',
       data: xs,
-      axisLabel: {
-        color: tc.text,
-        ...(rotated && { rotate: 30, width: labelWidth, overflow: 'truncate' as const }),
-      },
+      axisLabel: { color: tc.text, ...columns.axisLabel },
       axisLine: { lineStyle: { color: tc.axisLine } },
       axisTick: { lineStyle: { color: tc.axisLine } },
       splitArea: { show: true, areaStyle: { color: [tc.heatmapSplitArea] } },
@@ -2825,7 +2985,10 @@ export function buildHeatmapEChartOption(
     yAxis: {
       type: 'category',
       data: ys,
-      axisLabel: { color: tc.text, width: maxLabelWidth, overflow: 'truncate' },
+      ...(config.heatmapYOrder || config.heatmapYLimit ? { inverse: true } : {}),
+      axisLabel: {
+        color: tc.text, width: maxLabelWidth, overflow: 'truncate', formatter: categoryLabelFormatter(ys, maxLabelWidth),
+      },
       axisLine: { lineStyle: { color: tc.axisLine } },
       axisTick: { lineStyle: { color: tc.axisLine } },
       splitArea: { show: false },
@@ -2868,4 +3031,6 @@ export function buildHeatmapEChartOption(
       },
     ],
   };
+  if (nominalColumns) nominalHeatmaps.set(option, xs);
+  return option;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
+import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbEngine';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
 import { isActivityMetric } from '../lib/metrics';
@@ -9,14 +9,14 @@ interface Result {
   config: ExplorerChartConfig;
   filters: GlobalFilters;
   rows?: ExplorerRow[];
-  heatCells?: HeatmapResult[];
+  heatmap?: HeatmapGrid;
   error?: string;
   pageIndex?: number;
   totalRows?: number;
 }
 
 const noRows: ExplorerRow[] = [];
-const noCells: HeatmapResult[] = [];
+const noCells: HeatmapGrid['cells'] = [];
 
 // A change to view labels, series order, color scale or the Count / 100%
 // switch can reuse the current query, on the board as well as in Explorer.
@@ -25,16 +25,22 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+    heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
+    pieRemainder,
   } = view;
   const chartType = metric === 'count' || isActivityMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
   return useMemo(() => ({
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+    heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
+    pieRemainder,
   }), [
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+    heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
+    pieRemainder,
   ]);
 }
 
@@ -71,11 +77,8 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     async function load() {
       try {
         if (config.chartType === 'heatmap') {
-          const heatCells = await duckdbEngine.queryHeatmap(
-            config.xDim, config.yDim, config.metric, filters, config.hideUnknown,
-            config.developTools ?? config.developTool, config.activityRange,
-          );
-          if (!cancelled) setResult({ config, filters, heatCells });
+          const heatmap = await duckdbEngine.queryExplorerHeatmap(config, filters);
+          if (!cancelled) setResult({ config, filters, heatmap });
         } else if (config.chartType === 'table') {
           const data = await duckdbEngine.queryExplorerPage(config, filters, pageIndex);
           if (!cancelled) setResult({ config, filters, pageIndex, ...data });
@@ -105,12 +108,13 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     displayConfig,
     rows,
     limitNote: categoryLimitNote(config, rows),
-    heatCells: current?.heatCells ?? noCells,
+    heatCells: current?.heatmap?.cells ?? noCells,
+    heatmap: current?.heatmap,
     issue: invalid ?? current?.error,
     loading: enabled && config.chartType !== 'gps_clusters' && !invalid && !current,
     pagination: {
       index: current?.pageIndex ?? page.index,
-      total: current?.totalRows ?? current?.rows?.length ?? current?.heatCells?.length ?? 0,
+      total: current?.totalRows ?? current?.rows?.length ?? current?.heatmap?.cells.length ?? 0,
       onChange: (index: number) => setPage({ config, filters, index }),
     },
   };

@@ -307,10 +307,16 @@ export interface ExplorerViewConfig {
   topN: number;
   topMode?: TopSeriesMode | 'all';
   topPercentile?: number;
+  pieRemainder?: true;
   xTopN?: number;
   xTopMode?: TopSeriesMode;
   xTopPercentile?: number;
   sortOrder: SortOrder;
+  // Heatmaps used to ignore topN and sortOrder. Only these fields limit or reorder their axes.
+  heatmapXLimit?: number;
+  heatmapYLimit?: number;
+  heatmapXOrder?: SortOrder;
+  heatmapYOrder?: SortOrder;
   seriesOrder?: SeriesOrder;
   hideUnknown: boolean;
   showUnknownBreakdown?: boolean;
