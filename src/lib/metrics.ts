@@ -111,14 +111,37 @@ const largestSizesByFile = `list_transform(
   pair -> pair[1][2]
 )`;
 
-function estimatedEditTime(gap: number): MetricDefinition {
+export const STANDARD_EDIT_GAP_SECONDS = 120;
+const standardEditTime = `develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}`;
+
+function medianEditTime(gap: number): MetricDefinition {
   const column = `develop_history_seconds_${gap}`;
   return {
-    label: `Median Estimated Edit Time (s, ${gap / 60} min gap)`,
-    compactLabel: 'Median Estimated Edit Time (s)',
+    label: `Median Estimated Edit Time (${gap / 60} min gap)`,
+    compactLabel: 'Median Estimated Edit Time',
     medianLabel: 'Median estimated edit time',
-    kind: 'measurement', unit: 's', inputs: [column], aggregateSql: `MEDIAN(${column})`, decimalPlaces: 1,
+    kind: 'measurement', unit: 's', inputs: [column], aggregateSql: `MEDIAN(${column})`,
   };
+}
+
+// Keep unrounded seconds for ranking and export. SUM, AVG and MEDIAN all
+// ignore missing estimates, and return NULL when none of the photos qualify.
+const editTimeMetrics = {
+  total_edit_seconds: {
+    label: 'Total Edit Time', kind: 'sum', unit: 's',
+    inputs: [standardEditTime], aggregateSql: `SUM(${standardEditTime})`,
+  },
+  avg_edit_seconds: {
+    label: 'Average Edit Time', kind: 'measurement', unit: 's',
+    inputs: [standardEditTime], aggregateSql: `AVG(${standardEditTime})`, medianLabel: 'Median estimated edit time',
+  },
+  median_edit_seconds_60: medianEditTime(60),
+  median_edit_seconds_120: medianEditTime(STANDARD_EDIT_GAP_SECONDS),
+  median_edit_seconds_300: medianEditTime(300),
+} satisfies Partial<Record<MetricKey, MetricDefinition>>;
+
+export function isEditTimeMetric(metric: MetricKey): metric is keyof typeof editTimeMetrics {
+  return Object.hasOwn(editTimeMetrics, metric);
 }
 
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
@@ -171,9 +194,7 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     eligibleCountSql: `CASE WHEN ${recordedExportSample} > 0 THEN ${recordedExports} END`,
     rateSampleSql: recordedExportSample,
   },
-  median_edit_seconds_60: estimatedEditTime(60),
-  median_edit_seconds_120: estimatedEditTime(120),
-  median_edit_seconds_300: estimatedEditTime(300),
+  ...editTimeMetrics,
   edited_rate: {
     label: 'Edited Rate (%)', kind: 'rate', unit: '%', inputs: ['is_edited'],
     aggregateSql: percentageSql('COUNT(*) FILTER (WHERE is_edited)', 'COUNT(*)'),

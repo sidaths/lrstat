@@ -1,10 +1,10 @@
 import type { ExplorerChartConfig, MediaFilter, MetricKey, ResolvedTheme } from '../types/photo';
-import { getThemeColors, mapTooltipStyle } from './chartOptions';
+import { editTimeAxis, getThemeColors, mapTooltipStyle } from './chartOptions';
 import type { ExplorerRow } from './duckdbEngine';
 import { echarts, type EChartsOption } from './echartsCore';
 import { formatStorageMb, formatStorageTick } from './fileSize';
-import { countUnit, metricLabel } from './metricPresentation';
-import { METRIC_DEFINITIONS } from './metrics';
+import { countUnit, formatEditTimeValue, metricLabel, populationDetail } from './metricPresentation';
+import { isEditTimeMetric, METRIC_DEFINITIONS } from './metrics';
 
 export function isCropComparison(config: ExplorerChartConfig) {
   return config.metric === 'crop_rate' && config.yMetric === 'avg_frame_retained_pct';
@@ -64,6 +64,7 @@ export function scatterSummary(config: ExplorerChartConfig, rows: readonly Explo
 export function formatScatterValue(metric: MetricKey, value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return 'Unavailable';
   const { decimalPlaces, unit } = METRIC_DEFINITIONS[metric];
+  if (unit === 's') return formatEditTimeValue(value);
   if (unit === 'MB') return formatStorageMb(value);
   const number = value.toLocaleString(undefined, {
     maximumFractionDigits: decimalPlaces ?? (unit === '%' ? 2 : 0),
@@ -72,7 +73,7 @@ export function formatScatterValue(metric: MetricKey, value: number | null | und
   switch (unit) {
     case '%': case '×': return `${number}${unit}`;
     case 'f/': return `f/${number}`;
-    case 'mm': case 'MP': case 's': return `${number} ${unit}`;
+    case 'mm': case 'MP': return `${number} ${unit}`;
     default: return number;
   }
 }
@@ -89,6 +90,11 @@ export function scatterAxisCoverage(
   if (metric === 'avg_frame_retained_pct') return cropMeasurementDetail(row);
   if (metric === 'recorded_export_rate' && eligible !== undefined) {
     return `${eligible.toLocaleString()} of ${entries} ${unit} with a recorded export`;
+  }
+  if (isEditTimeMetric(metric)) {
+    return populationDetail({ ...config, metric }, {
+      row_count: row.row_count, eligible_count: eligible, denominator_count: denominator,
+    }, media);
   }
   if (eligible !== undefined) return `${eligible.toLocaleString()} of ${entries} ${unit} ${metric === 'distinct_days' ? 'dated' : 'measured'}`;
   if (denominator !== undefined) return `${denominator.toLocaleString()} ${unit} in group`;
@@ -199,12 +205,14 @@ export function buildScatterOption(
   const axis = (metric: MetricKey, name: string, nameGap: number, coordinate: 0 | 1) => {
     const { unit, decimalPlaces } = METRIC_DEFINITIONS[metric];
     const extent = scatterExtent(points, coordinate);
+    const durationAxis = unit === 's' && extent.max >= extent.min ? editTimeAxis(extent.max, extent.min) : undefined;
     const compactTick = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
     const exactTick = new Intl.NumberFormat(undefined, { maximumFractionDigits: decimalPlaces ?? 2 });
     return {
       type: 'value' as const, scale: true, splitNumber: 5, name,
       nameLocation: 'middle' as const, nameGap,
       ...(unit === '%' ? percentageAxisDomain(extent, decimalPlaces ?? 2) : {}),
+      ...(durationAxis && { min: durationAxis.min, max: durationAxis.max, interval: durationAxis.interval }),
       ...(unit === 'entries' || unit === 'days' ? { minInterval: 1 } : {}),
       nameTextStyle: { color: tc.text, fontSize: 12 },
       axisLine: { show: true, onZero: false, lineStyle: { color: tc.axisLine } },
@@ -214,6 +222,7 @@ export function buildScatterOption(
         color: tc.muted, hideOverlap: true,
         ...(unit === '%' ? { showMinLabel: true, showMaxLabel: true } : {}),
         formatter(value: number) {
+          if (durationAxis) return durationAxis.formatter(value);
           if (unit === 'MB') return formatStorageTick(value, (extent.max - extent.min) / 10);
           const text = Math.abs(value) >= 100_000 ? compactTick.format(value) : exactTick.format(value);
           switch (unit) {

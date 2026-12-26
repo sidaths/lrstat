@@ -3,8 +3,8 @@ import { naturalSeriesRank, UNRANKED_SERIES } from '../lib/chartOptions';
 import type { ExplorerRow } from '../lib/duckdbEngine';
 import { dimensionLabel } from '../lib/explorerOptions';
 import { formatStorageMb } from '../lib/fileSize';
-import { countLabel, MEDIA_NOUNS, metricLabel, populationValue } from '../lib/metricPresentation';
-import { COUNT_LABELS, formatMetricCell, isActivityMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { countLabel, formatEditTimeValue, MEDIA_NOUNS, metricLabel, populationValue } from '../lib/metricPresentation';
+import { COUNT_LABELS, formatMetricCell, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import type { DimensionKey, ExplorerChartConfig, GlobalFilters } from '../types/photo';
 import { ChartTable, type ChartTablePage } from './ChartTable';
 
@@ -46,7 +46,11 @@ export function ExplorerTable({
 }: ExplorerTableProps) {
   const metric = METRIC_DEFINITIONS[config.metric];
   const isCount = metric?.kind === 'count' && !(isActivityMetric(config.metric) && config.chartType.endsWith('_100'));
+  const editTime = isEditTimeMetric(config.metric);
+  const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
+    : (value: number | null) => formatMetricCell(value, 'table');
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
+  const includeSeries = showSeries && (!editTime || (seriesDimension !== 'none' && seriesDimension !== config.xDim));
   const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
   const valueLabel = metricLabel(config, media);
   const populationLabel = countLabel(config, media);
@@ -54,7 +58,7 @@ export function ExplorerTable({
   const unavailableExportRate = (row: ExplorerRow) => config.metric === 'recorded_export_rate' && row.metric_val === null;
   const columns: ChartColumn<ExplorerRow>[] = [
     dimensionColumn('category', dimensionLabel(config.xDim, config.metric), config.xDim, row => row.x_val),
-    ...(showSeries ? [dimensionColumn<ExplorerRow>('series', seriesLabel, seriesDimension, row => row.series_val)] : []),
+    ...(includeSeries ? [dimensionColumn<ExplorerRow>('series', seriesLabel, seriesDimension, row => row.series_val)] : []),
     {
       id: 'metric', label: valueLabel, numeric: true,
       shortLabel: valueLabel === COUNT_LABELS[media] ? noun : undefined,
@@ -66,7 +70,7 @@ export function ExplorerTable({
   if (!isCount) columns.push({
     id: 'population', label: populationLabel, numeric: true,
     shortLabel: populationLabel === COUNT_LABELS[media] ? noun
-      : populationLabel === `${noun} measured` ? 'Measured' : undefined,
+      : editTime ? 'With an estimate' : populationLabel === `${noun} measured` ? 'Measured' : undefined,
     value: row => unavailableExportRate(row) ? null : row.eligible_count ?? row.row_count,
   });
 
@@ -89,8 +93,8 @@ export function ExplorerTable({
                 </button>
               ) : row.x_val}
             </td>
-            {showSeries && <td>{row.series_val}</td>}
-            <td className="num">{metric?.unit === 'MB' ? formatStorageMb(row.metric_val) : formatMetricCell(row.metric_val, 'table')}</td>
+            {includeSeries && <td>{row.series_val}</td>}
+            <td className="num">{formatValue(row.metric_val)}</td>
             {!isCount && <td className="num">{unavailableExportRate(row) ? '—' : populationValue(row)}</td>}
           </tr>
         );

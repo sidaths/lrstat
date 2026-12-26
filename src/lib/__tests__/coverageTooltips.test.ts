@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildCountryMapData, buildCountryMapOption, buildHeatmapEChartOption, buildSeriesOption } from '../chartOptions';
+import { buildCountryMapData, buildCountryMapOption, buildHeatmapEChartOption, buildSeriesOption, editTimeAxis } from '../chartOptions';
 import type { EChartsOption } from '../echartsCore';
 
 function tooltip(option: EChartsOption, params: unknown): string {
@@ -176,4 +176,56 @@ it('discloses the sample size behind a perfect pick rate on a trip', () => {
     expect(html).toContain(row.row_count === 1 ? '1 photo' : '12 photos');
     expect(html).toContain('100%');
   }
+});
+
+it.each([
+  [9, 4, '4 s'], [240, 120, '2 min'], [14_500, 7200, '2 h'],
+] as const)('chooses the unit for a duration axis with an extent of %s seconds', (extent, tick, label) => {
+  const axis = editTimeAxis(extent);
+  expect(axis.max).toBeGreaterThanOrEqual(extent);
+  expect(axis.formatter(tick)).toBe(label);
+});
+
+it('shows elapsed time and estimated coverage when comparing shoots', () => {
+  const config = { chartType: 'hbar', xDim: 'shoot_name', metric: 'total_edit_seconds' } as const;
+  const rows = [
+    { x_val: 'Night market', series_val: 'Total', row_count: 9, eligible_count: 7, metric_val: 7384.6 },
+    { x_val: 'Waterfront', series_val: 'Total', row_count: 2, eligible_count: 0, metric_val: null },
+  ];
+  const option = buildSeriesOption(config, rows, 'light');
+  expect(option.series).toMatchObject([{ data: ['-', 7384.6] }]);
+  expect(option.xAxis).toMatchObject({ axisLabel: { showMinLabel: true, showMaxLabel: true, hideOverlap: true } });
+  const html = tooltip(option, [{ axisValue: rows[0].x_val, seriesName: 'Total', value: rows[0].metric_val }]);
+  expect(html).toContain('2h 3m 4.6s');
+  expect(html).toContain('7 of 9 photos with an estimate');
+  const unknown = tooltip(option, [{ axisValue: rows[1].x_val, seriesName: 'Total', value: '-' }]);
+  expect(unknown).toContain('—');
+  expect(unknown).not.toContain('0s');
+});
+
+it('reports a duration and its contribution to a 100% stack', () => {
+  const config = { chartType: 'stacked_bar_100', xDim: 'year', metric: 'total_edit_seconds' } as const;
+  const rows = [
+    { ...reading, metric_val: 120 },
+    { ...reading, series_val: 'A', metric_val: 0 },
+    { ...reading, series_val: 'B', metric_val: null, eligible_count: 0 },
+  ];
+  const option = buildSeriesOption(config, rows, 'light');
+  const html = tooltip(option, [
+    { axisValue: reading.x_val, seriesName: reading.series_val, value: 100 },
+    { axisValue: reading.x_val, seriesName: 'A', value: 0 },
+    { axisValue: reading.x_val, seriesName: 'B', value: '-' },
+  ]);
+  expect(html).toContain('100% (2m)');
+  expect(html).toContain('0% (0s)');
+  expect(html).not.toContain('>B<');
+});
+
+it.each(['stacked_hbar', 'stacked_bar_100'] as const)('leaves a missing duration stack empty on %s', chartType => {
+  const config = { chartType, xDim: 'year', metric: 'total_edit_seconds' } as const;
+  const row = { ...reading, metric_val: null, eligible_count: 0 };
+  const option = buildSeriesOption(config, [row], 'light');
+  const html = tooltip(option, [{ axisValue: row.x_val, seriesName: row.series_val, value: '-' }]);
+  expect(html).toContain('—');
+  expect(html).not.toContain('0s');
 });

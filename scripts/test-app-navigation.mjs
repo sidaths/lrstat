@@ -1153,6 +1153,132 @@ test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year
   assert.deepEqual(allTools.series[0].data, [420, 3]);
 });
 
+test('Explorer ranks shoots by total edit time from a preset or custom setup and saves the chart', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2020');
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
+  const preview = page.locator('.explorer-preview');
+  const preset = 'Total Edit Time by Shoot';
+  const metric = button(page, 'Metric');
+  const editDates = page.getByRole('button', { name: /^Edit dates,/ });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const option = label => page.getByRole('option').filter({ has: page.getByText(label, { exact: true }) });
+  const choose = async (control, label) => {
+    await button(page, control).click();
+    await option(label).click();
+  };
+
+  await button(subjects, 'Develop').click();
+  await selectPreset(page, preset);
+  await page.getByRole('button', { name: preset, exact: true, pressed: true }).waitFor();
+  await preview.getByRole('heading', { name: preset, exact: true }).waitFor();
+  const presetHash = hash(page);
+  assert.equal(params().get('e.type'), 'hbar');
+  assert.equal(params().get('e.x'), 'shoot_name');
+  assert.equal(params().get('e.m'), 'total_edit_seconds');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  assert.equal(params().get('y'), '2020');
+
+  await selectPreset(page, 'Develop Actions by Edit Year');
+  await editDates.waitFor();
+  await toolPicker(page).waitFor();
+  await metric.click();
+  for (const name of ['Develop Actions', 'Total Edit Time', 'Average Edit Time', 'Median Edit Time']) {
+    await option(name).waitFor();
+  }
+  await option('Total Edit Time').click();
+  await editDates.waitFor({ state: 'hidden' });
+  await toolPicker(page).waitFor({ state: 'hidden' });
+  assert.equal(params().get('y'), '2020');
+  const dimension = button(page, 'Primary Dimension');
+  assert.equal((await dimension.innerText()).trim(), 'Year');
+  await choose('Chart Type', 'Bar (Horizontal)');
+  await choose('Primary Dimension', 'Shoot / Trip Folder');
+  await button(page.getByRole('group', { name: 'Category limit mode' }), 'Top N').click();
+  await choose('Sort Order', 'Metric Descending');
+  assert.equal(hash(page), presetHash);
+
+  await button(subjects, 'Captures').click();
+  await button(subjects, 'Develop').click();
+  assert.equal(hash(page), presetHash);
+  await page.reload();
+  assert.equal((await metric.innerText()).trim(), 'Total Edit Time');
+
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  t.after(() => core.dispose().catch(() => {}));
+  const readRanking = async scope => {
+    const result = await page.waitForFunction(({ core: { echarts }, scope }) => {
+      const host = document.querySelector(`${scope} .chart-host`);
+      const option = host && echarts.getInstanceByDom(host)?.getOption();
+      const labels = option?.yAxis?.[0]?.data;
+      const series = option?.series?.[0];
+      if (host?.style.opacity !== '1' || !labels?.length || series?.type !== 'bar') return false;
+      return labels.map((label, index) => [label, series.data[index]?.value ?? series.data[index]]).reverse();
+    }, { core, scope });
+    const ranking = await result.jsonValue();
+    await result.dispose();
+    return ranking;
+  };
+  const ranking = await readRanking('.explorer-preview');
+  assert.ok(ranking.length > 1);
+  assert.ok(ranking.every(([label, seconds]) => label.startsWith('2020.') && Number.isFinite(seconds) && seconds > 0));
+  const values = ranking.map(([, seconds]) => seconds);
+  assert.deepEqual(values, [...values].sort((a, b) => b - a));
+
+  await button(page, 'Show underlying data table').click();
+  await preview.getByRole('columnheader', { name: 'Shoot', exact: true }).waitFor();
+  await preview.getByRole('cell', { name: ranking[0][0], exact: true }).waitFor();
+  const title = 'Most editing by shoot';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await card.waitFor();
+  assert.deepEqual(await readRanking('.custom-board-slot'), ranking);
+  await button(card, `Open ${title} in Chart Explorer`).click();
+  assert.equal(params().get('e.m'), 'total_edit_seconds');
+  await choose('Metric', 'Develop Actions');
+  await editDates.waitFor();
+  await toolPicker(page).waitFor();
+  assert.equal(params().get('e.m'), 'develop_actions');
+  assert.equal(params().get('e.x'), 'shoot_name');
+});
+
+test('Explorer preserves the flag preset title when switching between Captures and Develop views', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const title = 'Develop Intensity by Flag';
+  const labels = ['Tool Actions', 'Median · 1 min gap', 'Median · 2 min gap', 'Median · 5 min gap'];
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
+  const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
+  const preset = page.locator('.preset-list').getByRole('button', { name: title, exact: true, pressed: true });
+  const titleInput = page.getByRole('textbox', { name: 'Card title', exact: true });
+  const verifyView = async index => {
+    await editor.getByRole('tab', { name: labels[index], exact: true, selected: true }).waitFor();
+    await subjects.getByRole('button', { name: index === 0 ? 'Captures' : 'Develop', exact: true, pressed: true }).waitFor();
+    await preset.waitFor();
+    assert.equal(await titleInput.getAttribute('placeholder'), title);
+  };
+  await selectPreset(page, title);
+  await verifyView(0);
+  await editor.getByRole('tab', { name: labels[2], exact: true }).click();
+  await verifyView(2);
+  await preset.click();
+  await verifyView(1);
+  for (const index of [0, 2, 3]) {
+    await editor.getByRole('tab', { name: labels[index], exact: true }).click();
+    await verifyView(index);
+  }
+
+  assert.equal(await titleInput.inputValue(), '');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const viewPicker = card.getByRole('group', { name: 'Chart view', exact: true });
+  await viewPicker.getByRole('button', { name: labels[3], exact: true, pressed: true }).waitFor();
+  assert.deepEqual(await viewPicker.getByRole('button').allTextContents(), labels);
+  await button(card, `Open ${title} in Chart Explorer`).click();
+  await verifyView(3);
+});
+
 test('Explorer compares selected Develop tools in bars and lines and restores the saved selection', async t => {
   const page = await start(t, '#/explorer?sample=1');
   await button(page.getByRole('group', { name: 'Explore by', exact: true }), 'Develop').click();

@@ -271,6 +271,8 @@ export type MetricKey =
   | 'distinct_days'
   | 'total_file_size_mb'
   | 'median_file_size_mb'
+  | 'total_edit_seconds'
+  | 'avg_edit_seconds'
   | 'median_edit_seconds_60'
   | 'median_edit_seconds_120'
   | 'median_edit_seconds_300'

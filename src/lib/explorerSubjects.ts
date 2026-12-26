@@ -1,10 +1,11 @@
 import type { ActivityType, ChartKind, ExplorerChartConfig } from '../types/photo';
 import { CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
 import { canLimitExplorerCategories, chartIssue, editExplorer, metricIssue, usesSeparateExplorerCategoryLimit } from './explorerRules';
-import { ACTIVITIES, eventType } from './metrics';
+import { ACTIVITIES, eventType, isEditTimeMetric } from './metrics';
 
 export function explorerSubject(config: ExplorerChartConfig): ActivityType {
-  return config.chartType === 'calendar' ? config.calendarMetric ?? 'captures' : eventType(config.metric);
+  if (config.chartType === 'calendar') return config.calendarMetric ?? 'captures';
+  return isEditTimeMetric(config.metric) ? 'develop' : eventType(config.metric);
 }
 
 export function selectExplorerSubject(config: ExplorerChartConfig, subject: ActivityType): ExplorerChartConfig {
@@ -26,7 +27,8 @@ export function selectExplorerSubject(config: ExplorerChartConfig, subject: Acti
 }
 
 export function explorerChartTypeGroups(config: ExplorerChartConfig) {
-  const metric = ACTIVITIES[explorerSubject(config)].metric;
+  const metric = config.chartType !== 'calendar' && isEditTimeMetric(config.metric)
+    ? config.metric : ACTIVITIES[explorerSubject(config)].metric;
   return CHART_TYPE_GROUPS.map(group => ({
     ...group,
     options: group.options.filter(({ value }) =>
@@ -35,7 +37,8 @@ export function explorerChartTypeGroups(config: ExplorerChartConfig) {
 }
 
 export function editExplorerChartType(config: ExplorerChartConfig, chartType: ChartKind) {
-  const next = editExplorer(config, { chartType });
+  const next = editExplorer(config, chartType === 'calendar'
+    ? { chartType, calendarMetric: explorerSubject(config) } : { chartType });
   if (chartType === 'pie' && config.chartType !== 'pie' && canLimitExplorerCategories(next)) {
     const separateBefore = usesSeparateExplorerCategoryLimit(config);
     const separateAfter = usesSeparateExplorerCategoryLimit(next);

@@ -47,18 +47,18 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
   ]);
 }
 
-function categoryLimitNote(config: ExplorerChartConfig, rows: ExplorerRow[]): string {
-  if (!rows.length || !canLimitExplorerCategories(config)) return '';
+function categoryLimit(config: ExplorerChartConfig, rows: ExplorerRow[]) {
+  if (!rows.length || !canLimitExplorerCategories(config)) return;
   const separate = usesSeparateExplorerCategoryLimit(config);
   const mode = separate ? config.xTopMode : config.topMode;
   if (mode === 'percentile') {
     const target = separate ? config.xTopPercentile : config.topPercentile;
-    return ` · ${target ?? 90}% target (max 50)`;
+    return { note: ` · ${target ?? 90}% target (max 50)`, top: false };
   }
   const limit = separate ? config.xTopN : config.topN;
-  if (mode === 'all' || limit === undefined || rows.length < limit) return '';
-  if (separate && new Set(rows.map(row => row.x_val)).size < limit) return '';
-  return ` · Top ${limit}`;
+  if (mode === 'all' || limit === undefined || rows.length < limit) return;
+  if (separate && new Set(rows.map(row => row.x_val)).size < limit) return;
+  return { note: ` · Top ${limit}`, top: true };
 }
 
 /** Keep the chart, table and CSV tied to the same metric and filters. */
@@ -113,11 +113,13 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
   const showShares = (config.metric === 'count' || isActivityMetric(config.metric))
     && view.chartType === stackScales(view)?.share;
   const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
+  const limit = categoryLimit(config, rows);
   return {
     queryConfig: config,
     displayConfig,
     rows,
-    limitNote: categoryLimitNote(config, rows),
+    limitNote: limit?.note ?? '',
+    topLimitReached: limit?.top ?? false,
     heatCells: current?.heatmap?.cells ?? noCells,
     heatmap: current?.heatmap,
     issue: invalid ?? current?.error,

@@ -34,8 +34,8 @@ import {
   LENS_SPEED_ORDER,
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
-import { countUnit, membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
-import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { countUnit, formatEditTimeValue, membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
+import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { formatStorageMb, formatStorageTick } from './fileSize';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
@@ -1041,7 +1041,7 @@ const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   city: ['city', 'cities'],
   gps_status: ['GPS status', 'GPS statuses'],
   location_source: ['location source', 'location sources'],
-  shoot_name: ['shoot / trip folder', 'shoot / trip folders'],
+  shoot_name: ['shoot', 'shoots'],
   root_folder: ['root folder', 'root folders'],
   file_format: ['file format', 'file formats'],
   file_extension: ['file extension', 'file extensions'],
@@ -1083,7 +1083,8 @@ export function formatChartDataSummary(
     & Partial<Pick<ExplorerChartConfig, 'metric'>>,
   rows: ExplorerRow[],
   heatCells?: HeatmapCell[],
-  axes?: Pick<HeatmapGrid, 'xs' | 'ys'>
+  axes?: Pick<HeatmapGrid, 'xs' | 'ys'>,
+  topCategories = false,
 ): string {
   if (config.chartType === 'heatmap') {
     const source = heatCells && heatCells.length > 0 ? heatCells : rows;
@@ -1097,7 +1098,8 @@ export function formatChartDataSummary(
 
   const xCount = new Set(rows.map((r) => r.x_val)).size;
   const pieOther = config.chartType === 'pie' && rows.find(row => row.series_is_remainder);
-  if (pieOther) return `${formatDimensionCount(config.xDim, xCount - 1)} + ${pieOther.x_val}`;
+  const categorySummary = (topCategories ? 'Top ' : '') + formatDimensionCount(config.xDim, pieOther ? xCount - 1 : xCount);
+  if (pieOther) return `${categorySummary} + ${pieOther.x_val}`;
   const seriesCount = new Set(rows.map((r) => r.series_val)).size;
   const isStacked =
     config.chartType === 'stacked_bar' ||
@@ -1107,9 +1109,9 @@ export function formatChartDataSummary(
 
   if (config.breakdownDim !== 'none') {
     if (isStacked) {
-      const summary = `${formatDimensionCount(config.xDim, xCount)}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+      const summary = `${categorySummary}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
       const unit = membershipUnit(config);
-      if (unit && config.chartType.endsWith('_100') && config.metric !== 'total_megapixels') {
+      if (unit && config.chartType.endsWith('_100') && config.metric !== 'total_megapixels' && config.metric !== 'total_edit_seconds') {
         return `${summary} · Each bar shows the share of ${unit}`;
       }
       return summary;
@@ -1120,11 +1122,11 @@ export function formatChartDataSummary(
       config.chartType === 'line' ||
       config.chartType === 'area'
     ) {
-      return `${formatDimensionCount(config.xDim, xCount)}, broken down by ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
+      return `${categorySummary}, broken down by ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
     }
   }
 
-  return formatDimensionCount(config.xDim, xCount);
+  return categorySummary;
 }
 
 function escapeHtml(text: string): string {
@@ -1148,9 +1150,25 @@ function formatTooltipNumber(val: number): string {
     : val.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
-function formatStackPercentage(value: number, amount: number, amountUnit?: string): string {
+function formatStackPercentage(value: number, amount: number, amountUnit?: string, formatAmount?: (value: number) => string): string {
   const share = value < 0.005 && amount > 0 ? '&lt;0.01%' : `${formatTooltipNumber(value)}%`;
+  if (formatAmount) return `${share} (${escapeHtml(formatAmount(amount))})`;
   return amountUnit ? `${share} (${formatTooltipNumber(amount)} ${amountUnit})` : share;
+}
+
+// Use one duration unit and round tick intervals in that unit. Series data,
+// tooltips and median marker coordinates continue to use the raw seconds.
+export function editTimeAxis(maximum: number, minimum = 0) {
+  const secondsPerUnit = maximum >= 3600 ? 3600 : maximum >= 60 ? 60 : 1;
+  const unit = secondsPerUnit === 3600 ? 'h' : secondsPerUnit === 60 ? 'min' : 's';
+  const span = (maximum - minimum) / secondsPerUnit;
+  const step = span > 0 ? echarts.number.nice(span / 4, true) : 1;
+  const digits = Math.min(12, Math.max(0, -Math.floor(Math.log10(step))));
+  const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: digits });
+  const interval = step * secondsPerUnit;
+  const min = Math.floor(minimum / interval) * interval;
+  const max = Math.max(min + interval, Math.ceil(maximum / interval) * interval);
+  return { min, max, interval, formatter: (value: number | string) => `${format.format(Number(value) / secondsPerUnit)} ${unit}` };
 }
 
 const TOOLTIP_VISIBLE_ROWS = 8;
@@ -1162,7 +1180,7 @@ function seriesCellKey(category: string, seriesName: string): string {
 export interface StackedTooltipOptions {
   tc: ChartThemeColors;
   ySuffix?: string;
-  storage?: boolean;
+  formatValue?: (value: number) => string;
   singleSeriesLabel?: string;
   percentStack?: {
     values: ReadonlyMap<string, number>;
@@ -1312,8 +1330,8 @@ function createAxisTooltipFormatter(
           : rawPVal == null ? NaN : Number(rawPVal);
 
       const rawVal = percentStack
-        ? percentStack.values.get(seriesCellKey(rawCategory, seriesName)) ?? 0 : numVal;
-      if (stacked && (!Number.isFinite(rawVal) || rawVal === 0)) continue;
+        ? percentStack.values.get(seriesCellKey(rawCategory, seriesName)) ?? NaN : numVal;
+      if (stacked && (!Number.isFinite(rawVal) || (rawVal === 0 && !opts.formatValue))) continue;
       entries.push({
         marker: typeof p.marker === 'string' ? p.marker : '',
         seriesName,
@@ -1343,8 +1361,8 @@ function createAxisTooltipFormatter(
         if (count && detail) formattedVal = escapeHtml(detail);
         else if (Number.isFinite(entry.val)) {
           formattedVal = percentStack
-            ? formatStackPercentage(entry.val, entry.rawVal, percentStack.amountUnit)
-            : opts.storage ? escapeHtml(formatStorageMb(entry.val)) : formatTooltipNumber(entry.val) + ySuffix;
+            ? formatStackPercentage(entry.val, entry.rawVal, percentStack.amountUnit, opts.formatValue)
+            : opts.formatValue ? escapeHtml(opts.formatValue(entry.val)) : formatTooltipNumber(entry.val) + ySuffix;
         }
         const isActive = hasActive && entry.seriesName === opts.activeSeriesName;
         const baseRowStyle =
@@ -1369,6 +1387,7 @@ function createAxisTooltipFormatter(
       : rows.join('');
     const title = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>`;
     if (!stacked) return title + rowsHtml;
+    if (!entries.length && opts.formatValue) return `${title}<div>—</div>`;
 
     let totalStr: string;
     if (percentStack) {
@@ -1376,13 +1395,14 @@ function createAxisTooltipFormatter(
       // the rounded percentages can give 99.99% even with every entry visible.
       const total = percentStack.totals.get(rawCategory) ?? 0;
       const percent = countPercentage(rawSum, total);
-      totalStr = formatStackPercentage(percent, rawSum, percentStack.amountUnit);
+      totalStr = formatStackPercentage(percent, rawSum, percentStack.amountUnit, opts.formatValue);
       if (percentStack.populationUnit) {
         const unit = total === 1 ? percentStack.populationUnit.slice(0, -1) : percentStack.populationUnit;
         totalStr += ` (${formatTooltipNumber(rawSum)} of ${formatTooltipNumber(total)} ${unit})`;
       }
     } else {
-      totalStr = `${formatTooltipNumber(Math.round(rawSum * 100) / 100)}${ySuffix}`;
+      totalStr = opts.formatValue ? escapeHtml(opts.formatValue(rawSum))
+        : `${formatTooltipNumber(Math.round(rawSum * 100) / 100)}${ySuffix}`;
     }
 
     return (
@@ -1508,6 +1528,7 @@ function formatMeasurementMedian(
     case 'ISO': return (estimate ? Math.round(value) : rounded).toLocaleString();
     case 'f/': return `f/${rounded}`;
     case '×': return `${rounded}×`;
+    case 's': return formatEditTimeValue(value);
     default: return `${rounded} ${unit}`;
   }
 }
@@ -2036,7 +2057,8 @@ export function buildCountryMapData(
   });
   const suffix = metricSuffix(config.metric);
   const { unit } = METRIC_DEFINITIONS[config.metric];
-  const formatValue = unit === 'MB' ? formatStorageMb : (raw: number) => `${raw.toLocaleString()}${suffix}`;
+  const formatValue = unit === 's' ? formatEditTimeValue : unit === 'MB' ? formatStorageMb
+    : (raw: number) => `${raw.toLocaleString()}${suffix}`;
   const integral = unit === 'entries' || unit === 'days';
   const formatScale = (scaled: number) => {
     const raw = unscale(scaled);
@@ -2454,9 +2476,11 @@ export function buildSeriesOption(
   const tc = getThemeColors(theme);
   const isStacked100 =
     config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
+  const isStacked = isStacked100 || config.chartType === 'stacked_bar' || config.chartType === 'stacked_hbar';
   const metric = METRIC_DEFINITIONS[config.metric];
   const rateStack = isCullingRateStack(config);
   const { kind, unit } = metric;
+  const editTime = isEditTimeMetric(config.metric);
   const countShares = isStacked100 && (kind === 'count' || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
@@ -2481,7 +2505,7 @@ export function buildSeriesOption(
     if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
     rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
-    if (isStacked100) {
+    if (isStacked100 || (isStacked && editTime)) {
       const amount = countShares ? r.row_count : r.metric_val ?? 0;
       colSums.set(r.x_val, r.denominator_count ?? (colSums.get(r.x_val) ?? 0) + amount);
     }
@@ -2497,7 +2521,8 @@ export function buildSeriesOption(
 
   const memberships = kind === 'count' && membershipUnit(config);
   const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
-  const formatTooltipValue = unit === 'MB' ? formatStorageMb
+  const formatAmount = editTime ? formatEditTimeValue : unit === 'MB' ? formatStorageMb : undefined;
+  const formatTooltipValue = !isStacked100 && formatAmount ? formatAmount
     : ySuffix ? (value: number) => `${value}${ySuffix}` : undefined;
 
   if (config.chartType === 'pie' || config.chartType === 'treemap') {
@@ -2511,7 +2536,8 @@ export function buildSeriesOption(
     const formatSlice = (params: unknown) => {
       const { name, value, percent } = params as { name: string; value: number; percent?: number };
       const detail = details.get(seriesCellKey(name, seriesNames[0])) ?? '';
-      const text = kind === 'count' && detail ? escapeHtml(detail) : formatTooltipNumber(value);
+      const text = kind === 'count' && detail ? escapeHtml(detail)
+        : editTime ? escapeHtml(formatEditTimeValue(value)) : formatTooltipNumber(value);
       const share = config.chartType === 'pie' && percent !== undefined
         ? ` (${formatTooltipNumber(percent)}% of visible total)` : '';
       return `${escapeHtml(name)}: <b>${text}</b>${share}${kind === 'count' ? '' : populationNote(detail)}`;
@@ -2520,7 +2546,7 @@ export function buildSeriesOption(
       return {
         color: tc.palette,
         tooltip: {
-          formatter: details.size ? formatSlice : undefined,
+          formatter: details.size || editTime ? formatSlice : undefined,
           backgroundColor: tc.tooltipBg,
           borderColor: tc.tooltipBorder,
           textStyle: { color: tc.text },
@@ -2535,7 +2561,7 @@ export function buildSeriesOption(
             itemStyle: { borderColor: tc.surface, borderWidth: 2, gapWidth: 2 },
             label: {
               show: true,
-              formatter: '{b}\n{c}',
+              formatter: editTime ? ({ name, value }) => `${name}\n${formatEditTimeValue(Number(value))}` : '{b}\n{c}',
               color: tc.treemapLabel,
               textShadowColor: tc.treemapLabelShadow,
               textShadowBlur: 3,
@@ -2583,11 +2609,6 @@ export function buildSeriesOption(
 
   const isHorizontal =
     config.chartType === 'hbar' ||
-    config.chartType === 'stacked_hbar' ||
-    config.chartType === 'stacked_hbar_100';
-  const isStacked =
-    config.chartType === 'stacked_bar' ||
-    config.chartType === 'stacked_bar_100' ||
     config.chartType === 'stacked_hbar' ||
     config.chartType === 'stacked_hbar_100';
   const isLine = config.chartType === 'line' || config.chartType === 'area';
@@ -2639,7 +2660,7 @@ export function buildSeriesOption(
   const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
   const scrollBars = isHorizontal && config.scrollLongBars && orderedCategories.length > VISIBLE_HORIZONTAL_CATEGORIES;
   const showFlagCoverage = config.chartType === 'bar' && config.xDim === 'pick_label' &&
-    seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || config.metric.startsWith('median_edit_seconds_'));
+    seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || editTime);
   const flagCoverage = showFlagCoverage ? new Map(rows.map(row => [row.x_val, row])) : null;
   const seriesColor = (name: string) => name === remainderName ? undefined : categoryColor(config.breakdownDim, name, tc);
   const colorByCategory = seriesNames.length === 1 && (!config.breakdownDim || config.breakdownDim === 'none');
@@ -2662,8 +2683,9 @@ export function buildSeriesOption(
         fontSize: 11,
         formatter: ({ dataIndex }: { dataIndex: number }) => {
           const row = flagCoverage.get(orderedCategories[dataIndex]);
-          return row?.metric_val != null
-            ? `${formatTooltipNumber(row.metric_val)}${ySuffix}\n${populationValue(row)}` : '';
+          if (row?.metric_val == null) return '';
+          const value = editTime ? formatEditTimeValue(row.metric_val) : `${formatTooltipNumber(row.metric_val)}${ySuffix}`;
+          return `${value}\n${populationValue(row)}`;
         },
       },
       labelLayout: { hideOverlap: true },
@@ -2779,16 +2801,26 @@ export function buildSeriesOption(
 
   const integerTicks = !isStacked100 && (unit === 'entries' || unit === 'days');
   const evenlySpacedCountTicks = integerTicks && isHorizontal && config.xDim === 'color_label';
+  let durationAxis;
+  if (editTime && !isStacked100) {
+    let maximum = 0;
+    for (const value of (isStacked ? colSums : lookup).values()) maximum = Math.max(maximum, value);
+    for (const marker of markers) if (marker.axis === 'y') maximum = Math.max(maximum, marker.value);
+    durationAxis = editTimeAxis(maximum);
+  }
   const valueAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'value',
     max: isStacked100 ? 100 : undefined,
+    ...(durationAxis && { min: durationAxis.min, max: durationAxis.max, interval: durationAxis.interval }),
     minInterval: integerTicks ? 1 : undefined,
     splitNumber: evenlySpacedCountTicks ? 3 : undefined,
     axisLabel: {
       color: tc.text,
-      formatter: unit === 'MB' ? value => formatStorageTick(Number(value)) : ySuffix ? `{value}${ySuffix}` : undefined,
+      formatter: durationAxis?.formatter ?? (unit === 'MB'
+        ? value => formatStorageTick(Number(value)) : ySuffix ? `{value}${ySuffix}` : undefined),
+      ...(isHorizontal && durationAxis && { showMinLabel: true, showMaxLabel: true }),
       hideOverlap: isHorizontal && !evenlySpacedCountTicks &&
-        (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB'),
+        (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB' || editTime),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
@@ -2807,13 +2839,14 @@ export function buildSeriesOption(
       ? 64
       : 34;
 
-  const rateLabel = config.metric === 'pick_rate' ? 'Pick rate'
-    : config.metric === 'rated_3_plus_rate' ? '3★+ rate' : undefined;
+  const tooltipLabel = config.metric === 'pick_rate' ? 'Pick rate'
+    : config.metric === 'rated_3_plus_rate' ? '3★+ rate'
+    : editTime ? metric.compactLabel ?? metric.label : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,
-    storage: unit === 'MB',
+    formatValue: formatAmount,
     ySuffix: memberships && !isStacked100 ? ` ${memberships}` : ySuffix,
-    singleSeriesLabel: rateLabel && seriesNames.length === 1 && seriesNames[0] === 'Total' ? rateLabel : undefined,
+    singleSeriesLabel: seriesNames.length === 1 && seriesNames[0] === 'Total' ? tooltipLabel : undefined,
     percentStack: isStacked100 ? {
       values: countShares ? rowCountLookup : lookup,
       totals: colSums,
@@ -2866,7 +2899,7 @@ export function buildSeriesOption(
       left: isHorizontal && config.xDim === 'file_extension'
         ? computeHeatmapLeftLayout(orderedCategories, containerWidth).left
         : isHorizontal ? 140 : 52,
-      right: scrollBars ? 40 : isHorizontal && unit === 'MB' ? 32 : 18,
+      right: scrollBars ? 40 : isHorizontal && (unit === 'MB' || editTime) ? 32 : 18,
       top: showFlagCoverage ? 45 : markers.length ? 30 : 18,
       bottom: gridBottom,
     },
@@ -2952,7 +2985,8 @@ export function buildHeatmapEChartOption(
   const tc = getThemeColors(theme);
   const suffix = (value: number) => metric === 'distinct_days'
     ? (value === 1 ? ' day' : ' days') : metricSuffix(metric);
-  const formatValue = METRIC_DEFINITIONS[metric].unit === 'MB' ? formatStorageMb
+  const formatValue = isEditTimeMetric(metric) ? formatEditTimeValue
+    : METRIC_DEFINITIONS[metric].unit === 'MB' ? formatStorageMb
     : (value: number, maximumFractionDigits = 3) => value.toLocaleString(undefined, { maximumFractionDigits }) + suffix(value);
   const xs = xOrder ?? heatmapAxisLabels(config.xDim, cells.map(cell => cell.x_val));
   const ys = yOrder ?? heatmapAxisLabels(config.yDim, cells.map(cell => cell.y_val));

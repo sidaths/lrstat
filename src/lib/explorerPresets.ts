@@ -2,7 +2,7 @@ import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import { CROP_SCATTER_VIEWS } from './scatterConfig';
 import type { ActivityType, ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
 import { DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS } from './explorerOptions';
-import { dashboardViews } from './chartViews';
+import { dashboardViews, selectChartView } from './chartViews';
 import { DEFAULT_GROUP_SIZE } from './explorerRules';
 import { explorerPanelKey } from './urlState';
 import { explorerSubject } from './explorerSubjects';
@@ -163,6 +163,14 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Develop Actions by Edit Year',
     config: DEVELOP_BY_YEAR,
+  },
+  {
+    label: 'Total Edit Time by Shoot',
+    config: {
+      ...DEVELOP_BY_YEAR, chartType: 'hbar', xDim: 'shoot_name', metric: 'total_edit_seconds',
+      sortOrder: 'metric_desc',
+    },
+    keywords: ['estimate', 'duration', 'trip', 'folder', 'ranking', 'most editing'],
   },
   {
     label: 'Compare Develop Tools',
@@ -845,7 +853,16 @@ export function getSessionExplorerPresets(subject: ActivityType): readonly Explo
   const cached = cachedSessionPresets.get(subject);
   if (cached) return cached;
 
-  const matching = EXPLORER_PRESETS.filter(preset => explorerSubject(preset.config) === subject);
+  const matching = EXPLORER_PRESETS.flatMap(preset => {
+    const { config } = preset;
+    if (explorerSubject(config) === subject) return [preset];
+    // Keep every view of a mixed preset and open it on a view of this subject.
+    for (const index of config.viewSwitch?.labels.keys() ?? []) {
+      const view = selectChartView(config, index);
+      if (explorerSubject(view) === subject) return [{ ...preset, config: view }];
+    }
+    return [];
+  });
   if (subject !== 'captures') {
     cachedSessionPresets.set(subject, matching);
     return matching;

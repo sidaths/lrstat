@@ -38,7 +38,7 @@ import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
   CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
-  isActivityMetric, metricSortOrder, metricSql, percentageSql,
+  isActivityMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
@@ -378,10 +378,11 @@ export function buildCleanupViewSql(
   const developToolSteps = raw?.has('develop_history_steps') && raw.has('develop_history_tool_steps')
     ? 'CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.develop_history_tool_steps END'
     : 'NULL::INTEGER';
-  const editTiming = [60, 120, 300].map(gap => {
+  const editTiming = [60, STANDARD_EDIT_GAP_SECONDS, 300].map(gap => {
     const column = `develop_history_seconds_${gap}`;
     const value = raw?.has('develop_history_steps') && raw.has(column)
-      ? `CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL THEN p.${column} END`
+      ? `CASE WHEN NOT p.is_video AND p.develop_history_steps IS NOT NULL
+        AND isfinite(p.${column}) AND p.${column} >= 0 THEN p.${column} END`
       : 'NULL::DOUBLE';
     return `${value} AS ${column}`;
   });
@@ -1968,7 +1969,10 @@ export function buildExplorerTablePageQuery(
     if (filter === '—') return [`(${expr}) IS NULL`];
     const comparison = parseChartNumber(filter, id === 'metric' ? METRIC_DEFINITIONS[config.metric].unit : undefined);
     if (!comparison) return ['FALSE'];
-    if (comparison.bounds) return [`(${expr}) >= ${comparison.bounds[0]} AND (${expr}) < ${comparison.bounds[1]}`];
+    if (comparison.bounds) {
+      const bounded = comparison.boundsScale ? `(${expr}) * ${comparison.boundsScale}` : `(${expr})`;
+      return [`${bounded} >= ${comparison.bounds[0]} AND ${bounded} < ${comparison.bounds[1]}`];
+    }
     const value = !comparison.size && id === 'metric' && config.metric === 'total_file_size_mb' ? `ROUND(${expr}, 3)` : expr;
     return [`(${value}) ${comparison.operator} ${comparison.value}`];
   });

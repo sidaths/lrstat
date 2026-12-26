@@ -80,6 +80,7 @@ describe('Explorer breakdown analytics', () => {
     const expected: Partial<Record<MetricKey, number | null>> = {
       count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72, total_file_size_mb: 36,
       median_file_size_mb: 12, recorded_export_rate: 0,
+      total_edit_seconds: null, avg_edit_seconds: null,
       median_edit_seconds_60: null, median_edit_seconds_120: null, median_edit_seconds_300: null,
       pick_rate: 66.67, rated_3_plus_rate: 66.67, edited_rate: 0, avg_iso: 233.3, median_iso: 200,
       avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,

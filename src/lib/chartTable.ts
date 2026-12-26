@@ -22,17 +22,31 @@ export interface ChartTableQuery {
 
 export const DEFAULT_TABLE_QUERY: ChartTableQuery = { filters: {} };
 
+const chartNumber = /^(>=|<=|>|<|=)?\s*([+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|\.[0-9]+))$/;
+const chartDuration = /^(>=|<=|>|<|=)?\s*(?:([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\s*h\s*)?(?:([0-9]+)\s*m\s*)?(?:([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*s)?$/i;
+
 export function parseChartNumber(query: string, unit?: string) {
   let input = query.trim();
   const size = unit === 'MB' ? /\s*(kB|MB|GB|TB|PB|B)$/i.exec(input) : null;
   if (size) input = normalizeSizeNumber(input.slice(0, size.index));
   else if (unit === '%') input = input.replace(/%$/, '').trimEnd();
-  const match = /^(>=|<=|>|<|=)?\s*([+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|\.[0-9]+))$/.exec(input);
+  const duration = unit === 's' && /[hms]$/i.test(input) ? chartDuration.exec(normalizeSizeNumber(input)) : null;
+  const match = duration ?? chartNumber.exec(input);
   if (!match) return;
-  const amount = Number(match[2].replaceAll(',', ''));
+  const amount = duration
+    ? Number(duration[2]?.replaceAll(',', '') ?? 0) * 3600 + Number(duration[3] ?? 0) * 60 + Number(duration[4] ?? 0)
+    : Number(match[2].replaceAll(',', ''));
   const value = size ? sizeUnitInMegabytes(size[1], amount) : amount;
   if (value === undefined || !Number.isFinite(value)) return;
   const operator = match[1] ?? '=';
+  if (unit === 's' && operator === '=') {
+    const tenths = Math.round(value * 10);
+    // Match the formatter's rounding, including ties after multiplication.
+    // Preserve exact equality for zero or values finer than the display.
+    if (value >= 0.1 && Number.isSafeInteger(tenths) && tenths / 10 === value) {
+      return { operator, value, bounds: [Math.max(1, tenths - 0.5), tenths + 0.5], boundsScale: 10 };
+    }
+  }
   return size ? { operator, value, size: true, bounds: operator === '=' ? displayedSizeBounds(value) : undefined }
     : { operator, value };
 }
@@ -46,12 +60,12 @@ function matchingValue<T>(column: ChartColumn<T>, query: string): (row: T) => bo
   if (query === '—') return row => getValue(row) === null;
   const comparison = parseChartNumber(query, column.unit);
   if (!comparison) return () => false;
-  const { operator, value, bounds } = comparison;
+  const { operator, value, bounds, boundsScale = 1 } = comparison;
   const read = comparison.size ? column.value : getValue;
   return row => {
     const actual = read(row);
     if (typeof actual !== 'number') return false;
-    if (bounds) return actual >= bounds[0] && actual < bounds[1];
+    if (bounds) return actual * boundsScale >= bounds[0] && actual * boundsScale < bounds[1];
     switch (operator) {
       case '>': return actual > value;
       case '<': return actual < value;

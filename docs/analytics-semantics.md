@@ -387,6 +387,10 @@ Photos without an eligible gap or without a readable summary have unknown
 edit time. All views respect media, virtual copies and the other filters.
 Videos are outside the Develop history population.
 
+In Chart Explorer, choose **Develop → Total Edit Time by Shoot** to rank shoot and trip folders by the total estimated time spent editing their photos. Total and average use recorded Develop gaps of up to two minutes, and average and median describe only photos with an estimate. A group with no estimates has a missing value. Date filters select photos by capture date. The tooltip and underlying data show how many entries contributed to each estimate.
+
+When grouping by keywords, collections or other dimensions where a photo can belong to more than one group, each group receives the full estimate for that photo. A Develop tool saved on a photo identifies its group membership. The duration describes the photo's editing history as a whole.
+
 ## Filter options
 
 Each facet shows counts with its own selection removed and the other filters
@@ -753,6 +757,8 @@ A 100% stack of total megapixels represents the share of measured MP.
 Show the original amount with its MP unit and the measurement coverage.
 Use the same rounding for each segment and the visible total.
 
+A 100% stack of Total Edit Time represents each segment's share of the estimated duration within its bar. The tooltip also shows the original duration and its coverage. In the underlying data and CSV each segment retains its duration.
+
 For shares and rates, round once in hundredths of a percent. Multiplying
 the numerator by 10,000 before division keeps exact halfway cases aligned
 in DuckDB and the browser. For example, 23 of 4,000 gives 0.575% and
@@ -775,6 +781,7 @@ the matching rows in that group. Four additional fields explain them.
 | `eligible_count` | Rows with a measurement for a mean, median, megapixel sum or recorded size, including zero if all are missing |
 | `denominator_count` | Total used to compute a share or rate, before rounding |
 | `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
+| `metric` | The metric key in edit-time exports. `metric_value` is the raw duration in seconds. Scatter exports name the two metric keys in the value-column headers. |
 
 Leave inapplicable fields empty. A running count accumulates previous
 periods while `row_count` describes only the current period.
@@ -1138,8 +1145,8 @@ be summed to recover a year's value.
 | Chart | Dimensions | Eligible metrics |
 | --- | --- | --- |
 | Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
-| Stacked bars | X and optional breakdown, required for 100% | Count or total megapixels. With a breakdown use the 100% scale for shares. Without one, % of total is available. |
-| Pie and treemap | One category | Count or total megapixels |
+| Stacked bars | X and optional breakdown, required for 100% | Counts, total megapixels, or total estimated edit time. With a breakdown use the 100% scale for shares. Without one, % of total is available for counts. |
+| Pie and treemap | One category | Counts, total megapixels, or total estimated edit time |
 | World map | Country, one value per country | Capture metrics except cumulative |
 | GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
 | Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct capture metrics, excluding cumulative counts and shares of the selection |

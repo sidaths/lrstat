@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import { activityDateSummary } from '../lib/dateFilters';
 import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
 import { hasAlphabeticOrder } from '../lib/explorerOptions';
-import { ACTIVITIES, eventType, isActivityMetric } from '../lib/metrics';
+import { EDIT_TIME_UNAVAILABLE, editTimeNote } from '../lib/metricPresentation';
+import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric } from '../lib/metrics';
 import {
   canLimitExplorerCategories, isMapChart, minimumRateGroupSize, supportsUnratedExclusion,
   usesSeparateExplorerCategoryLimit,
@@ -44,9 +45,6 @@ function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): s
   if (usesDimension(config, 'develop_tool_actions')) {
     return 'Recognized tool actions outside likely batches';
   }
-  if (config.metric.startsWith('median_edit_seconds_')) {
-    return 'Estimated from eligible gaps in recorded Develop history';
-  }
   if (config.metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
   if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
 }
@@ -62,8 +60,8 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
     return 'Export metadata is unavailable in this snapshot. Reimport the Lightroom catalog to refresh it.';
   }
   if (config.metric === 'median_file_size_mb' && noValues && !empty) return 'No recorded source file sizes for this selection.';
-  if (config.metric.startsWith('median_edit_seconds_') && noValues) {
-    return 'No photos have enough recorded Develop history for this estimate.';
+  if (isEditTimeMetric(config.metric) && noValues && !empty) {
+    return EDIT_TIME_UNAVAILABLE;
   }
   if (empty && (config.breakdownDim === 'develop_tool_actions' || config.xDim === 'develop_tool_actions')) {
     return 'No Develop tool history for this selection. Reimport older snapshots to add available history.';
@@ -103,7 +101,7 @@ function suggestPlotLimit(config: ExplorerChartConfig, columns: number, rows: nu
 export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme, failureMessage?: string) {
   const calendar = config.chartType === 'calendar';
   const data = useExplorerData(config, filters, !calendar, failureMessage);
-  const { displayConfig, rows, heatCells, heatmap, issue, limitNote, pagination, loading } = data;
+  const { displayConfig, rows, heatCells, heatmap, issue, topLimitReached, pagination, loading } = data;
   const { media } = filters;
   const scatter = config.chartType === 'scatter';
   const table = config.chartType === 'table' || (scatter && config.scatterView === 'table');
@@ -118,6 +116,7 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const emptyIntersection = heatmap && heatmap.xs.length > 0 && heatmap.ys.length > 0 && !heatCells.length;
   const empty = config.chartType === 'heatmap' ? !heatCells.length && !emptyIntersection : !rows.length;
   const measurements = config.chartType === 'heatmap' ? heatCells : rows;
+  const durationNote = editTimeNote(config);
   const minimum = minimumRateGroupSize(config)?.toLocaleString();
   const ratedOnly = config.excludeUnrated && supportsUnratedExclusion(config);
   const noMatchingGroups = ratedOnly ? 'No rated entries match the current filters'
@@ -128,15 +127,21 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
         : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
   const note = [
     measurementNote(config, filters),
+    durationNote,
     minimum ? `At least ${minimum} observations per group` : undefined,
     ratedOnly ? 'Unrated excluded' : undefined,
     heatmap && config.metric === 'pct' ? 'Shares use the counts in cells retained by both axes' : undefined,
     emptyIntersection ? 'The selected X and Y categories have no matching cells' : undefined,
     'dataZoom' in option && option.dataZoom ? 'Browse the bars with the row controls, scrollbar or arrow keys' : undefined,
   ].filter(Boolean).join(' · ');
-  const summary = scatter ? scatterSummary(config, rows, media)
-    : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)) ? ` · ${note}` : '')
-    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes) + limitNote + (note ? ` · ${note}` : '');
+  const limitedEditTime = !!durationNote && topLimitReached && config.breakdownDim === 'none';
+  const topEditTime = limitedEditTime && config.sortOrder === 'metric_desc';
+  const limitNote = limitedEditTime && !topEditTime ? '' : data.limitNote;
+  const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
+    : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)
+      || durationNote) ? ` · ${note}` : '')
+    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topEditTime)
+      + (topEditTime ? '' : limitNote) + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);
-  return { ...data, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note };
+  return { ...data, limitNote, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note };
 }

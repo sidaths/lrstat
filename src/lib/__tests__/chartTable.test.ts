@@ -70,3 +70,23 @@ it('filters sizes by explicit units and keeps bare numbers in MB', () => {
     expect(parseChartNumber(invalid, 'MB')).toBeUndefined();
   }
 });
+
+it('matches the displayed duration to the tenth and keeps comparisons and sorting precise', () => {
+  const rows = [89.35, 89.3125, 89.28125, 89.25, 89.24, 0.44999999999999996, 0.1, 0.06, 0, null];
+  const columns: ChartColumn<number | null>[] = [{
+    id: 'duration', label: 'Edit Time', numeric: true, unit: 's', value: seconds => seconds,
+  }];
+  const matches = (duration: string) => selectChartTableRows(rows, columns, {
+    filters: { duration }, sort: { column: 'duration', direction: 'ascending' },
+  });
+  expect(matches('89.3')).toEqual([89.25, 89.28125, 89.3125]);
+  expect(matches('= 1m 29.3s')).toEqual([89.25, 89.28125, 89.3125]);
+  expect(matches('> 1m 29.3s')).toEqual([89.3125, 89.35]);
+  expect(matches('= 89.28125')).toEqual([89.28125]);
+  expect(matches('0s')).toEqual([0]);
+  expect(matches('0.1s')).toEqual([0.1]);
+  expect(matches('0.5')).toEqual([0.44999999999999996]);
+  expect(matches('—')).toEqual([null]);
+  expect(parseChartNumber('>= 1h 5m', 's')).toEqual({ operator: '>=', value: 3900 });
+  expect(parseChartNumber('1m 29.3s', 'MB')).toBeUndefined();
+});

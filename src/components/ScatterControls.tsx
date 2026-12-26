@@ -1,4 +1,4 @@
-import { CROP_METRICS, METRIC_GROUPS, primaryOrderGroups } from '../lib/explorerOptions';
+import { primaryOrderGroups, SCATTER_METRIC_GROUPS } from '../lib/explorerOptions';
 import { MAX_GROUP_SIZE, metricIssue, validGroupSize } from '../lib/explorerRules';
 import { metricLabel } from '../lib/metricPresentation';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
@@ -59,7 +59,7 @@ export function ScatterRanking({ config, onChange }: Props) {
 }
 
 export function ScatterControls({ config, media, onChange }: Props & { media: MediaFilter }) {
-  const groups = [...METRIC_GROUPS, CROP_METRICS].map(group => ({
+  const groups = SCATTER_METRIC_GROUPS.map(group => ({
     ...group,
     options: group.options.filter(o => !metricIssue(config, o.value)).map(option => ({
       ...option, label: metricLabel({ ...config, metric: option.value }, media),

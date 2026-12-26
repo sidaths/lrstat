@@ -102,8 +102,17 @@ export function formatDurationMs(ms: number | undefined): string {
   return `${mins}m ${secs}s`;
 }
 
-export function formatEditDuration(seconds: number | null): string {
-  if (seconds === null || !Number.isFinite(seconds)) return '—';
+export function formatEditDuration(seconds: number | null, precision: 'compact' | 'full' = 'compact'): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return '—';
+  if (precision === 'full') {
+    if (seconds > 0 && seconds < 0.1) return '<0.1s';
+    const tenths = Math.round(seconds * 10);
+    const hours = Math.floor(tenths / 36_000);
+    const minutes = Math.floor(tenths / 600) % 60;
+    const remaining = tenths % 600 / 10;
+    return [hours && `${hours.toLocaleString()}h`, minutes && `${minutes}m`,
+      remaining && `${remaining.toLocaleString()}s`].filter(Boolean).join(' ') || '0s';
+  }
   if (seconds < 3600) return formatDurationMs(seconds * 1000);
   const minutes = Math.round(seconds / 60);
   return `${Math.floor(minutes / 60).toLocaleString()}h ${minutes % 60}m`;

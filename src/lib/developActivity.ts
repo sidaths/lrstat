@@ -1,8 +1,8 @@
 import type { GlobalFilters } from '../types/photo';
 import { developToolLabel } from './developToolLabels';
+import { STANDARD_EDIT_GAP_SECONDS } from './metrics';
 import { buildWhereClause } from './sqlQueryBuilder';
 
-export const STANDARD_EDIT_GAP_SECONDS = 120;
 const CUTOFFS = [60, STANDARD_EDIT_GAP_SECONDS, 300] as const;
 const HISTORY_COLUMNS = [
   'develop_history_steps', 'develop_history_tool_counts',

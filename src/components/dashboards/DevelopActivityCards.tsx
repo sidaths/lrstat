@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { attachActiveAxisTooltip, buildLegendOption, getThemeColors } from '../../lib/chartOptions';
 import type { ChartColumn } from '../../lib/chartTable';
-import { STANDARD_EDIT_GAP_SECONDS, topDevelopTools, type DevelopActivity } from '../../lib/developActivity';
+import { topDevelopTools, type DevelopActivity } from '../../lib/developActivity';
 import { duckdbEngine } from '../../lib/duckdbEngine';
 import type { EChartsOption, YAXisComponentOption } from '../../lib/echartsCore';
+import { STANDARD_EDIT_GAP_SECONDS } from '../../lib/metrics';
 import { formatEditDuration } from '../../lib/snapshotMeta';
 import { ChartTable } from '../ChartTable';
 import { EChartCard } from '../EChart';

@@ -39,10 +39,12 @@ export function ChartTable<T>({
   const query = page?.query ?? localQuery;
   const { filters, sort } = query;
   const activeColumn = columns.find(column => column.id === editor?.id);
-  const example = activeColumn?.unit === 'MB' ? '>= 1.5 GB' : activeColumn?.unit === '%' ? '>= 50%' : '>= 100';
+  const example = activeColumn?.unit === 'MB' ? '>= 1.5 GB' : activeColumn?.unit === 's' ? '>= 2m'
+    : activeColumn?.unit === '%' ? '>= 50%' : '>= 100';
   const numericHint = activeColumn?.unit === 'MB'
     ? `Use MB by default or include a unit, such as ${example}. Enter — for missing sizes.`
-    : `Enter a number, a comparison such as ${example}, or — for missing values.`;
+    : activeColumn?.unit === 's' ? `Use seconds or a duration, such as ${example}. Enter — for missing estimates.`
+      : `Enter a number, a comparison such as ${example}, or — for missing values.`;
   const activeFilters = columns.filter(column => filters[column.id]);
   const active = activeFilters.length > 0 || !!sort;
   const pending = loading || page?.loading;

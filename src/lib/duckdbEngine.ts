@@ -42,14 +42,14 @@ import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
 import { DEVELOP_KPIS, DEVELOP_KPI_KEYS } from './developKpis';
 import type { CalendarBreakdownRow, CalendarRow } from './activityCalendar';
 import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
-import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql } from './metrics';
+import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql, STANDARD_EDIT_GAP_SECONDS } from './metrics';
 import { isMaskTool, selectedDevelopTools, validDevelopTool } from './developToolSelection';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
 import { singleFeatureStyle } from './editStyles';
 import {
-  STANDARD_EDIT_GAP_SECONDS, buildDevelopActivityQuery, collectDevelopActivity, hasDevelopHistory,
+  buildDevelopActivityQuery, collectDevelopActivity, hasDevelopHistory,
   type DevelopActivity, type DevelopActivityRow,
 } from './developActivity';
 import {

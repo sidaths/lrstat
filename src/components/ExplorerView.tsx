@@ -29,6 +29,7 @@ import { defaultSeriesOrder } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
   DEFAULT_EXPLORER_CONFIG,
+  DEVELOP_METRIC_GROUPS,
   dimensionGroups,
   dimensionLabel,
   DIMENSION_GROUPS,
@@ -57,7 +58,7 @@ import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
 import { explorerCsv } from '../lib/explorerCsv';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
-import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import { developToolPatch, selectedDevelopTools } from '../lib/developToolSelection';
 import { DevelopToolPicker } from './DevelopToolPicker';
 import { developToolLabel } from '../lib/developToolLabels';
@@ -295,6 +296,8 @@ export function ExplorerView({
   );
 
   const metric = METRIC_DEFINITIONS[config.metric];
+  const activity = calendar ? subject : eventType(config.metric);
+  const editTime = !calendar && isEditTimeMetric(config.metric);
   const isHeatmap = config.chartType === 'heatmap';
   const worldMap = config.chartType === 'world_map';
   const clusters = config.chartType === 'gps_clusters';
@@ -319,11 +322,15 @@ export function ExplorerView({
   }, [showToolPicker, hasTools]);
   const dimensions = dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
-  const metrics = METRIC_GROUPS.map(group => ({
+  const develop = subject === 'develop';
+  const captures = subject === 'captures';
+  const metrics = (develop ? DEVELOP_METRIC_GROUPS : METRIC_GROUPS).map(group => ({
     ...group,
     options: group.options.filter(option => !stack || option.value !== 'pct').map(option => {
-      const reason = metricIssue(config, option.value);
-      const label = metricLabel({ ...config, metric: option.value }, filters.media);
+      // A Develop Tool breakdown can become a single-series bar when switching to a photo metric.
+      const target = develop && option.value !== config.metric ? editExplorer(config, { metric: option.value }) : config;
+      const reason = metricIssue(target, option.value);
+      const label = develop ? option.label : metricLabel({ ...config, metric: option.value }, filters.media);
       return reason ? { ...option, label, disabled: true, description: reason } : { ...option, label };
     }),
   }));
@@ -333,6 +340,21 @@ export function ExplorerView({
       options: [{ value: config.metric, label: 'Choose a metric', disabled: true }],
     });
   }
+  const metricPicker = (
+    <div className={develop ? 'form-group explorer-setting-row' : 'form-group'}>
+      <label htmlFor="exp-metric">Metric</label>
+      <SearchableSelectDropdown
+        id="exp-metric"
+        ariaLabel="Metric"
+        groups={metrics}
+        value={config.metric}
+        searchPlaceholder="Search metrics..."
+        popoverWidth={develop ? 300 : 340}
+        searchable={!develop}
+        onChange={metric => patch({ metric })}
+      />
+    </div>
+  );
   const xLabel = dimensionLabel(config.xDim, config.metric);
   const yLabel = dimensionLabel(config.yDim, config.metric);
   const mLabel = metricLabel(displayConfig, filters.media);
@@ -620,8 +642,9 @@ export function ExplorerView({
             })}
           </div>
           <p id="exp-subject-detail" className="explorer-subject-detail">
-            {multiple && views && <strong>{views.labels[views.active]} · </strong>}{SUBJECTS[subject].detail}
-            {subject !== 'captures' && !capabilities[subject] && ' Reimport the Lightroom catalog to include dated activity.'}
+            {multiple && views && <strong>{views.labels[views.active]} · </strong>}
+            {editTime ? 'Estimated time spent editing the selected photos. Dates filter by capture.' : SUBJECTS[subject].detail}
+            {activity !== 'captures' && !capabilities[activity] && ' Reimport the Lightroom catalog to include dated activity.'}
           </p>
         </section>
         <ExplorerPresets presets={presets} recordedTools={tools}
@@ -651,12 +674,13 @@ export function ExplorerView({
                   onChange={chartType => changeConfig(editExplorerChartType(config, chartType))}
                 />
               </div>
+              {develop && !calendar && !scatter && metricPicker}
               {showToolPicker && (
                 <DevelopToolPicker selected={selectedTools} tools={tools} failed={toolsFailed}
                   onChange={keys => patch(developToolPatch(keys))} />
               )}
-              {subject !== 'captures' && (
-                <ActivityDates activity={subject} range={config.activityRange}
+              {activity !== 'captures' && (
+                <ActivityDates activity={activity} range={config.activityRange}
                   onChange={activityRange => patch({ activityRange })} />
               )}
               {calendar && (
@@ -807,21 +831,10 @@ export function ExplorerView({
 
             {scatter ? (
               <ScatterControls config={config} media={filters.media} onChange={patch} />
-            ) : !clusters && !calendar && (subject === 'captures' || isHeatmap || worldMap || reference) &&
+            ) : !clusters && !calendar && (captures || isHeatmap || worldMap || reference) &&
             <div className="explorer-field-group explorer-metric" role="group"
-              aria-label={subject === 'captures' ? 'Metric' : 'Chart reference'}>
-              {subject === 'captures' && <div className="form-group">
-                <label htmlFor="exp-metric">Metric</label>
-                <SearchableSelectDropdown
-                  id="exp-metric"
-                  ariaLabel="Metric"
-                  groups={metrics}
-                  value={config.metric}
-                  searchPlaceholder="Search metrics..."
-                  popoverWidth={340}
-                  onChange={(metric) => patch({ metric })}
-                />
-              </div>}
+              aria-label={captures ? 'Metric' : 'Chart reference'}>
+              {captures && metricPicker}
               {supportsRateMinimum(config) && (
                 <ChartControlPlacement label="Threshold" shown={config.showThreshold}
                   onChange={showThreshold => patch({ showThreshold })}>

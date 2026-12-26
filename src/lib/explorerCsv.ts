@@ -4,7 +4,7 @@ import { formatActivityMedianDate } from './dateFilters';
 import { medianAxis } from './medianRules';
 import { countUnit, denominatorScope } from './metricPresentation';
 import { dimensionLabel } from './explorerOptions';
-import { formatMetricCell, isActivityMetric } from './metrics';
+import { formatMetricCell, isActivityMetric, isEditTimeMetric } from './metrics';
 import { selectedDevelopTools } from './developToolSelection';
 
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
@@ -34,6 +34,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
   const scope = denominatorScope(config);
   const series = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   const activity = isActivityMetric(metric);
+  const editTime = isEditTimeMetric(metric);
   const tools = metric === 'develop_actions' ? selectedDevelopTools(config) : [];
   const activityMedian = activity && medianAxis(config) === 'x';
   const context = activity ? [
@@ -48,6 +49,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(activity ? ['x_dimension', 'series_dimension', 'develop_tool'] : []),
     ...(activity && config.activityRange ? ['activity_from_utc', 'activity_to_utc'] : []),
     ...(activityMedian ? ['median_date_utc'] : []),
+    ...(editTime ? ['metric'] : []),
   ];
   return [header.join(','), ...rows.map(row => [
     quote(row.x_val), quote(row.series_val), formatMetricCell(row.metric_val, 'csv'),
@@ -56,5 +58,6 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
       ? row.row_count : row.denominator_count, scope,
     ...context,
     ...(activityMedian ? [formatActivityMedianDate(row.x_median)] : []),
+    ...(editTime ? [metric] : []),
   ].join(','))].join('\n');
 }

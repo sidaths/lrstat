@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   CHART_TYPES,
   CROP_METRICS,
+  DEVELOP_METRIC_GROUPS,
+  dimensionGroups,
+  DIMENSION_GROUPS,
   DIMENSIONS,
   METRICS,
   SORT_ORDERS,
@@ -15,12 +18,12 @@ import {
   PRESETS_PER_PAGE,
   shufflePresets,
 } from '../explorerPresets';
-import { chartIssue, metricIssue } from '../explorerRules';
+import { chartIssue, editExplorer, metricIssue } from '../explorerRules';
 import { editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject } from '../explorerSubjects';
 import { selectChartView } from '../chartViews';
 import { CROP_SCATTER_CONFIG } from '../scatterConfig';
 import { createNavigation, explorerPanelKey, formatHash, parseUrlState } from '../urlState';
-import { ACTIVITY_TYPES, type ChartKind } from '../../types/photo';
+import { ACTIVITY_TYPES, type ChartKind, type ExplorerChartConfig } from '../../types/photo';
 
 function seededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -105,7 +108,10 @@ describe('explorerPresets', () => {
   it.each(ACTIVITY_TYPES)('offers a stable %s preset list with its own calendar', subject => {
     const presets = getSessionExplorerPresets(subject);
     expect(presets).toBe(getSessionExplorerPresets(subject));
-    expect(new Set(presets)).toEqual(new Set(EXPLORER_PRESETS.filter(preset => explorerSubject(preset.config) === subject)));
+    const matching = EXPLORER_PRESETS.filter(({ config }) =>
+      [config, ...(config.viewSwitch?.alternates ?? [])].some(view => explorerSubject(view) === subject));
+    expect(new Set(presets.map(preset => preset.label))).toEqual(new Set(matching.map(preset => preset.label)));
+    expect(presets.every(({ config }) => explorerSubject(config) === subject)).toBe(true);
     expect(presets.slice(0, PRESETS_PER_PAGE).some(p => p.config.chartType === 'calendar')).toBe(true);
   });
 
@@ -252,6 +258,58 @@ describe('explorerPresets', () => {
       expect(chartIssue(next), chartType).toBeNull();
       expect(explorerSubject(next)).toBe('exports');
       expect(explorerSubject(editExplorerChartType(next, 'calendar'))).toBe('exports');
+    }
+  });
+
+  it('keeps duration metrics under Develop with capture dimensions and no dated tool filters', () => {
+    const source: ExplorerChartConfig = {
+      ...EXPLORER_PRESETS.find(preset => preset.label === 'Develop Tools by Edit Year')!.config,
+      chartType: 'stacked_bar_100', xDim: 'capture_year', developTools: ['clarity', 'exposure'],
+      activityRange: { from: '2026-03-01', to: '2026-04-01' },
+    };
+    const metrics = DEVELOP_METRIC_GROUPS.flatMap(group => group.options.map(option => option.value));
+    expect(metrics).toEqual([
+      'develop_actions', 'total_edit_seconds', 'avg_edit_seconds', 'median_edit_seconds_120',
+      'median_edit_seconds_60', 'median_edit_seconds_300',
+    ]);
+    for (const metric of metrics.slice(1)) {
+      const chart = editExplorer(source, { metric });
+      expect(explorerSubject(chart)).toBe('develop');
+      expect(chartIssue(chart)).toBeNull();
+      expect(chart).toMatchObject({ metric, chartType: 'bar', xDim: 'year', breakdownDim: 'none' });
+      const hash = formatHash({ ...createNavigation(), tab: 'explorer', explorer: chart });
+      expect(hash).not.toMatch(/e\.(from|to|tools?)=/);
+      const { state, warning } = parseUrlState(hash);
+      expect(warning).toBe(false);
+      expect(explorerPanelKey(state.explorer)).toBe(explorerPanelKey(chart));
+      const dimensions = dimensionGroups(DIMENSION_GROUPS, metric, true).flatMap(group => group.options);
+      expect(dimensions.find(option => option.value === 'year')?.label).toBe('Year');
+      expect(dimensions.some(option => option.value === 'develop_tool')).toBe(false);
+      const calendar = editExplorerChartType(chart, 'calendar');
+      expect(calendar.calendarMetric).toBe('develop');
+      expect(editExplorerChartType(calendar, 'bar').metric).toBe('develop_actions');
+    }
+    const toolAxis = editExplorer(source, { chartType: 'bar', xDim: 'develop_tool' });
+    expect(editExplorer(toolAxis, { metric: 'total_edit_seconds' })).toMatchObject({ xDim: 'year', breakdownDim: 'none' });
+  });
+
+  it('opens the same flag preset on a matching named view in Captures and Develop', () => {
+    const label = 'Develop Intensity by Flag';
+    const captures = getSessionExplorerPresets('captures');
+    const develop = getSessionExplorerPresets('develop');
+    const preset = captures.find(preset => preset.label === label)!;
+    const developPreset = develop.find(preset => preset.label === label)!;
+    expect(develop.slice(0, PRESETS_PER_PAGE).some(preset => preset.label === 'Total Edit Time by Shoot')).toBe(true);
+    expect(preset.config.viewSwitch?.labels).toEqual([
+      'Tool Actions', 'Median · 1 min gap', 'Median · 2 min gap', 'Median · 5 min gap',
+    ]);
+    expect(preset.config.viewSwitch?.active).toBe(0);
+    expect(developPreset.config).toEqual(selectChartView(preset.config, 1));
+    for (const index of [0, 1, 2, 3]) {
+      const view = selectChartView(preset.config, index);
+      const presets = index === 0 ? captures : develop;
+      expect(explorerSubject(view)).toBe(index === 0 ? 'captures' : 'develop');
+      expect(presets[findMatchingPresetIndex(view, presets)]?.label).toBe(label);
     }
   });
 });
