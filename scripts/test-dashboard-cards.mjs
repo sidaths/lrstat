@@ -108,6 +108,11 @@ test('Culling rate floors carry into Explorer, exports, and saved cards', async 
   assert.equal(await lensFloor.inputValue(), '50');
 
   await button(page, 'Open Pick Rate by Camera Model in Chart Explorer').click();
+  const chartLink = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(chartLink.get('e.type'), 'stacked_hbar');
+  assert.equal(chartLink.get('e.by'), 'year');
+  assert.equal(chartLink.get('e.top'), '20');
+  assert.equal(chartLink.get('e.xtop'), '15');
   const floor = page.getByLabel('Threshold', { exact: true });
   assert.equal(await floor.inputValue(), '100');
   await button(page, 'Show underlying data table').click();
@@ -117,17 +122,27 @@ test('Culling rate floors carry into Explorer, exports, and saved cards', async 
   const [download] = await Promise.all([page.waitForEvent('download'), csvButton.click()]);
   const csvRows = (await readFile(await download.path(), 'utf8')).trim().split('\n').slice(1);
   assert.equal(csvRows.length, await table.getByRole('row').count() - 1);
+  // A year can have fewer than 100 entries, while every camera meets the
+  // threshold across all of its years. Reconcile each stack from the export.
+  const groups = new Map();
   for (const row of csvRows) {
-    const [, denominator] = /,(\d+),group$/.exec(row) ?? [];
-    assert.ok(Number(denominator) >= 100);
-    assert.equal(Number(row.split(',').at(-5)), Number(denominator));
+    const [, model, rate, count, picked, total] =
+      /^"((?:[^"]|"")*)","[^"]*",([\d.]+),(\d+),photos,(\d+),(\d+),within_camera$/.exec(row) ?? [];
+    assert.ok(Number(total) >= 100);
+    assert.ok(Math.abs(Number(rate) - 100 * Number(picked) / Number(total)) < 1e-9);
+    const group = groups.get(model) ?? { count: 0, total };
+    assert.equal(total, group.total);
+    group.count += Number(count);
+    groups.set(model, group);
   }
+  assert.ok([...groups.values()].every(({ count, total }) => count === Number(total)));
 
   const save = page.getByRole('region', { name: 'Save to Dashboard' });
   await save.getByLabel('Card title').fill('Camera groups with 100 observations');
   await button(save, 'Save').click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1'))
-    .dashboards[0].charts.some(chart => chart.config.minGroupSize === 100));
+    .dashboards[0].charts.some(({ config }) => config.minGroupSize === 100 &&
+      config.chartType === 'stacked_hbar' && config.breakdownDim === 'year'));
   await openBoard(page, 'custom');
   await page.getByText(/At least 100 observations per group/).waitFor();
   await button(page, 'Open Camera groups with 100 observations in Chart Explorer').click();

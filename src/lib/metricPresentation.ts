@@ -3,7 +3,7 @@ import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
 import { developToolLabel } from './developToolLabels';
 import { selectedDevelopTools } from './developToolSelection';
-import { stackScales } from './explorerRules';
+import { isCullingRateStack, stackScales } from './explorerRules';
 import { COUNT_LABELS, countPercentage, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
 type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
@@ -77,6 +77,7 @@ function withinX(config: Context) {
 
 export function denominatorScope(config: ExplorerChartConfig) {
   const kind = METRIC_DEFINITIONS[config.metric].kind;
+  if (isCullingRateStack(config)) return `within_${config.xDim}`;
   if (kind === 'rate') return 'group';
   if (isActivityMetric(config.metric) && config.chartType === stackScales(config)?.share) return `within_${config.xDim}`;
   if (kind !== 'share') return '';
@@ -132,8 +133,10 @@ export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, com
 export function populationValue(row: Counts) {
   if (row.row_count === undefined) return '';
   const matches = row.row_count.toLocaleString();
+  if (row.denominator_count !== undefined) {
+    return `${(row.eligible_count ?? row.row_count).toLocaleString()} of ${row.denominator_count.toLocaleString()}`;
+  }
   if (row.eligible_count !== undefined) return `${row.eligible_count.toLocaleString()} of ${matches}`;
-  if (row.denominator_count !== undefined) return `${matches} of ${row.denominator_count.toLocaleString()}`;
   return matches;
 }
 
@@ -153,6 +156,10 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;
   if (config.metric === 'recorded_export_rate') {
     return measured ? `${populationValue(row)} ${noun} with a recorded export` : 'Export metadata unavailable';
+  }
+  if (isCullingRateStack(config)) {
+    const condition = config.metric === 'pick_rate' ? 'picked' : 'rated 3★+';
+    return `${populationValue(row)} ${noun} ${condition}`;
   }
   return `${populationValue(row)} ${noun}${measured ? ' measured' : ''}`;
 }

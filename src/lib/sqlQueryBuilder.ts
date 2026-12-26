@@ -2,6 +2,7 @@ import { parseChartNumber, type ChartTableQuery } from './chartTable';
 import {
   canLimitExplorerCategories,
   explorerLimitTarget,
+  isCullingRateStack,
   MAX_GROUP_SIZE,
   minimumRateGroupSize,
   normalizeLimitCount,
@@ -36,7 +37,7 @@ import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
-  CROPPED_COUNT_SQL, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
+  CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
   isActivityMetric, metricSortOrder, metricSql, percentageSql,
 } from './metrics';
 import {
@@ -1590,6 +1591,8 @@ export function buildExplorerQuery(
   const measurement = reference === 'y' ? inputs[0] : undefined;
   const activityMedian = activity && reference === 'x';
   const eligibleCount = eligibleCountSql(config.metric);
+  const minimum = minimumRateGroupSize(config);
+  const rateStack = isCullingRateStack(config) ? CULLING_RATES[config.metric] : undefined;
   const isCumulative = kind === 'running';
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
   const sortByValue = !sortOrder.startsWith('dim_');
@@ -1602,7 +1605,6 @@ export function buildExplorerQuery(
   };
 
   if (!breakdown) {
-    const minimum = minimumRateGroupSize(config);
     const conditions = config.excludeUnrated && supportsUnratedExclusion(config) ? ['rating > 0'] : [];
     if (config.hideUnknown && xSpec.unknownFilterExpr) conditions.push(xSpec.unknownFilterExpr);
     const fromSql = buildFromWithUnnest(source, [xSpec], conditions);
@@ -1766,11 +1768,9 @@ ORDER BY ${orderBy}
   const toolEvents = config.metric === 'develop_actions' && (tools.length > 0 || config.xDim === 'develop_tool');
   if (toolEvents && (rankUniqueEntries || (activityMedian && repeatedReadings))) columns.push('activity_raw_tool');
   const uniqueKeys = ['x_val', 'id', ...(activity ? ['activity_time'] : []), ...(toolEvents ? ['activity_raw_tool'] : [])].join(', ');
-  const breakdownCtes = [
-    buildBreakdownCtes(config, source, xSpec, bSpec, columns.join(', ')),
-    remainderLabelCtes(breakdown),
-  ].join(',\n');
-  const fallbackLabel = '(SELECT label FROM remainder_label)';
+  const remainderCtes = rateStack ? '' : `,\n${remainderLabelCtes(breakdown)}`;
+  const breakdownCtes = buildBreakdownCtes(config, source, xSpec, bSpec, columns.join(', ')) + remainderCtes;
+  const fallbackLabel = rateStack ? "'Other years'" : '(SELECT label FROM remainder_label)';
   const remainderLabel = (alias: string) =>
     `CASE WHEN ${alias}.series_val IS NULL THEN ${fallbackLabel} END AS remainder_label`;
   const seriesOrder = (alias: string) => `COALESCE(${alias}.series_val, ${fallbackLabel}) ASC`;
@@ -1805,7 +1805,7 @@ ${pageLimit}
   }
 
   let ranked: string;
-  if (rankXCategories) {
+  if (rankXCategories || rateStack) {
     const { fromSql, breakdown: breakdownExpr } = buildBreakdownInput(config, source, xSpec, bSpec);
     const xRankSource = rankUniqueEntries
       ? `(SELECT DISTINCT ON (${uniqueKeys}) * EXCLUDE (b_raw) FROM raw_base)`
@@ -1813,7 +1813,7 @@ ${pageLimit}
     const xTotalsCte = `x_totals AS (
   SELECT x_val, ${rowCountSql} AS x_total${aggregateSortMetric ? `, ${metricExpr} AS x_metric` : ''}
   FROM ${xRankSource}
-  GROUP BY x_val
+  GROUP BY x_val${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
     const topXCte = useXPercentile
       ? `x_ranked AS (
@@ -1840,8 +1840,8 @@ top_x AS (
       : `top_x AS (
   SELECT x_val
   FROM x_totals
-  ORDER BY ${orderCategories(xMetric, xSpec)}
-  LIMIT ${normalizeLimitCount(config.xTopN!, 'categories')}
+  ${useXCount ? `ORDER BY ${orderCategories(xMetric, xSpec)}
+  LIMIT ${normalizeLimitCount(config.xTopN!, 'categories')}` : ''}
 )`;
     ranked = `
 WITH raw_base AS (
@@ -1858,8 +1858,7 @@ base AS (
   SEMI JOIN top_x tx ON rb.x_val IS NOT DISTINCT FROM tx.x_val
 ),
 ${buildTopSeriesCtesSql(config)},
-${bucketedSeriesSql(config)},
-${remainderLabelCtes(breakdown)}`;
+${bucketedSeriesSql(config)}${remainderCtes}`;
   } else {
     // Top N ranks series only. A dimension sort needs no second aggregation.
     // Keyword and collection breakdowns can repeat an entry within one X value.
@@ -1878,17 +1877,19 @@ x_totals AS (
   const orderBy = `${xOrderExpr}, row_count DESC, ${seriesOrder('b')}`;
   const sortColumns = sortByValue ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
+  // Group the numerators first and divide each one by the same population.
+  // Leave segments unrounded so their plotted heights add to the full rate.
+  const cellMetric = rateStack ? `100.0 * (${rateStack.countSql}) / NULLIF(${withinX}, 0)`
+    : kind === 'share' ? percentageSql('COUNT(*)', withinX) : metricExpr;
+  const population = rateStack ? `, ${rateStack.countSql} AS eligible_count, ${withinX} AS denominator_count`
+    : eligibleCount + denominatorSql(config.metric, withinX);
   const cells = `
 SELECT
   b.x_val,
   b.series_val${measurement ? sortColumns : ''},
   ${remainderLabel('b')},
-  ${
-    kind === 'share'
-      ? percentageSql('COUNT(*)', withinX)
-      : metricExpr
-  } AS metric_val,
-  CAST(${rowCountSql} AS DOUBLE) AS row_count${eligibleCount}${denominatorSql(config.metric, withinX)}${pageCount}
+  ${cellMetric} AS metric_val,
+  CAST(${rowCountSql} AS DOUBLE) AS row_count${population}${pageCount}
 FROM bucketed b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;

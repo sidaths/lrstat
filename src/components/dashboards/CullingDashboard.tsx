@@ -7,8 +7,6 @@ import { ChartViewSwitch } from '../ChartViewSwitch';
 import { CullingRateSwitch } from '../CullingRateSwitch';
 import { ThresholdSelect } from '../ThresholdSelect';
 import { DEFAULT_GROUP_SIZE } from '../../lib/explorerRules';
-import { useExplorerData } from '../useExplorerData';
-import { buildSeriesOption } from '../../lib/chartOptions';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { CULLING_RATES, type CullingRate } from '../../lib/metrics';
 import { formatStorageMb } from '../../lib/fileSize';
@@ -21,7 +19,7 @@ import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFil
 import { tagViews } from './dashboardChartViews';
 import { RatingsDistributionCard, useRatingsDistribution, type RatingsDistributionSettings } from './RatingsDistributionCard';
 import type { DashboardProps } from './types';
-import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
+import { useDashboardChart } from './useDashboardChart';
 import { useDashboardQuery } from './useDashboardQuery';
 import { KpiDetail, KpiValue } from './DashboardKpi';
 
@@ -93,21 +91,17 @@ function CullingRateChart({
   dimension, metric, minimum = DEFAULT_GROUP_SIZE, onChangeMetric, onChangeMinimum, filters, theme, onOpenInExplorer, onAddToDashboard, onSelect,
 }: RateChartProps) {
   const config = useMemo<ExplorerChartConfig>(() => ({
-    chartType: 'hbar', xDim: dimension, yDim: 'month', breakdownDim: 'none',
-    metric, minGroupSize: minimum, topN: 15, sortOrder: 'metric_desc', hideUnknown: true,
+    chartType: 'stacked_hbar', xDim: dimension, yDim: 'month', breakdownDim: 'year',
+    metric, minGroupSize: minimum, topN: 20, xTopN: 15,
+    sortOrder: 'metric_desc', hideUnknown: true, showUnknownBreakdown: true,
   }), [dimension, metric, minimum]);
-  const { rows, issue, loading } = useExplorerData(config, filters, true, DASHBOARD_CHART_ERROR);
-  const option = useMemo(
-    () => buildSeriesOption({ ...config, media: filters.media }, rows, theme),
-    [config, rows, theme, filters.media]
-  );
+  const { rows, issue, loading, option } = useDashboardChart(config, filters, theme);
   const label = dimension === 'camera' ? 'Camera Model' : 'Lens';
-  const picks = metric === 'pick_rate';
   return (
     <EChartCard
       className="col-6"
       title={`${CULLING_RATES[metric].title} by ${label}`}
-      subtitle={picks ? 'Share flagged as picked, at any rating' : 'Share rated at least 3★, with any flag'}
+      subtitle="Each capture year contributes to the overall rate"
       height={360}
       loading={loading}
       emptyMessage={issue ?? (!loading && rows.length === 0

@@ -265,10 +265,10 @@ test('dashboard counts follow the media filter after reload', async t => {
   await selectFile(page, file);
   await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
 
-  for (const [media, noun, count, percent] of [
-    ['', 'Photos', 20, '50%'],
-    ['v', 'Videos', 3, '33.33%'],
-    ['p,v', 'Items', 23, '47.83%'],
+  for (const [media, noun, count, picked, percent] of [
+    ['', 'Photos', 20, 10, '50%'],
+    ['v', 'Videos', 3, 1, '33.33%'],
+    ['p,v', 'Items', 23, 11, '47.83%'],
   ]) {
     const query = media ? `?media=${media}` : '';
     await page.goto(origin + '/#/culling' + query);
@@ -299,8 +299,10 @@ test('dashboard counts follow the media filter after reload', async t => {
     }, { host, echarts });
     await page.mouse.move(...await point.jsonValue());
     const tooltip = plot.locator('.chart-axis-tooltip');
-    await tooltip.getByText(percent, { exact: true }).waitFor();
-    await tooltip.getByText(`${count} ${noun.toLowerCase()}`, { exact: true }).waitFor();
+    const population = `${picked} of ${count} ${noun.toLowerCase()}`;
+    await tooltip.getByText('2024', { exact: true }).waitFor();
+    await tooltip.getByText(`${population} picked`, { exact: true }).waitFor();
+    await tooltip.getByText(`${percent} (${population})`, { exact: true }).waitFor();
 
     await page.goto(origin + '/#/overview' + query);
     const yearly = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Avg ISO' }) });

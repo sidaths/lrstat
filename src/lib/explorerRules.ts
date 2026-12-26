@@ -5,7 +5,7 @@ import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION }
 import { validActivityRange } from './dateFilters';
 import { selectedDevelopTools } from './developToolSelection';
 import { isMedianChoice } from './medianRules';
-import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
@@ -27,8 +27,20 @@ export function validGroupSize(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_GROUP_SIZE;
 }
 
+type StackContext = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim'>>;
+
+// These year groups are disjoint and use a shared denominator per camera
+// or lens. Ordinary rate breakdowns still have separate denominators.
+export function isCullingRateStack<T extends StackContext>(config: T): config is T & { metric: CullingRate } {
+  const { chartType, xDim, breakdownDim, metric } = config;
+  return (chartType === 'stacked_hbar' || chartType === 'stacked_bar')
+    && (xDim === 'camera' || xDim === 'lens') && breakdownDim === 'year'
+    && (metric === 'pick_rate' || metric === 'rated_3_plus_rate');
+}
+
 export function supportsRateMinimum(config: ExplorerChartConfig): boolean {
-  return ['bar', 'hbar', 'line', 'area', 'table'].includes(config.chartType)
+  return isCullingRateStack(config) || ['bar', 'hbar', 'line', 'area', 'table'].includes(config.chartType)
     && (config.breakdownDim === 'none' || config.breakdownDim === config.xDim)
     && METRIC_DEFINITIONS[config.metric]?.kind === 'rate' && !metricIssue(config, config.metric);
 }
@@ -59,7 +71,7 @@ const cumulativeAxes = new Set<DimensionKey>([
 
 /** A stack or slice is meaningful only when its pieces can be added. */
 export function metricIssue(
-  { chartType, xDim }: Pick<ExplorerChartConfig, 'chartType'> & { xDim?: DimensionKey },
+  { chartType, xDim, breakdownDim }: Omit<StackContext, 'metric'>,
   metric: MetricKey | 'keeper_rate'
 ): string | null {
   // Local storage and imported workspace JSON can both contain this retired metric.
@@ -80,7 +92,8 @@ export function metricIssue(
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
   }
-  if (chartType.startsWith('stacked_') && !additive && kind !== 'share') {
+  if (chartType.startsWith('stacked_') && !additive && kind !== 'share' &&
+      !isCullingRateStack({ chartType, xDim, breakdownDim, metric })) {
     return 'Stacks require additive values or shares. Use a grouped bar for rates and averages.';
   }
   if (kind === 'running') {

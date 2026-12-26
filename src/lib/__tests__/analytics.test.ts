@@ -350,6 +350,67 @@ describe('analytics on a small catalog', () => {
     }
   });
 
+  it('stacks up to twenty years of culling rates over the full gear population', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [canon, nikon] = createAnalyticsCatalog();
+    for (let i = 0; i < 21; i++) {
+      const year = 2000 + i;
+      const qualifies = i === 0 || i === 20;
+      encoder.append({
+        ...canon, id: i + 1, year, capture_time: `${year}-01-05T10:00:00`,
+        pick: qualifies ? 1 : 0, rating: qualifies ? 3 : 0,
+      });
+    }
+    encoder.append({ ...canon, id: 22, year: 2000, capture_time: '2000-01-05T10:00:00', pick: 0, rating: 3 });
+    encoder.append({ ...canon, id: 23, year: 2000, capture_time: '2000-01-05T10:00:00', pick: -1, rating: 5 });
+    encoder.append({ ...canon, id: 24, year: null, capture_time: null, date_valid: false, pick: 1, rating: 0 });
+    encoder.append({ ...nikon, id: 25, pick: 1, rating: 0 });
+    encoder.append({ ...nikon, id: 26, pick: 1, rating: 0 });
+    const { engine: db, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const filters = { ...defaults, excludeInvalidDates: false };
+      for (const xDim of ['camera', 'lens'] as const) {
+        for (const [metric, numerator, firstYear] of [
+          ['pick_rate', 3, 1], ['rated_3_plus_rate', 4, 3],
+        ] as const) {
+          const config: ExplorerChartConfig = {
+            ...annual, chartType: 'stacked_hbar', xDim, breakdownDim: 'year',
+            metric, minGroupSize: 3, topN: 20, xTopN: 1,
+            sortOrder: 'metric_desc', hideUnknown: true, showUnknownBreakdown: true,
+          };
+          const rows = await db.queryExplorer(config, filters);
+          expect(rows).toHaveLength(22);
+          expect(rows.every(row => row.denominator_count === 24)).toBe(true);
+          expect(rows.reduce((sum, row) => sum + row.row_count, 0)).toBe(24);
+          expect(rows.reduce((sum, row) => sum + row.eligible_count!, 0)).toBe(numerator);
+          expect(rows.reduce((sum, row) => sum + row.metric_val!, 0)).toBeCloseTo(100 * numerator / 24, 12);
+          expect(rows.find(row => row.series_val === '2000'))
+            .toMatchObject({ row_count: 3, eligible_count: firstYear });
+          expect(rows.find(row => row.series_val === 'Other years'))
+            .toMatchObject({ row_count: 1, eligible_count: 1, series_is_remainder: true });
+          expect(rows.find(row => row.series_val === 'Unknown'))
+            .toMatchObject({ row_count: 1, eligible_count: metric === 'pick_rate' ? 1 : 0 });
+          const option = buildSeriesOption(config, rows, 'light');
+          expect((option.series as { name: string }[]).map(series => series.name)).toEqual([
+            ...Array.from({ length: 20 }, (_, i) => String(2000 + i)), 'Unknown', 'Other years',
+          ]);
+
+          const overall = await db.queryExplorer({
+            ...config, chartType: 'hbar', breakdownDim: 'none', topN: 1, xTopN: undefined,
+          }, filters);
+          expect(overall).toMatchObject([{ x_val: rows[0].x_val, row_count: 24 }]);
+          if (metric === 'pick_rate') {
+            const [ranked] = await db.queryExplorer({ ...config, minGroupSize: 1 }, filters);
+            expect(ranked.x_val).not.toBe(overall[0].x_val);
+            expect(ranked.metric_val).toBe(100);
+          }
+        }
+      }
+    } finally {
+      close();
+    }
+  });
+
   it.each<[Partial<GlobalFilters>, number]>([
     [{ media: 'all', excludeInvalidDates: false, excludeVirtualCopies: false }, 17],
     [{ media: 'all' }, 12],

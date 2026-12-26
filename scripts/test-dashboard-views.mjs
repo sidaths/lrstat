@@ -476,7 +476,7 @@ test('Gear uses actual focal range for lens usage and an equivalent-focal pick r
   assert.deepEqual(await queries(), [['explorer:lens', 'focal_length_bucket', 'count']]);
   assert.equal(await lenses.getByText(/Top 15 lenses by actual focal range/).count(), 1);
 
-  await viewButton(card(page, 'Photos by Focal Length (35mm)'), 'Pick rate').click();
+  await viewButton(card(page, 'Photos by Focal Length (35mm)'), 'Pick %').click();
   await waitForChart(page, 'Pick Rate by Focal Length (35mm)');
   assert.deepEqual(await queries(), [['explorer:focal_length_35mm_bucket', 'none', 'pick_rate']]);
   await button(lenses, 'Open Top Lenses in Chart Explorer').click();
@@ -487,7 +487,7 @@ test('Gear uses actual focal range for lens usage and an equivalent-focal pick r
   await page.goBack();
   await button(card(page, 'Pick Rate by Focal Length (35mm)'),
     'Open Pick Rate by Focal Length (35mm) in Chart Explorer').click();
-  await waitForExplorerView(page, ['Total', 'Lens type', 'Pick rate'], 'Pick rate');
+  await waitForExplorerView(page, ['Total', 'Lens type', 'Pick %'], 'Pick %');
   assert.equal(hashParams(page).get('e.type'), 'line');
   assert.equal(hashParams(page).get('e.x'), 'focal_length_35mm_bucket');
   assert.equal(hashParams(page).get('e.m'), 'pick_rate');
@@ -497,6 +497,9 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   const page = await openSample(t, 'gear');
   const title = 'Exposure Compensation at Capture';
   const compensation = card(page, title);
+  const scale = compensation.getByRole('group', { name: 'Exposure compensation scale' });
+  await waitForPressed(button(scale, '100%'));
+  const queries = await recordQueries(page);
   for (const [mode, group] of [
     ['Year', 'capture year'], ['Program', 'exposure program'], ['Metering', 'metering mode'],
   ]) {
@@ -505,7 +508,24 @@ test('the bundled sample shows capture settings and usable Develop controls on p
       hasText: new RegExp(`within each ${group} · [1-9][0-9,]* of [1-9][0-9,]* entries with both readings`),
     }).waitFor();
     await waitForChart(page, title);
+    await queries();
+    await button(scale, 'Count').click();
+    await compensation.locator('.card-subtitle').filter({ hasText: `Count by ${group}` }).waitFor();
+    await waitForChart(page, title);
+    assert.equal(hashParams(page).get('v.comp.scale'), 'count');
+    assert.deepEqual(await queries(), []);
+    await button(scale, '100%').click();
+    await waitForPressed(button(scale, '100%'));
   }
+
+  await button(scale, 'Count').click();
+  await page.reload();
+  await waitForPressed(button(scale, 'Count'));
+  await waitForPressed(viewButton(compensation, 'Metering'));
+  await button(compensation, `Open ${title} in Chart Explorer`).click();
+  await waitForExplorerView(page, ['Year', 'Program', 'Metering'], 'Metering');
+  assert.equal(hashParams(page).get('e.type'), 'stacked_hbar');
+  assert.equal(hashParams(page).get('e.by'), 'exposure_compensation');
 
   await page.getByRole('link', { name: 'Develop & AI' }).click();
   const tools = card(page, 'Recorded Develop Tool Use by Capture Year');

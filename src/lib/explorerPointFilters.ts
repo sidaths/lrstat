@@ -2,6 +2,7 @@ import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 import { createDateFilters, formatIsoYear, isDateFilterYear, resolveDatePreset } from './dateFilters';
 import type { ExplorerRow } from './duckdbEngine';
 import { coveredByBrand, type GearBrands } from './gearBrands';
+import { isCullingRateStack } from './explorerRules';
 import { isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 import { SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 
@@ -28,9 +29,12 @@ export function explorerPointFilters(
 ): ReadonlyMap<string, Partial<GlobalFilters>> | undefined {
   const { chartType, xDim, breakdownDim, metric } = config;
   const savedTools = xDim === 'saved_develop_tool';
-  // A segment can encode a different population from the whole category.
-  // A cumulative bar also includes preceding categories.
-  if ((chartType !== 'bar' && chartType !== 'hbar' && !(savedTools && chartType === 'table')) || breakdownDim !== 'none'
+  const rateStack = isCullingRateStack(config);
+  const singleSeries = breakdownDim === 'none' &&
+    (chartType === 'bar' || chartType === 'hbar' || (savedTools && chartType === 'table'));
+  // Annual rate stacks use the same gear population throughout. Other
+  // segments and cumulative bars can represent a different population.
+  if ((!rateStack && !singleSeries)
     // A global year filter would narrow capture dates, not activity dates.
     || (xDim === 'year' && isActivityMetric(metric))
     || METRIC_DEFINITIONS[metric]?.kind === 'running'
@@ -42,7 +46,7 @@ export function explorerPointFilters(
   const selectedBrands = new Set(xDim === 'lens' ? filters.lensBrands : filters.cameraBrands);
   const actions = new Map<string, Partial<GlobalFilters>>();
   for (const { x_val: name, metric_val: value, series_is_remainder } of rows) {
-    if (series_is_remainder || value === null || !Number.isFinite(value) || value === 0
+    if ((!rateStack && series_is_remainder) || value === null || !Number.isFinite(value) || value === 0
       || !name.trim() || name.trim().toLowerCase() === 'unknown' || name.includes('\0')) continue;
     if (xDim === 'year') {
       const patch = narrowToYear(filters, name);

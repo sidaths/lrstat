@@ -25,7 +25,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
-import { metricIssue } from './explorerRules';
+import { isCullingRateStack, metricIssue } from './explorerRules';
 import { dimensionLabel, hasAlphabeticOrder } from './explorerOptions';
 import { formatActivityMedianDate } from './dateFilters';
 import {
@@ -34,7 +34,7 @@ import {
   LENS_SPEED_ORDER,
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
-import { membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
+import { countUnit, membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
 import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { formatStorageMb, formatStorageTick } from './fileSize';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
@@ -1149,7 +1149,7 @@ function formatTooltipNumber(val: number): string {
 }
 
 function formatStackPercentage(value: number, amount: number, amountUnit?: string): string {
-  const share = value === 0 && amount > 0 ? '&lt;0.01%' : `${formatTooltipNumber(value)}%`;
+  const share = value < 0.005 && amount > 0 ? '&lt;0.01%' : `${formatTooltipNumber(value)}%`;
   return amountUnit ? `${share} (${formatTooltipNumber(amount)} ${amountUnit})` : share;
 }
 
@@ -1168,6 +1168,7 @@ export interface StackedTooltipOptions {
     values: ReadonlyMap<string, number>;
     totals: ReadonlyMap<string, number>;
     amountUnit?: string;
+    populationUnit?: string;
   };
   activeSeriesName?: string | null;
   seriesOrder?: ReadonlyMap<string, number>;
@@ -1376,6 +1377,10 @@ function createAxisTooltipFormatter(
       const total = percentStack.totals.get(rawCategory) ?? 0;
       const percent = countPercentage(rawSum, total);
       totalStr = formatStackPercentage(percent, rawSum, percentStack.amountUnit);
+      if (percentStack.populationUnit) {
+        const unit = total === 1 ? percentStack.populationUnit.slice(0, -1) : percentStack.populationUnit;
+        totalStr += ` (${formatTooltipNumber(rawSum)} of ${formatTooltipNumber(total)} ${unit})`;
+      }
     } else {
       totalStr = `${formatTooltipNumber(Math.round(rawSum * 100) / 100)}${ySuffix}`;
     }
@@ -1383,7 +1388,7 @@ function createAxisTooltipFormatter(
     return (
       title + rowsHtml +
       `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
-      '<span>Total</span>' +
+      `<span>${percentStack?.populationUnit ? 'Total shown' : 'Total'}</span>` +
       `<span style="font-variant-numeric:tabular-nums">${totalStr}</span>` +
       '</div>'
     );
@@ -2450,6 +2455,7 @@ export function buildSeriesOption(
   const isStacked100 =
     config.chartType === 'stacked_bar_100' || config.chartType === 'stacked_hbar_100';
   const metric = METRIC_DEFINITIONS[config.metric];
+  const rateStack = isCullingRateStack(config);
   const { kind, unit } = metric;
   const countShares = isStacked100 && (kind === 'count' || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
@@ -2464,6 +2470,7 @@ export function buildSeriesOption(
 
   const lookup = new Map<string, number>();
   const rowCountLookup = new Map<string, number>();
+  const qualifyingCounts = new Map<string, number>();
   const colSums = new Map<string, number>();
   const details = new Map<string, string>();
   const axis = medianAxis(config);
@@ -2477,6 +2484,10 @@ export function buildSeriesOption(
     if (isStacked100) {
       const amount = countShares ? r.row_count : r.metric_val ?? 0;
       colSums.set(r.x_val, r.denominator_count ?? (colSums.get(r.x_val) ?? 0) + amount);
+    }
+    if (rateStack && r.eligible_count !== undefined && r.denominator_count !== undefined) {
+      qualifyingCounts.set(key, r.eligible_count);
+      colSums.set(r.x_val, r.denominator_count);
     }
     const median = axis === 'y' ? r.y_median : r.x_median;
     if (median !== undefined && !exactMedianBySeries.has(r.series_val)) {
@@ -2807,6 +2818,10 @@ export function buildSeriesOption(
       values: countShares ? rowCountLookup : lookup,
       totals: colSums,
       amountUnit: countShares ? undefined : unit,
+    } : rateStack ? {
+      values: qualifyingCounts,
+      totals: colSums,
+      populationUnit: countUnit(config, config.media ?? 'photos'),
     } : undefined,
     seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };

@@ -1752,9 +1752,10 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   const source = hash(page);
   assert.match(source, /v.cam=stars/);
   await button(page, 'Open Rated 3★ or Higher by Camera Model in Chart Explorer').click();
-  const slider = page.locator('#exp-topn');
+  const slider = page.locator('#exp-x-topn');
   await slider.waitFor();
   assert.equal(await slider.inputValue(), '15');
+  assert.equal(await page.locator('#exp-topn').inputValue(), '20');
   const before = hash(page);
   assert.match(before, /e.m=rated_3_plus_rate/);
   await slider.scrollIntoViewIfNeeded();
@@ -1767,9 +1768,11 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   await page.mouse.up();
   await page.waitForFunction(h => location.hash !== h, before);
   const changed = hash(page);
-  assert.notEqual(changed, before);
+  const limits = new URLSearchParams(changed.split('?')[1]);
+  assert.equal(limits.get('e.top'), '20');
+  assert.notEqual(limits.get('e.xtop'), '15');
   await page.goBack();
-  await page.waitForFunction(() => document.querySelector('#exp-topn')?.value === '15');
+  await page.waitForFunction(() => document.querySelector('#exp-x-topn')?.value === '15');
   assert.equal(hash(page), before);
   await page.goForward();
   assert.equal(hash(page), changed);

@@ -11,10 +11,11 @@ import {
 } from '../../lib/chartOptions';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { dashboardViews } from '../../lib/chartViews';
+import { stackScales } from '../../lib/explorerRules';
 import type { GearState } from '../../lib/urlState';
 import {
   CAMERA_MOUNTS_CONFIG,
-  COMPENSATION_VIEWS,
+  compensationViews,
   FOCAL_LENGTH_VIEWS,
   formatGearMedianAperture,
   formatGearMedianFocal,
@@ -93,7 +94,7 @@ interface GearDashboardProps extends DashboardProps {
 const loadGear = (filters: DashboardProps['filters']) => duckdbEngine.queryGearKpis(filters);
 
 export function GearDashboard({
-  gear: { cameraMode, lensMode },
+  gear: { cameraMode, lensMode, compensationCount },
   onGearChange,
   filters,
   theme,
@@ -123,12 +124,15 @@ export function GearDashboard({
 
   const compensationActive = viewSelections?.compensation ?? 0;
   const compensationConfig = useMemo(
-    () => dashboardViews(COMPENSATION_VIEWS, compensationActive), [compensationActive]
+    () => dashboardViews(compensationViews(compensationCount), compensationActive),
+    [compensationActive, compensationCount]
   );
+  const compensationScale = stackScales(compensationConfig)!;
   const compensation = useDashboardChart(compensationConfig, filters, theme);
   const measured = compensation.rows.reduce((sum, row) => sum + row.row_count, 0);
   const grouping = compensationConfig.xDim === 'year' ? 'capture year'
     : compensationConfig.xDim === 'exposure_program' ? 'exposure program' : 'metering mode';
+  const compensationSubtitle = compensationCount ? `Count by ${grouping}` : `Share within each ${grouping}`;
 
   const media = filters.media;
   const mediaLabel = media === 'all' ? 'Items' : media === 'videos' ? 'Videos' : 'Photos';
@@ -421,8 +425,8 @@ export function GearDashboard({
       <EChartCard
         title="Exposure Compensation at Capture"
         subtitle={!summary.data || compensation.loading || compensation.issue || !measured
-          ? `Share within each ${grouping}`
-          : `Share within each ${grouping} · ${measured.toLocaleString()} of ${countLabel(kpis.totalShots, 'entry', 'entries')} with both readings`}
+          ? compensationSubtitle
+          : `${compensationSubtitle} · ${measured.toLocaleString()} of ${countLabel(kpis.totalShots, 'entry', 'entries')} with both readings`}
         className="col-12"
         height={330}
         option={compensation.option}
@@ -432,10 +436,15 @@ export function GearDashboard({
             ? `No ${mediaLabel.toLowerCase()} match the current filters`
             : `No matching items with both exposure compensation and ${grouping} readings`
           : undefined)}
-        headerRight={
+        headerRight={<>
+          <DashboardScaleSwitch
+            label="Exposure compensation scale" value={compensationCount ? compensationScale.count : compensationScale.share}
+            {...compensationScale}
+            onChange={scale => onGearChange({ compensationCount: scale === compensationScale.count || undefined })}
+          />
           <ChartViewSwitch config={compensationConfig} ariaLabel="Exposure compensation view"
             onSelect={index => onSelectView?.('compensation', index)} />
-        }
+        </>}
         onOpenInExplorer={() => onOpenInExplorer(compensationConfig)}
         onAddToDashboard={onAddToDashboard?.(compensationConfig)}
       />

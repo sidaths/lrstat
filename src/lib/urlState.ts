@@ -68,6 +68,7 @@ type GearStackedMode = 'stacked_hbar' | 'stacked_hbar_100';
 export interface GearState {
   cameraMode: GearStackedMode;
   lensMode: GearStackedMode;
+  compensationCount?: true;
 }
 
 export interface NavigationState {
@@ -341,6 +342,7 @@ export function formatHash(s: NavigationState, { markUnavailable = false, explic
     case 'gear':
       if (s.gear.cameraMode === 'stacked_hbar_100') q.set('v.cam', 'pct');
       if (s.gear.lensMode === 'stacked_hbar_100') q.set('v.lens', 'pct');
+      if (s.gear.compensationCount) q.set('v.comp.scale', 'count');
       break;
     case 'culling':
       if (s.cameraRate === 'rated_3_plus_rate') q.set('v.cam', 'stars');
@@ -741,6 +743,7 @@ export function parseUrlState(hash: string) {
     case 'gear':
       if (q.flag('v.cam', 'pct')) state.gear.cameraMode = 'stacked_hbar_100';
       if (q.flag('v.lens', 'pct')) state.gear.lensMode = 'stacked_hbar_100';
+      if (q.flag('v.comp.scale', 'count')) state.gear.compensationCount = true;
       break;
     case 'culling':
       if (q.flag('v.cam', 'stars')) state.cameraRate = 'rated_3_plus_rate';
