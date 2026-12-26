@@ -706,7 +706,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     clauses.push('has_gps = FALSE');
   }
   if (!filters.includeOfflineGps) {
-    clauses.push(`NOT (${OFFLINE_GPS_SQL})`);
+    clauses.push(`(${OFFLINE_GPS_SQL}) IS NOT TRUE`);
   }
   if (filters.locationBounds) {
     clauses.push(buildGpsBoundsClause(filters.locationBounds));

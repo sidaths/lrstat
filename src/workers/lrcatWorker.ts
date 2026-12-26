@@ -366,7 +366,9 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
       totalRows,
     });
 
-    const arrowAcc = createPhotoArrowAccumulator();
+    // Column presence preserves export metadata coverage across Parquet
+    // round-trips. An available source can have no recorded exports.
+    const arrowAcc = createPhotoArrowAccumulator(catalogColumns.hasLastExportTimestamp);
     let idx = 0;
     let photoCount = 0;
     let videoCount = 0;

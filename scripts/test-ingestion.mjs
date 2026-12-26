@@ -732,6 +732,41 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const noXmpColumn = await importFile(noXmpColumnCatalog);
   checkSnapshot(await snapshotBytes(noXmpColumn), { hasXmp: false });
   await noXmpColumn.close();
+  for (const [stem, sourceSql, available] of [
+    ['NoExportColumn', 'ALTER TABLE AgLibraryImageAttributes DROP COLUMN lastExportTimestamp', false],
+    ['NoExportReadings', 'UPDATE AgLibraryImageAttributes SET lastExportTimestamp = NULL', true],
+  ]) {
+    const source = join(dir, stem + '.lrcat');
+    const downloaded = join(dir, stem + '.lrstat');
+    await createCatalog(source, sourceSql);
+    const checkExportRate = async page => {
+      const rows = await page.evaluate(async () => {
+        const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+        const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+        return duckdbEngine.queryExplorer({
+          chartType: 'bar', xDim: 'file_format', yDim: 'month', breakdownDim: 'none',
+          metric: 'recorded_export_rate', topN: 10, sortOrder: 'dim_asc', hideUnknown: false,
+        }, createDefaultFilters());
+      });
+      assert.equal(rows.reduce((n, row) => n + row.row_count, 0), 3);
+      for (const row of rows) {
+        assert.equal(row.metric_val, available ? 0 : null);
+        assert.equal(row.eligible_count ?? null, available ? 0 : null);
+      }
+    };
+    const sourcePage = await importFile(source);
+    await checkExportRate(sourcePage);
+    const bytes = await snapshotBytes(sourcePage);
+    const readings = tableFromIPC(readParquet(bytes).intoIPCStream()).getChild('last_export_time');
+    assert.equal(readings !== null, available);
+    if (readings) assert.ok([...readings].every(value => value === null));
+    await writeFile(downloaded, bytes);
+    await sourcePage.close();
+
+    const restored = await importFile(downloaded);
+    await checkExportRate(restored);
+    await restored.close();
+  }
   // Exercise more than a full decoder queue plus a partial final batch.
   // Adjacent packets use different BLOB keys, and some have no XMP row.
   const manyCatalog = join(dir, 'Many.lrcat');

@@ -146,6 +146,11 @@ once, including virtual copies when selected. Explorer offers the month
 and date in UTC. These describe the latest catalog timestamp per item,
 so repeated exports do not increase the count. A missing timestamp leaves
 export history unknown. Date filters still apply to capture dates.
+**Recorded Export Rate** is unavailable when the Lightroom catalog has no
+last-export timestamp column. New snapshots omit that field in this case.
+A catalog with the field and no timestamps gives a measured 0%. For
+existing snapshots an all-null stored field continues to represent 0%,
+since it cannot identify whether the original catalog supplied the column.
 
 Older snapshots open with their original orientation values and missing
 file and export fields. Reimport the Lightroom catalog to refresh them.

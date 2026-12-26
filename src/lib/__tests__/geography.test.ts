@@ -43,24 +43,26 @@ it('preserves location evidence while filtering all GPS-inferred countries toget
   for (const entry of [land, coast, supplied, ocean]) encoder.append(entry);
   // An existing snapshot can record inference without saying how it was done.
   encoder.append({ ...land, id: 5, location_source: 'offline_gps' });
+  // @ts-expect-error A restored mixed snapshot can contain a null source.
+  encoder.append({ ...photo(6, null, null), location_source: null });
   const { engine, close } = await openAnalyticsCatalog(encoder.finish());
   try {
     const filters = createDefaultFilters();
     const rows = await engine.queryExplorer({
       chartType: 'pie', xDim: 'location_source', yDim: 'month', breakdownDim: 'none',
-      metric: 'count', topN: 5, sortOrder: 'dim_asc', hideUnknown: false,
+      metric: 'count', topN: 6, sortOrder: 'dim_asc', hideUnknown: false,
     }, filters);
     expect(rows.map(r => [r.x_val, r.row_count])).toEqual([
       ['Included in Lightroom', 1], ['GPS polygon match', 1], ['GPS coastal estimate', 1],
-      ['Filled by LRStat', 1], ['No Location Name', 1],
+      ['Filled by LRStat', 1], ['No Location Name', 1], ['Unknown', 1],
     ]);
     expect(await engine.queryLocationStats(filters)).toMatchObject({
-      total: 5, withGps: 5, offlineGpsFilled: 3, lightroomLocations: 1, noLocationName: 1,
+      total: 6, withGps: 5, offlineGpsFilled: 3, lightroomLocations: 1, noLocationName: 1,
     });
     const excluded = { ...filters, includeOfflineGps: false };
     expect((await engine.queryFilterOptions(excluded)).gpsCounts.offlineGps).toBe(3);
     expect(await engine.queryLocationStats(excluded)).toMatchObject({
-      total: 2, withGps: 2, offlineGpsFilled: 0, lightroomLocations: 1, noLocationName: 1,
+      total: 3, withGps: 2, offlineGpsFilled: 0, lightroomLocations: 1, noLocationName: 1,
     });
   } finally {
     close();

@@ -70,7 +70,7 @@ describe('sqlQueryBuilder', () => {
     expect(where).toContain('rating >= 3');
     expect(where).toContain('pick = 1');
     expect(where).toContain('has_gps = TRUE');
-    expect(where).toContain("NOT (location_source IN ('offline_gps', 'gps_polygon', 'gps_coastal'))");
+    expect(where).toContain("(location_source IN ('offline_gps', 'gps_polygon', 'gps_coastal')) IS NOT TRUE");
     expect(where).toContain("list_contains(keywords, 'Landscape')");
 
     const withoutGps = createDefaultFilters();

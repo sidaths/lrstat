@@ -226,6 +226,11 @@ it('opens older snapshots and keeps their missing measurements unavailable', asy
   const legacy = table.select(table.schema.fields.map(field => field.name).filter(name => !added.includes(name)));
   const { engine, close } = await openAnalyticsCatalog(tableToIPC(legacy, 'stream'));
   try {
+    const legacySelection = parseUrlState('#/travel?offgps=0').state.filters;
+    expect(legacySelection.includeOfflineGps).toBe(false);
+    expect(await engine.queryFilterCount(legacySelection)).toBe(4);
+    expect((await engine.queryFilterOptions(legacySelection)).gpsCounts.offlineGps).toBe(0);
+    expect(await engine.queryLocationStats(legacySelection)).toMatchObject({ total: 4, offlineGpsFilled: 0 });
     expect(await engine.querySourceSizeCoverage(filters)).toBeNull();
     expect(await engine.querySummaryKpis(filters)).toMatchObject({
       totalShots: 5, exposureBiasCount: null, timedEditCount: null,

@@ -73,8 +73,9 @@ const builders = {
   }),
 };
 
-export function createPhotoArrowAccumulator() {
-  const names = Object.keys(photoSchema) as (keyof NormalizedPhotoRow)[];
+export function createPhotoArrowAccumulator(hasLastExportTimestamp = true) {
+  const names = (Object.keys(photoSchema) as (keyof NormalizedPhotoRow)[])
+    .filter(name => hasLastExportTimestamp || name !== 'last_export_time');
   const columns: Builder[] = names.map(name => builders[photoSchema[name]]());
   const writer = new RecordBatchStreamWriter();
 
