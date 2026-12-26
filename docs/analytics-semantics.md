@@ -104,6 +104,7 @@ clear which entries it describes.
   exposures contributes once to the **HDR Merge / Panos** total. The caption
   counts those HDR panoramas. They also contribute to the HDR Merge and
   Panorama bars in the Photo Merge & AI Enhance chart.
+- A Develop KPI filters to the entries counted in its headline. In Masks, the AI count has its own filter. KPI selections intersect the other filters and each other. Select an active tile again or remove it in Edits to clear that choice. Unavailable metadata supplies no positive match, and an active zero-count selection remains removable.
 - **External / PS Edits** divides flagged entries by all matching entries,
   including those without Develop adjustments. During Lightroom import a
   PSD file or an `Edit` marker in the filename sets `is_external_edit`.
@@ -451,6 +452,8 @@ selected status or edit types. HDR Merge remains a separate edit type.
 Single-style links open in Edit style. Older selections that combine
 styles and other types as alternatives stay together under **Edit Types
 (any match)** so restoring them preserves the original results.
+
+**Edit Types** groups adjustments by tool, including global Basic controls, Masks and Local Adjustments. An item can match any selected type across the groups. Search shows matching options in folded groups and accepts full labels such as “Local Exposure”.
 
 Checkbox groups offer **All** before a search. It removes one field's
 restriction, including rows with no recorded value. Unticking the last

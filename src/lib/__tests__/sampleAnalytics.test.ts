@@ -139,6 +139,25 @@ describe('bundled sample snapshot', () => {
     });
   });
 
+  it('narrows to each Develop KPI count while retaining the applied edit population', async () => {
+    const base: GlobalFilters = { ...defaults, editFeatures: ['cropped', 'masks', 'ai_denoise', 'hdr_merge', 'pano'] };
+    const stats = await engine.queryDevelopStats(base);
+    const counts = {
+      adjusted: stats.adjusted, cropped: stats.cropped, masks: stats.masks, ai_masks: stats.aiMasks,
+      generative_remove: stats.generativeRemove, merged: stats.merged, ai_denoise: stats.aiDenoise,
+      hdr_edit: stats.hdrEdit, external_edit: stats.externalEdit,
+    } as const;
+    expect(counts.merged).toBe(stats.hdrMerge + stats.pano - stats.hdrPano);
+    expect(counts.masks).toBeGreaterThan(0);
+    expect(counts.ai_denoise).toBeGreaterThan(0);
+    for (const key of Object.keys(counts) as (keyof typeof counts)[]) {
+      expect(await engine.queryFilterCount({ ...base, developKpis: [key] })).toBe(counts[key]);
+    }
+    expect(await engine.queryFilterCount({ ...base, developKpis: ['masks', 'ai_denoise'] }))
+      .toBe(countMatching(base, 'has_masks AND is_ai_denoise'));
+    expect(await engine.queryFilterCount({ ...defaults, media: 'videos', developKpis: ['ai_denoise'] })).toBe(0);
+  });
+
   it('accounts for every default photo in the 96 populated months', async () => {
     const cells = await engine.queryHeatmap('year', 'month', 'count', defaults);
     expect(cells).toHaveLength(96);

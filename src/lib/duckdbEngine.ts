@@ -38,6 +38,7 @@ import {
   sqlQuote,
 } from './sqlQueryBuilder';
 import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
+import { DEVELOP_KPIS, DEVELOP_KPI_KEYS } from './developKpis';
 import type { CalendarBreakdownRow, CalendarRow } from './activityCalendar';
 import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
 import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql } from './metrics';
@@ -493,6 +494,7 @@ export interface DevelopStats {
   hdrMerge: number;
   pano: number;
   hdrPano: number;
+  merged: number;
   pointColor: number;
   retouchAny: number;
   heal: number;
@@ -2330,6 +2332,7 @@ export class DuckDbEngine {
         hdrMerge: 0,
         pano: 0,
         hdrPano: 0,
+        merged: 0,
         pointColor: 0,
         retouchAny: 0,
         heal: 0,
@@ -2352,18 +2355,15 @@ export class DuckDbEngine {
         COUNT(*) FILTER (WHERE NOT is_video) AS saved_develop_stills,
         COUNT(*) FILTER (WHERE ${SAVED_DEVELOP_COMPLETE_SQL}) AS saved_develop_complete,
         COUNT(*) FILTER (WHERE (${anySavedDevelop}) AND NOT (${SAVED_DEVELOP_COMPLETE_SQL})) AS saved_develop_partial` : '';
+    const kpiCounts = DEVELOP_KPI_KEYS.map(key => `COUNT(*) FILTER (WHERE ${DEVELOP_KPIS[key].predicate}) AS ${key}`);
     const rows = await this.runRows<Record<string, number | null>>(`
       SELECT
         COUNT(*) AS total,
-        SUM(CASE WHEN edit_state = 'Adjusted' THEN 1 ELSE 0 END) AS adjusted,
+        ${kpiCounts.join(',\n        ')},
         SUM(CASE WHEN edit_state = 'Reset' THEN 1 ELSE 0 END) AS reset_cnt,
         SUM(CASE WHEN edit_state = 'Untouched' THEN 1 ELSE 0 END) AS untouched,
-        SUM(CASE WHEN is_cropped THEN 1 ELSE 0 END) AS cropped,
         ROUND(AVG(CASE WHEN is_cropped AND crop_ratio IS NOT NULL THEN (1.0 - crop_ratio) * 100.0 END), 1) AS avg_crop_pct,
-        SUM(CASE WHEN has_masks THEN 1 ELSE 0 END) AS masks,
-        SUM(CASE WHEN has_ai_masks THEN 1 ELSE 0 END) AS ai_masks,
         SUM(CASE WHEN is_bw THEN 1 ELSE 0 END) AS bw,
-        SUM(CASE WHEN is_hdr THEN 1 ELSE 0 END) AS hdr_edit,
         SUM(CASE WHEN is_hdr_merge THEN 1 ELSE 0 END) AS hdr_merge,
         SUM(CASE WHEN is_pano THEN 1 ELSE 0 END) AS pano,
         SUM(CASE WHEN is_hdr_merge AND is_pano THEN 1 ELSE 0 END) AS hdr_pano,
@@ -2372,11 +2372,8 @@ export class DuckDbEngine {
         SUM(CASE WHEN has_heal THEN 1 ELSE 0 END) AS heal,
         SUM(CASE WHEN has_clone THEN 1 ELSE 0 END) AS clone,
         SUM(CASE WHEN has_content_aware_remove THEN 1 ELSE 0 END) AS content_aware_remove,
-        SUM(CASE WHEN has_generative_remove THEN 1 ELSE 0 END) AS generative_remove,
-        SUM(CASE WHEN is_ai_denoise THEN 1 ELSE 0 END) AS ai_denoise,
         SUM(CASE WHEN is_super_res THEN 1 ELSE 0 END) AS super_res,
         SUM(CASE WHEN is_raw_details THEN 1 ELSE 0 END) AS raw_details,
-        SUM(CASE WHEN is_external_edit THEN 1 ELSE 0 END) AS external_edit,
         SUM(CASE WHEN has_profile_corrections THEN 1 ELSE 0 END) AS profile_corrections,
         SUM(CASE WHEN has_ca_removal THEN 1 ELSE 0 END) AS ca_removal${savedDevelopCoverage}
       FROM photos_clean
@@ -2400,6 +2397,7 @@ export class DuckDbEngine {
       hdrMerge: num('hdr_merge'),
       pano: num('pano'),
       hdrPano: num('hdr_pano'),
+      merged: num('merged'),
       pointColor: num('point_color'),
       retouchAny: num('retouch_any'),
       heal: num('heal'),

@@ -5663,6 +5663,111 @@ test('Edit style keeps legacy single selections editable and intersects styles',
   assert.equal(hash(page), '#/overview?sample=1&bw=1');
 });
 
+for (const width of [320, 1440]) {
+  test(`Edit Types groups preserve shared selections and search at ${width}px`, async t => {
+    const page = await start(t, '#/overview?sample=1', { hasTouch: width === 320 });
+    await page.setViewportSize({ width, height: 840 });
+    await total(page, '3,415');
+    if (width === 320) await button(page, 'Show filters').tap();
+    await button(page, 'Edits: All edits').click();
+    const picker = page.getByRole('dialog', { name: 'Edits filter' });
+    const types = picker.getByRole('group', { name: 'Edit Types', exact: true });
+    const basic = types.getByRole('group', { name: 'Basic (Global)', exact: true });
+    const local = types.getByRole('group', { name: 'Local Adjustments', exact: true });
+    const basicDisclosure = button(basic, 'Basic (Global)');
+    const localDisclosure = button(local, 'Local Adjustments');
+    const globalExposure = basic.getByRole('checkbox', { name: /^Global Exposure(?: |$)/ });
+    const localExposure = local.getByRole('checkbox', { name: /^Local Exposure(?: |$)/ });
+    const search = picker.getByRole('textbox', { name: 'Search edits options' });
+    assert.equal(await basicDisclosure.getAttribute('aria-expanded'), 'true');
+    assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
+    assert.equal(await localExposure.count(), 0);
+    await globalExposure.check();
+    await basicDisclosure.click();
+    assert.equal(await basicDisclosure.locator('.sfd-count').innerText(), 'Exposure');
+
+    await search.fill('exposure');
+    await localExposure.waitFor();
+    assert.equal(await local.getByText('Exposure', { exact: true }).isVisible(), true);
+    assert.equal(await globalExposure.isChecked(), true);
+    await button(types, 'Select shown').click();
+    assert.equal(await localExposure.isChecked(), true);
+    await search.fill('Local Exposure');
+    assert.equal(await globalExposure.count(), 0);
+    await button(types, 'Deselect shown').click();
+    assert.equal(await localExposure.isChecked(), false);
+    await localExposure.check();
+    await button(picker, 'Clear search').click();
+    for (const disclosure of [basicDisclosure, localDisclosure]) {
+      assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+      assert.equal(await disclosure.locator('.sfd-count').innerText(), 'Exposure');
+      assert.equal(await disclosure.locator('..').evaluate(el => el.classList.contains('is-active')), true);
+    }
+    assert.ok(await picker.locator('.sfd-body').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await button(picker, 'Apply').click();
+    const applied = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(applied.get('feat'), 'global_exposure,local_exposure');
+
+    await button(page, 'Edits: 2 edit types').click();
+    await button(types, 'All edit types').click();
+    await button(picker, 'Apply').click();
+    await button(page, 'Edits: All edits').waitFor();
+    assert.equal(hash(page), '#/overview?sample=1');
+  });
+
+  test(`Masks and AI Masks keep saved edit types independently editable at ${width}px`, async t => {
+    const hasTouch = width === 320;
+    const url = '#/overview?sample=1&feat=mask_brush,mask_sky';
+    const page = await start(t, url, { hasTouch });
+    await page.setViewportSize({ width, height: 840 });
+    if (hasTouch) await button(page, 'Show filters').tap();
+    const trigger = button(page, 'Edits: 2 edit types');
+    if (hasTouch) await trigger.tap();
+    else await trigger.click();
+
+    const picker = page.getByRole('dialog', { name: 'Edits filter' });
+    const masks = picker.getByRole('group', { name: 'Masks', exact: true });
+    const aiMasks = picker.getByRole('group', { name: 'AI Masks', exact: true });
+    const maskDisclosure = button(masks, 'Masks');
+    const aiDisclosure = button(aiMasks, 'AI Masks');
+    const brush = countedCheckbox(masks, 'Brush Mask');
+    const sky = countedCheckbox(aiMasks, 'Sky Mask');
+    assert.equal(await maskDisclosure.locator('.sfd-count').innerText(), 'Brush Mask');
+    assert.equal(await aiDisclosure.locator('.sfd-count').innerText(), 'Sky Mask');
+    await maskDisclosure.click();
+    await aiDisclosure.click();
+    await brush.waitFor();
+    await sky.waitFor();
+    assert.equal(await brush.isChecked(), true);
+    assert.equal(await sky.isChecked(), true);
+    assert.deepEqual(await masks.locator('.sfd-option-label').allTextContents(), [
+      'Masks', 'Brush Mask', 'Linear Gradient Mask', 'Radial Gradient Mask', 'Color Range Mask',
+      'Luminance Range Mask', 'Unknown Mask Type',
+    ]);
+    assert.deepEqual(await aiMasks.locator('.sfd-option-label').allTextContents(), [
+      'AI Masks', 'Subject Mask', 'Sky Mask', 'Background Mask', 'Landscape Mask', 'People Mask', 'Objects Mask',
+    ]);
+    const brushCount = await brush.locator('..').locator('.sfd-count').innerText();
+    const matching = picker.locator('.sfd-footer-meta');
+    await matching.filter({ hasText: /\d matching/ }).waitFor();
+    const eitherMaskCount = (await matching.innerText()).split(' ')[0];
+    assert.ok(Number(eitherMaskCount.replaceAll(',', '')) > Number(brushCount.replaceAll(',', '')));
+    await button(picker, 'Apply').click();
+    assert.equal(hash(page), url);
+    await total(page, eitherMaskCount);
+
+    await trigger.click();
+    const search = picker.getByRole('textbox', { name: 'Search edits options' });
+    await search.fill('Sky Mask');
+    assert.equal(await brush.count(), 0);
+    await sky.uncheck();
+    await picker.getByText(`${brushCount} matching`, { exact: true }).waitFor();
+    await button(picker, 'Apply').click();
+    await page.waitForURL('**/#/overview?sample=1&feat=mask_brush');
+    await total(page, brushCount);
+  });
+}
+
 test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.xtop=3' +
     '&e.view=1&e.n=4&e.label1=Cameras&e.label2=Picks&e.label3=ISO&e.label4=Years' +

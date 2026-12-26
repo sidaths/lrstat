@@ -52,6 +52,17 @@ it('keeps a fixed Dates preset relative while replacing the global Dates group',
   expect(canCrossFilterCard(fixed, { datePreset: 'last_year' })).toBe(false);
 });
 
+it('preserves a complete fixed Edits group with Develop tile constraints', () => {
+  const global = {
+    ...createDefaultFilters(), cities: ['Tokyo'], developKpis: ['cropped' as const], onlyHdr: true,
+  };
+  const fixed = readCardFilters('city=Paris&feat=masks&develop=ai_masks');
+  expect(resolveCardFilters(global, fixed)).toMatchObject({
+    cities: ['Paris'], editFeatures: ['masks'], developKpis: ['ai_masks'], onlyHdr: false,
+  });
+  expect(canCrossFilterCard(fixed, { developKpis: [] })).toBe(false);
+});
+
 it('restores fixed and live cards without widening invalid selections', () => {
   const board = workspaceWithLegacyDashboard();
   const [fixed] = board.dashboards[0].charts;

@@ -1368,6 +1368,13 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 2px;
 }
 
+.sfd-option-list > .sfd-section {
+  margin-block-start: 0;
+  padding-block: 0;
+  padding-inline: 10px 0;
+  border-block-start: 0;
+}
+
 .sfd-section > [hidden] {
   display: none;
 }
@@ -1760,13 +1767,12 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 4px;
 }
 
-.kpi-card-btn {
+.kpi-card-btn:enabled {
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.kpi-card-btn:hover,
-.kpi-card-btn:focus-visible {
+.kpi-card-btn:enabled:not(.is-active):is(:hover, :focus-visible) {
   border-color: var(--border-strong);
   background: var(--bg-elevated);
 }
@@ -1774,6 +1780,18 @@ html:has(.filter-pin[aria-pressed='true']) {
 .kpi-card-btn.is-active {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.kpi-inline-btn {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-block-size: 32px;
+  padding: 0 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
 }
 
 .kpi-label {

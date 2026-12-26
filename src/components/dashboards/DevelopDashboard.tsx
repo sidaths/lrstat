@@ -12,6 +12,7 @@ import { dashboardViews } from '../../lib/chartViews';
 import { SAVED_DEVELOP_TOOLS_CONFIG } from '../../lib/explorerPresets';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
+import { DEVELOP_KPIS } from '../../lib/developKpis';
 import { hasScatterPoint, scatterCoverageNote } from '../../lib/scatter';
 import { CROP_SCATTER_VIEWS } from '../../lib/scatterConfig';
 import {
@@ -20,7 +21,7 @@ import {
   type ExplorerRow,
   type SavedDevelopCoverage,
 } from '../../lib/duckdbEngine';
-import type { ExplorerChartConfig } from '../../types/photo';
+import type { DevelopKpiKey, ExplorerChartConfig } from '../../types/photo';
 import type { DashboardProps } from './types';
 import { KpiDetail, KpiValue } from './DashboardKpi';
 import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
@@ -40,6 +41,7 @@ const EMPTY_STATS: DevelopStats = {
   hdrMerge: 0,
   pano: 0,
   hdrPano: 0,
+  merged: 0,
   pointColor: 0,
   retouchAny: 0,
   heal: 0,
@@ -242,6 +244,7 @@ export function DevelopDashboard({
 }: DevelopDashboardProps) {
   const retouchDescriptionId = useId();
   const mergeDescriptionId = useId();
+  const aiMasksId = useId();
   const mediaLabel = MEDIA_NOUNS[filters.media];
   const mediaPlural = mediaLabel.toLowerCase();
   const mediaSingular = mediaPlural.slice(0, -1);
@@ -310,14 +313,28 @@ export function DevelopDashboard({
     onCrossFilter({ lenses: alreadyOnly ? [] : [lens] });
   };
 
-  const mergedImagesCount = Math.max(0, stats.hdrMerge + stats.pano - stats.hdrPano);
+  function kpiButton(key: DevelopKpiKey, count: number, inline = false) {
+    const selected = filters.developKpis.includes(key);
+    const { label } = DEVELOP_KPIS[key];
+    return {
+      type: 'button' as const,
+      className: `${inline ? 'kpi-inline-btn' : 'kpi-card'} kpi-card-btn${selected ? ' is-active' : ''}`,
+      'aria-pressed': selected,
+      disabled: !selected && (summary.loading || summary.failed || count === 0),
+      title: selected ? `Clear ${label} filter` : `Filter to ${label}`,
+      onClick: () => onCrossFilter({
+        developKpis: selected ? filters.developKpis.filter(kpi => kpi !== key) : [...filters.developKpis, key],
+      }),
+    };
+  }
+
   const hasRetouchData = retouchRows.some((r) => (r.metric_val ?? 0) > 0);
   const hasMergeData = mergeRows.some((r) => (r.metric_val ?? 0) > 0);
 
   return (
     <>
       <section className="kpi-grid" aria-label="Develop and Editing KPIs" aria-busy={summary.loading}>
-        <article className="kpi-card">
+        <button {...kpiButton('adjusted', stats.adjusted)}>
           <span className="kpi-label">Adjusted</span>
           <KpiValue query={summary}
             style={{
@@ -339,9 +356,9 @@ export function DevelopDashboard({
             {stats.untouched.toLocaleString()} untouched
             {stats.reset > 0 && ` · ${stats.reset.toLocaleString()} reset`}
           </KpiDetail>
-        </article>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('cropped', stats.cropped)}>
           <span className="kpi-label">Cropped</span>
           <KpiValue query={summary}
             style={{
@@ -364,43 +381,51 @@ export function DevelopDashboard({
               ? `Avg ${stats.avgCropPct.toFixed(1)}% removed`
               : 'No area data'}
           </KpiDetail>
-        </article>
+        </button>
 
         <article className="kpi-card">
-          <span className="kpi-label">Masks</span>
-          <KpiValue query={summary}>{stats.masks.toLocaleString()}</KpiValue>
-          <KpiDetail query={summary}>{stats.aiMasks.toLocaleString()} with AI</KpiDetail>
+          <button {...kpiButton('masks', stats.masks, true)}>
+            <span className="kpi-label">Masks</span>
+            <KpiValue query={summary}>{stats.masks.toLocaleString()}</KpiValue>
+          </button>
+          <button
+            {...kpiButton('ai_masks', stats.aiMasks, true)}
+            aria-labelledby={`${aiMasksId}-label ${aiMasksId}-count`}
+          >
+            <span id={`${aiMasksId}-label`} hidden>AI Masks</span>
+            <KpiDetail id={`${aiMasksId}-count`} query={summary}>{stats.aiMasks.toLocaleString()} with AI</KpiDetail>
+          </button>
         </article>
 
-        <article className="kpi-card">
+        <button {...kpiButton('generative_remove', stats.generativeRemove)}>
           <span className="kpi-label">Generative Remove</span>
           <KpiValue query={summary}>{stats.generativeRemove.toLocaleString()}</KpiValue>
           <KpiDetail query={summary}>{stats.retouchAny.toLocaleString()} retouched</KpiDetail>
-        </article>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('merged', stats.merged)}>
           <span className="kpi-label">HDR Merge / Panos</span>
-          <KpiValue query={summary}>{mergedImagesCount.toLocaleString()}</KpiValue>
+          <KpiValue query={summary}>{stats.merged.toLocaleString()}</KpiValue>
           <KpiDetail query={summary}>{countLabel(stats.hdrPano, 'HDR pano')}</KpiDetail>
-        </article>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('ai_denoise', stats.aiDenoise)}>
           <span className="kpi-label">AI Denoise</span>
           <KpiValue query={summary}>{stats.aiDenoise.toLocaleString()}</KpiValue>
           <KpiDetail query={summary} className="kpi-sub-wide">
             {stats.superRes.toLocaleString()} SR · {stats.rawDetails.toLocaleString()} Raw Details
           </KpiDetail>
-        </article>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('hdr_edit', stats.hdrEdit)}>
           <span className="kpi-label">HDR Edit Mode</span>
           <KpiValue query={summary}>{stats.hdrEdit.toLocaleString()}</KpiValue>
           <KpiDetail query={summary} className="kpi-sub-wide">
             {stats.bw.toLocaleString()} B&amp;W · {stats.pointColor.toLocaleString()} Point Color
           </KpiDetail>
-        </article>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('external_edit', stats.externalEdit)}>
           <span className="kpi-label">External / PS Edits</span>
           <KpiValue query={summary}>{stats.externalEdit.toLocaleString()}</KpiValue>
           <KpiDetail query={summary}
@@ -408,7 +433,7 @@ export function DevelopDashboard({
           >
             {filteredShare(stats.externalEdit, stats.total)}
           </KpiDetail>
-        </article>
+        </button>
       </section>
 
       <div className="dashboard-grid">

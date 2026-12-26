@@ -84,6 +84,9 @@ export type EditFeatureKey =
   | 'external_edit';
 
 export type DatePreset = 'this_year' | 'last_year' | 'last_12_months';
+export type DevelopKpiKey =
+  | 'adjusted' | 'cropped' | 'masks' | 'ai_masks' | 'generative_remove'
+  | 'merged' | 'ai_denoise' | 'hdr_edit' | 'external_edit';
 
 export interface GlobalFilters {
   datePreset: DatePreset | null;
@@ -137,6 +140,7 @@ export interface GlobalFilters {
   editStatus: EditStatusFilter;
   editFeatures: EditFeatureKey[];
   editFeaturesMatchNone: boolean;
+  developKpis: DevelopKpiKey[];
   onlyHdr: boolean;
   onlyBw: boolean;
   includeOfflineGps: boolean;

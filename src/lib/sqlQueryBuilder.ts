@@ -28,6 +28,7 @@ import { selectedDevelopTools } from './developToolSelection';
 import { AI_MASK_BITS, SAVED_MASK_TYPES } from './savedMaskTypes';
 import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 import { parseIsoDate, resolveDatePreset } from './dateFilters';
+import { DEVELOP_KPIS } from './developKpis';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
@@ -709,6 +710,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
   }
   if (filters.onlyHdr) clauses.push('is_hdr = TRUE');
   if (filters.onlyBw) clauses.push('is_bw = TRUE');
+  for (const key of filters.developKpis) clauses.push(DEVELOP_KPIS[key].predicate);
   if (filters.gps === 'with_gps') {
     clauses.push('has_gps = TRUE');
   } else if (filters.gps === 'without_gps') {

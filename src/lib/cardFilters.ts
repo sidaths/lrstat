@@ -19,7 +19,7 @@ export const CARD_FILTER_GROUPS = {
   locations: ['countries', 'countriesMatchNone', 'cities', 'citiesMatchNone', 'locationBounds', 'gps', 'includeOfflineGps'],
   ratings: ['minRating', 'ratings', 'ratingsMatchNone', 'pick', 'picks', 'picksMatchNone',
     'colorLabels', 'colorLabelsMatchNone', 'keyword', 'collection'],
-  edits: ['editStatus', 'editFeatures', 'editFeaturesMatchNone', 'onlyHdr', 'onlyBw'],
+  edits: ['editStatus', 'editFeatures', 'editFeaturesMatchNone', 'developKpis', 'onlyHdr', 'onlyBw'],
   media: ['media', 'fileFormats', 'fileFormatsMatchNone', 'excludeVirtualCopies', 'excludeInvalidDates',
     'includeSuspectedClockResets', 'shootName'],
 } satisfies Record<string, (keyof GlobalFilters)[]>;

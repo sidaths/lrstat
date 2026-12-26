@@ -4,6 +4,7 @@ import type {
 import { ACTIVITY_TYPES } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
+import { DEVELOP_KPI_KEYS } from './developKpis';
 import { BUILT_IN_DASHBOARDS, isNamedDashboardId } from './dashboards';
 import { EDIT_FEATURE_DEFS } from './editFeatures';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
@@ -178,6 +179,7 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   if (f.editStatus === 'edited') q.set('edit', 'yes');
   else if (f.editStatus === 'unedited') q.set('edit', 'no');
   q.list('feat', f.editFeatures);
+  q.list('develop', f.developKpis);
   if (f.onlyHdr) q.set('hdr', '1');
   if (f.onlyBw) q.set('bw', '1');
   if (f.media === 'all' && !f.excludeVirtualCopies) {
@@ -497,6 +499,7 @@ function readFilters(q: Reader): GlobalFilters {
   const edit = q.choice('edit', ['yes', 'no'], '');
   if (edit) f.editStatus = edit === 'yes' ? 'edited' : 'unedited';
   f.editFeatures = q.members('feat', EDIT_FEATURE_DEFS.map(d => d.key));
+  f.developKpis = q.members('develop', DEVELOP_KPI_KEYS);
   f.onlyHdr = q.flag('hdr');
   f.onlyBw = q.flag('bw');
   // A copy belongs to a photo or a video. "vc" modifies those media types

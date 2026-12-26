@@ -7,6 +7,8 @@ import type { DatePreset } from '../types/photo';
 export interface FilterOptionItem {
   value: string;
   label: string;
+  accessibleLabel?: string;
+  group?: string;
   count?: number;
   keywords?: string[];
   brands?: string[];
@@ -28,6 +30,8 @@ export interface CheckboxSectionConfig {
   kind: 'checkbox';
   label: string;
   options: FilterOptionItem[];
+  /** Organize the options visually within one shared checkbox selection. */
+  groups?: readonly { id: string; label: string; initiallyExpanded?: boolean }[];
   clearsRadioSectionIds?: string[];
   optionPageSize?: number;
   /** Require an explicit choice when the search also matches another section. */
@@ -148,6 +152,7 @@ export function filterSectionInitiallyExpanded(
   section: FilterSectionConfig, value: FilterDropdownValue, canCollapseZeros: boolean,
 ): boolean {
   if (section.kind === 'checkbox') {
+    if (section.groups?.length) return true;
     const { rows } = checkboxRows(section, section.options, value, { canCollapse: canCollapseZeros, expanded: false });
     return isFilterGroupInitiallyExpanded(rows.length);
   }

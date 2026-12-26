@@ -102,6 +102,15 @@ it('keeps relative dates through URL and saved filter round trips', () => {
   expect(readSelectionFilters('d.preset=last_year&y=2025')).toBeNull();
 });
 
+it('keeps Develop KPI filters alongside independent Edits choices', () => {
+  const { filters } = roundTrip('#/develop?edit=yes&feat=cropped,masks&develop=ai_masks,merged');
+  expect(filters).toMatchObject({
+    editStatus: 'edited', editFeatures: ['cropped', 'masks'], developKpis: ['ai_masks', 'merged'],
+  });
+  expect(readSelectionFilters(filterKey(filters))).toEqual(filters);
+  expect(readSelectionFilters('develop=unknown')).toBeNull();
+});
+
 it('encodes punctuation inside list atoms and preserves personal labels exactly', () => {
   const state = createNavigation();
   const lens = 'RF 50mm, v2 + 1/2 & #=100% 🇮🇸';

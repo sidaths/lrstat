@@ -53,6 +53,7 @@ export function createDefaultFilters(): GlobalFilters {
     editStatus: 'all',
     editFeatures: [],
     editFeaturesMatchNone: false,
+    developKpis: [],
     onlyHdr: false,
     onlyBw: false,
     includeOfflineGps: true,

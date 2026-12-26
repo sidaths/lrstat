@@ -563,7 +563,7 @@ export function SearchableFilterDropdown({
     const { listId } = group;
     const expanded = expandedZeros[sec.id] ?? false;
     const { rows, zeroCount } = !group.expanded ? { rows: [], zeroCount: 0 } : checkboxRows(sec, filteredOptions, draft, {
-      canCollapse: !queryActive && (
+      canCollapse: !sec.groups?.length && !queryActive && (
         draftOptions?.matching !== undefined || (countsReady && sectionCountsCurrent(sec, draft, value))
       ),
       expanded,
@@ -588,6 +588,58 @@ export function SearchableFilterDropdown({
         }
       });
     };
+
+    const renderRow = ({ option: opt, checked, covered, isExcluded }: (typeof shownRows)[number]) => (
+      <div
+        key={opt.value}
+        className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
+      >
+        <label className="sfd-option">
+          <input
+            type="checkbox"
+            disabled={covered}
+            checked={checked}
+            onChange={event => {
+              if (checked) restoreListFocus(event.currentTarget);
+              setDraft(prev => toggleCheckboxOption(sections, prev, sec.id, opt.value));
+            }}
+          />
+          <span className="sfd-option-label" title={opt.accessibleLabel ?? opt.label}>
+            {opt.accessibleLabel ? <>
+              <span className="visually-hidden">{opt.accessibleLabel}</span>
+              <span aria-hidden="true">{opt.label}</span>
+            </> : opt.label}
+          </span>
+          {covered && !isExcluded && <span className="sfd-count">via brand</span>}
+          {opt.count !== undefined && (
+            <span className="sfd-count">{opt.count.toLocaleString()}</span>
+          )}
+        </label>
+        {sec.gear === 'model' && (
+          <button
+            type="button"
+            className="sfd-link-btn"
+            aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
+            onClick={event => {
+              if (opt.count === 0 && isExcluded) restoreListFocus(event.currentTarget);
+              setDraft(prev => toggleModelExclusion(prev, opt.value));
+            }}
+          >
+            {isExcluded ? 'Excluded ×' : 'Exclude'}
+          </button>
+        )}
+        <button
+          type="button"
+          className="sfd-only-btn"
+          aria-label={`Select only ${opt.accessibleLabel ?? opt.label}`}
+          onClick={() =>
+            setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
+          }
+        >
+          (only)
+        </button>
+      </div>
+    );
 
     return (
       <FilterGroup key={sec.id} label={sec.label} {...group} contentClass="sfd-option-list"
@@ -646,54 +698,19 @@ export function SearchableFilterDropdown({
             }))}
           />
         )}
-        {shownRows.map(({ option: opt, checked, covered, isExcluded }) => (
-          <div
-            key={opt.value}
-            className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
-          >
-            <label className="sfd-option">
-              <input
-                type="checkbox"
-                disabled={covered}
-                checked={checked}
-                onChange={event => {
-                  if (checked) restoreListFocus(event.currentTarget);
-                  setDraft(prev => toggleCheckboxOption(sections, prev, sec.id, opt.value));
-                }}
-              />
-              <span className="sfd-option-label" title={opt.label}>
-                {opt.label}
-              </span>
-              {covered && !isExcluded && <span className="sfd-count">via brand</span>}
-              {opt.count !== undefined && (
-                <span className="sfd-count">{opt.count.toLocaleString()}</span>
-              )}
-            </label>
-            {sec.gear === 'model' && (
-              <button
-                type="button"
-                className="sfd-link-btn"
-                aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
-                onClick={event => {
-                  if (opt.count === 0 && isExcluded) restoreListFocus(event.currentTarget);
-                  setDraft(prev => toggleModelExclusion(prev, opt.value));
-                }}
-              >
-                {isExcluded ? 'Excluded ×' : 'Exclude'}
-              </button>
-            )}
-            <button
-              type="button"
-              className="sfd-only-btn"
-              aria-label={`Select only ${opt.label}`}
-              onClick={() =>
-                setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
-              }
-            >
-              (only)
-            </button>
-          </div>
-        ))}
+        {shownRows.filter(({ option }) => !option.group).map(renderRow)}
+        {sec.groups?.map(({ id, label, initiallyExpanded = false }) => {
+          const options = shownRows.filter(row => row.option.group === id);
+          if (!options.length) return null;
+          const selected = sec.options.filter(option => option.group === id &&
+            state?.kind === 'checkbox' && state.selected.includes(option.value));
+          const controls = groupControls(`${sec.id}-${id}`, initiallyExpanded);
+          return <FilterGroup key={id} label={label} {...controls} contentClass="sfd-option-list"
+            active={selected.length > 0}
+            description={selected.length ? filterSelectionSummary(selected.map(option => option.label)) : undefined}>
+            {controls.expanded && options.map(renderRow)}
+          </FilterGroup>;
+        })}
         {(hasMore || limit > pageSize) && (
           <button
             type="button"

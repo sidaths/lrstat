@@ -84,6 +84,7 @@ it('shows each global filter in one panel with one summary and a reset action', 
     },
     Edits: {
       editStatus: 'edited', editFeatures: ['masks'], editFeaturesMatchNone: true, onlyHdr: true, onlyBw: true,
+      developKpis: ['cropped'],
     },
     Media: {
       media: 'videos', excludeInvalidDates: false, excludeVirtualCopies: false, includeSuspectedClockResets: true,

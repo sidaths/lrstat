@@ -170,3 +170,80 @@ test('desktop Locations opens small groups and keeps large country and city list
   assert.ok(await offline.isChecked());
   assert.equal(await cityQueries(), 1);
 });
+
+test('Develop tile clicks narrow the displayed population and can be cleared in Edits', async t => {
+  const page = await openSample(t, 'develop?sample=1&feat=cropped,masks');
+  const tiles = page.getByRole('region', { name: 'Develop and Editing KPIs' });
+  const adjusted = tiles.getByRole('button', { name: /^Adjusted / });
+  const masks = tiles.getByRole('button', { name: /^Masks / });
+  const aiMasks = tiles.getByRole('button', { name: /with AI$/ });
+  const params = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  await adjusted.and(page.locator(':enabled')).waitFor();
+  await adjusted.press('Enter');
+  await masks.and(page.locator(':enabled')).waitFor();
+  await masks.click();
+  assert.equal(await masks.getAttribute('aria-pressed'), 'true');
+  await aiMasks.and(page.locator(':enabled')).waitFor();
+  const count = (await aiMasks.innerText()).trim().split(' ')[0];
+  await aiMasks.click();
+  assert.equal(params().get('develop'), 'adjusted,ai_masks,masks');
+  assert.equal(params().get('feat'), 'cropped,masks');
+  await page.goto(page.url().replace('/develop?', '/overview?'));
+  await page.locator('.kpi-value').first().filter({ hasText: new RegExp(`^${count}$`) }).waitFor();
+
+  const trigger = page.locator('[data-filter-id="edits"] .sfd-trigger');
+  await trigger.click();
+  const dialog = page.getByRole('dialog');
+  const selected = dialog.getByRole('group', { name: 'From Develop (match all)' });
+  for (const label of ['Adjusted', 'AI Masks', 'Masks']) {
+    await selected.getByRole('checkbox', { name: label, exact: true }).uncheck();
+  }
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.waitForURL(url => !url.hash.includes('develop='));
+  assert.equal(params().get('feat'), 'cropped,masks');
+});
+
+for (const [colorScheme, hasTouch, viewport] of [
+  ['light', false, { width: 1320, height: 960 }],
+  ['dark', true, { width: 390, height: 844 }],
+]) {
+  test(`Develop tiles keep their pressed styling after activation in ${colorScheme} mode`, async t => {
+    const page = await openSample(t, 'develop?sample=1', { colorScheme, hasTouch, viewport });
+    const tiles = page.getByRole('region', { name: 'Develop and Editing KPIs' });
+    const aiMasks = tiles.getByRole('button', { name: 'AI Masks 435 with AI', exact: true });
+    const cropped = tiles.getByRole('button', { name: /^Cropped / });
+    const appearance = tile => tile.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      await Promise.all(el.getAnimations().map(animation => animation.finished));
+      const { borderTopColor, backgroundColor } = getComputedStyle(el);
+      return { borderTopColor, backgroundColor };
+    });
+
+    await aiMasks.and(page.locator(':enabled')).waitFor();
+    assert.equal(await aiMasks.innerText(), '435 with AI');
+    assert.ok((await aiMasks.boundingBox()).height >= 32);
+    await aiMasks.press('Space');
+    assert.equal(await aiMasks.getAttribute('aria-pressed'), 'true');
+    assert.ok(await aiMasks.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+
+    const selected = await appearance(aiMasks);
+    const unselected = await appearance(cropped);
+    assert.notEqual(selected.borderTopColor, unselected.borderTopColor);
+    assert.notEqual(selected.backgroundColor, unselected.backgroundColor);
+    if (hasTouch) await cropped.tap();
+    else await cropped.click();
+    assert.equal(await cropped.getAttribute('aria-pressed'), 'true');
+    if (!hasTouch) assert.ok(await cropped.evaluate(el => el.matches(':hover')));
+    assert.deepEqual(await appearance(cropped), selected);
+  });
+}
+
+test('a linked zero-match Develop filter can be cleared from the active tile', async t => {
+  const page = await openSample(t, 'develop?sample=1&develop=ai_denoise&media=v');
+  const tile = page.getByRole('button', { name: /^AI Denoise / });
+  await tile.filter({ has: page.getByText('0', { exact: true }) }).waitFor();
+  assert.equal(await tile.getAttribute('aria-pressed'), 'true');
+  await tile.click();
+  await page.waitForURL(url => url.hash.endsWith('media=v'));
+  assert.equal(await tile.isDisabled(), true);
+});

@@ -450,7 +450,13 @@ async function checkCatalog(page, {
     ]);
     await bar.getByRole('button', { name: 'Edits: All edits', exact: true }).click();
     const edits = page.getByRole('dialog', { name: 'Edits filter' });
-    await edits.getByRole('checkbox', { name: 'Sky Mask 1', exact: true }).check();
+    const aiMasks = edits.getByRole('group', { name: 'AI Masks', exact: true });
+    const disclosure = aiMasks.getByRole('button', { name: 'AI Masks', exact: true, expanded: false });
+    const sky = aiMasks.getByRole('checkbox', { name: 'Sky Mask 1', exact: true });
+    await disclosure.waitFor();
+    assert.equal(await sky.count(), 0);
+    await disclosure.click();
+    await sky.check();
     await edits.getByText('1 matching', { exact: true }).waitFor();
     await edits.getByRole('button', { name: 'Apply', exact: true }).click();
     await bar.getByRole('button', { name: 'Edits: Sky Mask', exact: true }).waitFor();
@@ -471,7 +477,9 @@ async function checkCatalog(page, {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await bar.getByRole('button', { name: 'Edits: All edits', exact: true }).click();
     const edits = page.getByRole('dialog', { name: 'Edits filter' });
-    await edits.getByRole('checkbox', { name: 'Global Exposure 1', exact: true }).check();
+    const basic = edits.getByRole('group', { name: 'Basic (Global)', exact: true });
+    await basic.getByRole('button', { name: 'Basic (Global)', exact: true, expanded: true }).waitFor();
+    await basic.getByRole('checkbox', { name: 'Global Exposure 1', exact: true }).check();
     await edits.getByRole('button', { name: 'Apply', exact: true }).click();
     await bar.getByRole('button', { name: 'Edits: Global Exposure', exact: true }).waitFor();
     assert.deepEqual(await csvRows(), [
