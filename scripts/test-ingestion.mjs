@@ -267,11 +267,13 @@ async function snapshotBytes(page) {
 async function checkCatalog(page, {
   source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true, hasMaskTypes = true, hasSavedTools = true,
 } = {}) {
-  await page.getByText('1948–2024', { exact: true }).waitFor();
-  const kpi = label => page.locator('.kpi-card').filter({ hasText: label }).locator('.kpi-value').innerText();
+  await page.getByText('29 Feb 1948 – 31 Dec 2024', { exact: true }).waitFor();
+  const tileFor = label => page.locator('.kpi-card').filter({ has: page.getByText(label, { exact: true }) });
+  const kpi = label => tileFor(label).locator('.kpi-value').innerText();
   assert.equal(await kpi('Total Shots'), '3');
   assert.equal(await kpi('Picked'), '1');
-  assert.equal(await kpi('Median ISO'), '250');
+  await tileFor('Edit time').getByText(hasHistory ? '1 Jan 2001' : 'No edit history', { exact: true }).waitFor();
+  assert.equal(await kpi('Edit time'), hasHistory ? '1m 30s' : '—');
   const coverage = page.getByRole('region', { name: 'Data completeness' });
   const tile = (panel, name) => panel.locator('.catalog-info-item')
     .filter({ has: page.getByText(name, { exact: true }) });
@@ -386,7 +388,7 @@ async function checkCatalog(page, {
   await menu.getByText('1 matching', { exact: true }).waitFor();
   await apply.click();
   await videos.getByText('1', { exact: true }).waitFor();
-  await videos.getByText('2025', { exact: true }).waitFor();
+  await videos.getByText('1 Jan 2025', { exact: true }).waitFor();
   await valueFor(coverage, 'Estimated edit time').getByText('Photos only', { exact: true }).waitFor();
   await coverage.getByText('1 selected video · Tiny.lrcat', { exact: true }).waitFor();
   await valueFor(coverage, 'GPS coordinates').getByText('0%', { exact: true }).waitFor();
@@ -403,11 +405,11 @@ async function checkCatalog(page, {
   await clock.check();
   await menu.getByText('3 matching', { exact: true }).waitFor();
   assert.equal(await summary.textContent(), '1 of 1 video (100%)');
-  assert.equal(await videos.locator('.kpi-sub').textContent(), '2025');
+  assert.equal(await videos.locator('.kpi-sub').textContent(), '1 Jan 2025');
   assert.equal(new URL(page.url()).hash, '#/overview?media=v');
   await apply.click();
   await videos.getByText('3', { exact: true }).waitFor();
-  await videos.getByText('1904–2025', { exact: true }).waitFor();
+  await videos.getByText('1 Jan 1904 – 1 Jan 2025', { exact: true }).waitFor();
   await summary.filter({ hasText: '3 of 3 videos (100%)' }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/overview?media=v&resets=1');
   assert.equal(await bar.getByRole('checkbox', { name: clockName }).count(), 0);
@@ -421,7 +423,7 @@ async function checkCatalog(page, {
     '"2025","Unknown",1,1,videos,,,',
   ]);
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
-  await videos.getByText('1904–2025', { exact: true }).waitFor();
+  await videos.getByText('1 Jan 1904 – 1 Jan 2025', { exact: true }).waitFor();
 
   await media('Videos only · Clock resets').click();
   await menu.getByRole('radio', { name: /^Photos \+ Videos/ }).check();
@@ -720,6 +722,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const oldPath = join(dir, 'Older.lrstat');
   await writeFile(oldPath, writeParquet(Table.fromIPCStream(tableToIPC(oldRows, 'stream'))));
   const older = await importFile(oldPath);
+  const olderEditTime = older.locator('.kpi-card').filter({ has: older.getByText('Edit time', { exact: true }) });
+  await olderEditTime.getByText('No edit history', { exact: true }).waitFor();
+  assert.equal(await olderEditTime.locator('.kpi-value').innerText(), '—');
   const olderCoverage = older.getByRole('region', { name: 'Data completeness' });
   await olderCoverage.scrollIntoViewIfNeeded();
   const noCoverage = olderCoverage.locator('.catalog-info-value').getByText('Unavailable', { exact: true });

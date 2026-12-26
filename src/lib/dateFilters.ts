@@ -148,7 +148,7 @@ function formatYearRun(start: number, end: number): string {
   return isDecade(start, end) ? `${start}s` : `${start}–${end}`;
 }
 
-export function formatDateRange(dateFrom: string | null, dateTo: string | null): string {
+export function formatDateRange(dateFrom: string | null, dateTo: string | null, style: 'filter' | 'bounds' | 'months' = 'filter'): string {
   const from = parseIsoDate(dateFrom);
   const to = parseIsoDate(dateTo);
   const first = from ? CAPTURE_DAY_FORMAT.format(from) : dateFrom;
@@ -160,8 +160,14 @@ export function formatDateRange(dateFrom: string | null, dateTo: string | null):
 
   const sameYear = from.getUTCFullYear() === to.getUTCFullYear();
   const sameMonth = sameYear && from.getUTCMonth() === to.getUTCMonth();
+  if (style === 'months') {
+    const endMonth = CAPTURE_MONTH_FORMAT.format(to);
+    if (sameMonth) return endMonth;
+    const startMonth = sameYear ? MONTH_NAME.format(from) : CAPTURE_MONTH_FORMAT.format(from);
+    return `${startMonth} – ${endMonth}`;
+  }
   // Both boundaries must align before dropping the day numbers.
-  if (from.getUTCDate() === 1 && to.getUTCDate() === endOfUtcMonth(to).getUTCDate()) {
+  if (style === 'filter' && from.getUTCDate() === 1 && to.getUTCDate() === endOfUtcMonth(to).getUTCDate()) {
     if (from.getUTCMonth() === 0 && to.getUTCMonth() === 11) {
       return formatYearRun(from.getUTCFullYear(), to.getUTCFullYear());
     }
@@ -170,8 +176,8 @@ export function formatDateRange(dateFrom: string | null, dateTo: string | null):
     const startMonth = sameYear ? MONTH_NAME.format(from) : CAPTURE_MONTH_FORMAT.format(from);
     return `${startMonth} → ${endMonth}`;
   }
-  if (sameMonth) return `${from.getUTCDate()}-${last}`;
-  return `${sameYear ? CAPTURE_DAY_MONTH_FORMAT.format(from) : first} → ${last}`;
+  if (sameMonth) return `${from.getUTCDate()}${style === 'bounds' ? '–' : '-'}${last}`;
+  return `${sameYear ? CAPTURE_DAY_MONTH_FORMAT.format(from) : first}${style === 'bounds' ? ' – ' : ' → '}${last}`;
 }
 
 export function formatDateFilter(filters: DateFilters): string {

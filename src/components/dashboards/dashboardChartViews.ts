@@ -9,8 +9,8 @@ export function yearViews(chartType: VerticalScale) {
   const models = { ...OVERVIEW_YEAR_CAMERA, chartType };
   return [
     { label: 'Models', config: models },
-    { label: 'Brands', config: { ...models, breakdownDim: 'camera_brand' } },
-    { label: 'Sensor', config: { ...models, breakdownDim: 'sensor_format' } },
+    { label: 'Brands', config: { ...models, breakdownDim: 'camera_brand', topN: 10 } },
+    { label: 'Sensor', config: { ...models, breakdownDim: 'sensor_format', topN: 10 } },
   ] satisfies DashboardChartView[];
 }
 

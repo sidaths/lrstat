@@ -38,9 +38,9 @@ describe('Overview population labels', () => {
   ])('labels the headline count for %s and leaves unpublished KPIs pending', (media, label) => {
     const html = renderOverview(media);
     expect(html).toContain('aria-label="Catalog Summary KPIs" aria-busy="true"');
-    for (const text of [label, 'Median ISO', 'Edited %']) {
-      expect(html).toContain(`<span class="kpi-label">${text}</span><span class="kpi-value">—</span><span class="kpi-sub">Loading…</span>`);
-    }
+    const labels = [label, 'Shooting Days', 'Camera Models', 'Lenses', 'Countries', 'Picked', 'Edited %', 'Edit time'];
+    expect([...html.matchAll(/class="kpi-label">([^<]+)<\/span><span class="kpi-value">—<\/span><span class="kpi-sub[^"]*">Loading…/g)]
+      .map(match => match[1])).toEqual(labels);
     expect(html).not.toMatch(/0 readings|0 edited|No matching items/);
   });
 });

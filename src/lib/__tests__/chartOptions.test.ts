@@ -115,6 +115,24 @@ describe('chartOptions theming', () => {
       .toEqual(CHART_PALETTE_LIGHT);
   });
 
+  it.each(['dark', 'light'] as const)('keeps 22 stack colors distinct and stable in %s mode', theme => {
+    const resolve = createSeriesColorResolver();
+    const rows = Array.from({ length: 22 }, (_, i) => ({
+      x_val: '2026', series_val: `Camera ${i + 1}`, row_count: 22 - i, metric_val: 22 - i,
+    }));
+    const chart = (visible: ExplorerRow[]) => buildSeriesOption(
+      { chartType: 'stacked_bar', metric: 'count', xDim: 'year', breakdownDim: 'camera' },
+      visible, theme
+    );
+    const palette = getThemeColors(theme).palette;
+    expect(chart(rows.slice(0, 12)).color).toEqual(palette);
+    const all = resolve(chart(rows));
+    const colors = (all.color as string[]).slice(0, 22);
+    expect(new Set(colors).size).toBe(22);
+    expect(colors.slice(0, 12)).toEqual(palette);
+    expect(resolve(chart(rows.slice(17, 20))).color).toEqual(colors.slice(17, 20));
+  });
+
   it('returns distinct theme color tokens for dark and light modes', () => {
     const dark = getThemeColors('dark');
     const light = getThemeColors('light');

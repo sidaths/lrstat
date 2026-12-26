@@ -54,10 +54,10 @@ beforeAll(async () => {
 
 it('keeps historical photos and valid videos outside the exact reset midnights', async () => {
   expect(await engine.querySummaryKpis(defaults)).toMatchObject({
-    totalShots: 2, shootingDays: 2, minYear: 1948, maxYear: 1970,
+    totalShots: 2, shootingDays: 2, firstCaptureDate: '1948-02-29', lastCaptureDate: '1970-01-01',
   });
   expect(await engine.querySummaryKpis(videos)).toMatchObject({
-    totalShots: 6, shootingDays: 3, minYear: 1904, maxYear: 1970,
+    totalShots: 6, shootingDays: 3, firstCaptureDate: '1904-01-01', lastCaptureDate: '1970-01-02',
   });
   expect(await engine.queryFilterCount({ ...videos, media: 'all' })).toBe(8);
   expect(await engine.queryFilterCount({ ...included, media: 'all', excludeVirtualCopies: false })).toBe(13);
@@ -79,7 +79,7 @@ it('plots both reset dates and their local midnight in Explorer', async () => {
   }
   const rated = { ...included, minRating: 4 };
   expect(await engine.querySummaryKpis(rated)).toMatchObject({
-    totalShots: 4, datedCount: 4, shootingDays: 2, minYear: 1904, maxYear: 1970,
+    totalShots: 4, datedCount: 4, shootingDays: 2, firstCaptureDate: '1904-01-01', lastCaptureDate: '1970-01-01',
   });
   const monthly = { ...hours, xDim: 'year_month' } as const;
   const months = await engine.queryExplorer(monthly, rated);

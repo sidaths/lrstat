@@ -1175,6 +1175,7 @@ export interface StackedTooltipOptions {
 
 const axisSeries = new WeakMap<EChartsOption, {
   names: string[];
+  palette: string[];
   remainderName?: string;
   dimension?: SeriesConfig['breakdownDim'];
   markers: MedianMarker[];
@@ -1198,22 +1199,23 @@ export function createSeriesColorResolver() {
     if (!meta?.names.length || !Array.isArray(option.series)) return option;
     if (dimension !== meta.dimension) previous.clear();
     dimension = meta.dimension;
-    const { names, remainderName, theme, markers, categoryCount } = meta;
+    const { names, palette: basePalette, remainderName, theme, markers, categoryCount } = meta;
     const tc = getThemeColors(theme);
     const keys = names.map(name => name === remainderName ? remainder : name);
-    const free = new Set(tc.palette.keys());
+    const free = new Set(basePalette.keys());
     const retained = keys.map(key => {
       const slot = previous.get(key);
       return slot !== undefined && free.delete(slot) ? slot : undefined;
     });
     const unused = free.values();
-    const slots = keys.map((key, i) =>
-      retained[i] ?? unused.next().value ?? previous.get(key) ?? (i % tc.palette.length)
-    );
+    const slots = keys.map((key, i) => {
+      const slot = previous.get(key) ?? basePalette.length;
+      return retained[i] ?? unused.next().value ?? (slot < basePalette.length ? slot : i % basePalette.length);
+    });
     previous = new Map(keys.map((key, i) => [key, slots[i]]));
-    if (slots.every((slot, i) => slot === i % tc.palette.length)) return option;
+    if (slots.every((slot, i) => slot === i % basePalette.length)) return option;
 
-    const palette = slots.map(slot => tc.palette[slot]);
+    const palette = slots.map(slot => basePalette[slot]);
     const series = option.series.slice(0, names.length);
     markers.forEach((marker, i) => {
       const semanticColor = marker.name !== remainderName ? categoryColor(meta.dimension, marker.name, tc) : undefined;
@@ -1996,6 +1998,12 @@ type SeriesConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'colorSca
   { media?: MediaFilter; fillClockHours?: boolean; scrollLongBars?: boolean };
 
 const VISIBLE_HORIZONTAL_CATEGORIES = 24;
+
+// A second set of shades gives longer stacks more distinct legend keys.
+const STACK_PALETTES = {
+  dark: [...CHART_PALETTE_DARK, ...CHART_PALETTE_DARK.map(color => mixHexColor(color, '#ffffff', 0.45))],
+  light: [...CHART_PALETTE_LIGHT, ...CHART_PALETTE_LIGHT.map(color => mixHexColor(color, '#0f172a', 0.45))],
+};
 
 /** Both map renderers colour normalized values but report the original measurements. */
 export function buildCountryMapData(
@@ -2804,9 +2812,10 @@ export function buildSeriesOption(
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1 || Boolean(tooltipBaseOpts.singleSeriesLabel);
   const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS;
+  const palette = isStacked ? STACK_PALETTES[theme] : tc.palette;
 
   const option: EChartsOption = {
-    color: tc.palette,
+    color: seriesNames.length > tc.palette.length ? palette : tc.palette,
     tooltip: {
       trigger: 'axis',
       valueFormatter: formatTooltipValue
@@ -2865,7 +2874,7 @@ export function buildSeriesOption(
     series,
   };
   axisSeries.set(option, {
-    names: seriesNames, dimension: config.breakdownDim, remainderName,
+    names: seriesNames, palette, dimension: config.breakdownDim, remainderName,
     markers, categoryCount: orderedCategories.length, theme,
   });
   if (seriesNames.length > 1) {

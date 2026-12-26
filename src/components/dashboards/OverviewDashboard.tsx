@@ -1,7 +1,7 @@
-import { toggleYearFilter } from '../../lib/dateFilters';
+import { formatDateRange, toggleYearFilter } from '../../lib/dateFilters';
 import { lazy, startTransition, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { ExplorerChartConfig } from '../../types/photo';
+import type { ActivityDateRange, ExplorerChartConfig } from '../../types/photo';
 import {
   duckdbEngine,
   EMPTY_SUMMARY_KPIS,
@@ -13,6 +13,7 @@ import { dashboardViews } from '../../lib/chartViews';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import {
   formatBytes,
+  formatEditDuration,
   formatPercentSigFigs,
 } from '../../lib/snapshotMeta';
 import { ChartTable } from '../ChartTable';
@@ -27,7 +28,7 @@ import { countLabel } from './kpiText';
 import { RatingsDistributionCard, useRatingsDistribution, type RatingsDistributionSettings } from './RatingsDistributionCard';
 import type { DashboardProps } from './types';
 import { useDashboardChart } from './useDashboardChart';
-import { useDashboardQuery } from './useDashboardQuery';
+import { useDashboardQuery, type DashboardQueryStatus } from './useDashboardQuery';
 import { KpiDetail, KpiValue } from './DashboardKpi';
 
 const ActivityCalendarCard = lazy(() =>
@@ -110,8 +111,23 @@ interface OverviewDashboardProps extends DashboardProps, RatingsDistributionSett
 }
 
 const loadSummary = (filters: DashboardProps['filters']) => duckdbEngine.querySummaryKpis(filters);
+const loadEditTime = (filters: DashboardProps['filters']) => duckdbEngine.querySelectionEditTime(filters);
 const loadParameters = (filters: DashboardProps['filters']) => duckdbEngine.queryParameterAverages(filters);
 const loadSourceSizes = (filters: DashboardProps['filters']) => duckdbEngine.querySourceSizeCoverage(filters);
+const EDIT_TIME_HINT = 'Estimated from gaps up to 2 minutes between Develop actions for selected photos. Dates show recorded Develop actions in UTC.';
+
+function KpiDateDetail({ query, from, to, missing }: ActivityDateRange & { query: DashboardQueryStatus; missing: string }) {
+  const full = from && to ? formatDateRange(from, to, 'bounds') : missing;
+  const compact = from && to && from.slice(0, 4) !== to.slice(0, 4) ? formatDateRange(from, to, 'months') : null;
+  return (
+    <KpiDetail query={query} className="kpi-date-range" title={compact ? full : undefined}>
+      {compact ? <>
+        <span className="kpi-date-exact">{full}</span>
+        <span className="kpi-date-compact" aria-hidden="true">{compact}</span>
+      </> : full}
+    </KpiDetail>
+  );
+}
 
 export function OverviewDashboard({
   yearCameraMode,
@@ -186,9 +202,11 @@ export function OverviewDashboard({
     };
   }, [filters, hasItems, sizeSelection]);
   const sizes = useDashboardQuery(filters, loadSourceSizes, sizeSelection === filters);
+  const editTime = useDashboardQuery(filters, loadEditTime);
   const paramRows = parameters.data ?? [];
 
-  const bootReady = !summary.loading && !summary.failed && !parameters.loading && !parameters.failed
+  const bootReady = !summary.loading && !summary.failed && !editTime.loading && !editTime.failed
+    && !parameters.loading && !parameters.failed
     && [yearChart, activityChart, hours, ratings, picks, colors].every(chart => !chart.loading && !chart.issue);
   useEffect(() => {
     if (!bootReady || bootMarkedRef.current || !perfMonitor.isEnabled()) return;
@@ -196,12 +214,9 @@ export function OverviewDashboard({
     requestAnimationFrame(() => perfMonitor.markBootDone());
   }, [bootReady]);
 
-  const yearSpanLabel =
-    kpis.minYear !== null && kpis.maxYear !== null
-      ? kpis.minYear === kpis.maxYear
-        ? String(kpis.minYear)
-        : `${kpis.minYear}–${kpis.maxYear}`
-      : '—';
+  const edit = editTime.data;
+  const missingEditDates = filters.media === 'videos' ? 'Photos only' : edit?.seconds != null ? 'No edit dates' : 'No edit history';
+  const editHintId = useId();
 
   const unit = filters.media === 'photos' ? 'shot' : filters.media === 'videos' ? 'video' : 'item';
   const perDay = kpis.shootingDays ? Math.round(10 * kpis.datedCount / kpis.shootingDays) / 10 : null;
@@ -244,26 +259,22 @@ export function OverviewDashboard({
 
   const yearBreakdown = yearConfig.breakdownDim === 'camera_brand' ? 'Camera Brand'
     : yearConfig.breakdownDim === 'sensor_format' ? 'Sensor Format' : 'Camera Model';
-  const yearSubtitle = yearConfig.breakdownDim === 'camera_brand' ? 'Top 10 camera brands by volume'
-    : yearConfig.breakdownDim === 'sensor_format' ? 'Top 10 sensor formats by volume'
-      : 'Top 10 camera models by volume';
+  const yearSubtitle = `Top ${yearConfig.topN} ${yearBreakdown.toLowerCase()}s by volume`;
 
   return (
     <>
-      <section className="kpi-grid" aria-label="Catalog Summary KPIs" aria-busy={summary.loading}>
-        <article className="kpi-card">
+      <section className="kpi-grid" aria-label="Catalog Summary KPIs" aria-busy={summary.loading || editTime.loading}>
+        <article className="kpi-card kpi-dated-card">
           <span className="kpi-label">
             Total {shotsLabel}
           </span>
           <KpiValue query={summary}>{kpis.totalShots.toLocaleString()}</KpiValue>
-          <KpiDetail query={summary}>{yearSpanLabel}</KpiDetail>
+          <KpiDateDetail query={summary} from={kpis.firstCaptureDate} to={kpis.lastCaptureDate} missing="No capture dates" />
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">Picked</span>
-          <KpiValue query={summary}>{kpis.pickedCount.toLocaleString()}</KpiValue>
-          <KpiDetail query={summary}>
-            {kpis.totalShots ? `${formatPercentSigFigs(kpis.pickedCount, kpis.totalShots, 3)} pick rate` : 'No matching items'}
-          </KpiDetail>
+          <span className="kpi-label">Shooting Days</span>
+          <KpiValue query={summary}>{kpis.shootingDays.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{perDay === null ? 'No dates' : `${countLabel(perDay, unit)}/day`}</KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Camera Models</span>
@@ -281,21 +292,22 @@ export function OverviewDashboard({
           <KpiDetail query={summary}>{countLabel(kpis.citiesCount, 'city name')}</KpiDetail>
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">Shooting Days</span>
-          <KpiValue query={summary}>{kpis.shootingDays.toLocaleString()}</KpiValue>
-          <KpiDetail query={summary}>{perDay === null ? 'No dates' : `${countLabel(perDay, unit)}/day`}</KpiDetail>
-        </article>
-        <article className="kpi-card">
-          <span className="kpi-label">Median ISO</span>
-          <KpiValue query={summary}>
-            {kpis.medianIso !== null ? kpis.medianIso.toLocaleString() : '—'}
-          </KpiValue>
-          <KpiDetail query={summary}>{countLabel(kpis.isoCount, 'reading')}</KpiDetail>
+          <span className="kpi-label">Picked</span>
+          <KpiValue query={summary}>{kpis.pickedCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>
+            {kpis.totalShots ? `${formatPercentSigFigs(kpis.pickedCount, kpis.totalShots, 3)} pick rate` : 'No matching items'}
+          </KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Edited %</span>
           <KpiValue query={summary}>{kpis.totalShots ? `${kpis.editedPct.toFixed(1)}%` : '—'}</KpiValue>
           <KpiDetail query={summary}>{kpis.editedCount.toLocaleString()} edited</KpiDetail>
+        </article>
+        <article className="kpi-card kpi-dated-card" aria-describedby={editHintId} title={EDIT_TIME_HINT}>
+          <span className="kpi-label">Edit time</span>
+          <KpiValue query={editTime}>{edit?.seconds === 0 ? '0s' : formatEditDuration(edit?.seconds ?? null)}</KpiValue>
+          <KpiDateDetail query={editTime} from={edit?.from ?? null} to={edit?.to ?? null} missing={missingEditDates} />
+          <span id={editHintId} className="visually-hidden">{EDIT_TIME_HINT}</span>
         </article>
       </section>
 

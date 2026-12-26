@@ -106,7 +106,6 @@ export interface SummaryKpis {
   citiesCount: number;
   shootingDays: number;
   datedCount: number;
-  medianIso: number | null;
   cameraModelCount: number;
   lensLabelCount: number;
   focalLengthCount: number;
@@ -121,8 +120,12 @@ export interface SummaryKpis {
   timedEditCount: number | null;
   editedCount: number;
   editedPct: number;
-  minYear: number | null;
-  maxYear: number | null;
+  firstCaptureDate: string | null;
+  lastCaptureDate: string | null;
+}
+
+interface SelectionEditTime extends ActivityDateRange {
+  seconds: number | null;
 }
 
 export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
@@ -137,7 +140,6 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
   citiesCount: 0,
   shootingDays: 0,
   datedCount: 0,
-  medianIso: null,
   cameraModelCount: 0,
   lensLabelCount: 0,
   focalLengthCount: 0,
@@ -152,8 +154,8 @@ export const EMPTY_SUMMARY_KPIS: SummaryKpis = {
   timedEditCount: null,
   editedCount: 0,
   editedPct: 0,
-  minYear: null,
-  maxYear: null,
+  firstCaptureDate: null,
+  lastCaptureDate: null,
 };
 
 export interface SourceSizeCoverage {
@@ -1262,7 +1264,6 @@ export class DuckDbEngine {
       cities_count: number;
       shooting_days: number;
       dated_count: number;
-      median_iso: number | null;
       camera_model_count: number;
       lens_label_count: number;
       focal_length_count: number;
@@ -1277,8 +1278,8 @@ export class DuckDbEngine {
       timed_edit_count: number | null;
       edited_count: number;
       edited_pct: number;
-      min_year: number | null;
-      max_year: number | null;
+      first_capture_date: string | null;
+      last_capture_date: string | null;
     }>(`
       SELECT
         COUNT(*) AS total_shots,
@@ -1292,7 +1293,6 @@ export class DuckDbEngine {
         COUNT(DISTINCT NULLIF(city, '')) AS cities_count,
         ${metricSql('distinct_days')} AS shooting_days,
         COUNT(capture_date) AS dated_count,
-        ${METRIC_DEFINITIONS.median_iso.aggregateSql} AS median_iso,
         COUNT(NULLIF(camera, 'Unknown')) AS camera_model_count,
         COUNT(NULLIF(lens_model, 'Unknown')) AS lens_label_count,
         COUNT(focal_length) FILTER (WHERE focal_length > 0 AND isfinite(focal_length)) AS focal_length_count,
@@ -1308,8 +1308,8 @@ export class DuckDbEngine {
           ? 'COUNT(develop_history_seconds_120) FILTER (WHERE NOT is_video)' : 'NULL'} AS timed_edit_count,
         COUNT(*) FILTER (WHERE is_edited) AS edited_count,
         ROUND(100.0 * edited_count / NULLIF(total_shots, 0), 1) AS edited_pct,
-        MIN(CASE WHEN date_valid THEN year END) AS min_year,
-        MAX(CASE WHEN date_valid THEN year END) AS max_year
+        MIN(capture_date)::VARCHAR AS first_capture_date,
+        MAX(capture_date)::VARCHAR AS last_capture_date
       FROM photos_clean
       ${whereSql}
     `,
@@ -1329,7 +1329,6 @@ export class DuckDbEngine {
       citiesCount: Number(r?.cities_count ?? 0),
       shootingDays: Number(r?.shooting_days ?? 0),
       datedCount: Number(r?.dated_count ?? 0),
-      medianIso: r?.median_iso !== null && r?.median_iso !== undefined ? Math.round(Number(r.median_iso)) : null,
       cameraModelCount: Number(r?.camera_model_count ?? 0),
       lensLabelCount: Number(r?.lens_label_count ?? 0),
       focalLengthCount: Number(r?.focal_length_count ?? 0),
@@ -1344,9 +1343,35 @@ export class DuckDbEngine {
       timedEditCount: r?.timed_edit_count == null ? null : Number(r.timed_edit_count),
       editedCount: Number(r?.edited_count ?? 0),
       editedPct: Number(r?.edited_pct ?? 0),
-      minYear: r?.min_year !== null && r?.min_year !== undefined ? Number(r.min_year) : null,
-      maxYear: r?.max_year !== null && r?.max_year !== undefined ? Number(r.max_year) : null,
+      firstCaptureDate: r?.first_capture_date ?? null,
+      lastCaptureDate: r?.last_capture_date ?? null,
     };
+  }
+
+  async querySelectionEditTime(filters: GlobalFilters): Promise<SelectionEditTime | null> {
+    if (!this.hasData || filters.media === 'videos') return null;
+    const timing = `develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}`;
+    const hasHours = this.rawColumns.has('activity_hours');
+    if (!hasHours && !this.rawColumns.has(timing)) return null;
+    // Keep each photo's elapsed estimate on one row. The raw photo may have
+    // many active hours, including export-only hours outside the edit span.
+    const hours = `list_transform(list_filter(raw.activity_hours, h -> h.develop_actions > 0), h -> h.epoch_hour)`;
+    const date = (bound: 'MIN' | 'MAX') => hasHours
+      ? `make_timestamp(${bound}(list_${bound.toLowerCase()}(hours))::BIGINT * 3600000000)::DATE::VARCHAR`
+      : 'NULL';
+    const [result] = await this.runRows<SelectionEditTime>(`
+      WITH photos AS (
+        SELECT id, ${timing} AS seconds
+        FROM photos_clean ${buildWhereClause({ ...filters, media: 'photos' })}
+      ), selected AS (
+        SELECT photos.seconds, ${hasHours ? hours : 'NULL'} AS hours
+        FROM photos ${hasHours ? 'JOIN photos_raw raw USING (id)' : ''}
+      )
+      SELECT SUM(seconds) FILTER (WHERE isfinite(seconds) AND seconds >= 0) AS seconds,
+        ${date('MIN')} AS "from", ${date('MAX')} AS "to"
+      FROM selected
+    `, 'selectionEditTime');
+    return result;
   }
 
   async queryGearKpis(filters: GlobalFilters): Promise<GearKpis> {

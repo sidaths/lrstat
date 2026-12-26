@@ -2129,6 +2129,25 @@ test('grouped horizontal plots keep their row controls when series change order'
   assert.ok(cities.every(label => csv.includes(label)));
 });
 
+test('Overview plots the 20 most-used camera models from an imported snapshot', async t => {
+  const names = Array.from({ length: 24 }, (_, index) => `Fixture camera ${index + 1}`);
+  const cameras = names.flatMap((name, index) => Array(names.length - index).fill(name));
+  const page = await openApp(t, '#/overview', { reducedMotion: 'reduce' });
+  await selectFile(page, snapshot('Camera model ranking.lrstat', cameras.length, {
+    camera_raw: cameras,
+    capture_time: cameras.map(() => '2017-02-14T12:00:00'),
+    is_video: cameras.map(() => false),
+    is_virtual_copy: cameras.map(() => false),
+  }));
+  const title = 'Shots per Year by Camera Model';
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await card.getByRole('button', { name: `Save ${title} screenshot as PNG` }).and(page.locator(':enabled')).waitFor();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const plotted = await card.locator('.chart-host').evaluate((plot, { echarts }) =>
+    echarts.getInstanceByDom(plot).getOption().series.map(({ name }) => name), core);
+  assert.deepEqual(plotted.filter(name => name !== 'Other').sort(), names.slice(0, 20).sort());
+});
+
 test('phone row controls browse 1,256 bars and still filter the full category label', async t => {
   const names = Array.from({ length: 1256 }, (_, i) =>
     `An unusually long camera model ${String(i + 1).padStart(4, '0')} with a shared suffix`);

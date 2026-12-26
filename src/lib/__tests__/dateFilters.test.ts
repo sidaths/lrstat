@@ -27,6 +27,19 @@ it.each([
   expect(formatDateFilter(createDateFilters({ dateFrom, dateTo }))).toBe(expected);
 });
 
+it.each([
+  ['2026-08-04', '2026-10-24', '4 Aug – 24 Oct 2026'],
+  ['2026-08-01', '2026-08-31', '1–31 Aug 2026'],
+  ['2025-01-01', '2026-12-31', '1 Jan 2025 – 31 Dec 2026'],
+  ['2026-08-04', '2026-08-04', '4 Aug 2026'],
+])('keeps observed date bounds from %s to %s exact', (dateFrom, dateTo, expected) => {
+  expect(formatDateRange(dateFrom, dateTo, 'bounds')).toBe(expected);
+});
+
+it('shows month and year bounds for narrow summaries', () => {
+  expect(formatDateRange('2025-01-04', '2026-12-24', 'months')).toBe('Jan 2025 – Dec 2026');
+});
+
 it('resolves calendar years and a trailing inclusive window using local dates', () => {
   const now = new Date(2026, 11, 25, 23, 45);
   expect(resolveDatePreset('this_year', now)).toEqual({ dateFrom: '2026-01-01', dateTo: '2026-12-31' });

@@ -150,6 +150,7 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   const brands = 'Shots per Year by Camera Brand';
   await waitForChart(page, activity);
   await waitForChart(page, models);
+  await card(page, models).getByText(/^Top 20 camera models by volume/).waitFor();
   await checkHeader(card(page, models), { scale: true });
   const queries = await recordQueries(page);
 
@@ -172,6 +173,10 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   // The default chart type is left out of a compact Explorer URL.
   await waitForPressed(button(page.getByRole('group', { name: 'Stack scale' }), '100%'));
   assert.equal(hashParams(page).get('e.by'), 'camera_brand');
+  await page.getByRole('tab', { name: 'Models', exact: true }).click();
+  assert.equal(hashParams(page).get('e.top'), '20');
+  await page.goBack();
+  await waitForExplorerView(page, ['Models', 'Brands', 'Sensor'], 'Brands');
   await page.goBack();
   await waitForPressed(viewButton(card(page, brands), 'Brands'));
   await waitForPressed(days);

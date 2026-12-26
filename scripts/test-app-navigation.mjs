@@ -1493,23 +1493,51 @@ async function checkKpiGrid(page) {
     assert.equal(await cards.evaluateAll(items =>
       new Set(items.map(item => item.getBoundingClientRect().left)).size), columns);
     assert.deepEqual(await cards.locator('.kpi-sub').evaluateAll(items => items.filter(item => {
+      const compact = item.querySelector('.kpi-date-compact');
+      const visible = compact && getComputedStyle(compact).display !== 'none'
+        ? compact : item.querySelector('.kpi-date-exact') ?? item;
       const text = document.createRange();
-      text.selectNodeContents(item);
+      text.selectNodeContents(visible);
       const lines = new Set([...text.getClientRects()].map(rect => rect.top));
       return lines.size > 1 || item.scrollWidth > item.clientWidth;
     }).map(item => item.textContent)), [], 'wrapped or clipped at ' + width);
   }
 }
 
-test('Overview captions reflect the selected brands and fit each grid layout', async t => {
+test('Overview values and captions reflect the selection and fit each grid layout', async t => {
   const page = await start(t, '#/overview?sample=1');
-  await total(page, '3,415');
+  const ready = () => page.locator('.kpi-grid[aria-busy="false"]').waitFor();
+  await ready();
+  assert.deepEqual((await page.locator('.kpi-label').allTextContents()).map(label => label.trim()), [
+    'Total Shots', 'Shooting Days', 'Camera Models', 'Lenses', 'Countries', 'Picked', 'Edited %', 'Edit time',
+  ]);
+  assert.deepEqual(await page.locator('.kpi-value').allTextContents(), [
+    '3,415', '1,913', '7', '19', '22', '817', '56.7%', '34h 53m',
+  ]);
   const captions = page.locator('.kpi-sub');
-  assert.deepEqual(await captions.allTextContents(), [
-    '2019–2026', '23.9% pick rate', '7 brands', '9 brands',
-    '26 city names', '1.8 shots/day', '3,415 readings', '1,938 edited',
+  assert.deepEqual((await captions.allTextContents()).slice(1, -1), [
+    '1.8 shots/day', '7 brands', '9 brands', '26 city names', '23.9% pick rate', '1,938 edited',
+  ]);
+  const exactDates = ['1 Jan 2019 – 27 Dec 2026', '4 Jan 2019 – 28 Dec 2026'];
+  await page.setViewportSize({ width: 1600, height: 900 });
+  assert.deepEqual(await captions.locator('.kpi-date-exact').allTextContents(), exactDates);
+  assert.equal(await captions.locator('.kpi-date-compact:visible').count(), 0);
+  await checkKpiGrid(page);
+  const compact = captions.locator('.kpi-date-compact:visible');
+  assert.deepEqual(await compact.allTextContents(), ['Jan 2019 – Dec 2026', 'Jan 2019 – Dec 2026']);
+  assert.deepEqual(await captions.filter({ has: page.locator('.kpi-date-compact:visible') })
+    .evaluateAll(items => items.map(item => item.title)), exactDates);
+
+  await page.goto(origin + '/#/overview?sample=1&d=2026-08-04..2026-10-24');
+  await total(page, '81');
+  await ready();
+  assert.equal(await page.locator('.kpi-value').last().innerText(), '54m 2s');
+  assert.equal(await compact.count(), 0);
+  assert.deepEqual(await page.locator('.kpi-date-range').allTextContents(), [
+    '4 Aug – 23 Oct 2026', '5 Aug – 25 Oct 2026',
   ]);
   await checkKpiGrid(page);
+
   await page.goto(origin + '/#/overview?sample=1&cbrand=Canon');
   await total(page, '683');
   assert.deepEqual((await captions.allTextContents()).slice(2, 4), ['1 brand', '2 brands']);
@@ -1821,7 +1849,7 @@ test('Overview opens with all years and an independent camera limit in Explorer'
   const series = page.getByRole('slider', { name: 'Top series' });
   const years = page.getByRole('slider', { name: 'Top categories' });
   await all.waitFor();
-  assert.equal(await series.inputValue(), '10');
+  assert.equal(await series.inputValue(), '20');
   assert.equal(await years.count(), 0);
   await button(page, 'Show underlying data table').click();
   const rows = page.locator('.explorer-preview tbody tr td:first-child');
@@ -1853,7 +1881,7 @@ test('Overview opens with all years and an independent camera limit in Explorer'
     await page.evaluate(() => window.releaseOverviewRows());
   }
   assert.deepEqual(await displayed(), original.slice(0, 1));
-  assert.equal(await series.inputValue(), '10');
+  assert.equal(await series.inputValue(), '20');
   assert.match(hash(page), /e\.xtop=1(?:&|$)/);
   await button(categories, 'Percentile').click();
   await page.getByRole('slider', { name: 'Category coverage' }).press('Home');

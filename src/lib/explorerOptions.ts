@@ -21,7 +21,7 @@ export const OVERVIEW_YEAR_CAMERA: ExplorerChartConfig = {
   breakdownDim: 'camera',
   metric: 'count',
   chartType: 'stacked_bar',
-  topN: 10,
+  topN: 20,
   sortOrder: 'dim_asc',
   hideUnknown: false,
 };

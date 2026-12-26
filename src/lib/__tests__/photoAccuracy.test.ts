@@ -137,7 +137,7 @@ describe('photographic metadata in stored catalog rows', () => {
 
   it('includes historical scans and excludes impossible calendar days and clock sentinels', async () => {
     expect(await engine.querySummaryKpis(defaults)).toMatchObject({
-      totalShots: 5, shootingDays: 3, minYear: 1948, maxYear: 2024,
+      totalShots: 5, shootingDays: 3, firstCaptureDate: '1948-02-29', lastCaptureDate: '2024-05-01',
     });
     const years = await engine.queryExplorer(annual, defaults);
     expect(years.map(row => [row.x_val, row.row_count])).toEqual([

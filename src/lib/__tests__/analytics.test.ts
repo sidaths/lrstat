@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboards/gearStats';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
@@ -258,12 +259,12 @@ describe('analytics on a small catalog', () => {
     }
   });
 
-  it('counts picks and star ratings separately and ignores absent ISO values in medians', async () => {
+  it('counts picks and star ratings separately and returns the capture bounds', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
       totalShots: 11, pickedCount: 4, rated3PlusCount: 5,
       camerasCount: 2, lensesCount: 2, cameraBrandsCount: 2, lensBrandsCount: 2,
       countriesCount: 0, citiesCount: 0, shootingDays: 11, datedCount: 11,
-      medianIso: 350, isoCount: 10, editedCount: 0, editedPct: 0, minYear: 2022, maxYear: 2024,
+      isoCount: 10, editedCount: 0, editedPct: 0, firstCaptureDate: '2022-01-05', lastCaptureDate: '2024-06-15',
       clockCount: 11, gpsCount: 0, exposureBiasCount: 0, stillCount: 11, timedEditCount: 0,
       cameraModelCount: 11, lensLabelCount: 11, focalLengthCount: 10, focalLength35mmCount: 10,
       apertureCount: 10, shutterCount: 10,
@@ -272,6 +273,46 @@ describe('analytics on a small catalog', () => {
     expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
       ['2022', 5, 5], ['2023', 4, 4], ['2024', 2, 2],
     ]);
+  });
+
+  it('estimates time and finds edit dates only for photos in the capture selection', async () => {
+    const [first, , , , , second, , , , , , , , video] = createAnalyticsCatalog();
+    const hours = (date: string, develop_actions: number, export_events: number) => ({
+      epoch_hour: Date.parse(date) / 3_600_000, develop_actions, export_events,
+    });
+    const encoder = createPhotoArrowAccumulator();
+    encoder.append({ ...first, develop_history_steps: 2, develop_history_seconds_120: 0, activity_hours: [
+      hours('2021-01-01T00:00Z', 0, 1), hours('2023-12-12T23:00Z', 3, 0),
+    ] });
+    encoder.append({ ...second, develop_history_steps: 4, develop_history_seconds_120: 150, activity_hours: [
+      hours('2023-12-13T23:00Z', 2, 0), hours('2024-01-01T00:00Z', 2, 1), hours('2025-01-01T00:00Z', 0, 1),
+    ] });
+    encoder.append({ ...video, develop_history_steps: 2, develop_history_seconds_120: 10, activity_hours: [
+      hours('2020-01-01T00:00Z', 1, 0),
+    ] });
+    const buffer = encoder.finish();
+    const catalog = await openAnalyticsCatalog(buffer);
+    try {
+      const db = catalog.engine;
+      expect(await db.querySelectionEditTime({ ...defaults, media: 'all' }))
+        .toEqual({ seconds: 150, from: '2023-12-12', to: '2024-01-01' });
+      expect(await db.querySelectionEditTime({ ...defaults, years: [2022] }))
+        .toEqual({ seconds: 0, from: '2023-12-12', to: '2023-12-12' });
+      expect(await db.querySelectionEditTime({ ...defaults, years: [2026] }))
+        .toEqual({ seconds: null, from: null, to: null });
+      expect(await db.querySelectionEditTime({ ...defaults, media: 'videos' })).toBeNull();
+    } finally {
+      catalog.close();
+    }
+
+    const photos = tableFromIPC(buffer);
+    const withoutHours = photos.select(photos.schema.fields.map(field => field.name).filter(name => name !== 'activity_hours'));
+    const earlier = await openAnalyticsCatalog(tableToIPC(withoutHours));
+    try {
+      expect(await earlier.engine.querySelectionEditTime(defaults)).toEqual({ seconds: 150, from: null, to: null });
+    } finally {
+      earlier.close();
+    }
   });
 
   it('keeps unrated picks, starred rejects and unflagged ratings independent', async () => {

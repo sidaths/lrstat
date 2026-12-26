@@ -1844,6 +1844,33 @@ html:has(.filter-pin[aria-pressed='true']) {
   margin-inline: -7px;
 }
 
+.kpi-dated-card {
+  container: kpi-date / inline-size;
+}
+
+.kpi-date-range {
+  text-wrap: balance;
+}
+
+.kpi-date-compact {
+  display: none;
+}
+
+@container kpi-date (inline-size < 160px) {
+  .kpi-date-exact {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .kpi-date-compact {
+    display: inline;
+  }
+}
+
 .dashboard-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
