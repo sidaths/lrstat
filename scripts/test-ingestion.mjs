@@ -748,11 +748,11 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await older.getByRole('searchbox', { name: 'Search presets' }).fill('calendar');
   await older.getByRole('button', { name: 'Activity Calendar', exact: true }).click();
   const calendar = older.getByRole('region', { name: 'Activity Calendar' });
-  await calendar.locator('.activity-calendar-month canvas').first().waitFor();
+  await calendar.locator('.activity-calendar-periods button strong').first().waitFor();
   const activities = calendar.getByRole('group', { name: 'Activity', exact: true });
   assert.deepEqual(await activities.locator('button:enabled').allTextContents(), ['Captures']);
   assert.deepEqual(await activities.locator('button:disabled').allTextContents(),
-    ['Develop Actions', 'Exports']);
+    ['Edits', 'Exports']);
   await calendar.getByText(/Reimport the Lightroom catalog to include unavailable activity measures/).waitFor();
   await older.close();
 

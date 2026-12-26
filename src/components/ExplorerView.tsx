@@ -1,5 +1,5 @@
 import { CardFilters, FixedFilterScope, useCardFilters } from './CardFilters';
-import { canCrossFilterCard } from '../lib/cardFilters';
+import { canCrossFilterCard, readCardFilters, resolveCardFilters } from '../lib/cardFilters';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } from 'lucide-react';
 import { ExplorerLimit } from './ExplorerLimit';
@@ -9,6 +9,7 @@ import { findMatchingPresetIndex, getSessionExplorerPresets } from '../lib/explo
 import { EChartCard } from './EChart';
 import { ActivityDates } from './ActivityDates';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
+import { DashboardSelect } from './DashboardSelect';
 import { CullingRateSwitch } from './CullingRateSwitch';
 import { ThresholdSelect } from './ThresholdSelect';
 import { EXCLUDE_UNRATED_LABEL, EXCLUDE_UNRATED_SHORT_LABEL, ExcludeUnratedToggle } from './ExcludeUnratedToggle';
@@ -18,11 +19,12 @@ import {
   DashboardDestinationFields, newDashboardChart, useDashboardDestination,
   type CreateDashboardForChart, type DashboardDestination,
 } from './DashboardDestination';
-import { DEFAULT_VIEW_LABELS, selectChartView } from '../lib/chartViews';
+import { DEFAULT_VIEW_LABELS, refitExplorerCalendars, selectChartView } from '../lib/chartViews';
+import { filterKey } from '../lib/urlState';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
-import { DEFAULT_CALENDAR_BREAKDOWNS } from '../lib/activityCalendar';
+import { calendarPeriodLabel, DEFAULT_CALENDAR_BREAKDOWNS } from '../lib/activityCalendar';
 import { defaultSeriesOrder } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
@@ -65,7 +67,7 @@ import { ScatterTable } from './ScatterTable';
 import { WorldPhotoCoverageCard } from './WorldPhotoCoverageCard';
 import { ScatterControls, ScatterRanking } from './ScatterControls';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
-import { ACTIVITY_TYPES } from '../types/photo';
+import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import type {
   ActivityType,
   Dashboard,
@@ -81,7 +83,7 @@ import type {
 interface ExplorerViewProps {
   camera?: GpsViewportBounds | null;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
-  linkFilters?: { current: GlobalFilters | null };
+  filterScope?: { current: { fixed: GlobalFilters | null; effective: GlobalFilters } | null };
   filters: GlobalFilters;
   theme: 'dark' | 'light';
   config: ExplorerChartConfig;
@@ -135,6 +137,8 @@ const SUBJECTS = {
   exports: { icon: Upload, detail: 'Recorded photo exports by export time (UTC), including repeats.' },
 };
 
+const CALENDAR_OPENING_LABELS = { all: 'Decades', decade: 'Decade', year: 'Year', month: 'Month', day: 'Day' };
+
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
     id: 'width',
@@ -161,7 +165,7 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
 
 export function ExplorerView({
   filters: globalFilters,
-  linkFilters,
+  filterScope,
   theme,
   config,
   camera,
@@ -189,7 +193,9 @@ export function ExplorerView({
   const presetGeneration = useRef(0);
   const [saveNotice, setSaveNotice] = useState<{ message: string; boardId: string } | null>(null);
   const saveFeedback = useRef<HTMLDivElement>(null);
-  const subjectDrafts = useRef(new Map<string, Partial<Record<ActivityType, ExplorerViewConfig>>>());
+  const subjectDrafts = useRef(new Map<string, Partial<Record<ActivityType, {
+    config: ExplorerViewConfig; filterKey: string;
+  }>>>());
   const [saveFailed, setSaveFailed] = useState<'update' | 'insert' | null>(null);
   const picker = useDashboardDestination(dashboards, editTarget?.boardId ?? preferredBoardId);
   const firstSave = dashboards.length === 0;
@@ -198,10 +204,10 @@ export function ExplorerView({
   const { key: fixedFilterKey, setKey: setFixedFilterKey, fixed, effective: filters } =
     useCardFilters(globalFilters, editTarget?.card.fixedFilterKey);
   useLayoutEffect(() => {
-    if (!linkFilters) return;
-    linkFilters.current = fixed ? filters : null;
-    return () => { linkFilters.current = null; };
-  }, [linkFilters, fixed, filters]);
+    if (!filterScope) return;
+    filterScope.current = { fixed, effective: filters };
+    return () => { filterScope.current = null; };
+  }, [filterScope, fixed, filters]);
   const [baseFixedKey, setBaseFixedKey] = useState(editTarget?.card.fixedFilterKey);
   const unsaved = fixedFilterKey !== baseFixedKey || edited || !!saveTitle.trim() || saveWidth !== baseSize.width || saveHeight !== baseSize.height;
 
@@ -535,13 +541,16 @@ export function ExplorerView({
     const label = views ? views.labels[views.active] : DEFAULT_VIEW_LABELS[0];
     const drafts = subjectDrafts.current.get(label) ?? {};
     const { viewSwitch, ...activeView } = config;
-    drafts[subject] = activeView;
+    const selectionKey = filterKey(filters);
+    drafts[subject] = { config: activeView, filterKey: selectionKey };
     subjectDrafts.current.set(label, drafts);
     // The starting camera comparison is a preset. Start the other subjects
     // with their own overview when that comparison has not been edited.
     const startingView = !unsaved && presets[activePreset]?.config === DEFAULT_EXPLORER_CONFIG;
     const recalled = drafts[key];
-    const next = recalled ? { ...recalled, viewSwitch }
+    const next = recalled ? {
+      ...(recalled.filterKey === selectionKey ? recalled.config : refitExplorerCalendars(recalled.config)), viewSwitch,
+    }
       : startingView ? getSessionExplorerPresets(key)[0].config : selectExplorerSubject(config, key);
     setSaveNotice(null);
     // A clean single view can browse subjects without a discard prompt.
@@ -579,7 +588,7 @@ export function ExplorerView({
       onChange={metric => patch({ metric })} />
   );
   const colorScaling = (
-    <div className="explorer-setting-row">
+    <div className="explorer-setting-row explorer-color-scaling">
       <span>Color Scaling</span>
       <div className="segmented" role="group" aria-label="Color scaling mode">
         <button type="button" aria-pressed={!config.colorScale || config.colorScale === 'adaptive'}
@@ -648,9 +657,31 @@ export function ExplorerView({
               )}
               {subject !== 'captures' && (
                 <ActivityDates activity={subject} range={config.activityRange}
-                  onChange={activityRange => patch({ activityRange, calendarPeriod: undefined })} />
+                  onChange={activityRange => patch({ activityRange })} />
               )}
-              {calendar && config.calendarPeriod?.length !== 10 && colorScaling}
+              {calendar && (
+                <div className="form-group explorer-setting-row">
+                  <label htmlFor="exp-calendar-open">Open at</label>
+                  <DashboardSelect id="exp-calendar-open"
+                    value={config.calendarPeriod ? 'selected' : config.calendarOpen ?? 'auto'}
+                    onChange={({ currentTarget }) => patch({
+                      calendarOpen: CALENDAR_OPENINGS.find(value => value === currentTarget.value),
+                      calendarPeriod: undefined,
+                    })}>
+                    <option value="auto">Auto</option>
+                    {CALENDAR_OPENINGS.map(value =>
+                      <option key={value} value={value}>{CALENDAR_OPENING_LABELS[value]}</option>)}
+                    {config.calendarPeriod && (
+                      <option value="selected" disabled>
+                        {config.calendarPeriod === 'all' ? 'All catalog decades' : calendarPeriodLabel(
+                          config.calendarPeriod, config.calendarPeriod.length === 7 ? 'full' : 'compact',
+                        )}
+                      </option>
+                    )}
+                  </DashboardSelect>
+                </div>
+              )}
+              {calendar && (config.calendarPeriod ? config.calendarPeriod.length !== 10 : config.calendarOpen !== 'day') && colorScaling}
             </div>
 
             {calendar && (
@@ -923,6 +954,11 @@ export function ExplorerView({
             )}
           </div>
           <CardFilters global={globalFilters} fixed={fixed} onChange={key => {
+            const refitted = refitExplorerCalendars(config);
+            if (refitted !== config) {
+              const next = resolveCardFilters(globalFilters, readCardFilters(key));
+              if (filterKey(next) !== filterKey(filters)) changeConfig(refitted);
+            }
             setFixedFilterKey(key);
             setSaveNotice(null);
           }} />

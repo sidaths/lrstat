@@ -287,6 +287,9 @@ export type ColorScaleMode = 'adaptive' | 'linear' | 'log';
 export const ACTIVITY_TYPES = ['captures', 'develop', 'exports'] as const;
 export type ActivityType = typeof ACTIVITY_TYPES[number];
 
+export const CALENDAR_OPENINGS = ['all', 'decade', 'year', 'month', 'day'] as const;
+export type CalendarOpening = typeof CALENDAR_OPENINGS[number];
+
 export type CalendarBreakdown = ExplorerViewConfig['breakdownDim'];
 
 export interface ActivityDateRange {
@@ -313,6 +316,8 @@ export interface ExplorerViewConfig {
   scatterRank?: 'cropped';
   scatterView?: 'table' | 'plot';
   calendarMetric?: ActivityType;
+  // Omit for Auto. An exact period takes precedence over the opening resolution.
+  calendarOpen?: CalendarOpening;
   calendarPeriod?: string;
   calendarBreakdowns?: Partial<Record<ActivityType, CalendarBreakdown>>;
   topN: number;

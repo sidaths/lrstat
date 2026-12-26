@@ -34,6 +34,7 @@ export function CalendarCellDetails({
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
+    const body = anchor.closest('.activity-calendar-body');
     let rect = anchor.getBoundingClientRect();
     // Keep the cursor relative to its cell across scrolling and late breakdown results.
     let dx = initialPoint ? initialPoint.x - rect.left : 0;
@@ -61,7 +62,10 @@ export function CalendarCellDetails({
       const list = element.querySelector('dl');
       scrollable = !!list && list.scrollHeight > list.clientHeight;
       element.toggleAttribute('data-scrollable', scrollable);
-      element.style.visibility = anchor.isConnected && rect.bottom > 0 && rect.top < viewportHeight ? 'visible' : 'hidden';
+      const bounds = body?.getBoundingClientRect();
+      const visible = anchor.isConnected && rect.bottom > Math.max(0, bounds?.top ?? 0) &&
+        rect.top < Math.min(viewportHeight, bounds?.bottom ?? viewportHeight);
+      element.style.visibility = visible ? 'visible' : 'hidden';
       place();
     };
     const follow = (event: PointerEvent) => {

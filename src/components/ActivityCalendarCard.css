@@ -20,6 +20,14 @@
   min-block-size: 32px;
 }
 
+.overview-activity-chart .activity-calendar-card > .card-header .card-heading {
+  column-gap: 8px;
+}
+
+.overview-activity-chart .activity-calendar-card > .card-header.has-toolbar .card-title {
+  flex: 1 1 max-content;
+}
+
 .activity-calendar-card > .card-header.has-toolbar .card-toolbar,
 .activity-calendar-panel-tools {
   display: flex;
@@ -39,15 +47,8 @@
   min-block-size: 32px;
 }
 
-.activity-calendar-date-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-}
-
 /* Keep the active period highlighted while the pointer is still over the funnel. */
-.activity-calendar-date-action button.activity-calendar-filter[aria-pressed='true'] {
+.activity-calendar-location button.activity-calendar-filter[aria-pressed='true'] {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
@@ -71,17 +72,42 @@
   background: transparent;
 }
 
+/* Size the whole view like a chart. Scroll only when its contents need more room. */
 .activity-calendar-body {
-  --calendar-body-gap: 0.55rem;
-  --calendar-key-height: 46px;
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
-  gap: var(--calendar-body-gap);
+  flex: none;
+  block-size: var(--calendar-height);
+  gap: 0.25rem;
   min-inline-size: 0;
+  overflow: hidden auto;
+}
+
+.activity-calendar-month-view {
+  flex-grow: 1;
+}
+
+@container (width > 375px) {
+  /* Use part of the bottom inset for the month while preserving card height. */
+  .activity-calendar-card:not(.is-fullscreen) > .activity-calendar-month-view {
+    --calendar-extra-height: 6px;
+    block-size: calc(var(--calendar-height) + var(--calendar-extra-height));
+    margin-block-end: calc(-1 * var(--calendar-extra-height));
+  }
+}
+
+.activity-calendar-card.is-fullscreen .activity-calendar-body {
+  flex: 1;
+  block-size: auto;
+  min-block-size: 0;
+}
+
+.activity-calendar-body > * {
+  flex-shrink: 0;
 }
 
 .activity-calendar-nav,
+.activity-calendar-location,
 .activity-calendar-actions,
 .activity-calendar-path {
   display: flex;
@@ -97,11 +123,31 @@
   gap: 0.1rem 0.5rem;
 }
 
+.activity-calendar-location {
+  align-items: end;
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+}
+
+.activity-calendar-location > button {
+  flex: none;
+  inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+}
+
 .activity-calendar-nav h4 {
+  display: flex;
+  align-items: center;
+  min-block-size: 32px;
   margin: 0;
   color: var(--text-primary);
   font-size: 0.9rem;
   font-weight: 600;
+}
+
+.activity-calendar-month-abbr {
+  display: none;
 }
 
 .activity-calendar-path {
@@ -133,15 +179,15 @@
   color: var(--text-primary);
 }
 
-.activity-calendar-plot {
-  display: flex;
-  flex: 1 0 auto;
-  flex-direction: column;
-  gap: 0.35rem;
+.activity-calendar-scope-note {
+  display: none;
 }
 
-.activity-calendar-card:not(.is-fullscreen) .activity-calendar-plot {
-  min-block-size: calc(var(--calendar-plot-height) + var(--calendar-plot-legend-space, 0px));
+.activity-calendar-plot {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  gap: 0.3rem;
 }
 
 .activity-calendar-periods {
@@ -176,30 +222,18 @@
   text-align: center;
   color: var(--text-muted);
   font-size: 0.75rem;
+  line-height: 1.2;
 }
 
-.activity-calendar-month {
-  position: relative;
-  flex: 1 0 auto;
-  min-block-size: calc(var(--calendar-weeks) * 2.75rem);
-}
-
-.activity-calendar-canvas,
 .activity-calendar-days {
-  position: absolute;
-  inset: 0;
+  --calendar-day-min: 33px;
+  flex: 1 0 0;
+  min-block-size: calc(6 * var(--calendar-day-min));
+  grid-template-rows: repeat(6, minmax(var(--calendar-day-min), 1fr));
 }
 
 .activity-calendar-card .chart-host {
   min-block-size: 0;
-}
-
-.activity-calendar-canvas {
-  pointer-events: none;
-}
-
-.activity-calendar-days {
-  grid-template-rows: repeat(var(--calendar-weeks), minmax(0, 1fr));
 }
 
 .activity-calendar-cell {
@@ -227,8 +261,11 @@
 }
 
 .activity-calendar-days .activity-calendar-cell {
-  margin: 2px;
+  margin: 1.5px;
+  outline-offset: -2px;
   min-height: 0;
+  line-height: 1.1;
+  padding-block: 0;
 }
 
 .activity-calendar-cell[data-highlighted="true"] {
@@ -281,17 +318,52 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  min-block-size: var(--calendar-key-height);
-  padding-block: 18px 8px;
+  padding-block: 15px 0;
   gap: 10px;
   font: 12px sans-serif;
+}
+
+/* A Monday-first month has at most two dates in its sixth week. */
+.activity-calendar-days .activity-calendar-key {
+  position: relative;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 140px) max-content;
+  /* Keep the ramp centred when there is room for the hover value above it. */
+  grid-template-rows: minmax(15px, 1fr) 14px minmax(0, 1fr);
+  grid-row: 6;
+  grid-column: 3 / -1;
+  row-gap: 0;
+  justify-self: end;
+  /* Keep the key close to the bottom of tall month views. */
+  align-self: end;
+  block-size: min(100%, 44px);
+  max-inline-size: 100%;
+  padding: 0 2px 0 10px;
+}
+
+.activity-calendar-days .activity-calendar-key > :not(.activity-calendar-key-value) {
+  grid-row: 2;
+}
+
+.activity-calendar-key-value {
+  position: absolute;
+  grid-row: 1 / 2;
+  grid-column: 1 / -1;
+  inset: auto 0 0;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .activity-calendar-ramp {
   position: relative;
   inline-size: 140px;
-  block-size: 20px;
+  block-size: 14px;
   border-radius: 3px;
+}
+
+.activity-calendar-days .activity-calendar-ramp {
+  inline-size: 100%;
 }
 
 .activity-calendar-indicator {
@@ -310,7 +382,7 @@
 
 .activity-calendar-indicator span {
   position: absolute;
-  bottom: 20px;
+  bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
@@ -325,35 +397,36 @@
 }
 
 .activity-calendar-status {
+  display: grid;
+  flex: 1 0 auto;
+  place-content: center;
   color: var(--text-muted);
   text-align: center;
   padding-block: 1rem;
 }
 
-.activity-calendar-hours {
-  --calendar-plot-legend-space: calc(var(--calendar-key-height) + var(--calendar-body-gap));
-}
-
 .activity-calendar-hours > .chart-host {
   flex: 1 0 0;
-}
-
-.activity-calendar-card.is-fullscreen .activity-calendar-hours {
-  min-block-size: 180px;
+  min-block-size: 170px;
 }
 
 @container (min-width: 540px) {
   .activity-calendar-periods .activity-calendar-cell {
     font-size: clamp(0.875rem, 1.8cqi, 1.125rem);
   }
+
+  /* A longer total should not push the same date scope onto another row. */
+  .activity-calendar-month-view .activity-calendar-summary:has(.activity-calendar-summary-scope) {
+    display: grid;
+    grid-template-columns: 17rem minmax(0, 1fr);
+  }
+
+  .activity-calendar-month-view .activity-calendar-summary:has(.activity-calendar-summary-scope) > .card-subtitle {
+    justify-self: end;
+  }
 }
 
 @container (max-width: 540px) {
-  .activity-calendar-date-action > button {
-    min-block-size: 44px;
-    white-space: normal;
-  }
-
   /* The toolbar has its own row here. Centre the actions on wrapped titles. */
   .activity-calendar-card > .card-header.has-toolbar {
     align-items: center;
@@ -388,12 +461,21 @@
 }
 
 @container (max-width: 420px) {
-  .activity-calendar-card:not(.is-fullscreen) .activity-calendar-plot {
-    min-block-size: calc(min(var(--calendar-plot-height), 320px) + var(--calendar-plot-legend-space, 0px));
+  .activity-calendar-card > .card-header .card-toolbar :is(.activity-calendar-measure, .chart-view-switch) {
+    gap: 2px;
+  }
+
+  .activity-calendar-card > .card-header .card-toolbar :is(.activity-calendar-measure, .chart-view-switch) button {
+    min-block-size: 36px;
+    padding-inline: 3px;
   }
 
   .activity-calendar-cell {
     font-size: 0.7rem;
+  }
+
+  .activity-calendar-days {
+    --calendar-day-min: 31px;
   }
 
   .activity-calendar-cell :is(span, strong) {
@@ -402,14 +484,73 @@
   }
 }
 
-@container (max-width: 340px) {
-  .activity-calendar-path {
+/* Reserve the same space for navigation in every month. The abbreviations
+   also leave room for the capture filter and its Undo button. */
+@container (max-width: 480px) {
+  .activity-calendar-month-view .activity-calendar-location {
+    gap: 1px;
+  }
+
+  .activity-calendar-month-view .activity-calendar-month-name {
+    display: none;
+  }
+
+  .activity-calendar-month-view .activity-calendar-month-abbr {
+    display: inline;
+  }
+
+  .activity-calendar-month-view .activity-calendar-path {
     column-gap: 0;
   }
 
+  .activity-calendar-month-view .activity-calendar-path .btn {
+    padding-inline: 0;
+    gap: 2px;
+  }
+}
+
+@container (max-width: 375px) {
+  .activity-calendar-month-view .activity-calendar-nav {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  /* Put the date scope and other notes below the month on phones. */
+  .activity-calendar-month-view .activity-calendar-summary-scope {
+    display: none;
+  }
+
+  .activity-calendar-scope-note {
+    display: block;
+    margin-block-start: 0.75rem;
+  }
+
+  .activity-calendar-month-view > p.card-subtitle {
+    order: 1;
+  }
+}
+
+@container (max-width: 340px) {
+  .activity-calendar-location {
+    gap: 1px;
+  }
+
+  .activity-calendar-month-name {
+    display: none;
+  }
+
+  .activity-calendar-month-abbr {
+    display: inline;
+  }
+
+  .activity-calendar-path {
+    column-gap: 0;
+    justify-content: flex-end;
+  }
+
   .activity-calendar-path .btn {
-    padding-inline: 1px;
-    gap: 3px;
+    padding-inline: 0;
+    gap: 2px;
   }
 }
 

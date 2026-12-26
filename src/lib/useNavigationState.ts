@@ -1,6 +1,7 @@
-import { readCardFilters } from './cardFilters';
+import { readCardFilters, resolveCardFilters } from './cardFilters';
+import { refitExplorerCalendars } from './chartViews';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Dashboard, DashboardNavigation, SavedChart } from '../types/photo';
+import type { Dashboard, DashboardNavigation, GlobalFilters, SavedChart } from '../types/photo';
 import { CUSTOM_DASHBOARD_ID, isNamedDashboardId } from './dashboards';
 import { compactGearFilters, type GearBrands } from './gearBrands';
 import {
@@ -128,7 +129,10 @@ function historyDraftBase(state: NavigationState, previous: unknown) {
   return typeof previous === 'string' ? previous : undefined;
 }
 
-export function useNavigationState(source: { readonly gearBrands: GearBrands }) {
+export function useNavigationState(
+  source: { readonly gearBrands: GearBrands },
+  explorerFilterScope: { current: { fixed: GlobalFilters | null } | null },
+) {
   const [{ state: initial, warning, explicitPage }] = useState(() => {
     const incoming = parseUrlState(location.hash);
     if (incoming.state.tab === 'explorer') {
@@ -191,7 +195,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
 
   // Keep writes outside React updaters. Updates in one event see the last
   // committed action, even when the corresponding render is still pending.
-  const navigate = useCallback((change: Patch) => {
+  const navigate = useCallback((change: Patch, options?: { keepCalendarPeriod?: boolean }) => {
     const prev = current.current;
     const patch = typeof change === 'function' ? change(prev) : change;
     const next = compact({ ...prev, ...patch });
@@ -199,6 +203,16 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     // Opening a chart supplies both the destination and a complete panel.
     // Edits supply just the new config and keep the original comparison.
     const opening = patch.tab === 'explorer' && patch.explorer !== undefined;
+    if (!opening && next.filters !== prev.filters) {
+      const refitted = refitExplorerCalendars(next.explorer, prev.tab === 'explorer' && options?.keepCalendarPeriod);
+      if (refitted !== next.explorer) {
+        const scope = explorerFilterScope.current;
+        const fixed = scope ? scope.fixed : readCardFilters(prev.explorerSource?.card.fixedFilterKey);
+        if (filterKey(resolveCardFilters(next.filters, fixed)) !== filterKey(resolveCardFilters(prev.filters, fixed))) {
+          next.explorer = refitted;
+        }
+      }
+    }
     if (opening && next.explorerSource) {
       next.explorerSource = { ...next.explorerSource, sessionId: crypto.randomUUID(), saveSequence: undefined };
     }
@@ -235,7 +249,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     current.current = next;
     setState(next);
     if (!requestedBoard.current) setNotice('');
-  }, [compact, explorerBase]);
+  }, [compact, explorerBase, explorerFilterScope]);
 
   function markExplorerSaved(saved: NavigationState['explorer'], edit?: {
     source: ExplorerSource;

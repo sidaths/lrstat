@@ -449,7 +449,12 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true }).or(boardCard)
     .or(page.getByRole('dialog', { name: 'Activity Calendar', exact: true }));
   const measure = card.getByRole('group', { name: 'Activity', exact: true });
-  const measureNames = ['Captures', 'Develop Actions', 'Exports'];
+  const measureNames = ['Captures', 'Edits', 'Exports'];
+  const body = card.locator('.activity-calendar-body');
+  const checkHeight = async height => {
+    assert.equal((await body.boundingBox()).height, height);
+    assert.ok(await body.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  };
   const csv = card.getByRole('button', { name: 'Download calendar totals as CSV' });
   const png = card.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' });
   const measureLayout = () => measure.evaluate(group => {
@@ -506,24 +511,35 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
     assert.ok(rendered, `PNG contains the themed chart colour for ${period}`);
   };
   const cells = card.locator('.activity-calendar-days button:not(:disabled)');
+  await button(card, 'Latest').click();
   await cells.first().waitFor();
-  await card.locator('.activity-calendar-month canvas').first().waitFor();
   assert.deepEqual(await measure.getByRole('button').allTextContents(), measureNames);
   assert.match(hash(page), /e.type=calendar/);
   assert.equal(await page.getByRole('button', { name: 'Primary Dimension', exact: true }).count(), 0);
 
+  const monthHeights = new Map();
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await checkMeasure(width === 1280);
-    const chartFits = await card.locator('.activity-calendar-month').evaluate(month => {
-      const chart = month.querySelector('.chart-host');
-      const grid = month.querySelector('.activity-calendar-days');
-      const plot = chart.getBoundingClientRect();
-      const cells = grid.getBoundingClientRect();
-      return plot.height >= 280 && Math.abs(plot.width - cells.width) <= 1 && Math.abs(plot.height - cells.height) <= 1
-        && document.documentElement.scrollWidth <= window.innerWidth;
+    monthHeights.set(width, (await card.boundingBox()).height);
+    const { chartFits, keyBottomGap } = await card.locator('.activity-calendar-days').evaluate(grid => {
+      const body = grid.closest('.activity-calendar-body');
+      const bounds = body.getBoundingClientRect();
+      const { left, right, top, bottom, height } = grid.getBoundingClientRect();
+      const ramp = grid.querySelector('.activity-calendar-ramp').getBoundingClientRect();
+      return {
+        chartFits: height >= 132 && left >= bounds.left && right <= bounds.right
+          && top >= bounds.top && bottom <= bounds.bottom && body.scrollWidth <= body.clientWidth + 1
+          && document.documentElement.scrollWidth <= window.innerWidth,
+        keyBottomGap: bottom - ramp.bottom,
+      };
     });
     assert.ok(chartFits, `Calendar fits its grid at ${width}px`);
+    assert.ok(keyBottomGap >= 0 && keyBottomGap <= 18,
+      `The key sits ${keyBottomGap}px above the grid bottom at ${width}px`);
+    const fill = await cells.locator('strong').first().evaluate(label =>
+      getComputedStyle(label.parentElement).backgroundColor);
+    assert.notEqual(fill, 'rgba(0, 0, 0, 0)', `An active day has a visible fill at ${width}px`);
   }
 
   const breadcrumb = card.getByRole('navigation', { name: 'Calendar periods' });
@@ -536,18 +552,20 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
     const cells = Array.from(grid.children, cell => cell.getBoundingClientRect());
     const columns = new Set(cells.map(cell => Math.round(cell.left)));
     const rows = new Set(cells.map(cell => Math.round(cell.top)));
-    return { columns: columns.size, rows: rows.size, height: grid.getBoundingClientRect().height };
+    return { columns: columns.size, rows: rows.size };
   });
   assert.equal(await year.locator('button').count(), 12);
-  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 320 });
-  await page.setViewportSize({ width: 1280, height: 844 });
-  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 440 });
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.deepEqual(await checkYear(), { columns: 4, rows: 3 });
+    await checkHeight(440);
+    assert.equal((await card.boundingBox()).height, monthHeights.get(width));
+  }
   await card.getByRole('button', { name: 'View Activity Calendar full screen' }).click();
-  const fullscreenYear = await checkYear();
-  assert.equal(fullscreenYear.columns, 4);
-  assert.equal(fullscreenYear.rows, 3);
-  assert.ok(fullscreenYear.height > 540, 'The year plot expands with the fullscreen card');
-  await page.keyboard.press('Escape');
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3 });
+  assert.ok((await year.boundingBox()).height > 540, 'The year plot expands with the fullscreen card');
+  await button(card, 'Exit full screen for Activity Calendar').click();
+  await button(card, 'View Activity Calendar full screen').waitFor();
   await page.setViewportSize({ width: 320, height: 844 });
   await card.getByRole('button', { name: 'Latest', exact: true }).click();
   await cells.first().waitFor();
@@ -561,15 +579,13 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
 
   const hours = card.locator('.activity-calendar-hours canvas').first();
   const active = card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
-  const monthHeight = await card.evaluate(el =>
-    el.querySelector('.activity-calendar-key').getBoundingClientRect().bottom
-      - el.querySelector('.activity-calendar-plot').getBoundingClientRect().top);
+  const monthCardHeight = (await card.boundingBox()).height;
   await active.press('Enter');
   await hours.waitFor();
   assert.equal(await card.locator('details').count(), 0);
-  const dayHeight = (await card.locator('.activity-calendar-hours').boundingBox()).height;
-  assert.ok(Math.abs(dayHeight - monthHeight) <= 3, `The hour plot (${dayHeight}px) fills the calendar and its key (${monthHeight}px)`);
-  assert.ok((await hours.boundingBox()).height >= 290, 'The hour plot uses the available height on a phone');
+  await checkHeight(440);
+  assert.equal((await card.boundingBox()).height, monthCardHeight);
+  assert.ok((await hours.boundingBox()).height >= 170, 'The hour plot leaves room for the axes and legend');
   await card.getByRole('heading', { level: 4 }).and(page.locator(':focus')).waitFor();
   const period = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
   assert.match(period, /^\d{4}-\d{2}-\d{2}$/);
@@ -597,31 +613,39 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   await boardCard.waitFor();
   await hours.waitFor();
   await checkMeasure(false);
+  await checkHeight(340);
   await page.setViewportSize({ width: 1280, height: 844 });
   await breadcrumb.getByRole('button', { name: period.slice(0, 4), exact: true }).click();
-  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 340 });
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3 });
+  await checkHeight(340);
   await button(page, 'Edit layout').click();
   const layout = page.getByRole('group', { name: `Layout for ${boardTitle}` });
   await button(layout, `Switch ${boardTitle} to full height`).click();
   await button(layout, `Switch ${boardTitle} to 1/2 height`).waitFor();
   await button(page, 'Done editing').click();
-  assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 700 });
+  assert.deepEqual(await checkYear(), { columns: 4, rows: 3 });
+  await checkHeight(700);
   await card.getByRole('button', { name: 'Latest', exact: true }).click();
   await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().click();
   await hours.waitFor();
-  assert.ok((await hours.boundingBox()).height >= 700, 'The hour plot expands on a full-height Board card');
+  await checkHeight(700);
+  assert.ok((await hours.boundingBox()).height >= 550, 'The hour plot expands on a full-height Board card');
   await card.getByRole('button', { name: `Open ${boardTitle} in Chart Explorer` }).click();
   await hours.waitFor();
   assert.match(hash(page), new RegExp(`e.period=${period}`));
+  await checkHeight(440);
 });
 
 test('Explorer Calendar applies or clears just the displayed capture period from the funnel', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2024-01&country=Italy');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  const filter = card.getByRole('button', { name: /^(Filter captures to|Clear .+ capture filter)/ });
+  const filter = card.getByRole('button', { name: /^(Filter to|Clear .+ capture filter)/ });
+  const periods = card.getByRole('navigation', { name: 'Calendar periods' });
+  const january5 = card.getByRole('button', { name: /January 5, 2024, 1 photo/ });
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   await card.locator('.activity-calendar-days').waitFor();
-  assert.equal(await filter.innerText(), 'Filter captures to January 2024');
+  assert.equal(await filter.getAttribute('title'), 'Filter to January 2024');
+  assert.equal(await filter.innerText(), '');
   const background = () => filter.evaluate(el => getComputedStyle(el).backgroundColor);
   assert.equal(await background(), 'rgba(0, 0, 0, 0)');
   await filter.hover();
@@ -629,7 +653,7 @@ test('Explorer Calendar applies or clears just the displayed capture period from
   await filter.click();
   assert.equal(params().get('d'), '2024-01-01..2024-01-31');
   assert.equal(await filter.getAttribute('aria-pressed'), 'true');
-  assert.equal(await filter.innerText(), 'Clear January 2024 capture filter');
+  assert.equal(await filter.getAttribute('title'), 'Clear January 2024 capture filter');
   const appearance = () => filter.evaluate(el => {
     const { color, backgroundColor, borderTopColor } = getComputedStyle(el);
     return { color, backgroundColor, borderTopColor };
@@ -640,21 +664,41 @@ test('Explorer Calendar applies or clears just the displayed capture period from
   assert.notEqual(pressed.backgroundColor, 'rgba(0, 0, 0, 0)');
   await page.mouse.move(2, 2);
   assert.deepEqual(await appearance(), pressed);
-  await card.getByRole('button', { name: /January 5, 2024, 1 photo/ }).click();
+  await january5.click();
   await card.locator('.activity-calendar-hours').waitFor();
   assert.equal(await filter.getAttribute('aria-pressed'), 'false');
   await filter.press('Enter');
   assert.equal(params().get('d'), '2024-01-05');
   await button(card, 'Undo capture date change').click();
   assert.equal(params().get('d'), '2024-01-01..2024-01-31');
+  await periods.getByRole('heading', { name: 'January 2024', exact: true }).waitFor();
+  await january5.click();
   await filter.and(page.locator('[aria-disabled="false"]')).waitFor();
   await filter.press('Enter');
   assert.equal(params().get('d'), '2024-01-05');
   await filter.press('Enter');
   assert.equal(params().has('d'), false);
-  assert.equal(await background(), 'rgba(0, 0, 0, 0)');
+  await periods.getByRole('heading', { name: 'Decades', exact: true }).waitFor();
+  assert.equal(await button(card, 'Open a period to filter captures').getAttribute('aria-pressed'), 'false');
   assert.equal(params().get('country'), 'Italy');
   await page.setViewportSize({ width: 320, height: 844 });
+  await card.getByRole('button', { name: /^2020s, / }).click();
+  await card.getByRole('button', { name: /^2024, / }).click();
+  await card.getByRole('button', { name: /^January 2024, / }).click();
+  await filter.press('Enter');
+  await january5.click();
+  await filter.and(page.locator('[aria-disabled="false"]')).waitFor();
+  await filter.press('Enter');
+  const undo = button(card, 'Undo capture date change');
+  await undo.waitFor();
+  const location = card.locator('.activity-calendar-location');
+  assert.equal(await location.evaluate(group => {
+    const heading = group.querySelector('h4').getBoundingClientRect();
+    const [funnel, undo] = [...group.querySelectorAll(':scope > button')].map(button => button.getBoundingClientRect());
+    return funnel.left >= heading.right && funnel.top <= heading.top && funnel.bottom >= heading.bottom &&
+      undo.left >= funnel.right && undo.top === funnel.top && undo.right <= group.getBoundingClientRect().right + 1;
+  }), true);
+  await undo.click();
   // The filters above the card can finish reflowing after the resize.
   // Check that removing the funnel leaves each button in place on the card.
   const positions = () => card.getByRole('group', { name: 'Activity', exact: true }).evaluate(group => {
@@ -665,7 +709,7 @@ test('Explorer Calendar applies or clears just the displayed capture period from
     });
   });
   const original = await positions();
-  for (const measure of ['Develop Actions', 'Exports']) {
+  for (const measure of ['Edits', 'Exports']) {
     await button(card, measure).click();
     assert.equal(await filter.count(), 0);
     assert.deepEqual(await positions(), original);
@@ -685,7 +729,6 @@ test('Explorer Calendar fills decade rows and fits large counts on a phone', asy
   await page.getByPlaceholder('Search chart types...').fill('calendar');
   await page.getByRole('option', { name: 'Calendar', exact: true }).click();
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  await card.getByRole('button', { name: 'Decades', exact: true }).click();
   const grid = card.locator('.activity-calendar-periods');
   for (const [width, expectedRows] of [[1280, [3, 3]], [320, [2, 2, 2]]]) {
     await page.setViewportSize({ width, height: 844 });
@@ -773,7 +816,7 @@ test('Explorer Calendar links its color scale to the hovered count even without 
 });
 
 test('Explorer Calendar shows selection breakdowns on hover and focus and saves them to the Board', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=calendar');
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   const firstActive = () => card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first();
   const tooltip = page.getByRole('tooltip');
@@ -904,7 +947,7 @@ test('Explorer Calendar stacks Develop actions by tool and keeps the same totals
 test('Explorer Calendar uses the default breakdown for each activity', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  await button(card, 'Develop Actions').click();
+  await button(card, 'Edits').click();
   const day = card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ });
   await day.hover();
   const tooltip = page.getByRole('tooltip');
@@ -948,7 +991,7 @@ test('Explorer subjects keep the preset search and capture selection on phones',
   assert.equal(await page.getByRole('option', { name: 'GPS Clusters', exact: true }).count(), 0);
   await page.getByRole('option', { name: 'Calendar', exact: true }).tap();
   const calendar = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  await calendar.getByRole('button', { name: 'Develop Actions', pressed: true }).waitFor();
+  await calendar.getByRole('button', { name: 'Edits', pressed: true }).waitFor();
   const presets = button(page, 'Quick Presets');
   await presets.tap();
   await button(calendar, 'Exports').tap();
@@ -1229,7 +1272,7 @@ test('Explorer Calendar scrolls long cell details and starts the next cell at th
 });
 
 test('Explorer Calendar drills on the first tap with a breakdown active', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.by=country', { hasTouch: true });
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06&e.by=country', { hasTouch: true });
   await page.setViewportSize({ width: 390, height: 844 });
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().tap();
@@ -6809,7 +6852,7 @@ test('Explorer Calendar limits both the visible days and the export to the activ
   await button(page, 'Export dates, 22 Jun 2019').waitFor();
   await button(card, 'Captures').click();
   assert.doesNotMatch(hash(page), /e\.(from|to)=/);
-  await button(card, 'Develop Actions').click();
+  await button(card, 'Edits').click();
   await button(page, 'Edit dates, All dates').waitFor();
 });
 
@@ -6843,7 +6886,7 @@ test('Explorer Calendar names the export clock and explains an empty video selec
   assert.deepEqual(occupied, ['07', '11', '20'].map(hour => `2026-12-22T${hour}:00:00Z,Exports,1,hour,UTC`));
   await page.evaluate(hash => { location.hash = hash; }, `${route}&media=v`);
   await card.getByText(/The Export Calendar counts recorded still-photo exports/).waitFor();
-  assert.equal(await card.getByRole('button', { name: /Filter captures to/ }).count(), 0);
+  assert.equal(await card.getByRole('button', { name: /Filter to/ }).count(), 0);
 });
 
 for (const width of [320, 390]) {
@@ -6897,7 +6940,10 @@ for (const width of [320, 390]) {
 test('View chart jumps from a mobile preset to its result without changing the link', async t => {
   const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
   await page.setViewportSize({ width: 320, height: 568 });
+  await page.clock.setFixedTime(new Date('2030-03-20T16:00:00Z'));
   await selectPreset(page, 'Activity Calendar');
+  await page.getByRole('region', { name: 'Activity Calendar', exact: true })
+    .getByRole('heading', { name: 'Decades', exact: true }).waitFor();
   const selected = hash(page);
   const presets = page.getByRole('region', { name: 'Quick Presets' });
   await button(presets, 'View chart').tap();

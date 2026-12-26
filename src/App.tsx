@@ -79,7 +79,8 @@ export function App() {
   });
   const exampleFocused = useRef(false);
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
-  const routing = useNavigationState(catalogGearSource);
+  const explorerFilterScope = useRef<{ fixed: GlobalFilters | null; effective: GlobalFilters } | null>(null);
+  const routing = useNavigationState(catalogGearSource, explorerFilterScope);
   const { state: navigation, navigate, notice, dismissNotice, tabHref, configureDashboardRoutes } = routing;
   const { tab: activeTab } = navigation;
   const captureDay = useLocalDay(!!navigation.filters.datePreset);
@@ -118,7 +119,6 @@ export function App() {
     : currentFacets.failed ? 'failed' : 'ready';
   const [importOpen, setImportOpen] = useState(false);
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
-  const explorerLinkFilters = useRef<GlobalFilters | null>(null);
   const [selectionDialog, setSelectionDialog] = useState<FilterSelectionDialogKind | null>(null);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
   const [dashboardManager, setDashboardManager] = useState<true | {
@@ -343,7 +343,7 @@ export function App() {
     });
   }
 
-  const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
+  const handleCrossFilter = (patch: Partial<GlobalFilters>, options?: { keepCalendarPeriod?: boolean }) => {
     navigate(({ filters }) => {
       const next = { ...filters, ...patch };
       if ('cameras' in patch) {
@@ -419,7 +419,7 @@ export function App() {
         next.colorLabelsMatchNone = false;
       }
       return { filters: next };
-    });
+    }, options);
   };
 
   const handleOpenInExplorer = (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => {
@@ -677,7 +677,7 @@ export function App() {
                     key={navigation.explorerSource?.sessionId ?? (navigation.explorerSource
                       ? navigation.explorerSource.boardId + ':' + navigation.explorerSource.card.id : 'new')}
                     camera={navigation.explorerCamera}
-                    linkFilters={explorerLinkFilters}
+                    filterScope={explorerFilterScope}
                     onCrossFilter={handleCrossFilter}
                     filters={filters}
                     theme={resolvedTheme}
@@ -829,8 +829,8 @@ export function App() {
 
       {viewLinkOpen && controls && (
         <controls.ViewLinkDialog
-          state={activeTab === 'explorer' && explorerLinkFilters.current
-            ? { ...navigation, filters: explorerLinkFilters.current } : navigation}
+          state={activeTab === 'explorer' && explorerFilterScope.current?.fixed
+            ? { ...navigation, filters: explorerFilterScope.current.effective } : navigation}
           catalogName={isSampleCatalog ? 'the sample catalog' : metadata?.sourceFileName || 'the catalog open in this tab'}
           onClose={() => setViewLinkOpen(false)}
         />

@@ -1,7 +1,10 @@
 import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { calendarBreakdownFor, calendarChildren, calendarPeriodPath, indexCalendarDays, stepCalendarPeriod, validCalendarPeriod } from '../activityCalendar';
-import { addChartView, selectChartView } from '../chartViews';
+import {
+  calendarBreakdownFor, calendarChildren, calendarOpeningPeriod, calendarPeriodPath, indexCalendarDays,
+  stepCalendarPeriod, validCalendarPeriod,
+} from '../activityCalendar';
+import { addChartView, refitExplorerCalendars, selectChartView } from '../chartViews';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { CHART_TYPES, DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { editExplorer } from '../explorerRules';
@@ -239,9 +242,65 @@ it('indexes catalog totals independently from activity inside the selection', ()
     { date: '2024-03-03', hour: null, count: 0, catalog_count: 2 },
     { date: null, hour: null, count: 3, catalog_count: 7 },
   ]);
-  expect(calendar).toMatchObject({ first: '2024-03-01', last: '2024-03-03', latestSelected: '2024-03-01', missing: 3 });
+  expect(calendar).toMatchObject({
+    first: '2024-03-01', last: '2024-03-03', firstSelected: '2024-03-01', latestSelected: '2024-03-01', missing: 3,
+  });
   expect(calendar.totals.get('2024-03')).toEqual({ count: 12, catalogCount: 20, activeDays: 1 });
   expect(calendar.totals.get('2024-03-03')?.count).toBe(0);
+});
+
+it.each([
+  ['2024-02-29', '2024-02-29', '2024-02-29'],
+  ['2024-02-01', '2024-02-29', '2024-02'],
+  ['2024-01-31', '2024-02-01', '2024'],
+  ['2023-12-31', '2024-01-01', '2020s'],
+  ['2019-12-31', '2020-01-01', 'all'],
+])('fits the selected dates %s to %s within %s', (first, last, period) => {
+  expect(calendarOpeningPeriod(undefined, first, last)).toBe(period);
+});
+
+it('anchors the configured opening to the newest matching date and handles empty selections', () => {
+  const calendar = indexCalendarDays([
+    { date: '2010-01-02', hour: null, count: 0, catalog_count: 90 },
+    { date: '2022-02-22', hour: null, count: 4, catalog_count: 7 },
+    { date: '2024-02-29', hour: null, count: 3, catalog_count: 3 },
+    { date: '2026-10-23', hour: null, count: 0, catalog_count: 30 },
+    { date: null, hour: null, count: 3, catalog_count: 7 },
+  ]);
+  const { firstSelected, latestSelected } = calendar;
+  const today = '2030-03-20';
+  expect(calendarOpeningPeriod(undefined, firstSelected, latestSelected, today)).toBe('2020s');
+  expect(calendarOpeningPeriod('month', firstSelected, latestSelected, today)).toBe('2024-02');
+  expect(calendarOpeningPeriod('year', firstSelected, latestSelected, today)).toBe('2024');
+  expect(calendarOpeningPeriod('day', firstSelected, latestSelected, today)).toBe('2024-02-29');
+  expect(calendarOpeningPeriod('all', firstSelected, latestSelected, today)).toBe('all');
+  expect(calendarOpeningPeriod(undefined, undefined, undefined, today)).toBe('all');
+  expect(calendarOpeningPeriod('month', undefined, undefined, today)).toBe('2030-03');
+});
+
+it('round-trips Calendar openings per view and gives an exact period precedence', () => {
+  const prefix = '#/explorer?e.type=calendar';
+  const calendar = parseUrlState(`${prefix}&e.open=month`).state.explorer;
+  const alternate = editExplorer(addChartView(calendar), { calendarOpen: 'day' });
+  const link = formatHash({ ...createNavigation(), tab: 'explorer', explorer: alternate });
+  expect(link).toContain('e.open=day');
+  expect(link).toContain('e.alt.open=month');
+  expect(parseUrlState(link)).toMatchObject({ state: { explorer: alternate }, warning: false });
+  expect(parseUrlState(`${prefix}&e.open=week`).warning).toBe(true);
+  const exact = parseUrlState(`${prefix}&e.open=month&e.period=2024-07`);
+  expect(exact.state.explorer).toMatchObject({ calendarPeriod: '2024-07', calendarOpen: 'month' });
+  expect(formatHash(exact.state)).toBe(`${prefix}&e.period=2024-07&e.open=month`);
+});
+
+it('refits each Calendar view while keeping its opening resolution', () => {
+  const first = parseUrlState('#/explorer?e.type=calendar&e.period=2024-01&e.open=month').state.explorer;
+  const second = editExplorer(addChartView(first), { calendarPeriod: '2024', calendarOpen: undefined });
+  const refitted = refitExplorerCalendars(second);
+  expect(refitted.calendarPeriod).toBeUndefined();
+  expect(selectChartView(refitted, 0)).toMatchObject({ calendarPeriod: undefined, calendarOpen: 'month' });
+  expect(selectChartView(second, 0).calendarPeriod).toBe('2024-01');
+  expect(refitExplorerCalendars(second, true).calendarPeriod).toBe('2024');
+  expect(refitExplorerCalendars(refitted)).toBe(refitted);
 });
 
 it('round-trips independent Calendar breakdowns in normal and alternate Explorer views', () => {
@@ -326,20 +385,22 @@ it('omits Calendar defaults and retains custom choices across activities', () =>
   expect(editExplorer(chart, { calendarBreakdowns: { exports: 'develop_tool' } }).calendarBreakdowns).toBeUndefined();
 });
 
-it('restores saved Calendar breakdowns from both views and rejects invalid imports', () => {
+it('restores saved Calendar openings and breakdowns from both views and rejects invalid imports', () => {
   const current = workspaceWithLegacyDashboard();
   const main = editExplorer(DEFAULT_EXPLORER_CONFIG, {
     chartType: 'calendar', calendarMetric: 'develop', calendarPeriod: '2024-02',
     calendarBreakdowns: { captures: 'focal_length_35mm_bucket', exports: 'keyword' },
     colorScale: 'linear',
   });
-  const config = editExplorer(addChartView(main), { calendarBreakdowns: { develop: 'camera' } });
+  const config = editExplorer(addChartView(main), {
+    calendarPeriod: undefined, calendarOpen: 'year', calendarBreakdowns: { develop: 'camera' },
+  });
   const saved = { ...current.dashboards[0].charts[0], config };
   const workspace = { ...current, dashboards: [{ ...current.dashboards[0], charts: [saved] }] };
   expect(restoreWorkspace(workspace).dashboards[0].charts).toEqual([saved]);
   expect(parseWorkspaceImport(JSON.stringify(workspace), current).dashboards[0].charts).toEqual([saved]);
   for (const patch of [
-    { calendarPeriod: '2024-13' }, { calendarBreakdowns: null }, { calendarBreakdowns: ['camera'] },
+    { calendarPeriod: '2024-13' }, { calendarOpen: 'week' }, { calendarBreakdowns: null }, { calendarBreakdowns: ['camera'] },
     { calendarBreakdowns: { capture: 'country' } }, { calendarBreakdowns: { captures: 'develop_tool' } },
     { calendarBreakdowns: { develop: 'auto' } }, { calendarBreakdowns: { exports: 'lens_projection' } },
   ]) {

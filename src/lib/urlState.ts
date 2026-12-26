@@ -1,7 +1,7 @@
 import type {
   CleanupRules, ColorScaleMode, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey, SavedChart,
 } from '../types/photo';
-import { ACTIVITY_TYPES } from '../types/photo';
+import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
 import { DEVELOP_KPI_KEYS } from './developKpis';
@@ -35,7 +35,7 @@ export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
 // The first entry is the original dashboard and needs no URL parameter.
 const dashboardViews = {
   years: ['overview', 'models', 'brands', 'sensor'],
-  activity: ['overview', 'photos', 'days'],
+  activity: ['overview', 'photos', 'days', 'calendar'],
   lenses: ['gear', 'camera', 'focal', 'year'],
   focal: ['gear', 'total', 'type', 'pick'],
   compensation: ['gear', 'year', 'program', 'metering'],
@@ -222,6 +222,7 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   if (c.chartType === 'calendar') {
     q.set(`${prefix}.activity`, c.calendarMetric ?? 'captures', 'captures');
     if (validCalendarPeriod(c.calendarPeriod)) q.set(`${prefix}.period`, c.calendarPeriod);
+    if (c.calendarOpen && CALENDAR_OPENINGS.includes(c.calendarOpen)) q.set(`${prefix}.open`, c.calendarOpen);
     for (const activity of ACTIVITY_TYPES) {
       const breakdown = c.calendarBreakdowns?.[activity];
       if (validCalendarBreakdown(activity, breakdown)) {
@@ -573,6 +574,8 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     const period = q.one(`${prefix}.period`);
     if (validCalendarPeriod(period)) c.calendarPeriod = period;
     else if (period !== null) q.warning = true;
+    const opening = q.choice(`${prefix}.open`, CALENDAR_OPENINGS, '');
+    if (opening) c.calendarOpen = opening;
     const calendarBreakdowns: NonNullable<ExplorerViewConfig['calendarBreakdowns']> = {};
     const legacy = q.one(`${prefix}.by`);
     if (validCalendarBreakdown(c.calendarMetric, legacy)) calendarBreakdowns[c.calendarMetric] = legacy;

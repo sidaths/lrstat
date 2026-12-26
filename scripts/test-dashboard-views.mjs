@@ -121,6 +121,7 @@ async function recordQueries(page) {
     const explorer = duckdbEngine.queryExplorer.bind(duckdbEngine);
     const heatmap = duckdbEngine.queryExplorerHeatmap.bind(duckdbEngine);
     const table = duckdbEngine.queryExplorerPage.bind(duckdbEngine);
+    const calendar = duckdbEngine.queryActivityCalendar.bind(duckdbEngine);
     window.viewQueries = [];
     duckdbEngine.queryExplorer = (config, ...args) => {
       window.viewQueries.push([`explorer:${config.xDim}`, config.breakdownDim, config.metric]);
@@ -133,6 +134,10 @@ async function recordQueries(page) {
     duckdbEngine.queryExplorerPage = (config, ...args) => {
       window.viewQueries.push([`table:${config.xDim}`, config.breakdownDim, config.metric]);
       return table(config, ...args);
+    };
+    duckdbEngine.queryActivityCalendar = (activity, ...args) => {
+      window.viewQueries.push([`calendar:${activity}`]);
+      return calendar(activity, ...args);
     };
   });
   return () => page.evaluate(() => window.viewQueries.splice(0));
@@ -148,8 +153,9 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   await checkHeader(card(page, models), { scale: true });
   const queries = await recordQueries(page);
 
-  const days = viewButton(card(page, activity), 'Shooting days');
+  const days = viewButton(card(page, activity), 'Days');
   await days.click();
+  await waitForPressed(days);
   await waitForChart(page, activity);
   assert.deepEqual(await queries(), [['heatmap:year', 'month', 'distinct_days']]);
 
@@ -174,8 +180,222 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   await waitForPressed(days);
 
   await button(card(page, activity), `Open ${activity} in Chart Explorer`).click();
-  await waitForExplorerView(page, ['Photos', 'Shooting days'], 'Shooting days');
+  await waitForExplorerView(page, ['Photos', 'Days', 'Calendar'], 'Days');
   assert.equal(hashParams(page).get('e.m'), 'distinct_days');
+});
+
+test('Overview Calendar fits the active captures and keeps the panel, export and Explorer handoff', async t => {
+  const page = await openSample(t, 'overview', { timezoneId: 'America/Los_Angeles' });
+  await page.clock.setFixedTime(new Date('2030-03-01T00:30:00Z'));
+  const heatmapTitle = 'Shooting Activity: Year × Month';
+  const title = 'Activity Calendar';
+  const heatmap = card(page, heatmapTitle);
+  const activity = card(page, title);
+  await waitForChart(page, heatmapTitle);
+  const heatmapHeight = (await heatmap.locator('.chart-host').boundingBox()).height;
+  const queries = await recordQueries(page);
+  const calendar = viewButton(activity, 'Calendar');
+  await viewButton(heatmap, 'Calendar').press('Enter');
+  await waitForPressed(calendar.and(page.locator(':focus')));
+  assert.equal(hashParams(page).get('v.activity'), 'calendar');
+  const period = activity.locator('.activity-calendar-path [aria-current="true"]');
+  await period.and(page.getByRole('heading', { name: 'Decades' })).waitFor();
+  const decades = activity.locator('.activity-calendar-decades button');
+  await decades.first().waitFor();
+  assert.deepEqual(new Set((await queries()).flat()), new Set(['calendar:captures']));
+  assert.equal(await decades.count(), 2);
+
+  await decades.last().click();
+  await period.and(page.getByRole('heading', { name: '2020s' })).waitFor();
+  await button(activity, 'Previous calendar period').click();
+  await period.and(page.getByRole('heading', { name: '2010s' })).waitFor();
+  await button(activity, 'Next calendar period').click();
+  await period.and(page.getByRole('heading', { name: '2020s' })).waitFor();
+  await page.goBack();
+  await waitForPressed(viewButton(heatmap, 'Photos'));
+  await page.goForward();
+  await waitForPressed(calendar);
+  await page.reload();
+  await period.and(page.getByRole('heading', { name: 'Decades' })).waitFor();
+  await activity.locator('.activity-calendar-plot').waitFor();
+
+  const cadence = card(page, 'Shooting Cadence by Hour of Day');
+  for (const width of [1540, 1280, 615, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('.activity-calendar-card');
+      const header = panel?.querySelector('.card-header');
+      const plot = panel?.querySelector('.activity-calendar-plot');
+      return header && plot && document.documentElement.scrollWidth <= window.innerWidth &&
+        [panel, header, plot].every(el => el.scrollWidth <= el.clientWidth + 1);
+    });
+    assert.equal((await activity.locator('.activity-calendar-body').boundingBox()).height, heatmapHeight);
+    if (width >= 1280) {
+      const calendarBox = await activity.boundingBox();
+      const cadenceBox = await cadence.boundingBox();
+      assert.ok(calendarBox.x < cadenceBox.x);
+      assert.equal(calendarBox.y, cadenceBox.y);
+      assert.equal(calendarBox.height, cadenceBox.height, `Side-by-side card heights at ${width}px`);
+    }
+    const group = activity.getByRole('group', { name: 'Activity', exact: true });
+    assert.deepEqual(await group.getByRole('button').allTextContents(), ['Captures', 'Edits', 'Exports']);
+    const measureBounds = await group.boundingBox();
+    const viewsBounds = await activity.locator('.chart-view-switch').boundingBox();
+    assert.ok(
+      measureBounds.y + measureBounds.height <= viewsBounds.y
+      || (measureBounds.x + measureBounds.width <= viewsBounds.x && viewsBounds.y < measureBounds.y + measureBounds.height),
+      `Activity measures come before the panel views at ${width}px`,
+    );
+  }
+
+  await button(activity, 'Latest').click();
+  await activity.locator('.activity-calendar-days button strong').first().waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(activity, 'Download calendar totals as CSV').click(),
+  ]);
+  const selectedMonth = download.suggestedFilename().match(/^lrstat-calendar-captures-(\d{4}-\d{2})\.csv$/)?.[1];
+  assert.ok(selectedMonth);
+  assert.match(await readFile(await download.path(), 'utf8'), /,Captures,\d+,day,camera-local/);
+  const [png] = await Promise.all([
+    page.waitForEvent('download'), button(activity, `Save ${title} screenshot as PNG`).click(),
+  ]);
+  assert.equal(png.suggestedFilename(), `lrstat-calendar-captures-${selectedMonth}.png`);
+  assert.equal((await readFile(await png.path())).subarray(1, 4).toString(), 'PNG');
+
+  await button(activity, `Open ${title} in Chart Explorer`).click();
+  await waitForExplorerView(page, ['Photos', 'Days', 'Calendar'], 'Calendar');
+  assert.equal(hashParams(page).get('e.type'), 'calendar');
+  assert.equal(hashParams(page).get('e.period'), selectedMonth);
+  const preview = card(page, 'Activity Calendar');
+  await preview.locator('.activity-calendar-days button strong').first().waitFor();
+  await page.getByRole('region', { name: 'Save to Dashboard' }).getByLabel('Card title').fill(title);
+  await saveFirstChart(page, 'Activity Calendar');
+  await openDashboard(page, 'My charts');
+  const saved = card(page, title);
+  await waitForPressed(viewButton(saved, 'Calendar'));
+  await saved.locator('.activity-calendar-days button strong').first().waitFor();
+  const savedBody = saved.locator('.activity-calendar-body');
+  const panelHeight = (await saved.boundingBox()).height;
+  await saved.getByRole('button', { name: /, No recorded activity$/ }).first().click();
+  await saved.getByText('No recorded activity in this selection on this day.').waitFor();
+  assert.equal((await saved.boundingBox()).height, panelHeight);
+  const dayHeight = (await savedBody.boundingBox()).height;
+  await viewButton(saved, 'Photos').click();
+  await waitForChart(page, title);
+  assert.equal((await saved.locator('.chart-host').boundingBox()).height, dayHeight);
+});
+
+test('Overview Calendar fills the panel and keeps day sizes and the lower-right key across month lengths', async t => {
+  const page = await openSample(t, 'overview?v.activity=calendar');
+  const calendar = card(page, 'Activity Calendar');
+  const path = calendar.getByRole('navigation', { name: 'Calendar periods' });
+  const body = calendar.locator('.activity-calendar-body');
+  const plot = body.locator('.activity-calendar-plot');
+  const days = plot.locator('.activity-calendar-days button');
+  const key = calendar.getByRole('group', { name: /^Colour scale from zero to / });
+  const ramp = key.locator('.activity-calendar-ramp');
+  const choose = name => plot.getByRole('button', { name: new RegExp(`^${name},`) }).click();
+
+  await plot.waitFor();
+  const decades = button(path, 'Decades');
+  if (await decades.count()) await decades.click();
+  await choose('2020s');
+
+  const widths = [1540, 1280, 320];
+  const panelHeights = new Map();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    panelHeights.set(width, (await calendar.boundingBox()).height);
+  }
+  const sizes = new Map();
+  const checkMonth = async ({ weeks, dayCount, hasKey = true } = {}) => {
+    await days.first().waitFor();
+    await page.mouse.move(0, 0);
+    if (dayCount) assert.equal(await days.count(), dayCount);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 844 });
+      const layout = await body.evaluate(body => {
+        const panel = body.closest('section.card').getBoundingClientRect();
+        const bounds = body.getBoundingClientRect();
+        const grid = body.querySelector('.activity-calendar-days').getBoundingClientRect();
+        const cells = [...body.querySelectorAll('.activity-calendar-days button')].map(day => day.getBoundingClientRect());
+        const [first] = cells;
+        const last = cells.at(-1);
+        const key = body.querySelector('.activity-calendar-key');
+        const ramp = key?.querySelector('.activity-calendar-ramp').getBoundingClientRect();
+        const keyParts = key && Array.from(key.children, part => part.getBoundingClientRect());
+        const inside = rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+          && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
+        const sharesRow = (a, b) => a.top < b.bottom && b.top < a.bottom;
+        return {
+          panelHeight: panel.height,
+          gridBottomGap: panel.bottom - grid.bottom,
+          lastDayBottomGap: panel.bottom - last.bottom,
+          keyBottomGap: ramp && panel.bottom - ramp.bottom,
+          rows: new Set(cells.map(cell => cell.top)).size,
+          size: [first.width, first.height],
+          daysFit: cells.every(cell => inside(cell) && Math.abs(cell.width - first.width) < 1
+            && Math.abs(cell.height - first.height) < 1),
+          viewportFits: document.documentElement.scrollWidth <= innerWidth,
+          keyFits: keyParts?.every(part => part.width > 0 && inside(part)),
+          keyAtLowerRight: ramp && keyParts.at(-1).right >= grid.right - first.width / 2
+            && ramp.bottom > grid.bottom - first.height && ramp.bottom <= grid.bottom + 1,
+          keySharesLastRow: ramp && sharesRow(ramp, last),
+          keyOverlapsDay: keyParts?.some(part => cells.some(cell =>
+            part.left < cell.right && cell.left < part.right && sharesRow(part, cell))),
+        };
+      });
+      const context = `${weeks ? `${weeks} weeks` : 'Empty month'} at ${width}px`;
+      assert.equal(layout.panelHeight, panelHeights.get(width), context);
+      const bottomGap = width === 320 ? 17 : 12;
+      assert.ok(layout.gridBottomGap >= 0 && layout.gridBottomGap <= bottomGap,
+        `The grid leaves ${layout.gridBottomGap}px below it at ${context}`);
+      if (weeks === 6) assert.ok(layout.lastDayBottomGap <= bottomGap + 2,
+        `The sixth week leaves ${layout.lastDayBottomGap}px below it at ${context}`);
+      if (weeks) assert.equal(layout.rows, weeks, context);
+      assert.ok(layout.daysFit && layout.viewportFits, `All days fit at ${context}`);
+      if (!sizes.has(width)) sizes.set(width, layout.size);
+      assert.ok(layout.size.every((size, i) => Math.abs(size - sizes.get(width)[i]) < 1),
+        `Day size is consistent at ${context}`);
+      if (hasKey) {
+        assert.ok(layout.keyFits && layout.keyAtLowerRight, `The whole key fits at the lower right at ${context}`);
+        assert.ok(layout.keyBottomGap <= 32, `The key leaves ${layout.keyBottomGap}px below it at ${context}`);
+        assert.equal(layout.keyOverlapsDay, false, context);
+        if (weeks === 6) assert.ok(layout.keySharesLastRow, `The key shares the last row at ${width}px`);
+      }
+    }
+  };
+
+  await choose('2021');
+  await choose('February 2021');
+  await checkMonth({ weeks: 4, dayCount: 28 });
+  await button(path, '2020s').click();
+  await choose('2024');
+  await choose('January 2024');
+  await checkMonth({ weeks: 5, dayCount: 31 });
+  await button(path, '2024').click();
+  await choose('December 2024');
+  await checkMonth({ weeks: 6, dayCount: 31 });
+
+  const lastDate = 'Tuesday, December 31, 2024';
+  const lastDay = days.last();
+  assert.ok((await lastDay.getAttribute('aria-label')).startsWith(`${lastDate},`));
+  await lastDay.hover();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.getByText(lastDate, { exact: true }).waitFor();
+  const peak = (await key.innerText()).trim().split(/\s+/).at(-1);
+  const rampSize = await ramp.boundingBox();
+  await ramp.hover({ position: { x: rampSize.width - 1, y: rampSize.height / 2 } });
+  await tooltip.waitFor({ state: 'hidden' });
+  const highlighted = calendar.locator('.activity-calendar-days [data-highlighted="true"] strong');
+  await highlighted.first().waitFor();
+  assert.ok((await highlighted.allTextContents()).includes(peak), 'Hovering the high end highlights a peak day');
+
+  await button(calendar, 'Latest').click();
+  await button(calendar, 'Next calendar period').click();
+  await calendar.locator('.activity-calendar-summary').getByText('0 photos', { exact: true }).waitFor();
+  await key.waitFor({ state: 'hidden' });
+  await checkMonth({ hasKey: false });
 });
 
 test('dashboard controls wrap before a title is squeezed and stay above the subtitle', async t => {
@@ -186,10 +406,7 @@ test('dashboard controls wrap before a title is squeezed and stay above the subt
   for (const width of [768, 615, 390, 320]) {
     await page.setViewportSize({ width, height: 840 });
     await checkHeader(years, { inline: width === 768, scale: width >= 390 });
-    if (width === 615) {
-      // The shorter activity controls still fit beside their title at this width.
-      await checkHeader(card(page, 'Shooting Activity: Year × Month'));
-    }
+    await checkHeader(card(page, 'Shooting Activity: Year × Month'), { inline: width === 768 });
   }
 });
 
@@ -725,4 +942,154 @@ test('Travel column filters fit and accept touch input on phones', async t => {
     await firstCountry.tap();
     await waitForPressed(button(table, name));
   }
+});
+
+async function setCaptureDates(page, range) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator('[data-filter-id="years"] .sfd-trigger').click();
+  const dates = page.getByRole('dialog', { name: 'Dates filter' });
+  await button(dates, 'Type a date or range').click();
+  await dates.getByRole('textbox', { name: 'Date or range' }).fill(range);
+  await button(dates, 'Apply').click();
+  await dates.waitFor({ state: 'hidden' });
+}
+
+test('Overview Calendar refits after Latest when the capture dates change', async t => {
+  const page = await openSample(t, 'overview?v.activity=calendar&country=Italy&y=2024');
+  const calendar = card(page, 'Activity Calendar');
+  await calendar.getByRole('heading', { name: '2024', exact: true }).waitFor();
+  await button(calendar, 'Latest').click();
+  await calendar.getByRole('heading', { name: 'December 2024', exact: true }).waitFor();
+  await setCaptureDates(page, '2024-02-06');
+  await calendar.getByRole('heading', { name: 'Tuesday, February 6, 2024', exact: true }).waitFor();
+  await calendar.getByRole('table', { name: 'Activity by hour' }).waitFor({ state: 'attached' });
+});
+
+test('A saved Calendar preserves pinned capture dates and refits after a country change', async t => {
+  const title = 'Activity Calendar';
+  const page = await openSample(t,
+    'explorer?e.type=calendar&e.period=2024-01-05&country=Italy&d=2024-01-01..2024-01-31');
+  const calendar = card(page, title);
+  const day = calendar.getByRole('heading', { name: 'Friday, January 5, 2024', exact: true });
+  await day.waitFor();
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.locator('summary').click();
+  await save.getByRole('checkbox', { name: /^Dates · / }).check();
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  await setCaptureDates(page, '2024-02-06');
+  await day.waitFor();
+  assert.equal(hashParams(page).get('d'), '2024-02-06');
+
+  await button(calendar, `Open ${title} in Chart Explorer`).click();
+  await day.waitFor();
+  await setCaptureDates(page, '2024-02-07');
+  assert.equal(hashParams(page).get('e.period'), '2024-01-05');
+  await page.goBack();
+  await page.goBack();
+  await day.waitFor();
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await button(page, 'Locations: Italy').click();
+  const locations = page.getByRole('dialog', { name: 'Locations filter' });
+  await button(locations, 'Clear filter').click();
+  await button(locations, 'Apply').click();
+  await calendar.getByRole('heading', { name: 'January 2024', exact: true }).waitFor();
+  assert.equal(hashParams(page).has('country'), false);
+  assert.equal(hashParams(page).get('d'), '2024-02-06');
+  await page.reload();
+  await day.waitFor();
+});
+
+test('Calendar opening follows the selected dates in Explorer and on a saved dashboard', async t => {
+  const page = await openSample(t, 'explorer?e.type=calendar&country=Italy&d=2023-12-30..2024-01-31');
+  const title = 'Activity Calendar';
+  const calendar = card(page, title);
+  const opening = page.getByRole('combobox', { name: 'Open at', exact: true });
+  const period = name => calendar.getByRole('navigation', { name: 'Calendar periods' })
+    .getByRole('heading', { name, exact: true }).and(page.locator('[aria-current="true"]'));
+  const setDates = range => setCaptureDates(page, range);
+
+  // The filter crosses a year boundary, but the matching captures are all in January.
+  await period('January 2024').waitFor();
+  assert.equal(await opening.inputValue(), 'auto');
+  await setDates('2024-01-01..2024-12-31');
+  await period('2024').waitFor();
+  assert.equal(hashParams(page).has('e.period'), false);
+
+  await opening.selectOption({ label: 'Month' });
+  await period('December 2024').waitFor();
+  assert.equal(hashParams(page).get('e.open'), 'month');
+  assert.equal(hashParams(page).has('e.period'), false);
+  await page.reload();
+  await period('December 2024').waitFor();
+  assert.equal(await opening.inputValue(), 'month');
+
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  await period('December 2024').waitFor();
+  await calendar.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().click();
+  await calendar.getByRole('table', { name: 'Activity by hour' }).waitFor({ state: 'attached' });
+  await setDates('2024-02-01..2024-02-10');
+  await period('February 2024').waitFor();
+  await page.reload();
+  await period('February 2024').waitFor();
+  await button(calendar, `Open ${title} in Chart Explorer`).click();
+  await period('February 2024').waitFor();
+  assert.equal(await opening.inputValue(), 'month');
+  assert.equal(hashParams(page).has('e.period'), false);
+
+  await calendar.getByRole('button', { name: /February 6, 2024, .*photo/ }).click();
+  await period('Tuesday, February 6, 2024').waitFor();
+  assert.equal(hashParams(page).get('e.period'), '2024-02-06');
+  assert.equal(hashParams(page).get('e.open'), 'month');
+  await page.reload();
+  await period('Tuesday, February 6, 2024').waitFor();
+  assert.equal(await opening.locator('option:checked').textContent(), 'February 6, 2024');
+  await setDates('2024-01-05');
+  await period('January 2024').waitFor();
+  assert.equal(hashParams(page).has('e.period'), false);
+  assert.equal(await opening.inputValue(), 'month');
+  await page.goBack();
+  await period('Tuesday, February 6, 2024').waitFor();
+  await page.goForward();
+  await period('January 2024').waitFor();
+  await opening.selectOption({ label: 'Auto' });
+  assert.equal(hashParams(page).has('e.period'), false);
+  assert.equal(hashParams(page).has('e.open'), false);
+});
+
+test('Changing a UTC date filter refits a drilled Edits Calendar to matching activity', async t => {
+  const page = await openSample(t, 'explorer?e.type=calendar&e.activity=develop&e.period=2024-01&d=2019-06-20');
+  const calendar = card(page, 'Activity Calendar');
+  await calendar.getByRole('heading', { name: 'January 2024', exact: true }).waitFor();
+  await button(page, 'Edit dates, All dates').click();
+  const dates = page.getByRole('dialog', { name: 'Edit dates (UTC)' });
+  await button(dates, 'Type a date or range').click();
+  await dates.getByRole('textbox', { name: 'Date or range' }).fill('2019-06-01..2019-06-30');
+  await button(dates, 'Apply').click();
+  await calendar.getByRole('heading', { name: 'Saturday, June 22, 2019', exact: true }).waitFor();
+  assert.equal(hashParams(page).get('d'), '2019-06-20');
+  assert.equal(hashParams(page).has('e.period'), false);
+});
+
+test('Calendar Auto opens the selected Edits day on the UTC clock', async t => {
+  const page = await openSample(t,
+    'explorer?e.type=calendar&e.activity=develop&d=2019-06-20&e.from=2019-05-01&e.to=2019-07-01');
+  const calendar = card(page, 'Activity Calendar');
+  await calendar.getByRole('heading', { name: 'Saturday, June 22, 2019', exact: true }).waitFor();
+  await waitForPressed(button(calendar, 'Edits'));
+  const colorScaling = page.getByRole('group', { name: 'Color scaling mode', exact: true });
+  await colorScaling.waitFor({ state: 'hidden' });
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(calendar, 'Download calendar totals as CSV').click(),
+  ]);
+  assert.match(await readFile(await file.path(), 'utf8'),
+    /^2019-06-22T05:00:00Z,Develop Actions,2,hour,UTC,2019-05-01,2019-07-01$/m);
+  await button(calendar, 'Captures').click();
+  await calendar.getByRole('heading', { name: 'Thursday, June 20, 2019', exact: true }).waitFor();
+  assert.equal(hashParams(page).has('e.period'), false);
+  await page.getByRole('combobox', { name: 'Open at', exact: true }).selectOption({ label: 'Month' });
+  await calendar.getByRole('heading', { name: 'June 2019', exact: true }).waitFor();
+  await colorScaling.waitFor({ state: 'visible' });
 });

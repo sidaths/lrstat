@@ -1850,6 +1850,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 16px;
 }
 
+.overview-activity-chart {
+  display: grid;
+}
+
 .col-12 {
   grid-column: span 12;
 }
@@ -4007,6 +4011,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 16px;
 }
 
+.explorer-layout:has(> .explorer-preview .activity-calendar-body[data-calendar-day]) .explorer-color-scaling {
+  display: none;
+}
+
 /* Keep the chart visible while scrolling to its lower settings. */
 @media (min-width: 1021px) and (min-height: 720px) {
   .explorer-preview:not(:has(.explorer-table, .is-fullscreen)) {
@@ -4168,7 +4176,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   font-weight: 600;
 }
 
-.explorer-setting-row > :is(.ssd-box, input) {
+.explorer-setting-row > :is(.ssd-box, .dashboard-select, input) {
   flex: 1 1 155px;
   min-inline-size: 0;
 }

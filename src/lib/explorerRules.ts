@@ -1,6 +1,6 @@
 import type { ActivityType, CalendarBreakdown, ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
-import { ACTIVITY_TYPES } from '../types/photo';
+import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
 import { validActivityRange } from './dateFilters';
 import { selectedDevelopTools } from './developToolSelection';
@@ -237,6 +237,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   if (config.chartType === 'calendar') {
+    const calendarPeriod = validCalendarPeriod(config.calendarPeriod) ? config.calendarPeriod : undefined;
     const calendarBreakdowns: NonNullable<ExplorerChartConfig['calendarBreakdowns']> = {};
     for (const activity of ACTIVITY_TYPES) {
       const breakdown = config.calendarBreakdowns?.[activity];
@@ -251,7 +252,9 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
         ACTIVITY_TYPES.includes(config.calendarMetric) && { calendarMetric: config.calendarMetric }),
       ...(config.calendarMetric && config.calendarMetric !== 'captures' && validActivityRange(config.activityRange)
         && { activityRange: config.activityRange }),
-      ...(validCalendarPeriod(config.calendarPeriod) && { calendarPeriod: config.calendarPeriod }),
+      ...(calendarPeriod && { calendarPeriod }),
+      ...(config.calendarOpen && CALENDAR_OPENINGS.includes(config.calendarOpen) &&
+        { calendarOpen: config.calendarOpen }),
       ...(Object.keys(calendarBreakdowns).length > 0 && { calendarBreakdowns }),
       ...(config.colorScale === 'linear' && { colorScale: config.colorScale }),
       ...(config.viewSwitch && { viewSwitch: config.viewSwitch }),
@@ -265,6 +268,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   if (next.chartType !== 'world_map' && next.colorScale === 'log') delete next.colorScale;
   if (!isActivityMetric(next.metric) || !validActivityRange(next.activityRange)) delete next.activityRange;
   delete next.calendarMetric;
+  delete next.calendarOpen;
   delete next.calendarPeriod;
   delete next.calendarBreakdowns;
   const tools = next.metric === 'develop_actions' ? selectedDevelopTools(next) : [];
@@ -358,6 +362,11 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (config.chartType === 'calendar' && updated.chartType === 'calendar' &&
+      config.calendarMetric === updated.calendarMetric &&
+      (config.activityRange?.from !== updated.activityRange?.from || config.activityRange?.to !== updated.activityRange?.to)) {
+    delete updated.calendarPeriod;
+  }
   if (config.chartType !== 'calendar' && updated.chartType === 'calendar') {
     updated.calendarMetric ??= eventType(config.metric);
   } else if (config.chartType === 'calendar' && updated.chartType !== 'calendar' && !patch.metric) {

@@ -33,7 +33,8 @@ const ACTIVITY_CONFIG: ExplorerViewConfig = {
 export function activityViews(media: Media) {
   return [
     { label: MEDIA_NOUNS[media], config: ACTIVITY_CONFIG },
-    { label: 'Shooting days', config: { ...ACTIVITY_CONFIG, metric: 'distinct_days' } },
+    { label: 'Days', config: { ...ACTIVITY_CONFIG, metric: 'distinct_days' } },
+    { label: 'Calendar', config: { ...ACTIVITY_CONFIG, chartType: 'calendar' } },
   ] satisfies DashboardChartView[];
 }
 

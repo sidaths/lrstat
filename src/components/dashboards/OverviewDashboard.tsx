@@ -1,5 +1,5 @@
 import { toggleYearFilter } from '../../lib/dateFilters';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, startTransition, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { ExplorerChartConfig } from '../../types/photo';
 import {
@@ -18,7 +18,7 @@ import {
 import { ChartTable } from '../ChartTable';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
-import { PanelCard } from '../PanelCard';
+import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import { activityViews, yearViews } from './dashboardChartViews';
@@ -29,6 +29,11 @@ import type { DashboardProps } from './types';
 import { useDashboardChart } from './useDashboardChart';
 import { useDashboardQuery } from './useDashboardQuery';
 import { KpiDetail, KpiValue } from './DashboardKpi';
+
+const ActivityCalendarCard = lazy(() =>
+  import('../ActivityCalendarCard').then(module => ({ default: module.ActivityCalendarCard }))
+);
+const ACTIVITY_CHART_HEIGHT = 340;
 
 function ParameterAveragesTable({ rows, mediaLabel }: { rows: readonly ParameterAverageRow[]; mediaLabel: string }) {
   const columns: ChartColumn<ParameterAverageRow>[] = [
@@ -142,6 +147,15 @@ export function OverviewDashboard({
     [filters.media, activityActive]
   );
   const activityChart = useDashboardChart(activityConfig, filters, theme);
+  const activityFullscreen = usePanelFullscreen();
+  const isCalendar = activityConfig.chartType === 'calendar';
+  const activityTitle = isCalendar ? 'Activity Calendar' : 'Shooting Activity: Year × Month';
+  const activitySwitch = (
+    <ChartViewSwitch
+      config={activityConfig} ariaLabel="Shooting activity view"
+      onSelect={index => startTransition(() => onSelectView?.('activity', index))}
+    />
+  );
 
   const hours = useDashboardChart(HOUR_CONFIG, filters, theme, { fillClockHours: true });
   const ratings = useRatingsDistribution({ filters, theme }, excludeUnrated);
@@ -311,27 +325,39 @@ export function OverviewDashboard({
           onAddToDashboard={onAddToDashboard?.(yearConfig)}
         />
 
-        <EChartCard
-          className="col-6"
-          title="Shooting Activity: Year × Month"
-          subtitle={activityConfig.metric === 'distinct_days'
-            ? 'Distinct local capture dates per month · click a cell to filter year'
-            : 'Monthly cadence across years · click a cell to filter year'}
-          option={activityChart.option}
-          height={340}
-          loading={activityChart.loading}
-          emptyMessage={activityChart.issue ??
-            (!activityChart.loading && activityChart.heatCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined)}
-          headerRight={
-            <ChartViewSwitch
-              config={activityConfig} ariaLabel="Shooting activity measure"
-              onSelect={index => onSelectView?.('activity', index)}
-            />
-          }
-          onPointClick={handleHeatmapClick}
-          onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
-          onAddToDashboard={onAddToDashboard?.(activityConfig)}
-        />
+        <div className="col-6 overview-activity-chart" data-chart-view-owner>
+          <Suspense fallback={
+            <EChartCard title={activityTitle} fullscreen={activityFullscreen} headerRight={activitySwitch}
+              height={ACTIVITY_CHART_HEIGHT} option={{}} emptyMessage="Loading activity…" />
+          }>
+            {isCalendar ? (
+              <ActivityCalendarCard
+                title={activityTitle} config={activityConfig} filters={filters} theme={theme}
+                fullscreen={activityFullscreen} headerRight={activitySwitch} height={ACTIVITY_CHART_HEIGHT}
+                onCrossFilter={onCrossFilter}
+                onOpenInExplorer={change => onOpenInExplorer({ ...activityConfig, ...change })}
+                onAddToDashboard={onAddToDashboard && ((change, title, trigger) =>
+                  onAddToDashboard({ ...activityConfig, ...change })(title, trigger))}
+              />
+            ) : (
+              <EChartCard
+                title={activityTitle} fullscreen={activityFullscreen}
+                subtitle={activityConfig.metric === 'distinct_days'
+                  ? 'Distinct local capture dates per month · click a cell to filter year'
+                  : 'Monthly cadence across years · click a cell to filter year'}
+                option={activityChart.option}
+                height={ACTIVITY_CHART_HEIGHT}
+                loading={activityChart.loading}
+                emptyMessage={activityChart.issue ??
+                  (!activityChart.loading && activityChart.heatCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined)}
+                headerRight={activitySwitch}
+                onPointClick={handleHeatmapClick}
+                onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
+                onAddToDashboard={onAddToDashboard?.(activityConfig)}
+              />
+            )}
+          </Suspense>
+        </div>
 
         <EChartCard
           className="col-6"

@@ -1,4 +1,4 @@
-import type { CalendarBreakdown, ActivityType } from '../types/photo';
+import type { ActivityType, CalendarBreakdown, CalendarOpening } from '../types/photo';
 import { formatIsoYear, parseIsoDate } from './dateFilters';
 
 export interface CalendarRow {
@@ -56,6 +56,19 @@ export function calendarPeriodPath(period: string) {
   return ['all', calendarDecade(period), ...[4, 7, 10].filter(n => n <= period.length).map(n => period.slice(0, n))];
 }
 
+export function calendarOpeningPeriod(open: CalendarOpening | undefined, first?: string, last?: string, today?: string) {
+  if (open === 'all') return 'all';
+  if (open) {
+    const anchor = last ?? today;
+    if (!anchor) return 'all';
+    if (open === 'decade') return calendarDecade(anchor);
+    return anchor.slice(0, { year: 4, month: 7, day: 10 }[open]);
+  }
+  if (!first || !last) return 'all';
+  const firstPath = calendarPeriodPath(first);
+  return calendarPeriodPath(last).reverse().find(period => firstPath.includes(period)) ?? 'all';
+}
+
 const monthFormats = {
   full: new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' }),
   short: new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' }),
@@ -111,6 +124,7 @@ export function indexCalendarDays(rows: readonly CalendarRow[]) {
   const totals = new Map<string, CalendarTotal>();
   let first: string | undefined;
   let last: string | undefined;
+  let firstSelected: string | undefined;
   let latestSelected: string | undefined;
   let missing = 0;
   for (const { date, count, catalog_count } of rows) {
@@ -121,7 +135,10 @@ export function indexCalendarDays(rows: readonly CalendarRow[]) {
     if (!parseIsoDate(date)) continue;
     first ??= date;
     last = date;
-    if (count > 0) latestSelected = date;
+    if (count > 0) {
+      firstSelected ??= date;
+      latestSelected = date;
+    }
     for (const period of calendarPeriodPath(date)) {
       const total = totals.get(period) ?? { count: 0, catalogCount: 0, activeDays: 0 };
       total.count += count;
@@ -130,7 +147,7 @@ export function indexCalendarDays(rows: readonly CalendarRow[]) {
       totals.set(period, total);
     }
   }
-  return { totals, first, last, latestSelected, missing };
+  return { totals, first, last, firstSelected, latestSelected, missing };
 }
 
 export function calendarChildren(period: string, first?: string, last?: string): string[] {

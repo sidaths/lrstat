@@ -33,6 +33,7 @@ describe('Explorer compatibility', () => {
 
   it('hides color scaling on the hourly bar chart', () => {
     expect(render({ chartType: 'calendar', calendarPeriod: '2024-01-01' })).not.toContain('Color scaling mode');
+    expect(render({ chartType: 'calendar', calendarOpen: 'day' })).not.toContain('Color scaling mode');
   });
 
   it('remembers a series percentile when temporarily switching to Top N', () => {

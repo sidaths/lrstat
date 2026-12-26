@@ -12,7 +12,7 @@ import type {
 import { validActivityRange } from './dateFilters';
 import { isActivityMetric } from './metrics';
 import { validCalendarPeriod } from './activityCalendar';
-import { ACTIVITY_TYPES } from '../types/photo';
+import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import {
@@ -101,6 +101,7 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     const activity = ACTIVITY_TYPES.find(candidate => candidate === config.calendarMetric) ?? 'captures';
     if (mode === 'import' &&
         ((config.calendarMetric !== undefined && !ACTIVITY_TYPES.includes(config.calendarMetric)) ||
+         (config.calendarOpen !== undefined && !CALENDAR_OPENINGS.includes(config.calendarOpen)) ||
          (config.calendarPeriod !== undefined && !validCalendarPeriod(config.calendarPeriod)) ||
          !validStoredCalendarBreakdowns(config.calendarBreakdowns) ||
          (legacyBreakdown !== undefined && legacyBreakdown !== 'auto' &&

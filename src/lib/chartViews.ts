@@ -69,6 +69,18 @@ export function selectChartView(config: ExplorerChartConfig, index: number): Exp
   return pack(unpack(config).views, views.labels, index);
 }
 
+export function refitExplorerCalendars(config: ExplorerChartConfig, keepActivePeriod = false): ExplorerChartConfig {
+  function refit<T extends ExplorerViewConfig>(view: T): T {
+    return view.chartType === 'calendar' && view.calendarPeriod ? { ...view, calendarPeriod: undefined } : view;
+  }
+  const active = keepActivePeriod ? config : refit(config);
+  const views = config.viewSwitch;
+  if (!views) return active;
+  const alternates = views.alternates.map(refit);
+  return alternates.some((view, index) => view !== views.alternates[index])
+    ? { ...active, viewSwitch: { ...views, alternates } } : active;
+}
+
 export function renameChartView(config: ExplorerChartConfig, name: string): ExplorerChartConfig {
   const { active, labels, views } = unpack(config);
   const names = labels.map((label, index) => index === active ? name : label);

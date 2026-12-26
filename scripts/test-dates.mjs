@@ -77,7 +77,7 @@ test('Calendar capture filtering can undo a replacement of relative dates', asyn
     { timezoneId: 'Europe/Rome' }, '2025-07-01T10:00:00Z');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   await card.locator('.activity-calendar-days').waitFor();
-  await card.getByRole('button', { name: 'Filter captures to January 2024' }).click();
+  await card.getByRole('button', { name: 'Filter to January 2024' }).click();
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params().get('d'), '2024-01-01..2024-01-31');
   assert.equal(params().get('d.preset'), null);

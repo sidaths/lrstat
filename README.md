@@ -228,20 +228,11 @@ to see which adjustments you made in 2021 to photos taken in 2020.
   **Edit Year (UTC)** on X and **Capture Year** on Y. Camera, lens and
   location also describe the [photo behind each action](docs/analytics-semantics.md#explorer-event-types).
 
-Search **Quick Presets** for **Activity Calendar** or select **Calendar**
-under **Chart Settings**. Choose Captures, Develop Actions or Exports.
-Select a day to see individual hours, or use the links
-above the calendar to step back to months, years and decades. Switching
-activity in the chart header keeps the displayed period. **Download calendar
-totals as CSV** exports counts for the period, with the granularity and clock
-in each row. UTC hour timestamps include a `Z` suffix. Use the camera button
-to save the displayed chart as PNG.
+Search **Quick Presets** for **Activity Calendar** or select **Calendar** under **Chart Settings**. Switch between **Captures**, **Edits**, and **Exports**. **Open at** defaults to **Auto**, which fits the matching dates for the active measure into the narrowest calendar period. Choose **Decades** to see the matching decades or choose **Decade**, **Year**, **Month**, or **Day** to open at the latest matching date. **Latest** jumps straight to the latest matching month.
 
-In Captures, use **Filter captures to** beside the calendar to apply the named
-period to the catalog. The button names the filter it will clear. If an
-existing date filter is changed, **Undo capture date change** restores it.
-Global date filters select items by capture date even when viewing edits and
-exports. Activity date ranges use UTC.
+Select a day to see individual hours or use the period links to browse months, years, and decades. Links and saved charts from Explorer open to the period you were browsing. When the calendar's filters change, it returns to **Auto** or the resolution you chose under **Open at**. **Download calendar totals as CSV** exports counts for the displayed period, with the granularity and clock in each row. UTC hour timestamps include a `Z` suffix. Use the camera button to save the displayed chart as PNG.
+
+In Captures, use the **Filter to** funnel beside the period links to apply that period to the catalog and keep it open. Select the active funnel to clear the filter. If you replace an existing date filter, use **Undo capture date change** beside the funnel to restore it. The calendar refits when you clear or undo. Global date filters select items by capture date even when viewing edits and exports. Activity date ranges use UTC.
 
 Calendar grids use the same color scale as a 2D heatmap. **Adaptive**
 makes quieter days easier to distinguish when a few days dominate. Choose
@@ -275,10 +266,7 @@ by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by
 Capture Year** and **Median File Size by Extension**. The Develop preset
 also compares estimated edit times using three maximum gaps between actions.
 
-The compass on a dashboard opens the whole panel in Explorer with the
-current view selected. Try **Shooting days** on Overview to distinguish
-an active month from a single high-volume shoot, or compare how a lens
-was used across cameras, actual focal ranges and years on Gear.
+The compass on a dashboard opens the whole panel in Explorer with the current view selected. On Overview, use **Days** to count distinct capture dates by month or **Calendar** to inspect individual dates. On Gear, compare how a lens was used across cameras, actual focal ranges and years.
 
 Choose **World Photo Coverage** for two map views. **Countries** includes
 named countries even when photos have no coordinates. **Clusters** counts

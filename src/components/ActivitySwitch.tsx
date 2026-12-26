@@ -17,7 +17,7 @@ export function ActivitySwitch({ value, available, onChange }: Props) {
             disabled={key !== value && !available[key]}
             title={available[key] ? activity.hint : 'Reimport the catalog to include dated activity'}
             onClick={() => key !== value && onChange(key)}>
-            {activity.label}
+            {key === 'develop' ? 'Edits' : activity.label}
           </button>
         );
       })}

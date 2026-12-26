@@ -634,13 +634,14 @@ test('a cold link to Explorer loads the calendar renderer and exports its chart'
   const { page, blocked } = await localPage(t);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(origin + '/#/explorer?sample=1&e.type=calendar');
+  await page.goto(origin + '/#/explorer?sample=1&e.type=calendar&e.period=2024-12');
   const calendar = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  await calendar.locator('.activity-calendar-month canvas').first().waitFor();
+  await calendar.locator('.activity-calendar-days button strong').first().waitFor();
   const [png] = await Promise.all([
     page.waitForEvent('download'),
     calendar.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' }).click(),
   ]);
+  assert.equal(png.suggestedFilename(), 'lrstat-calendar-captures-2024-12.png');
   assert.ok((await readFile(await png.path())).length > 5000);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);
