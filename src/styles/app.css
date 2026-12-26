@@ -43,10 +43,14 @@
 }
 
 .app-header {
+  container: header / inline-size;
+  --header-inline-padding: clamp(12px, min(calc(3.2vw - 8.5px), calc(4vh - 8px)), 20px);
   position: relative;
   z-index: 20;
   background: transparent;
-  padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+  padding-inline:
+    max(var(--header-inline-padding), env(safe-area-inset-left))
+    max(var(--header-inline-padding), env(safe-area-inset-right));
   padding-block: max(10px, env(safe-area-inset-top)) 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -160,112 +164,17 @@
   border-color: var(--border-subtle);
 }
 
-.main-nav {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px;
-  min-inline-size: 0;
-  justify-self: center;
-}
-
-.nav-tab {
-  text-decoration: none;
-  display: inline-grid;
-  grid-template-columns: auto 0fr;
-  align-items: center;
-  gap: 0;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  flex-shrink: 0;
-  transition:
-    grid-template-columns 0.2s ease,
-    gap 0.2s ease,
-    padding 0.2s ease,
-    background-color 0.15s ease,
-    color 0.15s ease;
-}
-
-.nav-tab-icon {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cleanup-dot {
-  position: absolute;
-  inset-block-start: -4px;
-  inset-inline-end: -5px;
-  inline-size: 8px;
-  block-size: 8px;
-  border: 1px solid var(--bg-surface);
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-.nav-tab-label {
-  overflow: hidden;
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity 0.16s ease;
-}
-
-.nav-tab:focus-visible {
-  grid-template-columns: auto 1fr;
-  gap: 7px;
-  padding-inline: 11px;
-  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
-  color: var(--text-primary);
-}
-
-.nav-tab:focus-visible .nav-tab-label {
-  opacity: 1;
-}
-
-@media (hover: hover) {
-  .nav-tab:hover {
-    grid-template-columns: auto 1fr;
-    gap: 7px;
-    padding-inline: 11px;
-    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
-    color: var(--text-primary);
-  }
-
-  .nav-tab:hover .nav-tab-label {
-    opacity: 1;
-  }
-}
-
-.nav-tab[aria-current='page'] {
-  grid-template-columns: auto 1fr;
-  gap: 7px;
-  padding-inline: 11px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: var(--accent-border);
-}
-
-.nav-tab[aria-current='page'] .nav-tab-label {
-  opacity: 1;
-}
-
 .header-actions {
   justify-self: end;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: clamp(2px, calc(1.6cqi - 4.5px), 8px);
   flex-shrink: 0;
 }
 
 .header-actions .btn-icon {
-  inline-size: 36px;
+  inline-size: clamp(32px, calc(2cqi + 23.5px), 36px);
   block-size: 32px;
   padding: 0;
   background: transparent;
@@ -294,6 +203,33 @@
   background: var(--accent-hover);
   border-color: var(--accent-hover);
   color: var(--text-on-accent);
+}
+
+.header-actions .header-view-link {
+  position: relative;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.header-actions .header-view-link:is(:hover, :focus-visible) {
+  color: var(--text-primary);
+}
+
+.header-actions .btn-icon.header-view-link[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.header-view-link .cleanup-dot {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 5px;
+  inline-size: 8px;
+  block-size: 8px;
+  border: 1px solid var(--bg-surface);
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .header-menu-wrap {
@@ -385,102 +321,6 @@ a.header-menu-item:is(:hover, :focus-visible) {
 .header-menu-check {
   margin-inline-start: auto;
   flex-shrink: 0;
-}
-
-/* Leave room for the active tab and a second label on hover or focus. */
-@media (max-width: 900px) {
-  .app-header {
-    container: header / inline-size;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-  }
-
-  .app-header.is-empty {
-    justify-content: flex-end;
-  }
-
-  .brand {
-    inline-size: auto;
-    flex: 1;
-  }
-
-  .main-nav {
-    order: 3;
-    flex-basis: 100%;
-    justify-content: safe center;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    max-inline-size: 100%;
-    scrollbar-width: none;
-    gap: 2px;
-  }
-
-  .main-nav::-webkit-scrollbar {
-    display: none;
-  }
-
-  .nav-tab {
-    padding: 6px 8px;
-  }
-
-  .nav-tab[aria-current='page'] {
-    padding-inline: 10px;
-    gap: 5px;
-  }
-}
-
-/* Use the space inside the header, after safe areas and scrollbars.
-   Eight tabs, seven gaps and one fixed label need 356px. Keeping that
-   label width constant preserves the hit area as the pointer moves. */
-@container header (356px <= width < 446px) {
-  .main-nav .nav-tab {
-    --nav-label-open: 0;
-    grid-template-columns: auto calc(65px * var(--nav-label-open));
-    gap: calc(5px * var(--nav-label-open));
-    padding-inline: 8px;
-    transition: none;
-  }
-
-  .main-nav .nav-tab-label {
-    transition: none;
-  }
-
-  .main-nav .nav-tab[aria-current='page'],
-  .main-nav .nav-tab:focus-visible {
-    --nav-label-open: 1;
-  }
-
-  .main-nav:has(.nav-tab:focus-visible) .nav-tab[aria-current='page']:not(:focus-visible) {
-    --nav-label-open: 0;
-  }
-
-  @media (hover: hover) {
-    .main-nav:not(:has(.nav-tab:focus-visible)) .nav-tab:hover {
-      --nav-label-open: 1;
-    }
-
-    .main-nav:not(:has(.nav-tab:focus-visible)):has(.nav-tab:hover) .nav-tab[aria-current='page']:not(:hover) {
-      --nav-label-open: 0;
-    }
-  }
-}
-
-@container header (width < 356px) {
-  .header-actions {
-    gap: 4px;
-  }
-
-  .main-nav .nav-tab {
-    grid-template-columns: auto 0fr;
-    gap: 0;
-    padding-inline: 7px;
-    transition: none;
-  }
-
-  .main-nav .nav-tab-label {
-    display: none;
-  }
 }
 
 .btn {
@@ -4876,7 +4716,6 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 @media (max-width: 640px), (max-height: 500px) {
   .app-header {
-    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
     padding-block: max(8px, env(safe-area-inset-top)) 8px;
   }
 

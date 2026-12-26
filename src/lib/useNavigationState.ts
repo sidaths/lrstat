@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SavedChart } from '../types/photo';
+import type { Dashboard, DashboardNavigation, SavedChart } from '../types/photo';
+import { CUSTOM_DASHBOARD_ID, isNamedDashboardId } from './dashboards';
 import { compactGearFilters, type GearBrands } from './gearBrands';
 import {
-  createNavigation, dashboardKeys, explorerPanelKey, filterKey, formatHash, parseUrlState, TAB_TITLES,
+  createNavigation, dashboardKeys, explorerPanelKey, filterKey, formatHash, parseUrlState,
   type ActiveTab, type NavigationState,
 } from './urlState';
 
 const historyHashOptions = { markUnavailable: true };
 
-function href(state: NavigationState) {
+function href(state: NavigationState, explicitOverview = false) {
   const url = new URL(window.location.href);
-  url.hash = formatHash(state, historyHashOptions);
+  url.hash = formatHash(state, { ...historyHashOptions, explicitOverview });
   return url.href;
 }
 
@@ -46,16 +47,33 @@ function restore(previous: NavigationState, incoming: NavigationState): Navigati
 type Patch = Partial<NavigationState> | ((state: NavigationState) => Partial<NavigationState>);
 const INVALID_LINK = 'Some link settings were invalid or unsupported. Check the filters and chart before using these results.';
 const CHANGED_CATALOG = 'This history entry used a different catalog. Its filters now apply to the current catalog.';
+const MISSING_DASHBOARD = 'This dashboard is no longer available in this workspace. Your home dashboard is open.';
+
+interface DashboardRoutes {
+  home: ActiveTab;
+  boardIds: ReadonlySet<string>;
+  ready: boolean;
+}
+
+function resolvePage(tab: ActiveTab, routes: DashboardRoutes, useHome = false): ActiveTab {
+  if (useHome) return routes.home;
+  const isBoard = tab === CUSTOM_DASHBOARD_ID || isNamedDashboardId(tab);
+  return isBoard && routes.ready && !routes.boardIds.has(tab) ? routes.home : tab;
+}
 
 export function useNavigationState(source: { readonly gearBrands: GearBrands }) {
-  const [{ state: initial, warning }] = useState(() => parseUrlState(location.hash));
+  const [{ state: initial, warning, explicitPage }] = useState(() => parseUrlState(location.hash));
   const [state, setState] = useState(initial);
   // Explorer unmounts on a visit to another dashboard. Remember the
   // original panel for the same lifetime as the editable configuration.
-  const [explorerBase, setExplorerBase] = useState(() => explorerPanelKey(initial.explorer));
+  const [explorerBase, setExplorerBase] = useState(() => typeof history.state?.draftBase === 'string'
+    ? history.state.draftBase : explorerPanelKey(initial.explorer));
   const [notice, setNotice] = useState(warning ? INVALID_LINK : '');
   const current = useRef(initial);
   const catalog = useRef('');
+  const routes = useRef<DashboardRoutes>({ home: 'overview', boardIds: new Set(), ready: false });
+  const landingRequested = useRef(!explicitPage);
+  const explicitOverview = useRef(explicitPage && initial.tab === 'overview');
 
   // The catalog can change after boot. Resolve membership against its
   // committed cleanup rules before generating any links or history entries.
@@ -67,7 +85,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   function refreshGear() {
     const next = compact(current.current);
     if (next === current.current) return;
-    history.replaceState(history.state, '', href(next));
+    history.replaceState(history.state, '', href(next, explicitOverview.current));
     current.current = next;
     setState(next);
   }
@@ -83,7 +101,9 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     // Edits supply just the new config and keep the original comparison.
     const opening = patch.tab === 'explorer' && patch.explorer !== undefined;
     const key = next.tab === 'explorer' ? explorerPanelKey(next.explorer) : explorerBase;
-    const url = href(next);
+    landingRequested.current = false;
+    if (patch.tab) explicitOverview.current = patch.tab === 'overview';
+    const url = href(next, explicitOverview.current);
     if (url === location.href) {
       if (opening) {
         setExplorerBase(key);
@@ -113,34 +133,58 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   // Called only after the worker and cache have been published. The fingerprint
   // can identify a stale history entry locally but never belongs in a URL.
   const bindCatalog = useCallback((id: string, action: 'restore' | 'first' | 'replace' | 'sample' | 'clear') => {
-    if (action === 'restore' && id && history.state?.lrstat && history.state.lrstat !== id) {
+    const stale = action === 'restore' && id && history.state?.lrstat && history.state.lrstat !== id;
+    if (stale) {
       setNotice(CHANGED_CATALOG);
     }
-    const next = action === 'replace' || action === 'clear'
-      ? createNavigation()
-      : compact({ ...current.current, sample: action === 'sample' });
-    if (action === 'replace' || action === 'clear') {
+    const reset = action === 'replace' || action === 'clear';
+    const next = reset
+      ? { ...createNavigation(), tab: routes.current.home }
+      : compact({
+        ...current.current,
+        sample: action === 'sample',
+      });
+    if (reset) {
+      explicitOverview.current = false;
       setExplorerBase(explorerPanelKey(next.explorer));
       setNotice('');
     }
     catalog.current = id;
-    history.replaceState({ lrstat: id }, '', href(next));
+    history.replaceState({
+      lrstat: id,
+      draftBase: reset || stale ? undefined : history.state?.draftBase,
+    }, '', href(next, explicitOverview.current));
     current.current = next;
     setState(next);
   }, [compact]);
 
-  useEffect(() => {
-    document.title = TAB_TITLES[state.tab] + ' — LRStat';
-  }, [state.tab]);
+  const configureDashboardRoutes = useCallback((
+    dashboards: readonly Dashboard[], { home }: DashboardNavigation, ready: boolean,
+  ) => {
+    const pages = { home: home as ActiveTab, boardIds: new Set(dashboards.map(board => board.id)), ready };
+    routes.current = pages;
+    const previous = current.current;
+    const useHome = landingRequested.current;
+    const tab = resolvePage(previous.tab, pages, useHome);
+    landingRequested.current = false;
+    if (tab === previous.tab) return;
+    if (!useHome) setNotice(MISSING_DASHBOARD);
+    explicitOverview.current = tab === 'overview' && !useHome;
+    const next = { ...previous, tab };
+    history.replaceState({ ...history.state, draftBase: undefined },
+      '', href(next, explicitOverview.current));
+    current.current = next;
+    setState(next);
+  }, []);
 
   useEffect(() => {
-    const initialUrl = href(current.current);
+    const initialUrl = href(current.current, explicitOverview.current);
     if (location.href !== initialUrl) history.replaceState(history.state, '', initialUrl);
     function readLocation(event: Event) {
       // A traversal can emit both events. Two different catalogs can have
       // identical fragments, so check the entry even when the hash is equal.
       const stale = catalog.current && history.state?.lrstat && history.state.lrstat !== catalog.current;
-      if (event.type === 'hashchange' && location.hash === formatHash(current.current, historyHashOptions)) return;
+      if (event.type === 'hashchange' && location.href === href(current.current, explicitOverview.current)) return;
       const incoming = parseUrlState(location.hash);
       if (incoming.state.sample !== current.current.sample) {
         // Crossing the sample boundary needs a different DuckDB session.
@@ -148,15 +192,20 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
         location.reload();
         return;
       }
-      setNotice(incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
-      const next = restore(current.current, compact(incoming.state));
+      const originalTab = incoming.state.tab;
+      const tab = resolvePage(originalTab, routes.current, !incoming.explicitPage);
+      const missing = incoming.explicitPage && tab !== originalTab;
+      setNotice(missing ? MISSING_DASHBOARD : incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
+      landingRequested.current = false;
+      explicitOverview.current = incoming.explicitPage && tab === 'overview';
+      const next = restore(current.current, compact({ ...incoming.state, tab }));
       const draftBase = !stale && typeof history.state?.draftBase === 'string' ? history.state.draftBase : undefined;
       if (next.tab === 'explorer') {
         setExplorerBase(draftBase ?? explorerPanelKey(next.explorer));
       }
       current.current = next;
       setState(next);
-      const canonical = href(next);
+      const canonical = href(next, explicitOverview.current);
       if (location.href !== canonical || !history.state?.lrstat) {
         history.replaceState({ lrstat: catalog.current, draftBase }, '', canonical);
       }
@@ -177,9 +226,9 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
   }
 
   return {
-    state, navigate, bindCatalog, refreshGear, notice, dismissNotice: () => setNotice(''),
+    state, navigate, bindCatalog, refreshGear, configureDashboardRoutes, notice, dismissNotice: () => setNotice(''),
     isExplorerEdited,
     markExplorerSaved,
-    tabHref: (tab: ActiveTab) => href({ ...state, tab }),
+    tabHref: (tab: ActiveTab) => href({ ...state, tab }, true),
   };
 }

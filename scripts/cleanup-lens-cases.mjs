@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { downloadSnapshot } from './browser/catalog-actions.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 
 const reported = 'Sigma 85mm F1.4 DG HSM Art';
@@ -309,9 +310,8 @@ export function registerLensTests({
     const zoom = lines.filter(line => line.includes('"Zoom"'));
     assert.equal(zoom.length, 1);
     assert.equal(Number(zoom[0].split(',')[count]), 2);
-    const snapshotDownload = page.waitForEvent('download');
-    await button(page, /^Download \.lrstat snapshot$/).click();
-    assert.deepEqual(await readFile(await (await snapshotDownload).path()), file.buffer);
+    const snapshotDownload = await downloadSnapshot(page);
+    assert.deepEqual(await readFile(await snapshotDownload.path()), file.buffer);
 
     // A different snapshot and body can vary the capitalization. The saved
     // definition still belongs to this model, independent of the first file.

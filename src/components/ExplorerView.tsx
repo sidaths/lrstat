@@ -70,6 +70,7 @@ interface ExplorerViewProps {
   edited: boolean;
   onLoadPreset: (config: ExplorerChartConfig) => void;
   onChangeConfig: (config: ExplorerChartConfig) => void;
+  destinationName?: string;
   onSaveChart: (chart: SavedChart) => Promise<boolean>;
 }
 
@@ -114,6 +115,7 @@ export function ExplorerView({
   edited,
   onLoadPreset,
   onChangeConfig,
+  destinationName = 'Custom Board',
   onSaveChart,
 }: ExplorerViewProps) {
   const [showTable, setShowTable] = useState(false);
@@ -364,7 +366,7 @@ export function ExplorerView({
     }
     setSaveTitle(current => current === saveTitle ? '' : current);
     setBaseSize({ width: saveWidth, height: saveHeight });
-    setSaveNotice(`Saved "${title}" to Custom Board`);
+    setSaveNotice(`Saved "${title}" to ${destinationName}`);
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
@@ -714,9 +716,9 @@ export function ExplorerView({
 
         {!issue && table && renderDataTable(false)}
 
-        <section className="card explorer-save" aria-label="Save to Custom Board">
+        <section className="card explorer-save" aria-label={`Save to ${destinationName}`}>
           <div className="explorer-panel-header">
-            <h3>Save to Custom Board</h3>
+            <h3>Save to {destinationName}</h3>
             {multiple && views && (
               <span className="explorer-shared">
                 {views.labels.length === 2 ? 'Both' : `All ${views.labels.length}`} views share this title and size.

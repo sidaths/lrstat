@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
+import { downloadSnapshot } from './browser/catalog-actions.mjs';
 import { readBuildVersion } from './build-version.mjs';
 
 const buildVersion = readBuildVersion();
@@ -117,14 +118,13 @@ for (const variant of ['eh', 'mvp']) {
     await checkOverview();
     await source.waitFor();
     assert.ok([...paths].some(path => path.endsWith('/sample.lrstat')));
-    const downloading = page.waitForEvent('download');
-    await button('Download .lrstat snapshot').click();
-    const download = await downloading;
+    const download = await downloadSnapshot(page);
     const buffer = await readFile(await download.path());
     assert.deepEqual(buffer, await readFile('public/sample.lrstat'));
 
     await button('Exit Sample').click();
-    await page.locator('.welcome-actions button').first().click();
+    await button('More actions').click();
+    await page.getByRole('menuitem', { name: /^Import catalog or snapshot/ }).click();
     await page.locator('input[accept*=".lrcat"]').setInputFiles({
       name: download.suggestedFilename(), mimeType: 'application/octet-stream', buffer,
     });
@@ -134,6 +134,27 @@ for (const variant of ['eh', 'mvp']) {
     await checkOverview();
   });
 }
+
+test('the welcome menu switches theme by keyboard before a catalog opens', async t => {
+  const { page, button } = await localPage(t);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto(origin);
+  // Wait for the cache lookup to finish and release the inert header.
+  await button('Try Sample Catalog').waitFor();
+  const more = button('More actions');
+  await more.press('ArrowDown');
+  const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
+  await menu.getByRole('menuitem', { name: /^Import catalog or snapshot/ })
+    .and(page.locator(':focus')).waitFor();
+  assert.equal(await menu.getByRole('menuitem', { name: /^Download \.lrstat/ }).count(), 0);
+  const dark = menu.getByRole('menuitemradio', { name: 'Dark', exact: true });
+  await dark.press('Enter');
+  await page.locator('html[data-theme="dark"]').waitFor();
+  assert.equal(await dark.getAttribute('aria-checked'), 'true');
+  await dark.press('Escape');
+  await more.and(page.locator(':focus')).waitFor();
+});
 
 test('the welcome page defers the catalog controls and analytics code until catalog open', async t => {
   const { page, button, count, paths, unavailable } = await localPage(t);

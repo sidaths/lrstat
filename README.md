@@ -19,7 +19,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Independent pick and 3★ or higher rates by camera model and lens, file formats, virtual copies, keywords, and collections.
   - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions. [Recorded tool usage and estimated edit time](docs/analytics-semantics.md#develop-dashboard-history-views) compare capture years and show how inactivity cutoffs affect time estimates.
-- **Chart Explorer & Custom Board** lets you combine 35+ dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to your board or export PNG images and CSV data.
+- **Chart Explorer and custom dashboards** let you combine dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to named dashboards or export PNG images and CSV data.
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
 - **Live Cleanup Rules:** Normalize noisy camera model names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override crop factors for each camera model—via a live DuckDB `photos_clean` table with no re-ingest required.
@@ -84,11 +84,13 @@ with its sample filters applied. Both world maps open Travel & Map in the
 matching mode. In Clusters, zooming regroups the photos. The full camera
 history opens **Overview** and the editing timeline opens **Develop & AI**.
 The other eight charts open in Chart Explorer, including the two-camera
-comparison. **Try Sample Catalog** opens Overview from a fresh welcome page.
+comparison. **Try Sample Catalog** opens your Home dashboard from the welcome page.
 
 A regular link uses the catalog and workspace in the browser that opens it.
 If the browser has no catalog, import one to continue from the bookmark.
-Custom Board layouts and cleanup rules stay in the local workspace.
+Custom dashboard links use the board's ID and survive renaming and reordering.
+The recipient needs the board in their workspace. Use **Export Workspace**
+and **Load Workspace** to transfer dashboards, layouts and cleanup rules.
 
 Choose a shoot under **Media → Shoots / Folders**. To filter videos by
 extension, choose **Videos only** or **Photos + Videos** and select formats
@@ -108,6 +110,23 @@ In **Dates**, open the calendar and choose a start and end day. Choose
 the same day twice for a single day. Use the arrows to move between months,
 or click the month and year to scroll through years and pick a month.
 **Whole month** selects the displayed month. Choose **Apply** to filter.
+
+### Organise dashboards
+
+Open **More actions → Dashboard Manager** to create a blank dashboard or start
+with **Year in Review**, **Editing Habits**, **Gear Analysis** or
+**Travel Photography**. Pick a capture year under **Dates** for Year in Review.
+Editing Habits tracks recorded Develop actions by edit date and exports by
+export date. Each starter card can be edited in Chart Explorer.
+
+Drag a page by its handle or use **Move up** and **Move down** to reorder
+navigation. Hide pages or make a visible dashboard **Home** to open it when
+you visit the app without a view link. Hidden dashboards remain available
+through the manager and their links. **Restore navigation defaults** shows
+all dashboards in their original order and makes Overview home.
+
+Chart Explorer saves to the last-used dashboard. Upgraded
+workspaces keep their original Custom Board and its existing cards.
 
 For years and decades, click a preset and Shift-click another to select
 the range. Cmd-click on Mac or Ctrl-click elsewhere adds or removes a

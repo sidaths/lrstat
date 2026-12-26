@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { openDashboard } from './browser/dashboard-navigation.mjs';
 
 let browser, server, origin;
 before(async () => {
@@ -358,7 +359,7 @@ test('Travel has independent location views and an exact country table with keyb
   await page.locator('#exp-save-title').fill('Travel location coverage');
   await button(page, 'Save').click();
   await page.getByText('Saved "Travel location coverage" to Custom Board', { exact: true }).waitFor();
-  await page.getByRole('link', { name: 'Custom Board', exact: true }).click();
+  await openDashboard(page, 'Custom Board');
   await page.reload();
   const saved = card(page, 'Travel location coverage');
   await waitForPressed(viewButton(saved, 'Location Names'));
@@ -424,7 +425,7 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.locator('#exp-save-title').fill('Exposure comparison');
   await button(page, 'Save').click();
-  await page.getByRole('link', { name: 'Custom Board', exact: true }).click();
+  await openDashboard(page, 'Custom Board');
   await page.reload();
   const saved = card(page, 'Exposure comparison');
   await button(saved, 'Show underlying data table').click();

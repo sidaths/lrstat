@@ -37,12 +37,14 @@ import type {
 } from '../types/photo';
 
 export interface CustomDashboardViewProps {
+  name?: string;
   charts: SavedChart[];
   filters: GlobalFilters;
   theme: 'dark' | 'light';
   onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string) => void;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
   onEditInExplorer: (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => void;
+  onOpenExplorer?: () => void;
 }
 
 interface SavedChartCardProps {
@@ -272,12 +274,14 @@ function SavedChartCard({
 }
 
 export function CustomDashboardView({
+  name = 'Custom Board',
   charts,
   filters,
   theme,
   onUpdateCharts,
   onEditInExplorer,
   onCrossFilter,
+  onOpenExplorer,
 }: CustomDashboardViewProps) {
   const rows = useMemo(() => packChartsIntoRows(charts), [charts]);
   // Grid row membership changes when a user moves or resizes a card.
@@ -296,11 +300,15 @@ export function CustomDashboardView({
     return (
       <section className="empty-hero" aria-label="Empty custom board">
         <Sparkles size={34} color="var(--accent)" aria-hidden="true" />
-        <h2>Your Custom Board is Empty</h2>
+        <h2>{name}</h2>
+        <p>This dashboard is empty.</p>
         <p>
           Build any chart, heatmap, map, or table in <strong>Chart Explorer</strong> and
           click <strong>Save</strong> to pin it here.
         </p>
+        {onOpenExplorer && (
+          <button type="button" className="btn btn-primary" onClick={onOpenExplorer}>Open Chart Explorer</button>
+        )}
       </section>
     );
   }
@@ -334,6 +342,7 @@ export function CustomDashboardView({
 
   return (
     <div className="custom-board-rows">
+      <h2>{name}</h2>
       {rows.map((row, rowIdx) => {
         const placements = computeRowPlacements(row);
         const rowKey = row.map((c) => c.id).join('|') || String(rowIdx);

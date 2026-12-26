@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { openDashboard } from './browser/dashboard-navigation.mjs';
 
 let server, browser, origin;
 before(async () => {
@@ -44,7 +45,7 @@ async function start(t, path, { hasTouch = false } = {}) {
 const hash = page => new URL(page.url()).hash;
 const link = (page, name) => page.getByRole('link', { name, exact: true });
 const button = (page, name) => page.getByRole('button', { name, exact: true });
-const active = (page, name) => page.locator('.main-nav [aria-current="page"][aria-label="' + name + '"]').waitFor();
+const active = (page, name) => link(page.getByRole('banner'), name).and(page.locator('[aria-current="page"]')).waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
 async function saveToBoard(page, title) {
@@ -257,6 +258,7 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await info.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await copy.and(page.locator(':focus')).waitFor();
+  await menu.getByRole('menuitem', { name: /^Download \.lrstat/ }).waitFor();
   assert.equal(await privacy.getAttribute('href'), 'privacy.html');
   assert.equal(await terms.getAttribute('href'), 'terms.html');
   assert.equal(await signIn.count(), 0);
@@ -525,7 +527,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
   await hours.waitFor();
   await page.getByRole('textbox', { name: 'Card title' }).fill(boardTitle);
   await saveToBoard(page, boardTitle);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await boardCard.waitFor();
   await hours.waitFor();
   await checkMeasure(false);
@@ -754,7 +756,7 @@ test('Explorer Calendar shows selection breakdowns on hover and focus and saves 
   assert.deepEqual(bars.series.map(s => s.name).sort(), countries.sort());
   assert.deepEqual(bars.legend.sort(), countries);
   await saveToBoard(page, 'Activity Calendar');
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await accessible.waitFor({ state: 'attached' });
   assert.deepEqual(await readCalendarBars(card), bars);
   await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
@@ -1040,7 +1042,7 @@ test('Explorer compares selected Develop tools in bars and lines and restores th
   await page.getByLabel('Card title').fill('Selected tools over time');
   await saveToBoard(page, 'Selected tools over time');
   await page.reload();
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await button(page, 'Open Selected tools over time in Chart Explorer').click();
   await page.getByRole('button', { name: 'Develop tools: 3 tools selected' }).waitFor();
   assert.deepEqual(await readExplorerYearSeries(page, 3, 'line'), plot);
@@ -1664,7 +1666,7 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   await selected('100%');
   await page.locator('#exp-save-title').fill('Lens shares');
   await saveToBoard(page, 'Lens shares');
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await button(page, 'Open Lens shares in Chart Explorer').click();
   await selected('100%');
   assert.equal(hash(page), normalized);
@@ -1908,7 +1910,7 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
   await page.locator('#exp-save-title').fill('Camera usage test');
   await saveToBoard(page, 'Camera usage test');
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await page.reload();
   await button(page, 'Open Camera usage test in Chart Explorer').click();
   assert.equal(hash(page), chartHash);
@@ -1981,7 +1983,7 @@ for (const [tab, title, fixedX, fixedY] of [
 
     await page.locator('#exp-save-title').fill('Saved heatmap');
     await saveToBoard(page, 'Saved heatmap');
-    await link(page, 'Custom Board').click();
+    await openDashboard(page, 'Custom Board');
     const card = page.locator('section.card').filter({
       has: page.getByRole('heading', { name: 'Saved heatmap', exact: true }),
     });
@@ -2056,7 +2058,7 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   await chooseMetric('pick_rate');
   assert.equal(await page.locator('#exp-median').count(), 0);
   assert.doesNotMatch(hash(page), /e\.median/);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await expectLine('y', true);
   await button(page, 'Open Monthly exposure in Chart Explorer').click();
   assert.equal(await iso.isChecked(), true);
@@ -2371,90 +2373,214 @@ test('renaming an excluded lens reveals the stale exclusion without changing the
 
 test('compact headers keep the menu, navigation and catalog actions reachable', async t => {
   const page = await start(t, '');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 320, height: 740 });
-  await button(page, 'More actions').click();
-  const menu = await page.getByRole('menu').boundingBox();
-  assert.ok(menu.x >= 0 && menu.x + menu.width <= 320);
+  const header = page.getByRole('banner');
+  const actions = header.locator('.header-actions');
+  const more = button(actions, 'More actions');
+  const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
+  const headerShortcuts = actions.getByRole('button', { name: /^(?:Theme:|Download \.lrstat)/ });
+  assert.equal(await headerShortcuts.count(), 0);
+  await more.click();
+  const menuBox = await menu.boundingBox();
+  assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 320);
+  await menu.getByRole('menuitemradio', { name: 'Dark', exact: true }).waitFor();
+  assert.equal(await menu.getByRole('menuitem', { name: /^Download \.lrstat/ }).count(), 0);
   await page.keyboard.press('Escape');
   await button(page, 'Try Sample Catalog').click();
   await total(page, '3,415');
+  assert.equal(await headerShortcuts.count(), 0);
 
   const nav = page.locator('.main-nav');
-  const labels = nav.locator('.nav-tab-label:visible');
-  const navigationFits = () => page.locator('.app-header').evaluate(header => {
-    const nav = header.querySelector('.main-nav');
-    const actions = header.querySelector('.header-actions').getBoundingClientRect();
-    const box = nav.getBoundingClientRect();
-    return Array.from(nav.children).every(tab => {
-      const rect = tab.getBoundingClientRect();
-      return rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
-        (rect.top >= actions.bottom || rect.right <= actions.left);
-    });
-  });
-
-  const checkTabs = async (width, expected) => {
+  const links = nav.locator('a.nav-tab');
+  const overview = link(nav, 'Overview');
+  const overflow = button(nav, 'More dashboards');
+  const utilities = [link(actions, 'Chart Explorer'), link(actions, 'Cleanup Rules')];
+  const settled = () => nav.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const resize = async width => {
     await page.setViewportSize({ width, height: 844 });
-    await link(page, 'Chart Explorer').hover();
-    await nav.evaluate(async nav => {
-      await Promise.allSettled(nav.getAnimations({ subtree: true }).map(a => a.finished));
-    });
-    assert.ok(await navigationFits(), 'navigation at ' + width);
-    assert.deepEqual(await labels.allTextContents(), expected, 'labels at ' + width);
+    await settled();
   };
-
-  // A stable scrollbar gutter can reduce the body width without changing
-  // documentElement.clientWidth. Exercise both sides of each actual boundary.
-  const gutter = await page.evaluate(() => innerWidth - document.body.getBoundingClientRect().width);
-  const one = 380 + gutter;
-  const two = 470 + gutter;
-  const widths = new Set([320, 380, 390, 414, 469, 470, one - 1, one, two - 1, two, 761, 800, 1024]);
-  for (const width of widths) {
-    await checkTabs(width, width < one ? [] : width < two ? ['Explorer'] : ['Overview', 'Explorer']);
-  }
-
-  // Simulate lost space even with overlay scrollbars. Only the available
-  // header width changes, so a viewport-only breakpoint would still clip.
-  const header = page.locator('.app-header');
-  await header.evaluate(el => { el.style.marginInlineEnd = '15px'; });
-  await checkTabs(one, []);
-  await checkTabs(two, ['Explorer']);
-  await header.evaluate(el => { el.style.marginInlineEnd = ''; });
-
-  await page.setViewportSize({ width: one, height: 844 });
-  await page.mouse.move(1, 1);
-  const tabs = await nav.getByRole('link').all();
-  for (const tab of tabs) {
-    const label = await tab.locator('.nav-tab-label').textContent();
-    const bounds = await tab.boundingBox();
-    for (const x of [bounds.x + 1, bounds.x + bounds.width - 1]) {
-      await page.mouse.move(x, bounds.y + bounds.height / 2);
-      const samples = await nav.evaluate(async nav => {
-        const frames = [];
-        for (let frame = 0; frame < 6; frame += 1) {
-          await new Promise(requestAnimationFrame);
-          const visible = [...nav.querySelectorAll('.nav-tab-label')]
-            .filter(label => label.clientWidth > 0 && getComputedStyle(label).opacity === '1');
-          frames.push(visible.map(label => label.textContent));
-        }
-        return frames;
-      });
-      assert.ok(samples.every(frame => frame.length === 1 && frame[0] === label),
-        `unstable hover at x=${x} for ${label}: ${JSON.stringify(samples)}`);
-      assert.ok(await navigationFits(), 'hover on ' + label);
-      await page.mouse.move(1, 1);
-      assert.deepEqual(await labels.allTextContents(), ['Overview']);
+  const geometry = () => nav.evaluate(element => {
+    const neighbors = ['.brand', '.header-actions'].map(selector =>
+      element.parentElement.querySelector(selector).getBoundingClientRect());
+    const box = element.getBoundingClientRect();
+    const tabs = [...element.querySelectorAll('a.nav-tab, button.dashboard-overflow-trigger')];
+    const stripLeft = tabs[0].getBoundingClientRect().left;
+    const stripRight = tabs.at(-1).getBoundingClientRect().right;
+    const header = element.parentElement.getBoundingClientRect();
+    if (Math.abs((stripLeft + stripRight - header.left - header.right) / 2) > 1) {
+      throw new Error('Dashboard strip is off center at ' + window.innerWidth + 'px');
     }
+    for (const tab of tabs) {
+      const { left, top, right, bottom } = tab.getBoundingClientRect();
+      const overlapsNeighbor = neighbors.some(other =>
+        left < other.right && right > other.left && top < other.bottom && bottom > other.top);
+      if (left < box.left - 1 || right > box.right + 1 || overlapsNeighbor) {
+        throw new Error('Navigation overlaps at ' + window.innerWidth + 'px: ' + tab.getAttribute('aria-label'));
+      }
+    }
+  });
+  const expandsInline = tab => tab.evaluate(el => {
+    const label = el.querySelector('.nav-tab-label');
+    const icon = el.querySelector('.nav-tab-icon').getBoundingClientRect();
+    const tabBox = el.getBoundingClientRect();
+    const labelBox = label.getBoundingClientRect();
+    return getComputedStyle(label).visibility === 'visible' && labelBox.width > 1 &&
+      labelBox.left >= icon.right - 1 && labelBox.right <= tabBox.right + 1 &&
+      labelBox.top >= tabBox.top - 1 && labelBox.bottom <= tabBox.bottom + 1;
+  });
+  const selection = () => overview.evaluate(el => {
+    const style = getComputedStyle(el);
+    return { current: el.getAttribute('aria-current'), color: style.color, fill: style.backgroundColor };
+  });
+  const selected = await selection();
+  assert.equal(selected.current, 'page');
+
+  for (const width of [320, 380, 390, 414, 470, 520, 600, 768, 900, 1024]) {
+    await resize(width);
+    for (const utility of utilities) await utility.waitFor();
+    await page.mouse.move(1, 1);
+    assert.ok(await expandsInline(overview), `The selected dashboard stays expanded at ${width}px`);
+    await geometry();
+    const inactive = links.and(page.locator(':not([aria-current="page"])'));
+    for (const tab of await inactive.all()) {
+      await page.mouse.move(1, 1);
+      const name = await tab.getAttribute('aria-label');
+      const restingWidth = (await tab.boundingBox()).width;
+      assert.equal(await expandsInline(tab), false);
+      await tab.hover();
+      assert.ok(await expandsInline(tab), `Hover expands ${name} at ${width}px`);
+      const caption = await tab.locator('.nav-tab-label').textContent();
+      assert.ok(caption && name.includes(caption), `The inline label identifies ${name}`);
+      assert.ok((await tab.boundingBox()).width > restingWidth + 1, 'The hovered control grows to fit the label');
+      assert.ok(await tab.evaluate(el => el.matches(':hover')), 'The hovered control stays under the pointer');
+      assert.equal(await expandsInline(overview), false, 'Hover collapses the selected label');
+      assert.deepEqual(await selection(), selected, 'The selected dashboard keeps its accent fill');
+      await geometry();
+    }
+    await page.mouse.move(1, 1);
+    assert.ok(await expandsInline(overview), 'The selected label returns when the pointer leaves');
   }
 
-  await page.getByRole('button', { name: /^Catalog info for / }).focus();
-  for (const tab of tabs) {
+  await page.mouse.move(1, 1);
+  await resize(1280);
+  assert.deepEqual(await links.evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label'))), [
+    'Overview', 'Gear & Optics', 'Travel & Map', 'Culling & Tags', 'Develop & AI', 'Custom Board',
+  ]);
+  assert.equal(await overflow.count(), 0);
+  const develop = link(nav, 'Develop & AI');
+  const custom = link(nav, 'Custom Board');
+  await develop.locator('.nav-tab-icon').hover();
+  assert.ok(await expandsInline(develop));
+  const icon = await custom.locator('.nav-tab-icon').boundingBox();
+  const point = { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 };
+  await page.mouse.move(point.x, point.y);
+  await settled();
+  assert.ok(await custom.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point),
+    'Custom Board stays under the pointer when leaving the expanded Develop dashboard');
+  assert.ok(await expandsInline(custom));
+  assert.equal(await expandsInline(develop), false);
+  assert.equal(await expandsInline(overview), false);
+  await geometry();
+  const [hoverColor, subtleFill] = await custom.evaluate(el => {
+    const reference = document.createElement('span');
+    reference.style.display = 'none';
+    reference.style.backgroundColor = 'color-mix(in srgb, var(--text-primary) 7%, transparent)';
+    el.append(reference);
+    const colors = [getComputedStyle(el).backgroundColor, getComputedStyle(reference).backgroundColor];
+    reference.remove();
+    return colors;
+  });
+  assert.equal(hoverColor, subtleFill, 'Hover uses a 7% foreground fill');
+
+  await page.mouse.move(1, 1);
+  assert.equal(await expandsInline(custom), false);
+  assert.ok(await expandsInline(overview));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const reveal = develop.locator('.nav-tab-label');
+  // Slow this transition so the test can seek to its middle without racing the animation clock.
+  await reveal.evaluate(el => { el.style.transitionDuration = '3000ms'; });
+  await develop.locator('.nav-tab-icon').hover();
+  const halfway = await reveal.evaluate(async el => {
+    const transition = el.getAnimations().find(animation => ['inline-size', 'width'].includes(animation.transitionProperty));
+    if (!transition) throw new Error('The inline label did not start expanding');
+    transition.pause();
+    await transition.ready;
+    transition.currentTime = transition.effect.getTiming().duration / 2;
+    const text = el.querySelector('.nav-tab-label-text');
+    return {
+      partlyRevealed: el.clientWidth > 1 && el.clientWidth < text.clientWidth,
+      textFits: text.scrollWidth <= text.clientWidth + 1,
+    };
+  });
+  assert.deepEqual(halfway, { partlyRevealed: true, textFits: true });
+  await geometry();
+  assert.deepEqual(await selection(), selected);
+  await reveal.evaluate(el => { el.style.removeProperty('transition-duration'); });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+
+  await page.mouse.move(1, 1);
+  await resize(1440);
+  assert.ok(await page.locator('.brand-catalog-name').evaluate(name => name.scrollWidth <= name.clientWidth));
+
+  const resizeWarnings = await page.evaluateHandle(() => {
+    const messages = [];
+    const listener = new AbortController();
+    window.addEventListener('error', event => {
+      if (event.message?.includes('ResizeObserver loop')) messages.push(event.message);
+    }, { signal: listener.signal });
+    return () => {
+      listener.abort();
+      return messages;
+    };
+  });
+  await resize(320);
+  assert.ok(await page.locator('html').evaluate(el => el.scrollWidth === el.clientWidth));
+  assert.deepEqual(await resizeWarnings.evaluate(read => read()), []);
+  await resizeWarnings.dispose();
+
+  await resize(390);
+  const tabs = await links.all();
+  assert.ok(await overview.evaluate(el => {
+    const swatch = document.createElement('span');
+    swatch.style.color = 'var(--accent)';
+    el.append(swatch);
+    const accented = getComputedStyle(el).color === getComputedStyle(swatch).color;
+    swatch.remove();
+    return accented;
+  }));
+  await overview.focus();
+  for (const tab of tabs.slice(1)) {
     await page.keyboard.press('Tab');
+    if (await overflow.and(page.locator(':focus-visible')).count()) {
+      await page.keyboard.press('Tab');
+    }
     await tab.and(page.locator(':focus-visible')).waitFor();
-    assert.deepEqual(await labels.allTextContents(), [await tab.locator('.nav-tab-label').textContent()]);
-    assert.ok(await navigationFits(), 'focus on ' + await tab.getAttribute('aria-label'));
+    assert.ok(await expandsInline(tab), `Focus expands ${await tab.getAttribute('aria-label')}`);
+    assert.equal(await expandsInline(overview), false, 'Keyboard focus uses the same label slot');
+    assert.deepEqual(await selection(), selected);
+    await geometry();
   }
-  await page.keyboard.press('Tab');
-  assert.deepEqual(await labels.allTextContents(), ['Overview']);
+
+  const focusedTab = tabs.at(-1);
+  const mouseTab = tabs[1];
+  await mouseTab.locator('.nav-tab-icon').hover();
+  await focusedTab.and(page.locator(':focus')).waitFor();
+  assert.ok(await expandsInline(mouseTab), 'Hover takes over without moving keyboard focus');
+  assert.equal(await expandsInline(focusedTab), false);
+  assert.equal(await expandsInline(overview), false);
+  await page.mouse.move(1, 1);
+  assert.equal(await expandsInline(mouseTab), false);
+  assert.ok(await expandsInline(focusedTab), 'The keyboard label returns when the pointer leaves');
+  await geometry();
+
+  await utilities[0].focus();
+  assert.ok(await expandsInline(overview), 'The selected label returns when focus leaves the strip');
+  await utilities[0].press('Enter');
+  await active(page, 'Chart Explorer');
+  await utilities[1].press('Enter');
+  await active(page, 'Cleanup Rules');
 
   await page.setViewportSize({ width: 375, height: 740 });
   await page.getByRole('button', { name: /^Catalog info for / }).click();
@@ -2529,7 +2655,7 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   const title = 'Tag shares';
   await page.locator('#exp-save-title').fill(title);
   await saveToBoard(page, title);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const savedRow = card.locator('tbody tr').first();
   await savedRow.waitFor();
@@ -2576,7 +2702,7 @@ test('Explorer metadata survives a share link, CSV export and a saved Board card
   await page.locator('#exp-save-title').fill(title);
   await button(page, 'Save').click();
   await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await page.reload();
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const restored = card.getByRole('row').filter({ hasText: 'Virtual Copy' });
@@ -2855,7 +2981,7 @@ test('switching a preset view and saving edits both allow loading a preset witho
   await selectPreset(page, 'Photo Locations');
   await selectedTab('World Map');
   assert.equal(await dialog.count(), 0);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await page.getByRole('heading', { name: title, exact: true }).waitFor();
 });
 
@@ -3052,7 +3178,7 @@ test('Series Order rearranges focal ranges without changing cameras, percentages
   assert.deepEqual(await stack(plot, '151–200 mm'), reversed);
   await page.locator('#exp-save-title').fill('Focal ranges');
   await saveToBoard(page, 'Focal ranges');
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
   assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
   await button(card, 'Open Focal ranges in Chart Explorer').click();
@@ -4730,10 +4856,7 @@ test('Explorer keeps the view switch in place as scale and rate controls come an
 
   for (const width of [1440, 1200, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    // Wait for the navigation labels to finish resizing above the editor.
-    await page.locator('.main-nav').evaluate(async nav => {
-      await Promise.allSettled(nav.getAnimations({ subtree: true }).map(a => a.finished));
-    });
+    await page.locator('.main-nav').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await preview.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 120));
     const start = await views.boundingBox();
     for (const [label, control] of [['Picks', rate], ['ISO', null], ['Cameras', scale]]) {
@@ -4762,7 +4885,7 @@ test('Custom Board reuses counts across scales and series order until a query li
   const title = 'Counts by camera';
   await page.locator('#exp-save-title').fill(title);
   await saveToBoard(page, title);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const views = card.getByRole('group', { name: 'Chart view' });
   const shares = card.getByText(/^% within year · \d+ years, stacked with /);
@@ -4873,7 +4996,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   await checkSaveSettings();
 
   await saveToBoard(page, title);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const card = page.locator('section.card').filter({
     has: page.getByRole('heading', { name: title, exact: true }),
   });
@@ -4956,7 +5079,7 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   assert.match(await preview.inputValue(), /e.label1=Kit&e.label2=Places/);
   await page.keyboard.press('Escape');
   await saveToBoard(page, 'Kit / Places');
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
   await button(page, 'View Kit / Places full screen').click();
   await button(page, 'Exit full screen for Kit / Places').and(page.locator(':focus')).waitFor();
@@ -4981,7 +5104,7 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   await focus('Places');
 
   // A delayed switch must not steal focus back after the user moves on.
-  const elsewhere = link(page, 'Overview');
+  const elsewhere = link(page, 'Chart Explorer');
   await holdWorkspaceLock(page, async () => {
     await button(views, 'Kit').press('Enter');
     await elsewhere.focus();
@@ -4997,7 +5120,7 @@ test('a queued Board view switch keeps focus from a scatter data table', async t
   const title = 'Crop and kit';
   await page.locator('#exp-save-title').fill(title);
   await saveToBoard(page, title);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const selected = name => card.getByRole('button', { name, exact: true, pressed: true });
   const focused = page.locator(':focus');
@@ -5061,7 +5184,7 @@ test('a custom chart view with an invalid alternate cannot be saved until repair
 test('switching custom chart views preserves cards added or deleted in another tab', async t => {
   const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=line');
   await saveToBoard(page, 'View 1 / View 2');
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const views = page.getByRole('group', { name: 'Chart view', exact: true });
   await views.waitFor();
   const other = await page.context().newPage();
@@ -5210,7 +5333,7 @@ test('the final generated tab name stays a placeholder when saving a single char
   const title = await page.locator('.explorer-preview .card-title').first().textContent();
   assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), title);
   await saveToBoard(page, title);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   await page.getByRole('heading', { name: title, exact: true }).first().waitFor();
 });
 
@@ -5260,7 +5383,7 @@ test('four custom views keep their limits, fit a half-width card, and save after
   const saveAs = async title => {
     await page.locator('#exp-save-title').fill(title);
     await saveToBoard(page, title);
-    await link(page, 'Custom Board').click();
+    await openDashboard(page, 'Custom Board');
     return page.locator('section.card').filter({
       has: page.getByRole('heading', { name: title, exact: true }),
     });
@@ -5388,7 +5511,7 @@ test('Develop opens the selected crop scatter with both views and saves it to Cu
   const title = 'Lens crop comparison';
   await page.locator('#exp-save-title').fill(title);
   await saveToBoard(page, title);
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const selected = name => card.getByRole('button', { name, exact: true, pressed: true });
   await selected('Plot').waitFor();
@@ -5427,7 +5550,7 @@ test('Explorer limits edits by UTC dates independently of capture dates and save
   await button(page, 'Edit dates, 2021').waitFor();
   assert.deepEqual(await exposure(), [1]);
   await saveToBoard(page, 'Exposure Actions by Edit Year (UTC)');
-  await link(page, 'Custom Board').click();
+  await openDashboard(page, 'Custom Board');
   const saved = page.locator('.custom-board-slot').filter({ hasText: 'Exposure Actions by Edit Year' });
   await saved.getByText(/Edit dates: 2021 · Capture dates: 2020/).waitFor();
   await page.goBack();

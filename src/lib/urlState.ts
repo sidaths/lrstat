@@ -4,6 +4,7 @@ import type {
 import { ACTIVITY_TYPES } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
+import { isNamedDashboardId } from './dashboards';
 import { EDIT_FEATURE_DEFS } from './editFeatures';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import {
@@ -25,7 +26,7 @@ export const TAB_TITLES = {
   culling: 'Culling & Tags', develop: 'Develop & AI', explorer: 'Chart Explorer',
   custom: 'Custom Board', cleanup: 'Cleanup Rules',
 };
-export type ActiveTab = keyof typeof TAB_TITLES;
+export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
 
 // Link values are stable even when a label changes with the media filter.
 // The first entry is the original dashboard and needs no URL parameter.
@@ -288,7 +289,7 @@ export function explorerPanelKey(config: ExplorerChartConfig): string {
   return q.parts.join('&');
 }
 
-export function formatHash(s: NavigationState, { markUnavailable = false } = {}): string {
+export function formatHash(s: NavigationState, { markUnavailable = false, explicitOverview = false } = {}): string {
   const q = new Writer();
   if (s.sample) q.set('sample', '1');
   writeFilters(q, s.filters);
@@ -319,12 +320,12 @@ export function formatHash(s: NavigationState, { markUnavailable = false } = {})
       break;
     case 'develop': q.set('v.timeline', s.timelineMode, 'line'); break;
   }
-  if (s.tab === 'overview' && !q.parts.length) return '';
+  if (s.tab === 'overview' && !q.parts.length && !explicitOverview) return '';
   return '#/' + s.tab + (q.parts.length ? '?' + q.parts.join('&') : '');
 }
 
 export function formatViewLinkHash(state: NavigationState, includePrivateDetails = false): string {
-  if (includePrivateDetails) return formatHash(state);
+  if (includePrivateDetails) return formatHash(state, { explicitOverview: true });
   const { viewSwitch, activityRange: _range, ...view } = state.explorer;
   const explorer = viewSwitch?.alternates.length
     ? { ...view, viewSwitch: {
@@ -335,7 +336,7 @@ export function formatViewLinkHash(state: NavigationState, includePrivateDetails
     : view;
   return formatHash({
     ...state, explorer, filters: createDefaultFilters(), travel: { ...state.travel, bounds: null },
-  });
+  }, { explicitOverview: true });
 }
 
 // Split raw list delimiters before decoding, so a literal comma, plus or
@@ -639,6 +640,7 @@ export function parseUrlState(hash: string) {
   const q = new Reader(query.join('?'));
   const state = createNavigation();
   if (path && Object.hasOwn(TAB_TITLES, path)) state.tab = path as ActiveTab;
+  else if (isNamedDashboardId(path)) state.tab = path;
   else if (path) q.warning = true;
   state.sample = q.flag('sample');
   state.filters = readFilters(q);
@@ -678,5 +680,5 @@ export function parseUrlState(hash: string) {
       if (q.flag('v.timeline', 'stacked_bar')) state.timelineMode = 'stacked_bar';
       break;
   }
-  return { state, warning: q.warning || q.pending.size > 0 };
+  return { state, explicitPage: Boolean(path), warning: q.warning || q.pending.size > 0 };
 }

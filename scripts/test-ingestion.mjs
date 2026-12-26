@@ -13,6 +13,7 @@ import { createServer } from 'vite';
 import * as SQLite from '@journeyapps/wa-sqlite';
 import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
 import { MemoryVFS } from '@journeyapps/wa-sqlite/src/examples/MemoryVFS.js';
+import { downloadSnapshot } from './browser/catalog-actions.mjs';
 
 function xmpBlob(attributes, { body = '', level } = {}) {
   const xml = Buffer.from(`<x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -255,6 +256,11 @@ async function download(page, name) {
   return readFile(await file.path());
 }
 
+async function snapshotBytes(page) {
+  const file = await downloadSnapshot(page);
+  return readFile(await file.path());
+}
+
 async function checkCatalog(page, {
   source = 'Lightroom import', scanAt, hasHistory = true, hasXmp = true, hasMaskTypes = true, hasSavedTools = true,
 } = {}) {
@@ -348,7 +354,7 @@ async function checkCatalog(page, {
     await page.setViewportSize(desktop);
   }
   await info.getByRole('button', { name: 'Close', exact: true }).click();
-  const bytes = await download(page, 'Download .lrstat snapshot');
+  const bytes = await snapshotBytes(page);
   const csvRows = async () => {
     const csv = await download(page, 'Download underlying data as CSV');
     return csv.toString().trim().split(/\r?\n/);
@@ -724,7 +730,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const noXmpColumnCatalog = join(dir, 'NoXmpColumn.lrcat');
   await createCatalog(noXmpColumnCatalog, 'ALTER TABLE Adobe_AdditionalMetadata DROP COLUMN xmp');
   const noXmpColumn = await importFile(noXmpColumnCatalog);
-  checkSnapshot(await download(noXmpColumn, 'Download .lrstat snapshot'), { hasXmp: false });
+  checkSnapshot(await snapshotBytes(noXmpColumn), { hasXmp: false });
   await noXmpColumn.close();
   // Exercise more than a full decoder queue plus a partial final batch.
   // Adjacent packets use different BLOB keys, and some have no XMP row.
@@ -739,7 +745,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
       WHERE i.id_local BETWEEN 1000 AND 2030;
   `);
   const many = await importFile(manyCatalog);
-  const manyBytes = await download(many, 'Download .lrstat snapshot');
+  const manyBytes = await snapshotBytes(many);
   const manyRows = tableFromIPC(readParquet(manyBytes).intoIPCStream());
   const ids = new Set();
   for (const row of manyRows) {

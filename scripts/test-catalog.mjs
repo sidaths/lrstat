@@ -6,6 +6,8 @@ import { tableFromIPC, tableToIPC, vectorFromArray } from 'apache-arrow';
 import { readParquet, Table, writeParquet, WriterPropertiesBuilder } from 'parquet-wasm/node';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { downloadSnapshot } from './browser/catalog-actions.mjs';
+import { openDashboard } from './browser/dashboard-navigation.mjs';
 import { registerChartVisualTests } from './chart-visual-cases.mjs';
 import { registerRuleEditTests } from './cleanup-rule-edit-cases.mjs';
 import { registerTableTests } from './cleanup-table-cases.mjs';
@@ -75,9 +77,8 @@ async function selectFile(page, file) {
 async function checkCatalog(page, file, count) {
   await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
   await page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + count + '$') }).waitFor();
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download .lrstat snapshot' }).click();
-  assert.deepEqual(await readFile(await (await download).path()), file.buffer);
+  const download = await downloadSnapshot(page);
+  assert.deepEqual(await readFile(await download.path()), file.buffer);
 }
 
 async function brandInkTops(page, width) {
@@ -1250,7 +1251,7 @@ test('fullscreen card titles and toolbars stay separate at phone widths', async 
   await page.getByRole('link', { name: 'Chart Explorer' }).click();
   await page.locator('#exp-save-title').fill('A deliberately long custom chart title');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('link', { name: 'Custom Board' }).click();
+  await openDashboard(page, 'Custom Board');
   await checkHeader('A deliberately long custom chart title');
 });
 
@@ -1351,7 +1352,7 @@ test('Explorer renders activity date medians and saves the date reference on Cus
   await page.locator('#exp-save-title').fill('Export history with median');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Saved "Export history with median" to Custom Board').waitFor();
-  await page.getByRole('link', { name: 'Custom Board' }).click();
+  await openDashboard(page, 'Custom Board');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', {
     name: 'Export history with median', exact: true,
   }) });
@@ -1553,7 +1554,7 @@ test('city tables page on screen and export the full selection from any page', a
 
   await page.locator('#exp-save-title').fill('Cities');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('link', { name: 'Custom Board' }).click();
+  await openDashboard(page, 'Custom Board');
   await next.click();
   await names.first().filter({ hasText: 'City 001' }).waitFor();
   assert.deepEqual(await names.allTextContents(), ['City 001']);

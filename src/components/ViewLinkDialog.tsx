@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Copy, X } from 'lucide-react';
 import { DEFAULT_VIEW_LABELS } from '../lib/chartViews';
+import { CUSTOM_DASHBOARD_ID, isNamedDashboardId } from '../lib/dashboards';
 import { formatViewLinkHash, type NavigationState } from '../lib/urlState';
 
 interface ViewLinkDialogProps {
@@ -27,6 +28,7 @@ export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
   const link = includePrivateDetails ? full : view;
   const viewSwitch = state.tab === 'explorer' ? state.explorer.viewSwitch : undefined;
   const hasCustomViewNames = viewSwitch?.labels.some((label, i) => label !== DEFAULT_VIEW_LABELS[i]);
+  const isBoard = state.tab === CUSTOM_DASHBOARD_ID || isNamedDashboardId(state.tab);
 
   useEffect(() => {
     const el = dialog.current!;
@@ -68,6 +70,7 @@ export function ViewLinkDialog({ state, onClose }: ViewLinkDialogProps) {
         <p>
           {state.sample ? 'This link opens the sample catalog.' : 'This link uses the catalog in the recipient’s browser.'}
           {' '}Your photos, catalog and workspace stay on this device.
+          {isBoard && ' The recipient needs this dashboard in their workspace.'}
         </p>
         {full !== view && (
           <div className="form-group">

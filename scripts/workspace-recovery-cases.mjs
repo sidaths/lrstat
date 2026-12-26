@@ -157,10 +157,10 @@ export function registerWorkspaceRecoveryTests({
     await openTemporarily(page, raw, '(?=Canon)');
     assert.equal(await page.locator('.kpi-value').first().innerText(), '3,415');
     // A preference edit usually saves the entire workspace immediately.
-    await page.getByRole('button', { name: /^Theme: System/ }).click();
+    await button(page, 'More actions').click();
+    await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
     await page.locator('html[data-theme="dark"]').waitFor();
     assert.equal(await stored(page), raw);
-    await page.getByRole('button', { name: /More actions/ }).click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('menuitem', { name: 'Export Workspace', exact: true }).click(),

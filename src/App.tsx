@@ -1,5 +1,5 @@
 import type { DashboardProps } from './components/dashboards/types';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
@@ -15,13 +15,17 @@ import type { CatalogFile } from './lib/catalogSources';
 import { useNavigationState } from './lib/useNavigationState';
 import { useLensReviewState } from './lib/lensReviewState';
 import { configureExplorer } from './lib/explorerRules';
+import { createDashboard, type DashboardAction } from './lib/dashboards';
+import { dashboardPages, dashboardTitle } from './lib/dashboardRoutes';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
 import { downloadBytesAsFile } from './lib/snapshotStore';
 import { buildLrstatDownloadFilename } from './lib/snapshotMeta';
 import { applyThemeToDocument, getSystemTheme, resolveTheme, subscribeSystemTheme } from './lib/theme';
 import { exportWorkspaceJson } from './lib/workspaceStore';
-import { createDashboard, CUSTOM_DASHBOARD_ID } from './lib/dashboards';
-import type { ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme } from './types/photo';
+import type { ActiveTab } from './lib/urlState';
+import type {
+  ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme, SavedChart,
+} from './types/photo';
 
 const GearDashboard = lazy(() =>
   import('./components/dashboards/GearDashboard').then((m) => ({ default: m.GearDashboard }))
@@ -41,6 +45,9 @@ const ExplorerView = lazy(() =>
 const CustomDashboardView = lazy(() =>
   import('./components/CustomDashboardView').then((m) => ({ default: m.CustomDashboardView }))
 );
+const DashboardManager = lazy(() =>
+  import('./components/DashboardManager').then(m => ({ default: m.DashboardManager }))
+);
 const CleanupManagerView = lazy(() =>
   import('./components/CleanupManagerView').then((m) => ({ default: m.CleanupManagerView }))
 );
@@ -48,10 +55,12 @@ const PerfDebugPanel = lazy(() =>
   import('./components/PerfDebugPanel').then((m) => ({ default: m.PerfDebugPanel }))
 );
 
+const LAST_DASHBOARD_KEY = 'lrstat:last-dashboard';
+
 export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
   const routing = useNavigationState(catalogGearSource);
-  const { state: navigation, navigate, notice, dismissNotice, tabHref } = routing;
+  const { state: navigation, navigate, notice, dismissNotice, tabHref, configureDashboardRoutes } = routing;
   const { tab: activeTab, filters } = navigation;
   const [controls, setControls] = useState<typeof import('./components/catalogControls')>();
   const session = useCatalogSession(routing, async () => {
@@ -62,9 +71,13 @@ export function App() {
       throw new Error('Could not load catalog controls. Please try again.', { cause });
     }
   });
-  const { workspace, catalog, revision, operation, updatePreferences, recovery, readWorkspaceForExport } = session;
-  const primaryBoard = workspace.dashboards.find(board => board.id === CUSTOM_DASHBOARD_ID) ?? workspace.dashboards[0];
-  const primaryCards = primaryBoard?.charts ?? [];
+  const { workspace, catalog, revision, operation, updatePreferences, recovery } = session;
+  const { dashboards, dashboardNavigation } = workspace;
+  const pages = useMemo(() => dashboardPages(dashboards, dashboardNavigation), [dashboards, dashboardNavigation]);
+  const visiblePages = useMemo(() => pages.filter(page => !dashboardNavigation.hidden.includes(page.id)),
+    [pages, dashboardNavigation]);
+  const title = dashboardTitle(activeTab, dashboards);
+  const activeDashboard = dashboards.find(board => board.id === activeTab);
   const metadata = catalog?.metadata ?? null;
   const snapshotId = catalog?.id ?? '';
   const lensReviewState = useLensReviewState(snapshotId);
@@ -83,6 +96,11 @@ export function App() {
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
   const [selectionDialog, setSelectionDialog] = useState<FilterSelectionDialogKind | null>(null);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
+  const [dashboardManagerOpen, setDashboardManagerOpen] = useState(false);
+  const [preferredBoardId, setPreferredBoardId] = useState<string | undefined>(() => {
+    try { return localStorage.getItem(LAST_DASHBOARD_KEY) ?? undefined; } catch { return undefined; }
+  });
+  const saveBoard = dashboards.find(board => board.id === preferredBoardId) ?? dashboards[0];
   const [cloudDialog, setCloudDialog] = useState<{
     mode: 'save' | 'load';
     Dialog: typeof import('./components/CloudStorageDialog').CloudStorageDialog;
@@ -97,6 +115,13 @@ export function App() {
   useEffect(() => {
     applyThemeToDocument(workspace.theme);
   }, [workspace.theme]);
+  const routesReady = operation !== 'boot' && !(recovery?.source && !metadata);
+  useLayoutEffect(() => {
+    configureDashboardRoutes(dashboards, dashboardNavigation, routesReady);
+  }, [configureDashboardRoutes, dashboards, dashboardNavigation, routesReady]);
+  useEffect(() => {
+    document.title = title + ' — LRStat';
+  }, [title]);
 
   const inCleanup = activeTab === 'cleanup';
   const facetRefresh = useRef<{ revision: number; done: Promise<void> } | null>(null);
@@ -179,6 +204,40 @@ export function App() {
       alert(`Failed to import workspace: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
+
+  const handleExportWorkspace = async () => {
+    try {
+      exportWorkspaceJson(await session.readWorkspaceForExport());
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Could not export the workspace.');
+    }
+  };
+
+  function selectDashboard(tab: ActiveTab) {
+    perfMonitor.mark('ui', `tab:select:${tab}`);
+    navigate({ tab });
+  }
+
+  function rememberBoard(id: string) {
+    setPreferredBoardId(id);
+    try { localStorage.setItem(LAST_DASHBOARD_KEY, id); } catch { /* Keep the preference for this session. */ }
+  }
+
+  function editDashboard(action: DashboardAction) {
+    return updatePreferences({ dashboard: action });
+  }
+
+  async function saveDashboardChart(chart: SavedChart) {
+    if (saveBoard) {
+      const saved = await editDashboard({ type: 'add-card', boardId: saveBoard.id, card: chart });
+      if (saved) rememberBoard(saveBoard.id);
+      return saved;
+    }
+    const board = createDashboard('Custom Board', undefined, [chart]);
+    const saved = await editDashboard({ type: 'create', board });
+    if (saved) rememberBoard(board.id);
+    return saved;
+  }
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
     navigate(({ filters }) => {
@@ -275,10 +334,9 @@ export function App() {
         busy={operation !== null}
         activeTab={activeTab}
         tabHref={tabHref}
-        onSelectTab={(tab) => {
-          perfMonitor.mark('ui', `tab:select:${tab}`);
-          navigate({ tab });
-        }}
+        onSelectTab={selectDashboard}
+        pages={visiblePages}
+        onOpenDashboardManager={() => setDashboardManagerOpen(true)}
         metadata={metadata}
         isSampleCatalog={isSampleCatalog}
         themePreference={workspace.theme}
@@ -289,9 +347,7 @@ export function App() {
         onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
         onDownloadParquet={() => void handleDownloadParquet()}
         onClearSnapshot={() => void handleClearCachedCatalog()}
-        onExportWorkspace={() => void readWorkspaceForExport().then(exportWorkspaceJson).catch(error => {
-          alert(error instanceof Error ? error.message : 'Could not export the workspace.');
-        })}
+        onExportWorkspace={() => void handleExportWorkspace()}
         onImportWorkspace={(f) => void handleImportWorkspace(f)}
         cloudConfigured={cloud.isConfigured}
         cloudDisconnecting={cloud.disconnecting}
@@ -458,28 +514,35 @@ export function App() {
                     filters={filters}
                     theme={resolvedTheme}
                     config={navigation.explorer}
-                    edited={routing.isExplorerEdited(primaryCards)}
+                    edited={routing.isExplorerEdited(dashboards.flatMap(board => board.charts))}
+                    destinationName={saveBoard?.name}
                     onLoadPreset={handleOpenInExplorer}
                     onChangeConfig={explorer => navigate({ explorer })}
                     onSaveChart={async chart => {
-                      const saved = await updatePreferences({ dashboard: primaryBoard
-                        ? { type: 'add-card', boardId: primaryBoard.id, card: chart }
-                        : { type: 'create', board: createDashboard('Custom Board', undefined, [chart]) } });
+                      const saved = await saveDashboardChart(chart);
                       if (saved) routing.markExplorerSaved(navigation.explorer);
                       return saved;
                     }}
                   />
                 )}
-                {activeTab === 'custom' && (
+                {activeDashboard && (
                   <CustomDashboardView
+                    key={activeDashboard.id}
                     onCrossFilter={handleCrossFilter}
-                    charts={primaryCards}
+                    name={activeDashboard.name}
+                    charts={activeDashboard.charts}
                     filters={filters}
                     theme={resolvedTheme}
-                    onUpdateCharts={(update, targetId) => primaryBoard && updatePreferences({
-                      dashboard: { type: 'edit-cards', boardId: primaryBoard.id, update, targetId },
-                    })}
-                    onEditInExplorer={handleOpenInExplorer}
+                    onUpdateCharts={(update, targetId) =>
+                      editDashboard({ type: 'edit-cards', boardId: activeDashboard.id, targetId, update })}
+                    onEditInExplorer={(config, bounds) => {
+                      rememberBoard(activeDashboard.id);
+                      handleOpenInExplorer(config, bounds);
+                    }}
+                    onOpenExplorer={() => {
+                      rememberBoard(activeDashboard.id);
+                      navigate({ tab: 'explorer' });
+                    }}
                   />
                 )}
                 {activeTab === 'cleanup' && (
@@ -510,6 +573,22 @@ export function App() {
 
       <Footer />
 
+      {dashboardManagerOpen && (
+        <Suspense fallback={null}>
+          <DashboardManager pages={pages} dashboards={dashboards} navigation={dashboardNavigation}
+            onUpdate={async (dashboard, onError) => {
+              const saved = await updatePreferences({ dashboard, onError });
+              if (saved && dashboard.type === 'create') rememberBoard(dashboard.board.id);
+              return saved;
+            }}
+            onOpenDashboard={tab => {
+              setDashboardManagerOpen(false);
+              selectDashboard(tab);
+            }}
+            onClose={() => setDashboardManagerOpen(false)}
+          />
+        </Suspense>
+      )}
       <ImportDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}
@@ -548,7 +627,7 @@ export function App() {
           onClose={() => setCloudDialog(null)}
           cloud={cloud}
           catalog={catalog}
-          readWorkspaceForExport={readWorkspaceForExport}
+          readWorkspaceForExport={session.readWorkspaceForExport}
           busy={operation !== null}
           onLoadSnapshotFile={async (file, connection) => {
             try {
