@@ -178,6 +178,7 @@ export function GlobalFilterBar({
   onDismissCleanupMergeImpact,
 }: GlobalFilterBarProps) {
   const controlsId = useId();
+  const countScope = useMemo(() => ({ filters, revision }), [filters, revision]);
 
   // 1. Dates
   const dateSections = useMemo<FilterSectionConfig[]>(
@@ -812,7 +813,7 @@ export function GlobalFilterBar({
         value={dateValue}
         searchPlaceholder="Search ranges, years or decades..."
         onApply={(d) => onChange(applyDateDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyDateDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyDateDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -824,7 +825,7 @@ export function GlobalFilterBar({
         value={cameraSpecsValue}
         searchPlaceholder="Search format, type, or mount..."
         onApply={(d) => onChange(applyCameraSpecsDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraSpecsDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyCameraSpecsDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -836,7 +837,7 @@ export function GlobalFilterBar({
         value={camera.value}
         searchPlaceholder="Search camera brands or models..."
         onApply={(d) => onChange(applyCameraDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyCameraDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -848,7 +849,7 @@ export function GlobalFilterBar({
         value={lensSpecsValue}
         searchPlaceholder="Search prime/zoom, speed, focal class, or trait..."
         onApply={(d) => onChange(applyLensSpecsDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensSpecsDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyLensSpecsDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -860,7 +861,7 @@ export function GlobalFilterBar({
         value={lens.value}
         searchPlaceholder="Search brands or lenses..."
         onApply={(d) => onChange(applyLensDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyLensDraft(d)) }}
       />
 
       <ExposureFilter key={revision} filters={filters} summary={exposure} onChange={onChange} />
@@ -875,7 +876,7 @@ export function GlobalFilterBar({
         value={locationValue}
         searchPlaceholder="Search cities, countries or GPS..."
         onApply={(d) => onChange(applyLocationDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLocationDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyLocationDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -889,7 +890,7 @@ export function GlobalFilterBar({
         value={ratingValue}
         searchPlaceholder="Search ratings or tags..."
         onApply={(d) => onChange(applyRatingDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyRatingDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyRatingDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -902,7 +903,7 @@ export function GlobalFilterBar({
         value={edits.value}
         searchPlaceholder="Search edits..."
         onApply={(d) => onChange(edits.apply(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(edits.apply(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(edits.apply(d)) }}
       />
 
       <SearchableFilterDropdown

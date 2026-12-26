@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboards/gearStats';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
@@ -9,7 +9,7 @@ import { perfMonitor } from '../perfMonitor';
 import { deriveMediaCounts } from '../mediaFacets';
 import { deriveExposureFacets } from '../exposureFacets';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { createDefaultFilters } from '../sqlQueryBuilder';
+import { buildExplorerQuery, createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
@@ -190,6 +190,71 @@ describe('analytics on a small catalog', () => {
       perfMonitor.reset();
       perfMonitor.setEnabled(wasEnabled);
       catalog.close();
+    }
+  });
+
+  it('shares pending Explorer data and median SQL while keeping the returned rows independent', async () => {
+    const config: ExplorerChartConfig = { ...annual, chartType: 'line' };
+    const query = vi.spyOn(engine['session']!.conn, 'query');
+    try {
+      const [first, second] = await Promise.all([
+        engine.queryExplorer(config, defaults),
+        engine.queryExplorer({ ...config }, { ...defaults }),
+      ]);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(first[0]?.x_median).toBeTypeOf('number');
+      expect(second).toEqual(first);
+      expect(second[0]).not.toBe(first[0]);
+
+      const excluded = { ...defaults, yearFrom: 2024 };
+      const [reopened, narrower] = await Promise.all([
+        engine.queryExplorer(config, defaults),
+        engine.queryExplorer(config, excluded),
+      ]);
+      expect(query).toHaveBeenCalledTimes(6);
+      expect(reopened).toEqual(first);
+      expect(narrower.length).toBeLessThan(first.length);
+
+      query.mockRejectedValueOnce(new Error('Transient read failure'));
+      const outcomes = await Promise.allSettled([
+        engine.queryExplorer(config, defaults),
+        engine.queryExplorer(config, defaults),
+      ]);
+      expect(outcomes.map(outcome => outcome.status)).toEqual(['rejected', 'rejected']);
+      expect(await engine.queryExplorer(config, defaults)).toEqual(first);
+      expect(query).toHaveBeenCalledTimes(10);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it('keeps reads after cleanup separate from an older pending chart query', async () => {
+    const config: ExplorerChartConfig = { ...annual, xDim: 'camera' };
+    const conn = engine['session']!.conn;
+    const execute = conn.query.bind(conn);
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const query = vi.spyOn(conn, 'query').mockImplementationOnce(async sql => {
+      const original = await execute(sql);
+      await held;
+      return original;
+    });
+    const first = engine.queryExplorer(config, defaults);
+    try {
+      const oldName = 'Canon EOS R5';
+      const rules = createDefaultCleanupRules();
+      rules.camera.aliases.push({ id: 'pending-chart', from: oldName, to: 'Updated fixture camera', enabled: true });
+      const update = engine.applyCleanupRules(rules);
+      const second = engine.queryExplorer(config, defaults);
+      await update;
+      expect((await second).map(row => row.x_val)).toContain('Updated fixture camera');
+      release();
+      expect((await first).map(row => row.x_val)).toContain(oldName);
+      expect(query.mock.calls.filter(([sql]) => sql === buildExplorerQuery(config, defaults))).toHaveLength(2);
+    } finally {
+      release();
+      query.mockRestore();
+      await engine.applyCleanupRules(createDefaultCleanupRules());
     }
   });
 

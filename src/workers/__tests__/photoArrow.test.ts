@@ -6,16 +6,50 @@ import { createPhotoArrowAccumulator } from '../photoArrow';
 
 const batchSize = 4096;
 
-it('encodes repeated text once while preserving distinct UTF-8 spellings', () => {
+it('reuses text and label encodings while preserving distinct UTF-8 spellings', () => {
   const [photo] = createAnalyticsCatalog();
   const names = ['Été', 'Été', 'E\u0301te\u0301', ''];
+  const labels = names.map(name => name ? `Tag ${name}` : '');
   const encode = vi.spyOn(TextEncoder.prototype, 'encode');
   try {
     const encoder = createPhotoArrowAccumulator();
-    names.forEach((city, id) => encoder.append({ ...photo, id, city }));
+    names.forEach((city, id) => encoder.append({
+      ...photo, id, city, keywords: [labels[id], labels[id]], collections: [labels[id]],
+    }));
     const table = tableFromIPC(encoder.finish());
     expect(Array.from(table.getChild('city')!)).toEqual(names);
+    expect(Array.from(table.getChild('keywords')!, list => Array.from(list))).toEqual(labels.map(label => [label, label]));
+    expect(Array.from(table.getChild('collections')!, list => Array.from(list))).toEqual(labels.map(label => [label]));
     expect(encode.mock.calls.filter(([text]) => text === 'Été')).toHaveLength(1);
+    expect(encode.mock.calls.filter(([text]) => text === 'Tag Été')).toHaveLength(1);
+  } finally {
+    encode.mockRestore();
+  }
+});
+
+it('uses native UTF-8 for many unique labels and reuses labels in the next batch', () => {
+  const [photo] = createAnalyticsCatalog();
+  const keywords = Array.from({ length: 2048 }, (_, index) => `Keyword 山 ${index}`);
+  const repeated = keywords[0];
+  const collections = ['Collection 🌄', keywords.at(-1)!];
+  keywords.push(repeated);
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+  try {
+    const encoder = createPhotoArrowAccumulator();
+    for (let id = 0; id < batchSize - 1; id++) encoder.append({ ...photo, id, keywords: [], collections: [] });
+    encoder.append({ ...photo, id: batchSize - 1, keywords, collections });
+    expect(encode.mock.calls.some(([value]) => value === repeated)).toBe(false);
+    encoder.append({ ...photo, id: batchSize, keywords: [repeated, repeated], collections: [repeated] });
+
+    const table = tableFromIPC(encoder.finish());
+    expect(table.batches.map(batch => batch.numRows)).toEqual([batchSize, 1]);
+    const before = table.get(batchSize - 1)!;
+    const after = table.get(batchSize)!;
+    expect(Array.from(before.keywords)).toEqual(keywords);
+    expect(Array.from(before.collections)).toEqual(collections);
+    expect(Array.from(after.keywords)).toEqual([repeated, repeated]);
+    expect(Array.from(after.collections)).toEqual([repeated]);
+    expect(encode.mock.calls.filter(([value]) => value === repeated)).toHaveLength(3);
   } finally {
     encode.mockRestore();
   }
@@ -33,13 +67,17 @@ it.each([0, batchSize])('writes one batch with its schema for %i rows', count =>
 it('keeps all batches in one stream when nulls and list lengths change', () => {
   const [photo] = createAnalyticsCatalog();
   const encoder = createPhotoArrowAccumulator();
-  for (let i = 0; i < batchSize; i++) encoder.append({ ...photo, id: i });
+  for (let i = 0; i < batchSize - 1; i++) encoder.append({ ...photo, id: i });
+  encoder.append({ ...photo, id: batchSize - 1, keywords: ['山', '🌄'], collections: ['Été'] });
   encoder.append({
     ...photo, id: 2 ** 32, capture_time: null, iso: null, keywords: ['山'], collections: [],
   });
   const table = tableFromIPC(encoder.finish());
   expect(table.batches.map(batch => batch.numRows)).toEqual([batchSize, 1]);
-  expect(table.get(batchSize - 1)!.id).toBe(BigInt(batchSize - 1));
+  const firstBatchEnd = table.get(batchSize - 1)!;
+  expect(firstBatchEnd.id).toBe(BigInt(batchSize - 1));
+  expect(Array.from(firstBatchEnd.keywords)).toEqual(['山', '🌄']);
+  expect(Array.from(firstBatchEnd.collections)).toEqual(['Été']);
   const last = table.get(batchSize)!;
   expect(last.id).toBe(2n ** 32n);
   expect(last.capture_time).toBeNull();

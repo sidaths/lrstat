@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -51,6 +52,7 @@ import {
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
+import type { GlobalFilters } from '../types/photo';
 import { DateRangeFields, dateRangeLabel } from './DateRangeFields';
 
 type DraftOptions = (draft: FilterDropdownValue) => {
@@ -58,6 +60,11 @@ type DraftOptions = (draft: FilterDropdownValue) => {
   matching?: number;
   warning?: string;
 };
+
+interface DraftCount {
+  scope: { filters: GlobalFilters; revision: number };
+  query: (draft: FilterDropdownValue) => Promise<number>;
+}
 
 interface SearchableFilterDropdownProps {
   id: string;
@@ -70,7 +77,7 @@ interface SearchableFilterDropdownProps {
   deriveDraft?: DraftOptions;
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
-  getDraftCount?: (draft: FilterDropdownValue) => Promise<number>;
+  draftCount?: DraftCount;
   searchPlaceholder: string;
 }
 
@@ -200,7 +207,7 @@ export function SearchableFilterDropdown({
   deriveDraft,
   value,
   onApply,
-  getDraftCount,
+  draftCount,
   searchPlaceholder,
 }: SearchableFilterDropdownProps) {
   const { fallbackFocus, controlLocation, countsReady } = useContext(FilterControlsContext);
@@ -253,8 +260,12 @@ export function SearchableFilterDropdown({
     ]));
   }, [appliedOptions, countsReady, open, optionsUnavailable, suppliedSections, value]);
   const [liveCount, setLiveCount] = useState<{
-    draft: FilterDropdownValue; day: string | undefined; count: number;
+    draft: FilterDropdownValue;
+    day: string | undefined;
+    scope: DraftCount['scope'];
+    count: number;
   } | null>(null);
+  const countScope = draftCount?.scope;
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -271,7 +282,8 @@ export function SearchableFilterDropdown({
   const relativeDraft = draft.dates?.kind === 'date-range' && !!draft.dates.datePreset;
   const draftDay = useLocalDay(open && relativeDraft);
   const matching = draftOptions?.matching ??
-    (liveCount?.draft === draft && liveCount.day === draftDay ? liveCount.count : undefined);
+    (liveCount?.draft === draft && liveCount.scope === countScope && liveCount.day === draftDay
+      ? liveCount.count : undefined);
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
@@ -483,12 +495,14 @@ export function SearchableFilterDropdown({
     };
   }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open]);
 
+  // A new set of option labels or counts does not change the SQL population.
+  const queryDraftCount = useEffectEvent((value: FilterDropdownValue) => draftCount?.query(value));
   useEffect(() => {
-    if (!open || !getDraftCount || draftError) return;
+    if (!open || !countScope || draftError) return;
     let active = true;
-    getDraftCount(draft)
-      .then((count) => {
-        if (active) setLiveCount({ draft, day: draftDay, count });
+    queryDraftCount(draft)
+      ?.then((count) => {
+        if (active) setLiveCount({ draft, day: draftDay, scope: countScope, count });
       })
       .catch(() => {
         // Ignore transient query errors during rapid draft updates
@@ -496,7 +510,7 @@ export function SearchableFilterDropdown({
     return () => {
       active = false;
     };
-  }, [draft, draftDay, draftError, getDraftCount, open]);
+  }, [countScope, draft, draftDay, draftError, open]);
 
   const queryActive = searchQuery.trim().length > 0;
 

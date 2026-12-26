@@ -228,7 +228,10 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes =
   assert.deepEqual([manual.country_raw, manual.location_source], ['United Kingdom', 'gps_polygon']);
   assert.deepEqual([photo.pick, photo.rating, copy.pick, copy.rating], [1, 0, -1, 5]);
   assert.deepEqual([scan.iso, scan.camera_raw, manual.lens_raw], [null, 'Unknown', 'Unknown']);
-  assert.deepEqual([Array.from(photo.keywords), Array.from(manual.keywords)], [['Landscape'], ['Travel']]);
+  assert.deepEqual([photo, manual, copy].map(row => Array.from(row.keywords)),
+    [['Travel', 'Landscape', 'Travel'], ['Travel'], []]);
+  assert.deepEqual([photo, manual, copy].map(row => Array.from(row.collections)),
+    [['Prints', 'Portfolio', 'Prints'], ['Portfolio'], []]);
   assert.equal(video.video_duration, 12.5);
   assert.equal(reset1970.capture_time, '1970-01-01T00:00');
   assert.equal(reset1904.capture_time, '1904-01-01T00:00');

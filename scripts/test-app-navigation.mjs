@@ -5629,6 +5629,41 @@ for (const [name, heading, heatmap] of [
   });
 }
 
+test('an open Edits picker keeps its count across unrelated renders', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const bar = page.getByRole('search', { name: 'Catalog filters' });
+  const picker = page.getByRole('dialog', { name: 'Edits filter' });
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryFilterCount.bind(duckdbEngine);
+    window.editsDraftReads = 0;
+    duckdbEngine.queryFilterCount = (...args) => {
+      window.editsDraftReads++;
+      return query(...args);
+    };
+  });
+  await button(bar, 'Edits: All edits').click();
+  await picker.getByText('3,415 matching', { exact: true }).waitFor();
+  await page.evaluate(() => {
+    const key = 'lrstat.workspace.v1';
+    const oldValue = localStorage.getItem(key);
+    const newValue = JSON.stringify({ ...JSON.parse(oldValue), theme: 'dark' });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue }));
+  });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await page.locator('html').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const reads = () => page.evaluate(() => window.editsDraftReads);
+  assert.equal(await reads(), 1, 'a theme update keeps the existing count for the open draft');
+
+  const hdr = picker.getByRole('checkbox', { name: /^HDR Edit/ });
+  const count = (await hdr.locator('..').locator('.sfd-count').innerText()).trim();
+  await hdr.check();
+  await picker.getByText(count + ' matching', { exact: true }).waitFor();
+  assert.equal(await reads(), 2, 'a different draft runs a fresh count');
+});
+
 test('Edit style keeps legacy single selections editable and intersects styles', async t => {
   const url = '#/overview?sample=1&feat=hdr_edit';
   const page = await start(t, url);

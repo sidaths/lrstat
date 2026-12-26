@@ -623,6 +623,7 @@ export class DuckDbEngine {
   private activeQueries = 0;
   private readonly lastFacets = new Map<string, { sql: string; rows: Promise<unknown[]> }>();
   private cleanupSettled: Promise<void> | null = null;
+  private readonly pendingChartRows = new Map<string, Promise<unknown[]>>();
 
   private nextVirtualParquetName(prefix: string): string {
     this.virtualFileSeq += 1;
@@ -706,12 +707,29 @@ export class DuckDbEngine {
     return this.executeRows<T>(sql, label);
   }
 
-  // Only the cleanup transaction itself may bypass the wait in runRows.
+  // Two cards can render the same data in different ways. Share only
+  // outstanding SQL, and let each caller build its own result objects.
+  private async chartRows<T>(sql: string, label: string): Promise<T[]> {
+    while (this.cleanupSettled) await this.cleanupSettled;
+    if (!this.hasData) return [];
+    const pending = this.pendingChartRows.get(sql);
+    if (pending) return pending as Promise<T[]>;
+    const rows = this.executeRows<T>(sql, label);
+    this.pendingChartRows.set(sql, rows);
+    try {
+      return await rows;
+    } finally {
+      // A retired revision's request can settle after a newer one starts.
+      if (this.pendingChartRows.get(sql) === rows) this.pendingChartRows.delete(sql);
+    }
+  }
+
+  // Wait for cleanup before calling this unless the read belongs to it.
   private async executeRows<T>(
     sql: string,
     label: string
   ): Promise<T[]> {
-    const { conn } = await this.ensureConn();
+    const { conn } = this.session ?? await this.ensureConn();
     const perfOn = perfMonitor.isEnabled();
     let endSpan: ((extraMeta?: Record<string, unknown>) => unknown) | null = null;
     if (perfOn) {
@@ -905,6 +923,7 @@ export class DuckDbEngine {
   /** Detach the entire session so a failed DROP cannot leave a partial catalog. */
   clear(): void {
     const retired = this.session;
+    this.pendingChartRows.clear();
     this.lastFacets.clear();
     this.session = null;
     this.hasData = false;
@@ -974,6 +993,7 @@ export class DuckDbEngine {
   }
 
   private async queueCleanup<T>(action: () => Promise<T>): Promise<T> {
+    this.pendingChartRows.clear();
     const update = (this.cleanupSettled ?? Promise.resolve()).then(action);
     // Readers can proceed after either commit or rollback. Only the caller
     // requesting the change needs to handle a rejected edit.
@@ -1809,7 +1829,7 @@ export class DuckDbEngine {
   async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number) {
     if (this.hasData) this.checkActivitySource(config);
     const rows = this.hasData
-      ? await this.runRows<ExplorerSqlRow & { total_rows: number }>(
+      ? await this.chartRows<ExplorerSqlRow & { total_rows: number }>(
           buildExplorerQuery(config, filters, pageIndex), 'explorer:tablePage'
         )
       : [];
@@ -1833,8 +1853,8 @@ export class DuckDbEngine {
 
     if (medianSql) {
       const [explorerRows, medianRows] = await Promise.all([
-        this.runRows<ExplorerSqlRow>(sql, label),
-        this.runRows<{ series_val?: string | null; x_median: number | null }>(
+        this.chartRows<ExplorerSqlRow>(sql, label),
+        this.chartRows<{ series_val?: string | null; x_median: number | null }>(
           medianSql,
           `explorer:median:${config.xDim}`
         ),
@@ -1855,7 +1875,7 @@ export class DuckDbEngine {
         }
       }
     } else {
-      rows = await this.runRows<ExplorerSqlRow>(sql, label);
+      rows = await this.chartRows<ExplorerSqlRow>(sql, label);
     }
 
     return rows.map((r) => {
@@ -1915,7 +1935,7 @@ export class DuckDbEngine {
     const tools = Array.isArray(developTool) ? { developTools: developTool } : { developTool };
     this.checkActivitySource({ metric, xDim, breakdownDim: yDim, ...tools });
     const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown, developTool, range);
-    const rows = await this.runRows<HeatmapResult>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
+    const rows = await this.chartRows<HeatmapResult>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
     return rows.map(heatmapCell);
   }
 
@@ -1924,7 +1944,7 @@ export class DuckDbEngine {
     if (!this.hasData) return grid;
     const { xDim, yDim, metric } = config;
     this.checkActivitySource({ ...config, breakdownDim: yDim });
-    const rows = await this.runRows<HeatmapResult & { kind: number; y_position: number | bigint }>(
+    const rows = await this.chartRows<HeatmapResult & { kind: number; y_position: number | bigint }>(
       buildExplorerHeatmapQuery(config, filters), `heatmap:${xDim}×${yDim}:${metric}`,
     );
     // A grid ordered only by its dimensions has no standalone axis rows.

@@ -192,6 +192,27 @@ function toStringMap(rows: unknown[][]): Map<number, string> {
   return m;
 }
 
+// Traverse the same SQLite result in order without retaining its link rows.
+async function readImageMemberships(
+  sqlite3: SQLiteApi,
+  db: number,
+  sql: string,
+  names: ReadonlyMap<number, string>
+): Promise<Map<number, string[]>> {
+  const byImage = new Map<number, string[]>();
+  for await (const stmt of sqlite3.statements(db, sql)) {
+    while ((await sqlite3.step(stmt)) === SQLite.SQLITE_ROW) {
+      const name = names.get(Number(sqlite3.column(stmt, 1)));
+      if (!name) continue;
+      const imgId = Number(sqlite3.column(stmt, 0));
+      const list = byImage.get(imgId);
+      if (list) list.push(name);
+      else byImage.set(imgId, [name]);
+    }
+  }
+  return byImage;
+}
+
 async function loadCatalogLookups(
   sqlite3: SQLiteApi,
   db: number
@@ -215,44 +236,22 @@ async function loadCatalogLookups(
     });
   }
 
-  const keywordsByImage = new Map<number, string[]>();
+  let keywordsByImage = new Map<number, string[]>();
   if (
     (await tableExists(sqlite3, db, 'AgLibraryKeyword')) &&
     (await tableExists(sqlite3, db, 'AgLibraryKeywordImage'))
   ) {
-    const kwNames = toStringMap(await queryRows(sqlite3, db, LOOKUP_QUERIES.keywords));
-    const kwLinks = await queryRows(sqlite3, db, LOOKUP_QUERIES.keywordImages);
-    for (const r of kwLinks) {
-      const imgId = Number(r[0]);
-      const kwName = kwNames.get(Number(r[1]));
-      if (!kwName) continue;
-      let list = keywordsByImage.get(imgId);
-      if (!list) {
-        list = [];
-        keywordsByImage.set(imgId, list);
-      }
-      list.push(kwName);
-    }
+    const names = toStringMap(await queryRows(sqlite3, db, LOOKUP_QUERIES.keywords));
+    keywordsByImage = await readImageMemberships(sqlite3, db, LOOKUP_QUERIES.keywordImages, names);
   }
 
-  const collectionsByImage = new Map<number, string[]>();
+  let collectionsByImage = new Map<number, string[]>();
   if (
     (await tableExists(sqlite3, db, 'AgLibraryCollection')) &&
     (await tableExists(sqlite3, db, 'AgLibraryCollectionImage'))
   ) {
-    const colNames = toStringMap(await queryRows(sqlite3, db, LOOKUP_QUERIES.collections));
-    const colLinks = await queryRows(sqlite3, db, LOOKUP_QUERIES.collectionImages);
-    for (const r of colLinks) {
-      const imgId = Number(r[0]);
-      const colName = colNames.get(Number(r[1]));
-      if (!colName) continue;
-      let list = collectionsByImage.get(imgId);
-      if (!list) {
-        list = [];
-        collectionsByImage.set(imgId, list);
-      }
-      list.push(colName);
-    }
+    const names = toStringMap(await queryRows(sqlite3, db, LOOKUP_QUERIES.collections));
+    collectionsByImage = await readImageMemberships(sqlite3, db, LOOKUP_QUERIES.collectionImages, names);
   }
 
   const faceCountsByImage = new Map<number, number>();

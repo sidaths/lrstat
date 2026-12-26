@@ -53,7 +53,12 @@ it('applies one model definition across reports and cameras without changing oth
     await engine.applyCleanupRules(rules, decisions, undefined, [specs]);
     expect((await groups()).map(g => g.decisionId)).toEqual(['two']);
     expect(engine.cleanupNeeds.lens.size).toBe(1);
-    expect(countMatching(filters, "lens_spec_source = 'user' AND lens_focal_min = 20 AND lens_focal_max = 35")).toBe(2);
+    const resolved = (await engine.queryLensReview()).filter(row => row.specs?.specSource === 'user');
+    expect(resolved.map(row => row.decisionId).sort()).toEqual(['one', 'three']);
+    expect(resolved.reduce((total, row) => total + row.count, 0)).toBe(2);
+    for (const row of resolved) {
+      expect(row.specs).toMatchObject({ focalMin: 20, focalMax: 35, maxApWide: 3.2, maxApTele: 4.5 });
+    }
     expect(countMatching(filters, 'focal_length = 28 AND aperture = 8')).toBe(4);
     const speed = classifyLensSpeed(3.2);
     expect(await engine.queryFilterCount({ ...filters, lensSpeedClasses: [speed], lensApertureTypes: ['Variable'] })).toBe(2);

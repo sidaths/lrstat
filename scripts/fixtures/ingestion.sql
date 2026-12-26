@@ -118,9 +118,15 @@ INSERT INTO AgDevelopAdditionalMetadata VALUES (11, '001');
 
 CREATE TABLE AgLibraryKeyword (id_local, name);
 CREATE TABLE AgLibraryKeywordImage (image, tag);
+CREATE TABLE AgLibraryCollection (id_local, name);
+CREATE TABLE AgLibraryCollectionImage (image, collection);
 CREATE TABLE AgVideoInfo (image, duration);
-INSERT INTO AgLibraryKeyword VALUES (81, 'Landscape'), (82, 'Travel');
-INSERT INTO AgLibraryKeywordImage VALUES (11, 81), (4294967307, 82);
+INSERT INTO AgLibraryKeyword VALUES (81, 'Landscape'), (82, 'Travel'), (83, NULL), (84, '');
+INSERT INTO AgLibraryKeywordImage VALUES (11, 82), (4294967307, 82), (11, 83),
+  (11, 81), (11, 82), (11, 999), (11, 84);
+INSERT INTO AgLibraryCollection VALUES (161, 'Portfolio'), (162, 'Prints'), (163, NULL), (164, '');
+INSERT INTO AgLibraryCollectionImage VALUES (11, 162), (4294967307, 161), (11, 163),
+  (11, 161), (11, 162), (11, 999), (11, 164);
 -- Fixed-width hexadecimal time and timescale. Both strings look decimal.
 INSERT INTO AgVideoInfo VALUES (51, '0000000000000019/0000000000000002');
 

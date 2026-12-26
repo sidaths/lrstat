@@ -513,21 +513,21 @@ describe('bundled sample snapshot', () => {
     }
   );
 
-  it('materializes lens optical specs in photos_clean, populates filter options, and supports filtering & Explorer dimensions', async () => {
+  it('materializes lens optical categories in photos_clean, populates filter options, and supports filtering & Explorer dimensions', async () => {
     const cleanCols = columns('photos_clean');
-    expect(cleanCols).not.toContain('lens_projection');
+    for (const col of [
+      'lens_projection', 'lens_model_source', 'lens_reason', 'lens_focal_min', 'lens_focal_max',
+      'lens_max_aperture_wide', 'lens_max_aperture_tele', 'lens_spec_source', 'sensor_crop_factor_source',
+    ]) {
+      expect(cleanCols).not.toContain(col);
+    }
     for (const col of [
       'lens_type',
-      'lens_focal_min',
-      'lens_focal_max',
       'lens_focal_class',
       'lens_focal_classes',
-      'lens_max_aperture_wide',
-      'lens_max_aperture_tele',
       'lens_speed_class',
       'lens_aperture_type',
       'lens_traits',
-      'lens_spec_source',
     ]) {
       expect(cleanCols).toContain(col);
     }
