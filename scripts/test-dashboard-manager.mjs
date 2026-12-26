@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { holdWorkspaceLock } from './workspace-lock.mjs';
 
 let browser, server, origin;
 before(async () => {
@@ -66,10 +67,11 @@ function pickerWorkspace(count) {
 }
 
 async function session(t, {
-  width = 1280, touch = false, colorScheme = 'light', path = '#/overview?sample=1&y=2023', workspace,
+  width = 1280, touch = false, colorScheme = 'light', reducedMotion = 'reduce',
+  path = '#/overview?sample=1&y=2023', workspace,
 } = {}) {
   const context = await browser.newContext({
-    locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce', hasTouch: touch, colorScheme,
+    locale: 'en-US', serviceWorkers: 'block', reducedMotion, hasTouch: touch, colorScheme,
     viewport: { width, height: 790 },
   });
   await context.route('**/*', route => {
@@ -116,15 +118,175 @@ async function copyViewLink(page) {
   return dialog;
 }
 
+test('Dashboards opens the manager without becoming a dashboard or changing the route', async t => {
+  const { page } = await session(t, { workspace: pickerWorkspace(1) });
+  const nav = page.getByRole('navigation', { name: 'Primary views' });
+  const manage = button(nav, 'Dashboards');
+  await manage.waitFor();
+  assert.equal(await nav.locator('a.nav-tab, button.dashboard-manager-trigger').last().getAttribute('aria-label'),
+    'Dashboards');
+  assert.equal(await link(nav, 'Dashboards').count(), 0);
+  assert.equal(await manage.locator('svg.lucide-layout-grid').count(), 1);
+  const route = fragment(page);
+  await manage.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Dashboard Manager' });
+  await dialog.waitFor();
+  assert.equal(await row(dialog, 'Dashboards').count(), 0);
+  assert.equal(fragment(page), route);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await manage.and(page.locator(':focus')).waitFor();
+
+  await button(page, 'More actions').click();
+  const menuItem = page.getByRole('menuitem', { name: 'Dashboard Manager', exact: true });
+  assert.equal(await menuItem.locator('svg.lucide-layout-grid').count(), 1);
+  await menuItem.click();
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+
+  await link(page.getByRole('banner'), 'Chart Explorer').click();
+  await page.getByRole('option', { name: 'Custom Board', exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await page.getByRole('option', { name: 'Dashboards', exact: true }).count(), 0);
+});
+
+test('Dashboard Manager highlights the whole row under the pointer', async t => {
+  const { page } = await session(t, { workspace: pickerWorkspace(1) });
+  const dialog = await manager(page);
+  const dashboard = row(dialog, 'Custom Board');
+  const neighbour = row(dialog, 'Overview');
+  const surface = dashboard.locator('.dashboard-manager-page');
+  const grip = button(dashboard, 'Drag Custom Board to reorder');
+  const action = button(dashboard, 'Edit Custom Board');
+  const toolbar = button(dialog, 'New dashboard');
+  const background = target => target.evaluate(el => getComputedStyle(el).backgroundColor);
+  const elevated = await dashboard.evaluate(el => {
+    const probe = document.createElement('span');
+    probe.style.backgroundColor = 'var(--bg-elevated)';
+    el.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  const untouched = await background(neighbour);
+  assert.notEqual(untouched, elevated);
+
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 790 });
+    for (const target of [grip, surface, action]) {
+      await target.hover();
+      assert.equal(await background(dashboard), elevated);
+      assert.equal(await background(surface), 'rgba(0, 0, 0, 0)');
+      assert.equal(await background(neighbour), untouched);
+    }
+    await toolbar.hover();
+    assert.equal(await background(dashboard), untouched);
+  }
+
+  await page.keyboard.press('Tab');
+  await surface.focus();
+  assert.equal(await surface.evaluate(el => el.matches(':focus-visible')), true);
+  assert.equal(await background(dashboard), elevated);
+  await toolbar.focus();
+  assert.equal(await background(dashboard), untouched);
+});
+
+test('returning from the right controls leaves dashboard labels at their natural widths', async t => {
+  const workspace = pickerWorkspace(2);
+  workspace.dashboards[1].name = 'Kit';
+  const { page } = await session(t, { workspace });
+  const nav = page.getByRole('navigation', { name: 'Primary views' });
+  const manage = button(nav, 'Dashboards');
+  const short = link(nav, 'Kit');
+  const long = link(nav, longDashboardName);
+  const right = button(page.getByRole('banner'), 'More actions');
+  await manage.waitFor();
+  const center = async control => {
+    const box = await control.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const iconCenter = tab => center(tab.locator('.nav-tab-icon'));
+  const settle = async () => {
+    await resized(nav);
+    await nav.evaluate(el => Promise.allSettled(el.getAnimations({ subtree: true }).map(animation => animation.finished)));
+  };
+  const fromRight = async (tab, steps) => {
+    const origin = await center(right);
+    await page.mouse.move(origin.x, origin.y);
+    await settle();
+    const entry = await iconCenter(tab);
+    await page.mouse.move(origin.x, entry.y);
+    await page.mouse.move(entry.x, entry.y, { steps });
+  };
+  const width = async (tab, approach) => {
+    await settle();
+    const measured = await tab.evaluate(el => {
+      const style = getComputedStyle(el);
+      const icon = el.querySelector('.nav-tab-icon').getBoundingClientRect();
+      const label = el.querySelector('.nav-tab-label-text').getBoundingClientRect();
+      return {
+        hovered: el.matches(':hover'),
+        actual: el.getBoundingClientRect().width,
+        natural: icon.width + label.width + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth),
+      };
+    });
+    assert.ok(measured.hovered, `${approach} still hovers ${await tab.getAttribute('aria-label')}`);
+    assert.ok(Math.abs(measured.actual - measured.natural) <= 1,
+      `${approach} settled at ${measured.actual}px instead of the natural ${measured.natural}px`);
+    return measured.actual;
+  };
+
+  for (const reducedMotion of ['reduce', 'no-preference']) {
+    await page.emulateMedia({ reducedMotion });
+    const returns = [];
+    for (let pass = 0; pass < 2; pass++) {
+      await fromRight(manage, 12);
+      returns.push([manage, await width(manage, 'Horizontal entry from More actions')]);
+      for (const tab of [long, short, long, manage]) {
+        const { x, y } = await iconCenter(tab);
+        await page.mouse.move(x, y);
+        returns.push([tab, await width(tab, 'Horizontal dashboard handoff')]);
+      }
+      await fromRight(short, 1);
+      returns.push([short, await width(short, 'Horizontal entry on Kit from More actions')]);
+    }
+    for (const tab of [short, long, manage]) {
+      await page.mouse.move(1, 1);
+      await settle();
+      const { x, y } = await iconCenter(tab);
+      await page.mouse.move(x, 1);
+      await page.mouse.move(x, y);
+      const direct = await width(tab, 'Direct entry');
+      for (const [, returned] of returns.filter(([control]) => control === tab)) assert.equal(returned, direct);
+    }
+    await page.mouse.move(1, 1);
+  }
+
+  await settle();
+  const point = await iconCenter(manage);
+  await page.mouse.move(point.x, point.y);
+  await width(manage, 'Before scrolling');
+  await page.evaluate(() => window.scrollBy(0, 400));
+  await settle();
+  const scrolled = await manage.evaluate((el, { x, y }) => ({
+    offscreen: el.getBoundingClientRect().bottom < 0,
+    hit: el.contains(document.elementFromPoint(x, y)),
+  }), point);
+  assert.deepEqual(scrolled, { offscreen: true, hit: false });
+});
+
 test('board URLs use IDs, keep filters and override Home even for hidden dashboards', async t => {
   const { page, context } = await session(t);
   const route = await create(page, 'PRIVATE wildlife');
   assert.match(route, /^#\/board-[a-z0-9-]+$/);
   assert.equal(fragment(page), route + '?sample=1&y=2023');
+  const nav = page.getByRole('navigation', { name: 'Primary views' });
+  assert.equal(await link(nav, 'PRIVATE wildlife').locator('svg.lucide-chart-no-axes-combined').count(), 1);
+  assert.equal(await button(nav, 'Dashboards').locator('svg.lucide-layout-grid').count(), 1);
   let dialog = await manager(page);
   await button(dialog, 'Edit PRIVATE wildlife').click();
   await dialog.getByLabel('Dashboard name').fill('PRIVATE landscape');
-  await button(dialog, 'Dashboard icon: Grid').click();
+  await button(dialog, 'Dashboard icon: Chart').click();
   await button(dialog, 'Mountain').click();
   await button(dialog, 'Save changes').click();
   await row(dialog, 'PRIVATE landscape').waitFor();
@@ -162,7 +324,7 @@ test('board URLs use IDs, keep filters and override Home even for hidden dashboa
 
   dialog = await manager(page);
   await button(dialog, 'Delete PRIVATE landscape').click();
-  await button(dialog, 'Delete dashboard').click();
+  await button(dialog, 'Delete').click();
   await dialog.getByText('Deleted PRIVATE landscape.').waitFor();
   await button(dialog, 'Close dialog').click();
   await page.evaluate(destination => { location.hash = destination + '?sample=1&y=2023'; }, route);
@@ -191,6 +353,7 @@ test('dashboard icons compress before wrapping onto a second header row', async 
   const { page } = await session(t, { workspace: pickerWorkspace(14) });
   const nav = page.getByRole('navigation', { name: 'Primary views' });
   const overflow = button(nav, 'More dashboards');
+  const manage = button(nav, 'Dashboards');
   const actions = page.getByRole('banner').locator('.header-actions');
   const direct = nav.locator('a.nav-tab');
   const resize = async width => {
@@ -207,6 +370,7 @@ test('dashboard icons compress before wrapping onto a second header row', async 
     const dashboards = await direct.count();
     const hasOverflow = dashboards < 20;
     assert.equal(await overflow.isVisible(), hasOverflow, `Chevron at ${width}px`);
+    assert.equal(await manage.isVisible(), !hasOverflow, `Direct Dashboards action at ${width}px`);
     const layout = await nav.evaluate(element => {
       const rect = element.getBoundingClientRect();
       const brandElement = element.parentElement.querySelector('.brand');
@@ -214,7 +378,7 @@ test('dashboard icons compress before wrapping onto a second header row', async 
       const catalog = brandElement.querySelector('.brand-catalog-name');
       const actions = element.parentElement.querySelector('.header-actions').getBoundingClientRect();
       const header = element.parentElement.getBoundingClientRect();
-      const controls = [...element.querySelectorAll('a.nav-tab, button.dashboard-overflow-trigger')];
+      const controls = [...element.querySelectorAll('a.nav-tab, button.dashboard-overflow-trigger, button.dashboard-manager-trigger')];
       const stripLeft = controls[0].getBoundingClientRect().left;
       const stripRight = controls.at(-1).getBoundingClientRect().right;
       const wrapped = rect.top >= Math.max(brand.bottom, actions.bottom) - 1;
@@ -271,6 +435,7 @@ test('dashboard icons compress before wrapping onto a second header row', async 
   await resize(1920);
   assert.equal(await direct.count(), 20);
   assert.equal(await overflow.count(), 0);
+  await manage.waitFor();
   assert.equal(await nav.locator('.dashboard-nav-divider').count(), 0);
   await checkCappedLabel(active);
 });
@@ -283,7 +448,7 @@ test('the arrow opens overflow beside the last dashboard and promotes the active
   const last = nav.locator('a.nav-tab:has(+ .dashboard-overflow)');
   const overflow = button(group, 'More dashboards');
   const panel = group.locator('.dashboard-overflow-panel');
-  const manage = button(panel, 'Dashboard Manager');
+  const manage = button(panel, 'Dashboards');
   const focus = page.locator(':focus');
   await overflow.waitFor();
   assert.equal(await overflow.locator('svg').count(), 1);
@@ -324,6 +489,7 @@ test('the arrow opens overflow beside the last dashboard and promotes the active
   assert.equal(await link(panel, 'Hidden archive').count(), 0);
   assert.equal(await link(panel, displaced).count(), 0);
   assert.equal(await manage.evaluate(el => el.previousElementSibling.getAttribute('role')), 'separator');
+  assert.equal(await manage.locator('svg.lucide-layout-grid').count(), 1);
   await page.keyboard.press('End');
   await manage.and(focus).waitFor();
   await page.keyboard.press('Enter');
@@ -369,7 +535,7 @@ test('icon picker is icon-only and the editor keeps focus on desktop', async t =
   await newDashboard.click();
 
   const name = dialog.getByLabel('Dashboard name');
-  const icon = button(dialog, 'Dashboard icon: Grid');
+  const icon = button(dialog, 'Dashboard icon: Chart');
   const cancel = button(dialog, 'Cancel');
   const createDashboard = button(dialog, 'Create dashboard');
   const [iconBox, nameBox, cancelBox, createBox] = await Promise.all(
@@ -384,9 +550,9 @@ test('icon picker is icon-only and the editor keeps focus on desktop', async t =
   await page.keyboard.press('ArrowDown');
 
   const options = dialog.getByRole('group', { name: 'Dashboard icons' });
-  const grid = button(options, 'Grid');
-  await grid.and(page.locator(':focus')).waitFor();
-  assert.equal(await grid.getAttribute('aria-pressed'), 'true');
+  const chart = button(options, 'Chart');
+  await chart.and(page.locator(':focus')).waitFor();
+  assert.equal(await chart.getAttribute('aria-pressed'), 'true');
   assert.ok(await options.getByRole('button').count() > 1);
   assert.equal(await options.innerText(), '');
   assert.equal(await button(options, 'Stars').getAttribute('title'), 'Stars');
@@ -395,7 +561,9 @@ test('icon picker is icon-only and the editor keeps focus on desktop', async t =
   await icon.and(page.locator(':focus')).waitFor();
 
   await page.keyboard.press('Enter');
-  await grid.and(page.locator(':focus')).waitFor();
+  await chart.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await button(options, 'Grid').and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowRight');
   await button(options, 'Stars').and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Enter');
@@ -423,11 +591,11 @@ test('dark touch layout wraps the form actions and keeps the picker and utilitie
   await link(nav, dashboard).and(nav.locator('[aria-current="page"]')).locator('.nav-tab-label').waitFor();
   await overflow.tap();
   assert.equal(fragment(page), destination);
-  await button(panel, 'Dashboard Manager').tap();
+  await button(panel, 'Dashboards').tap();
   const dialog = page.getByRole('dialog', { name: 'Dashboard Manager' });
   await button(dialog, 'New dashboard').tap();
   const name = dialog.getByLabel('Dashboard name');
-  const icon = button(dialog, 'Dashboard icon: Grid');
+  const icon = button(dialog, 'Dashboard icon: Chart');
   const cancel = button(dialog, 'Cancel');
   const [nameBox, iconBox, cancelBox] = await Promise.all([name, icon, cancel].map(control => control.boundingBox()));
   assert.ok(iconBox.x < nameBox.x);
@@ -457,6 +625,7 @@ test('dark touch layout wraps the form actions and keeps the picker and utilitie
   await checkInline('Create dashboard');
   await cancel.tap();
   await button(dialog, 'Edit Custom Board').tap();
+  await button(dialog, 'Dashboard icon: Grid').waitFor();
   await checkInline('Save changes');
 
   await button(dialog, 'Close dialog').tap();
@@ -473,35 +642,275 @@ test('dark touch layout wraps the form actions and keeps the picker and utilitie
   assert.equal(await cleanup.getAttribute('aria-current'), 'page');
 });
 
-test('touch can reorder at 320 px and dropping back on the original row cancels', async t => {
-  const { page, context } = await session(t, { width: 320, touch: true });
-  const dialog = await manager(page);
-  const overview = row(dialog, 'Overview');
-  const gear = row(dialog, 'Gear & Optics');
-  const handle = button(overview, 'Drag Overview to reorder');
-  await handle.scrollIntoViewIfNeeded();
-  const start = await handle.boundingBox();
-  const destination = await gear.boundingBox();
-  const x = Math.round(start.x + start.width / 2);
-  const originY = Math.round(start.y + start.height / 2);
-  const afterY = Math.round(destination.y + destination.height * .75);
-  const client = await context.newCDPSession(page);
-  const touch = (type, y) => client.send('Input.dispatchTouchEvent', {
-    type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
-  });
-  await touch('touchStart', originY);
-  await touch('touchMove', afterY);
-  await gear.and(dialog.locator('[data-drop="after"]')).waitFor();
-  await touch('touchMove', originY);
-  await touch('touchEnd');
-  assert.equal((await storedWorkspace(page)).dashboardNavigation.order[0], 'overview');
+const dragCopy = dialog => dialog.locator('.dashboard-manager-drag-copy');
+const orderedRows = list => list.locator('[data-dashboard-page]').evaluateAll(rows => rows.map(el => el.dataset.dashboardPage));
+const center = box => ({ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) });
 
-  await touch('touchStart', originY);
-  await touch('touchMove', afterY);
-  await gear.and(dialog.locator('[data-drop="after"]')).waitFor();
+async function waitForRowTop(target, y) {
+  const id = await target.getAttribute('data-dashboard-page');
+  await target.evaluate(async el => {
+    await Promise.allSettled(el.getAnimations().map(animation => animation.finished));
+  });
+  await target.page().waitForFunction(({ id, y }) => {
+    const rect = document.querySelector(`[data-dashboard-page="${id}"]`)?.getBoundingClientRect();
+    return rect && Math.abs(rect.top - y) < 1;
+  }, { id, y });
+}
+
+test('row dragging follows the pointer and moves neighbours before persisting a drop', async t => {
+  const { page } = await session(t, { reducedMotion: 'no-preference' });
+  let dialog = await manager(page);
+  await button(dialog, 'Hide Travel & Map').click();
+  await dialog.getByRole('status').filter({ hasText: 'Hidden Travel & Map.' }).waitFor();
+  let list = dialog.getByRole('list');
+  const source = list.locator('[data-dashboard-page="gear"]');
+  const neighbour = list.locator('[data-dashboard-page="travel"]');
+  const copy = dragCopy(dialog);
+  const [listBox, sourceBox, neighbourBox, surfaceBox] = await Promise.all([
+    list.boundingBox(), source.boundingBox(), neighbour.boundingBox(),
+    source.locator('.dashboard-manager-page').boundingBox(),
+  ]);
+  const midpoint = center(neighbourBox).y;
+  const x = Math.round(surfaceBox.x + 8);
+  const y = center(surfaceBox).y;
+  const originalOrder = await orderedRows(list);
+  const originalWorkspace = await storedWorkspace(page);
+  const route = fragment(page);
+  const cursorAt = (x, y) => page.evaluate(({ x, y }) => getComputedStyle(document.elementFromPoint(x, y)).cursor, { x, y });
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 3, y + 3);
+  assert.equal(await copy.count(), 0, 'A move under 5 px still permits a click');
+  await page.mouse.move(x + 3, y + 4);
+  await copy.waitFor();
+  assert.equal(await copy.getAttribute('aria-hidden'), 'true');
+  assert.equal(await copy.evaluate(el => el.inert), true);
+  assert.deepEqual(await copy.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.position, style.opacity, style.pointerEvents];
+  }), ['fixed', '1', 'none']);
+  assert.equal(await copy.textContent(), await source.textContent());
+  assert.equal(await source.evaluate(el => getComputedStyle(el).visibility), 'hidden');
+  assert.deepEqual(await source.boundingBox(), sourceBox);
+
+  const outsideX = Math.round(listBox.x - 30);
+  const dragX = x + 40;
+  async function checkCopyAt(pointerX, pointerY) {
+    const { x: copyX, y: copyY, width, height } = await copy.boundingBox();
+    assert.ok(Math.abs(copyX - (sourceBox.x + pointerX - x)) < 1);
+    assert.ok(Math.abs(copyY - (sourceBox.y + pointerY - y)) < 1);
+    assert.ok(Math.abs(width - sourceBox.width) < 1 && Math.abs(height - sourceBox.height) < 1);
+  }
+  await checkCopyAt(x + 3, y + 4);
+  await page.mouse.move(dragX, midpoint + 5);
+  await checkCopyAt(dragX, midpoint + 5);
+  await waitForRowTop(neighbour, neighbourBox.y);
+  await page.mouse.move(dragX, midpoint + 11);
+  assert.deepEqual(await neighbour.evaluate(el => {
+    const { transitionProperty, transitionDuration, transitionTimingFunction } = getComputedStyle(el);
+    return [transitionProperty, transitionDuration, transitionTimingFunction];
+  }), ['transform', '0.14s', 'ease-out']);
+  await waitForRowTop(neighbour, sourceBox.y);
+  await page.mouse.move(dragX, midpoint - 5);
+  await waitForRowTop(neighbour, sourceBox.y);
+  await page.mouse.move(dragX, midpoint - 11);
+  await waitForRowTop(neighbour, neighbourBox.y);
+
+  await page.mouse.move(dragX, midpoint + 11);
+  await waitForRowTop(neighbour, sourceBox.y);
+  await page.mouse.move(outsideX, midpoint + 11);
+  assert.equal(await cursorAt(outsideX, midpoint + 11), 'grabbing');
+  await checkCopyAt(outsideX, midpoint + 11);
+  await waitForRowTop(neighbour, neighbourBox.y);
+  const releaseY = Math.round(neighbourBox.y + neighbourBox.height + 2);
+  await page.mouse.move(dragX, releaseY);
+  await waitForRowTop(neighbour, sourceBox.y);
+  assert.deepEqual(await orderedRows(list), originalOrder);
+  assert.deepEqual(await storedWorkspace(page), originalWorkspace);
+
+  await copy.evaluate(el => {
+    function sampleLanding() {
+      const effect = el.getAnimations()[0]?.effect;
+      if (effect) {
+        const { duration, easing } = effect.getTiming();
+        window.dragLanding = { duration, easing, keyframes: effect.getKeyframes() };
+      } else if (el.isConnected) {
+        requestAnimationFrame(sampleLanding);
+      } else {
+        window.dragLanding = null;
+      }
+    }
+    requestAnimationFrame(sampleLanding);
+  });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.dragLanding !== undefined);
+  const landing = await page.evaluate(() => window.dragLanding);
+  assert.equal(landing?.duration, 220);
+  assert.equal(landing.easing, 'cubic-bezier(0.2, 0.8, 0.2, 1)');
+  const [from, to] = await page.evaluate(keyframes => keyframes.map(({ transform }) => {
+    const matrix = new DOMMatrixReadOnly(transform);
+    return { x: matrix.m41, y: matrix.m42 };
+  }), landing.keyframes);
+  assert.deepEqual(from, { x: sourceBox.x + dragX - x, y: sourceBox.y + releaseY - y });
+  await dialog.getByRole('status').filter({ hasText: 'Moved Gear & Optics to position 3 of 5.' }).waitFor();
+  await copy.waitFor({ state: 'detached' });
+  await source.and(dialog.locator('[data-reordered]')).waitFor();
+  const landed = await source.boundingBox();
+  assert.ok(Math.abs(landed.x - to.x) < 1 && Math.abs(landed.y - to.y) < 1, 'The copy lands on the reordered row');
+  const order = ['overview', 'travel', 'gear', 'culling', 'develop'];
+  assert.deepEqual(await orderedRows(list), order);
+  assert.deepEqual((await storedWorkspace(page)).dashboardNavigation.order, order);
+  assert.equal(fragment(page), route, 'A drag release must not open the row');
+  assert.notEqual(await cursorAt(dragX, releaseY), 'grabbing');
+
+  await page.reload();
+  dialog = await manager(page);
+  list = dialog.getByRole('list');
+  assert.deepEqual(await orderedRows(list), order);
+  const surface = row(dialog, 'Gear & Optics').locator('.dashboard-manager-page');
+  const click = center(await surface.boundingBox());
+  await page.mouse.move(click.x, click.y);
+  await page.mouse.down();
+  await page.mouse.move(click.x + 3, click.y + 3);
+  await page.mouse.up();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(boardRoute(page), '#/gear');
+  dialog = await manager(page);
+  await row(dialog, 'Travel & Map').locator('.dashboard-manager-page').press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(boardRoute(page), '#/travel');
+});
+
+test('row dragging restores the order on Escape, lost capture, blur or outside release', async t => {
+  const { page } = await session(t);
+  const dialog = await manager(page);
+  const list = dialog.getByRole('list');
+  const source = row(dialog, 'Overview');
+  const neighbour = row(dialog, 'Gear & Optics');
+  const handle = button(source, 'Drag Overview to reorder');
+  const start = center(await handle.boundingBox());
+  const neighbourBox = await neighbour.boundingBox();
+  const destination = { x: start.x, y: center(neighbourBox).y + 12 };
+  const copy = dragCopy(dialog);
+  const order = await orderedRows(list);
+  const workspace = await storedWorkspace(page);
+  const route = fragment(page);
+  await list.evaluate(el => el.addEventListener('pointerdown', event => {
+    el.releaseDragCapture = () => el.releasePointerCapture(event.pointerId);
+  }));
+  const cancel = {
+    Escape: () => page.keyboard.press('Escape'),
+    capture: async () => {
+      await list.evaluate(el => el.releaseDragCapture());
+      await page.mouse.move(destination.x + 1, destination.y);
+    },
+    blur: () => page.evaluate(() => window.dispatchEvent(new Event('blur'))),
+    outside: () => page.mouse.move(12, destination.y),
+  };
+  for (const [reason, stop] of Object.entries(cancel)) {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(destination.x, destination.y);
+    await copy.waitFor();
+    await stop();
+    if (reason === 'outside') await page.mouse.up();
+    await copy.waitFor({ state: 'detached' });
+    if (reason !== 'outside') await page.mouse.up();
+    await source.waitFor();
+    await waitForRowTop(neighbour, neighbourBox.y);
+    assert.deepEqual(await orderedRows(list), order);
+    assert.deepEqual(await storedWorkspace(page), workspace);
+    assert.equal(fragment(page), route);
+  }
+});
+
+test('row dragging scrolls near the edge with a stationary pointer and keeps the drop scroll position', async t => {
+  const { page } = await session(t, { workspace: pickerWorkspace(14) });
+  const dialog = await manager(page);
+  const list = dialog.getByRole('list');
+  const source = row(dialog, 'Overview');
+  const start = center(await button(source, 'Drag Overview to reorder').boundingBox());
+  const visibleBounds = await dialog.boundingBox();
+  const edgeY = Math.floor(visibleBounds.y + visibleBounds.height - 8);
+  const copy = dragCopy(dialog);
+  const initialScroll = await dialog.evaluate(el => el.scrollTop);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x, edgeY - 70);
+  await copy.waitFor();
+  await resized(list);
+  assert.equal(await dialog.evaluate(el => el.scrollTop), initialScroll);
+
+  await page.mouse.move(start.x, edgeY);
+  const floating = await copy.boundingBox();
+  await page.waitForFunction(start => document.querySelector('.dashboard-manager').scrollTop > start + 180, initialScroll);
+  assert.deepEqual(await copy.boundingBox(), floating);
+  // Get the exact scroll offset before the drop code runs on the same event.
+  await dialog.evaluate(el => window.addEventListener('pointerup', () => {
+    el.scrollAtRelease = el.scrollTop;
+  }, { capture: true, once: true }));
+  await page.mouse.up();
+  await copy.waitFor({ state: 'detached' });
+  await dialog.getByRole('status').filter({ hasText: /^Moved Overview to position / }).waitFor();
+  assert.equal(await dialog.evaluate(el => el.scrollTop), await dialog.evaluate(el => el.scrollAtRelease));
+  const order = await orderedRows(list);
+  assert.ok(order.indexOf('overview') >= 10, 'Scrolling moves the insertion slot past the initially visible rows');
+  assert.deepEqual((await storedWorkspace(page)).dashboardNavigation.order, order);
+});
+
+test('touch reorders by the grip at 320 px and swipes elsewhere scroll without picking up', async t => {
+  const workspace = pickerWorkspace(14);
+  const moved = 'board-photo-14';
+  workspace.dashboardNavigation.order = [moved, ...workspace.dashboardNavigation.order.filter(id => id !== moved)];
+  const { page, context } = await session(t, { width: 320, touch: true, workspace });
+  const dialog = await manager(page);
+  const longRow = row(dialog, longDashboardName);
+  const overview = row(dialog, 'Overview');
+  const handle = button(longRow, `Drag ${longDashboardName} to reorder`);
+  await handle.scrollIntoViewIfNeeded();
+  const start = center(await handle.boundingBox());
+  const [longBox, overviewBox] = await Promise.all([longRow.boundingBox(), overview.boundingBox()]);
+  assert.ok(longBox.height > overviewBox.height, 'The test row wraps at the narrow viewport');
+  const y = center(overviewBox).y + 12;
+  const copy = dragCopy(dialog);
+  const client = await context.newCDPSession(page);
+  const touch = (type, point) => client.send('Input.dispatchTouchEvent', {
+    type, touchPoints: point ? [point] : [],
+  });
+  await touch('touchStart', start);
+  await touch('touchMove', { x: start.x, y });
+  await copy.waitFor();
+  await waitForRowTop(overview, longBox.y);
+  await touch('touchMove', start);
   await touch('touchEnd');
-  await dialog.getByText('Moved Overview.').waitFor();
-  assert.deepEqual((await storedWorkspace(page)).dashboardNavigation.order.slice(0, 2), ['gear', 'overview']);
+  await copy.waitFor({ state: 'detached' });
+  assert.equal((await storedWorkspace(page)).dashboardNavigation.order[0], moved);
+
+  await touch('touchStart', start);
+  await touch('touchMove', { x: start.x, y: y - 18 });
+  await copy.waitFor();
+  await touch('touchMove', { x: start.x + 20, y });
+  await waitForRowTop(overview, longBox.y);
+  await touch('touchEnd');
+  await copy.waitFor({ state: 'detached' });
+  await dialog.getByRole('status').filter({ hasText: `Moved ${longDashboardName} to position 2 of` }).waitFor();
+  assert.deepEqual((await storedWorkspace(page)).dashboardNavigation.order.slice(0, 2), ['overview', moved]);
+
+  const route = fragment(page);
+  const scrollTop = await dialog.evaluate(el => el.scrollTop);
+  const target = row(dialog, 'Travel & Map').locator('.dashboard-manager-page');
+  const surface = center(await target.boundingBox());
+  assert.ok(await target.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), surface));
+  await touch('touchStart', surface);
+  for (const delta of [30, 60, 90, 120]) {
+    await touch('touchMove', { x: surface.x, y: surface.y - delta });
+    assert.equal(await copy.count(), 0);
+  }
+  await touch('touchEnd');
+  await page.waitForFunction(scrollTop => document.querySelector('.dashboard-manager').scrollTop > scrollTop, scrollTop);
+  assert.equal(fragment(page), route);
+  assert.deepEqual((await storedWorkspace(page)).dashboardNavigation.order.slice(0, 2), ['overview', moved]);
 });
 
 test('starter templates render on the sample and export editable chart configurations', async t => {
@@ -546,6 +955,48 @@ test('starter templates render on the sample and export editable chart configura
   assert.deepEqual(original.charts.map(c => c.config), copy.charts.map(c => c.config));
 });
 
+test('delete confirmation fits alongside the prompt and wraps within narrow screens', async t => {
+  for (const colorScheme of ['light', 'dark']) {
+    const { page } = await session(t, { colorScheme, workspace: pickerWorkspace(1) });
+    const dialog = await manager(page);
+    for (const name of ['Custom Board', longDashboardName]) {
+      const dashboard = row(dialog, name);
+      const remove = button(dashboard, `Delete ${name}`);
+      const confirmation = dashboard.locator('.dashboard-manager-confirm');
+      const prompt = confirmation.getByText(`Delete “${name}” and its charts?`, { exact: true });
+      const cancel = button(confirmation, 'Cancel');
+      const confirm = button(confirmation, 'Delete');
+
+      await remove.click();
+      assert.equal(await remove.locator('svg.lucide-trash-2').evaluate(icon => getComputedStyle(icon).stroke),
+        await confirm.evaluate(element => getComputedStyle(element).color));
+
+      for (const width of [1280, 400, 390, 320]) {
+        await page.setViewportSize({ width, height: 790 });
+        const [area, text, left, right] = await Promise.all(
+          [confirmation, prompt, cancel, confirm].map(element => element.boundingBox()));
+        assert.ok(area.x >= 0 && area.x + area.width <= width);
+        assert.ok(left.x + left.width <= right.x && left.y === right.y);
+        assert.ok(right.x + right.width <= area.x + area.width);
+        assert.equal(await confirm.innerText(), 'Delete');
+        if (width >= 390) {
+          assert.ok(text.x + text.width <= left.x && text.y < left.y + left.height && left.y < text.y + text.height);
+        } else {
+          assert.ok(text.y + text.height <= left.y);
+        }
+      }
+
+      await cancel.click();
+      await confirmation.waitFor({ state: 'hidden' });
+      assert.ok((await storedWorkspace(page)).dashboards.some(board => board.name === name));
+      await remove.click();
+      await confirm.click();
+      await dashboard.waitFor({ state: 'hidden' });
+      assert.ok(!(await storedWorkspace(page)).dashboards.some(board => board.name === name));
+    }
+  }
+});
+
 test('two tabs retain a board when a card arrives during delete confirmation', async t => {
   const { page, context } = await session(t);
   const route = await create(page, 'Concurrent board');
@@ -557,8 +1008,50 @@ test('two tabs retain a board when a card arrives during delete confirmation', a
   await button(second, 'Save').click();
   await second.getByText('Saved "Concurrent chart" to Concurrent board').waitFor();
   await row(dialog, 'Concurrent board').getByText('1 chart').waitFor();
-  await button(dialog, 'Delete dashboard').click();
+  await button(dialog, 'Delete').click();
   await dialog.getByRole('alert').filter({ hasText: 'changed in another tab' }).waitFor();
   assert.equal(boardRoute(page), route);
   assert.equal((await storedWorkspace(page)).dashboards.find(board => board.name === 'Concurrent board').charts.length, 1);
+});
+
+test('queued dashboard deletion stays visible and reports a storage failure', async t => {
+  const { page } = await session(t);
+  await create(page, 'Queued board');
+  const dialog = await manager(page);
+  const remove = button(dialog, 'Delete Queued board');
+  const confirm = button(dialog, 'Delete');
+  const cancel = button(dialog, 'Cancel');
+  await remove.click();
+  await cancel.click();
+  assert.ok((await storedWorkspace(page)).dashboards.some(board => board.name === 'Queued board'));
+
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'lrstat.workspace.v1') {
+        Storage.prototype.setItem = setItem;
+        throw new DOMException('Test storage failure', 'QuotaExceededError');
+      }
+      return setItem.call(this, key, value);
+    };
+  });
+  await remove.click();
+  await holdWorkspaceLock(page, async () => {
+    await confirm.click();
+    await dialog.getByRole('status').filter({ hasText: 'Deleting “Queued board”' }).waitFor();
+    assert.equal(await cancel.isDisabled(), true);
+    assert.equal(await button(dialog, 'Close dialog').isDisabled(), true);
+    assert.equal(await button(dialog, 'Edit Queued board').isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await dialog.isVisible(), true);
+    await page.mouse.click(1, 1);
+    assert.equal(await dialog.isVisible(), true);
+    assert.ok((await storedWorkspace(page)).dashboards.some(board => board.name === 'Queued board'));
+  });
+  await dialog.getByRole('alert').filter({ hasText: 'Could not save the workspace' }).waitFor();
+  assert.ok((await storedWorkspace(page)).dashboards.some(board => board.name === 'Queued board'));
+  await remove.click();
+  await confirm.click();
+  await dialog.getByRole('status').filter({ hasText: 'Deleted Queued board' }).waitFor();
+  assert.ok(!(await storedWorkspace(page)).dashboards.some(board => board.name === 'Queued board'));
 });

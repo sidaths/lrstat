@@ -31,6 +31,7 @@
   --dashboard-nav-label-padding: 8px;
   gap: var(--dashboard-nav-gap);
   position: relative;
+  contain: layout;
   min-inline-size: 0;
   font-size: 13px;
   font-weight: 500;
@@ -52,7 +53,6 @@
 
 .dashboard-nav .nav-tab {
   position: relative;
-  padding-inline: calc(var(--dashboard-label-open, 0) * var(--dashboard-hover-padding, 0px) / 2);
 }
 
 .dashboard-nav .nav-tab-icon {
@@ -85,10 +85,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .dashboard-nav[data-overflow-open='false'] .nav-tab {
-    transition: padding-inline-start .16s ease, padding-inline-end .16s ease;
-  }
-
   .dashboard-nav[data-overflow-open='false'] .nav-tab-label {
     transition: inline-size .16s ease, opacity .12s ease;
   }
@@ -105,35 +101,31 @@
 }
 
 @media (hover: hover) {
-  .dashboard-nav[data-overflow-open='false']:is([data-pointer-label], :not(:has(.nav-tab:focus-visible))) .nav-tab:hover,
-  .dashboard-nav[data-overflow-open='false']:is([data-pointer-label], :not(:has(.nav-tab:focus-visible)))
-    .dashboard-nav-tail[data-link-hover='true']:hover > .nav-tab {
+  .dashboard-nav[data-overflow-open='false'] .nav-tab[data-pointer-anchor] {
     --dashboard-label-open: 1;
   }
 
-  .dashboard-nav[data-overflow-open='false']:is([data-pointer-label], :not(:has(.nav-tab:focus-visible))):has(
-    .nav-tab:not([aria-current='page']):hover,
-    .dashboard-nav-tail[data-link-hover='true']:hover > .nav-tab:not([aria-current='page'])
-  ) .nav-tab[aria-current='page'] {
+  .dashboard-nav[data-overflow-open='false']:has(.nav-tab[data-pointer-anchor]:not([aria-current='page']))
+    .nav-tab[aria-current='page'] {
     --dashboard-label-open: 0;
   }
 
   /* Crossing the gap should not close the label before the pointer reaches the next control. */
-  .dashboard-nav .nav-tab:has(+ :is(.nav-tab, .dashboard-nav-tail, .dashboard-overflow)):hover::after,
-  .dashboard-nav .nav-tab:not(:first-child):hover::before,
-  .dashboard-nav-tail:not(:first-child) > .nav-tab:hover::before {
+  .dashboard-nav .nav-tab:hover::before {
     position: absolute;
     inset-block: 0;
-    inline-size: calc(var(--dashboard-nav-gap) + 1px);
+    inset-inline: calc(-1 * (var(--dashboard-nav-gap) + 1px));
     content: '';
   }
 
-  .dashboard-nav .nav-tab:hover::after {
-    inset-inline-start: 100%;
-  }
-
-  .dashboard-nav .nav-tab:hover::before {
-    inset-inline-end: 100%;
+  .dashboard-nav .nav-tab[data-pointer-anchor]::after {
+    position: fixed;
+    left: var(--dashboard-pointer-x);
+    top: var(--dashboard-pointer-y);
+    width: var(--dashboard-pointer-width, 0px);
+    height: var(--dashboard-pointer-height);
+    z-index: 1;
+    content: '';
   }
 }
 

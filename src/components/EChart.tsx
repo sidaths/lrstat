@@ -66,6 +66,7 @@ export interface EChartCardProps {
   onChartReady?: (chart: ECharts | null) => void;
   onMapViewChange?: (source: 'roam' | 'resize' | 'render') => void;
   onOpenInExplorer?: () => void;
+  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
 }
 
 const inactiveBarFilter = { canSelect: () => false, select: () => {} };
@@ -132,6 +133,7 @@ export function EChartCard({
   onChartReady,
   onMapViewChange,
   onOpenInExplorer,
+  onAddToDashboard,
 }: EChartCardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const medianStatusRef = useRef<HTMLSpanElement | null>(null);
@@ -737,6 +739,7 @@ export function EChartCard({
         subtitle={subtitle}
         toolbar={headerRight}
         onOpenInExplorer={onOpenInExplorer}
+        onAddToDashboard={onAddToDashboard}
         cornerActions={
           <>
             <button

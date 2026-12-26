@@ -721,7 +721,7 @@ when included. If more than 50 years contribute, the years outside the
 50 most frequent share an Other segment. Clicking a segment filters the
 keyword or collection across years. Explorer retains both limits.
 
-Explorer and Custom Board display 200 grouped rows per table page.
+Explorer and custom dashboards display 200 grouped rows per table page.
 Compute series, percentages and cumulative totals before paging, with
 stable secondary ordering for ties. Standalone tables request one page
 from DuckDB. Downloading CSV fetches all filtered groups on demand.
@@ -909,7 +909,7 @@ trade-offs and rules for invalidating cached results.
 
 ## Missing measurements and 35mm equivalents
 
-An absent measurement has no numeric value. Explorer and Custom Board leave
+An absent measurement has no numeric value. Explorer and custom dashboards leave
 a chart gap, the table shows a dash and CSV leaves the metric empty. Counts
 distinguish matching rows from those with a reading. A missing series in an observed period
 means zero entries, but it cannot establish an average, median or rate.
@@ -1126,7 +1126,7 @@ any series with activity, including one outside the first ten.
 ## Explorer compatibility
 
 [Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on
-Custom Board. Keep charts, the underlying table and exports at the same
+custom dashboards. Keep charts, the underlying table and exports at the same
 level of aggregation. A percentage or median calculated per camera cannot
 be summed to recover a year's value.
 
@@ -1599,7 +1599,7 @@ and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
 The [map card](../src/components/WorldPhotoCoverageCard.tsx) owns the
-live viewport for Travel, Explorer and Custom Board. Travel also records
+live viewport for Travel, Explorer and custom dashboards. Travel also records
 camera changes in its own history. Opening a map in Explorer passes the
 current bounds in memory. The saved card records its selected mode.
 Moving a board card keeps its camera by card ID until the board closes.

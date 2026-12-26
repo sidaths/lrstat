@@ -7,10 +7,11 @@ import { CHART_TYPES, DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { editExplorer } from '../explorerRules';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { createNavigation, formatHash, parseUrlState } from '../urlState';
-import { createDefaultWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
+import { parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 function epochHour(time: string) {
   return Date.parse(time) / 3600000;
@@ -326,7 +327,7 @@ it('omits Calendar defaults and retains custom choices across activities', () =>
 });
 
 it('restores saved Calendar breakdowns from both views and rejects invalid imports', () => {
-  const current = createDefaultWorkspace();
+  const current = workspaceWithLegacyDashboard();
   const main = editExplorer(DEFAULT_EXPLORER_CONFIG, {
     chartType: 'calendar', calendarMetric: 'develop', calendarPeriod: '2024-02',
     calendarBreakdowns: { captures: 'focal_length_35mm_bucket', exports: 'keyword' },
@@ -348,7 +349,7 @@ it('restores saved Calendar breakdowns from both views and rejects invalid impor
 });
 
 it('migrates a saved legacy breakdown in each view independently', () => {
-  const current = createDefaultWorkspace();
+  const current = workspaceWithLegacyDashboard();
   const card = current.dashboards[0].charts[0];
   const calendar = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar' as const };
   const config = {

@@ -15,7 +15,7 @@ import { ACTIVITY_TYPES } from '../types/photo';
 import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import {
-  createDashboardNavigation, CUSTOM_DASHBOARD_ID, dashboardIds, DEFAULT_DASHBOARD_ICON,
+  createDashboardNavigation, CUSTOM_DASHBOARD_ID, dashboardIds,
   isDashboardIcon, isDashboardName, isNamedDashboardId, reconcileDashboardNavigation,
 } from './dashboards';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
@@ -63,55 +63,15 @@ export function workspaceSourceVersion(parsed: StoredWorkspace): number {
   return version;
 }
 
-export function createDefaultSavedCharts(): SavedChart[] {
-  return [
-    {
-      id: 'preset-cam-year',
-      title: 'Shots per Year by Camera Model',
-      width: 'full',
-      height: 'half',
-      createdAt: LEGACY_CHART_CREATED_AT,
-      config: {
-        chartType: 'stacked_bar',
-        xDim: 'year',
-        yDim: 'month',
-        breakdownDim: 'camera',
-        metric: 'count',
-        topN: 8,
-        sortOrder: 'dim_asc',
-        hideUnknown: true,
-      },
-    },
-    {
-      id: 'preset-focal-buckets',
-      title: 'Focal Length (35mm) Distribution',
-      width: 'half',
-      height: 'half',
-      createdAt: LEGACY_CHART_CREATED_AT,
-      config: {
-        chartType: 'bar',
-        xDim: 'focal_length_35mm_bucket',
-        yDim: 'aperture_bucket',
-        breakdownDim: 'none',
-        metric: 'count',
-        topN: 12,
-        sortOrder: 'dim_asc',
-        hideUnknown: true,
-      },
-    },
-  ];
-}
-
 export function createDefaultWorkspace(): WorkspaceConfig {
-  const dashboards = [legacyDashboard(createDefaultSavedCharts())];
   return {
     version: WORKSPACE_VERSION,
     theme: 'system',
     cleanupRules: createDefaultCleanupRules(),
     lensProfiles: [],
     lensSpecs: [],
-    dashboards,
-    dashboardNavigation: createDashboardNavigation(dashboards),
+    dashboards: [],
+    dashboardNavigation: createDashboardNavigation([]),
     savedSelections: [],
   };
 }
@@ -241,16 +201,18 @@ function readSavedCharts(raw: unknown, version: number, mode: ReadMode, ids = ne
 }
 
 function legacyDashboard(charts: SavedChart[]): Dashboard {
-  return { id: CUSTOM_DASHBOARD_ID, name: 'Custom Board', icon: DEFAULT_DASHBOARD_ICON, charts };
+  return { id: CUSTOM_DASHBOARD_ID, name: 'Custom Board', icon: 'layout-grid', charts };
 }
 
 function importLegacyCharts(charts: SavedChart[], current: Dashboard[]): Dashboard[] {
+  const hasLegacyBoard = current.some(board => board.id === CUSTOM_DASHBOARD_ID);
+  if (!charts.length && !hasLegacyBoard) return current;
   const otherBoards = current.filter(board => board.id !== CUSTOM_DASHBOARD_ID);
   const occupiedIds = new Set(otherBoards.flatMap(board => board.charts.map(card => card.id)));
   if (charts.some(card => occupiedIds.has(card.id))) {
     throw new Error('A chart in this workspace file already belongs to a different dashboard.');
   }
-  if (current.some(board => board.id === CUSTOM_DASHBOARD_ID)) {
+  if (hasLegacyBoard) {
     return current.map(board => board.id === CUSTOM_DASHBOARD_ID ? { ...board, charts } : board);
   }
   const board = legacyDashboard(charts);
@@ -309,9 +271,10 @@ function readDashboardNavigation(raw: unknown, dashboards: Dashboard[], mode: Re
 export function assertDashboardsReadable(parsed: StoredWorkspace, current: WorkspaceConfig): void {
   const unreadable = () => new Error('This workspace contains unreadable dashboards or cards. Back up the original before replacing it.');
   if (workspaceSourceVersion(parsed) < WORKSPACE_VERSION) {
+    const restoredCharts = current.dashboards.find(board => board.id === CUSTOM_DASHBOARD_ID)?.charts.length ?? 0;
     if (parsed.dashboards !== undefined || parsed.dashboardNavigation !== undefined ||
         (parsed.savedCharts !== undefined && (!Array.isArray(parsed.savedCharts) ||
-          parsed.savedCharts.length !== current.dashboards[0]?.charts.length))) throw unreadable();
+          parsed.savedCharts.length !== restoredCharts))) throw unreadable();
     return;
   }
   if (parsed.savedCharts !== undefined || !Array.isArray(parsed.dashboards) ||
@@ -343,12 +306,15 @@ export function readSavedSelections(raw: unknown, mode: 'restore' | 'import'): S
 
 export function restoreWorkspace(parsed: StoredWorkspace): WorkspaceConfig {
   const sourceVersion = workspaceSourceVersion(parsed);
-  // Preserve the old board ID and exact empty state. A missing legacy
-  // chart section still opens the starter cards used by earlier versions.
-  const dashboards = sourceVersion < WORKSPACE_VERSION
-    ? [legacyDashboard(parsed.savedCharts === undefined
-      ? createDefaultSavedCharts() : readSavedCharts(parsed.savedCharts, sourceVersion, 'restore'))]
-    : readDashboards(parsed.dashboards, 'restore');
+  let dashboards: Dashboard[];
+  if (sourceVersion < WORKSPACE_VERSION) {
+    // Keep the old route for saved charts. Older workspaces with no charts
+    // have no custom board to migrate.
+    const charts = readSavedCharts(parsed.savedCharts, sourceVersion, 'restore');
+    dashboards = charts.length ? [legacyDashboard(charts)] : [];
+  } else {
+    dashboards = readDashboards(parsed.dashboards, 'restore');
+  }
   return {
     version: WORKSPACE_VERSION,
     theme: parseThemePreference(parsed.theme, 'system'),

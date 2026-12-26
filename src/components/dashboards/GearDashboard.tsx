@@ -131,7 +131,7 @@ export function GearDashboard({
   filters,
   theme,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
 }: GearDashboardProps) {
@@ -399,6 +399,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ cameras: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeCamerasConfig)}
+          onAddToDashboard={onAddToDashboard?.(activeCamerasConfig)}
         />
 
         <EChartCard
@@ -422,6 +423,7 @@ export function GearDashboard({
           </>}
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeLensesConfig)}
+          onAddToDashboard={onAddToDashboard?.(activeLensesConfig)}
         />
 
         <EChartCard
@@ -436,6 +438,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ cameraBrands: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(TOP_CAMERA_BRANDS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(TOP_CAMERA_BRANDS_CONFIG)}
         />
 
         <EChartCard
@@ -451,6 +454,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ lensBrands: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(TOP_LENS_BRANDS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(TOP_LENS_BRANDS_CONFIG)}
         />
 
         <EChartCard
@@ -465,6 +469,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ lensTypes: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(LENS_TYPES_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(LENS_TYPES_CONFIG)}
         />
 
         <EChartCard
@@ -481,6 +486,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ lensSpeedClasses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(LENS_SPEED_CLASSES_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(LENS_SPEED_CLASSES_CONFIG)}
         />
 
         <EChartCard
@@ -497,6 +503,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ sensorFormats: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(SENSOR_FORMATS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(SENSOR_FORMATS_CONFIG)}
         />
 
         <EChartCard
@@ -511,6 +518,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ cameraMounts: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(CAMERA_MOUNTS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(CAMERA_MOUNTS_CONFIG)}
         />
 
       <EChartCard
@@ -530,6 +538,7 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ focalLength35mmBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(focalConfig)}
+        onAddToDashboard={onAddToDashboard?.(focalConfig)}
       />
 
       <EChartCard
@@ -546,6 +555,7 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ apertureBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(APERTURE_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(APERTURE_CONFIG)}
       />
 
       <EChartCard
@@ -562,6 +572,7 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ shutterBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(SHUTTER_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(SHUTTER_CONFIG)}
       />
 
       <EChartCard
@@ -576,6 +587,7 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ isoBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(ISO_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(ISO_CONFIG)}
       />
 
       <EChartCard
@@ -595,6 +607,7 @@ export function GearDashboard({
             onSelect={index => onSelectView?.('compensation', index)} />
         }
         onOpenInExplorer={() => onOpenInExplorer(compensationConfig)}
+        onAddToDashboard={onAddToDashboard?.(compensationConfig)}
       />
 
       <EChartCard
@@ -619,6 +632,7 @@ export function GearDashboard({
           }
         }}
         onOpenInExplorer={() => onOpenInExplorer(HEATMAP_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(HEATMAP_CONFIG)}
       />
       </div>
     </>

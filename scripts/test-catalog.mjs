@@ -7,7 +7,7 @@ import { readParquet, Table, writeParquet, WriterPropertiesBuilder } from 'parqu
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { downloadSnapshot } from './browser/catalog-actions.mjs';
-import { openDashboard } from './browser/dashboard-navigation.mjs';
+import { createEmptyDashboard, openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
 import { registerChartVisualTests } from './chart-visual-cases.mjs';
 import { registerRuleEditTests } from './cleanup-rule-edit-cases.mjs';
 import { registerTableTests } from './cleanup-table-cases.mjs';
@@ -68,9 +68,8 @@ function snapshotFile(name, rows, metadata) {
 }
 
 async function selectFile(page, file) {
-  await page.locator('.welcome-actions button').first().or(
-    page.getByRole('button', { name: 'Import catalog or snapshot' })
-  ).click();
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Import catalog or snapshot…', exact: true }).click();
   await page.locator('input[accept*=".lrcat"]').setInputFiles(file);
 }
 
@@ -177,6 +176,24 @@ test('Culling explains how to refresh an older snapshot without recorded file me
   await page.getByRole('link', { name: 'Culling & Tags', exact: true }).click();
   await page.locator('.dashboard-grid').getByText('Reimport the .lrcat').waitFor();
   assert.equal(await page.getByRole('heading', { name: 'Recorded Size by Extension' }).count(), 0);
+});
+
+test('More actions imports a replacement snapshot while the sample catalog is open', async t => {
+  const page = await openApp(t, '#/overview?sample=1');
+  const sample = page.getByRole('region', { name: 'Sample catalog notice', exact: true });
+  await sample.waitFor();
+  const importShortcut = page.getByRole('banner').getByRole('button', {
+    name: 'Import catalog or snapshot', exact: true,
+  });
+  assert.equal(await importShortcut.count(), 0);
+
+  const replacement = snapshot('Replacement.lrstat', 4);
+  await selectFile(page, replacement);
+  await sample.waitFor({ state: 'hidden' });
+  await page.locator('.brand-catalog-name').filter({ hasText: replacement.name }).waitFor();
+  await page.reload();
+  await checkCatalog(page, replacement, 4);
+  assert.equal(await importShortcut.count(), 0);
 });
 
 test('manual snapshot progress follows the file, engine and cache before reload', async t => {
@@ -561,25 +578,22 @@ async function importWorkspace(page, rules, theme) {
   });
 }
 
-test('a failed Custom Board save keeps the Explorer draft available for retry', async t => {
+test('a failed dashboard save keeps the Explorer draft available for retry', async t => {
   const page = await openApp(t, '#/explorer?sample=1');
+  await createEmptyDashboard(page);
   const title = page.locator('#exp-save-title');
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await title.fill('Camera history');
   const previous = await readWorkspace(page);
   await failNextWorkspaceWrite(page);
-  const error = page.waitForEvent('dialog').then(async dialog => {
-    await dialog.accept();
-    return dialog.message();
-  });
   await save.click();
-  assert.match(await error, /Could not save the workspace/);
+  await page.getByRole('alert').filter({ hasText: /couldn.t save the card/i }).waitFor();
   assert.equal(await title.inputValue(), 'Camera history');
-  assert.equal(await page.getByText('Saved "Camera history" to Custom Board').count(), 0);
+  assert.equal(await page.getByText('Saved "Camera history" to My charts').count(), 0);
   assert.deepEqual(await readWorkspace(page), previous);
 
   await save.click();
-  await page.getByText('Saved "Camera history" to Custom Board').waitFor();
+  await page.getByText('Saved "Camera history" to My charts').waitFor();
   assert.equal(await title.inputValue(), '');
   const charts = (await readWorkspace(page)).dashboards[0].charts;
   assert.equal(charts.length, previous.dashboards[0].charts.length + 1);
@@ -1250,8 +1264,8 @@ test('fullscreen card titles and toolbars stay separate at phone widths', async 
   await checkHeader('GPS & Location Breakdown');
   await page.getByRole('link', { name: 'Chart Explorer' }).click();
   await page.locator('#exp-save-title').fill('A deliberately long custom chart title');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'A deliberately long custom chart title');
+  await openDashboard(page, 'My charts');
   await checkHeader('A deliberately long custom chart title');
 });
 
@@ -1311,7 +1325,7 @@ test('Explorer keeps the inspected horizontal median across chart layouts', asyn
   await expectLine(defaultSeries, 400, false);
 });
 
-test('Explorer renders activity date medians and saves the date reference on Custom Board', async t => {
+test('Explorer renders activity date medians and saves the date reference on a custom dashboard', async t => {
   const route = '#/explorer?sample=1&e.type=area&e.x=year_month&e.by=none&e.m=export_events';
   const page = await openApp(t, route, { viewport: { width: 1360, height: 900 } });
   const checkbox = page.getByRole('checkbox', { name: 'Median Export Date (UTC) · vertical line' });
@@ -1350,9 +1364,8 @@ test('Explorer renders activity date medians and saves the date reference on Cus
   await expectReference(preview, true);
 
   await page.locator('#exp-save-title').fill('Export history with median');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByText('Saved "Export history with median" to Custom Board').waitFor();
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Export history with median');
+  await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', {
     name: 'Export history with median', exact: true,
   }) });
@@ -1553,8 +1566,8 @@ test('city tables page on screen and export the full selection from any page', a
   assert.deepEqual(await names.allTextContents(), cities.slice(1).reverse());
 
   await page.locator('#exp-save-title').fill('Cities');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Cities');
+  await openDashboard(page, 'My charts');
   await next.click();
   await names.first().filter({ hasText: 'City 001' }).waitFor();
   assert.deepEqual(await names.allTextContents(), ['City 001']);

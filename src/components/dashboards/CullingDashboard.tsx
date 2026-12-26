@@ -71,7 +71,7 @@ interface CullingDashboardProps extends DashboardProps {
   onChangeLensRate: (metric: CullingRate) => void;
 }
 
-type RateChartProps = Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
+type RateChartProps = Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> & {
   dimension: 'camera' | 'lens';
   metric: CullingRate;
   onChangeMetric: (metric: CullingRate) => void;
@@ -79,7 +79,7 @@ type RateChartProps = Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplor
 };
 
 function CullingRateChart({
-  dimension, metric, onChangeMetric, filters, theme, onOpenInExplorer, onSelect,
+  dimension, metric, onChangeMetric, filters, theme, onOpenInExplorer, onAddToDashboard, onSelect,
 }: RateChartProps) {
   const config = useMemo<ExplorerChartConfig>(() => ({
     chartType: 'hbar', xDim: dimension, yDim: 'month', breakdownDim: 'none',
@@ -108,12 +108,13 @@ function CullingRateChart({
       }
       onPointClick={p => onSelect(p.name)}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     />
   );
 }
 
 function CullingTagChart({
-  dimension, filters, theme, onCrossFilter, onOpenInExplorer, viewSelections, onSelectView,
+  dimension, filters, theme, onCrossFilter, onOpenInExplorer, onAddToDashboard, viewSelections, onSelectView,
 }: DashboardProps & { dimension: 'keyword' | 'collection' }) {
   const viewKey = dimension === 'keyword' ? 'tags' : 'collections';
   const active = viewSelections?.[viewKey] ?? 0;
@@ -135,13 +136,14 @@ function CullingTagChart({
       }
       onPointClick={({ name }) => onCrossFilter({ [dimension]: filters[dimension] === name ? null : name })}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     />
   );
 }
 
 function CullingFileCharts({
-  filters, theme, onOpenInExplorer, kpis, loading,
-}: Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
+  filters, theme, onOpenInExplorer, onAddToDashboard, kpis, loading,
+}: Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> & {
   kpis: typeof EMPTY_CULLING_KPIS;
   loading: boolean;
 }) {
@@ -177,6 +179,7 @@ function CullingFileCharts({
         emptyMessage={storage.issue ?? (!storageLoading && !sizedFiles ? 'No recorded file sizes' : undefined)}
         option={storage.option}
         onOpenInExplorer={() => onOpenInExplorer(STORAGE_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(STORAGE_CONFIG)}
       />
       <EChartCard
         className="col-6"
@@ -188,6 +191,7 @@ function CullingFileCharts({
         emptyMessage={exports.issue ?? (!exportLoading && !exported ? 'No recorded export dates' : undefined)}
         option={exports.option}
         onOpenInExplorer={() => onOpenInExplorer(EXPORT_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(EXPORT_CONFIG)}
       />
     </>
   );
@@ -201,7 +205,7 @@ export function CullingDashboard({
   filters,
   theme,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
 }: CullingDashboardProps) {
@@ -328,7 +332,7 @@ export function CullingDashboard({
           onChangeMetric={onChangeCameraRate}
           filters={filters}
           theme={theme}
-          onOpenInExplorer={onOpenInExplorer}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
           onSelect={name => onCrossFilter({
             cameras: filters.cameras.length === 1 && filters.cameras[0] === name ? [] : [name],
           })}
@@ -339,7 +343,7 @@ export function CullingDashboard({
           onChangeMetric={onChangeLensRate}
           filters={filters}
           theme={theme}
-          onOpenInExplorer={onOpenInExplorer}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
           onSelect={name => onCrossFilter({
             lenses: filters.lenses.length === 1 && filters.lenses[0] === name ? [] : [name],
           })}
@@ -354,6 +358,7 @@ export function CullingDashboard({
           emptyMessage={!loading && fileFormatRows.length === 0 ? 'No format data' : undefined}
           option={fileFormatOption}
           onOpenInExplorer={() => onOpenInExplorer(FILE_FORMAT_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(FILE_FORMAT_CONFIG)}
         />
 
         <EChartCard
@@ -367,6 +372,7 @@ export function CullingDashboard({
           }
           option={orientationOption}
           onOpenInExplorer={() => onOpenInExplorer(ORIENTATION_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(ORIENTATION_CONFIG)}
         />
 
         <EChartCard
@@ -379,19 +385,20 @@ export function CullingDashboard({
           option={colorLabelOption}
           onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(COLOR_LABEL_CONFIG)}
         />
 
         <CullingTagChart
           dimension="keyword" filters={filters} theme={theme} onCrossFilter={onCrossFilter}
-          onOpenInExplorer={onOpenInExplorer} viewSelections={viewSelections} onSelectView={onSelectView}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard} viewSelections={viewSelections} onSelectView={onSelectView}
         />
 
         <CullingTagChart
           dimension="collection" filters={filters} theme={theme} onCrossFilter={onCrossFilter}
-          onOpenInExplorer={onOpenInExplorer} viewSelections={viewSelections} onSelectView={onSelectView}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard} viewSelections={viewSelections} onSelectView={onSelectView}
         />
         <CullingFileCharts
-          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} kpis={kpis} loading={loading}
+          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard} kpis={kpis} loading={loading}
         />
       </div>
     </>

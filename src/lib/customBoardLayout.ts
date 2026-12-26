@@ -279,3 +279,23 @@ export function cycleChartWidthInBoard(
   );
   return flattenRows(packChartsIntoRows(updated));
 }
+
+export function reorderChartInBoard(
+  charts: readonly SavedChart[],
+  chartId: string,
+  targetId: string,
+  position: 'before' | 'after',
+): SavedChart[] {
+  if (chartId === targetId) return charts.slice();
+  const chart = charts.find(item => item.id === chartId);
+  if (!chart) return charts.slice();
+  const rows = packChartsIntoRows(charts);
+  const destination = rows.find(row => row.some(item => item.id === targetId));
+  if (!destination) return charts.slice();
+  const withoutSource = destination.filter(item => item.id !== chartId);
+  const insertion = withoutSource.findIndex(item => item.id === targetId) + (position === 'after' ? 1 : 0);
+  withoutSource.splice(insertion, 0, chart);
+  return flattenRows(rows.flatMap(row =>
+    splitOverflowRow(row === destination ? withoutSource : row.filter(item => item.id !== chartId))
+  ));
+}

@@ -12,7 +12,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 - **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (size varies with catalog content) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
 - **Browser cache:** IndexedDB tracks the [active snapshot](docs/snapshot-storage.md). Its bytes live in the Origin Private File System (OPFS) when available or in IndexedDB. Reopen your saved `.lrstat` or source catalog once when switching from the previous cache layout.
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
-- **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and Custom Board.
+- **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and custom dashboards.
 - **5 Curated Analytics Dashboards:**
   - **Overview:** Summary KPIs, shots per year by camera model, year × month heatmap, shooting cadence by hour (with vertical median `HH:MM` indicator), ratings, pick/reject flags, color labels, yearly EXIF parameter averages (including 35mm-equivalent focal length), and Catalog & Snapshot Info.
   - **Gear & Optics:** Camera model and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, exposure compensation by capture year, program or metering mode, and a focal-length × aperture heatmap.
@@ -62,9 +62,12 @@ npm install
 npm run dev
 ```
 
-Open the local URL shown by Vite (default <http://localhost:5173/>), click **Import**, and select either:
-- Your Lightroom Classic `.lrcat` catalog file, **or**
-- A previously exported `.lrstat` snapshot file.
+Open the local URL shown by Vite (default <http://localhost:5173/>). On the
+welcome screen, choose **Import `.lrcat` or Open `.lrstat`** and select a
+Lightroom Classic catalog or an exported LRStat snapshot.
+
+LRStat can restore a cached catalog directly. To switch catalogs or snapshots
+while one is open, choose **More actions → Import catalog or snapshot…**.
 
 ### Save to Google Drive
 
@@ -92,6 +95,8 @@ Custom dashboard links use the board's ID and survive renaming and reordering.
 The recipient needs the board in their workspace. Use **Export Workspace**
 and **Load Workspace** to transfer dashboards, layouts and cleanup rules.
 
+### Filter the catalog
+
 Choose a shoot under **Media → Shoots / Folders**. To filter videos by
 extension, choose **Videos only** or **Photos + Videos** and select formats
 such as MP4 or MOV. **Ratings & Tags** lets you combine a keyword and a
@@ -111,23 +116,6 @@ the same day twice for a single day. Use the arrows to move between months,
 or click the month and year to scroll through years and pick a month.
 **Whole month** selects the displayed month. Choose **Apply** to filter.
 
-### Organise dashboards
-
-Open **More actions → Dashboard Manager** to create a blank dashboard or start
-with **Year in Review**, **Editing Habits**, **Gear Analysis** or
-**Travel Photography**. Pick a capture year under **Dates** for Year in Review.
-Editing Habits tracks recorded Develop actions by edit date and exports by
-export date. Each starter card can be edited in Chart Explorer.
-
-Drag a page by its handle or use **Move up** and **Move down** to reorder
-navigation. Hide pages or make a visible dashboard **Home** to open it when
-you visit the app without a view link. Hidden dashboards remain available
-through the manager and their links. **Restore navigation defaults** shows
-all dashboards in their original order and makes Overview home.
-
-Chart Explorer saves to the last-used dashboard. Upgraded
-workspaces keep their original Custom Board and its existing cards.
-
 For years and decades, click a preset and Shift-click another to select
 the range. Cmd-click on Mac or Ctrl-click elsewhere adds or removes a
 preset. On a touchscreen, tap each preset to toggle it.
@@ -146,6 +134,39 @@ and rating counts and rates. You can apply either selection from Compare.
 Workspace exports include saved filters, which can contain private labels or
 coordinates.
 
+### Organise dashboards
+
+New workspaces start with built-in dashboards only. Select **Dashboards**
+at the end of the dashboard strip, then select **New dashboard**. On a
+narrow screen, **Dashboards** is the last item under **More dashboards**.
+You can also open **Dashboard Manager** from **More actions**.
+Start with a blank dashboard or choose **Year in Review**, **Editing Habits**,
+**Gear Analysis** or **Travel Photography**. For Year in Review, select a
+capture year under **Dates**. Editing Habits shows Develop actions by edit
+date and recorded exports by export date.
+
+Drag a page with a mouse or pen, or drag its six-dot grip on touch. Drop
+inside the list to reorder, or press Escape or drop outside to cancel. You
+can also use **Move up** and **Move down**. Hide pages or select the house button on a visible
+dashboard to make it **Home** when you visit the app without a view link. Hidden dashboards
+remain available through the manager and their links. **Restore navigation
+defaults** shows all dashboards in their original order and makes Overview
+home. The **Dashboards** action always stays last.
+
+To save your first chart from Chart Explorer, click **Save**. Dashboard
+Manager asks for a dashboard name and lets you pick an icon. Creating
+the dashboard also saves the chart. Later saves let you choose a dashboard
+or create another one. Supported built-in charts offer an **Add to dashboard**
+bookmark button. Upgraded workspaces keep their existing boards and cards.
+
+On a custom dashboard, select **Edit layout** to resize cards or reorder
+them with the drag handle or arrow buttons. You can rename or duplicate a
+card, or choose **Move or copy** to send it to another dashboard. After
+removing a card, choose **Undo removal** to restore it. Select **Done
+editing** when you finish.
+
+### Build charts in Chart Explorer
+
 In **Chart Explorer**, choose **Captures**, **Develop** or **Exports** under
 **Explore by**. Then choose a preset or configure **View 1** under **Chart
 Settings**. Use **+** beside the tabs to copy the selected view, up to four
@@ -156,7 +177,7 @@ when there are at least two.
 
 **Quick Presets** replaces the whole chart, including all its views.
 If you have unsaved edits, choose **Keep editing** and save the chart to
-Custom Board first, or choose **Load preset** to discard them. Your global
+a dashboard first, or choose **Load preset** to discard them. Your global
 filters stay in place. Presets match the subject you selected. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
@@ -282,17 +303,19 @@ length as the breakdown, **Top 8** keeps the eight most common ranges.
 if any ranges remain. You can also choose **Descending** or **Most
 frequent first**. Each view remembers its own choice.
 
-Under the preview, **Save to Custom Board** saves all the tabs together.
-They share the card title, size and global filters. Switch views directly
-on the saved card or open it in Explorer to edit the settings.
+Under the preview, **Save to Dashboard** saves all the named views
+together. They share the card title, size and global filters. Switch views
+directly on the saved card. To edit its settings, use **Open in Chart Explorer**
+on the card. Choose **Update card** to change the original, or **Save as new**
+to keep a separate card at the chosen destination.
 
 **More actions → Copy view link** includes every view's settings and omits
 filters, map areas and custom view names by default. Tick the checkbox
 in the preview to include those details.
 The address bar always contains the full selection. Its fragment stays out
 of hosting requests, but anyone with the link or access to browser history
-can read labels and precise coordinates. In Travel, Explorer and Custom
-Board, Clusters can request street tiles for the visible area from OpenFreeMap.
+can read labels and precise coordinates. In Travel, Explorer and custom
+dashboards, Clusters can request street tiles for the visible area from OpenFreeMap.
 
 ### Find values to review
 
@@ -458,7 +481,7 @@ performance report and enabling the repository rules after the first run.
     ├── types/                # Filters, workspace, chart configs, snapshot metadata
     ├── workers/              # FileSliceVfs, SQLite projection, normalized photo schema, Arrow encoder
     ├── lib/                  # Catalog session, DuckDB, metric definitions, cleanup, geography and charts
-    ├── components/           # Header, GlobalFilterBar, dialogs, Chart Explorer, Custom Board, Cleanup Manager
+    ├── components/           # Header, GlobalFilterBar, dialogs, Chart Explorer, custom dashboards, Cleanup Manager
     │   └── dashboards/       # Overview, Gear, Travel, Culling, Develop & AI views
     └── styles/               # Semantic design tokens (light/dark/system) and layout CSS
 ```

@@ -7,7 +7,6 @@ import {
   FileText,
   FolderUp,
   Info,
-  LayoutDashboard,
   Link2,
   LogOut,
   Monitor,
@@ -256,18 +255,6 @@ export function Header({
           );
         })}
 
-        {metadata && (
-          <button
-            type="button"
-            className="btn btn-primary btn-icon"
-            aria-label="Import catalog or snapshot"
-            title="Import .lrcat or .lrstat"
-            onClick={onOpenImport}
-          >
-            <FolderUp size={16} aria-hidden="true" />
-          </button>
-        )}
-
         <div
           ref={menuWrapRef}
           className="header-menu-wrap"
@@ -388,13 +375,13 @@ export function Header({
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  className="header-menu-item"
+                  className="header-menu-item dashboard-manager-action"
                   onClick={() => {
                     closeMenu();
                     onOpenDashboardManager();
                   }}
                 >
-                  <LayoutDashboard size={15} aria-hidden="true" />
+                  <DashboardIcon icon="layout-grid" size={15} />
                   <span>Dashboard Manager</span>
                 </button>
 

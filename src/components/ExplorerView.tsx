@@ -8,6 +8,10 @@ import { ActivityDates } from './ActivityDates';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { CullingRateSwitch } from './CullingRateSwitch';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
+import {
+  DashboardDestinationFields, newDashboardChart, useDashboardDestination,
+  type CreateDashboardForChart, type SaveDashboardChart,
+} from './DashboardDestination';
 import { DEFAULT_VIEW_LABELS, selectChartView } from '../lib/chartViews';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
@@ -53,6 +57,7 @@ import { ScatterControls, ScatterRanking } from './ScatterControls';
 import type { SelectOptionGroup } from '../lib/selectDropdownState';
 import { ACTIVITY_TYPES } from '../types/photo';
 import type {
+  Dashboard,
   ExplorerChartConfig,
   GlobalFilters,
   GpsViewportBounds,
@@ -68,10 +73,17 @@ interface ExplorerViewProps {
   theme: 'dark' | 'light';
   config: ExplorerChartConfig;
   edited: boolean;
+  dashboards: readonly Dashboard[];
+  editTarget?: { boardId: string; card: SavedChart };
+  preferredBoardId?: string;
   onLoadPreset: (config: ExplorerChartConfig) => void;
   onChangeConfig: (config: ExplorerChartConfig) => void;
-  destinationName?: string;
-  onSaveChart: (chart: SavedChart) => Promise<boolean>;
+  onSaveChart: SaveDashboardChart;
+  onCreateDashboard: CreateDashboardForChart;
+  onUpdateCard: (
+    boardId: string, cardId: string,
+    update: Pick<SavedChart, 'config'> & Partial<Pick<SavedChart, 'title' | 'width' | 'height'>>,
+  ) => Promise<boolean>;
 }
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
@@ -115,21 +127,36 @@ export function ExplorerView({
   edited,
   onLoadPreset,
   onChangeConfig,
-  destinationName = 'Custom Board',
+  dashboards,
+  editTarget,
+  preferredBoardId,
   onSaveChart,
+  onCreateDashboard,
+  onUpdateCard,
 }: ExplorerViewProps) {
   const [showTable, setShowTable] = useState(false);
   const subject = explorerSubject(config);
   const presets = getSessionExplorerPresets(subject);
   const activePreset = useMemo(() => findMatchingPresetIndex(config, presets), [config, presets]);
   const [saveTitle, setSaveTitle] = useState('');
-  const [saveWidth, setSaveWidth] = useState<SavedChartWidth>(DEFAULT_SIZE.width);
-  const [saveHeight, setSaveHeight] = useState<SavedChartHeight>(DEFAULT_SIZE.height);
-  const [baseSize, setBaseSize] = useState<Pick<SavedChart, 'width' | 'height'>>(DEFAULT_SIZE);
+  const [saveWidth, setSaveWidth] = useState<SavedChartWidth>(editTarget?.card.width ?? DEFAULT_SIZE.width);
+  const [saveHeight, setSaveHeight] = useState<SavedChartHeight>(editTarget?.card.height ?? DEFAULT_SIZE.height);
+  const [baseSize, setBaseSize] = useState<Pick<SavedChart, 'width' | 'height'>>({ width: saveWidth, height: saveHeight });
   const [saving, setSaving] = useState(false);
   const presetGeneration = useRef(0);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [saveFailed, setSaveFailed] = useState<'update' | 'insert' | null>(null);
+  const picker = useDashboardDestination(dashboards, editTarget?.boardId ?? preferredBoardId);
+  const firstSave = dashboards.length === 0;
+  const editBoard = dashboards.find(board => board.id === editTarget?.boardId);
+  const editCard = editBoard?.charts.find(card => card.id === editTarget?.card.id);
   const unsaved = edited || !!saveTitle.trim() || saveWidth !== baseSize.width || saveHeight !== baseSize.height;
+
+  useEffect(() => {
+    if (!saveNotice) return;
+    const timer = setTimeout(() => setSaveNotice(null), 3000);
+    return () => clearTimeout(timer);
+  }, [saveNotice]);
 
   function loadPreset(next: ExplorerChartConfig) {
     presetGeneration.current++;
@@ -139,6 +166,7 @@ export function ExplorerView({
     setSaveHeight(DEFAULT_SIZE.height);
     setBaseSize(DEFAULT_SIZE);
     setSaveNotice(null);
+    setSaveFailed(null);
     onLoadPreset(next);
   }
 
@@ -343,31 +371,48 @@ export function ExplorerView({
 
   // A generated name such as "View 2" can survive removal of the first tab.
   // A pair of labels like Table / Plot does not identify the saved analysis.
-  const suggestedTitle = multiple && activePreset >= 0 ? presets[activePreset].label
+  const suggestedTitle = editCard?.title ?? editTarget?.card.title ?? (multiple && activePreset >= 0 ? presets[activePreset].label
     : views && (multiple || !DEFAULT_VIEW_LABELS.includes(views.labels[0]))
-    ? views.labels.join(' / ') : autoTitle;
-  const handleSave = async () => {
+    ? views.labels.join(' / ') : autoTitle);
+  const handleSave = async (update: boolean, trigger?: HTMLElement) => {
     const title = saveTitle.trim() || suggestedTitle;
     const generation = presetGeneration.current;
+    const { destination, label } = picker;
+    if (saving || (update ? !editCard || !editBoard : !firstSave && !destination)) return;
+    setSaveNotice(null);
+    setSaveFailed(null);
+    const makeChart = () => ({ ...newDashboardChart(title, config), width: saveWidth, height: saveHeight });
+    const finishSave = (boardName?: string) => {
+      setSaveTitle(current => current === saveTitle ? '' : current);
+      if (update || !editTarget) setBaseSize({ width: saveWidth, height: saveHeight });
+      setSaveNotice(update ? `Updated "${title}" on ${editBoard?.name}` : `Saved "${title}" to ${boardName}`);
+    };
+    if (firstSave && !update) {
+      onCreateDashboard(makeChart(), trigger, board => {
+        if (generation !== presetGeneration.current) return;
+        picker.setSelected(board.id);
+        finishSave(board.name);
+      });
+      return;
+    }
+
     setSaving(true);
-    const saved = await onSaveChart({
-      id: `chart-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`,
-      title,
-      width: saveWidth,
-      height: saveHeight,
-      config: { ...config },
-      createdAt: new Date().toISOString(),
-    });
+    const saved = update && editCard && editBoard
+      ? await onUpdateCard(editBoard.id, editCard.id, {
+          config,
+          ...(saveTitle.trim() && { title }),
+          ...(saveWidth !== baseSize.width && { width: saveWidth }),
+          ...(saveHeight !== baseSize.height && { height: saveHeight }),
+        })
+      : await onSaveChart(destination!, makeChart());
     setSaving(false);
     if (generation !== presetGeneration.current) return;
     if (!saved) {
-      setSaveNotice(null);
+      setSaveFailed(update ? 'update' : 'insert');
       return;
     }
-    setSaveTitle(current => current === saveTitle ? '' : current);
-    setBaseSize({ width: saveWidth, height: saveHeight });
-    setSaveNotice(`Saved "${title}" to ${destinationName}`);
-    setTimeout(() => setSaveNotice(null), 3000);
+    if (!update && picker.create) picker.resetAfterCreation();
+    finishSave(label);
   };
 
   const patch = (change: Partial<ExplorerChartConfig>) =>
@@ -716,15 +761,18 @@ export function ExplorerView({
 
         {!issue && table && renderDataTable(false)}
 
-        <section className="card explorer-save" aria-label={`Save to ${destinationName}`}>
+        <section className="card explorer-save" aria-label="Save to Dashboard">
           <div className="explorer-panel-header">
-            <h3>Save to {destinationName}</h3>
+            <h3>Save to Dashboard</h3>
             {multiple && views && (
               <span className="explorer-shared">
                 {views.labels.length === 2 ? 'Both' : `All ${views.labels.length}`} views share this title and size.
               </span>
             )}
           </div>
+          {editTarget && !editCard && (
+            <small role="alert">This card has been removed. Save as new to keep your changes.</small>
+          )}
           <div className="explorer-save-fields">
             <div className="form-group">
               <label htmlFor="exp-save-title">Card title</label>
@@ -756,18 +804,32 @@ export function ExplorerView({
                 onChange={setSaveHeight}
               />
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={saving || Boolean(issue || invalidName)}
-              onClick={handleSave}
-            >
+          </div>
+          {!firstSave && <DashboardDestinationFields dashboards={dashboards} picker={picker} disabled={saving}
+            label={editTarget ? 'Save as new to dashboard' : 'Dashboard'} />}
+          <div className="dashboard-save-actions">
+            {editTarget && (
+              <button type="button" className="btn btn-primary"
+                disabled={saving || !editCard || Boolean(issue || invalidName)}
+                onClick={() => handleSave(true)}>
+                Update card
+              </button>
+            )}
+            <button type="button" className={editCard ? 'btn' : 'btn btn-primary'}
+              disabled={saving || (!firstSave && !picker.destination) || Boolean(issue || invalidName)}
+              onClick={event => handleSave(false, event.currentTarget)}>
               <BookmarkPlus size={14} aria-hidden="true" />
-              <span>Save</span>
+              <span>{editTarget ? 'Save as new' : 'Save'}</span>
             </button>
           </div>
           {views && invalidName && (
             <small role="alert">Check {invalidName} before saving. {chartIssue(views.alternates[invalidIndex])}</small>
+          )}
+          {saveFailed === 'update' && editCard && (
+            <small role="alert">Couldn’t save the card. Reopen the current card to update it or save this draft as a new card.</small>
+          )}
+          {saveFailed === 'insert' && !picker.missing && (
+            <small role="alert">Couldn’t save the card. Try again or choose another dashboard.</small>
           )}
           {saveNotice && <span className="explorer-save-notice" role="status">{saveNotice}</span>}
         </section>

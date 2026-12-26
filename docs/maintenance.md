@@ -49,7 +49,7 @@ explain which results are safe to reuse.
    its unit and displayed precision on both axes. A missing reading stays blank in a numeric CSV cell
    and appears as a dash in a table. Preserve the precision of the source
    aggregate when a dashboard rounds differently.
-4. Explorer and Custom Board share [the chart query](../src/components/useExplorerData.ts).
+4. Explorer and custom dashboards share [the chart query](../src/components/useExplorerData.ts).
    Include new data inputs in `useQueryConfig` and its dependencies.
    Keep display choices such as series order out of the query so that
    switching views can reuse the rows. The chart, table and CSV read
@@ -62,15 +62,18 @@ explain which results are safe to reuse.
 
 Workspace v5 keeps ordered `dashboards` and separate `dashboardNavigation`
 in the same local settings record. Board and card IDs survive renames and
-moves. Copies get new IDs. Older chart lists migrate to `custom` in the
-[workspace store](../src/lib/workspaceStore.ts), including empty lists and
-earlier card migrations. The first durable save writes the new format.
+moves. Copies get new IDs. New workspaces have no custom dashboards.
+The fixed **Dashboards** action opens the manager and has no workspace or
+route ID. The [workspace store](../src/lib/workspaceStore.ts) migrates
+nonempty legacy chart lists to `custom`. A missing or empty legacy list
+creates no board. The first durable save writes the new format.
 Cleanup rule compatibility starts at version 4. The workspace version is
 independent of the Parquet snapshot schema.
 
 For partial imports, omitted sections keep their current values. An older
 chart list only changes the original Custom Board. If that board was
-deleted, the import recreates it under a unique name. An import is rejected
+deleted, a nonempty import recreates it under a unique name. An empty
+list clears an existing legacy board's charts. An import is rejected
 if a legacy card already belongs to another board.
 
 [Workspace publication](../src/lib/workspacePublication.ts) rereads the

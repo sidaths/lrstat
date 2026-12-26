@@ -5,6 +5,7 @@ import { editExplorer } from '../explorerRules';
 import { buildExplorerQuery, createDefaultFilters } from '../sqlQueryBuilder';
 import { createNavigation, formatHash, formatViewLinkHash, parseUrlState } from '../urlState';
 import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport } from '../workspaceStore';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,7 +31,7 @@ it('keeps primary frequency distinct from metric value and series order in links
   expect(primaryOrderGroups(chart).flatMap(g => g.options.map(o => o.value))).toEqual([
     'metric_desc', 'metric_asc', 'frequency_desc', 'frequency_asc', 'dim_asc', 'dim_desc',
   ]);
-  const workspace = createDefaultWorkspace();
+  const workspace = workspaceWithLegacyDashboard();
   workspace.dashboards[0].charts[0].config = chart;
   expect(parseWorkspaceImport(JSON.stringify(workspace), workspace).dashboards[0].charts[0].config).toEqual(chart);
   expect(editExplorer(chart, { metric: 'pct' }).sortOrder).toBe('metric_desc');
@@ -130,7 +131,7 @@ it('keeps display order separate from the query, category sorting and ranking', 
 });
 
 it('restores and imports applicable series order for active and alternate views', () => {
-  const current = createDefaultWorkspace();
+  const current = workspaceWithLegacyDashboard();
   const [chart] = current.dashboards[0].charts;
   const groupedTable = { ...chart.config, chartType: 'table' as const };
   chart.config = {
@@ -156,7 +157,7 @@ it('restores and imports applicable series order for active and alternate views'
 });
 
 it('rejects malformed series order in workspace imports', () => {
-  const current = createDefaultWorkspace();
+  const current = workspaceWithLegacyDashboard();
   const [chart] = current.dashboards[0].charts;
   const invalid = { ...chart.config, seriesOrder: 'bogus' };
   const malformedActive = { ...chart, config: invalid };

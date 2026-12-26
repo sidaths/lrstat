@@ -192,27 +192,13 @@
   border-color: var(--accent);
 }
 
-.header-actions .btn-primary.btn-icon {
-  background: transparent;
-  border-color: transparent;
-  color: var(--accent);
-}
-
-.header-actions .btn-primary.btn-icon:hover:not(:disabled),
-.header-actions .btn-primary.btn-icon:focus-visible:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: var(--text-on-accent);
-}
-
 .header-actions .header-view-link {
   position: relative;
-  color: var(--text-secondary);
   text-decoration: none;
 }
 
-.header-actions .header-view-link:is(:hover, :focus-visible) {
-  color: var(--text-primary);
+.header-actions .header-view-link:hover:not([aria-current='page'], :focus-visible) {
+  border-color: transparent;
 }
 
 .header-actions .btn-icon.header-view-link[aria-current='page'] {
@@ -283,6 +269,16 @@
 .header-menu-item:enabled:is(:hover, :focus-visible),
 a.header-menu-item:is(:hover, :focus-visible) {
   background: var(--bg-subtle);
+}
+
+:is(.dashboard-manager-action, .header-view-link) svg {
+  color: var(--accent);
+  stroke-width: 2.25;
+}
+
+button.dashboard-manager-action:enabled:is(:hover, :focus-visible),
+.header-actions .header-view-link:not([aria-current='page']):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 
 .header-menu-item:disabled {
@@ -1785,9 +1781,101 @@ html:has(.filter-pin[aria-pressed='true']) {
   min-inline-size: 0;
 }
 
+.custom-board {
+  display: grid;
+  gap: 12px;
+}
+
+.custom-board-toolbar,
+.custom-card-tools,
+.dashboard-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.custom-board-toolbar h2 {
+  flex: 1 1 120px;
+  min-inline-size: 0;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+
+.custom-card-tools {
+  gap: 4px;
+  padding: 5px;
+  margin-block-end: 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.custom-card-tools .btn {
+  min-block-size: 32px;
+  min-inline-size: 32px;
+}
+
+.custom-card-tools .custom-card-grip {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.custom-card-grip:active {
+  cursor: grabbing;
+}
+
+.custom-board-slot[data-board-drop] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+  position: relative;
+}
+
+.custom-board-slot[data-board-drop]::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  background: var(--accent);
+  inline-size: 4px;
+  inset-block: 0;
+}
+
+.custom-board-slot[data-board-drop='before'][data-drop-axis='inline']::after {
+  inset-inline-start: -7px;
+}
+
+.custom-board-slot[data-board-drop='after'][data-drop-axis='inline']::after {
+  inset-inline-end: -7px;
+}
+
+.custom-board-slot[data-drop-axis='block']::after {
+  inset-inline: 0;
+  inset-block: auto;
+  inline-size: auto;
+  block-size: 4px;
+}
+
+.custom-board-slot[data-board-drop='before'][data-drop-axis='block']::after {
+  inset-block-start: -7px;
+}
+
+.custom-board-slot[data-board-drop='after'][data-drop-axis='block']::after {
+  inset-block-end: -7px;
+}
+
 @media (max-width: 1100px) {
   .custom-board-slot {
     grid-column: 1 / -1;
+  }
+}
+
+@media (pointer: coarse) {
+  .custom-card-tools .btn {
+    min-block-size: 38px;
+    min-inline-size: 38px;
   }
 }
 
@@ -3932,14 +4020,37 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 8px;
 }
 
+.dashboard-destination,
+.dashboard-action-form {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.dashboard-destination .form-group {
+  min-inline-size: 0;
+}
+
+.dashboard-save-actions {
+  justify-content: flex-end;
+}
+
+.dashboard-action-dialog {
+  inline-size: min(440px, 94vw);
+}
+
+.dashboard-action-dialog .dialog-header h2 {
+  font-size: 18px;
+}
+
+.dashboard-action-form > .btn {
+  justify-self: end;
+}
+
 @container (min-width: 540px) {
   .explorer-save-fields {
-    grid-template-columns: minmax(0, 1fr) 254px auto;
+    grid-template-columns: minmax(0, 1fr) 254px;
     align-items: end;
-  }
-
-  .explorer-save-fields .btn {
-    min-block-size: 33px;
   }
 
   .explorer-save-fields .ssd-trigger {

@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  GripVertical,
+  Pencil,
   Sparkles,
   Table2,
   Trash2,
@@ -11,6 +13,9 @@ import {
 import { EChartCard } from './EChart';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { ChartViewSwitch } from './ChartViewSwitch';
+import { DashboardActionDialog, newDashboardChartId } from './DashboardDestination';
+import { DashboardSelect } from './DashboardSelect';
+import { useCardLayoutDrag } from './useCardLayoutDrag';
 import { ExplorerTable } from './ExplorerTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { ScatterTable } from './ScatterTable';
@@ -20,16 +25,17 @@ import {
   canMoveChart,
   computeRowPlacements,
   cycleChartWidthInBoard,
-  flattenRows,
   formatHeightButtonLabel,
   formatWidthButtonLabel,
   moveChartInBoard,
   packChartsIntoRows,
-  type BoardMoveDirection,
+  reorderChartInBoard,
 } from '../lib/customBoardLayout';
+import { CUSTOM_DASHBOARD_ID, DASHBOARD_CHANGED } from '../lib/dashboards';
 import { metricLabel } from '../lib/metricPresentation';
 import { useExplorerPreview } from './useExplorerPreview';
 import type {
+  Dashboard,
   ExplorerChartConfig,
   GlobalFilters,
   GpsViewportBounds,
@@ -37,13 +43,16 @@ import type {
 } from '../types/photo';
 
 export interface CustomDashboardViewProps {
-  name?: string;
-  charts: SavedChart[];
+  dashboard: Dashboard;
+  dashboards: readonly Dashboard[];
   filters: GlobalFilters;
   theme: 'dark' | 'light';
-  onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string) => void;
+  onUpdateCharts: (update: (current: SavedChart[]) => SavedChart[], targetId: string) => Promise<boolean>;
+  onRemoveCard: (card: SavedChart) => Promise<boolean>;
+  onRestoreCard: (card: SavedChart, beforeId?: string) => Promise<boolean>;
+  onTransferCard: (cardId: string, destinationId: string, copyId?: string) => Promise<boolean>;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
-  onEditInExplorer: (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => void;
+  onEditInExplorer: (chart: SavedChart, bounds?: GpsViewportBounds | null, draftConfig?: ExplorerChartConfig) => void;
   onOpenExplorer?: () => void;
 }
 
@@ -53,15 +62,7 @@ interface SavedChartCardProps {
   chart: SavedChart;
   filters: GlobalFilters;
   theme: 'dark' | 'light';
-  canMoveLeft: boolean;
-  canMoveRight: boolean;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
-  onCycleWidth: () => void;
-  onToggleHeight: () => void;
   onChangeView: (active: number) => void;
-  onMove: (dir: BoardMoveDirection) => void;
-  onDelete: () => void;
   onCrossFilter: CustomDashboardViewProps['onCrossFilter'];
   onEditInExplorer: CustomDashboardViewProps['onEditInExplorer'];
 }
@@ -72,15 +73,7 @@ function SavedChartCard({
   chart,
   filters,
   theme,
-  canMoveLeft,
-  canMoveRight,
-  canMoveUp,
-  canMoveDown,
-  onCycleWidth,
-  onToggleHeight,
   onChangeView,
-  onMove,
-  onDelete,
   onEditInExplorer,
   onCrossFilter,
 }: SavedChartCardProps) {
@@ -101,89 +94,7 @@ function SavedChartCard({
   const cardHeight = isFullHeight ? 700 : 340;
   const gridClass = 'col-12';
 
-  const nextWidthLabel: Record<SavedChart['width'], string> = {
-    third: '1/2 width',
-    half: '2/3 width',
-    two_thirds: 'full width',
-    full: '1/3 width',
-  };
-
   const viewSwitch = <ChartViewSwitch config={config} onSelect={onChangeView} />;
-  const actions = (
-    <>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={onCycleWidth}
-        title={`Cycle width (${formatWidthButtonLabel(chart.width)} → switch to ${nextWidthLabel[chart.width]})`}
-        aria-label={`Switch ${chart.title} width from ${formatWidthButtonLabel(chart.width)} to ${nextWidthLabel[chart.width]}`}
-      >
-        <span>{formatWidthButtonLabel(chart.width)}</span>
-      </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={onToggleHeight}
-        title={isFullHeight ? 'Switch to 1/2 height' : 'Switch to full height'}
-        aria-label={
-          isFullHeight
-            ? `Switch ${chart.title} to 1/2 height`
-            : `Switch ${chart.title} to full height`
-        }
-      >
-        <span>{formatHeightButtonLabel(chart.height)}</span>
-      </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={() => onMove('left')}
-        disabled={!canMoveLeft}
-        title="Move left"
-        aria-label={`Move ${chart.title} left`}
-      >
-        <ArrowLeft size={13} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={() => onMove('right')}
-        disabled={!canMoveRight}
-        title="Move right"
-        aria-label={`Move ${chart.title} right`}
-      >
-        <ArrowRight size={13} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={() => onMove('up')}
-        disabled={!canMoveUp}
-        title="Move up (or isolate onto row above)"
-        aria-label={`Move ${chart.title} up`}
-      >
-        <ArrowUp size={13} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={() => onMove('down')}
-        disabled={!canMoveDown}
-        title="Move down (or isolate onto row below)"
-        aria-label={`Move ${chart.title} down`}
-      >
-        <ArrowDown size={13} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={onDelete}
-        title="Remove chart"
-        aria-label={`Delete ${chart.title}`}
-      >
-        <Trash2 size={13} aria-hidden="true" />
-      </button>
-    </>
-  );
 
   if (map) {
     return (
@@ -193,8 +104,8 @@ function SavedChartCard({
         countryConfig={issue ? undefined : displayConfig} countryRows={rows} countryLoading={loading} countryIssue={issue}
         onCrossFilter={onCrossFilter} fullscreen={fullscreen}
         camera={camera} onCameraChange={onCameraChange}
-        headerRight={<>{viewSwitch}{actions}</>}
-        onOpenInExplorer={(_, bounds) => onEditInExplorer(config, bounds)}
+        headerRight={viewSwitch}
+        onOpenInExplorer={(_, bounds) => onEditInExplorer(chart, bounds)}
       />
     );
   }
@@ -214,13 +125,13 @@ function SavedChartCard({
       <Table2 size={14} aria-hidden="true" />
     </button>
   );
-  const headerButtons = <>{viewSwitch}{dataToggle}{actions}</>;
+  const headerButtons = <>{viewSwitch}{dataToggle}</>;
   if (calendar) {
     return (
       <ActivityCalendarCard key={activeView} config={config} filters={filters} theme={theme} title={chart.title}
         fullscreen={fullscreen} headerRight={headerButtons} onCrossFilter={onCrossFilter}
         height={cardHeight}
-        onOpenInExplorer={change => onEditInExplorer({ ...config, ...change })} />
+        onOpenInExplorer={change => onEditInExplorer(chart, undefined, { ...config, ...change })} />
     );
   }
   if (table || (scatter && showData)) {
@@ -231,7 +142,7 @@ function SavedChartCard({
         title={chart.title}
         subtitle={subtitle}
         headerRight={headerButtons}
-        onOpenInExplorer={() => onEditInExplorer(config)}
+        onOpenInExplorer={() => onEditInExplorer(chart)}
       >
         {issue ? (
           <div className="error-banner">{issue}</div>
@@ -268,22 +179,110 @@ function SavedChartCard({
       loading={loading}
       emptyMessage={emptyMessage}
       headerRight={headerButtons}
-      onOpenInExplorer={() => onEditInExplorer(config)}
+      onOpenInExplorer={() => onEditInExplorer(chart)}
     />
   );
 }
 
+const MOVE_DIRECTIONS = [
+  { direction: 'left', Icon: ArrowLeft },
+  { direction: 'right', Icon: ArrowRight },
+  { direction: 'up', Icon: ArrowUp },
+  { direction: 'down', Icon: ArrowDown },
+] as const;
+
+type CardCommand = 'rename' | 'transfer';
+
+function CardActionDialog({
+  chart, command, destinations, onDismiss, onRename, onTransfer, trigger,
+}: {
+  chart: SavedChart;
+  command: CardCommand;
+  destinations: readonly Dashboard[];
+  onDismiss: () => void;
+  onRename: (title: string) => Promise<boolean>;
+  onTransfer: (destinationId: string, copy: boolean) => Promise<boolean>;
+  trigger: HTMLElement | null;
+}) {
+  const [title, setTitle] = useState(chart.title);
+  const [destinationId, setDestinationId] = useState(destinations[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const validDestination = destinations.some(board => board.id === destinationId);
+  const rename = command === 'rename';
+
+  const apply = async (copy: boolean) => {
+    if (busy || (rename ? !title.trim() : !validDestination)) return;
+    setBusy(true);
+    setFailed(false);
+    const done = rename ? await onRename(title.trim()) : await onTransfer(destinationId, copy);
+    if (done) onDismiss();
+    else {
+      setBusy(false);
+      setFailed(true);
+    }
+  };
+
+  return (
+    <DashboardActionDialog title={rename ? 'Rename card' : 'Move or copy card'} busy={busy}
+      onDismiss={onDismiss} trigger={trigger ?? undefined}>
+      <form className="dashboard-action-form" onSubmit={event => {
+        event.preventDefault();
+        void apply(false);
+      }}>
+        {rename ? (
+          <label className="form-group">Card title
+            <input type="text" value={title} required disabled={busy}
+              onChange={event => setTitle(event.target.value)} />
+          </label>
+        ) : (
+          <label className="form-group">Destination dashboard
+            <DashboardSelect value={destinationId} disabled={busy} onChange={event => setDestinationId(event.target.value)}>
+              {!validDestination && <option value={destinationId} disabled>Choose a dashboard</option>}
+              {destinations.map(board => <option key={board.id} value={board.id}>{board.name}</option>)}
+            </DashboardSelect>
+          </label>
+        )}
+        {failed && <small role="alert">Couldn’t update the card. Check that the card and dashboard are available.</small>}
+        <div className="dashboard-save-actions">
+          {rename ? (
+            <button type="submit" className="btn btn-primary" disabled={busy || !title.trim()}>Rename card</button>
+          ) : (
+            <>
+              <button type="button" className="btn" disabled={busy || !validDestination}
+                onClick={() => apply(true)}>Copy card</button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !validDestination}>Move card</button>
+            </>
+          )}
+        </div>
+      </form>
+    </DashboardActionDialog>
+  );
+}
+
 export function CustomDashboardView({
-  name = 'Custom Board',
-  charts,
-  filters,
-  theme,
-  onUpdateCharts,
-  onEditInExplorer,
-  onCrossFilter,
-  onOpenExplorer,
+  dashboard, dashboards, filters, theme, onUpdateCharts, onRemoveCard, onRestoreCard, onTransferCard,
+  onEditInExplorer, onCrossFilter, onOpenExplorer,
 }: CustomDashboardViewProps) {
+  const { charts } = dashboard;
   const rows = useMemo(() => packChartsIntoRows(charts), [charts]);
+  const destinations = dashboards.filter(board => board.id !== dashboard.id);
+  const [editing, setEditing] = useState(false);
+  const [dialog, setDialog] = useState<{ chart: SavedChart; command: CardCommand }>();
+  const [removed, setRemoved] = useState<{ chart: SavedChart; beforeId?: string }>();
+  const [notice, setNotice] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const gripRef = useRef<HTMLElement | null>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const focusedRemoval = useRef<typeof removed>(undefined);
+  useLayoutEffect(() => {
+    if (removed && !pending && focusedRemoval.current !== removed) {
+      focusedRemoval.current = removed;
+      undoButton.current?.focus();
+    }
+  }, [removed, pending]);
   // Grid row membership changes when a user moves or resizes a card.
   // Keep positions through those remounts, outside the saved workspace.
   const [cameras, setCameras] = useState(() => new Map<string, GpsViewportBounds>());
@@ -296,92 +295,176 @@ export function CustomDashboardView({
     });
   };
 
-  if (charts.length === 0) {
-    return (
-      <section className="empty-hero" aria-label="Empty custom board">
-        <Sparkles size={34} color="var(--accent)" aria-hidden="true" />
-        <h2>{name}</h2>
-        <p>This dashboard is empty.</p>
-        <p>
-          Build any chart, heatmap, map, or table in <strong>Chart Explorer</strong> and
-          click <strong>Save</strong> to pin it here.
-        </p>
-        {onOpenExplorer && (
-          <button type="button" className="btn btn-primary" onClick={onOpenExplorer}>Open Chart Explorer</button>
-        )}
-      </section>
-    );
+  function recoverFocus(cardId?: string) {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const card = cardId && panel.current?.querySelector(`[data-board-card="${CSS.escape(cardId)}"]`);
+      const next = card && card.querySelector<HTMLButtonElement>('[data-card-grip]');
+      (next || panel.current?.querySelector<HTMLButtonElement>('[data-board-edit]'))?.focus({ preventScroll: true });
+    });
   }
 
-  const handleCycleWidth = (chartId: string) => {
-    onUpdateCharts(current => cycleChartWidthInBoard(current, chartId), chartId);
-  };
+  async function publish(change: () => Promise<boolean>, announcement?: string, focusCard?: string) {
+    if (pending) return false;
+    setPending(true);
+    setNotice('');
+    setFailed(false);
+    const saved = await change();
+    setPending(false);
+    if (saved) {
+      setNotice(announcement ?? '');
+      recoverFocus(focusCard);
+    } else setFailed(true);
+    return saved;
+  }
 
-  const handleToggleHeight = (chartId: string) => {
-    onUpdateCharts(current => current.map(c =>
-      c.id === chartId ? { ...c, height: c.height === 'full' ? 'half' : 'full' } : c
-    ), chartId);
-  };
+  const drag = useCardLayoutDrag((chartId, target) => {
+    void publish(
+      () => onUpdateCharts(current => reorderChartInBoard(current, chartId, target.id, target.position), chartId),
+      'Card moved', chartId,
+    );
+  });
 
   const handleChangeView = (chartId: string, active: number) => {
-    onUpdateCharts(current => {
+    void publish(() => onUpdateCharts(current => {
       const chart = current.find(item => item.id === chartId);
       if (!chart) return current;
       const config = selectChartView(chart.config, active);
       return config === chart.config ? current : current.map(item => item === chart ? { ...chart, config } : item);
-    }, chartId);
+    }, chartId));
   };
 
-  const handleMove = (chartId: string, dir: BoardMoveDirection) => {
-    onUpdateCharts(current => moveChartInBoard(current, chartId, dir), chartId);
-  };
+  async function remove(chart: SavedChart) {
+    const beforeId = charts[charts.findIndex(item => item.id === chart.id) + 1]?.id;
+    if (await publish(() => onRemoveCard(chart), `Removed “${chart.title}”`)) {
+      setRemoved({ chart, beforeId });
+    }
+  }
 
-  const handleDelete = (chartId: string) => {
-    onUpdateCharts(current => flattenRows(packChartsIntoRows(current.filter(c => c.id !== chartId))), chartId);
-  };
+  async function restore() {
+    if (removed && await publish(() => onRestoreCard(removed.chart, removed.beforeId), 'Card restored', removed.chart.id)) {
+      setRemoved(undefined);
+    }
+  }
+
+  function openDialog(chart: SavedChart, command: CardCommand, trigger: HTMLElement) {
+    gripRef.current = trigger;
+    setDialog({ chart, command });
+  }
 
   return (
-    <div className="custom-board-rows">
-      <h2>{name}</h2>
-      {rows.map((row, rowIdx) => {
-        const placements = computeRowPlacements(row);
-        const rowKey = row.map((c) => c.id).join('|') || String(rowIdx);
-        return (
-          <div key={rowKey} className="custom-board-row">
-            {placements.map(({ chart, colStart, colSpan }, colIdx) => (
-              <div
-                key={chart.id}
-                className="custom-board-slot"
-                style={
-                  {
-                    '--card-col-start': colStart,
-                    '--card-col-span': colSpan,
-                  } as CSSProperties
-                }
-              >
-                <SavedChartCard
-                  chart={chart}
-                  camera={cameras.get(chart.id)}
-                  onCameraChange={bounds => rememberCamera(chart.id, bounds)}
-                  filters={filters}
-                  theme={theme}
-                  canMoveLeft={canMoveChart(rows, rowIdx, colIdx, 'left')}
-                  canMoveRight={canMoveChart(rows, rowIdx, colIdx, 'right')}
-                  canMoveUp={canMoveChart(rows, rowIdx, colIdx, 'up')}
-                  canMoveDown={canMoveChart(rows, rowIdx, colIdx, 'down')}
-                  onCycleWidth={() => handleCycleWidth(chart.id)}
-                  onToggleHeight={() => handleToggleHeight(chart.id)}
-                  onChangeView={active => handleChangeView(chart.id, active)}
-                  onMove={(dir) => handleMove(chart.id, dir)}
-                  onDelete={() => handleDelete(chart.id)}
-                  onCrossFilter={onCrossFilter}
-                  onEditInExplorer={onEditInExplorer}
-                />
-              </div>
-            ))}
-          </div>
-        );
-      })}
+    <div ref={panel} className="custom-board">
+      <div className="custom-board-toolbar">
+        <h2>{dashboard.name}</h2>
+        {(charts.length > 0 || editing || removed) && (
+          <button type="button" className={editing ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
+            data-board-edit aria-pressed={editing} onClick={() => setEditing(current => !current)}>
+            <Pencil size={14} aria-hidden="true" />
+            {editing ? 'Done editing' : 'Edit layout'}
+          </button>
+        )}
+        {removed && (
+          <button type="button" className="btn btn-sm" ref={undoButton} disabled={pending} onClick={restore}>
+            Undo removal
+          </button>
+        )}
+      </div>
+      {notice && <small role="status">{notice}</small>}
+      {failed && <p className="error-banner" role="alert">Couldn’t update this dashboard. Check the latest board and try again.</p>}
+      {charts.length === 0 ? (
+        <section className="empty-hero" aria-label="Empty custom board">
+          <Sparkles size={34} color="var(--accent)" aria-hidden="true" />
+          <h2>{dashboard.id === CUSTOM_DASHBOARD_ID && dashboard.name === 'Custom Board'
+            ? 'Your Custom Board is Empty' : 'This dashboard is empty'}</h2>
+          <p>Build a chart, map or table in Chart Explorer and save it here.</p>
+          {onOpenExplorer && <button type="button" className="btn btn-primary" onClick={onOpenExplorer}>Open Chart Explorer</button>}
+        </section>
+      ) : (
+        <div className="custom-board-rows">
+          {rows.map((row, rowIdx) => (
+            <div key={row.map(card => card.id).join('|')} className="custom-board-row">
+              {computeRowPlacements(row).map(({ chart, colStart, colSpan }, colIdx) => (
+                <div key={chart.id} className="custom-board-slot" data-board-card={chart.id}
+                  data-board-drop={drag.target?.id === chart.id ? drag.target.position : undefined}
+                  data-drop-axis={drag.target?.id === chart.id ? drag.target.axis : undefined}
+                  style={{ '--card-col-start': colStart, '--card-col-span': colSpan } as CSSProperties}>
+                  {editing && (
+                    <div className="custom-card-tools" role="group" aria-label={`Layout for ${chart.title}`}>
+                      <button type="button" className="btn btn-ghost btn-sm custom-card-grip" data-card-grip
+                        aria-label={`Drag ${chart.title} to reorder. Use the move buttons to reorder with the keyboard.`}
+                        title="Drag to reorder" {...drag.handle(chart.id)}>
+                        <GripVertical size={15} aria-hidden="true" />
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                        aria-label={`Switch ${chart.title} width`}
+                        onClick={() => publish(() =>
+                          onUpdateCharts(current => cycleChartWidthInBoard(current, chart.id), chart.id),
+                        'Width changed', chart.id)}>
+                        {formatWidthButtonLabel(chart.width)}
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                        aria-label={`Switch ${chart.title} to ${chart.height === 'full' ? '1/2' : 'full'} height`}
+                        onClick={() => publish(() => onUpdateCharts(current => current.map(card =>
+                          card.id === chart.id ? { ...card, height: card.height === 'full' ? 'half' : 'full' } : card
+                        ), chart.id), 'Height changed', chart.id)}>
+                        {formatHeightButtonLabel(chart.height)}
+                      </button>
+                      {MOVE_DIRECTIONS.map(({ direction, Icon }) => (
+                        <button key={direction} type="button" className="btn btn-ghost btn-sm"
+                          aria-label={`Move ${chart.title} ${direction}`}
+                          title={`Move ${direction}`}
+                          disabled={pending || !canMoveChart(rows, rowIdx, colIdx, direction)}
+                          onClick={() => publish(() => onUpdateCharts(current => moveChartInBoard(current, chart.id, direction), chart.id),
+                            'Card moved', chart.id)}>
+                          <Icon size={14} aria-hidden="true" />
+                        </button>
+                      ))}
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                        onClick={event => openDialog(chart, 'rename', event.currentTarget)}>Rename</button>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                        onClick={() => publish(() => onTransferCard(chart.id, dashboard.id, newDashboardChartId()),
+                          `Duplicated “${chart.title}”`, chart.id)}>Duplicate</button>
+                      {destinations.length > 0 && (
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                          onClick={event => openDialog(chart, 'transfer', event.currentTarget)}>Move or copy</button>
+                      )}
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={pending}
+                        title="Remove card" aria-label={`Delete ${chart.title}`} onClick={() => remove(chart)}>
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                  <SavedChartCard chart={chart} camera={cameras.get(chart.id)}
+                    onCameraChange={bounds => rememberCamera(chart.id, bounds)}
+                    filters={filters} theme={theme}
+                    onChangeView={active => handleChangeView(chart.id, active)}
+                    onCrossFilter={onCrossFilter} onEditInExplorer={onEditInExplorer} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      {dialog && (
+        <CardActionDialog chart={dialog.chart} command={dialog.command} destinations={destinations}
+          trigger={gripRef.current}
+          onDismiss={() => {
+            setDialog(undefined);
+            requestAnimationFrame(() => {
+              if (gripRef.current?.isConnected && document.activeElement === document.body) gripRef.current.focus();
+              else recoverFocus(dialog.chart.id);
+            });
+          }}
+          onRename={title => publish(() => onUpdateCharts(current => current.map(card => {
+            if (card.id !== dialog.chart.id) return card;
+            if (card.title !== dialog.chart.title && card.title !== title) throw new Error(DASHBOARD_CHANGED);
+            return { ...card, title };
+          }), dialog.chart.id), 'Card renamed', dialog.chart.id)}
+          onTransfer={(destination, copy) => publish(
+            () => onTransferCard(dialog.chart.id, destination, copy ? newDashboardChartId() : undefined),
+            copy ? 'Card copied' : 'Card moved', dialog.chart.id,
+          )} />
+      )}
     </div>
   );
 }

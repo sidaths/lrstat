@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createEmptyDashboard, openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 
 const countries = '#/cleanup?sample=1&v.field=country';
@@ -30,6 +31,7 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
     const order = boardFirst ? 'Board then Cleanup' : 'Cleanup then Board';
     test(`workspace tabs preserve independent edits and Undo (${order})`, async t => {
       const page = await openApp(t, countries);
+      await createEmptyDashboard(page);
       const { save, undo, panel } = await renameDraft(page, 'Japan trip');
       const before = await readWorkspace(page);
       const board = await secondTab(t, page, '#/explorer?sample=1');
@@ -40,7 +42,7 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
       // Both tabs have the old workspace before either submits a change.
       const saveBoard = async () => {
         await button(board, 'Save').click();
-        await board.getByRole('link', { name: 'Custom Board', exact: true }).click();
+        await openDashboard(board, 'My charts');
         await card.waitFor();
         return (await readWorkspace(board)).dashboards[0].charts;
       };
@@ -71,6 +73,7 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
   test('workspace tabs serialize simultaneous board saves without dropping a card', async t => {
     const fragment = '#/explorer?sample=1';
     const first = await openApp(t, fragment);
+    await createEmptyDashboard(first);
     const second = await secondTab(t, first, fragment);
     const tabs = [first, second];
     const titles = ['First card', 'Second card'];
@@ -84,7 +87,7 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
       assert.deepEqual(await readWorkspace(first), before);
     });
     await Promise.all(tabs.map((page, index) =>
-      page.getByText('Saved "' + titles[index] + '" to Custom Board').waitFor()));
+      page.getByText('Saved "' + titles[index] + '" to My charts').waitFor()));
     await first.waitForFunction(count =>
       JSON.parse(localStorage.getItem('lrstat.workspace.v1')).dashboards[0].charts.length === count, before.dashboards[0].charts.length + 2);
     const saved = await readWorkspace(first);
@@ -94,6 +97,7 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
 
   test('workspace export reads another tab’s completed card save under the workspace lock', async t => {
     const editor = await openApp(t, '#/explorer?sample=1');
+    await createEmptyDashboard(editor);
     const exporter = await secondTab(t, editor, '#/overview?sample=1');
     const title = 'Saved before export handoff';
     await editor.locator('#exp-save-title').fill(title);
@@ -113,17 +117,25 @@ export function registerWorkspaceTabTests({ test, openApp, readWorkspace }) {
     assert.deepEqual(exported, await readWorkspace(editor));
   });
 
-  test('workspace tabs keep consecutive edits to the same local card while queued', async t => {
-    const page = await openApp(t, '#/custom?sample=1');
-    const title = 'Shots per Year by Camera Model';
+  test('workspace tabs apply the next layout edit to the saved card after the lock clears', async t => {
+    const page = await openApp(t, '#/explorer?sample=1');
+    const title = 'Queued layout changes';
+    await page.locator('#exp-save-title').fill(title);
+    await page.getByRole('button', { name: 'Saved card width' }).click();
+    await page.getByRole('option', { name: 'Full Width', exact: true }).click();
+    await saveFirstChart(page, title);
+    await openDashboard(page, 'My charts');
+    await button(page, 'Edit layout').click();
     const height = button(page, 'Switch ' + title + ' to full height');
     await height.waitFor();
     const errors = [];
     page.on('dialog', async dialog => { errors.push(dialog.message()); await dialog.dismiss(); });
+    const width = page.getByRole('button', { name: new RegExp('^Switch ' + title + ' width') });
     await holdWorkspaceLock(page, async () => {
       await height.click();
-      await page.getByRole('button', { name: new RegExp('^Switch ' + title + ' width') }).click();
+      assert.equal(await width.isEnabled(), false);
     });
+    await width.click();
     await page.evaluate(() => navigator.locks.request('lrstat.workspace.v1', () => {}));
     const [card] = (await readWorkspace(page)).dashboards[0].charts;
     assert.deepEqual(errors, []);

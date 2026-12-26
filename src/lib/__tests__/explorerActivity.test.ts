@@ -11,9 +11,10 @@ import { editExplorerChartType } from '../explorerSubjects';
 import { denominatorScope, metricLabel, stackShareRows } from '../metricPresentation';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { createNavigation, formatHash, formatViewLinkHash, parseUrlState } from '../urlState';
-import { createDefaultWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
+import { parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 function hour(date: string) {
   return Date.parse(date) / 3600000;
@@ -205,7 +206,7 @@ it.each(['develop_actions', 'export_events'] as const)('restores activity median
   expect(restored.warning).toBe(false);
   expect(restored.state.explorer.median).toBe('x');
   expect(selectChartView(restored.state.explorer, 0).median).toBe('off');
-  const workspace = createDefaultWorkspace();
+  const workspace = workspaceWithLegacyDashboard();
   const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config: comparison }] }] };
   expect(restoreWorkspace(board).dashboards[0].charts[0].config).toEqual(comparison);
   expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts[0].config).toEqual(comparison);
@@ -275,7 +276,7 @@ it('keeps the event and tool in board views and links, and clears incompatible c
   expect(selectChartView(restored.state.explorer, 0)).toMatchObject({
     metric: 'develop_actions', developTool: 'clarity', xDim: 'year', yDim: 'capture_year',
   });
-  const workspace = createDefaultWorkspace();
+  const workspace = workspaceWithLegacyDashboard();
   const saved = { ...workspace.dashboards[0].charts[0], config: views };
   const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [saved] }] };
   expect(restoreWorkspace(board).dashboards[0].charts).toEqual([saved]);
@@ -366,7 +367,7 @@ it('normalizes tool comparisons and persists them in independent views and links
   expect(restored.state.explorer).toMatchObject({ developTool: 'dehaze' });
   expect(parseUrlState('#/explorer?e.m=develop_actions&e.tools=masking,mask_sky').warning).toBe(true);
   expect(parseUrlState('#/explorer?e.m=develop_actions&e.tools=clarity,invalid!').warning).toBe(true);
-  const workspace = createDefaultWorkspace();
+  const workspace = workspaceWithLegacyDashboard();
   const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config: alternate }] }] };
   expect(restoreWorkspace(board).dashboards[0].charts).toEqual(board.dashboards[0].charts);
   expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts).toEqual(board.dashboards[0].charts);
@@ -483,7 +484,7 @@ it('stores each activity range on its own view and excludes private ranges from 
   expect(selectChartView(parsed.state.explorer, 0).activityRange).toEqual(range);
   expect(formatViewLinkHash(state)).not.toMatch(/2024-01-01|2022-01-02/);
   expect(formatViewLinkHash(state, true)).toBe(hash);
-  const workspace = createDefaultWorkspace();
+  const workspace = workspaceWithLegacyDashboard();
   const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config }] }] };
   expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts[0].config).toEqual(config);
   expect(restoreWorkspace(board).dashboards[0].charts[0].config).toEqual(config);

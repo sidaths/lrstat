@@ -1,5 +1,5 @@
 import type {
-  CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
+  CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey, SavedChart,
 } from '../types/photo';
 import { ACTIVITY_TYPES } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
@@ -72,6 +72,8 @@ export interface NavigationState {
   sample: boolean;
   filters: GlobalFilters;
   explorer: ExplorerChartConfig;
+  // Browser history may remember which card was opened for editing.
+  explorerSource?: { boardId: string; card: SavedChart };
   // A dashboard can seed the live Explorer camera. Never put this in a
   // hash, shared link or saved chart. Only explicit area filters travel.
   explorerCamera?: GpsViewportBounds | null;

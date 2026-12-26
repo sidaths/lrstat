@@ -62,7 +62,8 @@ it('opens the requested Cleanup field without editing any rules', () => {
 
 const explorerProps = {
   ...shared, edited: false, onLoadPreset: () => {},
-  onChangeConfig: () => {}, onSaveChart: async () => true,
+  onChangeConfig: () => {}, onSaveChart: async () => true, onCreateDashboard: () => {},
+  onUpdateCard: async () => true, dashboards: [],
 };
 
 it('restores the Explorer percentile for both its label and range input', () => {

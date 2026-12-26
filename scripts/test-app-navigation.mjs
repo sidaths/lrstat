@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
-import { openDashboard } from './browser/dashboard-navigation.mjs';
+import { createEmptyDashboard, openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
 
 let server, browser, origin;
 before(async () => {
@@ -47,11 +47,6 @@ const link = (page, name) => page.getByRole('link', { name, exact: true });
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const active = (page, name) => link(page.getByRole('banner'), name).and(page.locator('[aria-current="page"]')).waitFor();
 const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
-
-async function saveToBoard(page, title) {
-  await button(page, 'Save').click();
-  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
-}
 
 async function trackExplorerQueries(page) {
   await page.evaluate(async () => {
@@ -254,11 +249,13 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   const signIn = menu.getByRole('menuitem', { name: 'Sign in with Google' });
   const catalogInfo = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await active(page, 'Overview');
+  assert.equal(await button(page.getByRole('banner'), 'Import catalog or snapshot').count(), 0);
   await trigger.press('Enter');
   await info.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('ArrowDown');
   await copy.and(page.locator(':focus')).waitFor();
   await menu.getByRole('menuitem', { name: /^Download \.lrstat/ }).waitFor();
+  await menu.getByRole('menuitem', { name: 'Import catalog or snapshot…', exact: true }).waitFor();
   assert.equal(await privacy.getAttribute('href'), 'privacy.html');
   assert.equal(await terms.getAttribute('href'), 'terms.html');
   assert.equal(await signIn.count(), 0);
@@ -371,7 +368,7 @@ async function readCalendarBars(card) {
   });
 }
 
-test('Explorer Calendar drills with the keyboard, fits mobile and restores on Custom Board', async t => {
+test('Explorer Calendar drills with the keyboard, fits mobile and restores on a custom dashboard', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=table');
   await button(page, 'Chart Type').click();
   await page.getByPlaceholder('Search chart types...').fill('calendar');
@@ -526,16 +523,19 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on Cu
   await page.reload();
   await hours.waitFor();
   await page.getByRole('textbox', { name: 'Card title' }).fill(boardTitle);
-  await saveToBoard(page, boardTitle);
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, boardTitle);
+  await openDashboard(page, 'My charts');
   await boardCard.waitFor();
   await hours.waitFor();
   await checkMeasure(false);
   await page.setViewportSize({ width: 1280, height: 844 });
   await breadcrumb.getByRole('button', { name: period.slice(0, 4), exact: true }).click();
   assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 340 });
-  await card.getByRole('button', { name: `Switch ${boardTitle} to full height` }).click();
-  await card.getByRole('button', { name: `Switch ${boardTitle} to 1/2 height` }).waitFor();
+  await button(page, 'Edit layout').click();
+  const layout = page.getByRole('group', { name: `Layout for ${boardTitle}` });
+  await button(layout, `Switch ${boardTitle} to full height`).click();
+  await button(layout, `Switch ${boardTitle} to 1/2 height`).waitFor();
+  await button(page, 'Done editing').click();
   assert.deepEqual(await checkYear(), { columns: 4, rows: 3, height: 700 });
   await card.getByRole('button', { name: 'Latest', exact: true }).click();
   await card.locator('.activity-calendar-days button').filter({ has: page.locator('strong') }).first().click();
@@ -755,8 +755,8 @@ test('Explorer Calendar shows selection breakdowns on hover and focus and saves 
   const bars = await readCalendarBars(card);
   assert.deepEqual(bars.series.map(s => s.name).sort(), countries.sort());
   assert.deepEqual(bars.legend.sort(), countries);
-  await saveToBoard(page, 'Activity Calendar');
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Activity Calendar');
+  await openDashboard(page, 'My charts');
   await accessible.waitFor({ state: 'attached' });
   assert.deepEqual(await readCalendarBars(card), bars);
   await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
@@ -1040,9 +1040,9 @@ test('Explorer compares selected Develop tools in bars and lines and restores th
   await page.getByRole('listbox', { name: 'Chart Type' }).getByRole('option', { name: 'Line', exact: true }).click();
   assert.deepEqual(await readExplorerYearSeries(page, 3, 'line'), plot);
   await page.getByLabel('Card title').fill('Selected tools over time');
-  await saveToBoard(page, 'Selected tools over time');
+  await saveFirstChart(page, 'Selected tools over time');
   await page.reload();
-  await openDashboard(page, 'Custom Board');
+  await openDashboard(page, 'My charts');
   await button(page, 'Open Selected tools over time in Chart Explorer').click();
   await page.getByRole('button', { name: 'Develop tools: 3 tools selected' }).waitFor();
   assert.deepEqual(await readExplorerYearSeries(page, 3, 'line'), plot);
@@ -1665,8 +1665,8 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   await page.reload();
   await selected('100%');
   await page.locator('#exp-save-title').fill('Lens shares');
-  await saveToBoard(page, 'Lens shares');
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Lens shares');
+  await openDashboard(page, 'My charts');
   await button(page, 'Open Lens shares in Chart Explorer').click();
   await selected('100%');
   assert.equal(hash(page), normalized);
@@ -1909,8 +1909,8 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   await page.reload();
   assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
   await page.locator('#exp-save-title').fill('Camera usage test');
-  await saveToBoard(page, 'Camera usage test');
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Camera usage test');
+  await openDashboard(page, 'My charts');
   await page.reload();
   await button(page, 'Open Camera usage test in Chart Explorer').click();
   assert.equal(hash(page), chartHash);
@@ -1982,8 +1982,8 @@ for (const [tab, title, fixedX, fixedY] of [
       source.cells.map(([x, y, count]) => `"${x}","${y}",${count},${count}`));
 
     await page.locator('#exp-save-title').fill('Saved heatmap');
-    await saveToBoard(page, 'Saved heatmap');
-    await openDashboard(page, 'Custom Board');
+    await saveFirstChart(page, 'Saved heatmap');
+    await openDashboard(page, 'My charts');
     const card = page.locator('section.card').filter({
       has: page.getByRole('heading', { name: 'Saved heatmap', exact: true }),
     });
@@ -2054,11 +2054,11 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   await page.reload();
   assert.equal(await iso.isChecked(), true);
   await page.locator('#exp-save-title').fill('Monthly exposure');
-  await saveToBoard(page, 'Monthly exposure');
+  await saveFirstChart(page, 'Monthly exposure');
   await chooseMetric('pick_rate');
   assert.equal(await page.locator('#exp-median').count(), 0);
   assert.doesNotMatch(hash(page), /e\.median/);
-  await openDashboard(page, 'Custom Board');
+  await openDashboard(page, 'My charts');
   await expectLine('y', true);
   await button(page, 'Open Monthly exposure in Chart Explorer').click();
   assert.equal(await iso.isChecked(), true);
@@ -2371,6 +2371,58 @@ test('renaming an excluded lens reveals the stale exclusion without changing the
   assert.equal(hash(page), '#/overview?sample=1');
 });
 
+test('Explorer and Cleanup shortcuts share the Dashboards action styling', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const header = page.getByRole('banner');
+  const manage = button(header, 'Dashboards');
+  const explorer = link(header, 'Chart Explorer');
+  const cleanup = link(header, 'Cleanup Rules');
+  const iconStyle = control => control.locator('svg').evaluate(icon => {
+    const { stroke, strokeWidth } = getComputedStyle(icon);
+    return { stroke, strokeWidth };
+  });
+  const buttonStyle = control => control.evaluate(async element => {
+    await Promise.allSettled(element.getAnimations().map(animation => animation.finished));
+    const { backgroundColor, borderColor } = getComputedStyle(element);
+    return { backgroundColor, borderColor };
+  });
+
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const actionIcon = await iconStyle(manage);
+    await manage.hover();
+    const actionHover = await buttonStyle(manage);
+    assert.notEqual(actionHover.backgroundColor, 'rgba(0, 0, 0, 0)');
+    for (const shortcut of [explorer, cleanup]) {
+      assert.deepEqual(await iconStyle(shortcut), actionIcon);
+      await shortcut.hover();
+      assert.deepEqual(await buttonStyle(shortcut), actionHover);
+    }
+
+    await page.mouse.move(1, 1);
+    await page.setViewportSize({ width: 320, height: 844 });
+    const overview = link(header, 'Overview');
+    const current = await buttonStyle(overview);
+    await explorer.focus();
+    await page.keyboard.press('Tab');
+    await cleanup.and(page.locator(':focus-visible')).waitFor();
+    assert.equal((await buttonStyle(cleanup)).backgroundColor, actionHover.backgroundColor);
+    await page.keyboard.press('Shift+Tab');
+    await explorer.and(page.locator(':focus-visible')).waitFor();
+    await page.keyboard.press('Enter');
+    await active(page, 'Chart Explorer');
+    assert.deepEqual(await buttonStyle(explorer), current);
+    await cleanup.click();
+    await active(page, 'Cleanup Rules');
+    assert.deepEqual(await buttonStyle(cleanup), current);
+    await overview.click();
+    await active(page, 'Overview');
+    await page.mouse.move(1, 1);
+  }
+});
+
 test('compact headers keep the menu, navigation and catalog actions reachable', async t => {
   const page = await start(t, '');
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -2380,6 +2432,7 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
   const more = button(actions, 'More actions');
   const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
   const headerShortcuts = actions.getByRole('button', { name: /^(?:Theme:|Download \.lrstat)/ });
+  await button(page, 'Import .lrcat or Open .lrstat').waitFor();
   assert.equal(await headerShortcuts.count(), 0);
   await more.click();
   const menuBox = await menu.boundingBox();
@@ -2393,6 +2446,8 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
 
   const nav = page.locator('.main-nav');
   const links = nav.locator('a.nav-tab');
+  const manage = button(nav, 'Dashboards');
+  const navControls = nav.locator('a.nav-tab, button.dashboard-manager-trigger');
   const overview = link(nav, 'Overview');
   const overflow = button(nav, 'More dashboards');
   const utilities = [link(actions, 'Chart Explorer'), link(actions, 'Cleanup Rules')];
@@ -2405,7 +2460,7 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
     const neighbors = ['.brand', '.header-actions'].map(selector =>
       element.parentElement.querySelector(selector).getBoundingClientRect());
     const box = element.getBoundingClientRect();
-    const tabs = [...element.querySelectorAll('a.nav-tab, button.dashboard-overflow-trigger')];
+    const tabs = [...element.querySelectorAll('a.nav-tab, button.dashboard-manager-trigger, button.dashboard-overflow-trigger')];
     const stripLeft = tabs[0].getBoundingClientRect().left;
     const stripRight = tabs.at(-1).getBoundingClientRect().right;
     const header = element.parentElement.getBoundingClientRect();
@@ -2443,7 +2498,7 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
     await page.mouse.move(1, 1);
     assert.ok(await expandsInline(overview), `The selected dashboard stays expanded at ${width}px`);
     await geometry();
-    const inactive = links.and(page.locator(':not([aria-current="page"])'));
+    const inactive = navControls.and(page.locator(':not([aria-current="page"])'));
     for (const tab of await inactive.all()) {
       await page.mouse.move(1, 1);
       const name = await tab.getAttribute('aria-label');
@@ -2466,36 +2521,42 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
   await page.mouse.move(1, 1);
   await resize(1280);
   assert.deepEqual(await links.evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label'))), [
-    'Overview', 'Gear & Optics', 'Travel & Map', 'Culling & Tags', 'Develop & AI', 'Custom Board',
+    'Overview', 'Gear & Optics', 'Travel & Map', 'Culling & Tags', 'Develop & AI',
   ]);
+  assert.equal(await navControls.last().getAttribute('aria-label'), 'Dashboards');
   assert.equal(await overflow.count(), 0);
   const develop = link(nav, 'Develop & AI');
-  const custom = link(nav, 'Custom Board');
   await develop.locator('.nav-tab-icon').hover();
   assert.ok(await expandsInline(develop));
-  const icon = await custom.locator('.nav-tab-icon').boundingBox();
+  const icon = await manage.locator('.nav-tab-icon').boundingBox();
   const point = { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 };
   await page.mouse.move(point.x, point.y);
   await settled();
-  assert.ok(await custom.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point),
-    'Custom Board stays under the pointer when leaving the expanded Develop dashboard');
-  assert.ok(await expandsInline(custom));
+  assert.ok(await manage.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point),
+    'Dashboards stays under the pointer when leaving the expanded Develop dashboard');
+  assert.ok(await expandsInline(manage));
   assert.equal(await expandsInline(develop), false);
   assert.equal(await expandsInline(overview), false);
   await geometry();
-  const [hoverColor, subtleFill] = await custom.evaluate(el => {
-    const reference = document.createElement('span');
-    reference.style.display = 'none';
-    reference.style.backgroundColor = 'color-mix(in srgb, var(--text-primary) 7%, transparent)';
-    el.append(reference);
-    const colors = [getComputedStyle(el).backgroundColor, getComputedStyle(reference).backgroundColor];
-    reference.remove();
-    return colors;
-  });
-  assert.equal(hoverColor, subtleFill, 'Hover uses a 7% foreground fill');
+  const checkHoverFill = async (control, token, percent) => {
+    const [actual, expected] = await control.evaluate((el, fill) => {
+      const reference = document.createElement('span');
+      reference.style.display = 'none';
+      reference.style.backgroundColor = fill;
+      el.append(reference);
+      const colors = [getComputedStyle(el).backgroundColor, getComputedStyle(reference).backgroundColor];
+      reference.remove();
+      return colors;
+    }, `color-mix(in srgb, var(${token}) ${percent}%, transparent)`);
+    assert.equal(actual, expected, `${await control.getAttribute('aria-label')} hover fill`);
+  };
+  await checkHoverFill(manage, '--accent', 9);
+  await page.mouse.move(1, 1);
+  await develop.locator('.nav-tab-icon').hover();
+  await checkHoverFill(develop, '--text-primary', 7);
 
   await page.mouse.move(1, 1);
-  assert.equal(await expandsInline(custom), false);
+  assert.equal(await expandsInline(manage), false);
   assert.ok(await expandsInline(overview));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const reveal = develop.locator('.nav-tab-label');
@@ -2541,7 +2602,7 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
   await resizeWarnings.dispose();
 
   await resize(390);
-  const tabs = await links.all();
+  const tabs = await navControls.all();
   assert.ok(await overview.evaluate(el => {
     const swatch = document.createElement('span');
     swatch.style.color = 'var(--accent)';
@@ -2654,8 +2715,8 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   assert.equal(values.at(-1), value('row_count') + ' of ' + value('denominator_count'));
   const title = 'Tag shares';
   await page.locator('#exp-save-title').fill(title);
-  await saveToBoard(page, title);
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const savedRow = card.locator('tbody tr').first();
   await savedRow.waitFor();
@@ -2700,9 +2761,8 @@ test('Explorer metadata survives a share link, CSV export and a saved Board card
 
   const title = 'Edited rate by copy status';
   await page.locator('#exp-save-title').fill(title);
-  await button(page, 'Save').click();
-  await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
   await page.reload();
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const restored = card.getByRole('row').filter({ hasText: 'Virtual Copy' });
@@ -2908,6 +2968,7 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
 
 test('a delayed Explorer save leaves a replacement preset and its new title alone', async t => {
   const page = await start(t, '#/explorer?sample=1');
+  await createEmptyDashboard(page);
   const title = page.getByRole('textbox', { name: 'Card title' });
   const width = button(page, 'Saved card width');
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
@@ -2975,13 +3036,13 @@ test('switching a preset view and saving edits both allow loading a preset witho
   await page.getByRole('textbox', { name: 'Card title' }).fill(title);
   await button(page, 'Saved card width').click();
   await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
-  await saveToBoard(page, title);
+  await saveFirstChart(page, title);
   await page.goBack();
   await selectedTab('View 2');
   await selectPreset(page, 'Photo Locations');
   await selectedTab('World Map');
   assert.equal(await dialog.count(), 0);
-  await openDashboard(page, 'Custom Board');
+  await openDashboard(page, 'My charts');
   await page.getByRole('heading', { name: title, exact: true }).waitFor();
 });
 
@@ -3023,8 +3084,8 @@ test('Forward to a saved panel stays clean after visiting an earlier draft', asy
   await selectedTab('View 2').waitFor();
   const savedPanel = hash(page);
   await editor.getByRole('tab', { name: 'View 1', exact: true }).click();
-  await button(page, 'Save').click();
-  await page.getByText(/Saved .* to Custom Board/).waitFor();
+  await saveFirstChart(page);
+  await page.getByText(/Saved .* to My charts/).waitFor();
 
   // Saved tabs remain clean across a reload, even if an older entry
   // still carries the draft comparison from before the save.
@@ -3177,8 +3238,8 @@ test('Series Order rearranges focal ranges without changing cameras, percentages
   await page.reload();
   assert.deepEqual(await stack(plot, '151–200 mm'), reversed);
   await page.locator('#exp-save-title').fill('Focal ranges');
-  await saveToBoard(page, 'Focal ranges');
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Focal ranges');
+  await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
   assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
   await button(card, 'Open Focal ranges in Chart Explorer').click();
@@ -4879,13 +4940,13 @@ test('Explorer keeps the view switch in place as scale and rate controls come an
   }
 });
 
-test('Custom Board reuses counts across scales and series order until a query limit changes', async t => {
+test('a custom dashboard reuses counts across scales and series order until a query limit changes', async t => {
   const page = await start(t, '#/explorer?sample=1&e.view=1&e.n=3&e.alt.type=stacked_bar' +
     '&e.alt.series=dim_desc&e.alt2.xtop=1');
   const title = 'Counts by camera';
   await page.locator('#exp-save-title').fill(title);
-  await saveToBoard(page, title);
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const views = card.getByRole('group', { name: 'Chart view' });
   const shares = card.getByText(/^% within year · \d+ years, stacked with /);
@@ -4958,7 +5019,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
   await pressed(chartView, first);
   const settings = page.getByRole('region', { name: 'Chart Settings' });
-  const save = page.getByRole('region', { name: 'Save to Custom Board' });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
   await settings.getByRole('tabpanel', { name: first, exact: true }).waitFor();
   await tab(second).click();
   await pressed(chartView, second);
@@ -4995,8 +5056,8 @@ test('custom chart views keep independent edits, labels and the active view on a
   await pressed(rate, '3★+');
   await checkSaveSettings();
 
-  await saveToBoard(page, title);
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({
     has: page.getByRole('heading', { name: title, exact: true }),
   });
@@ -5078,8 +5139,8 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   await page.getByRole('checkbox', { name: /custom view names/ }).check();
   assert.match(await preview.inputValue(), /e.label1=Kit&e.label2=Places/);
   await page.keyboard.press('Escape');
-  await saveToBoard(page, 'Kit / Places');
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Kit / Places');
+  await openDashboard(page, 'My charts');
   await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
   await button(page, 'View Kit / Places full screen').click();
   await button(page, 'Exit full screen for Kit / Places').and(page.locator(':focus')).waitFor();
@@ -5119,8 +5180,8 @@ test('a queued Board view switch keeps focus from a scatter data table', async t
     '&e.alt.type=bar&e.alt.x=camera&e.alt.by=none');
   const title = 'Crop and kit';
   await page.locator('#exp-save-title').fill(title);
-  await saveToBoard(page, title);
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const selected = name => card.getByRole('button', { name, exact: true, pressed: true });
   const focused = page.locator(':focus');
@@ -5183,22 +5244,31 @@ test('a custom chart view with an invalid alternate cannot be saved until repair
 
 test('switching custom chart views preserves cards added or deleted in another tab', async t => {
   const page = await start(t, '#/explorer?sample=1&e.view=1&e.alt.type=line');
-  await saveToBoard(page, 'View 1 / View 2');
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'View 1 / View 2');
+  await openDashboard(page, 'My charts');
   const views = page.getByRole('group', { name: 'Chart view', exact: true });
   await views.waitFor();
   const other = await page.context().newPage();
   await other.goto(origin + '/#/explorer?sample=1');
   await other.locator('#exp-save-title').fill('Another card');
-  await saveToBoard(other, 'Another card');
-  await link(other, 'Custom Board').click();
+  await button(other, 'Save').click();
+  await other.getByText('Saved "Another card" to My charts').waitFor();
+  await openDashboard(other, 'My charts');
   await other.getByRole('heading', { name: 'Another card' }).waitFor();
   await button(views, 'View 2').click();
+  await views.getByRole('button', { name: 'View 2', pressed: true }).waitFor();
   await page.getByRole('heading', { name: 'Another card' }).waitFor();
+  await button(other, 'Edit layout').click();
   const remove = button(other, 'Delete View 1 / View 2');
-  await remove.click();
+  const waitForQueuedWrites = count => page.waitForFunction(async count =>
+    (await navigator.locks.query()).pending.filter(lock => lock.name === 'lrstat.workspace.v1').length === count, count);
+  await holdWorkspaceLock(page, async () => {
+    await remove.click();
+    await waitForQueuedWrites(1);
+    await button(views, 'View 1').click();
+    await waitForQueuedWrites(2);
+  });
   await remove.waitFor({ state: 'hidden' });
-  await button(views, 'View 1').click();
   await views.waitFor({ state: 'hidden' });
   await page.reload();
   await page.getByRole('heading', { name: 'Another card' }).waitFor();
@@ -5211,7 +5281,7 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   const region = name => sidebar.getByRole('region', { name, exact: true });
   const presets = region('Quick Presets');
   const settings = region('Chart Settings');
-  const save = page.getByRole('region', { name: 'Save to Custom Board' });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
   const primary = settings.locator('.explorer-primary');
   const breakdown = settings.locator('.explorer-breakdown');
   const metric = settings.locator('.explorer-metric');
@@ -5332,8 +5402,8 @@ test('the final generated tab name stays a placeholder when saving a single char
   await page.locator('#exp-view-name:disabled').waitFor();
   const title = await page.locator('.explorer-preview .card-title').first().textContent();
   assert.equal(await page.locator('#exp-save-title').getAttribute('placeholder'), title);
-  await saveToBoard(page, title);
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
   await page.getByRole('heading', { name: title, exact: true }).first().waitFor();
 });
 
@@ -5380,17 +5450,19 @@ test('four custom views keep their limits, fit a half-width card, and save after
   await tab(names[3], true).and(page.locator(':focus')).waitFor();
   await checkLimits(3);
 
-  const saveAs = async title => {
-    await page.locator('#exp-save-title').fill(title);
-    await saveToBoard(page, title);
-    await openDashboard(page, 'Custom Board');
+  const openSavedCard = async title => {
+    await openDashboard(page, 'My charts');
     return page.locator('section.card').filter({
       has: page.getByRole('heading', { name: title, exact: true }),
     });
   };
   const title = 'Four kit views';
-  const card = await saveAs(title);
-  await card.getByText('W: ½', { exact: true }).waitFor();
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  const card = await openSavedCard(title);
+  await button(page, 'Edit layout').click();
+  await page.getByRole('group', { name: `Layout for ${title}` }).getByText('W: ½', { exact: true }).waitFor();
+  await button(page, 'Done editing').click();
   const savedViews = scope => scope.getByRole('group', { name: 'Chart view', exact: true });
   const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
   const fourViews = savedViews(card);
@@ -5420,7 +5492,10 @@ test('four custom views keep their limits, fit a half-width card, and save after
   await add.and(page.locator(':enabled')).waitFor();
 
   const revised = 'Three kit views';
-  const revisedCard = await saveAs(revised);
+  await page.locator('#exp-save-title').fill(revised);
+  await button(page, 'Save as new').click();
+  await page.getByText(`Saved "${revised}" to My charts`, { exact: true }).waitFor();
+  const revisedCard = await openSavedCard(revised);
   const threeViews = savedViews(revisedCard);
   await pressed(threeViews, names[0]);
   await page.reload();
@@ -5485,7 +5560,7 @@ test('Develop crop Table and Plot share rows and the selected view survives navi
   await button(card, `View ${title} full screen`).waitFor();
 });
 
-test('Develop opens the selected crop scatter with both views and saves it to Custom Board', async t => {
+test('Develop opens the selected crop scatter with both views and saves it to a custom dashboard', async t => {
   const page = await start(t, '#/develop?sample=1&v.crop=plot');
   const cropTitle = 'Crop Aggressiveness by Lens';
   const handoff = button(page, `Open ${cropTitle} in Chart Explorer`);
@@ -5510,8 +5585,8 @@ test('Develop opens the selected crop scatter with both views and saves it to Cu
   await tab('Plot', true).waitFor();
   const title = 'Lens crop comparison';
   await page.locator('#exp-save-title').fill(title);
-  await saveToBoard(page, title);
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const selected = name => card.getByRole('button', { name, exact: true, pressed: true });
   await selected('Plot').waitFor();
@@ -5549,8 +5624,8 @@ test('Explorer limits edits by UTC dates independently of capture dates and save
   await page.reload();
   await button(page, 'Edit dates, 2021').waitFor();
   assert.deepEqual(await exposure(), [1]);
-  await saveToBoard(page, 'Exposure Actions by Edit Year (UTC)');
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Exposure Actions by Edit Year (UTC)');
+  await openDashboard(page, 'My charts');
   const saved = page.locator('.custom-board-slot').filter({ hasText: 'Exposure Actions by Edit Year' });
   await saved.getByText(/Edit dates: 2021 · Capture dates: 2020/).waitFor();
   await page.goBack();

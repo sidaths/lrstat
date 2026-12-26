@@ -90,7 +90,7 @@ export function OverviewDashboard({
   onOpenCatalogInfo,
   tabHref,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
 }: OverviewDashboardProps) {
@@ -365,6 +365,7 @@ export function OverviewDashboard({
           }
           onPointClick={handleYearClick}
           onOpenInExplorer={() => onOpenInExplorer(yearConfig)}
+          onAddToDashboard={onAddToDashboard?.(yearConfig)}
         />
 
         <EChartCard
@@ -386,6 +387,7 @@ export function OverviewDashboard({
           }
           onPointClick={handleHeatmapClick}
           onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
+          onAddToDashboard={onAddToDashboard?.(activityConfig)}
         />
 
         <EChartCard
@@ -397,6 +399,7 @@ export function OverviewDashboard({
           loading={loading}
           emptyMessage={!loading && hourRows.length === 0 ? 'No hourly timestamps' : undefined}
           onOpenInExplorer={() => onOpenInExplorer(HOUR_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(HOUR_CONFIG)}
         />
 
         <EChartCard
@@ -409,6 +412,7 @@ export function OverviewDashboard({
           emptyMessage={!loading && ratingRows.length === 0 ? 'No rating data' : undefined}
           onPointClick={handleRatingClick}
           onOpenInExplorer={() => onOpenInExplorer(RATING_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(RATING_CONFIG)}
         />
 
         <EChartCard
@@ -421,6 +425,7 @@ export function OverviewDashboard({
           emptyMessage={!loading && pickRows.length === 0 ? 'No flag data' : undefined}
           onPointClick={handlePickClick}
           onOpenInExplorer={() => onOpenInExplorer(PICK_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(PICK_CONFIG)}
         />
 
         <EChartCard
@@ -433,6 +438,7 @@ export function OverviewDashboard({
           emptyMessage={!loading && colorRows.length === 0 ? 'No color labels' : undefined}
           onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(COLOR_LABEL_CONFIG)}
         />
 
         <PanelCard

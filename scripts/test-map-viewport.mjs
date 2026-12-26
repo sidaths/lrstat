@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { registerTravelCountryCases } from './travel-country-cases.mjs';
+import { openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 
 let browser, server, origin;
@@ -596,11 +597,6 @@ for (const renderer of ['MapLibre', 'ECharts']) {
       }), `Title and controls fit inside the map card at ${page.viewportSize().width}px`);
     };
     const preview = page.locator('.explorer-preview .world-map-card');
-    const save = async title => {
-      await page.locator('#exp-save-title').fill(title);
-      await button(page, 'Save').click();
-      await page.getByText(`Saved "${title}" to Custom Board`, { exact: true }).waitFor();
-    };
     const switchMode = async (scope, to, ready) => {
       await mapCanvas(scope).evaluate(el => { el.dataset.keptMapCanvas = 'true'; });
       await mapMode(scope, to).click();
@@ -615,13 +611,16 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     await page.setViewportSize({ width: 320, height: 844 });
     await checkHeader(preview);
     await page.setViewportSize({ width: 1280, height: 850 });
-    await save('Coverage A');
+    await page.locator('#exp-save-title').fill('Coverage A');
+    await saveFirstChart(page, 'Coverage A');
     await switchMode(preview, 'Clusters', readyClusters);
     await switchMode(preview, 'Countries', readyCountries);
     await switchMode(preview, 'Clusters', readyClusters);
-    await save('Coverage B');
+    await page.locator('#exp-save-title').fill('Coverage B');
+    await button(page, 'Save').click();
+    await page.getByText('Saved "Coverage B" to My charts', { exact: true }).waitFor();
 
-    await page.getByRole('link', { name: 'Custom Board', exact: true }).click();
+    await openDashboard(page, 'My charts');
     const saved = title => page.locator('section.world-map-card').filter({
       has: page.getByRole('heading', { name: title, exact: true }),
     });
@@ -676,7 +675,9 @@ for (const renderer of ['MapLibre', 'ECharts']) {
 
     // Repacking the Board replaces the row elements. Retain the position
     // with the chart ID, without writing it into the saved card.
-    await button(country, 'Move Coverage A up').click();
+    await button(page, 'Edit layout').click();
+    const layout = page.getByRole('group', { name: 'Layout for Coverage A' });
+    await button(layout, 'Move Coverage A up').click();
     await readyCountries(country);
     await filterView.and(page.locator(':enabled')).waitFor();
     await page.reload();

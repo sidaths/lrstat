@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronDown, LayoutDashboard } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import type { DashboardPage } from '../lib/dashboardRoutes';
 import type { ActiveTab } from '../lib/urlState';
 import { DashboardIcon } from './DashboardIcon';
@@ -13,6 +13,9 @@ interface Props {
   onOpenDashboardManager: () => void;
 }
 
+const managerAction = { label: 'Dashboards', icon: 'layout-grid' };
+const pointerTolerance = 2;
+
 function headerContentBounds(header: HTMLElement, style = getComputedStyle(header)) {
   const { left, right } = header.getBoundingClientRect();
   return {
@@ -21,7 +24,7 @@ function headerContentBounds(header: HTMLElement, style = getComputedStyle(heade
   };
 }
 
-function tabContent(item: DashboardPage, overflowed = false) {
+function tabContent(item: Pick<DashboardPage, 'icon' | 'label'>, overflowed = false) {
   return (
     <>
       <span className="nav-tab-icon"><DashboardIcon icon={item.icon} /></span>
@@ -45,9 +48,8 @@ export function DashboardNav({
   const trigger = useRef<HTMLButtonElement>(null);
   const focusOnOpen = useRef(0);
   const focusBeforeResize = useRef<HTMLElement | null>(null);
-  const hoveredTab = useRef<HTMLAnchorElement | null>(null);
+  const hoveredTab = useRef<{ element: HTMLElement; direction: number; furthest: number } | null>(null);
   const measuredWidth = useRef(-1);
-  const iconWidth = useRef(34);
   const labelWidths = useRef(new Map<string, number>());
   const labelLimit = useRef(0);
   const panelId = useId();
@@ -60,17 +62,20 @@ export function DashboardNav({
   const remaining = pages.filter((_, index) => index >= limit - 1 && index !== lastIndex);
   const firstOverflowId = remaining[0]?.id;
 
+  function widthForLabel(control: HTMLElement) {
+    const key = control.dataset.dashboardTab ?? managerAction.label;
+    return Math.min(labelLimit.current, labelWidths.current.get(key) ?? 0);
+  }
+
   function sizeLabels() {
-    nav.current?.querySelectorAll<HTMLElement>('a.nav-tab[data-dashboard-tab]').forEach(link => {
-      const width = labelWidths.current.get(link.dataset.dashboardTab ?? '') ?? 0;
-      link.style.setProperty('--dashboard-tab-label-width', Math.min(width, labelLimit.current) + 'px');
+    nav.current?.querySelectorAll<HTMLElement>('.nav-tab:is(a, button)').forEach(control => {
+      control.style.setProperty('--dashboard-tab-label-width', widthForLabel(control) + 'px');
     });
   }
 
   function clearHover() {
-    hoveredTab.current?.style.removeProperty('--dashboard-hover-padding');
+    if (hoveredTab.current) delete hoveredTab.current.element.dataset.pointerAnchor;
     hoveredTab.current = null;
-    if (tail.current) delete tail.current.dataset.linkHover;
   }
 
   function clearInputMode() {
@@ -78,61 +83,43 @@ export function DashboardNav({
     if (nav.current) delete nav.current.dataset.pointerLabel;
   }
 
-  function hoverTab(link: HTMLAnchorElement, clientX: number, focused?: HTMLAnchorElement | null) {
-    if (hoveredTab.current === link) return;
-    const container = nav.current;
-    const previous = hoveredTab.current?.isConnected ? hoveredTab.current :
-      focused ?? container?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
-    const carriedWidth = parseFloat(previous?.style.getPropertyValue('--dashboard-hover-padding') ?? '') || 0;
-    const cap = labelLimit.current;
-    const labelWidth = Math.min(cap, labelWidths.current.get(link.dataset.dashboardTab ?? '') ?? 0);
-    const previousWidth = Math.min(cap, (labelWidths.current.get(previous?.dataset.dashboardTab ?? '') ?? 0) + carriedWidth);
-    const difference = previousWidth - labelWidth;
-    const padding = previous && previous !== link && difference > 0
-      ? handoffPadding(previous, link, clientX, labelWidth, difference) : 0;
-
-    clearHover();
-    hoveredTab.current = link;
-    if (link.parentElement === tail.current && tail.current) tail.current.dataset.linkHover = 'true';
-    if (padding > 0) link.style.setProperty('--dashboard-hover-padding', padding + 'px');
-  }
-
-  function handoffPadding(previous: HTMLAnchorElement, link: HTMLAnchorElement,
-    clientX: number, labelWidth: number, difference: number) {
-    const icon = iconWidth.current;
-    const incoming = link.getBoundingClientRect();
-    const oldVisible = previous.getBoundingClientRect().width - icon;
-    const newVisible = incoming.width - icon;
-    const before = previous.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING;
-    const rtl = getComputedStyle(link).direction === 'rtl';
-    const inlineStart = rtl ? -incoming.right : incoming.left;
-    const naturalStart = inlineStart + (oldVisible + newVisible - labelWidth) / 2 - (before ? oldVisible : 0);
-    const naturalEnd = naturalStart + icon + labelWidth;
-    const previousCenter = naturalStart + icon / 2 + (before ? difference : -difference) / 2;
-    const pointer = rtl ? -clientX : clientX;
-    // Keep the pointer and the old icon center in range as the centered labels trade places.
-    const distance = Math.min(Math.min(pointer, previousCenter) - naturalStart, naturalEnd - Math.max(pointer, previousCenter));
-    return Math.min(difference, 2 * (2 - distance));
-  }
-
-  function enterTab(event: ReactPointerEvent<HTMLAnchorElement>) {
-    if (event.pointerType === 'touch' || open) return;
-    if (!nav.current?.dataset.pointerLabel && nav.current?.querySelector('.nav-tab:focus-visible')) return;
-    hoverTab(event.currentTarget, event.clientX);
-  }
-
-  function preferPointerLabel(event: ReactPointerEvent<HTMLElement>) {
-    if (event.pointerType === 'touch' || event.currentTarget.dataset.pointerLabel || open) return;
-    const focused = event.currentTarget.querySelector<HTMLAnchorElement>('a.nav-tab:focus-visible');
-    event.currentTarget.dataset.pointerLabel = 'true';
-    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a.nav-tab') : null;
-    if (link) hoverTab(link, event.clientX, focused);
-  }
-
   function trackHover(event: ReactPointerEvent<HTMLElement>) {
-    if (!(event.target instanceof Element) || event.target.closest('a.nav-tab')) return;
-    if (tail.current?.dataset.linkHover && tail.current.contains(event.target)) return;
-    clearHover();
+    if (event.pointerType === 'touch' || open || !(event.target instanceof Element)) return;
+    const container = event.currentTarget;
+    const moved = event.type === 'pointermove';
+    if (!moved && !container.dataset.pointerLabel && container.querySelector('.nav-tab:focus-visible')) return;
+    const link = event.target.closest<HTMLElement>('.nav-tab');
+    const previous = hoveredTab.current;
+    if (link && previous?.element !== link) {
+      // Hold the route from entry to the original center while the tab slides.
+      // Confining it to the nav means it moves with the page on scroll.
+      const { left, right, top, width, height } = link.getBoundingClientRect();
+      const origin = container.getBoundingClientRect();
+      const x = event.clientX;
+      const center = left + width / 2;
+      const start = Math.max(left, Math.min(x, center) - pointerTolerance);
+      const end = Math.min(right, Math.max(x, center) + pointerTolerance);
+      const direction = Math.sign(center - x);
+      clearHover();
+      link.style.setProperty('--dashboard-pointer-x', start - origin.left + 'px');
+      link.style.setProperty('--dashboard-pointer-y', top - origin.top + 'px');
+      link.style.setProperty('--dashboard-pointer-width', end - start + 'px');
+      link.style.setProperty('--dashboard-pointer-height', height + 'px');
+      link.dataset.pointerAnchor = '';
+      hoveredTab.current = { element: link, direction, furthest: direction * x };
+    } else if (link && previous && moved && previous.direction) {
+      const progress = previous.direction * event.clientX;
+      if (progress < previous.furthest - pointerTolerance) {
+        // A change of direction may be heading for a newly positioned neighbor.
+        previous.direction = 0;
+        link.style.removeProperty('--dashboard-pointer-width');
+      } else {
+        previous.furthest = Math.max(previous.furthest, progress);
+      }
+    } else if (!link && !(previous?.element.parentElement === tail.current && tail.current?.contains(event.target))) {
+      clearHover();
+    }
+    if (moved && !container.dataset.pointerLabel) container.dataset.pointerLabel = 'true';
   }
 
   function positionPanel() {
@@ -163,11 +150,11 @@ export function DashboardNav({
     function measure() {
       if (!container || !header || !actions || !row || !sample || !chevron) return;
       const gap = parseFloat(getComputedStyle(row).columnGap);
-      iconWidth.current = sample.getBoundingClientRect().width;
-      const tabWidth = iconWidth.current + gap;
+      const tabWidth = sample.getBoundingClientRect().width + gap;
       const chevronWidth = chevron.getBoundingClientRect().width + gap;
+      // Reserve the last slot for the manager action or the overflow chevron.
       const iconsWidth = (count: number) =>
-        Math.max(0, count * tabWidth + (count < pages.length ? chevronWidth : 0) - gap);
+        count * tabWidth + (count < pages.length ? chevronWidth : tabWidth) - gap;
       const minimumCount = Math.min(1, pages.length);
       const widths = new Map(Array.from(
         container.querySelectorAll<HTMLElement>('[data-nav-name-size]'),
@@ -236,7 +223,9 @@ export function DashboardNav({
     if (previous && !previous.isConnected && document.activeElement === document.body) {
       const tab = previous.dataset.dashboardTab;
       const direct = [...(nav.current?.querySelectorAll<HTMLElement>('a.nav-tab[data-dashboard-tab]') ?? [])];
-      const target = direct.find(item => item.dataset.dashboardTab === tab) ??
+      const manager = previous.hasAttribute('data-dashboard-manager')
+        ? nav.current?.querySelector<HTMLButtonElement>('.dashboard-manager-trigger') : null;
+      const target = manager ?? direct.find(item => item.dataset.dashboardTab === tab) ??
         trigger.current ?? direct.find(item => item.dataset.dashboardTab === activeTab) ?? direct[limit - 1];
       target?.focus();
     }
@@ -248,7 +237,7 @@ export function DashboardNav({
     const onOutside = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
       // Direct tabs close on activation so the link keeps focus.
-      const directTab = event.target.closest('a.nav-tab');
+      const directTab = event.target.closest('.nav-tab');
       if (!overflow.current?.contains(event.target) && !(directTab && nav.current?.contains(directTab))) setOpen(false);
     };
     const onHistory = () => setOpen(false);
@@ -310,7 +299,6 @@ export function DashboardNav({
         aria-label={item.title}
         title={item.title}
         aria-current={activeTab === item.id ? 'page' : undefined}
-        onPointerOver={overflowed ? undefined : enterTab}
         onClick={event => {
           if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
           event.preventDefault();
@@ -329,14 +317,31 @@ export function DashboardNav({
     );
   }
 
+  function managerButton(overflowed = false) {
+    return (
+      <button type="button" className={`${overflowed ? 'header-menu-item' : 'nav-tab dashboard-manager-trigger'} dashboard-manager-action`}
+        data-dashboard-manager="" aria-label={managerAction.label} title={managerAction.label} aria-haspopup="dialog"
+        onClick={event => {
+          clearHover();
+          if (overflowed) {
+            closePanel();
+          } else {
+            event.currentTarget.focus({ preventScroll: true });
+          }
+          onOpenDashboardManager();
+        }}>
+        {tabContent(managerAction, overflowed)}
+      </button>
+    );
+  }
+
   return (
     <nav ref={nav} className="main-nav dashboard-nav" aria-label="Primary views" data-overflow-open={open}
       onFocus={event => { if (event.target.matches(':focus-visible')) clearInputMode(); }}
-      onPointerOver={trackHover} onPointerMove={preferPointerLabel} onPointerLeave={clearInputMode}>
+      onPointerOver={trackHover} onPointerMove={trackHover} onPointerLeave={clearInputMode}>
       {visible.slice(0, -1).map(item => link(item))}
       {remaining.length ? (
-        <div ref={tail} className="dashboard-nav-tail"
-          onPointerLeave={event => { delete event.currentTarget.dataset.linkHover; }}>
+        <div ref={tail} className="dashboard-nav-tail">
           {last && link(last)}
           <div ref={overflow} className="dashboard-overflow" onKeyDown={keydown}
             onBlur={event => {
@@ -356,24 +361,19 @@ export function DashboardNav({
               <div ref={panel} id={panelId} className="header-menu dashboard-overflow-panel">
                 {remaining.map(item => link(item, true))}
                 <div className="header-menu-divider" role="separator" />
-                <button type="button" className="header-menu-item" onClick={() => {
-                  closePanel();
-                  onOpenDashboardManager();
-                }}>
-                  <LayoutDashboard size={16} aria-hidden="true" />
-                  Dashboard Manager
-                </button>
+                {managerButton(true)}
               </div>
             )}
           </div>
         </div>
-      ) : last && link(last)}
+      ) : <>{last && link(last)}{managerButton()}</>}
       <div className="dashboard-nav-sizer" aria-hidden="true">
         <div ref={sizingRow} className="dashboard-nav-sizer-row">
           <span className="nav-tab"><span className="nav-tab-icon" /></span>
           <span className="dashboard-overflow-trigger" />
         </div>
         {pages.map(item => <span key={item.id} data-nav-name-size={item.id}>{item.label}</span>)}
+        <span data-nav-name-size={managerAction.label}>{managerAction.label}</span>
       </div>
     </nav>
   );

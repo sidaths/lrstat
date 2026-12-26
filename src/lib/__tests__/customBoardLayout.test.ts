@@ -9,6 +9,7 @@ import {
   formatWidthButtonLabel,
   moveChartInBoard,
   packChartsIntoRows,
+  reorderChartInBoard,
   widthToCols,
 } from '../customBoardLayout';
 import type { SavedChart, SavedChartWidth } from '../../types/photo';
@@ -40,6 +41,21 @@ function makeChart(
 }
 
 describe('customBoardLayout', () => {
+  it('places a dragged card beside the anchor and splits any overflow', () => {
+    const original = [
+      makeChart('first', 'half', 0), makeChart('anchor', 'half', 0),
+      makeChart('source', 'half', 1, 'full'), makeChart('later', 'third', 1),
+    ];
+    const reordered = reorderChartInBoard(original, 'source', 'anchor', 'before');
+    expect(reordered.map(card => [card.id, card.row])).toEqual([
+      ['first', 0], ['source', 0], ['anchor', 1], ['later', 2],
+    ]);
+    expect(reordered[1]).toMatchObject({ ...original[2], row: 0 });
+    expect(reorderChartInBoard(original, 'first', 'missing', 'after')).toEqual(original);
+    expect(reorderChartInBoard(original, 'first', 'anchor', 'after').map(card => card.id))
+      .toEqual(['anchor', 'first', 'source', 'later']);
+  });
+
   it('maps widths, cycles cleanly, and formats single-char labels', () => {
     expect(widthToCols('third')).toBe(4);
     expect(widthToCols('half')).toBe(6);

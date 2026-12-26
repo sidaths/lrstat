@@ -11,7 +11,16 @@ export function registerWorkspaceRecoveryTests({
   async function seed(page, withLensError = false) {
     const original = await readWorkspace(page);
     assert.equal(original.version, 5);
-    original.dashboards[0].charts[0].title = 'Personal chart';
+    const charts = [{
+      id: 'personal', title: 'Personal chart', width: 'full', height: 'half',
+      createdAt: '2024-03-15T12:00:00.000Z',
+      config: {
+        chartType: 'stacked_bar', xDim: 'year', yDim: 'month', breakdownDim: 'camera',
+        metric: 'count', topN: 8, sortOrder: 'dim_asc', hideUnknown: true,
+      },
+    }];
+    original.dashboards.push({ id: 'custom', name: 'Custom Board', icon: 'layout-grid', charts });
+    original.dashboardNavigation.order.push('custom');
     original.lensProfiles.push({
       snapshotId: 'a'.repeat(64), name: 'Other catalog',
       decisions: [{ id: 'kept', cameraRaw: 'A', lensRaw: '35mm', model: 'Prime', enabled: true }],

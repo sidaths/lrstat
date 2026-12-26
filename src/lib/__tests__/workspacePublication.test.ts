@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
-import { createDashboard, type DashboardAction } from '../dashboards';
+import { copiedDashboardName, createDashboard, isDashboardName, type DashboardAction } from '../dashboards';
+import { dashboardViews, selectChartView } from '../chartViews';
 import { mergeWorkspaceEdit, preferencePatch, workspaceWrite } from '../workspacePublication';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -55,7 +57,7 @@ it('merges independent fields and rejects stale imports, rule resets and lens re
 });
 
 it('applies a board operation to the latest list and protects a changed or deleted card', () => {
-  const base = createDefaultWorkspace();
+  const base = workspaceWithLegacyDashboard();
   const current = restoreWorkspace(base);
   const board = current.dashboards[0];
   const [first, second] = board.charts;
@@ -81,7 +83,7 @@ it('compares fresh defaults and restored rule fields in the same order', () => {
 
 it('preserves unknown fields and unreadable cards when editing an unrelated section', () => {
   const { set, read } = storage();
-  const workspace = createDefaultWorkspace();
+  const workspace = workspaceWithLegacyDashboard();
   const raw = { ...workspace, extra: 1, dashboards: [{ ...workspace.dashboards[0], charts: [{ id: 'new-kind' }] }] };
   set(JSON.stringify(raw));
   const write = workspaceWrite();
@@ -120,7 +122,7 @@ it('keeps newer lens specifications on rule edits and protects them from stale l
 
 it('writes an atomic legacy upgrade only on save and reads fresh data for export', () => {
   const { set, read } = storage();
-  const { dashboards, dashboardNavigation: _navigation, ...settings } = createDefaultWorkspace();
+  const { dashboards, dashboardNavigation: _navigation, ...settings } = workspaceWithLegacyDashboard();
   const legacy = { ...settings, extra: 1, version: 4, savedCharts: dashboards[0].charts };
   const json = JSON.stringify(legacy);
   set(json);
@@ -136,6 +138,18 @@ it('writes an atomic legacy upgrade only on save and reads fresh data for export
   expect(newer).not.toHaveProperty('savedCharts');
   expect(JSON.parse(read())).not.toHaveProperty('savedCharts');
   expect(parseWorkspaceImport(JSON.stringify(newer), createDefaultWorkspace()).dashboards).toEqual(newer.dashboards);
+});
+
+it.each([{}, { savedCharts: [] }])('upgrades and exports a legacy workspace without boards (%j)', charts => {
+  const { set, read } = storage();
+  const legacy = JSON.stringify({ version: 4, ...charts, theme: 'light' });
+  set(legacy);
+  const write = workspaceWrite();
+  expect(write.exportConfig()).toMatchObject({ dashboards: [], theme: 'light' });
+  expect(read()).toBe(legacy);
+  write.save({ ...write.current, theme: 'dark' });
+  expect(JSON.parse(read())).toMatchObject({ version: 5, dashboards: [], theme: 'dark' });
+  expect(workspaceWrite().exportConfig()).toEqual({ ...createDefaultWorkspace(), theme: 'dark' });
 });
 
 it('protects future and unreadable legacy workspaces from replacement', () => {
@@ -163,7 +177,7 @@ it('merges dashboard navigation actions against latest pages and keeps Home visi
   apply({ type: 'create', board });
   // A relative move from a stale tab must preserve a newly added page.
   apply({ type: 'move', boardId: 'travel', relativeTo: 'overview', position: 'before' }, base);
-  expect(workspace.dashboardNavigation.order).toEqual(['travel', 'overview', 'gear', 'culling', 'develop', 'custom', board.id]);
+  expect(workspace.dashboardNavigation.order).toEqual(['travel', 'overview', 'gear', 'culling', 'develop', board.id]);
   apply({ type: 'home', boardId: board.id });
   apply({ type: 'visibility', boardId: board.id, hidden: true });
   expect(workspace.dashboardNavigation.home).toBe('travel');
@@ -174,12 +188,31 @@ it('merges dashboard navigation actions against latest pages and keeps Home visi
   expect(() => apply({ type: 'visibility', boardId: 'travel', hidden: true })).toThrow(/at least one/);
   apply({ type: 'reset-navigation' });
   expect(workspace.dashboardNavigation).toEqual({
-    order: ['overview', 'gear', 'travel', 'culling', 'develop', 'custom', board.id], hidden: [], home: 'overview',
+    order: ['overview', 'gear', 'travel', 'culling', 'develop', board.id], hidden: [], home: 'overview',
+  });
+});
+
+it('saves an empty board list and restores a visible built-in Home after the last board is deleted', () => {
+  const { set } = storage();
+  const fresh = createDefaultWorkspace();
+  const board = createDashboard('Only custom dashboard');
+  expect(board.icon).toBe('chart-no-axes-combined');
+  const builtIns = fresh.dashboardNavigation.order;
+  const saved = {
+    ...fresh, dashboards: [board],
+    dashboardNavigation: { order: [board.id, ...builtIns], hidden: builtIns, home: board.id },
+  };
+  set(JSON.stringify(saved));
+  const write = workspaceWrite();
+  const patch = preferencePatch({ dashboard: { type: 'delete', boardId: board.id } }, write.current, write.current);
+  write.save({ ...write.current, ...patch });
+  expect(workspaceWrite().exportConfig()).toMatchObject({
+    dashboards: [], dashboardNavigation: { order: builtIns, hidden: builtIns.slice(1), home: 'overview' },
   });
 });
 
 it('keeps layout and analysis when duplicating and moving cards and makes Undo local to the removed card', () => {
-  let workspace = createDefaultWorkspace();
+  let workspace = workspaceWithLegacyDashboard();
   const apply = (action: DashboardAction) => {
     workspace = { ...workspace, ...preferencePatch({ dashboard: action }, workspace, restoreWorkspace(workspace)) };
   };
@@ -210,7 +243,7 @@ it('keeps layout and analysis when duplicating and moving cards and makes Undo l
 });
 
 it('protects the original Explorer draft, manager confirmation and draft destination after storage refresh', () => {
-  const initial = createDefaultWorkspace();
+  const initial = workspaceWithLegacyDashboard();
   const priorBoard = initial.dashboards[0];
   const original = priorBoard.charts[0];
   const remote = restoreWorkspace(initial);
@@ -232,8 +265,9 @@ it('protects the original Explorer draft, manager confirmation and draft destina
 
 it('normalizes explicit action receipts before comparing them to the saved board', () => {
   const base = createDefaultWorkspace();
+  const [legacy] = workspaceWithLegacyDashboard().dashboards[0].charts;
   const board = createDashboard('Studio', 'camera', [
-    { ...base.dashboards[0].charts[0], id: 'chart-1', height: undefined, row: 2 },
+    { ...legacy, id: 'chart-1', height: undefined, row: 2 },
   ]);
   const next = { ...base, ...preferencePatch({ dashboard: { type: 'create', board } }, base, base) };
   const stored = restoreWorkspace(JSON.parse(JSON.stringify(next)));
@@ -242,11 +276,46 @@ it('normalizes explicit action receipts before comparing them to the saved board
     dashboard: { type: 'edit-cards', boardId: board.id, targetId: card.id, expected: card,
       update: cards => cards.map(item => ({ ...item, title: 'Changed' })) },
   }, next, stored);
-  expect(edit.dashboards?.[1].charts[0].title).toBe('Changed');
+  expect(edit.dashboards?.[0].charts[0].title).toBe('Changed');
   expect(preferencePatch({
     dashboard: { type: 'remove-card', boardId: board.id, targetId: card.id, expected: card },
-  }, next, stored).dashboards?.[1].charts).toEqual([]);
+  }, next, stored).dashboards?.[0].charts).toEqual([]);
   expect(preferencePatch({
     dashboard: { type: 'delete', boardId: board.id, expected: board },
-  }, next, stored).dashboards).toEqual([stored.dashboards[0]]);
+  }, next, stored).dashboards).toEqual([]);
+});
+
+it.each([[['contrast']], [['contrast', 'crop']]])('compares saved views by content with %j selected', tools => {
+  const base = workspaceWithLegacyDashboard();
+  const [board] = base.dashboards;
+  const original = board.charts[0];
+  original.config = dashboardViews([
+    { label: 'Tools', config: { ...original.config, chartType: 'bar', metric: 'develop_actions', xDim: 'year',
+      breakdownDim: 'develop_tool', developTools: tools } },
+    { label: 'Capture', config: board.charts[1].config },
+  ]);
+  const remote = restoreWorkspace(base);
+  const [stored] = remote.dashboards[0].charts;
+  stored.config = selectChartView(stored.config, 1);
+  const edit = { type: 'edit-cards', boardId: board.id, targetId: original.id, expected: original,
+    update: vi.fn(cards => cards) } as const;
+  expect(preferencePatch({ dashboard: edit }, base, remote).dashboards?.[0].charts).toContain(stored);
+  expect(() => preferencePatch({
+    dashboard: { type: 'remove-card', boardId: board.id, targetId: original.id, expected: original },
+  }, base, remote)).toThrow(/another tab/);
+  stored.config = { ...stored.config, viewSwitch: { ...stored.config.viewSwitch!, labels: ['Changed', 'Capture'] } };
+  expect(() => preferencePatch({ dashboard: edit }, base, remote)).toThrow(/another tab/);
+  expect(edit.update).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a duplicated name valid when each suffix reaches an emoji', () => {
+  for (const [name, existing, suffix] of [
+    ['a'.repeat(74) + '😀bbbb', [], ' copy'],
+    ['a'.repeat(72) + '😀bbbbbb', ['a'.repeat(72) + '😀b copy'], ' copy 2'],
+  ] as const) {
+    const copy = copiedDashboardName(name, existing);
+    expect(copy).toBe(name.slice(0, name.indexOf('😀')) + suffix);
+    expect(isDashboardName(name)).toBe(true);
+    expect(isDashboardName(copy)).toBe(true);
+  }
 });

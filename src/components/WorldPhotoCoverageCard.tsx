@@ -66,6 +66,7 @@ interface WorldPhotoCoverageCardProps {
   onCameraChange?: (bounds: CameraBounds) => void;
   onModeChange?: (mode: WorldPhotoCoverageMode) => void;
   onOpenInExplorer?: (mode: WorldPhotoCoverageMode, bounds: CameraBounds) => void;
+  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
   renderDataTable?: (inline: boolean) => ReactNode;
 }
 
@@ -116,6 +117,7 @@ export function WorldPhotoCoverageCard({
   onCameraChange,
   onModeChange,
   onOpenInExplorer,
+  onAddToDashboard,
   renderDataTable,
 }: WorldPhotoCoverageCardProps) {
   const [localCamera, setLocalCamera] = useState(camera);
@@ -584,6 +586,7 @@ export function WorldPhotoCoverageCard({
         subtitle={worldSubtitle}
         toolbar={worldHeaderRight}
         onOpenInExplorer={onOpenInExplorer && openInExplorer}
+        onAddToDashboard={onAddToDashboard}
         cornerActions={
           <>
             {cornerActions}

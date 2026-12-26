@@ -31,6 +31,7 @@ function restore(previous: NavigationState, incoming: NavigationState): Navigati
     case 'explorer':
       next.explorer = incoming.explorer;
       next.explorerCamera = undefined;
+      next.explorerSource = incoming.explorerSource;
       break;
     case 'travel': next.travel = incoming.travel; break;
     case 'gear': next.gear = incoming.gear; break;
@@ -61,8 +62,21 @@ function resolvePage(tab: ActiveTab, routes: DashboardRoutes, useHome = false): 
   return isBoard && routes.ready && !routes.boardIds.has(tab) ? routes.home : tab;
 }
 
+function readExplorerSource(value: unknown): NavigationState['explorerSource'] {
+  const source = value as NavigationState['explorerSource'];
+  if (typeof source?.boardId !== 'string' || typeof source.card?.id !== 'string' ||
+      typeof source.card.title !== 'string' || !source.card.config) return undefined;
+  return source;
+}
+
 export function useNavigationState(source: { readonly gearBrands: GearBrands }) {
-  const [{ state: initial, warning, explicitPage }] = useState(() => parseUrlState(location.hash));
+  const [{ state: initial, warning, explicitPage }] = useState(() => {
+    const incoming = parseUrlState(location.hash);
+    if (incoming.state.tab === 'explorer') {
+      incoming.state.explorerSource = readExplorerSource(history.state?.explorerSource);
+    }
+    return incoming;
+  });
   const [state, setState] = useState(initial);
   // Explorer unmounts on a visit to another dashboard. Remember the
   // original panel for the same lifetime as the editable configuration.
@@ -104,10 +118,11 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     landingRequested.current = false;
     if (patch.tab) explicitOverview.current = patch.tab === 'overview';
     const url = href(next, explicitOverview.current);
+    const explorerSource = next.tab === 'explorer' ? next.explorerSource : undefined;
     if (url === location.href) {
       if (opening) {
         setExplorerBase(key);
-        history.replaceState({ ...history.state, draftBase: undefined }, '', url);
+        history.replaceState({ ...history.state, draftBase: undefined, explorerSource }, '', url);
         current.current = next;
         setState(next);
       }
@@ -117,17 +132,26 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     // Back can revisit an edited panel after a preset replaced it. Keep
     // its comparison local to this entry, outside shared links.
     const draftBase = !opening && key !== explorerBase ? explorerBase : undefined;
-    history.pushState({ lrstat: catalog.current, draftBase }, '', url);
+    history.pushState({ lrstat: catalog.current, draftBase, explorerSource }, '', url);
     current.current = next;
     setState(next);
     setNotice('');
   }, [compact, explorerBase]);
 
-  function markExplorerSaved(saved: NavigationState['explorer']) {
+  function markExplorerSaved(saved: NavigationState['explorer'], updatedCard?: SavedChart) {
     // A queued save can settle after a preset change or a history visit.
     if (current.current.tab !== 'explorer' || current.current.explorer !== saved) return;
-    setExplorerBase(explorerPanelKey(current.current.explorer));
-    history.replaceState({ ...history.state, draftBase: undefined }, '', location.href);
+    const previous = current.current;
+    const explorerSource = updatedCard && previous.explorerSource
+      ? { boardId: previous.explorerSource.boardId, card: updatedCard }
+      : previous.explorerSource;
+    if (explorerSource !== previous.explorerSource) {
+      const next = { ...previous, explorerSource };
+      current.current = next;
+      setState(next);
+    }
+    setExplorerBase(explorerPanelKey(previous.explorer));
+    history.replaceState({ ...history.state, draftBase: undefined, explorerSource }, '', location.href);
   }
 
   // Called only after the worker and cache have been published. The fingerprint
@@ -143,6 +167,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       : compact({
         ...current.current,
         sample: action === 'sample',
+        explorerSource: stale ? undefined : current.current.explorerSource,
       });
     if (reset) {
       explicitOverview.current = false;
@@ -153,6 +178,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     history.replaceState({
       lrstat: id,
       draftBase: reset || stale ? undefined : history.state?.draftBase,
+      explorerSource: next.tab === 'explorer' ? next.explorerSource : undefined,
     }, '', href(next, explicitOverview.current));
     current.current = next;
     setState(next);
@@ -171,7 +197,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
     if (!useHome) setNotice(MISSING_DASHBOARD);
     explicitOverview.current = tab === 'overview' && !useHome;
     const next = { ...previous, tab };
-    history.replaceState({ ...history.state, draftBase: undefined },
+    history.replaceState({ ...history.state, explorerSource: undefined, draftBase: undefined },
       '', href(next, explicitOverview.current));
     current.current = next;
     setState(next);
@@ -198,7 +224,8 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       setNotice(missing ? MISSING_DASHBOARD : incoming.warning ? INVALID_LINK : stale ? CHANGED_CATALOG : '');
       landingRequested.current = false;
       explicitOverview.current = incoming.explicitPage && tab === 'overview';
-      const next = restore(current.current, compact({ ...incoming.state, tab }));
+      const explorerSource = tab === 'explorer' && !stale ? readExplorerSource(history.state?.explorerSource) : undefined;
+      const next = restore(current.current, compact({ ...incoming.state, tab, explorerSource }));
       const draftBase = !stale && typeof history.state?.draftBase === 'string' ? history.state.draftBase : undefined;
       if (next.tab === 'explorer') {
         setExplorerBase(draftBase ?? explorerPanelKey(next.explorer));
@@ -207,7 +234,7 @@ export function useNavigationState(source: { readonly gearBrands: GearBrands }) 
       setState(next);
       const canonical = href(next, explicitOverview.current);
       if (location.href !== canonical || !history.state?.lrstat) {
-        history.replaceState({ lrstat: catalog.current, draftBase }, '', canonical);
+        history.replaceState({ lrstat: catalog.current, draftBase, explorerSource }, '', canonical);
       }
     }
     window.addEventListener('popstate', readLocation);

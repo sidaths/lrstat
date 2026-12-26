@@ -5,7 +5,8 @@ import { chartIssue, editExplorer } from '../explorerRules';
 import { WORLD_PHOTO_COVERAGE } from '../mapConfig';
 import { CROP_SCATTER_VIEWS } from '../scatterConfig';
 import { createNavigation, explorerPanelKey, formatHash, formatViewLinkHash, parseUrlState } from '../urlState';
-import { createDefaultWorkspace, parseWorkspaceImport } from '../workspaceStore';
+import { parseWorkspaceImport } from '../workspaceStore';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 it.each([
   ['overview', 'v.years=sensor&v.activity=days'],
@@ -52,7 +53,7 @@ it('round-trips scatter and map views in one workspace without retaining stale c
   const mixed = dashboardViews([
     ...CROP_SCATTER_VIEWS, { label: 'Map', config: WORLD_PHOTO_COVERAGE.viewSwitch!.alternates[0] },
   ], 2);
-  const current = createDefaultWorkspace();
+  const current = workspaceWithLegacyDashboard();
   const load = (config: unknown) => parseWorkspaceImport(JSON.stringify({
     savedCharts: [{ ...current.dashboards[0].charts[0], config }],
   }), current).dashboards[0].charts[0].config;

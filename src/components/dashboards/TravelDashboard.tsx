@@ -59,7 +59,7 @@ export function TravelDashboard({
   filters,
   theme,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
   travel,
@@ -70,7 +70,7 @@ export function TravelDashboard({
   const changeTravel = onTravelChange ?? ((patch: Partial<TravelState>) => {
     setLocalTravel(prev => ({ ...prev, ...patch }));
   });
-  const cards = { filters, theme, onOpenInExplorer, onCrossFilter, viewSelections, onSelectView };
+  const cards = { filters, theme, onOpenInExplorer, onAddToDashboard, onCrossFilter, viewSelections, onSelectView };
   const mapConfig = useMemo(() => selectChartView(WORLD_PHOTO_COVERAGE, mapMode === 'gps' ? 1 : 0), [mapMode]);
   const world = useExplorerData(mapConfig, filters);
   const [countryRows, setCountryRows] = useState<ExplorerRow[]>([]);
@@ -223,6 +223,7 @@ export function TravelDashboard({
         onCameraChange={bounds => changeTravel({ bounds })}
         onModeChange={mode => changeTravel({ mode })}
         onOpenInExplorer={(_, bounds) => onOpenInExplorer(mapConfig, bounds)}
+        onAddToDashboard={onAddToDashboard?.(mapConfig)}
       />
 
       <TravelGpsCoverageCard {...cards} gpsYearMode={gpsYearMode}
@@ -238,6 +239,7 @@ export function TravelDashboard({
         emptyMessage={!chartsLoading && cityRows.length === 0 ? 'No matching items with city names' : undefined}
         option={citiesOption}
         onOpenInExplorer={() => onOpenInExplorer(TOP_CITIES_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(TOP_CITIES_CONFIG)}
       />
 
       <EChartCard
@@ -247,6 +249,7 @@ export function TravelDashboard({
         emptyMessage={!chartsLoading && yearCountryRows.length === 0 ? 'No matching items with capture years and country names' : undefined}
         option={yearCountryOption}
         onOpenInExplorer={() => onOpenInExplorer(COUNTRIES_BY_YEAR_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(COUNTRIES_BY_YEAR_CONFIG)}
       />
 
       <EChartCard
@@ -260,6 +263,7 @@ export function TravelDashboard({
           if (p.name) onCrossFilter({ shootName: p.name });
         }}
         onOpenInExplorer={() => onOpenInExplorer(TOP_SHOOTS_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(TOP_SHOOTS_CONFIG)}
       />
       </div>
     </>

@@ -1,21 +1,23 @@
 import {
   useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent,
-  type PointerEvent as ReactPointerEvent, type ReactNode,
+  type ReactNode,
 } from 'react';
 import {
-  ArrowDown, ArrowUp, ChevronDown, Copy, Eye, EyeOff, GripVertical, House, Pencil, Plus, Undo2, X,
+  ArrowDown, ArrowUp, ChevronDown, Copy, Eye, EyeOff, GripVertical, House, Pencil, Plus, Trash2, Undo2,
 } from 'lucide-react';
 import {
-  createDashboard, createDashboardId, createDashboardNavigation, DASHBOARD_NAME_LENGTH,
+  copiedDashboardName, createDashboard, createDashboardId, createDashboardNavigation, DASHBOARD_NAME_LENGTH,
   DEFAULT_DASHBOARD_ICON, isDashboardName, type DashboardAction,
 } from '../lib/dashboards';
 import { createTemplateCards, DASHBOARD_TEMPLATES } from '../lib/dashboardTemplates';
 import type { DashboardPage } from '../lib/dashboardRoutes';
 import type { ActiveTab } from '../lib/urlState';
-import type { Dashboard, DashboardNavigation } from '../types/photo';
+import type { Dashboard, DashboardNavigation, SavedChart } from '../types/photo';
+import { DashboardActionDialog } from './DashboardDestination';
 import { DASHBOARD_ICONS, DashboardIcon } from './DashboardIcon';
 import { DashboardSelect } from './DashboardSelect';
 import { FilterSelectionModal } from './FilterSelectionModal';
+import { useDashboardReorder } from './useDashboardReorder';
 import './DashboardManager.css';
 
 interface Props {
@@ -25,6 +27,7 @@ interface Props {
   onUpdate: (action: DashboardAction, onError: (message: string) => void) => Promise<boolean>;
   onOpenDashboard: (tab: ActiveTab) => void;
   onClose: () => void;
+  firstChart?: { chart: SavedChart; trigger?: HTMLElement; onSaved: (board: Dashboard) => void };
 }
 
 type Move = Extract<DashboardAction, { type: 'move' }>;
@@ -44,7 +47,11 @@ function RowButton({ label, unavailable, children, onClick }: {
   );
 }
 
-function DashboardIconPicker({ icon, onChange }: { icon: string; onChange: (icon: string) => void }) {
+function DashboardIconPicker({ icon, onChange, disabled }: {
+  icon: string;
+  onChange: (icon: string) => void;
+  disabled: boolean;
+}) {
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -123,7 +130,7 @@ function DashboardIconPicker({ icon, onChange }: { icon: string; onChange: (icon
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}>
       <button ref={trigger} type="button" className="btn dashboard-icon-trigger"
-        aria-label={label} title={label} aria-expanded={open} aria-controls={open ? panelId : undefined}
+        aria-label={label} title={label} aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
         onClick={event => {
           event.currentTarget.focus();
           setOpen(value => !value);
@@ -135,7 +142,7 @@ function DashboardIconPicker({ icon, onChange }: { icon: string; onChange: (icon
         <div ref={panel} id={panelId} className="dashboard-icon-options" role="group" aria-label="Dashboard icons">
           {options.map(([key, title]) => (
             <button key={key} type="button" className="btn btn-ghost" aria-label={title} title={title}
-              aria-pressed={key === icon}
+              aria-pressed={key === icon} disabled={disabled}
               onPointerDown={event => {
                 // Keep Safari from moving focus out of the picker before its click.
                 event.preventDefault();
@@ -153,19 +160,7 @@ function DashboardIconPicker({ icon, onChange }: { icon: string; onChange: (icon
   );
 }
 
-function copiedDashboardName(name: string, pages: readonly DashboardPage[]) {
-  const names = new Set(pages.filter(page => page.board).map(page => page.title.toLowerCase()));
-  let index = 1;
-  let title: string;
-  do {
-    const suffix = index === 1 ? ' copy' : ` copy ${index}`;
-    title = name.slice(0, DASHBOARD_NAME_LENGTH - suffix.length).trimEnd() + suffix;
-    index++;
-  } while (names.has(title.toLowerCase()));
-  return title;
-}
-
-export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOpenDashboard, onClose }: Props) {
+export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOpenDashboard, onClose, firstChart }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -173,17 +168,13 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
   const restoreEditorFocus = useRef(false);
   const list = useRef<HTMLOListElement>(null);
   const formId = useId();
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(() => firstChart ? { type: 'create', templateId: '' } : null);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<string>(DEFAULT_DASHBOARD_ICON);
   const [deleting, setDeleting] = useState<Dashboard | null>(null);
-  const [status, setStatus] = useState<{ message: string; error?: boolean }>();
+  const [status, setStatus] = useState<{ message: string; error?: boolean; announceOnly?: boolean }>();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const dragOrigin = useRef<{ id: string; start: number; pointerId: number } | null>(null);
-  const dragFrame = useRef<number>(0);
-  const [moveTarget, setMoveTarget] = useState<Move | null>(null);
-  const moveTargetRef = useRef<Move | null>(null);
   const template = editor?.type === 'create' && DASHBOARD_TEMPLATES.find(item => item.id === editor.templateId);
   const visibleCount = pages.length - navigation.hidden.length;
   const defaults = createDashboardNavigation(dashboards);
@@ -198,16 +189,15 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
       (editorOpener.current?.isConnected ? editorOpener.current : newButton.current)?.focus();
     }
   }, [editor?.type, editor?.type === 'edit' ? editor.board.id : undefined]);
-  useEffect(() => () => cancelAnimationFrame(dragFrame.current), []);
 
-  async function save(action: DashboardAction, message: string) {
+  async function save(action: DashboardAction, message: string, announceOnly = false) {
     if (pending.current) return false;
     pending.current = true;
     setBusy(true);
-    setStatus(undefined);
+    setStatus(action.type === 'delete' ? { message: `Deleting “${action.expected?.name ?? 'dashboard'}”…` } : undefined);
     try {
       const saved = await onUpdate(action, error => setStatus({ message: error, error: true }));
-      if (saved) setStatus({ message });
+      if (saved) setStatus({ message, announceOnly });
       return saved;
     } finally {
       pending.current = false;
@@ -238,7 +228,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
 
   async function saveEditor() {
     const title = name.trim();
-    if (!editor || !isDashboardName(title) || busy) return;
+    if (!editor || !isDashboardName(title) || pending.current) return;
     if (editor.type === 'edit') {
       const { board } = editor;
       if (await save({ type: 'edit', boardId: board.id, name: title, icon, expected: board }, `Updated ${title}.`)) {
@@ -246,8 +236,13 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
       }
       return;
     }
-    const board = createDashboard(title, icon, template ? createTemplateCards(template) : []);
-    if (await save({ type: 'create', board }, `Created ${title}.`)) {
+    const cards = firstChart ? [firstChart.chart] : template ? createTemplateCards(template) : [];
+    const board = createDashboard(title, icon, cards);
+    const saved = await save({ type: 'create', board }, `Created ${title}.`);
+    if (firstChart) {
+      if (saved) firstChart.onSaved(board);
+      else setStatus(current => current ?? { message: 'Couldn’t save the chart. Try again.', error: true });
+    } else if (saved) {
       onOpenDashboard(board.id as ActiveTab);
     }
   }
@@ -257,67 +252,31 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
     if (page) void save(move, `Moved ${page.title}.`);
   }
 
-  function markDrop(x: number, y: number) {
-    const drag = dragOrigin.current;
-    if (!drag) return;
-    if (Math.abs(y - drag.start) < 4) {
-      moveTargetRef.current = null;
-      setMoveTarget(null);
-      return;
-    }
-    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-dashboard-page]');
-    const relativeTo = row?.dataset.dashboardPage;
-    if (!row || !relativeTo || relativeTo === drag.id || !list.current?.contains(row)) {
-      moveTargetRef.current = null;
-      setMoveTarget(null);
-      return;
-    }
-    const rect = row.getBoundingClientRect();
-    const position = y < rect.top + rect.height / 2 ? 'before' : 'after';
-    if (moveTargetRef.current?.relativeTo === relativeTo && moveTargetRef.current.position === position) return;
-    const move: Move = { type: 'move', boardId: drag.id, relativeTo, position };
-    moveTargetRef.current = move;
-    setMoveTarget(move);
-  }
+  const startReorder = useDashboardReorder({
+    list,
+    dialog,
+    isBusy: () => pending.current,
+    onMove: async (move, position, total) => {
+      const page = pages.find(item => item.id === move.boardId);
+      if (!page) return false;
+      const saved = await save(move, `Moved ${page.title} to position ${position} of ${total}.`, true).catch(() => false);
+      if (!saved) setStatus(current => current ?? { message: 'Couldn’t reorder dashboards. Try again.', error: true });
+      return saved;
+    },
+  });
+  const gripDisabled = busy || pages.length < 2;
+  const gripTitle = busy ? 'Wait for the current change to save'
+    : gripDisabled ? 'Add another dashboard to reorder' : 'Drag to reorder';
 
-  function scrollDuringDrag(x: number, y: number) {
-    const scroller = dialog.current;
-    if (!scroller || !dragOrigin.current) return;
-    const bounds = scroller.getBoundingClientRect();
-    const step = y < bounds.top + 32 ? -12 : y > bounds.bottom - 32 ? 12 : 0;
-    if (!step) return;
-    const before = scroller.scrollTop;
-    scroller.scrollTop += step;
-    markDrop(x, y);
-    if (scroller.scrollTop !== before) {
-      dragFrame.current = requestAnimationFrame(() => scrollDuringDrag(x, y));
-    }
-  }
-
-  function moveDrag(event: ReactPointerEvent<HTMLButtonElement>) {
-    const drag = dragOrigin.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const { clientX, clientY } = event;
-    cancelAnimationFrame(dragFrame.current);
-    markDrop(clientX, clientY);
-    if (Math.abs(clientY - drag.start) >= 4) {
-      dragFrame.current = requestAnimationFrame(() => scrollDuringDrag(clientX, clientY));
-    }
-  }
-
-  function endDrag() {
-    cancelAnimationFrame(dragFrame.current);
-    dragOrigin.current = null;
-    moveTargetRef.current = null;
-    setMoveTarget(null);
-  }
-
+  const actionLabel = firstChart ? 'Create dashboard and save chart' : editor?.type === 'create' ? 'Create dashboard' : 'Save changes';
+  const visibleActionLabel = firstChart ? 'Create & save' : actionLabel;
+  const shortActionLabel = !firstChart && editor?.type === 'create' ? 'Create' : 'Save';
   const fields = (
     <form className="dashboard-manager-form" onSubmit={event => { event.preventDefault(); void saveEditor(); }}>
-      {editor?.type === 'create' && (
+      {editor?.type === 'create' && !firstChart && (
         <div className="form-group dashboard-template-field">
           <label htmlFor={formId + '-template'}>Start from</label>
-          <DashboardSelect id={formId + '-template'} value={editor.templateId}
+          <DashboardSelect id={formId + '-template'} value={editor.templateId} disabled={busy}
             onChange={event => chooseTemplate(event.target.value)}>
             <option value="">Blank dashboard</option>
             {DASHBOARD_TEMPLATES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -327,29 +286,44 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
       )}
       <div className="dashboard-manager-editor-row">
         <div className="dashboard-manager-identity">
-          <DashboardIconPicker icon={icon} onChange={setIcon} />
+          <DashboardIconPicker icon={icon} onChange={setIcon} disabled={busy} />
           <div className="form-group">
             <label htmlFor={formId + '-name'}>Dashboard name</label>
             <input ref={nameInput} id={formId + '-name'} type="text" required maxLength={DASHBOARD_NAME_LENGTH}
-              value={name} onChange={event => setName(event.target.value)} />
+              value={name} disabled={busy} onChange={event => setName(event.target.value)} />
           </div>
         </div>
         <div className="dashboard-manager-form-actions">
-          <button type="button" className="btn btn-sm" onClick={closeEditor}>
+          <button type="button" className="btn btn-sm" onClick={firstChart ? onClose : closeEditor} disabled={busy}>
             Cancel
           </button>
           <button type="submit" className="btn btn-primary btn-sm" disabled={!isDashboardName(name.trim()) || busy}
-            aria-label={editor?.type === 'create' ? 'Create dashboard' : 'Save changes'}>
-            <span className="dashboard-editor-action-label">{editor?.type === 'create' ? 'Create dashboard' : 'Save changes'}</span>
-            <span className="dashboard-editor-action-short">{editor?.type === 'create' ? 'Create' : 'Save'}</span>
+            aria-label={actionLabel}>
+            <span className="dashboard-editor-action-label">{visibleActionLabel}</span>
+            <span className="dashboard-editor-action-short">{shortActionLabel}</span>
           </button>
         </div>
       </div>
     </form>
   );
+  const feedback = (
+    <p className={!status || status.announceOnly ? 'visually-hidden' : 'dashboard-manager-status'}
+      role={status?.error ? 'alert' : 'status'}>{status?.message}</p>
+  );
+
+  if (firstChart) {
+    return (
+      <DashboardActionDialog title="Dashboard Manager" className="dashboard-manager" busy={busy}
+        onDismiss={onClose} trigger={firstChart.trigger} initialFocus={nameInput}>
+        <p className="dashboard-manager-draft">Save “{firstChart.chart.title}” to a new dashboard.</p>
+        {fields}
+        {feedback}
+      </DashboardActionDialog>
+    );
+  }
 
   return (
-    <FilterSelectionModal dialog={dialog} title="Dashboard Manager" className="dashboard-manager" onClose={onClose}>
+    <FilterSelectionModal dialog={dialog} title="Dashboard Manager" className="dashboard-manager" busy={busy} onClose={onClose}>
       <div className="dashboard-manager-toolbar">
         <button ref={newButton} type="button" className="btn btn-primary btn-sm"
           onClick={event => openEditor(event.currentTarget)} disabled={busy || editor?.type === 'create'}>
@@ -362,34 +336,19 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
         </button>
       </div>
       {editor?.type === 'create' && fields}
-      <ol className="dashboard-manager-list" ref={list}>
+      <ol className="dashboard-manager-list" ref={list} onPointerDown={startReorder}>
         {pages.map((page, index) => {
           const { id, title, board } = page;
           const hidden = navigation.hidden.includes(id);
           const home = id === navigation.home;
           const changeVisibility = hidden ? 'Show' : 'Hide';
           return (
-            <li key={id} className="dashboard-manager-row" data-dashboard-page={id}
-              data-drop={moveTarget?.relativeTo === id ? moveTarget.position : undefined}>
+            <li key={id} className="dashboard-manager-row" data-dashboard-page={id}>
               <button type="button" className="btn btn-ghost dashboard-manager-grip"
-                aria-label={`Drag ${title} to reorder`} title="Drag to reorder" tabIndex={-1}
-                onPointerDown={event => {
-                  if (event.button !== 0 || !event.isPrimary || pending.current) return;
-                  dragOrigin.current = { id, start: event.clientY, pointerId: event.pointerId };
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                }}
-                onPointerMove={moveDrag}
-                onPointerUp={event => {
-                  if (dragOrigin.current?.pointerId !== event.pointerId) return;
-                  markDrop(event.clientX, event.clientY);
-                  const target = moveTargetRef.current;
-                  endDrag();
-                  if (target) movePage(target);
-                }}
-                onLostPointerCapture={endDrag}>
+                aria-label={`Drag ${title} to reorder`} title={gripTitle} tabIndex={-1} disabled={gripDisabled}>
                 <GripVertical size={16} aria-hidden="true" />
               </button>
-              <button type="button" className="dashboard-manager-page" onClick={() => onOpenDashboard(id)} title={`Open ${title}`}>
+              <button type="button" className="dashboard-manager-page" disabled={busy} onClick={() => onOpenDashboard(id)} title={`Open ${title}`}>
                 <span className="dashboard-manager-page-icon"><DashboardIcon icon={page.icon} size={17} /></span>
                 <span className="dashboard-manager-title">
                   <strong>{title}</strong>
@@ -399,40 +358,40 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
                 </span>
               </button>
               <div className="dashboard-manager-controls" aria-label={`${title} controls`} role="group">
-                <RowButton label={`Move ${title} up`} unavailable={index === 0} onClick={() =>
+                <RowButton label={`Move ${title} up`} unavailable={busy || index === 0} onClick={() =>
                   movePage({ type: 'move', boardId: id, relativeTo: pages[index - 1].id, position: 'before' })}>
                   <ArrowUp size={15} aria-hidden="true" />
                 </RowButton>
-                <RowButton label={`Move ${title} down`} unavailable={index === pages.length - 1} onClick={() =>
+                <RowButton label={`Move ${title} down`} unavailable={busy || index === pages.length - 1} onClick={() =>
                   movePage({ type: 'move', boardId: id, relativeTo: pages[index + 1].id, position: 'after' })}>
                   <ArrowDown size={15} aria-hidden="true" />
                 </RowButton>
-                <RowButton label={`${changeVisibility} ${title}`} unavailable={!hidden && visibleCount === 1} onClick={() =>
+                <RowButton label={`${changeVisibility} ${title}`} unavailable={busy || (!hidden && visibleCount === 1)} onClick={() =>
                   void save({ type: 'visibility', boardId: id, hidden: !hidden }, `${hidden ? 'Showing' : 'Hidden'} ${title}.`)}>
                   {hidden ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                 </RowButton>
-                <RowButton label={home ? `${title} is Home` : `Make ${title} Home`} unavailable={home || hidden}
+                <RowButton label={home ? `${title} is Home` : `Make ${title} Home`} unavailable={busy || home || hidden}
                   onClick={() => void save({ type: 'home', boardId: id }, `${title} is Home.`)}>
                   <House size={16} aria-hidden="true" className={home ? 'dashboard-is-home' : undefined} />
                 </RowButton>
                 {board && (
                   <>
-                    <RowButton label={`Edit ${title}`} onClick={event => openEditor(event.currentTarget, board)}>
+                    <RowButton label={`Edit ${title}`} unavailable={busy} onClick={event => openEditor(event.currentTarget, board)}>
                       <Pencil size={15} aria-hidden="true" />
                     </RowButton>
-                    <RowButton label={`Duplicate ${title}`} onClick={() => {
+                    <RowButton label={`Duplicate ${title}`} unavailable={busy} onClick={() => {
                       const newId = createDashboardId();
-                      const name = copiedDashboardName(title, pages);
+                      const name = copiedDashboardName(title, dashboards.map(candidate => candidate.name));
                       void save({ type: 'duplicate', boardId: id, newId, name }, `Created ${name}.`);
                     }}>
                       <Copy size={15} aria-hidden="true" />
                     </RowButton>
-                    <RowButton label={`Delete ${title}`} onClick={() => {
+                    <RowButton label={`Delete ${title}`} unavailable={busy} onClick={() => {
                       setEditor(null);
                       setDeleting(board);
                       setStatus(undefined);
                     }}>
-                      <X size={16} aria-hidden="true" />
+                      <Trash2 size={16} aria-hidden="true" className="dashboard-manager-delete-icon" />
                     </RowButton>
                   </>
                 )}
@@ -442,14 +401,14 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
                 <div className="dashboard-manager-confirm">
                   <p>Delete “{deleting.name}” and its {deleting.charts.length === 1 ? 'chart' : 'charts'}?</p>
                   <div className="dashboard-manager-form-actions">
-                    <button type="button" className="btn btn-sm" onClick={() => setDeleting(null)}>Cancel</button>
+                    <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Cancel</button>
                     <button type="button" className="btn btn-sm btn-danger-ghost" disabled={busy} onClick={() => {
                       void save({ type: 'delete', boardId: id, expected: deleting }, `Deleted ${deleting.name}.`)
                         .then(saved => {
                           setDeleting(null);
                           if (saved) newButton.current?.focus();
                         });
-                    }}>Delete dashboard</button>
+                    }}>Delete</button>
                   </div>
                 </div>
               )}
@@ -457,7 +416,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
           );
         })}
       </ol>
-      <p className="dashboard-manager-status" role={status?.error ? 'alert' : 'status'}>{status?.message}</p>
+      {feedback}
     </FilterSelectionModal>
   );
 }

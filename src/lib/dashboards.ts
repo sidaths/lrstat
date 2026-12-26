@@ -3,7 +3,7 @@ import { selectChartView } from './chartViews';
 
 export const BUILT_IN_DASHBOARD_IDS = ['overview', 'gear', 'travel', 'culling', 'develop'] as const;
 export const CUSTOM_DASHBOARD_ID = 'custom';
-export const DEFAULT_DASHBOARD_ICON = 'layout-grid';
+export const DEFAULT_DASHBOARD_ICON = 'chart-no-axes-combined';
 export const DASHBOARD_NAME_LENGTH = 80;
 
 export function isNamedDashboardId(value: unknown): value is `board-${string}` {
@@ -13,6 +13,19 @@ export function isNamedDashboardId(value: unknown): value is `board-${string}` {
 export function isDashboardName(value: unknown): value is string {
   return typeof value === 'string' && value === value.trim() && value.length > 0 &&
     value.length <= DASHBOARD_NAME_LENGTH && !/[\p{Cc}\p{Cs}]/u.test(value);
+}
+
+export function copiedDashboardName(name: string, existingNames: Iterable<string>) {
+  const names = new Set(Array.from(existingNames, title => title.toLowerCase()));
+  let index = 1;
+  let title: string;
+  do {
+    const suffix = index === 1 ? ' copy' : ` copy ${index}`;
+    const prefix = name.slice(0, DASHBOARD_NAME_LENGTH - suffix.length);
+    title = prefix.replace(/\p{Cs}$/u, '').trimEnd() + suffix;
+    index++;
+  } while (names.has(title.toLowerCase()));
+  return title;
 }
 
 export function isDashboardIcon(value: unknown): value is string {
@@ -71,7 +84,11 @@ export type DashboardPreferences = Pick<WorkspaceConfig, 'dashboards' | 'dashboa
 export const DASHBOARD_CHANGED = 'This dashboard changed in another tab. Review the latest version before retrying.';
 
 function requireSameValue(expected: unknown, actual: unknown) {
-  if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error(DASHBOARD_CHANGED);
+  function ordered(_key: string, value: unknown) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  }
+  if (JSON.stringify(expected, ordered) !== JSON.stringify(actual, ordered)) throw new Error(DASHBOARD_CHANGED);
 }
 
 function findBoard(dashboards: Dashboard[], id: string): Dashboard {
@@ -81,7 +98,7 @@ function findBoard(dashboards: Dashboard[], id: string): Dashboard {
 }
 
 function cardContent(card: SavedChart | undefined) {
-  return card && [card.createdAt, card.title, selectChartView(card.config, 0)];
+  return card && [card.id, card.createdAt, card.title, selectChartView(card.config, 0)];
 }
 
 function findCard(board: Dashboard, id: string, expected?: SavedChart): SavedChart {

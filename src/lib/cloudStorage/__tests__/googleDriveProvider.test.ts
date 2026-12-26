@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SnapshotMetadata, WorkspaceConfig } from '../../../types/photo';
-import { createDefaultWorkspace } from '../../workspaceStore';
+import { workspaceWithLegacyDashboard } from '../../__tests__/fixtures/legacyWorkspace';
 import { DriveSession } from '../driveSession';
 import { GoogleDriveProvider } from '../googleDriveProvider';
 import {
@@ -467,7 +467,7 @@ describe('GoogleDriveProvider', () => {
     );
 
     const { revoke } = installMockGis({ access_token: 'tok-ws', expires_in: 3600 });
-    const config: WorkspaceConfig = createDefaultWorkspace();
+    const config: WorkspaceConfig = workspaceWithLegacyDashboard();
     config.dashboards.push({ id: 'board-studio', name: 'Studio', icon: 'camera', charts: [
       { ...config.dashboards[0].charts[0], id: 'another-card' },
     ] });

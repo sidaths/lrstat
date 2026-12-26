@@ -4,6 +4,7 @@ import { CacheBootPanel } from './components/CacheBootPanel';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import type { FilterSelectionDialogKind } from './components/FilterBarLayout';
+import type { CreateDashboardForChart, DashboardDestination } from './components/DashboardDestination';
 import { ImportDialog } from './components/ImportDialog';
 import { WorkspaceRecoveryBanner } from './components/WorkspaceRecoveryBanner';
 import { WelcomeView } from './components/WelcomeView';
@@ -15,7 +16,7 @@ import type { CatalogFile } from './lib/catalogSources';
 import { useNavigationState } from './lib/useNavigationState';
 import { useLensReviewState } from './lib/lensReviewState';
 import { configureExplorer } from './lib/explorerRules';
-import { createDashboard, type DashboardAction } from './lib/dashboards';
+import { createDashboard, DASHBOARD_CHANGED, type DashboardAction } from './lib/dashboards';
 import { dashboardPages, dashboardTitle } from './lib/dashboardRoutes';
 import { isPerfOverlayEnabled, perfMonitor } from './lib/perfMonitor';
 import { downloadBytesAsFile } from './lib/snapshotStore';
@@ -24,7 +25,7 @@ import { applyThemeToDocument, getSystemTheme, resolveTheme, subscribeSystemThem
 import { exportWorkspaceJson } from './lib/workspaceStore';
 import type { ActiveTab } from './lib/urlState';
 import type {
-  ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme, SavedChart,
+  Dashboard, ExplorerChartConfig, GlobalFilters, GpsViewportBounds, IngestProgress, ResolvedTheme, SavedChart,
 } from './types/photo';
 
 const GearDashboard = lazy(() =>
@@ -48,6 +49,9 @@ const CustomDashboardView = lazy(() =>
 const DashboardManager = lazy(() =>
   import('./components/DashboardManager').then(m => ({ default: m.DashboardManager }))
 );
+const AddChartToDashboardDialog = lazy(() =>
+  import('./components/DashboardDestination').then(m => ({ default: m.AddChartToDashboardDialog }))
+);
 const CleanupManagerView = lazy(() =>
   import('./components/CleanupManagerView').then((m) => ({ default: m.CleanupManagerView }))
 );
@@ -56,6 +60,7 @@ const PerfDebugPanel = lazy(() =>
 );
 
 const LAST_DASHBOARD_KEY = 'lrstat:last-dashboard';
+const ignoreDashboardError = () => { /* Dashboard controls show the failure next to the action. */ };
 
 export function App() {
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
@@ -96,11 +101,17 @@ export function App() {
   const [viewLinkOpen, setViewLinkOpen] = useState(false);
   const [selectionDialog, setSelectionDialog] = useState<FilterSelectionDialogKind | null>(null);
   const [catalogInfoOpen, setCatalogInfoOpen] = useState(false);
-  const [dashboardManagerOpen, setDashboardManagerOpen] = useState(false);
+  const [dashboardManager, setDashboardManager] = useState<true | {
+    chart: SavedChart; trigger?: HTMLElement; onSaved: (board: Dashboard) => void;
+  }>();
+  const firstChart = typeof dashboardManager === 'object' ? dashboardManager : undefined;
+  const [dashboardCardDraft, setDashboardCardDraft] = useState<{
+    title: string; config: ExplorerChartConfig; trigger: HTMLElement;
+  } | null>(null);
+  const [dashboardNotice, setDashboardNotice] = useState('');
   const [preferredBoardId, setPreferredBoardId] = useState<string | undefined>(() => {
     try { return localStorage.getItem(LAST_DASHBOARD_KEY) ?? undefined; } catch { return undefined; }
   });
-  const saveBoard = dashboards.find(board => board.id === preferredBoardId) ?? dashboards[0];
   const [cloudDialog, setCloudDialog] = useState<{
     mode: 'save' | 'load';
     Dialog: typeof import('./components/CloudStorageDialog').CloudStorageDialog;
@@ -224,19 +235,25 @@ export function App() {
   }
 
   function editDashboard(action: DashboardAction) {
-    return updatePreferences({ dashboard: action });
+    return updatePreferences({ dashboard: action, onError: ignoreDashboardError });
   }
 
-  async function saveDashboardChart(chart: SavedChart) {
-    if (saveBoard) {
-      const saved = await editDashboard({ type: 'add-card', boardId: saveBoard.id, card: chart });
-      if (saved) rememberBoard(saveBoard.id);
-      return saved;
+  const createDashboardForChart: CreateDashboardForChart = (chart, trigger, onSaved) => {
+    setDashboardManager({ chart, trigger, onSaved });
+  };
+
+  async function saveDashboardChart(destination: DashboardDestination, chart: SavedChart) {
+    if ('boardId' in destination) {
+      const saved = await editDashboard({ type: 'add-card', boardId: destination.boardId, card: chart });
+      if (!saved) return false;
+      rememberBoard(destination.boardId);
+      return true;
     }
-    const board = createDashboard('Custom Board', undefined, [chart]);
+    const board = createDashboard(destination.name, undefined, [chart]);
     const saved = await editDashboard({ type: 'create', board });
-    if (saved) rememberBoard(board.id);
-    return saved;
+    if (!saved) return false;
+    rememberBoard(board.id);
+    return true;
   }
 
   const handleCrossFilter = (patch: Partial<GlobalFilters>) => {
@@ -316,12 +333,16 @@ export function App() {
   };
 
   const handleOpenInExplorer = (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => {
-    navigate({ tab: 'explorer', explorer: configureExplorer(config), explorerCamera: bounds });
+    navigate({ tab: 'explorer', explorer: configureExplorer(config), explorerCamera: bounds, explorerSource: undefined });
   };
   const dashboard: DashboardProps = {
     filters, theme: resolvedTheme, onCrossFilter: handleCrossFilter, onOpenInExplorer: handleOpenInExplorer,
     viewSelections: navigation.viewSelections,
     onSelectView: (key, index) => navigate(s => ({ viewSelections: { ...s.viewSelections, [key]: index } })),
+    onAddToDashboard: config => (title, trigger) => {
+      setDashboardNotice('');
+      setDashboardCardDraft({ title, config: configureExplorer(config), trigger });
+    },
   };
 
   const cleanupPending = !!metadata && !!controls &&
@@ -336,7 +357,7 @@ export function App() {
         tabHref={tabHref}
         onSelectTab={selectDashboard}
         pages={visiblePages}
-        onOpenDashboardManager={() => setDashboardManagerOpen(true)}
+        onOpenDashboardManager={() => setDashboardManager(true)}
         metadata={metadata}
         isSampleCatalog={isSampleCatalog}
         themePreference={workspace.theme}
@@ -398,6 +419,12 @@ export function App() {
           <div className="sample-banner" role="status">
             {notice}
             <button type="button" className="btn btn-sm" onClick={dismissNotice}>Dismiss</button>
+          </div>
+        )}
+        {dashboardNotice && (
+          <div className="sample-banner" role="status">
+            {dashboardNotice}
+            <button type="button" className="btn btn-sm" onClick={() => setDashboardNotice('')}>Dismiss</button>
           </div>
         )}
         {operation === 'boot' ? (
@@ -509,18 +536,42 @@ export function App() {
                 )}
                 {activeTab === 'explorer' && (
                   <ExplorerView
+                    key={navigation.explorerSource ? navigation.explorerSource.boardId + ':' + navigation.explorerSource.card.id : 'new'}
                     camera={navigation.explorerCamera}
                     onCrossFilter={handleCrossFilter}
                     filters={filters}
                     theme={resolvedTheme}
                     config={navigation.explorer}
                     edited={routing.isExplorerEdited(dashboards.flatMap(board => board.charts))}
-                    destinationName={saveBoard?.name}
+                    dashboards={dashboards}
+                    editTarget={navigation.explorerSource}
+                    preferredBoardId={preferredBoardId}
                     onLoadPreset={handleOpenInExplorer}
                     onChangeConfig={explorer => navigate({ explorer })}
-                    onSaveChart={async chart => {
-                      const saved = await saveDashboardChart(chart);
+                    onSaveChart={async (destination, chart) => {
+                      const saved = await saveDashboardChart(destination, chart);
                       if (saved) routing.markExplorerSaved(navigation.explorer);
+                      return saved;
+                    }}
+                    onCreateDashboard={(chart, trigger, onSaved) => createDashboardForChart(chart, trigger, board => {
+                      routing.markExplorerSaved(chart.config);
+                      onSaved(board);
+                    })}
+                    onUpdateCard={async (boardId, cardId, patch) => {
+                      const expected = navigation.explorerSource?.card;
+                      if (!expected || expected.id !== cardId) return false;
+                      const saved = await editDashboard({
+                        type: 'edit-cards', boardId, targetId: cardId, expected,
+                        update: cards => cards.map(card => {
+                          if (card.id !== cardId) return card;
+                          if (('width' in patch && expected.width !== card.width) ||
+                              ('height' in patch && (expected.height ?? 'half') !== (card.height ?? 'half'))) {
+                            throw new Error(DASHBOARD_CHANGED);
+                          }
+                          return { ...card, ...patch };
+                        }),
+                      });
+                      if (saved) routing.markExplorerSaved(patch.config, { ...expected, ...patch });
                       return saved;
                     }}
                   />
@@ -529,19 +580,25 @@ export function App() {
                   <CustomDashboardView
                     key={activeDashboard.id}
                     onCrossFilter={handleCrossFilter}
-                    name={activeDashboard.name}
-                    charts={activeDashboard.charts}
+                    dashboard={activeDashboard}
+                    dashboards={dashboards}
                     filters={filters}
                     theme={resolvedTheme}
                     onUpdateCharts={(update, targetId) =>
                       editDashboard({ type: 'edit-cards', boardId: activeDashboard.id, targetId, update })}
-                    onEditInExplorer={(config, bounds) => {
-                      rememberBoard(activeDashboard.id);
-                      handleOpenInExplorer(config, bounds);
-                    }}
+                    onTransferCard={(targetId, destinationId, copyId) =>
+                      editDashboard({ type: 'transfer-card', boardId: activeDashboard.id, targetId, destinationId, copyId })}
+                    onRemoveCard={card =>
+                      editDashboard({ type: 'remove-card', boardId: activeDashboard.id, targetId: card.id, expected: card })}
+                    onRestoreCard={(card, beforeId) =>
+                      editDashboard({ type: 'restore-card', boardId: activeDashboard.id, card, beforeId })}
+                    onEditInExplorer={(card, explorerCamera, draftConfig) => navigate({
+                      tab: 'explorer', explorer: configureExplorer(draftConfig ?? card.config), explorerCamera,
+                      explorerSource: { boardId: activeDashboard.id, card },
+                    })}
                     onOpenExplorer={() => {
                       rememberBoard(activeDashboard.id);
-                      navigate({ tab: 'explorer' });
+                      navigate({ tab: 'explorer', explorerSource: undefined });
                     }}
                   />
                 )}
@@ -573,7 +630,7 @@ export function App() {
 
       <Footer />
 
-      {dashboardManagerOpen && (
+      {dashboardManager && (
         <Suspense fallback={null}>
           <DashboardManager pages={pages} dashboards={dashboards} navigation={dashboardNavigation}
             onUpdate={async (dashboard, onError) => {
@@ -581,14 +638,41 @@ export function App() {
               if (saved && dashboard.type === 'create') rememberBoard(dashboard.board.id);
               return saved;
             }}
+            firstChart={firstChart && { ...firstChart, onSaved: board => {
+              setDashboardManager(undefined);
+              firstChart.onSaved(board);
+            } }}
             onOpenDashboard={tab => {
-              setDashboardManagerOpen(false);
+              setDashboardManager(undefined);
               selectDashboard(tab);
             }}
-            onClose={() => setDashboardManagerOpen(false)}
+            onClose={() => setDashboardManager(undefined)}
           />
         </Suspense>
       )}
+      {dashboardCardDraft && (
+        <Suspense fallback={null}>
+          <AddChartToDashboardDialog draft={dashboardCardDraft}
+            dashboards={dashboards} preferredBoardId={preferredBoardId}
+            onSaveChart={async (destination, chart) => {
+              const saved = await saveDashboardChart(destination, chart);
+              if (saved) {
+                const boardName = 'boardId' in destination
+                  ? dashboards.find(board => board.id === destination.boardId)?.name
+                  : destination.name;
+                setDashboardNotice(`Saved “${chart.title}” to ${boardName ?? 'your dashboard'}.`);
+              }
+              return saved;
+            }}
+            onCreateDashboard={(chart, trigger, onSaved) => createDashboardForChart(chart, trigger, board => {
+              setDashboardNotice(`Saved “${chart.title}” to ${board.name}.`);
+              onSaved(board);
+            })}
+            onDismiss={() => setDashboardCardDraft(null)}
+          />
+        </Suspense>
+      )}
+
       <ImportDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}

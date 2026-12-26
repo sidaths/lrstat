@@ -1,4 +1,5 @@
-.dashboard-manager {
+.dashboard-manager,
+.dashboard-manager.dashboard-action-dialog {
   inline-size: min(680px, calc(100vw - 20px));
   overscroll-behavior: contain;
 }
@@ -9,6 +10,11 @@
 
 .dashboard-manager .dialog-body {
   gap: 12px;
+}
+
+.dashboard-manager-draft {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .dashboard-manager-toolbar,
@@ -27,7 +33,7 @@
   display: grid;
   gap: 4px;
   list-style: none;
-  padding: 0;
+  padding: 4px 0;
   margin: 0;
 }
 
@@ -43,20 +49,71 @@
   border-radius: var(--radius-md);
 }
 
-.dashboard-manager-row[data-drop]::after {
-  position: absolute;
-  inset-inline: 4px;
-  border-block-start: 2px solid var(--accent);
-  content: '';
+@media (hover: hover) {
+  .dashboard-manager-list:not([data-dragging]) > .dashboard-manager-row:hover:not([data-reordered]) {
+    background: var(--bg-elevated);
+  }
+}
+
+.dashboard-manager-list:not([data-dragging]) > .dashboard-manager-row:has(.dashboard-manager-page:focus-visible):not([data-reordered]) {
+  background: var(--bg-elevated);
+}
+
+.dashboard-manager[data-reordering] {
+  overflow-anchor: none;
+}
+
+.dashboard-manager[data-reordering] .dashboard-manager-list :is(.dashboard-manager-form, .dashboard-manager-confirm) {
+  display: none;
+}
+
+.dashboard-manager-list[data-dragging] .dashboard-manager-row {
+  transition: transform 140ms ease-out;
+}
+
+.dashboard-manager-row[data-drag-source] {
+  visibility: hidden;
+}
+
+.dashboard-manager-drag-copy {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  margin: 0;
+  background: var(--bg-surface);
+  box-shadow: 0 5px 15px rgb(0 0 0 / 22%);
   pointer-events: none;
 }
 
-.dashboard-manager-row[data-drop='before']::after {
-  inset-block-start: -2px;
+html.dashboard-manager-grabbing,
+html.dashboard-manager-grabbing *,
+html.dashboard-manager-grabbing .dashboard-manager::backdrop {
+  cursor: grabbing !important;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.dashboard-manager-row[data-drop='after']::after {
-  inset-block-end: -2px;
+.dashboard-manager-row[data-reordered] {
+  animation: dashboard-manager-reordered 2s ease-out;
+}
+
+@keyframes dashboard-manager-reordered {
+  from {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-manager-list[data-dragging] .dashboard-manager-row {
+    transition: none;
+  }
+
+  .dashboard-manager-row[data-reordered] {
+    animation: none;
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
 }
 
 .dashboard-manager-page {
@@ -71,11 +128,7 @@
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   text-align: start;
-}
-
-.dashboard-manager-page:hover,
-.dashboard-manager-page:focus-visible {
-  background: var(--bg-elevated);
+  cursor: grab;
 }
 
 .dashboard-manager-page-icon {
@@ -132,26 +185,42 @@
   color: var(--accent);
 }
 
+.dashboard-manager .dashboard-manager-icon:has(.dashboard-manager-delete-icon) {
+  color: var(--danger);
+}
+
+.dashboard-manager .dashboard-manager-icon:has(.dashboard-manager-delete-icon):is(:hover, :focus-visible) {
+  background: var(--danger-soft);
+}
+
 .dashboard-manager .dashboard-manager-grip {
   cursor: grab;
   touch-action: none;
   color: var(--text-muted);
 }
 
-.dashboard-manager .dashboard-manager-grip:active {
-  cursor: grabbing;
+.dashboard-manager .dashboard-manager-grip:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.dashboard-manager .dashboard-manager-grip:disabled {
+  cursor: not-allowed;
+  touch-action: auto;
 }
 
 .dashboard-manager-form,
 .dashboard-manager-confirm {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-inline-size: 0;
   padding: 10px;
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
+}
+
+.dashboard-manager-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .dashboard-manager-form-actions {
@@ -263,22 +332,26 @@
   overflow-wrap: anywhere;
 }
 
-.dashboard-manager-status:empty {
-  display: none;
-}
-
 .dashboard-manager-status[role='alert'] {
   color: var(--danger);
 }
 
 .dashboard-manager-confirm {
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   font-size: 13px;
-  overflow-wrap: anywhere;
 }
 
 .dashboard-manager-confirm p {
+  flex: 1 1 18ch;
+  min-inline-size: 0;
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-manager-confirm .dashboard-manager-form-actions {
+  margin-inline-start: auto;
 }
 
 @media (max-width: 530px) {

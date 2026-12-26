@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
-import { openDashboard } from './browser/dashboard-navigation.mjs';
+import { openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
 
 let browser, server, origin;
 before(async () => {
@@ -357,9 +357,8 @@ test('Travel has independent location views and an exact country table with keyb
   await button(breakdown, 'Open GPS & Location Breakdown in Chart Explorer').click();
   await waitForExplorerView(page, ['GPS Data', 'Location Names'], 'Location Names');
   await page.locator('#exp-save-title').fill('Travel location coverage');
-  await button(page, 'Save').click();
-  await page.getByText('Saved "Travel location coverage" to Custom Board', { exact: true }).waitFor();
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Travel location coverage');
+  await openDashboard(page, 'My charts');
   await page.reload();
   const saved = card(page, 'Travel location coverage');
   await waitForPressed(viewButton(saved, 'Location Names'));
@@ -424,8 +423,8 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
   }
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.locator('#exp-save-title').fill('Exposure comparison');
-  await button(page, 'Save').click();
-  await openDashboard(page, 'Custom Board');
+  await saveFirstChart(page, 'Exposure comparison');
+  await openDashboard(page, 'My charts');
   await page.reload();
   const saved = card(page, 'Exposure comparison');
   await button(saved, 'Show underlying data table').click();

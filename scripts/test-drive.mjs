@@ -148,6 +148,13 @@ async function seed(page, token, expiry) {
   }, [sessionKey, accountKey, token ? credentials(token, expiry) : null]);
 }
 
+async function seedLegacyWorkspace(page) {
+  await page.evaluate(async key => {
+    const { workspaceWithLegacyDashboard } = await import('/src/lib/__tests__/fixtures/legacyWorkspace');
+    localStorage.setItem(key, JSON.stringify(workspaceWithLegacyDashboard()));
+  }, workspaceKey);
+}
+
 async function checkAccount(page, token) {
   await page.locator('.cloud-dialog-account').filter({ hasText: token + '@example.invalid' }).waitFor();
 }
@@ -411,6 +418,7 @@ test('a stale workspace response from another tab cannot replace persisted setti
   };
   const other = await tab('/mock-session');
   await seed(other, 'A');
+  await seedLegacyWorkspace(other);
   const page = await tab();
   await page.waitForFunction(key => !!localStorage.getItem(key), workspaceKey);
   const storage = () => page.evaluate(key => localStorage.getItem(key), workspaceKey);
@@ -628,7 +636,9 @@ test('Replace and Trash detect changes and content replacement preserves a Drive
   assert.equal(Object.hasOwn(metadata, 'name'), false);
   assert.equal(Object.hasOwn(metadata.appProperties, 'workspaceName'), false);
   assert.equal(workspace.version, 5);
-  assert.deepEqual(workspace.dashboards.map(board => board.name), ['Custom Board']);
+  assert.equal(metadata.appProperties.dashboardCount, '0');
+  assert.equal(metadata.appProperties.savedChartsCount, '0');
+  assert.deepEqual(workspace.dashboards, []);
 });
 
 async function openLocalSnapshot(page) {
@@ -812,6 +822,7 @@ test('a workspace download already preparing cleanup cannot publish after an acc
   };
   const other = await tab('/mock-session');
   await seed(other, 'A');
+  await seedLegacyWorkspace(other);
   const page = await tab();
   await openLocalSnapshot(page);
   await page.evaluate(async () => {
@@ -1061,9 +1072,12 @@ test('Drive loads v4 and round-trips v5 dashboards, page choices and chart count
   const local = () => witness.evaluate(key => JSON.parse(localStorage.getItem(key)), workspaceKey);
   await page.waitForFunction(key => !!localStorage.getItem(key), workspaceKey);
   const defaults = await local();
-  const [custom] = defaults.dashboards;
+  assert.deepEqual(defaults.dashboards, []);
   const legacy = workspaceFile('Previous version');
   const future = { ...workspaceFile('Future format'), appProperties: { workspaceVersion: '6' } };
+  const empty = { ...workspaceFile('Empty workspace'), appProperties: {
+    workspaceVersion: '5', dashboardCount: '0', savedChartsCount: '0',
+  } };
   const legacyConfig = {
     version: 4, theme: 'dark', cleanupRules: defaults.cleanupRules,
     savedCharts: [], savedSelections: [{ id: 'years', name: 'Travel year', filterKey: 'y=2023' }],
@@ -1073,10 +1087,13 @@ test('Drive loads v4 and round-trips v5 dashboards, page choices and chart count
   const reply = mock.reply;
   mock.reply = async (route, url, token, method) => {
     if (url.searchParams.get('q')?.includes("'workspace'")) {
-      return route.fulfill({ json: { files: [legacy, future, ...(modern ? [modern] : [])] } });
+      return route.fulfill({ json: { files: [legacy, future, empty, ...(modern ? [modern] : [])] } });
     }
     if (url.pathname.endsWith('/Previous%20version')) {
       return route.fulfill({ json: url.searchParams.has('alt') ? legacyConfig : legacy });
+    }
+    if (url.pathname.endsWith('/Empty%20workspace')) {
+      return route.fulfill({ json: url.searchParams.has('alt') ? defaults : empty });
     }
     if (url.searchParams.get('uploadType') === 'multipart' && method === 'POST') {
       const boundary = route.request().headers()['content-type'].split('boundary=')[1];
@@ -1104,11 +1121,15 @@ test('Drive loads v4 and round-trips v5 dashboards, page choices and chart count
   const converted = await local();
   assert.equal(converted.version, 5);
   assert.equal(converted.theme, 'dark');
-  assert.deepEqual(converted.dashboards, [{ ...custom, charts: [] }]);
+  assert.deepEqual(converted.dashboards, []);
   assert.deepEqual(converted.savedSelections, legacyConfig.savedSelections);
-  const board = { id: 'board-travel-photos', name: 'Travel Photos', icon: 'camera', charts: custom.charts };
+  const charts = await page.evaluate(async () => {
+    const { workspaceWithLegacyDashboard } = await import('/src/lib/__tests__/fixtures/legacyWorkspace');
+    return workspaceWithLegacyDashboard().dashboards[0].charts;
+  });
+  const board = { id: 'board-travel-photos', name: 'Travel Photos', icon: 'camera', charts };
   const latest = {
-    ...converted, dashboards: [...converted.dashboards, board],
+    ...converted, dashboards: [board],
     dashboardNavigation: { order: [board.id, ...converted.dashboardNavigation.order], home: board.id, hidden: ['gear'] },
   };
   await witness.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [workspaceKey, latest]);
@@ -1116,12 +1137,16 @@ test('Drive loads v4 and round-trips v5 dashboards, page choices and chart count
   await page.getByText('Saved workspace "Dashboard backup" in Google Drive.', { exact: true }).waitFor();
   assert.deepEqual(uploaded, latest);
   const row = page.getByRole('listitem').filter({ hasText: 'Dashboard backup' });
-  await row.getByText('2 dashboards', { exact: true }).waitFor();
+  await row.getByText('1 dashboard', { exact: true }).waitFor();
   await row.getByText('2 charts', { exact: true }).waitFor();
   const futureRow = page.getByRole('listitem').filter({ hasText: 'Future format' });
   assert.equal(await futureRow.getByRole('button', { name: 'Replace', exact: true }).count(), 0);
 
-  await load('Previous version');
+  const emptyRow = page.getByRole('listitem').filter({ hasText: 'Empty workspace' });
+  await emptyRow.getByText('0 dashboards', { exact: true }).waitFor();
+  await emptyRow.getByText('0 charts', { exact: true }).waitFor();
+  await load('Empty workspace');
+  assert.deepEqual(await local(), defaults);
   await load('Dashboard backup');
   assert.deepEqual(await local(), latest);
 });

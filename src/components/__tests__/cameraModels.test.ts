@@ -1,8 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { workspaceWithLegacyDashboard } from '../../lib/__tests__/fixtures/legacyWorkspace';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
-import { createDefaultSavedCharts } from '../../lib/workspaceStore';
 import { CullingDashboard } from '../dashboards/CullingDashboard';
 import { GearDashboard } from '../dashboards/GearDashboard';
 import { OverviewDashboard } from '../dashboards/OverviewDashboard';
@@ -33,12 +33,14 @@ it('describes camera counts and groups as models across the dashboards', () => {
   expect(culling).toContain('by Camera Model');
 });
 
-it('names the same model dimension in the saved preset and Explorer', () => {
-  const preset = createDefaultSavedCharts().find(chart => chart.config.breakdownDim === 'camera')!;
-  expect(preset.title).toContain('by Camera Model');
+it('names the same model dimension in a saved chart and Explorer', () => {
+  const [board] = workspaceWithLegacyDashboard().dashboards;
+  const chart = board.charts.find(card => card.config.breakdownDim === 'camera')!;
+  expect(chart.title).toContain('by Camera Model');
   const html = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, config: preset.config, edited: false, onLoadPreset: () => {},
-    onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...shared, config: chart.config, edited: false, onLoadPreset: () => {},
+    onChangeConfig: () => {}, onSaveChart: async () => true, onCreateDashboard: () => {},
+    onUpdateCard: async () => true, dashboards: [],
   }));
   expect(html).toContain('>Camera Model<');
 });

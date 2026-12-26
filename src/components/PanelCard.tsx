@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Compass, Maximize2, Minimize2 } from 'lucide-react';
+import { BookmarkPlus, Compass, Maximize2, Minimize2 } from 'lucide-react';
 
 // A preview can enable Save or hide the entire list between keystrokes.
 // Resolve the two ends on demand and leave ordinary Tab traversal native.
@@ -94,6 +94,7 @@ export interface PanelHeaderProps {
   toolbar?: ReactNode;
   cornerActions?: ReactNode;
   onOpenInExplorer?: () => void;
+  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
 }
 
 /**
@@ -106,6 +107,7 @@ export function PanelHeader({
   toolbar,
   cornerActions,
   onOpenInExplorer,
+  onAddToDashboard,
 }: PanelHeaderProps) {
   return (
     <div className={`card-header${toolbar ? ' has-toolbar' : ''}`}>
@@ -113,7 +115,7 @@ export function PanelHeader({
         <h3 className="card-title">{title}</h3>
         {toolbar && <div className="card-toolbar">{toolbar}</div>}
       </div>
-      {(onOpenInExplorer || cornerActions) && (
+      {(onOpenInExplorer || onAddToDashboard || cornerActions) && (
         <div className="card-actions">
           {onOpenInExplorer && (
             <button
@@ -124,6 +126,13 @@ export function PanelHeader({
               aria-label={`Open ${title} in Chart Explorer`}
             >
               <Compass size={14} aria-hidden="true" />
+            </button>
+          )}
+          {onAddToDashboard && (
+            <button type="button" className="btn btn-ghost btn-sm" aria-haspopup="dialog"
+              onClick={event => onAddToDashboard(title, event.currentTarget)} title="Add to dashboard"
+              aria-label={`Add ${title} to dashboard`}>
+              <BookmarkPlus size={14} aria-hidden="true" />
             </button>
           )}
           {cornerActions}
@@ -142,6 +151,7 @@ interface PanelCardProps {
   headerRight?: ReactNode;
   cornerActions?: ReactNode;
   onOpenInExplorer?: () => void;
+  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
   ariaLabel?: string;
   onEscape?: () => void;
   children: ReactNode;
@@ -159,6 +169,7 @@ export function PanelCard({
   headerRight,
   cornerActions,
   onOpenInExplorer,
+  onAddToDashboard,
   ariaLabel,
   onEscape,
   children,
@@ -183,6 +194,7 @@ export function PanelCard({
         subtitle={subtitle}
         toolbar={headerRight}
         onOpenInExplorer={onOpenInExplorer}
+        onAddToDashboard={onAddToDashboard}
         cornerActions={
           <>
             {cornerActions}

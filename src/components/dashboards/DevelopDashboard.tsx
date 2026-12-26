@@ -118,14 +118,14 @@ interface DevelopDashboardProps extends DashboardProps {
   onChangeTimelineMode: (mode: TimelineMode) => void;
 }
 
-interface CropComparisonCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> {
+interface CropComparisonCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> {
   active: number;
   onSelect: (index: number) => void;
   onLensClick: (lens: string) => void;
 }
 
-function SavedDevelopToolsCard({ filters, theme, onOpenInExplorer, coverage, loading: statsLoading }:
-  Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
+function SavedDevelopToolsCard({ filters, theme, onOpenInExplorer, onAddToDashboard, coverage, loading: statsLoading }:
+  Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> & {
     coverage: SavedDevelopCoverage | null;
     loading: boolean;
   }) {
@@ -158,12 +158,13 @@ function SavedDevelopToolsCard({ filters, theme, onOpenInExplorer, coverage, loa
       loading={loading || statsLoading}
       emptyMessage={issue ?? (!loading && !rows.length ? 'No active saved tools for the matching photos.' : undefined)}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     />
   );
 }
 
 function CropComparisonCard({
-  filters, theme, active, onSelect, onLensClick, onOpenInExplorer,
+  filters, theme, active, onSelect, onLensClick, onOpenInExplorer, onAddToDashboard,
 }: CropComparisonCardProps) {
   const fullscreen = usePanelFullscreen();
   const config = useMemo(() => dashboardViews(CROP_SCATTER_VIEWS, active), [active]);
@@ -190,6 +191,7 @@ function CropComparisonCard({
           headerRight={switcher}
           option={option}
           onOpenInExplorer={open}
+          onAddToDashboard={onAddToDashboard?.(config)}
           onPointClick={onPointClick}
           loading={loading}
           height={390}
@@ -203,6 +205,7 @@ function CropComparisonCard({
           subtitle={`${description} Click a lens to filter.`}
           headerRight={switcher}
           onOpenInExplorer={open}
+          onAddToDashboard={onAddToDashboard?.(config)}
         >
           <ScatterTable
             config={config}
@@ -227,7 +230,7 @@ export function DevelopDashboard({
   filters,
   theme,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
 }: DevelopDashboardProps) {
@@ -443,7 +446,7 @@ export function DevelopDashboard({
 
       <div className="dashboard-grid">
         <SavedDevelopToolsCard
-          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer}
+          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
           coverage={stats.savedDevelopCoverage} loading={loading}
         />
 
@@ -545,6 +548,7 @@ export function DevelopDashboard({
           }
           onPointClick={handleYearClick}
           onOpenInExplorer={() => onOpenInExplorer(PROCESS_VERSION_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(PROCESS_VERSION_CONFIG)}
         />
 
         <EChartCard
@@ -556,6 +560,7 @@ export function DevelopDashboard({
           loading={loading}
           emptyMessage={!loading && wbRows.length === 0 ? 'No white balance data' : undefined}
           onOpenInExplorer={() => onOpenInExplorer(WHITE_BALANCE_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(WHITE_BALANCE_CONFIG)}
         />
 
         <CropComparisonCard
@@ -564,7 +569,7 @@ export function DevelopDashboard({
           onLensClick={handleLensClick}
           filters={filters}
           theme={theme}
-          onOpenInExplorer={onOpenInExplorer}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
         />
       </div>
     </>

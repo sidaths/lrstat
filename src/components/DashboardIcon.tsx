@@ -5,9 +5,10 @@ import {
 import { DEFAULT_DASHBOARD_ICON } from '../lib/dashboards';
 
 export const DASHBOARD_ICONS = [
+  ['chart-no-axes-combined', 'Chart'],
   ['layout-grid', 'Grid'], ['sparkles', 'Stars'], ['camera', 'Camera'],
   ['aperture', 'Aperture'], ['images', 'Photos'], ['calendar-days', 'Calendar'],
-  ['chart-no-axes-combined', 'Chart'], ['map-pin', 'Location'],
+  ['map-pin', 'Location'],
   ['globe', 'Globe'], ['mountain', 'Mountain'], ['wand-2', 'Develop'],
 ] as const;
 

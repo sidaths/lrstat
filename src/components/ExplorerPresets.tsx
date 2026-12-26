@@ -199,7 +199,7 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, onLoa
             <div className="dialog-header"><h1 id="preset-confirm-title">Replace unsaved chart?</h1></div>
             <p id="preset-confirm-detail">
               Loading <strong>{pending.label}</strong> will replace this chart and all its views.
-              Save to Custom Board first to keep your changes.
+              Use Save to Dashboard to keep your changes.
             </p>
             <div className="preset-actions">
               <button type="button" className="btn" onClick={() => dialog.current?.close()}>Keep editing</button>
