@@ -33,10 +33,10 @@ it('keeps inclusions in one Media selection without extra filter rows', () => {
 
 it('summarizes file formats, shoots, and tags in their pickers without extra filter rows', () => {
   const active = render({
-    fileFormats: ['RAW'], shootName: 'Root', ratings: [5], keyword: 'Travel', collection: 'Portfolio',
+    fileFormats: ['RAW'], shootNames: ['West', 'Root'], ratings: [5], keywords: ['Travel', 'Coast'], collection: 'Portfolio',
   });
-  expect(active).toContain('Media: RAW · Shoot: Root');
-  expect(active).toContain('Ratings &amp; Tags: 5 ★ · Keyword: Travel · Collection: Portfolio');
+  expect(active).toContain('Media: RAW · 2 shoots: Root');
+  expect(active).toContain('Ratings &amp; Tags: 5 ★ · 2 keywords: Coast · Collection: Portfolio');
   expect(active).toContain('2 active filters');
   expect(active).not.toContain('filter-chips');
 });
@@ -80,7 +80,7 @@ it('shows each global filter in one panel with one summary and a reset action', 
     'Ratings & Tags': {
       minRating: 3, ratings: [5], ratingsMatchNone: true,
       pick: 'picked', picks: ['picked', 'rejected'], picksMatchNone: true,
-      colorLabels: ['Red'], colorLabelsMatchNone: true, keyword: 'Travel', collection: 'Print',
+      colorLabels: ['Red'], colorLabelsMatchNone: true, keywords: ['Travel'], collection: 'Print',
     },
     Edits: {
       editStatus: 'edited', editFeatures: ['masks'], editFeaturesMatchNone: true, onlyHdr: true, onlyBw: true,
@@ -88,7 +88,7 @@ it('shows each global filter in one panel with one summary and a reset action', 
     },
     Media: {
       media: 'videos', excludeInvalidDates: false, excludeVirtualCopies: false, includeSuspectedClockResets: true,
-      fileFormats: ['MP4'], fileFormatsMatchNone: true, shootName: 'London',
+      fileFormats: ['MP4'], fileFormatsMatchNone: true, shootNames: ['London'],
     },
   };
   const fields = Object.values(panels).flatMap(values => Object.keys(values));

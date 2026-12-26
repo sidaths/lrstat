@@ -33,13 +33,19 @@ it('round-trips saved selections with private labels, date sets and an antimerid
   const query = 'y=2019,2022-2024&cam.exclude=Camera%2C+Inc.&shoot=Home%2Bpark&bbox=-5,12,178,-176&none=lens';
   const filters = readSelectionFilters(query)!;
   expect(filters).toMatchObject({
-    years: [2019, 2022, 2023, 2024], excludedCameras: ['Camera, Inc.'], shootName: 'Home+park',
+    years: [2019, 2022, 2023, 2024], excludedCameras: ['Camera, Inc.'], shootNames: ['Home+park'],
     locationBounds: { minLat: -5, maxLat: 12, minLon: 178, maxLon: -176 }, lensesMatchNone: true,
   });
   const selection = { id: 'one', name: 'Trip', filterKey: filterKey(filters) };
-  const current = { ...createDefaultWorkspace(), savedSelections: [selection] };
-  expect(parseWorkspaceImport(JSON.stringify(current), createDefaultWorkspace()).savedSelections).toEqual([selection]);
-  expect(parseWorkspaceImport('{"theme":"dark"}', current).savedSelections).toEqual([selection]);
+  const combined = { id: 'two', name: 'Combined', filterKey: 'kw=Missing&kw=Night%2C+Sky&shoot=Home%2Bpark&shoot=Park%7C3' };
+  const current = { ...createDefaultWorkspace(), savedSelections: [selection, combined] };
+  expect(parseWorkspaceImport(JSON.stringify(current), createDefaultWorkspace()).savedSelections).toEqual([selection, combined]);
+  expect(parseWorkspaceImport('{"theme":"dark"}', current).savedSelections).toEqual([selection, combined]);
+  const legacy = { ...selection, filterKey: 'kw=Single,Tag&shoot=Single,Folder' };
+  const [restored] = parseWorkspaceImport(JSON.stringify({ savedSelections: [legacy] }), current).savedSelections!;
+  expect(readSelectionFilters(restored.filterKey)).toMatchObject({
+    keywords: ['Single,Tag'], shootNames: ['Single,Folder'],
+  });
   expect(parseWorkspaceImport('{"savedSelections":[]}', current).savedSelections).toEqual([]);
   expect(restoreWorkspace({}).savedSelections).toEqual([]);
   expect(restoreWorkspace({ savedSelections: [selection, selection] }).savedSelections).toEqual([selection]);

@@ -115,10 +115,6 @@ const lists = {
   fl35: 'focalLength35mmBuckets',
   ap: 'apertureBuckets', iso: 'isoBuckets', shutter: 'shutterBuckets',
 } as const;
-const singleValues = {
-  fl: 'focalLengthBucket',
-  kw: 'keyword', col: 'collection', shoot: 'shootName',
-} as const;
 const matchNone = {
   cam: 'camerasMatchNone', lens: 'lensesMatchNone', sensor: 'sensorFormatsMatchNone',
   ctype: 'cameraTypesMatchNone', mount: 'cameraMountsMatchNone',
@@ -197,7 +193,11 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   }
   if (!f.excludeInvalidDates) q.set('invdate', '1');
   if (f.includeSuspectedClockResets) q.set('resets', '1');
-  for (const [key, field] of Object.entries(singleValues)) q.set(key, f[field]);
+  q.set('fl', f.focalLengthBucket);
+  // Keep each name in its own parameter so legacy single names can contain commas.
+  for (const keyword of canonical(f.keywords)) q.set('kw', keyword);
+  q.set('col', f.collection);
+  for (const shoot of canonical(f.shootNames)) q.set('shoot', shoot);
   q.list('none', Object.entries(matchNone).filter(([, field]) => f[field]).map(([key]) => key));
 }
 
@@ -389,13 +389,13 @@ class Reader {
     }
   }
 
-  take(key: string, list = false): string[] {
+  take(key: string, mode: 'single' | 'list' | 'repeat' = 'single'): string[] {
     const raw = this.pending.get(key);
     if (!raw) return [];
     this.pending.delete(key);
-    if (!list && raw.length !== 1) { this.warning = true; return []; }
+    if (mode === 'single' && raw.length !== 1) { this.warning = true; return []; }
     const result: string[] = [];
-    for (const part of list ? raw.flatMap(s => s.split(',')) : raw) {
+    for (const part of mode === 'list' ? raw.flatMap(s => s.split(',')) : raw) {
       try {
         const value = decodeURIComponent(part.replace(/\+/g, ' '));
         if (value && !value.includes('\0')) result.push(value);
@@ -418,7 +418,7 @@ class Reader {
   flag(key: string, on = '1') { return this.choice(key, [on], '') === on; }
 
   members<T extends string>(key: string, allowed: readonly T[]): T[] {
-    return canonical(this.take(key, true)).filter((v): v is T => {
+    return canonical(this.take(key, 'list')).filter((v): v is T => {
       if (allowed.some(x => x === v)) return true;
       this.warning = true;
       return false;
@@ -500,12 +500,12 @@ function readFilters(q: Reader): GlobalFilters {
     if (hasDateFilter(f)) q.warning = true;
     Object.assign(f, createDateFilters({ datePreset }));
   }
-  for (const [key, field] of Object.entries(lists)) f[field] = canonical(q.take(key, true));
+  for (const [key, field] of Object.entries(lists)) f[field] = canonical(q.take(key, 'list'));
   const gps = q.choice('gps', ['yes', 'no'], '');
   if (gps) f.gps = gps === 'yes' ? 'with_gps' : 'without_gps';
   f.includeOfflineGps = !q.flag('offgps', '0');
   f.locationBounds = q.bounds('bbox');
-  const ratings = canonical(q.take('r', true));
+  const ratings = canonical(q.take('r', 'list'));
   if (ratings.length === 1 && /^[1-5]-$/.test(ratings[0])) f.minRating = Number(ratings[0][0]);
   else if (ratings.every(r => /^[0-5]$/.test(r))) f.ratings = ratings.length === 6 ? [] : ratings.map(Number);
   else q.warning = true;
@@ -541,7 +541,10 @@ function readFilters(q: Reader): GlobalFilters {
     f.includeSuspectedClockResets = false;
     q.warning = true;
   }
-  for (const [key, field] of Object.entries(singleValues)) f[field] = q.one(key);
+  f.focalLengthBucket = q.one('fl');
+  f.keywords = canonical(q.take('kw', 'repeat'));
+  f.collection = q.one('col');
+  f.shootNames = canonical(q.take('shoot', 'repeat'));
   return f;
 }
 
@@ -609,7 +612,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     const tool = q.one(`${prefix}.tool`);
     if (validDevelopTool(tool)) c.developTool = tool;
     else if (tool !== null) q.warning = true;
-    const tools = q.take(`${prefix}.tools`, true);
+    const tools = q.take(`${prefix}.tools`, 'list');
     if (tools.length) {
       if (validDevelopTools(tools)) {
         if (c.developTool) q.warning = true;

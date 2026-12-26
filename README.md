@@ -110,12 +110,7 @@ workspace** and load it the same way.
 
 ### Filter the catalog
 
-Choose a shoot under **Media → Shoots / Folders**. To filter videos by
-extension, choose **Videos only** or **Photos + Videos** and select formats
-such as MP4 or MOV. **Ratings & Tags** lets you combine a keyword and a
-collection with ratings, flags and color labels. Search finds names beyond
-the first page. Selections from Travel and Culling appear in the same
-filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
+Choose one or more shoots under **Media → Shoots / Folders**. To filter videos by extension, choose **Videos only** or **Photos + Videos** and select formats such as MP4 or MOV. **Ratings & Tags** lets you select several keywords along with a collection, ratings, flags and color labels. An item can match any selected keyword and any selected shoot. Search finds names beyond the first page. Selections from Travel and Culling appear in the same filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
 
 In **Lens Specs**, select one or more **Primary Focal Class (35mm equiv.)**
 ranges to match the settings used for each shot. Gear chart clicks select

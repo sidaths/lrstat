@@ -152,7 +152,9 @@ function CullingTagChart({
       }
       barFilter={{
         canSelect: name => Boolean(name),
-        select: name => onCrossFilter({ [dimension]: filters[dimension] === name ? null : name }),
+        select: name => onCrossFilter(dimension === 'keyword'
+          ? { keywords: filters.keywords.length === 1 && filters.keywords[0] === name ? [] : [name] }
+          : { collection: filters.collection === name ? null : name }),
       }}
       onOpenInExplorer={() => onOpenInExplorer(config)}
       onAddToDashboard={onAddToDashboard?.(config)}

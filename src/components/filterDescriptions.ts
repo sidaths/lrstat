@@ -1,3 +1,4 @@
+import { catalogSelectionSummary } from './catalogSections';
 import type { CardFilterGroup } from '../lib/cardFilters';
 
 import { formatDateFilter, hasDateFilter } from '../lib/dateFilters';
@@ -90,7 +91,7 @@ export function describeLocation(filters: GlobalFilters) {
   return parts.length > 0 ? parts.join(' · ') : 'All locations';
 }
 
-export function describeRating(filters: GlobalFilters) {
+export function describeRating(filters: GlobalFilters, compact = false) {
   const parts: string[] = [];
   if (filters.ratingsMatchNone) {
     parts.push('No ratings (0)');
@@ -125,7 +126,7 @@ export function describeRating(filters: GlobalFilters) {
   } else if (filters.colorLabels.length > 1) {
     parts.push(`${filters.colorLabels.length} colors`);
   }
-  if (filters.keyword) parts.push(`Keyword: ${filters.keyword}`);
+  if (filters.keywords.length) parts.push(catalogSelectionSummary(filters.keywords, 'Keyword', compact));
   if (filters.collection) parts.push(`Collection: ${filters.collection}`);
 
   return parts.length > 0 ? parts.join(' · ') : RATING_DEFAULT_SUMMARY;

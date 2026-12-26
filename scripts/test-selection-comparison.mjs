@@ -570,6 +570,55 @@ test('manages saved filters without changing their IDs or the active selection',
     ['Canon', 'Year to compare']);
 });
 
+test('compares and reloads a saved union with a legacy single keyword', async t => {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+  t.after(() => context.close());
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const saved = page.getByRole('dialog', { name: 'Saved filters', exact: true });
+  const compare = page.getByRole('dialog', { name: 'Compare selections', exact: true });
+  const openSaved = page.getByRole('button', { name: 'Saved filters', exact: true });
+  async function save(name) {
+    await openSaved.click();
+    await saved.getByLabel('Name for current filters').fill(name);
+    await saved.getByRole('button', { name: 'Save current filters', exact: true }).click();
+    await saved.getByText(`Saved ${name}.`).waitFor();
+    await page.keyboard.press('Escape');
+    await saved.waitFor({ state: 'hidden' });
+  }
+
+  await page.goto(`${origin}/#/overview?sample=1&kw=golden+hour`);
+  await save('Golden hour');
+  const union = '#/overview?sample=1&kw=Missing%2C+label%7Cdetails&kw=architecture&kw=golden+hour&shoot=2023.01+London&shoot=2024.02+Paris';
+  await page.goto(`${origin}/${union}`);
+  await save('Tag union');
+  await page.reload();
+  await page.getByRole('button', { name: 'Compare selections', exact: true }).click();
+  await compare.getByLabel('Selection A', { exact: true }).selectOption({ label: 'Golden hour' });
+  await compare.getByLabel('Selection B', { exact: true }).selectOption({ label: 'Tag union' });
+  const entries = compare.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Matching entries' }) });
+  await entries.getByText('342', { exact: true }).first().waitFor();
+  assert.deepEqual(await entries.getByRole('cell').allTextContents(), ['342', '2', '-340']);
+  await compare.getByText(/Shoots: 2023.01 London, 2024.02 Paris.*Keywords: Missing, label\|details, architecture, golden hour/).waitFor();
+  await page.keyboard.press('Escape');
+  await compare.waitFor({ state: 'hidden' });
+
+  await openSaved.click();
+  const load = saved.getByLabel('Load saved filters', { exact: true });
+  const apply = saved.getByRole('button', { name: 'Apply filters', exact: true });
+  await load.selectOption({ label: 'Golden hour' });
+  await apply.click();
+  await page.waitForURL('**/#/overview?sample=1&kw=golden+hour');
+  await saved.waitFor({ state: 'hidden' });
+  await openSaved.click();
+  await load.selectOption({ label: 'Tag union' });
+  await apply.click();
+  await page.waitForURL('**/' + union);
+  await page.getByRole('button', { name: 'Ratings & Tags: 3 keywords: Missing, label|details', exact: true }).waitFor();
+});
+
 test('saved filter management recovers from a concurrent reorder and removal', async t => {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());

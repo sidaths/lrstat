@@ -58,7 +58,8 @@ describe('sqlQueryBuilder', () => {
     f.pick = 'picked';
     f.gps = 'with_gps';
     f.includeOfflineGps = false;
-    f.keyword = 'Landscape';
+    f.keywords = ['Landscape', "Photographer's Pick"];
+    f.shootNames = ['First', "O'Connor"];
 
     const where = buildWhereClause(f);
     expect(where).toContain('date_valid = TRUE');
@@ -71,7 +72,8 @@ describe('sqlQueryBuilder', () => {
     expect(where).toContain('pick = 1');
     expect(where).toContain('has_gps = TRUE');
     expect(where).toContain("(location_source IN ('offline_gps', 'gps_polygon', 'gps_coastal')) IS NOT TRUE");
-    expect(where).toContain("list_contains(keywords, 'Landscape')");
+    expect(where).toContain("list_has_any(keywords, ['Landscape', 'Photographer''s Pick'])");
+    expect(where).toContain("shoot_name IN ('First', 'O''Connor')");
 
     const withoutGps = createDefaultFilters();
     withoutGps.gps = 'without_gps';

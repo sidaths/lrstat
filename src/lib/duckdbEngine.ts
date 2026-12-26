@@ -1494,9 +1494,8 @@ export class DuckDbEngine {
     const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
     // Expand each membership list independently. Equal display names in
     // different Lightroom hierarchies still match an item only once.
-    const membershipOptions = (field: 'keyword' | 'collection') => {
-      const column = field + 's';
-      const condition = buildFacetCondition(filters, { [field]: null });
+    const membershipOptions = (column: 'keywords' | 'collections', omit: Partial<GlobalFilters>) => {
+      const condition = buildFacetCondition(filters, omit);
       return this.facetRows<{ value: string; count: number }>(
         `SELECT value, COUNT(*) FILTER (WHERE matches) AS count
          FROM (
@@ -1507,7 +1506,8 @@ export class DuckDbEngine {
       );
     };
     const [keywords, collections] = await Promise.all([
-      membershipOptions('keyword'), membershipOptions('collection'),
+      membershipOptions('keywords', { keywords: [] }),
+      membershipOptions('collections', { collection: null }),
     ]);
     return { keywords, collections };
   }
@@ -1598,7 +1598,7 @@ export class DuckDbEngine {
         excludeVirtualCopies: false,
         fileFormats: [],
         fileFormatsMatchNone: false,
-        shootName: null,
+        shootNames: [],
       });
 
       const featureSelectSql = EDIT_FEATURE_DEFS.filter(d => !d.sourceColumn || this.rawColumns.has(d.sourceColumn)).map(

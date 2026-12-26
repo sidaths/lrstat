@@ -729,14 +729,14 @@ export function buildWhereClause(filters: GlobalFilters): string {
   if (filters.shutterBuckets.length > 0) {
     clauses.push(`shutter_bucket IN (${filters.shutterBuckets.map(sqlQuote).join(', ')})`);
   }
-  if (filters.keyword) {
-    clauses.push(`list_contains(keywords, ${sqlQuote(filters.keyword)})`);
+  if (filters.keywords.length > 0) {
+    clauses.push(`list_has_any(keywords, [${filters.keywords.map(sqlQuote).join(', ')}])`);
   }
   if (filters.collection) {
     clauses.push(`list_contains(collections, ${sqlQuote(filters.collection)})`);
   }
-  if (filters.shootName) {
-    clauses.push(`shoot_name = ${sqlQuote(filters.shootName)}`);
+  if (filters.shootNames.length > 0) {
+    clauses.push(`shoot_name IN (${filters.shootNames.map(sqlQuote).join(', ')})`);
   }
 
   return clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';

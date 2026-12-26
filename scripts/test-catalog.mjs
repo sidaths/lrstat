@@ -1950,7 +1950,7 @@ test('Locations combines short lists and narrows a shared city name by country',
   assert.equal(params.get('country'), 'Canada');
 });
 
-test('Ratings & Tags collapses large radio lists before paging and restores them after search', async t => {
+test('Ratings & Tags keeps checked keywords across pages and restores disclosure after search', async t => {
   const page = await openApp(t, '#/overview');
   const tags = Array.from({ length: 21 }, (_, i) => String(i + 1).padStart(2, '0'));
   await selectFile(page, snapshot('Tag groups.lrstat', tags.length, {
@@ -1963,27 +1963,34 @@ test('Ratings & Tags collapses large radio lists before paging and restores them
   await total.filter({ hasText: /^21$/ }).waitFor();
   await page.locator('[data-filter-id="rating"] .sfd-trigger').click();
   const dialog = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
-  const keywords = dialog.getByRole('radiogroup', { name: 'Keywords', exact: true });
+  const keywords = dialog.getByRole('group', { name: 'Keywords', exact: true });
   const collections = dialog.getByRole('radiogroup', { name: 'Collections', exact: true });
   const keywordDisclosure = dialog.getByRole('button', { name: 'Keywords', exact: true });
   const collectionDisclosure = dialog.getByRole('button', { name: 'Collections', exact: true });
-  const finalKeyword = keywords.getByRole('radio', { name: /^Keyword 21\b/ });
+  const firstKeyword = keywords.getByRole('checkbox', { name: /^Keyword 01\b/ });
+  const finalKeyword = keywords.getByRole('checkbox', { name: /^Keyword 21\b/ });
   const more = keywords.getByRole('button', { name: 'Show more keywords', exact: true });
   const search = dialog.getByRole('textbox', { name: 'Search ratings & tags options' });
   await keywordDisclosure.waitFor();
   assert.equal(await keywordDisclosure.getAttribute('aria-expanded'), 'false');
-  assert.equal(await keywords.getByRole('radio').count(), 0);
+  assert.equal(await keywords.getByRole('checkbox').count(), 0);
   // The All collections shortcut does not count towards the 20-choice threshold.
   assert.equal(await collectionDisclosure.getAttribute('aria-expanded'), 'true');
-  assert.ok(await collections.getByRole('radio', { name: 'All collections' }).isChecked());
+  const allCollections = collections.getByRole('radio', { name: 'All collections', exact: true });
+  assert.ok(await allCollections.isChecked());
+  assert.equal(await collections.getByRole('radio').count(), 20);
+  await collections.getByRole('button', { name: 'Show more collections', exact: true }).press('Enter');
+  assert.equal(await collections.getByRole('radio').count(), 21);
 
   await keywordDisclosure.press('Enter');
   await more.waitFor();
-  assert.equal(await keywords.getByRole('radio').count(), 20);
+  assert.equal(await keywords.getByRole('checkbox').count(), 20);
   await finalKeyword.waitFor({ state: 'hidden' });
+  await firstKeyword.check();
   await more.press('Enter');
   await finalKeyword.waitFor();
-  assert.equal(await keywords.getByRole('radio').count(), 22);
+  assert.equal(await keywords.getByRole('checkbox').count(), 21);
+  assert.ok(await firstKeyword.isChecked());
   await keywordDisclosure.press('Space');
   await finalKeyword.waitFor({ state: 'hidden' });
 
@@ -1993,11 +2000,19 @@ test('Ratings & Tags collapses large radio lists before paging and restores them
   await search.press('Escape');
   assert.equal(await keywordDisclosure.getAttribute('aria-expanded'), 'false');
   await finalKeyword.waitFor({ state: 'hidden' });
-  await keywordDisclosure.getByText('Keyword 21', { exact: true }).waitFor();
+  await keywordDisclosure.getByText('2 selected', { exact: true }).waitFor();
+  await dialog.getByText('2 matching', { exact: true }).waitFor();
+
+  await collections.getByRole('radio', { name: 'Collection 20', exact: true }).check();
+  await dialog.getByText('1 matching', { exact: true }).waitFor();
+  assert.equal(await allCollections.isChecked(), false);
+  await allCollections.check();
+  await dialog.getByText('2 matching', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
-  await total.filter({ hasText: /^1$/ }).waitFor();
+  await total.filter({ hasText: /^2$/ }).waitFor();
   const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
-  assert.equal(params.get('kw'), 'Keyword 21');
+  assert.deepEqual(params.getAll('kw'), ['Keyword 01', 'Keyword 21']);
+  assert.equal(params.has('col'), false);
 });
 
 test('city tables page on screen and export the full selection from any page', async t => {

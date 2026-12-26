@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createEmptyFilterOptions } from '../../lib/duckdbEngine';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
-import { createDefaultDropdownValue, resolveSearchEnter } from '../../lib/filterDropdownState';
+import { checkboxValue, createDefaultDropdownValue, resolveSearchEnter } from '../../lib/filterDropdownState';
 import { mediaPicker } from '../mediaPicker';
 
 it('clears only the irrelevant clock choice on applying Photos only and resets both on Clear', () => {
@@ -51,7 +51,7 @@ it('keeps a selected format editable if its only record is a virtual copy', () =
 });
 
 it('keeps a missing shoot editable and clears a shoot independently of formats', () => {
-  const filters = { ...createDefaultFilters(), shootName: 'Missing', fileFormats: ['RAW'] };
+  const filters = { ...createDefaultFilters(), shootNames: ['Missing', 'Another Missing'], fileFormats: ['RAW'] };
   const picker = mediaPicker(filters, {
     ...createEmptyFilterOptions(),
     mediaFacetRows: [{
@@ -61,17 +61,18 @@ it('keeps a missing shoot editable and clears a shoot independently of formats',
   const { sections, matching } = picker.deriveDraft(picker.value);
   expect(sections.at(-1)).toMatchObject({
     id: 'shoots',
+    unrestricted: { label: 'All shoots / folders' },
     options: expect.arrayContaining([
-      { value: '', label: 'All shoots / folders' },
       { value: 'all', label: 'all', count: 1 },
       { value: 'Missing', label: 'Missing (unavailable)', count: 0 },
+      { value: 'Another Missing', label: 'Another Missing (unavailable)', count: 0 },
     ]),
   });
   expect(matching).toBe(0);
   const shoots = createDefaultDropdownValue(sections).shoots;
-  expect(picker.apply({ ...picker.value, shoots })).toEqual({ ...filters, shootName: null });
-  const draft = { ...picker.value, shoots: { kind: 'radio' as const, value: 'all' } };
-  expect(picker.apply(draft)).toEqual({ ...filters, shootName: 'all' });
+  expect(picker.apply({ ...picker.value, shoots })).toEqual({ ...filters, shootNames: [] });
+  const draft = { ...picker.value, shoots: checkboxValue(['Missing', 'all'], false) };
+  expect(picker.apply(draft)).toEqual({ ...filters, shootNames: ['Missing', 'all'] });
   expect(picker.deriveDraft(draft).matching).toBe(1);
 });
 

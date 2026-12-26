@@ -525,23 +525,11 @@ status once, then recompute the draft in memory. A flagged copy qualifies
 only if both the copy policy and the date policy admit it. It contributes
 once. Apply commits all Media choices together as one filter.
 
-**Shoots / Folders** uses the same shoot name as Travel. If a relative path
-ends in a date folder such as `2026-05-03`, LRStat uses its parent when
-available. Otherwise it uses the first path component, falling back to the
-root name for an empty path. Folders with the same shoot name count together.
-Choose **All shoots / folders** to keep the rest of the Media choices.
+**Shoots / Folders** uses the same shoot name as Travel. If a relative path ends in a date folder such as `2026-05-03`, LRStat uses its parent when available. Otherwise it uses the first path component, falling back to the root name for an empty path. Folders with the same shoot name count together. An item can match any selected shoot. Choose **All shoots / folders** to keep the rest of the Media choices.
 
-**Ratings & Tags** accepts one keyword and one collection alongside the
-rating, flag and color choices. Each selected field must match. When the
-picker opens, count each item once per distinct name in each list. Show
-alternatives with the other filters applied. If another field changes
-during editing, hide the affected counts until Apply. The matching total
-continues to preview the whole draft.
+**Ratings & Tags** accepts multiple keywords and one collection alongside the rating, flag and color choices. An item must match any selected keyword and every other restricted field. When the picker opens, count each item once per distinct name in each list. A photo with two selected keywords counts once in the matching total. Show alternatives with the other filters applied. If another field changes during editing, hide the affected counts until Apply. The matching total continues to preview the whole draft.
 
-Search covers every shoot, keyword and collection, including names beyond
-the first page. Selecting a bar in Travel or Culling updates the same
-picker as an existing `shoot`, `kw` or `col` link. Use the corresponding
-**All** option to clear a single field, even for an unavailable name.
+Search covers every shoot, keyword and collection, including names beyond the first page. Selecting a bar in Travel or Culling selects its category in the corresponding field. Links and saved filters use one `shoot` or `kw` parameter per name and accept existing single-name parameters. Use the corresponding **All** option to clear a single field, even for an unavailable name.
 
 The filter summary shows one icon per applied filter, in picker order.
 Use ` / ` between filters in both the row and its tooltip. A middle dot

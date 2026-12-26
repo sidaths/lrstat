@@ -70,9 +70,9 @@ export function createDefaultFilters(): GlobalFilters {
     isoBucketsMatchNone: false,
     shutterBuckets: [],
     shutterBucketsMatchNone: false,
-    keyword: null,
+    keywords: [],
     collection: null,
-    shootName: null,
+    shootNames: [],
   };
 }
 

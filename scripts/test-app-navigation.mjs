@@ -1624,6 +1624,14 @@ for (const [dimension, title, filter] of [
     ]).reverse(), expected);
 
     const category = expected[0][0];
+    if (dimension === 'keyword') {
+      const selected = [category, expected[1][0]].sort();
+      await page.evaluate(selected => {
+        const query = new URLSearchParams([['sample', '1'], ...selected.map(name => ['kw', name])]);
+        location.hash = '#/culling?' + query;
+      }, selected);
+      await button(page, `Ratings & Tags: 2 keywords: ${selected[0]}`).waitFor();
+    }
     for (const selected of [category, null]) {
       await plot.scrollIntoViewIfNeeded();
       const hit = await page.waitForFunction(({ el, core: { echarts }, category }) => {
@@ -1639,7 +1647,8 @@ for (const [dimension, title, filter] of [
       const { x, y } = await hit.jsonValue();
       await page.mouse.click(x, y);
       await page.waitForFunction(({ filter, selected }) =>
-        new URLSearchParams(location.hash.split('?')[1]).get(filter) === selected, { filter, selected });
+        JSON.stringify(new URLSearchParams(location.hash.split('?')[1]).getAll(filter)) ===
+        JSON.stringify(selected ? [selected] : []), { filter, selected });
       assert.equal(new URLSearchParams(hash(page).split('?')[1]).get('y'), null);
       const bar = page.getByRole('search', { name: 'Catalog filters' });
       assert.equal(await bar.locator('.chip').count(), 0);
@@ -4319,12 +4328,12 @@ test('a saved VIDEO selection can be narrowed to a recorded video extension', as
   await total(page, '132');
 });
 
-test('Media searches every shoot, combines it with a video format and clears just the shoot', async t => {
+test('Media pages and searches shoots, combines them with a video format and clears just the shoots', async t => {
   const page = await start(t, '#/overview?sample=1');
   await total(page, '3,415');
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const picker = page.getByRole('dialog', { name: 'Media filter' });
-  const shoots = picker.getByRole('radiogroup', { name: 'Shoots / Folders', exact: true });
+  const shoots = picker.getByRole('group', { name: 'Shoots / Folders', exact: true });
   const disclosure = button(picker, 'Shoots / Folders');
   await button(bar, 'Media: Photos only').click();
   await picker.getByRole('radio', { name: /^Videos only/ }).check();
@@ -4335,41 +4344,50 @@ test('Media searches every shoot, combines it with a video format and clears jus
   assert.equal(await more.count(), 0);
   await disclosure.press('Enter');
   await more.waitFor();
-  const shown = await shoots.getByRole('radio').count();
+  const shown = await shoots.getByRole('checkbox').count();
+  assert.equal(shown, 20);
+  const firstRow = shoots.locator('.sfd-option-row').filter({ has: page.getByRole('checkbox') }).first();
+  const firstName = await firstRow.locator('.sfd-option-label').innerText();
+  const firstCount = await firstRow.locator('.sfd-count').innerText();
+  await firstRow.getByRole('checkbox').check();
+  await picker.getByText(firstCount + ' matching', { exact: true }).waitFor();
   await more.click();
-  assert.ok(await shoots.getByRole('radio').count() > shown);
-  const choice = shoots.getByRole('radio', { name: '2026.12 Munich 1', exact: true });
+  assert.ok(await shoots.getByRole('checkbox').count() > shown);
+  const choice = shoots.getByRole('checkbox', { name: '2026.12 Munich 1', exact: true });
   assert.equal(await choice.count(), 0);
   await disclosure.press('Space');
   await disclosure.and(page.locator(':focus[aria-expanded="false"]')).waitFor();
   await more.waitFor({ state: 'hidden' });
   await picker.getByRole('textbox').fill('2026.12 Munich');
   await choice.check();
-  await picker.getByText('1 matching', { exact: true }).waitFor();
+  const unionCount = (Number(firstCount.replaceAll(',', '')) + 1).toLocaleString('en-US');
+  await picker.getByText(unionCount + ' matching', { exact: true }).waitFor();
   await button(picker, 'Clear search').click();
   assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
   await choice.waitFor({ state: 'hidden' });
   await button(picker, 'Apply').click();
-  await total(page, '1');
+  await total(page, unionCount);
   const parameters = () => new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(parameters().get('file'), 'MP4');
-  assert.equal(parameters().get('shoot'), '2026.12 Munich');
+  const selectedNames = [firstName, '2026.12 Munich'].sort();
+  assert.deepEqual(parameters().getAll('shoot'), selectedNames);
   assert.equal(await bar.locator('.chip').count(), 0);
   await page.reload();
-  await total(page, '1');
-  await button(bar, 'Media: Videos only · MP4 · Shoot: 2026.12 Munich').click();
+  await total(page, unionCount);
+  await button(bar, `Media: Videos only · MP4 · 2 shoots: ${selectedNames[0]}`).click();
   await disclosure.and(page.locator('[aria-expanded="false"]')).waitFor();
   await disclosure.press('Enter');
   assert.ok(await choice.isChecked());
-  assert.equal(await shoots.getByRole('radio').count(), shown);
-  await shoots.getByRole('radio', { name: 'All shoots / folders' }).check();
+  assert.ok(await countedCheckbox(shoots, firstName).isChecked());
+  assert.equal(await shoots.getByRole('checkbox').count(), shown + 1);
+  await button(shoots, 'All shoots / folders').click();
   await button(picker, 'Apply').click();
   await total(page, '132');
   await button(bar, 'Media: Videos only · MP4').waitFor();
   assert.equal(parameters().has('shoot'), false);
 });
 
-test('Ratings & Tags combines a keyword and collection and restores a missing value', async t => {
+test('Ratings & Tags combines several keywords with a collection and restores a missing value', async t => {
   const page = await start(t, '?perf=1#/overview?sample=1&kw=MissingKeyword');
   await total(page, '0');
   const tagQueries = () => page.evaluate(() => window.__lrstatPerf.getReport().queries
@@ -4378,24 +4396,26 @@ test('Ratings & Tags combines a keyword and collection and restores a missing va
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
   await button(bar, 'Ratings & Tags: Keyword: MissingKeyword').click();
-  await picker.getByRole('radio', { name: 'MissingKeyword (unavailable) 0', exact: true, checked: true }).waitFor();
+  const missing = picker.getByRole('checkbox', { name: 'MissingKeyword (unavailable) 0', exact: true, checked: true });
+  await missing.waitFor();
   const search = picker.getByRole('textbox');
   await search.fill('golden hour');
-  await picker.getByRole('radio', { name: 'golden hour 342', exact: true }).check();
+  await picker.getByRole('checkbox', { name: 'golden hour 342', exact: true }).check();
   await search.fill('Travel Highlights');
   await picker.getByRole('radio', { name: 'Travel Highlights', exact: true }).check();
   await picker.getByText('12 matching', { exact: true }).waitFor();
   await button(picker, 'Apply').click();
   await total(page, '12');
   assert.deepEqual((await tagQueries()).sort(), ['filterOpts:collections', 'filterOpts:keywords']);
-  const applied = button(bar, 'Ratings & Tags: Keyword: golden hour · Collection: Travel Highlights');
+  const applied = button(bar, 'Ratings & Tags: 2 keywords: MissingKeyword · Collection: Travel Highlights');
   await applied.waitFor();
   assert.equal(await bar.locator('.chip').count(), 0);
   const params = new URLSearchParams(hash(page).split('?')[1]);
-  assert.equal(params.get('kw'), 'golden hour');
+  assert.deepEqual(params.getAll('kw'), ['MissingKeyword', 'golden hour']);
   assert.equal(params.get('col'), 'Travel Highlights');
   await applied.click();
-  await picker.getByRole('radio', { name: 'All keywords' }).check();
+  await missing.waitFor();
+  await button(picker, 'All keywords').click();
   await button(picker, 'Apply').click();
   await total(page, '132');
   await button(bar, 'Ratings & Tags: Collection: Travel Highlights').waitFor();
@@ -4406,8 +4426,8 @@ test('Ratings & Tags combines a keyword and collection and restores a missing va
   assert.equal(hash(page), '#/overview?sample=1');
 });
 
-test('a failed tag lookup keeps ratings and the current keyword editable and retries on reopen', async t => {
-  const page = await start(t, '#/overview?sample=1&kw=golden+hour');
+test('a failed tag lookup keeps ratings and the current keywords editable and retries on reopen', async t => {
+  const page = await start(t, '#/overview?sample=1&kw=MissingKeyword&kw=golden+hour');
   await total(page, '342');
   await page.evaluate(async () => {
     const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
@@ -4418,15 +4438,16 @@ test('a failed tag lookup keeps ratings and the current keyword editable and ret
     };
   });
   const picker = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
-  await button(page, 'Ratings & Tags: Keyword: golden hour').click();
+  await button(page, 'Ratings & Tags: 2 keywords: MissingKeyword').click();
   await picker.getByText('Could not load keywords and collections.', { exact: false }).waitFor();
-  await picker.getByRole('radio', { name: 'golden hour', exact: true, checked: true }).waitFor();
+  await picker.getByRole('checkbox', { name: 'golden hour', exact: true, checked: true }).waitFor();
+  await picker.getByRole('checkbox', { name: 'MissingKeyword', exact: true, checked: true }).waitFor();
   await picker.getByRole('checkbox', { name: /^5 ★/ }).check();
   await button(picker, 'Apply').click();
-  const trigger = button(page, 'Ratings & Tags: 5 ★ · Keyword: golden hour');
+  const trigger = button(page, 'Ratings & Tags: 5 ★ · 2 keywords: MissingKeyword');
   await trigger.click();
   await picker.getByRole('radiogroup', { name: 'Collections' }).waitFor();
-  await picker.getByRole('radio', { name: 'All keywords' }).check();
+  await button(picker, 'All keywords').click();
   await button(picker, 'Apply').click();
   await button(page, 'Ratings & Tags: 5 ★').waitFor();
   assert.equal(hash(page), '#/overview?sample=1&r=5');

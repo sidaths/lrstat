@@ -13,7 +13,7 @@ export interface MediaFacetRow {
 
 type MediaSelection = Pick<GlobalFilters,
   'media' | 'excludeInvalidDates' | 'excludeVirtualCopies' | 'includeSuspectedClockResets'
-  | 'fileFormats' | 'fileFormatsMatchNone' | 'shootName'
+  | 'fileFormats' | 'fileFormatsMatchNone' | 'shootNames'
 >;
 
 function sortedOptions(counts: Map<string, number>) {
@@ -25,6 +25,7 @@ export function deriveMediaCounts(
   rows: readonly MediaFacetRow[], filters: MediaSelection, keepVideoAggregate = false,
 ) {
   const selectedFormats = new Set(filters.fileFormats);
+  const selectedShoots = new Set(filters.shootNames);
   const allVideosSelected = selectedFormats.delete(ALL_VIDEO_FORMATS);
   const shootCounts = new Map<string, number>();
   const formatCounts = new Map<string, number>();
@@ -44,7 +45,7 @@ export function deriveMediaCounts(
     const matchesValidDatePolicy = row.dateValid && (!row.clockReset || filters.includeSuspectedClockResets);
     const matchesDatePolicy = !filters.excludeInvalidDates || matchesValidDatePolicy;
 
-    const matchesShoot = !filters.shootName || filters.shootName === row.shootName;
+    const matchesShoot = selectedShoots.size === 0 || selectedShoots.has(row.shootName);
     const matchesFormat = !filters.fileFormatsMatchNone && (
       filters.fileFormats.length === 0 || selectedFormats.has(row.format) ||
       (allVideosSelected && row.isVideo)

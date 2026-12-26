@@ -115,14 +115,30 @@ it('encodes punctuation inside list atoms and preserves personal labels exactly'
   const state = createNavigation();
   const lens = 'RF 50mm, v2 + 1/2 & #=100% 🇮🇸';
   Object.assign(state.filters, {
-    lenses: [lens], cameraBrands: ['One', 'Two'], shootName: 'A+B, C?',
-    collection: 'a=b', keyword: '夜 %2C', excludedCameras: ["A's"], excludedLenses: ['v3'],
+    lenses: [lens], cameraBrands: ['One', 'Two'], shootNames: ['A+B, C?'],
+    collection: 'a=b', keywords: ['夜 %2C'], excludedCameras: ["A's"], excludedLenses: ['v3'],
   });
   const hash = formatHash(state);
   expect(hash).toContain('RF+50mm%2C+v2+%2B+1%2F2+%26+%23%3D100%25');
   expect(hash).toContain('lens.exclude=v3');
   expect(new URL('https://lrstat.com/' + hash).hash).toBe(hash);
   expect(roundTrip(hash)).toEqual(state);
+});
+
+it('round-trips repeated keywords and shoots without splitting legacy names on commas', () => {
+  const { state: { filters }, warning } = parseUrlState(
+    '#/travel?kw=A,+B&kw=A%2C+B&kw=O%27Brien%7C+Night&shoot=X%2BY&shoot=%22Park%2C+North%22&col=Print',
+  );
+  expect(warning).toBe(false);
+  expect(filters).toMatchObject({
+    keywords: ['A, B', "O'Brien| Night"], shootNames: ['"Park, North"', 'X+Y'], collection: 'Print',
+  });
+  expect(readSelectionFilters(filterKey(filters))).toEqual(filters);
+  expect(filterKey(filters)).toBe("kw=A%2C+B&kw=O'Brien%7C+Night&col=Print&shoot=%22Park%2C+North%22&shoot=X%2BY");
+  expect(readSelectionFilters('kw=A,+B&shoot=West,East')).toMatchObject({
+    keywords: ['A, B'], shootNames: ['West,East'],
+  });
+  expect(readSelectionFilters('kw=Known&kw=%00')).toBeNull();
 });
 
 it('retains population switches, mixed gear, selections and explicit none', () => {

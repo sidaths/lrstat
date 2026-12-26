@@ -319,9 +319,9 @@ describe('analytics on a small catalog', () => {
     [{ media: 'videos', cameraBrands: ['Canon'], excludeVirtualCopies: false }, 2],
     [{ yearFrom: 2022, yearTo: 2023, cameras: ['Nikon Z 6'] }, 4],
     [{ ratings: [3, 4], picks: ['picked', 'unflagged'] }, 4],
-    [{ keyword: 'Travel' }, 4],
+    [{ keywords: ['Travel'] }, 4],
     [{ collection: 'Portfolio' }, 4],
-    [{ keyword: 'Travel', collection: 'Portfolio' }, 2],
+    [{ keywords: ['Travel'], collection: 'Portfolio' }, 2],
     [{ camerasMatchNone: true }, 0],
   ])('agrees across preview, Overview, Develop and Travel for %j', async (changes, total) => {
     const filters = { ...defaults, ...changes };
@@ -356,18 +356,25 @@ describe('analytics on a small catalog', () => {
     });
     const catalog = await openAnalyticsCatalog(encoder.finish());
     try {
-      const filters = { ...defaults, keyword: 'Travel', collection: 'Print', ratings: [5] };
+      const filters = { ...defaults, keywords: ['Travel'], collection: 'Print', ratings: [5] };
       const options = await catalog.engine.queryTagOptions(filters);
       expect(options.keywords).toEqual([
         { value: 'Other', count: 2 }, { value: 'Travel', count: 1 }, { value: 'Unused', count: 0 },
       ]);
       expect(options.collections).toEqual([{ value: 'Draft', count: 1 }, { value: 'Print', count: 1 }]);
       expect(await catalog.engine.queryFilterCount(filters)).toBe(1);
-      const changed = await catalog.engine.queryTagOptions({ ...filters, keyword: 'Other' });
+      const union = { ...filters, keywords: ['Other', 'Travel', 'Missing'] };
+      const changed = await catalog.engine.queryTagOptions(union);
       expect(changed.keywords).toBe(options.keywords);
-      expect(changed.collections).toEqual([{ value: 'Print', count: 2 }, { value: 'Draft', count: 0 }]);
+      expect(changed.collections).toEqual([{ value: 'Print', count: 2 }, { value: 'Draft', count: 1 }]);
+      expect(await catalog.engine.queryFilterCount(union)).toBe(2);
+      expect((await catalog.engine.querySummaryKpis(union)).totalShots).toBe(2);
+      expect((await catalog.engine.queryFilterOptions(union)).mediaCounts.photos).toBe(2);
+      expect(await catalog.engine.queryFilterCount({ ...union, collection: null })).toBe(3);
+      expect(await catalog.engine.queryFilterCount({ ...union, ratings: [2] })).toBe(0);
+      expect(await catalog.engine.queryFilterCount({ ...union, keywords: ['Missing'] })).toBe(0);
       for (const { value, count } of options.keywords) {
-        expect(await catalog.engine.queryFilterCount({ ...filters, keyword: value })).toBe(count);
+        expect(await catalog.engine.queryFilterCount({ ...filters, keywords: [value] })).toBe(count);
       }
       for (const { value, count } of options.collections) {
         expect(await catalog.engine.queryFilterCount({ ...filters, collection: value })).toBe(count);
@@ -388,25 +395,29 @@ describe('analytics on a small catalog', () => {
     encoder.append({ ...video, id: 3, file_extension: 'MOV', shoot_name: 'Second' });
     encoder.append({ ...video, id: 4, file_extension: 'MP4', shoot_name: 'Second' });
     encoder.append({ ...video, id: 5, file_extension: 'MOV', shoot_name: 'Second', is_virtual_copy: true });
+    encoder.append({ ...video, id: 6, file_extension: 'MOV', shoot_name: 'Third' });
     const catalog = await openAnalyticsCatalog(encoder.finish());
     try {
-      const applied = { ...defaults, shootName: 'First' };
+      const applied = { ...defaults, shootNames: ['First'] };
       const { mediaFacetRows } = await catalog.engine.queryFilterOptions(applied);
       const draft = {
         ...applied, media: 'videos' as const, fileFormats: ['MOV'],
-        shootName: 'Second', excludeVirtualCopies: false,
+        shootNames: ['First', 'Second', 'Missing'], excludeVirtualCopies: false,
       };
       const counts = deriveMediaCounts(mediaFacetRows, draft);
-      expect(counts.shoots).toEqual([{ value: 'Second', count: 2 }, { value: 'First', count: 1 }]);
+      expect(counts.shoots).toEqual([
+        { value: 'Second', count: 2 }, { value: 'First', count: 1 }, { value: 'Third', count: 1 },
+      ]);
       expect(counts.fileFormats).toEqual([
-        { value: 'MOV', count: 2 }, { value: 'MP4', count: 1 }, { value: 'RAW', count: 0 },
+        { value: 'MOV', count: 3 }, { value: 'MP4', count: 1 }, { value: 'RAW', count: 0 },
       ]);
       expect(counts.virtualCopyCount).toBe(1);
-      expect(counts.mediaCounts.videos).toBe(await catalog.engine.queryFilterCount(draft));
+      expect(counts.mediaCounts.videos).toBe(3);
+      expect(await catalog.engine.queryFilterCount(draft)).toBe(3);
       expect((await catalog.engine.queryFilterOptions(draft)).mediaFacetRows).toBe(mediaFacetRows);
       const legacy = deriveMediaCounts(mediaFacetRows, { ...draft, fileFormats: ['VIDEO'] });
-      expect(legacy.fileFormats).toContainEqual({ value: 'VIDEO', count: 3 });
-      expect(legacy.mediaCounts.videos).toBe(3);
+      expect(legacy.fileFormats).toContainEqual({ value: 'VIDEO', count: 4 });
+      expect(legacy.mediaCounts.videos).toBe(4);
     } finally {
       catalog.close();
     }
@@ -538,7 +549,7 @@ describe('analytics on a small catalog', () => {
     [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4, 1, 0, 1, 2],
     [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4, 1, 0, 2, 1],
     [{ colorLabels: ['Red'] }, 0, 1, 1, 0, 0, 0, 0],
-    [{ keyword: 'Travel' }, 4, 0, 4, 2, 0, 4, 2],
+    [{ keywords: ['Travel'] }, 4, 0, 4, 2, 0, 4, 2],
     [{ collection: 'Portfolio' }, 4, 0, 4, 2, 0, 2, 4],
     [{ picks: ['rejected'] }, 2, 1, 3, 0, 2, 0, 0],
     [{ media: 'videos' }, 1, 1, 2, 0, 0, 0, 0],

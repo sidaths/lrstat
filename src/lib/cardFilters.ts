@@ -18,10 +18,10 @@ export const CARD_FILTER_GROUPS = {
     'shutterBuckets', 'shutterBucketsMatchNone'],
   locations: ['countries', 'countriesMatchNone', 'cities', 'citiesMatchNone', 'locationBounds', 'gps', 'includeOfflineGps'],
   ratings: ['minRating', 'ratings', 'ratingsMatchNone', 'pick', 'picks', 'picksMatchNone',
-    'colorLabels', 'colorLabelsMatchNone', 'keyword', 'collection'],
+    'colorLabels', 'colorLabelsMatchNone', 'keywords', 'collection'],
   edits: ['editStatus', 'editFeatures', 'editFeaturesMatchNone', 'developKpis', 'onlyHdr', 'onlyBw'],
   media: ['media', 'fileFormats', 'fileFormatsMatchNone', 'excludeVirtualCopies', 'excludeInvalidDates',
-    'includeSuspectedClockResets', 'shootName'],
+    'includeSuspectedClockResets', 'shootNames'],
 } satisfies Record<string, (keyof GlobalFilters)[]>;
 
 export type CardFilterGroup = keyof typeof CARD_FILTER_GROUPS;

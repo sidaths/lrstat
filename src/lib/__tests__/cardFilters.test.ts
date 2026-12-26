@@ -66,10 +66,15 @@ it('preserves a complete fixed Edits group with Develop tile constraints', () =>
 it('restores fixed and live cards without widening invalid selections', () => {
   const board = workspaceWithLegacyDashboard();
   const [fixed] = board.dashboards[0].charts;
-  fixed.fixedFilterKey = 'cbrand=Canon&bbox=-5,12,178,-176';
+  fixed.fixedFilterKey = 'cbrand=Canon&bbox=-5,12,178,-176&kw=Night%2C+Sky&kw=Travel&shoot=Home&shoot=Work';
   const fresh = createDefaultWorkspace();
   expect(parseWorkspaceImport(JSON.stringify(board), fresh)).toEqual(board);
   expect(restoreWorkspace(board)).toEqual(board);
+  const scope = readCardFilters(fixed.fixedFilterKey);
+  expect(resolveCardFilters({ ...createDefaultFilters(), keywords: ['Street'], shootNames: ['Beach'] }, scope))
+    .toMatchObject({ keywords: ['Night, Sky', 'Travel'], shootNames: ['Home', 'Work'] });
+  expect(canCrossFilterCard(scope, { keywords: ['Street'] })).toBe(false);
+  expect(canCrossFilterCard(scope, { shootNames: ['Beach'] })).toBe(false);
 
   for (const key of ['cbrand=Canon&future=Sony', '', null]) {
     const broken = JSON.parse(JSON.stringify(board));

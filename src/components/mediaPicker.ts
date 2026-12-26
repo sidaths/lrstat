@@ -6,7 +6,7 @@ import type { FilterOptions } from '../lib/duckdbEngine';
 import { deriveMediaCounts } from '../lib/mediaFacets';
 import { ALL_VIDEO_FORMATS, canFilterClockResets } from '../lib/catalogFilters';
 import type { GlobalFilters, MediaFilter } from '../types/photo';
-import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
+import { catalogCheckboxSection, catalogSelectionSummary } from './catalogSections';
 
 const mediaLabels: Record<MediaFilter, string> = {
   photos: 'Photos only', all: 'Photos + Videos', videos: 'Videos only',
@@ -16,7 +16,7 @@ function formatLabel(value: string) {
   return value === ALL_VIDEO_FORMATS ? 'All video formats' : value;
 }
 
-export function mediaSummary(filters: GlobalFilters) {
+export function mediaSummary(filters: GlobalFilters, compact = false) {
   const parts = [];
   if (filters.media !== 'photos' || !filters.excludeVirtualCopies) parts.push(mediaLabels[filters.media]);
   if (!filters.excludeVirtualCopies) parts.push('Virtual copies');
@@ -25,7 +25,7 @@ export function mediaSummary(filters: GlobalFilters) {
   if (filters.fileFormatsMatchNone) parts.push('No formats (0)');
   else if (filters.fileFormats.length === 1) parts.push(formatLabel(filters.fileFormats[0]));
   else if (filters.fileFormats.length > 1) parts.push(`${filters.fileFormats.length} formats`);
-  if (filters.shootName) parts.push(`Shoot: ${filters.shootName}`);
+  if (filters.shootNames.length) parts.push(catalogSelectionSummary(filters.shootNames, 'Shoot', compact));
   return parts.join(' · ') || mediaLabels.photos;
 }
 
@@ -36,7 +36,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     invalidDates: { kind: 'toggle', checked: !filters.excludeInvalidDates },
     clockResets: { kind: 'toggle', checked: filters.includeSuspectedClockResets },
     formats: checkboxValue(filters.fileFormats, filters.fileFormatsMatchNone),
-    shoots: { kind: 'radio', value: filters.shootName ?? '' },
+    shoots: checkboxValue(filters.shootNames, false),
   };
 
   function readDraft(draft: FilterDropdownValue): GlobalFilters {
@@ -50,7 +50,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
       includeSuspectedClockResets: clockResets?.kind === 'toggle' && clockResets.checked,
       fileFormats: selected,
       fileFormatsMatchNone: matchNone,
-      shootName: resolveCatalogRadio(draft.shoots),
+      shootNames: resolveCheckbox(draft.shoots).selected,
     };
   }
 
@@ -92,8 +92,8 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
         value, label: formatLabel(value), count: countsReady ? count : undefined,
       })),
     });
-    if (counts.shoots.length || filters.shootName || next.shootName) {
-      sections.push(catalogRadioSection('shoots', 'Shoots / Folders', counts.shoots, countsReady));
+    if (counts.shoots.length || filters.shootNames.length || next.shootNames.length) {
+      sections.push(catalogCheckboxSection('shoots', 'Shoots / Folders', counts.shoots, countsReady));
     }
     return sections;
   }
@@ -125,5 +125,5 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     };
   }
 
-  return { value, sections: sectionsFor(filters, options), summary: mediaSummary(filters), apply, deriveDraft };
+  return { value, sections: sectionsFor(filters, options), summary: mediaSummary(filters, true), apply, deriveDraft };
 }

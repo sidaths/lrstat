@@ -157,9 +157,9 @@ export interface GlobalFilters {
   isoBucketsMatchNone: boolean;
   shutterBuckets: string[];
   shutterBucketsMatchNone: boolean;
-  keyword: string | null;
+  keywords: string[];
   collection: string | null;
-  shootName: string | null;
+  shootNames: string[];
 }
 
 export type ChartKind =

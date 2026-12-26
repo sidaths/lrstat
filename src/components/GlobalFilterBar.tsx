@@ -27,7 +27,7 @@ import type {
 } from '../types/photo';
 import { ExposureFilter, exposureSummary } from './ExposureFilter';
 import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
-import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
+import { catalogCheckboxSection, catalogRadioSection, resolveCatalogRadio } from './catalogSections';
 import { editPicker } from './editPicker';
 import { mediaPicker } from './mediaPicker';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
@@ -49,10 +49,6 @@ interface GlobalFilterBarProps {
 }
 
 const STAR_VALUES = [5, 4, 3, 2, 1, 0] as const;
-const TAG_FIELDS = [
-  { id: 'keywords', label: 'Keywords' },
-  { id: 'collections', label: 'Collections' },
-] as const;
 
 function gearPicker(
   gear: 'camera' | 'lens',
@@ -666,7 +662,8 @@ export function GlobalFilterBar({
   // Inline reset and the active summary work before opening the picker.
   const ratingSections = [
     ...ratingCheckboxes,
-    ...TAG_FIELDS.map(({ id, label }) => catalogRadioSection(id, label, [], false)),
+    catalogCheckboxSection('keywords', 'Keywords', [], false),
+    catalogRadioSection('collections', 'Collections', [], false),
   ];
 
   const ratingValue = useMemo<FilterDropdownValue>(() => {
@@ -679,7 +676,7 @@ export function GlobalFilterBar({
     const res: FilterDropdownValue = {
       stars: checkboxValue(ratings.map(String), ratingsMatchNone),
       flags: checkboxValue(picks, filters.picksMatchNone),
-      keywords: { kind: 'radio', value: filters.keyword ?? '' },
+      keywords: checkboxValue(filters.keywords, false),
       collections: { kind: 'radio', value: filters.collection ?? '' },
     };
     if (showColors) {
@@ -690,7 +687,7 @@ export function GlobalFilterBar({
     filters.collection,
     filters.colorLabels,
     filters.colorLabelsMatchNone,
-    filters.keyword,
+    filters.keywords,
     filters.minRating,
     filters.pick,
     filters.picks,
@@ -711,11 +708,17 @@ export function GlobalFilterBar({
           ? section
           : { ...section, options: section.options.map(opt => ({ ...opt, count: undefined })) }
       );
-      for (const { id, label } of TAG_FIELDS) {
-        const selected = resolveCatalogRadio(ratingValue[id]);
-        if (!tags?.[id].length && !selected) continue;
-        const choices = tags?.[id] ?? (selected ? [{ value: selected }] : []);
-        sections.push(catalogRadioSection(id, label, choices, sectionCountsCurrent({ id }, draft, ratingValue)));
+      if (tags?.keywords.length || filters.keywords.length) {
+        sections.push(catalogCheckboxSection(
+          'keywords', 'Keywords', tags?.keywords ?? filters.keywords.map(value => ({ value })),
+          sectionCountsCurrent({ id: 'keywords' }, draft, ratingValue),
+        ));
+      }
+      if (tags?.collections.length || filters.collection) {
+        sections.push(catalogRadioSection(
+          'collections', 'Collections', tags?.collections ?? (filters.collection ? [{ value: filters.collection }] : []),
+          sectionCountsCurrent({ id: 'collections' }, draft, ratingValue),
+        ));
       }
       return {
         sections,
@@ -743,12 +746,12 @@ export function GlobalFilterBar({
       picksMatchNone: flags.matchNone,
       colorLabels,
       colorLabelsMatchNone,
-      keyword: resolveCatalogRadio(draft.keywords),
+      keywords: resolveCheckbox(draft.keywords).selected,
       collection: resolveCatalogRadio(draft.collections),
     };
   };
 
-  const ratingSummary = describeRating(filters);
+  const ratingSummary = describeRating(filters, true);
 
   const edits = useMemo(
     () => editPicker(filters, options.editCounts, countsStatus === 'ready'),

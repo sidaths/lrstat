@@ -244,7 +244,9 @@ export function TravelDashboard({
         option={shoots.option}
         barFilter={{
           canSelect: name => Boolean(name),
-          select: name => onCrossFilter({ shootName: filters.shootName === name ? null : name }),
+          select: name => onCrossFilter({
+            shootNames: filters.shootNames.length === 1 && filters.shootNames[0] === name ? [] : [name],
+          }),
         }}
         onOpenInExplorer={() => onOpenInExplorer(TOP_SHOOTS_CONFIG)}
         onAddToDashboard={onAddToDashboard?.(TOP_SHOOTS_CONFIG)}
