@@ -1498,6 +1498,19 @@ export class DuckDbEngine {
     return { keywords, collections };
   }
 
+  async queryCityOptions(filters: GlobalFilters): Promise<{ value: string; count: number }[]> {
+    if (!this.hasData) return [];
+    const baseScope = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
+    const condition = buildFacetCondition(filters, { cities: [], citiesMatchNone: false });
+    const rows = await this.facetRows<{ value: string; count: number }>(
+      `SELECT city AS value, COUNT(*) FILTER (WHERE ${condition}) AS count
+       FROM photos_clean WHERE ${baseScope} AND city <> ''
+       GROUP BY city ORDER BY count DESC, value ASC`,
+      'filterOpts:cities',
+    );
+    return rows.map(({ value, count }) => ({ value, count: Number(count) }));
+  }
+
   async queryFilterOptions(
     filters: GlobalFilters = createDefaultFilters()
   ): Promise<FilterOptions> {

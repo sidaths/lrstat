@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+
+let server, browser, origin;
+before(async () => {
+  server = await createServer({
+    cacheDir: 'node_modules/.vite-tests/location-develop-filters',
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+  });
+  await server.listen();
+  origin = new URL(server.resolvedUrls.local[0]).origin;
+  browser = await chromium.launch({ channel: 'chrome' });
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function openSample(t, path, { perf = false, ...options } = {}) {
+  const context = await browser.newContext({
+    locale: 'en-US',
+    serviceWorkers: 'block',
+    viewport: { width: 1320, height: 960 },
+    ...options,
+  });
+  const errors = [];
+  t.after(async () => {
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin + (perf ? '/?perf=1' : '/') + '#/' + path);
+  return page;
+}
+
+test('searching a collapsed Cities group on mobile applies a shareable filter within the country', async t => {
+  const page = await openSample(t, 'overview?sample=1&country=Japan', {
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
+  const trigger = page.locator('[data-filter-id="location"] .sfd-trigger');
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Locations filter' });
+  const countries = dialog.getByRole('group', { name: 'Countries', exact: true });
+  const cities = dialog.getByRole('group', { name: 'Cities', exact: true });
+  const cityDisclosure = cities.getByRole('button', { name: 'Cities', exact: true });
+  const paris = cities.getByRole('checkbox', { name: 'Paris 0', exact: true });
+  const tokyo = cities.getByRole('checkbox', { name: /^Tokyo\b/ });
+  // Japan's two matching cities fit without expanding the hidden zero-match rows.
+  await tokyo.waitFor();
+  assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await countries.getByRole('button', { name: 'Countries' }).getAttribute('aria-expanded'), 'false');
+  await cities.getByRole('button', { name: /^Show \d+ with 0 matches$/ }).tap();
+  await paris.waitFor();
+  await cities.getByRole('button', { name: /^Hide \d+ with 0 matches$/ }).tap();
+  await paris.waitFor({ state: 'hidden' });
+  await cityDisclosure.tap();
+  await tokyo.waitFor({ state: 'hidden' });
+
+  const search = dialog.getByRole('textbox', { name: 'Search locations options' });
+  await search.fill('Paris');
+  await paris.waitFor();
+  await cityDisclosure.waitFor({ state: 'hidden' });
+  await search.press('Escape');
+  assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'false');
+  await paris.waitFor({ state: 'hidden' });
+
+  await search.fill('Tokyo');
+  await tokyo.check();
+  await dialog.getByRole('button', { name: 'Clear search' }).tap();
+  assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'false');
+  await cityDisclosure.getByText('Tokyo', { exact: true }).waitFor();
+  const status = dialog.locator('.sfd-footer-meta').filter({ hasText: /^\d+ matching$/ });
+  await status.waitFor();
+  const count = (await status.textContent()).split(' ')[0];
+  assert.ok(Number(count) > 0 && Number(count) < 418);
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.waitForURL(url => url.hash.endsWith('country=Japan&city=Tokyo'));
+  await page.reload();
+  await page.locator('.kpi-value').first().filter({ hasText: new RegExp(`^${count}$`) }).waitFor();
+  assert.match(await trigger.textContent(), /Tokyo/);
+  await trigger.click();
+  await search.fill('Tokyo');
+  await tokyo.uncheck();
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.waitForURL(url => url.hash.endsWith('country=Japan'));
+  await page.locator('.kpi-value').first().filter({ hasText: /^418$/ }).waitFor();
+
+  await page.goto(origin + '/#/overview?sample=1&country=Japan&city=Missing+city');
+  await page.locator('.kpi-value').first().filter({ hasText: /^0$/ }).waitFor();
+  await trigger.click();
+  await dialog.getByRole('checkbox', { name: /Missing city \(unavailable\)/ }).press('Space');
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.locator('.kpi-value').first().filter({ hasText: /^418$/ }).waitFor();
+});
+
+test('desktop Locations opens small groups and keeps large country and city lists collapsed', async t => {
+  const page = await openSample(t, 'overview?sample=1', { perf: true });
+  await page.locator('.kpi-value').first().filter({ hasText: /^3,415$/ }).waitFor();
+  const cityQueries = () => page.evaluate(() => window.__lrstatPerf.getReport().queries
+    .filter(query => query.name === 'filterOpts:cities').length);
+  assert.equal(await cityQueries(), 0);
+
+  const trigger = page.locator('[data-filter-id="location"] .sfd-trigger');
+  const dialog = page.getByRole('dialog', { name: 'Locations filter' });
+  const countries = dialog.getByRole('group', { name: 'Countries', exact: true });
+  const cities = dialog.getByRole('group', { name: 'Cities', exact: true });
+  const countryDisclosure = countries.getByRole('button', { name: 'Countries', exact: true });
+  const cityDisclosure = cities.getByRole('button', { name: 'Cities', exact: true });
+  const gpsDisclosure = dialog.getByRole('button', { name: 'GPS Coordinates', exact: true });
+  const gps = dialog.getByRole('radio', { name: /^Any GPS status/ });
+  const offlineDisclosure = dialog.getByRole('button', { name: 'Offline Lookup', exact: true });
+  const offline = dialog.getByRole('checkbox', { name: /^Include offline GPS countries/ });
+  const search = dialog.getByRole('textbox', { name: 'Search locations options' });
+  await trigger.press('Enter');
+  await cities.waitFor();
+  const body = await dialog.locator('.sfd-body').boundingBox();
+  for (const disclosure of [countryDisclosure, cityDisclosure]) {
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+    const bounds = await disclosure.boundingBox();
+    assert.ok(bounds.y >= body.y && bounds.y + bounds.height <= body.y + body.height);
+  }
+  assert.equal(await countries.getByRole('checkbox').count(), 0);
+  assert.equal(await cities.getByRole('checkbox').count(), 0);
+  assert.equal(await gpsDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.ok(await gps.isChecked());
+  assert.equal(await offlineDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.ok(await offline.isChecked());
+
+  await search.press('Tab');
+  await countryDisclosure.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Space');
+  assert.equal(await countryDisclosure.getAttribute('aria-expanded'), 'true');
+  // The sample has 22 named countries, plus an Unknown bucket.
+  const namedCountries = countries.getByRole('checkbox', { name: /^(?!Unknown\b)/ });
+  assert.equal(await namedCountries.count(), 22);
+  await cityDisclosure.press('Space');
+  assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await countryDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await cities.getByRole('checkbox').count(), 20);
+  await cities.getByRole('button', { name: 'Show more cities' }).press('Enter');
+  assert.equal(await cities.getByRole('checkbox').count(), 26);
+  await countryDisclosure.press('Space');
+  await search.fill('Mexico');
+  await countries.getByRole('checkbox', { name: /^Mexico\b/ }).waitFor();
+  await cities.getByRole('checkbox', { name: /^Mexico City\b/ }).waitFor();
+  await search.press('Enter');
+  assert.ok(await dialog.isVisible());
+  await search.press('Escape');
+  assert.equal(await countryDisclosure.getAttribute('aria-expanded'), 'false');
+  assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'true');
+
+  await gpsDisclosure.press('Enter');
+  await gps.waitFor({ state: 'hidden' });
+  await offlineDisclosure.press('Enter');
+  await offline.waitFor({ state: 'hidden' });
+  await search.fill('Offline Lookup');
+  await offlineDisclosure.waitFor({ state: 'hidden' });
+  assert.ok(await offline.isChecked());
+  await search.press('Escape');
+  assert.equal(await offlineDisclosure.getAttribute('aria-expanded'), 'false');
+  assert.equal(await gpsDisclosure.getAttribute('aria-expanded'), 'false');
+  await offline.waitFor({ state: 'hidden' });
+  await offlineDisclosure.press('Space');
+  assert.ok(await offline.isChecked());
+  assert.equal(await cityQueries(), 1);
+});

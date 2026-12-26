@@ -74,6 +74,7 @@ it('shows each global filter in one panel with one summary and a reset action', 
     },
     Locations: {
       countries: ['Japan'], countriesMatchNone: true, gps: 'with_gps', includeOfflineGps: false,
+      cities: ['Tokyo'], citiesMatchNone: true,
       locationBounds: { minLat: 1, maxLat: 2, minLon: 3, maxLon: 4 },
     },
     'Ratings & Tags': {

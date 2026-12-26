@@ -85,6 +85,15 @@ it('uses only fragments and keeps the default overview clean', () => {
     .toBe('#/gear?country=Iceland,Japan');
 });
 
+it('round-trips cities in current and saved selections, including explicit none', () => {
+  const state = roundTrip("#/travel?country=Japan&city=Ann's+Town,Tokyo%2C+JP");
+  expect(state.filters.cities).toEqual(["Ann's Town", 'Tokyo, JP']);
+  expect(readSelectionFilters(filterKey(state.filters))).toEqual(state.filters);
+  const none = roundTrip('#/travel?none=city').filters;
+  expect(none.citiesMatchNone).toBe(true);
+  expect(readSelectionFilters(filterKey(none))).toEqual(none);
+});
+
 it('keeps relative dates through URL and saved filter round trips', () => {
   const { filters } = roundTrip('#/overview?d.preset=last_12_months&country=Japan');
   expect(filters).toMatchObject({ datePreset: 'last_12_months', dateFrom: null, dateTo: null });

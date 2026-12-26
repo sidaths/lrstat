@@ -16,7 +16,7 @@ export const CARD_FILTER_GROUPS = {
     'focalLengthBucket', 'focalLength35mmBuckets', 'focalLength35mmBucketsMatchNone'],
   exposure: ['apertureBuckets', 'apertureBucketsMatchNone', 'isoBuckets', 'isoBucketsMatchNone',
     'shutterBuckets', 'shutterBucketsMatchNone'],
-  locations: ['countries', 'countriesMatchNone', 'locationBounds', 'gps', 'includeOfflineGps'],
+  locations: ['countries', 'countriesMatchNone', 'cities', 'citiesMatchNone', 'locationBounds', 'gps', 'includeOfflineGps'],
   ratings: ['minRating', 'ratings', 'ratingsMatchNone', 'pick', 'picks', 'picksMatchNone',
     'colorLabels', 'colorLabelsMatchNone', 'keyword', 'collection'],
   edits: ['editStatus', 'editFeatures', 'editFeaturesMatchNone', 'onlyHdr', 'onlyBw'],

@@ -119,6 +119,8 @@ Including virtual copies runs ten: the Media facet keeps the same rows so
 its draft can recalculate copy counts locally. Rejected queries must be
 retried. A late rejection must never evict a newer result.
 
+City options use the same SQL cache and load when Locations opens. Reopening Locations or changing only the city selection can reuse that query.
+
 On each data revision the UI can start a refresh immediately. When several
 changes arrive during a refresh on the same revision, only the last pending
 selection starts another batch. Do not delay an ordinary click with a timer.

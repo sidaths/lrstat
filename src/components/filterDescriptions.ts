@@ -82,6 +82,10 @@ export function describeLocation(filters: GlobalFilters) {
   else if (filters.countries.length === 1) parts.push(filters.countries[0]);
   else if (filters.countries.length > 1) parts.push(`${filters.countries.length} countries`);
 
+  if (filters.citiesMatchNone) parts.push('No cities (0)');
+  else if (filters.cities.length === 1) parts.push(filters.cities[0]);
+  else if (filters.cities.length > 1) parts.push(`${filters.cities.length} cities`);
+
   if (!filters.includeOfflineGps) parts.push('Excl. offline GPS');
   return parts.length > 0 ? parts.join(' · ') : 'All locations';
 }

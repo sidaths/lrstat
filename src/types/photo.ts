@@ -120,6 +120,8 @@ export interface GlobalFilters {
   lensTraitsMatchNone: boolean;
   countries: string[];
   countriesMatchNone: boolean;
+  cities: string[];
+  citiesMatchNone: boolean;
   fileFormats: string[];
   fileFormatsMatchNone: boolean;
   media: MediaFilter;

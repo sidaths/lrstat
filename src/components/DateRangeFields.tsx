@@ -14,7 +14,7 @@ type DateEditor =
   | { kind: 'entry'; before: Range; draft: Range; text: string };
 const EMPTY: Range = { kind: 'date-range', from: null, to: null };
 
-function labelFor(range: Range) {
+export function dateRangeLabel(range: Range = EMPTY) {
   if (range.years?.length) return formatDateFilter(createDateFilters({ years: range.years }));
   if (range.pending) return `${formatDateRange(range.from, range.from)} → End date`;
   const { from, to } = dateBounds(range);
@@ -86,7 +86,7 @@ export function DateRangeFields({ section, range = EMPTY, onChange, initiallyOpe
     setEditor({ kind: 'entry', before: previous, draft: previous, text: entryFor(previous) });
   }
 
-  const label = entry ? '' : labelFor(range);
+  const label = entry ? '' : dateRangeLabel(range);
   const bounds = dateBounds(range);
   const calendarStart = calendar ? dateBounds(calendar.before) : bounds;
   return (

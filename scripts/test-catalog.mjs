@@ -1603,13 +1603,14 @@ test('Develop tool colours and percentage scale persist when batches reorder too
   await echarts.dispose();
 });
 
-test('shoot and collection bars and labels both toggle the same filter', async t => {
+test('city, shoot and collection bars and labels toggle their filters', async t => {
   const page = await openApp(t, '#/travel', { viewport: { width: 390, height: 844 } });
   const longShoot = 'Winter shoot at the northern ridge & the village, first afternoon';
   const longCollection = 'Prints for the summer exhibition + festival, selected photographs';
   const count = 22;
   await selectFile(page, snapshot('Shoots and collections.lrstat', count, {
     capture_time: Array.from({ length: count }, (_, i) => `${2014 + i % 11}-01-01T12:00:00`),
+    city: Array.from({ length: count }, (_, i) => i < 11 ? 'Sample city' : 'Another city'),
     shoot_name: Array.from({ length: count }, (_, i) => i < 11 ? 'Sample shoot' : longShoot),
     collections: Array.from({ length: count }, (_, i) => [i < 11 ? 'Sample collection' : longCollection]),
     is_video: Array(count).fill(false),
@@ -1674,6 +1675,7 @@ test('shoot and collection bars and labels both toggle the same filter', async t
   }
 
   await toggle('Top Shoots / Trips', 'Sample shoot', 'shoot');
+  await toggle('Top Cities', 'Sample city', 'city');
   await toggle('Top Shoots / Trips', longShoot, 'shoot', { compressed: true });
   await page.evaluate(() => { location.hash = '#/culling'; });
   await toggle('Top Collections', 'Sample collection', 'col');
@@ -1809,6 +1811,97 @@ test('oversized Explorer plots keep the full table and CSV, including unmeasured
   await page.getByRole('button', { name: 'Show up to 24 columns', exact: true }).click();
   await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
   assert.equal((await downloadCsv()).length, 24);
+});
+
+test('Locations combines short lists and narrows a shared city name by country', async t => {
+  const page = await openApp(t, '#/overview');
+  await selectFile(page, snapshot('Shared city.lrstat', 3, {
+    country_raw: ['Canada', 'United States', 'Canada'],
+    iso_country_code: ['CA', 'US', 'CA'],
+    city: ['Springfield', 'Springfield', 'Ottawa'],
+    is_video: [false, false, false],
+    is_virtual_copy: [false, false, false],
+  }));
+  const total = page.locator('.kpi-value').first();
+  await total.filter({ hasText: /^3$/ }).waitFor();
+  const trigger = page.locator('[data-filter-id="location"] .sfd-trigger');
+  const locations = page.getByRole('dialog', { name: 'Locations filter' });
+  const countries = locations.getByRole('group', { name: 'Countries', exact: true });
+  const cities = locations.getByRole('group', { name: 'Cities', exact: true });
+  await trigger.click();
+  const canada = countries.getByRole('checkbox', { name: /^Canada\b/ });
+  await canada.waitFor();
+  const countryDisclosure = countries.getByRole('button', { name: 'Countries', exact: true });
+  const cityDisclosure = cities.getByRole('button', { name: 'Cities', exact: true });
+  assert.equal(await countryDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'true');
+  await countryDisclosure.press('Enter');
+  await canada.waitFor({ state: 'hidden' });
+  assert.equal(await cityDisclosure.getAttribute('aria-expanded'), 'true');
+  await cities.getByRole('checkbox', { name: 'Springfield 2', exact: true }).check();
+  await locations.getByText('2 matching', { exact: true }).waitFor();
+  const apply = locations.getByRole('button', { name: 'Apply', exact: true });
+  await apply.click();
+  await total.filter({ hasText: /^2$/ }).waitFor();
+  await trigger.click();
+  assert.equal(await cities.getByRole('checkbox', { name: 'Springfield 2', exact: true }).isChecked(), true);
+  await canada.check();
+  await locations.getByText('1 matching', { exact: true }).waitFor();
+  await apply.click();
+  await total.filter({ hasText: /^1$/ }).waitFor();
+  const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(params.get('city'), 'Springfield');
+  assert.equal(params.get('country'), 'Canada');
+});
+
+test('Ratings & Tags collapses large radio lists before paging and restores them after search', async t => {
+  const page = await openApp(t, '#/overview');
+  const tags = Array.from({ length: 21 }, (_, i) => String(i + 1).padStart(2, '0'));
+  await selectFile(page, snapshot('Tag groups.lrstat', tags.length, {
+    keywords: tags.map(tag => [`Keyword ${tag}`]),
+    collections: tags.map((tag, i) => [`Collection ${i === 20 ? '20' : tag}`]),
+    is_video: tags.map(() => false),
+    is_virtual_copy: tags.map(() => false),
+  }));
+  const total = page.locator('.kpi-value').first();
+  await total.filter({ hasText: /^21$/ }).waitFor();
+  await page.locator('[data-filter-id="rating"] .sfd-trigger').click();
+  const dialog = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
+  const keywords = dialog.getByRole('radiogroup', { name: 'Keywords', exact: true });
+  const collections = dialog.getByRole('radiogroup', { name: 'Collections', exact: true });
+  const keywordDisclosure = dialog.getByRole('button', { name: 'Keywords', exact: true });
+  const collectionDisclosure = dialog.getByRole('button', { name: 'Collections', exact: true });
+  const finalKeyword = keywords.getByRole('radio', { name: /^Keyword 21\b/ });
+  const more = keywords.getByRole('button', { name: 'Show more keywords', exact: true });
+  const search = dialog.getByRole('textbox', { name: 'Search ratings & tags options' });
+  await keywordDisclosure.waitFor();
+  assert.equal(await keywordDisclosure.getAttribute('aria-expanded'), 'false');
+  assert.equal(await keywords.getByRole('radio').count(), 0);
+  // The All collections shortcut does not count towards the 20-choice threshold.
+  assert.equal(await collectionDisclosure.getAttribute('aria-expanded'), 'true');
+  assert.ok(await collections.getByRole('radio', { name: 'All collections' }).isChecked());
+
+  await keywordDisclosure.press('Enter');
+  await more.waitFor();
+  assert.equal(await keywords.getByRole('radio').count(), 20);
+  await finalKeyword.waitFor({ state: 'hidden' });
+  await more.press('Enter');
+  await finalKeyword.waitFor();
+  assert.equal(await keywords.getByRole('radio').count(), 22);
+  await keywordDisclosure.press('Space');
+  await finalKeyword.waitFor({ state: 'hidden' });
+
+  await search.fill('Keyword 21');
+  await keywordDisclosure.waitFor({ state: 'hidden' });
+  await finalKeyword.check();
+  await search.press('Escape');
+  assert.equal(await keywordDisclosure.getAttribute('aria-expanded'), 'false');
+  await finalKeyword.waitFor({ state: 'hidden' });
+  await keywordDisclosure.getByText('Keyword 21', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await total.filter({ hasText: /^1$/ }).waitFor();
+  const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(params.get('kw'), 'Keyword 21');
 });
 
 test('city tables page on screen and export the full selection from any page', async t => {

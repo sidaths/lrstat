@@ -144,6 +144,13 @@ test('a partial date stops counts and keyboard Apply until explicitly cleared', 
   assert.equal(await picker.input.getAttribute('aria-invalid'), 'true');
   await picker.status('Complete or clear the date');
   assert.equal(await picker.apply.isDisabled(), true);
+  const range = picker.dialog.getByRole('button', { name: 'Date Range', exact: true });
+  await range.press('Enter');
+  await picker.input.waitFor({ state: 'hidden' });
+  assert.equal(await picker.apply.isDisabled(), true);
+  await range.press('Enter');
+  assert.equal(await picker.input.inputValue(), '2023-02-0');
+  assert.equal(await picker.input.getAttribute('aria-invalid'), 'true');
 
   await picker.search.fill('2020');
   await picker.search.press('Enter');
@@ -464,6 +471,65 @@ test('year and decade presets support click, toggle and range shortcuts', async 
   await picker.year(2024).click(shift);
   assert.equal(await picker.choose.innerText(), '2024');
   await apply('2024');
+});
+
+test('folded year and decade groups reveal search matches on a phone', async t => {
+  const page = await openSample(t, 'overview', {
+    hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 },
+  });
+  // Add historical entries to the facet so both lists exceed 20 choices.
+  // The selections below use real years and counts in the bundled catalog.
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryFilterOptions.bind(duckdbEngine);
+    duckdbEngine.queryFilterOptions = async (...args) => {
+      const options = await query(...args);
+      const historicalYears = Array.from({ length: 19 }, (_, index) => 1700 + index * 10);
+      return { ...options, years: [...historicalYears, ...options.years] };
+    };
+  });
+  await page.getByRole('button', { name: 'Try Sample Catalog', exact: true }).tap();
+  await total(page, '3,415');
+  const picker = datesPicker(page);
+  const disclosure = name => picker.dialog.getByRole('button', { name, exact: true });
+  const decade = picker.dialog.getByRole('group', { name: 'Decades' })
+    .getByRole('button', { name: '2020s', exact: true });
+  const clearSearch = picker.dialog.getByRole('button', { name: 'Clear search', exact: true });
+  await picker.trigger.tap();
+  const range = disclosure('Date Range');
+  assert.equal(await range.getAttribute('aria-expanded'), 'true');
+  await range.tap();
+  assert.equal(await range.getAttribute('aria-expanded'), 'false');
+  await range.getByText('All dates', { exact: true }).waitFor();
+  await picker.choose.waitFor({ state: 'hidden' });
+  await range.tap();
+  await picker.choose.waitFor();
+  assert.equal(await range.getAttribute('aria-expanded'), 'true');
+  await disclosure('Years').and(page.locator('[aria-expanded="false"]')).waitFor();
+  assert.equal(await disclosure('Decades').getAttribute('aria-expanded'), 'false');
+  assert.equal(await disclosure('Quick ranges').getAttribute('aria-expanded'), 'true');
+  await picker.year(2023).waitFor({ state: 'hidden' });
+  await decade.waitFor({ state: 'hidden' });
+
+  await picker.search.fill('2023');
+  await picker.year(2023).tap();
+  await picker.status('532 matching');
+  await clearSearch.tap();
+  assert.equal(await disclosure('Years').getAttribute('aria-expanded'), 'false');
+  await picker.year(2023).waitFor({ state: 'hidden' });
+  await disclosure('Years').tap();
+  assert.equal(await picker.year(2023).getAttribute('aria-pressed'), 'true');
+  await disclosure('Years').tap();
+
+  await picker.search.fill('2020s');
+  await decade.tap();
+  assert.equal(await decade.getAttribute('aria-pressed'), 'true');
+  await clearSearch.tap();
+  assert.equal(await disclosure('Decades').getAttribute('aria-expanded'), 'false');
+  await decade.waitFor({ state: 'hidden' });
+  await picker.apply.tap();
+  await waitForHash(page, '#/overview?sample=1&y=2020-2029');
+  await total(page, '3,119');
 });
 
 test('the modifier shortcut can make a sparse set spanning more than 500 years', async t => {

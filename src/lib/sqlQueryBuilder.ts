@@ -637,6 +637,7 @@ export function buildWhereClause(filters: GlobalFilters): string {
     filters.cameraMountsMatchNone ||
     filters.lensesMatchNone ||
     filters.countriesMatchNone ||
+    filters.citiesMatchNone ||
     filters.fileFormatsMatchNone ||
     filters.ratingsMatchNone ||
     filters.picksMatchNone ||
@@ -662,6 +663,9 @@ export function buildWhereClause(filters: GlobalFilters): string {
   clauses.push(...lensSpecClauses(filters));
   if (filters.countries.length > 0) {
     clauses.push(`country IN (${filters.countries.map(sqlQuote).join(', ')})`);
+  }
+  if (filters.cities.length > 0) {
+    clauses.push(`city IN (${filters.cities.map(sqlQuote).join(', ')})`);
   }
   if (filters.fileFormats.length > 0) {
     const formats = filters.fileFormats.filter(format => format !== ALL_VIDEO_FORMATS);

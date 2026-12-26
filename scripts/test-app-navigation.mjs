@@ -320,6 +320,9 @@ test('the mobile filter sheet contains focus and restores it on dismissal', asyn
   const trigger = button(page, 'Camera Models: All cameras');
   const sheet = page.getByRole('dialog', { name: 'Camera Models filter' });
   const search = sheet.getByRole('textbox', { name: 'Search camera models options' });
+  const models = sheet.getByRole('group', { name: 'Camera Models', exact: true });
+  const modelDisclosure = button(models, 'Camera Models');
+  const sony = countedCheckbox(models, 'Sony α7R III');
   const apply = sheet.getByRole('button', { name: 'Apply', exact: true });
   await trigger.press('Enter');
   await search.and(page.locator(':focus')).waitFor();
@@ -328,10 +331,23 @@ test('the mobile filter sheet contains focus and restores it on dismissal', asyn
   await apply.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await search.and(page.locator(':focus')).waitFor();
+  await sony.waitFor();
+  assert.equal(await modelDisclosure.getAttribute('aria-expanded'), 'true');
+  await modelDisclosure.press('Space');
+  await modelDisclosure.and(page.locator(':focus[aria-expanded="false"]')).waitFor();
+  await sony.waitFor({ state: 'hidden' });
   await search.fill('Sony');
+  await sony.check();
+  assert.equal(await sony.isChecked(), true);
   await page.keyboard.press('Escape');
   assert.equal(await search.inputValue(), '');
   await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await modelDisclosure.getAttribute('aria-expanded'), 'false');
+  await sony.waitFor({ state: 'hidden' });
+  await modelDisclosure.press('Enter');
+  await modelDisclosure.and(page.locator(':focus[aria-expanded="true"]')).waitFor();
+  assert.equal(await sony.isChecked(), true);
+  await search.focus();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), true);
   await search.dispatchEvent('keydown', { key: 'Escape', repeat: true });
   await sheet.waitFor();
@@ -2821,6 +2837,7 @@ test('renaming a country warns about current and saved selections and lets them 
 
   await button(page, 'Locations: Japan').click();
   const picker = page.getByRole('dialog', { name: 'Locations filter' });
+  await button(picker, 'Countries').click();
   await picker.getByRole('checkbox', { name: 'Japan (unavailable) 0', exact: true }).uncheck();
   await countedCheckbox(picker, 'Nippon').check();
   await button(picker, 'Apply').click();
@@ -4092,11 +4109,13 @@ test('selecting only one country and unchecking it restores all locations', asyn
   const all = button(picker, 'All countries');
   const apply = button(picker, 'Apply');
   await locations.click();
+  await button(picker, 'Countries').click();
   await japan.hover();
   await button(picker, 'Select only Japan').click();
   await apply.click();
   await total(page, '418');
   await button(page, 'Locations: Japan').click();
+  await button(picker, 'Countries').click();
   await japan.uncheck();
   assert.equal(await all.getAttribute('aria-pressed'), 'true');
   await picker.getByText('3,415 matching', { exact: true }).waitFor();
@@ -4104,6 +4123,54 @@ test('selecting only one country and unchecking it restores all locations', asyn
   await apply.click();
   await total(page, '3,415');
   assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('active filter groups keep their accent and selection summaries when collapsed', async t => {
+  const url = '#/overview?sample=1&country=Japan';
+  const page = await start(t, url);
+  const picker = page.getByRole('dialog', { name: 'Locations filter' });
+  const group = name => picker.getByRole('group', { name, exact: true });
+  const header = name => group(name).locator('.sfd-section-header').first();
+  const hasAccent = name => header(name).evaluate(el => el.classList.contains('is-active'));
+  const countries = button(group('Countries'), 'Countries');
+  await button(page, 'Locations: Japan').click();
+  assert.equal(await countries.getAttribute('aria-expanded'), 'false');
+  assert.equal(await countries.locator('.sfd-count').innerText(), 'Japan');
+  assert.equal(await hasAccent('Countries'), true);
+  const gps = 'GPS Coordinates';
+  for (const name of [gps, 'Offline Lookup']) assert.equal(await hasAccent(name), false);
+  const colors = name => header(name).locator('.sfd-section-disclosure').evaluate(el => ({
+    title: getComputedStyle(el.querySelector('.sfd-section-title')).color,
+    icon: getComputedStyle(el.querySelector('svg')).color,
+  }));
+  const neutral = await colors(gps);
+  const selected = await colors('Countries');
+  assert.notEqual(selected.title, neutral.title);
+  assert.equal(selected.icon, selected.title);
+  await countries.click();
+  await countedCheckbox(group('Countries'), 'Japan').uncheck();
+  await countries.click();
+  assert.equal(await hasAccent('Countries'), false);
+  await group(gps).getByRole('radio', { name: /^No GPS/ }).check();
+  await button(group(gps), gps).click();
+  assert.equal(await hasAccent(gps), true);
+  await group('Offline Lookup').getByRole('checkbox').uncheck();
+  assert.equal(await hasAccent('Offline Lookup'), true);
+  assert.equal(hash(page), url);
+  await button(picker, 'Cancel').click();
+
+  await button(page, 'Dates: All dates').click();
+  const dates = page.getByRole('dialog', { name: 'Dates filter' });
+  const dateGroup = name => dates.getByRole('group', { name, exact: true });
+  const dateAccent = name => dateGroup(name).locator('.sfd-section-header.is-active');
+  assert.equal(await dates.locator('.sfd-section-header.is-active').count(), 0);
+  await button(dateGroup('Quick ranges'), 'This year').click();
+  await button(dateGroup('Quick ranges'), 'Quick ranges').click();
+  assert.equal(await dateAccent('Quick ranges').locator('.sfd-count').innerText(), 'This year');
+  assert.equal(await dateAccent('Years').count(), 0);
+  await button(dateGroup('Decades'), '2020s').click();
+  for (const name of ['Years', 'Decades', 'Date Range']) assert.equal(await dateAccent(name).count(), 1);
+  assert.equal(await dateAccent('Quick ranges').count(), 0);
 });
 
 test('checkbox search applies bulk actions only to the shown ranges or formats', async t => {
@@ -4203,21 +4270,31 @@ test('Media searches every shoot, combines it with a video format and clears jus
   await total(page, '3,415');
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const picker = page.getByRole('dialog', { name: 'Media filter' });
-  const shoots = picker.getByRole('radiogroup', { name: 'Shoots / Folders' });
+  const shoots = picker.getByRole('radiogroup', { name: 'Shoots / Folders', exact: true });
+  const disclosure = button(picker, 'Shoots / Folders');
   await button(bar, 'Media: Photos only').click();
   await picker.getByRole('radio', { name: /^Videos only/ }).check();
   await picker.getByRole('checkbox', { name: 'MP4 132', exact: true }).check();
   await picker.getByText('132 matching', { exact: true }).waitFor();
+  await disclosure.and(page.locator('[aria-expanded="false"]')).waitFor();
   const more = button(shoots, 'Show more shoots / folders');
+  assert.equal(await more.count(), 0);
+  await disclosure.press('Enter');
   await more.waitFor();
   const shown = await shoots.getByRole('radio').count();
   await more.click();
   assert.ok(await shoots.getByRole('radio').count() > shown);
   const choice = shoots.getByRole('radio', { name: '2026.12 Munich 1', exact: true });
   assert.equal(await choice.count(), 0);
+  await disclosure.press('Space');
+  await disclosure.and(page.locator(':focus[aria-expanded="false"]')).waitFor();
+  await more.waitFor({ state: 'hidden' });
   await picker.getByRole('textbox').fill('2026.12 Munich');
   await choice.check();
   await picker.getByText('1 matching', { exact: true }).waitFor();
+  await button(picker, 'Clear search').click();
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  await choice.waitFor({ state: 'hidden' });
   await button(picker, 'Apply').click();
   await total(page, '1');
   const parameters = () => new URLSearchParams(hash(page).split('?')[1]);
@@ -4227,6 +4304,8 @@ test('Media searches every shoot, combines it with a video format and clears jus
   await page.reload();
   await total(page, '1');
   await button(bar, 'Media: Videos only · MP4 · Shoot: 2026.12 Munich').click();
+  await disclosure.and(page.locator('[aria-expanded="false"]')).waitFor();
+  await disclosure.press('Enter');
   assert.ok(await choice.isChecked());
   assert.equal(await shoots.getByRole('radio').count(), shown);
   await shoots.getByRole('radio', { name: 'All shoots / folders' }).check();
@@ -4353,8 +4432,12 @@ test('collapsing lenses keeps checked, excluded and brand-covered zero counts vi
 
   await button(page, 'Lenses: All lenses').click();
   await button(models, 'Show 14 with 0 matches').click();
-  await selected.check();
   await button(models, 'Exclude ' + excluded).click();
+  await button(models, 'Lens Models').click();
+  const activeHeader = models.locator('.sfd-section-header.is-active');
+  assert.equal(await activeHeader.locator('.sfd-count').innerText(), '1 excluded');
+  await button(models, 'Lens Models').click();
+  await selected.check();
   await button(models, 'Hide 12 with 0 matches').click();
   assert.equal(await selected.isChecked(), true);
   await undoExclusion.waitFor();

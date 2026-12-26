@@ -493,19 +493,29 @@ export function GlobalFilterBar({
     };
   };
 
-  // 4. Location (Optional Custom Map Area + GPS radio + Countries checkboxes + Offline GPS toggle)
+  // 4. Locations
   const locationSections = useMemo<FilterSectionConfig[]>(() => {
-    const secs: FilterSectionConfig[] = [];
-    if (filters.locationBounds) {
-      secs.push({
-        id: 'customArea',
-        kind: 'toggle',
-        label: 'Map Area',
-        optionLabel: `Custom (${formatBoundsShort(filters.locationBounds)})`,
-        defaultChecked: false,
-      });
-    }
-    secs.push(
+    const secs: FilterSectionConfig[] = [
+      {
+        id: 'countries',
+        kind: 'checkbox',
+        label: 'Countries',
+        unrestricted: { label: 'All countries' },
+        options: options.countries.map((c) => ({
+          value: c.value,
+          label: c.value,
+          count: c.count,
+        })),
+      },
+      {
+        id: 'cities',
+        kind: 'checkbox',
+        label: 'Cities',
+        optionPageSize: 20,
+        unrestricted: { label: 'All cities' },
+        singleSectionSearch: true,
+        options: [],
+      },
       {
         id: 'gps',
         kind: 'radio',
@@ -528,25 +538,23 @@ export function GlobalFilterBar({
         ],
       },
       {
-        id: 'countries',
-        kind: 'checkbox',
-        label: 'Countries',
-        unrestricted: { label: 'All countries' },
-        options: options.countries.map((c) => ({
-          value: c.value,
-          label: c.value,
-          count: c.count,
-        })),
-      },
-      {
         id: 'offlineGps',
         kind: 'toggle',
         label: 'Offline Lookup',
         optionLabel: 'Include offline GPS countries',
         count: options.gpsCounts.offlineGps,
         defaultChecked: true,
-      }
-    );
+      },
+    ];
+    if (filters.locationBounds) {
+      secs.push({
+        id: 'customArea',
+        kind: 'toggle',
+        label: 'Map Area',
+        optionLabel: `Custom (${formatBoundsShort(filters.locationBounds)})`,
+        defaultChecked: false,
+      });
+    }
     return secs;
   }, [filters.locationBounds, options.countries, options.gpsCounts]);
 
@@ -554,6 +562,7 @@ export function GlobalFilterBar({
     const val: FilterDropdownValue = {
       gps: { kind: 'radio', value: filters.gps },
       countries: checkboxValue(filters.countries, filters.countriesMatchNone),
+      cities: checkboxValue(filters.cities, filters.citiesMatchNone),
       offlineGps: { kind: 'toggle', checked: filters.includeOfflineGps },
     };
     if (filters.locationBounds) {
@@ -561,6 +570,8 @@ export function GlobalFilterBar({
     }
     return val;
   }, [
+    filters.cities,
+    filters.citiesMatchNone,
     filters.countries,
     filters.countriesMatchNone,
     filters.gps,
@@ -568,12 +579,27 @@ export function GlobalFilterBar({
     filters.locationBounds,
   ]);
 
+  const loadLocationOptions = useCallback(async () => {
+    const cities = (await duckdbEngine.queryCityOptions(filters))
+      .map(city => ({ ...city, label: city.value }));
+    return (draft: FilterDropdownValue) => ({
+      sections: locationSections.map(section => {
+        if (section.kind !== 'checkbox' && section.kind !== 'radio') return section;
+        const options = section.id === 'cities' ? cities : section.options;
+        const current = (section.id === 'cities' || countsStatus === 'ready') &&
+          sectionCountsCurrent(section, draft, locationValue);
+        return { ...section, options: current ? options : options.map(({ count, ...option }) => option) };
+      }),
+    });
+  }, [countsStatus, filters, locationSections, locationValue]);
+
   const applyLocationDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const g = draft.gps;
     const off = draft.offlineGps;
     const area = draft.customArea;
     const gps: GpsFilter = g?.kind === 'radio' ? (g.value as GpsFilter) : 'all';
     const { selected: countries, matchNone: countriesMatchNone } = resolveCheckbox(draft.countries);
+    const { selected: cities, matchNone: citiesMatchNone } = resolveCheckbox(draft.cities);
     const includeOfflineGps = off?.kind === 'toggle' ? off.checked : true;
     const locationBounds =
       area?.kind === 'toggle' && area.checked ? filters.locationBounds : null;
@@ -582,6 +608,8 @@ export function GlobalFilterBar({
       gps,
       countries,
       countriesMatchNone,
+      cities,
+      citiesMatchNone,
       includeOfflineGps,
       locationBounds,
     };
@@ -843,8 +871,9 @@ export function GlobalFilterBar({
         defaultSummary="All locations"
         summary={locationSummary}
         sections={locationSections}
+        loadDraftOptions={loadLocationOptions}
         value={locationValue}
-        searchPlaceholder="Search GPS or countries..."
+        searchPlaceholder="Search cities, countries or GPS..."
         onApply={(d) => onChange(applyLocationDraft(d))}
         getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLocationDraft(d))}
       />

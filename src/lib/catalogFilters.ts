@@ -36,6 +36,8 @@ export function createDefaultFilters(): GlobalFilters {
     lensTraitsMatchNone: false,
     countries: [],
     countriesMatchNone: false,
+    cities: [],
+    citiesMatchNone: false,
     fileFormats: [],
     fileFormatsMatchNone: false,
     media: 'photos',

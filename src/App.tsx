@@ -404,6 +404,9 @@ export function App() {
       if ('countries' in patch) {
         next.countriesMatchNone = false;
       }
+      if ('cities' in patch) {
+        next.citiesMatchNone = false;
+      }
       if ('minRating' in patch) {
         next.ratings = [];
         next.ratingsMatchNone = false;

@@ -136,6 +136,7 @@ describe('analytics on a small catalog', () => {
       const queries = perfMonitor.getReport().queries
         .filter(q => q.name.startsWith('filterOpts:')).map(q => q.name);
       expect(queries).not.toContain('filterOpts:exposure');
+      expect(queries).not.toContain('filterOpts:cities');
       return { options, queries };
     }
     async function openExposure(filters: GlobalFilters) {

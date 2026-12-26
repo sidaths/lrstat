@@ -101,6 +101,23 @@ describe('bundled sample snapshot', () => {
     });
   });
 
+  it('offers alternative cities and intersects city names with country and GPS filters', async () => {
+    const cities = ['Tokyo', 'Paris'];
+    const selected = { ...defaults, cities };
+    expect(await engine.queryFilterCount(selected))
+      .toBe(countMatching(defaults, "city IN ('Tokyo', 'Paris')"));
+
+    const scoped = { ...selected, countries: ['Japan'], gps: 'with_gps' as const };
+    const count = await engine.queryFilterCount(scoped);
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBe(countMatching(defaults, "city = 'Tokyo' AND country = 'Japan' AND has_gps"));
+    const facets = await engine.queryCityOptions(scoped);
+    expect(facets).toContainEqual({ value: 'Tokyo', count });
+    expect(facets).toContainEqual({ value: 'Paris', count: 0 });
+    expect(facets.every(facet => facet.value && facet.value !== 'Unknown')).toBe(true);
+    expect(await engine.queryFilterCount({ ...defaults, citiesMatchNone: true })).toBe(0);
+  });
+
   it('accounts for every default photo in the shutter and ISO heatmap', async () => {
     const cells = await engine.queryHeatmap('shutter_bucket', 'iso_bucket', 'count', defaults);
     expect(cells).toHaveLength(45);

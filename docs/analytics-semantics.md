@@ -84,6 +84,7 @@ clear which entries it describes.
   count distinct known city names. Two places sharing a name count once.
   Ignore blank names and case variants of `Unknown` in city and country
   rankings. Keep the raw spelling for exports and country cleanup rules.
+- **Locations** shows Countries and Cities together. Cities matches the named city shown in Travel, including tags supplied without GPS. Select several names to include any of them. Country, city, GPS status and map area selections intersect. Cities with the same recorded name can be narrowed using Countries. All cities also includes entries without a city tag.
 - **Dates → Quick ranges** use the browser's local calendar. This year and Last year cover their full calendar years. Last 12 months starts the day after the prior year's anniversary and includes today. A leap-day anniversary uses the previous February's last day. The picker shows the calculated boundaries. Saved selections, fixed cards and links retain the range name and recalculate it when used.
 - Travel's **Top Country** shows the name and count from the first row of Top
   Countries, breaking ties alphabetically. **With City Tag** counts entries
@@ -460,17 +461,11 @@ The picker offers no action to deliberately empty the whole result.
 Brands and models share the same inclusion rule, so clearing the final
 inclusion across both restores All. Explicit model exclusions stay in effect.
 
-When a checkbox list has matches, collapse groups of two or more unchecked
-zero-count options behind one control in its heading. Reveal them in their
-original positions so numerical ranges keep their order. Keep checked values,
-models included by a brand, and exclusions visible so each can be undone.
-Search always uses the full list. Clearing search restores each group's
-expansion until the picker closes. This changes neither the query nor the URL.
+Every named group in the global filter pickers can fold independently. When the picker opens, groups with more than 20 choices start folded. Count the full list before paging and skip unchecked zero-count choices already folded by the control below. Folded headings summarize selections, and search temporarily shows matches from any group. Clearing search restores the previous expansion state. Folding leaves the draft and applied filters intact.
 
-Show all choices when counts are pending, failed or all zero. A draft change
-in another field can also invalidate a zero until Apply. For example, changing
-Videos to Photos can bring back file formats. Gear counts already omit both
-brands and models, and edit types omit the alternative edit status.
+When a checkbox list has matches, collapse groups of two or more unchecked zero-count options behind one control in its heading. Reveal them in their original positions so numerical ranges keep their order. Keep checked values, models included by a brand, and exclusions visible in the expanded group so each can be undone. Search always uses the full list.
+
+Keep zero-count choices available when counts are pending, failed or all zero. A draft change in another field can also invalidate a zero until Apply. For example, changing Videos to Photos can bring back file formats. Gear counts already omit both brands and models, and edit types omit the alternative edit status.
 
 During search, **Select shown** and **Deselect shown** add or remove
 only the visible options in a list. They preserve explicit choices outside

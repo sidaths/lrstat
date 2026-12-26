@@ -106,7 +106,7 @@ const lists = {
   lens: 'lenses', lbrand: 'lensBrands', 'lens.exclude': 'excludedLenses',
   ltype: 'lensTypes', lspeed: 'lensSpeedClasses', laptype: 'lensApertureTypes',
   lfocal: 'lensFocalClasses', lcov: 'lensFocalCoverages', ltrait: 'lensTraits',
-  country: 'countries', color: 'colorLabels', file: 'fileFormats',
+  country: 'countries', city: 'cities', color: 'colorLabels', file: 'fileFormats',
   fl35: 'focalLength35mmBuckets',
   ap: 'apertureBuckets', iso: 'isoBuckets', shutter: 'shutterBuckets',
 } as const;
@@ -120,7 +120,7 @@ const matchNone = {
   ltype: 'lensTypesMatchNone', lspeed: 'lensSpeedClassesMatchNone',
   laptype: 'lensApertureTypesMatchNone', lfocal: 'lensFocalClassesMatchNone',
   lcov: 'lensFocalCoveragesMatchNone', ltrait: 'lensTraitsMatchNone',
-  country: 'countriesMatchNone', file: 'fileFormatsMatchNone', r: 'ratingsMatchNone',
+  country: 'countriesMatchNone', city: 'citiesMatchNone', file: 'fileFormatsMatchNone', r: 'ratingsMatchNone',
   pick: 'picksMatchNone', color: 'colorLabelsMatchNone', feat: 'editFeaturesMatchNone',
   fl35: 'focalLength35mmBucketsMatchNone',
   ap: 'apertureBucketsMatchNone', iso: 'isoBucketsMatchNone', shutter: 'shutterBucketsMatchNone',
@@ -165,6 +165,7 @@ function writeFilters(q: Writer, f: GlobalFilters) {
     q.set('y', f.yearFrom === f.yearTo ? String(f.yearFrom) : (f.yearFrom ?? '') + '-' + (f.yearTo ?? ''));
   }
   for (const [key, field] of Object.entries(lists)) {
+    if (key === 'city' && f.citiesMatchNone) continue;
     if ((key === 'fl35' || key === 'ap' || key === 'iso' || key === 'shutter') && f[matchNone[key]]) continue;
     q.list(key, f[field]);
   }

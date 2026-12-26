@@ -211,9 +211,16 @@ export function TravelDashboard({
       <EChartCard
         className="col-6"
         title="Top Cities"
+        subtitle="Select a bar or label to filter by city"
         loading={cities.loading}
         emptyMessage={cities.issue ?? (!cities.loading && cities.rows.length === 0 ? 'No matching items with city names' : undefined)}
         option={cities.option}
+        barFilter={{
+          canSelect: name => Boolean(name),
+          select: name => onCrossFilter({
+            cities: filters.cities.length === 1 && filters.cities[0] === name ? [] : [name],
+          }),
+        }}
         onOpenInExplorer={() => onOpenInExplorer(TOP_CITIES_CONFIG)}
         onAddToDashboard={onAddToDashboard?.(TOP_CITIES_CONFIG)}
       />

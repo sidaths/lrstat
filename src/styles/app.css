@@ -1256,6 +1256,53 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-muted);
 }
 
+.sfd-section-disclosure {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  min-inline-size: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.sfd-section-disclosure:hover,
+.sfd-section-disclosure:focus-visible {
+  background: var(--bg-elevated);
+}
+
+.sfd-section-disclosure .sfd-section-title {
+  text-align: start;
+}
+
+.sfd-section-disclosure svg {
+  flex-shrink: 0;
+}
+
+.sfd-section-header.is-active .sfd-section-title,
+.sfd-section-header.is-active .sfd-section-disclosure {
+  color: var(--accent);
+}
+
+.sfd-section-disclosure[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+
+.sfd-section-disclosure .sfd-count {
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sfd-section-header:has(.sfd-section-disclosure[aria-expanded='false']) {
+  margin-block-end: 0;
+}
+
 .sfd-bulk-actions {
   display: inline-flex;
   align-items: center;
@@ -1319,6 +1366,10 @@ html:has(.filter-pin[aria-pressed='true']) {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.sfd-section > [hidden] {
+  display: none;
 }
 
 .sfd-option-row {

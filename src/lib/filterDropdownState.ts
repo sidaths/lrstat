@@ -29,6 +29,7 @@ export interface CheckboxSectionConfig {
   label: string;
   options: FilterOptionItem[];
   clearsRadioSectionIds?: string[];
+  optionPageSize?: number;
   /** Require an explicit choice when the search also matches another section. */
   singleSectionSearch?: boolean;
   gear?: 'brand' | 'model';
@@ -137,6 +138,49 @@ export function checkboxRows(
   return { rows, zeroCount: 0 };
 }
 
+const MAX_EXPANDED_OPTIONS = 20;
+
+export function isFilterGroupInitiallyExpanded(optionCount: number): boolean {
+  return optionCount <= MAX_EXPANDED_OPTIONS;
+}
+
+export function filterSectionInitiallyExpanded(
+  section: FilterSectionConfig, value: FilterDropdownValue, canCollapseZeros: boolean,
+): boolean {
+  if (section.kind === 'checkbox') {
+    const { rows } = checkboxRows(section, section.options, value, { canCollapse: canCollapseZeros, expanded: false });
+    return isFilterGroupInitiallyExpanded(rows.length);
+  }
+  if (section.kind === 'radio') {
+    // A catalog list can include an unrestricted choice alongside its values.
+    return isFilterGroupInitiallyExpanded(section.options.filter(option => option.value !== '').length);
+  }
+  return true;
+}
+
+export function filterSelectionSummary(labels: readonly string[]): string {
+  if (labels.length === 1) return labels[0];
+  return labels.length ? `${labels.length.toLocaleString()} selected` : 'None selected';
+}
+
+export function filterSectionSelectionSummary(section: FilterSectionConfig, value: SectionValue | undefined) {
+  if (section.kind === 'radio') {
+    const selected = value?.kind === 'radio' ? value.value : section.defaultValue;
+    return section.options.find(option => option.value === selected)?.label ?? selected;
+  }
+  if (section.kind === 'toggle') {
+    const checked = value?.kind === 'toggle' ? value.checked : section.defaultChecked;
+    return checked ? section.optionLabel : 'Off';
+  }
+  if (section.kind !== 'checkbox' || value?.kind !== 'checkbox') return;
+  const selected = value.mode === 'custom'
+    ? filterSelectionSummary(value.selected.length === 1
+      ? [section.options.find(option => option.value === value.selected[0])?.label ?? value.selected[0]]
+      : value.selected) : '';
+  const excluded = value.excluded?.length ? `${value.excluded.length.toLocaleString()} excluded` : '';
+  return [selected, excluded].filter(Boolean).join(' · ');
+}
+
 // Keep unavailable values in the editable list even if a cleanup rule,
 // population change or different catalog removes the last matching row.
 export function withMissingSelections(
@@ -226,34 +270,25 @@ export function createDefaultDropdownValue(
   return result;
 }
 
+export function isFilterSectionActive(section: FilterSectionConfig, value: SectionValue | undefined): boolean {
+  switch (section.kind) {
+    case 'radio':
+      return value?.kind === 'radio' && value.value !== section.defaultValue;
+    case 'checkbox':
+      return value?.kind === 'checkbox' && (value.mode === 'custom' || (value.excluded?.length ?? 0) > 0);
+    case 'date-range':
+      return value?.kind === 'date-range' &&
+        (!!value.datePreset || value.from !== null || value.to !== null || (value.years?.length ?? 0) > 0);
+    case 'toggle':
+      return value?.kind === 'toggle' && value.checked !== section.defaultChecked;
+  }
+}
+
 export function isDropdownValueActive(
   sections: readonly FilterSectionConfig[],
   value: FilterDropdownValue
 ): boolean {
-  for (const sec of sections) {
-    const v = value[sec.id];
-    if (!v) continue;
-    switch (sec.kind) {
-      case 'radio':
-        if (v.kind === 'radio' && v.value !== sec.defaultValue) return true;
-        break;
-      case 'checkbox':
-        if (v.kind === 'checkbox' && (v.mode === 'custom' || v.excluded?.length)) return true;
-        break;
-      case 'date-range':
-        if (
-          v.kind === 'date-range' &&
-          (v.datePreset || v.from !== null || v.to !== null || (v.years?.length ?? 0) > 0)
-        ) {
-          return true;
-        }
-        break;
-      case 'toggle':
-        if (v.kind === 'toggle' && v.checked !== sec.defaultChecked) return true;
-        break;
-    }
-  }
-  return false;
+  return sections.some(section => isFilterSectionActive(section, value[section.id]));
 }
 
 export function matchesSearch(item: FilterOptionItem, query: string): boolean {
