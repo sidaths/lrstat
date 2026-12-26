@@ -66,6 +66,62 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
       { preset: 'Countries by Year', width: 'full' },
     ],
   },
+  {
+    id: 'keeper-review',
+    name: 'Keeper Review',
+    icon: 'sparkles',
+    description: 'See how ratings and flags relate to the photos you edit and export.',
+    cards: [
+      { preset: 'Rating × Pick Table', title: 'Ratings and Pick Flags', width: 'full' },
+      { preset: 'Develop Intensity by Flag' },
+      { preset: 'Recorded Export Rate by Flag' },
+    ],
+  },
+  {
+    id: 'shooting-rhythm',
+    name: 'Shooting Rhythm',
+    icon: 'calendar-days',
+    description: 'Find your busiest hours and compare shooting days and highly rated results by month.',
+    cards: [
+      { preset: 'Shooting Rhythm', title: 'Captures and Picks by Time', width: 'full' },
+      { preset: 'Shooting Days / Month', title: 'Shooting Days by Month' },
+      { preset: 'Rated 3★+ by Month', title: 'Share Rated 3★+ by Month' },
+    ],
+  },
+  {
+    id: 'low-light-workflow',
+    name: 'Low-Light Workflow',
+    icon: 'camera',
+    description: 'Use Exposure filters to focus on high ISO, then compare shutter speeds and Denoise use.',
+    cards: [
+      { preset: 'ISO × Shutter Heatmap', title: 'ISO × Shutter Speed', width: 'full' },
+      { preset: 'AI Denoise by ISO', title: 'Enhance Types by ISO' },
+      { preset: 'ISO by Hour × Year', title: 'Median ISO by Hour and Year' },
+    ],
+  },
+  {
+    id: 'framing-cropping',
+    name: 'Framing & Cropping',
+    icon: 'aperture',
+    description: 'Compare orientation and cropping choices across years, lenses and focal lengths.',
+    cards: [
+      { preset: 'Orientation Mix by Capture Year', width: 'full' },
+      { preset: 'Orientation by Lens' },
+      { preset: 'Crop Share by Focal Length' },
+      { preset: 'Crop Aggressiveness by Lens', width: 'full' },
+    ],
+  },
+  {
+    id: 'archive-footprint',
+    name: 'Archive Footprint',
+    icon: 'images',
+    description: 'Track catalog growth, compare typical file sizes and see which cameras contribute the most pixels.',
+    cards: [
+      { preset: 'Cumulative Growth', title: 'Catalog Growth by Capture Month', width: 'full' },
+      { preset: 'Median File Size by Extension' },
+      { preset: 'Total Megapixels by Camera' },
+    ],
+  },
 ];
 
 export function createTemplateCards(template: DashboardTemplate): SavedChart[] {

@@ -146,10 +146,7 @@ New workspaces start with built-in dashboards only. Select **Dashboards**
 at the end of the dashboard strip, then select **New dashboard**. On a
 narrow screen, **Dashboards** is the last item under **More dashboards**.
 You can also open **Dashboard Manager** from **More actions**.
-Start with a blank dashboard or choose **Year in Review**, **Editing Habits**,
-**Gear Analysis** or **Travel Photography**. For Year in Review, select a
-capture year under **Dates**. Editing Habits shows Develop actions by edit
-date and recorded exports by export date.
+Start with a blank dashboard or choose a template under **Start from**. Use **Year in Review** with a capture-year filter, **Keeper Review** to compare what you flagged, edited and exported, or **Archive Footprint** to review catalog growth and typical file sizes. Each template creates editable cards.
 
 Drag a page with a mouse or pen, or drag its six-dot grip on touch. Drop
 inside the list to reorder, or press Escape or drop outside to cancel. You

@@ -914,24 +914,56 @@ test('touch reorders by the grip at 320 px and swipes elsewhere scroll without p
   assert.deepEqual((await storedWorkspace(page)).dashboardNavigation.order.slice(0, 2), ['overview', moved]);
 });
 
-test('starter templates show card headings and first-card PNG readiness, export chart lists, and duplicate chart configurations', async t => {
-  const { page } = await session(t);
-  const expected = [
+test('starter dashboards render, survive reload, export chart lists, and duplicate chart configurations', async t => {
+  const { page } = await session(t, { path: '#/overview?sample=1' });
+  const existing = [
     ['Year in Review', ['Shooting Days by Capture Month', 'Photo Locations', 'Camera Brands Share', 'Rating × Pick Table']],
     ['Editing Habits', ['Develop Tools by Edit Year', 'Develop Actions by Weekday and Hour', 'Recorded Exports by Export Month',
       'Export Year × Capture Year', 'Saved Develop Settings by Tool']],
     ['Gear Analysis', ['Camera Use over Time', 'Lenses / Year', 'Focal Length and Picks', 'Pick Rate by Lens', 'Aperture Distribution']],
     ['Travel Photography', ['Photo Locations', 'Top Trips by Pick Rate', 'GPS Coverage / Year', 'Countries by Year']],
   ];
-  const routes = [];
-  for (const [name, titles] of expected) {
-    routes.push(await create(page, null, name));
-    for (const title of titles) {
-      await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  const additional = [
+    ['Keeper Review', ['Ratings and Pick Flags', 'Develop Intensity by Flag', 'Recorded Export Rate by Flag']],
+    ['Shooting Rhythm', ['Captures and Picks by Time', 'Shooting Days by Month', 'Share Rated 3★+ by Month']],
+    ['Low-Light Workflow', ['ISO × Shutter Speed', 'Enhance Types by ISO', 'Median ISO by Hour and Year']],
+    ['Framing & Cropping', ['Orientation Mix by Capture Year', 'Orientation by Lens',
+      'Crop Share by Focal Length', 'Crop Aggressiveness by Lens']],
+    ['Archive Footprint', ['Catalog Growth by Capture Month', 'Median File Size by Extension', 'Total Megapixels by Camera']],
+  ];
+  const waitForTable = title => page.getByRole('table', { name: title, exact: true }).locator('tbody tr').first().waitFor();
+  const waitForPlot = title => button(page, `Save ${title} screenshot as PNG`).and(page.locator(':enabled')).waitFor();
+  const waitForCard = async title => {
+    const heading = page.getByRole('heading', { name: title, exact: true });
+    await heading.waitFor();
+    if (title === 'Crop Aggressiveness by Lens') {
+      const card = page.locator('section.card').filter({ has: heading });
+      const views = card.getByRole('group', { name: 'Chart view', exact: true }).getByRole('button');
+      assert.deepEqual((await views.allTextContents()).sort(), ['Plot', 'Table']);
+      assert.equal(await views.first().getAttribute('aria-pressed'), 'true');
+      const firstIsTable = (await views.first().textContent()) === 'Table';
+      await (firstIsTable ? waitForTable : waitForPlot)(title);
+      await views.last().click();
+      await (firstIsTable ? waitForPlot : waitForTable)(title);
+    } else if (title === 'Ratings and Pick Flags') {
+      await waitForTable(title);
+    } else {
+      await waitForPlot(title);
     }
-    await page.getByRole('button', { name: `Save ${titles[0]} screenshot as PNG`, exact: true })
-      .and(page.locator(':enabled')).waitFor();
+  };
+  const routes = [];
+  for (const [name, titles] of existing) {
+    routes.push(await create(page, null, name));
+    for (const title of titles) await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    await waitForCard(titles[0]);
   }
+  for (const [name, titles] of additional) {
+    routes.push(await create(page, null, name));
+    await Promise.all(titles.map(waitForCard));
+  }
+  await page.reload();
+  assert.equal(boardRoute(page), routes.at(-1));
+  await Promise.all(additional.at(-1)[1].map(waitForCard));
   await button(page, 'More actions').click();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -940,7 +972,7 @@ test('starter templates show card headings and first-card PNG readiness, export 
   const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
   const ids = exported.dashboards.flatMap(board => board.charts.map(chart => chart.id));
   assert.equal(new Set(ids).size, ids.length);
-  for (const [index, [name, titles]] of expected.entries()) {
+  for (const [index, [name, titles]] of [...existing, ...additional].entries()) {
     const board = exported.dashboards.find(board => board.name === name);
     assert.equal('#/' + board.id, routes[index]);
     assert.deepEqual(board.charts.map(chart => chart.title), titles);
