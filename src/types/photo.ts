@@ -273,7 +273,7 @@ export type SeriesOrder = 'frequency' | 'dim_asc' | 'dim_desc';
 
 export type TopSeriesMode = 'count' | 'percentile';
 
-export type ColorScaleMode = 'adaptive' | 'linear';
+export type ColorScaleMode = 'adaptive' | 'linear' | 'log';
 
 export const ACTIVITY_TYPES = ['captures', 'develop', 'exports'] as const;
 export type ActivityType = typeof ACTIVITY_TYPES[number];

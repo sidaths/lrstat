@@ -2035,7 +2035,8 @@ export function buildCountryMapData(
       : [{ name: x_val, rawValue: metric_val }]
   );
   const values = rawEntries.map((entry) => entry.rawValue);
-  const { scale, unscale } = buildHeatmapScale(values, config.colorScale);
+  const { scale, unscale } = config.colorScale === 'log'
+    ? buildLogCountryScale(values) : buildHeatmapScale(values, config.colorScale);
   const ramp = getThemeColors(theme).mapVisualRange;
   const entries = rawEntries.map(({ name, rawValue }) => {
     const value = scale(rawValue);
@@ -2065,7 +2066,17 @@ export function buildCountryMapData(
     const b = formatValue(max);
     return a === b ? a : `${a} – ${b}`;
   };
-  return { entries, formatValue, formatScale, formatBand, detailByCountry };
+  return { entries, formatValue, formatScale, formatBand, detailByCountry, logScale: config.colorScale === 'log' };
+}
+
+function buildLogCountryScale(values: readonly number[]) {
+  const max = values.reduce((highest, value) => Math.max(highest, value), 0);
+  const logMax = Math.log1p(max);
+  return {
+    // log1p keeps a measured zero at the start of the ramp.
+    scale: (raw: number) => raw <= 0 || !max ? 0 : Math.min(1, Math.log1p(raw) / logMax),
+    unscale: (value: number) => value <= 0 ? 0 : value >= 1 ? max : Math.expm1(value * logMax),
+  };
 }
 
 export type CountryMapData = ReturnType<typeof buildCountryMapData>;
@@ -2119,7 +2130,7 @@ export function buildCountryMapOption(
       ...(previewMap
         ? { orient: 'horizontal' as const, left: 'center', bottom: 4, itemHeight: 96, itemWidth: 12 }
         : { left: 12, bottom: 12 }),
-      text: ['High', 'Low'],
+      text: data.logScale ? [`Log · ${formatScale(1)}`, formatScale(0)] : ['High', 'Low'],
       calculable: true,
       formatter: (val: unknown) => formatScale(Number(val ?? 0)),
       inRange: { color: tc.mapVisualRange },

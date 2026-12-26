@@ -544,10 +544,12 @@ export function ExplorerView({
     <div className="explorer-setting-row">
       <span>Color Scaling</span>
       <div className="segmented" role="group" aria-label="Color scaling mode">
-        <button type="button" aria-pressed={config.colorScale !== 'linear'}
+        <button type="button" aria-pressed={!config.colorScale || config.colorScale === 'adaptive'}
           onClick={() => patch({ colorScale: 'adaptive' })}>Adaptive</button>
         <button type="button" aria-pressed={config.colorScale === 'linear'}
           onClick={() => patch({ colorScale: 'linear' })}>Linear</button>
+        {config.chartType === 'world_map' && <button type="button" aria-pressed={config.colorScale === 'log'}
+          onClick={() => patch({ colorScale: 'log' })}>Log</button>}
       </div>
     </div>
   );

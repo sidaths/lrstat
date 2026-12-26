@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
@@ -86,6 +87,83 @@ async function openMap(t, canvas, query = '', options = {}) {
 }
 
 registerTravelCountryCases(openMap);
+
+for (const renderer of ['MapLibre', 'ECharts']) {
+  test(`${renderer} Travel log scale uses raw legend values and exports the selected scale`, async t => {
+    const canvas = renderer === 'ECharts';
+    const { page, stage, button, errors } = await openMap(t, canvas, '/#/travel?sample=1');
+    const scale = page.getByLabel('Country map color scaling');
+    assert.equal(await scale.inputValue(), 'adaptive');
+    const png = button('Save World Photo Coverage screenshot as PNG');
+    async function exportPng() {
+      const [download] = await Promise.all([page.waitForEvent('download'), png.click()]);
+      const bytes = await readFile(await download.path());
+      assert.equal(bytes.subarray(1, 4).toString(), 'PNG');
+      return bytes;
+    }
+    const original = await exportPng();
+    await scale.selectOption('log');
+    assert.match(new URL(page.url()).hash, /v.scale=log/);
+    if (canvas) {
+      await page.waitForFunction(() => window.getChart()?.getOption()?.visualMap[0].text[0].startsWith('Log'));
+      const actual = await page.evaluate(() => {
+        const { visualMap: [legend], series: [countries] } = window.getChart().getOption();
+        const japan = countries.data.find(row => row.name === 'Japan');
+        return { raw: japan.rawValue, scale: japan.value, label: legend.formatter(japan.value) };
+      });
+      assert.equal(actual.raw, 418);
+      assert.equal(actual.label, '418');
+      assert.ok(actual.scale > 0 && actual.scale < 1);
+    } else {
+      const legend = stage.getByRole('group', { name: 'Country colour scale' });
+      await legend.getByText('Log scale', { exact: true }).waitFor();
+      const maximum = legend.getByRole('slider', { name: 'Maximum highlighted value' });
+      const end = await maximum.getAttribute('aria-valuetext');
+      await maximum.press('PageDown');
+      assert.notEqual(await maximum.getAttribute('aria-valuetext'), end);
+      await maximum.press('End');
+      assert.equal(await maximum.getAttribute('aria-valuetext'), end);
+    }
+    assert.notDeepEqual(await exportPng(), original);
+
+    await page.goBack();
+    assert.equal(await scale.inputValue(), 'adaptive');
+    await page.goForward();
+    assert.equal(await scale.inputValue(), 'log');
+    await page.reload();
+    assert.equal(await scale.inputValue(), 'log');
+    await button('Clusters').click();
+    await scale.waitFor({ state: 'hidden' });
+    await button('Countries').click();
+    assert.equal(await scale.inputValue(), 'log');
+    await button('Open World Photo Coverage in Chart Explorer').click();
+    const log = page.getByRole('button', { name: 'Log', exact: true });
+    await log.waitFor();
+    assert.equal(await log.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('MapLibre country legend only shows a hover badge within the selected range', async t => {
+  const { page, stage, errors } = await openMap(t, false);
+  const legend = stage.getByRole('group', { name: 'Country colour scale' });
+  const ramp = legend.locator('.country-map-ramp');
+  const badge = legend.locator('.country-map-preview');
+  const maximum = legend.getByRole('slider', { name: 'Maximum highlighted value' });
+  await maximum.press('Home');
+  await maximum.press('PageUp');
+  await maximum.press('PageUp');
+  await maximum.press('PageUp');
+  const cutoff = Number(await maximum.inputValue());
+  assert.ok(cutoff > 0.1 && cutoff < 0.5, `limited maximum, got ${cutoff}`);
+  await ramp.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = await ramp.boundingBox();
+  await page.mouse.move(x + width * 0.85, y + height / 2);
+  await badge.waitFor({ state: 'hidden' });
+  await page.mouse.move(x + width * cutoff / 2, y + height / 2);
+  await badge.waitFor();
+  assert.deepEqual(errors, []);
+});
 
 async function openFreeMapFixture(route) {
   const { origin: host, pathname } = new URL(route.request().url());

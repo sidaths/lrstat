@@ -87,7 +87,8 @@ function validStoredCalendarBreakdowns(value: unknown): boolean {
 function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { calendarBreakdown: legacyBreakdown, ...config } = raw as ExplorerViewConfig & { calendarBreakdown?: unknown };
-  if (config.colorScale !== undefined && config.colorScale !== 'adaptive' && config.colorScale !== 'linear') {
+  if (config.colorScale !== undefined && config.colorScale !== 'adaptive' && config.colorScale !== 'linear' &&
+      !(config.chartType === 'world_map' && config.colorScale === 'log')) {
     if (mode === 'import') return null;
     // Older cards rendered unsupported values as adaptive. Preserve the
     // card and all its views by restoring the default on this view alone.

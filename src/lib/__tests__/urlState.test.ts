@@ -310,6 +310,16 @@ it('handles active chart settings and never includes inactive state in a link', 
   expect(roundTrip('#/cleanup?v.field=crop').cleanup).toBe('cropFactor');
 });
 
+it('round-trips log shading in Travel and in either Explorer country map view', () => {
+  expect(roundTrip('#/travel?sample=1&v.map=gps&v.scale=log').travel.colorScale).toBe('log');
+  expect(roundTrip('#/explorer?e.type=world_map&e.x=country&e.scale=log').explorer.colorScale).toBe('log');
+  const alternate = roundTrip('#/explorer?e.view=2&e.alt.type=world_map&e.alt.x=country&e.alt.scale=log');
+  expect(alternate.explorer.viewSwitch?.alternates[0].colorScale).toBe('log');
+  const heatmap = parseUrlState('#/explorer?e.type=heatmap&e.scale=log');
+  expect(heatmap.warning).toBe(true);
+  expect(heatmap.state.explorer.colorScale).toBeUndefined();
+});
+
 it('excludes unrecognized metric names in either view from links', () => {
   const state = roundTrip('#/explorer?e.view=2&e.alt.m=keeper_rate');
   Object.assign(state.explorer, { metric: 'PRIVATE' });

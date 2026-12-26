@@ -160,9 +160,11 @@ describe('Explorer compatibility', () => {
     expect(map).not.toContain('id="exp-breakdown"');
     expect(map).toContain('Country');
     expect(map).toContain('Download underlying data');
+    expect(map).toContain('>Log</button>');
     const heatmap = render({ chartType: 'heatmap' });
     expect(heatmap).not.toContain('id="exp-sort"');
     expect(heatmap).not.toContain('id="exp-topn"');
+    expect(heatmap).not.toContain('>Log</button>');
   });
 
   it('uses the same country measurements for WebGL cards and the Canvas fallback', () => {
@@ -181,6 +183,23 @@ describe('Explorer compatibility', () => {
     ]);
     const option = buildCountryMapOption(countryMap, 'dark');
     expect(option.series).toMatchObject([{ type: 'map', data: countryMap.entries }]);
+  });
+
+  it('preserves zero and missing data and reports exact raw values on the log map', () => {
+    const data = buildCountryMapData({ chartType: 'world_map', metric: 'count', colorScale: 'log' }, [
+      { x_val: 'Spain', series_val: 'Total', metric_val: 99, row_count: 99 },
+      { x_val: 'France', series_val: 'Total', metric_val: 9, row_count: 9 },
+      { x_val: 'Egypt', series_val: 'Total', metric_val: 0, row_count: 4 },
+      { x_val: 'Japan', series_val: 'Total', metric_val: null, row_count: 1 },
+    ], 'light');
+    expect(data.entries).toMatchObject([
+      { name: 'Spain', rawValue: 99, value: 1 }, { name: 'France', rawValue: 9, value: 0.5 },
+      { name: 'Egypt', rawValue: 0, value: 0 },
+    ]);
+    expect(data.formatScale(0.5)).toBe('9');
+    const option = buildCountryMapOption(data, 'light');
+    expect(option.series).toMatchObject([{ type: 'map', data: data.entries }]);
+    expect(option.visualMap).toMatchObject({ text: ['Log · 99', '0'] });
   });
 
   it('keeps cumulative counts on ordered dimensions', () => {

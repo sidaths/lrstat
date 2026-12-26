@@ -233,6 +233,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   const next = { ...config };
+  if (next.chartType !== 'world_map' && next.colorScale === 'log') delete next.colorScale;
   if (!isActivityMetric(next.metric) || !validActivityRange(next.activityRange)) delete next.activityRange;
   delete next.calendarMetric;
   delete next.calendarPeriod;

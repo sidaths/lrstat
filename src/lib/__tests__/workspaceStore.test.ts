@@ -242,6 +242,15 @@ it('restores the default color scale for a damaged view while rejecting new inva
   }
 });
 
+it('restores an imported dashboard country map with a log scale', () => {
+  const current = workspaceWithLegacyDashboard();
+  const [card] = current.dashboards[0].charts;
+  card.config = { ...card.config, chartType: 'world_map', xDim: 'country', breakdownDim: 'none', colorScale: 'log' };
+  const imported = parseWorkspaceImport(JSON.stringify(current), createDefaultWorkspace());
+  expect(imported.dashboards[0].charts[0].config?.colorScale).toBe('log');
+  expect(restoreWorkspace(imported).dashboards[0].charts[0].config?.colorScale).toBe('log');
+});
+
 it('isolates damaged stored cards without resetting other cards, rules or lens profiles', () => {
   const old = workspaceWithLegacyDashboard();
   old.theme = 'dark';

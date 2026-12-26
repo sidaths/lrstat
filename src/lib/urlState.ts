@@ -1,5 +1,5 @@
 import type {
-  CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey, SavedChart,
+  CleanupRules, ColorScaleMode, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey, SavedChart,
 } from '../types/photo';
 import { ACTIVITY_TYPES } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
@@ -50,6 +50,7 @@ export function dashboardKeys(tab: ActiveTab) {
 
 export interface TravelState {
   mode: 'choropleth' | 'gps';
+  colorScale?: ColorScaleMode;
   bounds: GpsViewportBounds | null;
   gpsYearMode: 'stacked_bar' | 'stacked_bar_100';
   breakdownMode: 'gps' | 'source';
@@ -224,7 +225,7 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
     q.set(`${prefix}.from`, c.activityRange.from);
     q.set(`${prefix}.to`, c.activityRange.to);
   }
-  if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
+  if (c.colorScale === 'linear' || (c.chartType === 'world_map' && c.colorScale === 'log')) q.set(`${prefix}.scale`, c.colorScale);
   if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
 }
 
@@ -312,6 +313,7 @@ export function formatHash(s: NavigationState, { markUnavailable = false, explic
     case 'cleanup': q.set('v.field', cleanupKeys[s.cleanup], 'cam'); break;
     case 'travel':
       q.set('v.map', s.travel.mode, 'choropleth');
+      q.set('v.scale', s.travel.colorScale ?? 'adaptive', 'adaptive');
       q.bounds('v.view', s.travel.bounds);
       if (s.travel.gpsYearMode === 'stacked_bar') q.set('v.year', 'count');
       if (s.travel.breakdownMode === 'source') q.set('v.by', 'source');
@@ -532,7 +534,8 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
   if (c.chartType === 'gps_clusters') return configureExplorer(c);
-  if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
+  const colorScale = q.choice(`${prefix}.scale`, c.chartType === 'world_map' ? ['linear', 'log'] : ['linear'], 'adaptive');
+  if (colorScale !== 'adaptive') c.colorScale = colorScale;
   if (c.chartType === 'calendar') {
     c.calendarMetric = q.choice(`${prefix}.activity`, ACTIVITY_TYPES, 'captures');
     if (c.calendarMetric !== 'captures') readActivityRange(q, prefix, c);
@@ -679,12 +682,15 @@ export function parseUrlState(hash: string) {
       else if (field) q.warning = true;
       break;
     }
-    case 'travel':
+    case 'travel': {
       if (q.flag('v.map', 'gps')) state.travel.mode = 'gps';
+      const colorScale = q.choice('v.scale', ['linear', 'log'], 'adaptive');
+      if (colorScale !== 'adaptive') state.travel.colorScale = colorScale;
       state.travel.bounds = q.bounds('v.view');
       if (q.flag('v.year', 'count')) state.travel.gpsYearMode = 'stacked_bar';
       if (q.flag('v.by', 'source')) state.travel.breakdownMode = 'source';
       break;
+    }
     case 'gear':
       if (q.flag('v.cam', 'pct')) state.gear.cameraMode = 'stacked_hbar_100';
       if (q.flag('v.lens', 'pct')) state.gear.lensMode = 'stacked_hbar_100';

@@ -1770,6 +1770,8 @@ Preserve the full applied location filter until the user changes it.
 
 ### Map checks before changing the renderer or atlas
 
+Countries starts with adaptive colouring. Travel and Explorer also offer linear and log colouring. Log maps measured values with `log(1 + value)`, so zero stays at the start of the ramp and small values can use more of the range. Missing measurements retain the no-data colour. Legend readouts, tooltips and exports use the original values. Travel keeps the scale in its link and passes it to Explorer and saved dashboard cards.
+
 - Open Clusters, switch to Countries, zoom in and return to Clusters.
   Check that the points stay visible as streets replace the local map.
   Repeat at phone width and watch the top edge of the map while the
@@ -1784,15 +1786,7 @@ Preserve the full applied location filter until the user changes it.
   and apply **Filter view**. Going offline, switching modes and reconnecting
   should retain the same bounds and seven selected photos. With both
   clusters visible, the Clusters subtitle should report seven items.
-- Compare the same country metric in Travel, Explorer and a saved card.
-  Check hovering, keyboard and pointer legend controls, theme changes,
-  fullscreen and PNG export. Changing a legend handle should leave the
-  underlying rows alone. Check a fractional percentage and a missing value.
-  Hover the colour scale on both linear and adaptive maps. The 12-pixel
-  band follows ECharts and compares positions on the rendered scale. The
-  label shows the original metric. Only countries inside the selected
-  range should light up. Leaving the scale should restore their colours
-  without moving either handle or changing any filter.
+- Compare the same country metric in Travel, Explorer and a saved card. Check hovering, keyboard and pointer legend controls, theme changes, fullscreen and PNG export. Changing a legend handle should leave the underlying rows alone. Check a fractional percentage and a missing value. Hover the colour scale on linear, adaptive and log maps. The 12-pixel band follows ECharts and compares positions on the rendered scale. The label shows the original metric. Only countries inside the selected range should light up. Leaving the scale should restore their colours without moving either handle or changing any filter.
 - Test a phone-sized map and a wide desktop card at reset. Block WebGL
   separately from blocking tile requests to exercise both fallback paths.
   In Countries, try zooming out past reset with the wheel and keyboard.

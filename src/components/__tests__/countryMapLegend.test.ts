@@ -17,7 +17,7 @@ it('clamps the preview at either thumb and ignores a hidden ramp', () => {
 });
 
 it('only names whole counts inside the highlighted band, including exact boundaries', () => {
-  for (const colorScale of ['linear', 'adaptive'] as const) {
+  for (const colorScale of ['linear', 'adaptive', 'log'] as const) {
     const data = buildCountryMapData(
       { chartType: 'world_map', metric: 'count', colorScale },
       [1, 5].map(n => ({ x_val: String(n), series_val: 'Total', metric_val: n, row_count: n })),

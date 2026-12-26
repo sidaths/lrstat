@@ -69,12 +69,13 @@ export function TravelDashboard({
   onTravelChange,
 }: TravelDashboardProps) {
   const [localTravel, setLocalTravel] = useState(DEFAULT_TRAVEL);
-  const { mode: mapMode, bounds: target, gpsYearMode, breakdownMode } = travel ?? localTravel;
+  const { mode: mapMode, bounds: target, colorScale, gpsYearMode, breakdownMode } = travel ?? localTravel;
   const changeTravel = onTravelChange ?? ((patch: Partial<TravelState>) => {
     setLocalTravel(prev => ({ ...prev, ...patch }));
   });
   const cards = { filters, theme, onOpenInExplorer, onAddToDashboard, onCrossFilter, viewSelections, onSelectView };
-  const mapConfig = useMemo(() => selectChartView(WORLD_PHOTO_COVERAGE, mapMode === 'gps' ? 1 : 0), [mapMode]);
+  const mapConfig = useMemo(() => selectChartView({ ...WORLD_PHOTO_COVERAGE, colorScale }, mapMode === 'gps' ? 1 : 0),
+    [mapMode, colorScale]);
   // The map needs every country. Its sorted first 18 also feed the bars
   // and the Top Country KPI, including when the map is in Clusters mode.
   const world = useExplorerData(WORLD_PHOTO_MAP, filters, true, DASHBOARD_CHART_ERROR);
@@ -178,6 +179,7 @@ export function TravelDashboard({
         filters={filters}
         theme={theme}
         mode={mapMode}
+        countryConfig={mapConfig}
         countryRows={world.rows}
         countryLoading={world.loading}
         countryIssue={world.issue}
@@ -185,6 +187,17 @@ export function TravelDashboard({
         camera={target}
         onCameraChange={bounds => changeTravel({ bounds })}
         onModeChange={mode => changeTravel({ mode })}
+        headerRight={mapMode === 'choropleth' && <label className="map-color-scale">Color scale
+          <select className="input" aria-label="Country map color scaling" value={colorScale ?? 'adaptive'}
+            onChange={event => {
+              const value = event.currentTarget.value;
+              changeTravel({ colorScale: value === 'linear' || value === 'log' ? value : undefined });
+            }}>
+            <option value="adaptive">Adaptive</option>
+            <option value="linear">Linear</option>
+            <option value="log">Log</option>
+          </select>
+        </label>}
         onOpenInExplorer={(_, bounds) => onOpenInExplorer(mapConfig, bounds)}
         onAddToDashboard={onAddToDashboard?.(mapConfig)}
       />
