@@ -1,5 +1,5 @@
 import type { LensDecision } from '../types/photo';
-import { isMissingLens } from './lensEvidence';
+import { fitsLensMount, isMissingLens } from './lensEvidence';
 import { lensSpecKey, type LensSpecOverride } from './lensSpecOverrides';
 import {
   LENS_TRAIT_LABELS,
@@ -125,10 +125,6 @@ export function indexLensReferenceDb(lenses: readonly LensReference[]): LensRefe
   return { byBrandModel, byModel };
 }
 
-function fitsMount(mount: string, options: readonly string[]): boolean {
-  return options.includes(mount) || (mount === 'Canon EF-S' && options.includes('Canon EF'));
-}
-
 function candidateSignature(lens: LensReference): string {
   const parsed = parseLensSpecsFromName(lens.model);
   return JSON.stringify([
@@ -148,7 +144,7 @@ function pickUnambiguousCandidate(
 
   let pool: readonly LensReference[] = candidates;
   if (cameraMount && cameraMount !== 'Unknown' && cameraMount !== 'Fixed Lens') {
-    const mountMatches = candidates.filter((entry) => fitsMount(cameraMount, entry.mounts));
+    const mountMatches = candidates.filter((entry) => fitsLensMount(cameraMount, entry.mounts));
     if (mountMatches.length === 1) return mountMatches[0];
     if (mountMatches.length > 1) pool = mountMatches;
   }

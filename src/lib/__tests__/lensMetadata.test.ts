@@ -292,6 +292,18 @@ describe('resolveLensSpecs — Tier 1 (Lensfun)', () => {
     });
   });
 
+  it('keeps the EF candidate unambiguous on an EF body when another uses EF-S', () => {
+    const row = identity({ cameraRaw: 'EOS 5D', brand: 'Acme', model: 'Acme 50mm', lensRaw: 'Acme 50mm' });
+    const refs: LensReference[] = [
+      { brand: 'Acme', model: 'Acme 50mm', mounts: ['Canon EF'], maxAp: [1.4, 1.4] },
+      { brand: 'Acme', model: 'Acme 50mm', mounts: ['Canon EF-S'], maxAp: [1.8, 1.8] },
+    ];
+    const map = resolveLensSpecs([row], refs, { cameraMountsByRaw: new Map([['EOS 5D', 'Canon EF']]) });
+    expect(map.get(lensMetadataKey(row.cameraRaw, row.lensRaw, null))).toMatchObject({
+      specSource: 'lensfun', maxApWide: 1.4,
+    });
+  });
+
   it('rejects ambiguous multi-candidate matches when distinct optics remain after mount tie-break', () => {
     const ambiguousRow = identity({
       cameraRaw: 'ILCE-7M4',

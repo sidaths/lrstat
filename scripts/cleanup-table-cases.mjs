@@ -147,4 +147,50 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
     await filter(panel, 'Identification').press('Escape');
     assert.equal(await rows.count(), 2);
   });
+
+  test('lens brand review flags usable fixed lens reports and updates after mapping and Undo', async t => {
+    const page = await openApp(t);
+    const report = '6.7 mm f/1.7';
+    const camera = 'iPhone11,2';
+    const file = snapshot('Lens brand review.lrstat', 5, {
+      camera_raw: Array(5).fill(camera),
+      lens_raw: [report, report, '', 'Unknown', '0.0 mm f/0.0'],
+      country_raw: Array(5).fill('United Kingdom'),
+    });
+    await selectFile(page, file);
+    const dot = page.getByRole('link', { name: 'Cleanup Rules', exact: true }).locator('.cleanup-dot');
+    await dot.waitFor();
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    const categories = page.getByRole('group', { name: 'Rule category' });
+    const category = button(categories, 'Lens Brands');
+    const badge = category.locator('.cleanup-badge');
+    assert.equal(await badge.innerText(), '1');
+    assert.equal(await button(categories, 'Lenses').locator('.cleanup-badge').count(), 0);
+    await category.click();
+
+    const panel = page.getByRole('region', { name: 'Lens Brands', exact: true });
+    const setBrand = button(panel, `Set brand ${report} · ${camera}`);
+    await setBrand.waitFor();
+    const rows = panel.locator('tbody tr[aria-current]');
+    assert.equal(await rows.count(), 4);
+    const review = button(panel, 'Needs review (1)');
+    await review.click();
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.first().locator('td').nth(2).innerText(), '2');
+
+    await setBrand.click();
+    await panel.getByLabel('Brand', { exact: true }).fill('Apple');
+    await button(panel, 'Save global mapping').click();
+    await dot.waitFor({ state: 'detached' });
+    assert.equal(await badge.count(), 0);
+    await review.waitFor({ state: 'detached' });
+    await rows.filter({ hasText: report }).locator('td').nth(1).getByText('Apple', { exact: true }).waitFor();
+
+    await button(panel, 'Undo').click();
+    await dot.waitFor();
+    await review.waitFor();
+    assert.equal(await badge.innerText(), '1');
+    await rows.first().locator('td').nth(1).getByText('Unknown', { exact: true }).waitFor();
+    assert.equal(await rows.count(), 1);
+  });
 }

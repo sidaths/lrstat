@@ -9,6 +9,17 @@ export function isMissingLens(lensRaw: string): boolean {
   return /^(?:unknown|-+|0(?:\.0+)?\s*mm(?:\s*f\/?0(?:\.0+)?)?)?$/i.test(lensRaw.trim());
 }
 
+// Global brand mappings and shared specifications need a usable lens label.
+export function isPlaceholderLensLabel(label: string): boolean {
+  return isMissingLens(label) ||
+    /^(?:n\/?a|none|unknown\s+(?:maker|brand|model|lens)|unidentified|unresolved|unspecified|missing|other)$/i.test(label.trim());
+}
+
+/** An EF-S body accepts EF lenses in addition to EF-S lenses. */
+export function fitsLensMount(bodyMount: string, lensMounts: readonly string[]): boolean {
+  return lensMounts.includes(bodyMount) || (bodyMount === 'Canon EF-S' && lensMounts.includes('Canon EF'));
+}
+
 // A compact camera may report the equivalent focal range in its lens name.
 // Only group verified combinations. Leave the measured EXIF values alone.
 const builtInLenses = [

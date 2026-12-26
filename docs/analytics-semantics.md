@@ -1499,6 +1499,8 @@ even though a missing brand alone would not prompt for identification.
 Omit missing descriptions and respect deliberate unresolved decisions.
 **All groups** remains available for inspecting or correcting them.
 
+**Cleanup Rules → Lens Brands → Needs review** lists recorded lens descriptions whose maker is unresolved, including a fixed lens with complete focal length and aperture metadata. The badge counts report groups across the snapshot. Blank or placeholder labels and reports covered by a saved decision or an explicit brand mapping are omitted.
+
 **Same body** requires a named, confirmed lens on the same recorded
 camera and nonempty body serial, with matching focal and maximum aperture
 ranges. Show the dates and counts of those other items so a photographer

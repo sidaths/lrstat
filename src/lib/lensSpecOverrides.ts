@@ -1,4 +1,4 @@
-import { isMissingLens } from './lensEvidence';
+import { isPlaceholderLensLabel } from './lensEvidence';
 import type { LensSource } from './lensReview';
 
 export interface LensSpecOverride {
@@ -18,7 +18,6 @@ interface LensSpecKeyInput {
   specs?: { identity?: { model: string; maker: string } };
 }
 
-const PLACEHOLDER = /^(?:n\/?a|none|unknown(?:\s+(?:maker|brand|model|lens))?|unidentified|unresolved|unspecified|missing|other)$/i;
 const GENERIC_MODEL_WORDS = new Set([
   'af', 'mf', 'e', 'fe', 'ef', 'efs', 'efm', 'rf', 'rfs', 'l', 'm', 's', 'z', 'dx', 'fx',
   'lens', 'lenses', 'model', 'camera', 'optical', 'optics', 'kit', 'mount', 'fixed', 'manual',
@@ -28,8 +27,7 @@ const GENERIC_MODEL_WORDS = new Set([
 ]);
 
 function identityText(value: unknown): value is string {
-  return typeof value === 'string' && !value.includes('\0') && !isMissingLens(value)
-    && !PLACEHOLDER.test(value.trim()) && /\p{L}/u.test(value);
+  return typeof value === 'string' && !value.includes('\0') && !isPlaceholderLensLabel(value) && /\p{L}/u.test(value);
 }
 
 function hasModelDetail(unbranded: string): boolean {
