@@ -32,17 +32,21 @@ function checkBase(expected: unknown, current: unknown, message = changed) {
 // table paging depend on their identity even when an unrelated board changed.
 export function syncPreferences(previous: WorkspaceConfig, latest: WorkspaceConfig): WorkspaceConfig {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  const dashboards = same(previous.dashboards, latest.dashboards) ? previous.dashboards
-    : latest.dashboards.map(board => {
-      const old = previous.dashboards.find(item => item.id === board.id);
-      if (same(old, board)) return old!;
+  let dashboards = previous.dashboards;
+  if (!same(previous.dashboards, latest.dashboards)) {
+    const oldBoards = new Map(previous.dashboards.map(board => [board.id, board]));
+    dashboards = latest.dashboards.map(board => {
+      const old = oldBoards.get(board.id);
+      if (old && same(old, board)) return old;
+      const oldCards = new Map(old?.charts.map(card => [card.id, card]));
       const charts = board.charts.map(card => {
-        const oldCard = old?.charts.find(item => item.id === card.id);
-        if (same(oldCard, card)) return oldCard!;
+        const oldCard = oldCards.get(card.id);
+        if (oldCard && same(oldCard, card)) return oldCard;
         return oldCard && same(oldCard.config, card.config) ? { ...card, config: oldCard.config } : card;
       });
       return { ...board, charts };
     });
+  }
   const dashboardNavigation = same(previous.dashboardNavigation, latest.dashboardNavigation)
     ? previous.dashboardNavigation : latest.dashboardNavigation;
   const savedSelections = same(previous.savedSelections, latest.savedSelections) ? previous.savedSelections : latest.savedSelections;

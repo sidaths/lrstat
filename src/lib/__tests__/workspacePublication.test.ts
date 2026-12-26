@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
 import { copiedDashboardName, createDashboard, isDashboardName, type DashboardAction } from '../dashboards';
 import { dashboardViews, selectChartView } from '../chartViews';
-import { mergeWorkspaceEdit, preferencePatch, WORKSPACE_REPLACEMENT_BACKUP_KEY, workspaceWrite } from '../workspacePublication';
+import { mergeWorkspaceEdit, preferencePatch, syncPreferences, WORKSPACE_REPLACEMENT_BACKUP_KEY, workspaceWrite } from '../workspacePublication';
 import { WORKSPACE_STORAGE_KEY } from '../theme';
 import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
@@ -80,6 +80,29 @@ it('compares fresh defaults and restored rule fields in the same order', () => {
   for (const target of ['cameraBrand', 'lensBrand', 'cropFactor', 'reset', 'import'] as const) {
     expect(mergeWorkspaceEdit(base, base, current, target)).toEqual(base);
   }
+});
+
+it('syncs changed workspaces by board and card ID while preserving unaffected chart identities', () => {
+  const previous = workspaceWithLegacyDashboard();
+  const [board] = previous.dashboards;
+  const [firstCard, secondCard] = board.charts;
+  const otherBoard = { ...board, id: 'board-other', name: 'Other board', charts: [] };
+  previous.dashboards.push(otherBoard);
+  const latest = structuredClone(previous);
+  expect(syncPreferences(previous, latest)).toBe(previous);
+
+  const [changedBoard] = latest.dashboards;
+  changedBoard.charts.reverse();
+  changedBoard.charts[0].title = 'Renamed card';
+  latest.dashboards.reverse();
+
+  const merged = syncPreferences(previous, latest);
+  expect(merged).toEqual(latest);
+  expect(merged.dashboards[0]).toBe(otherBoard);
+  const [renamed, unchanged] = merged.dashboards[1].charts;
+  expect(renamed.title).toBe('Renamed card');
+  expect(renamed.config).toBe(secondCard.config);
+  expect(unchanged).toBe(firstCard);
 });
 
 it('preserves unknown fields and unreadable cards when editing an unrelated section', () => {

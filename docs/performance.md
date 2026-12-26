@@ -165,6 +165,19 @@ Overview's source size coverage loads as its card approaches the viewport.
 Once requested, the read runs to completion and scrolling the card out
 of view does not start another query for the same selection.
 
+## Workspace preference updates
+
+When stored dashboards change, the preference refresh indexes the previous boards and the cards in each changed board by ID. A card keeps its configuration object through a rename or move so chart reads continue using the same inputs.
+
+To isolate preference synchronisation, make independent copies of synthetic workspaces from the legacy dashboard fixture, rename one card in the first board, and call `syncPreferences` on the same pair. Time the method in batches, alternate the implementation order, discard two batches and take the median of nine. The Node 26.12.0 medians below exclude workspace parsing, persistence and rendering.
+
+| Workspace | One card renamed, original → indexed |
+| --- | ---: |
+| 4 boards with 12 cards each | 0.038 → 0.038 ms |
+| 20 boards with 40 cards each | 0.52 → 0.53 ms |
+| 3 boards with 500 cards each | 1.39 → 1.23 ms |
+| 1 board with 2,000 cards | 6.85 → 2.37 ms |
+
 ## Welcome page
 
 The carousel shows twelve [questions about the bundled sample](analytics-semantics.md#welcome-charts).
